@@ -6012,6 +6012,27 @@ async function handleRequest(req, res) {
       return jsonResponse(req, res, { error: `git ${op} ${act} failed: ${stderr || stdout}` }, 500);
     }
 
+    // The commit template's path as git resolves it, like Rust's
+    // `commit_template_path_inner`: `git config --path` expands `~/` and
+    // `~user/` as `git commit` does; a relative path is relative to the top of
+    // the working tree (the cwd in a bare repository); exit status 1 means
+    // unset; any other failure (an unknown `~user`) is an error.
+    // -> { path: string | null } | { error }
+    function devCommitTemplatePath(cwd) {
+      const at = resolve(cwd);
+      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: at, encoding: "utf-8" });
+      if (r.status !== 0) {
+        if (r.status === 1) return { path: null };
+        return { error: (r.stderr || "").trim() };
+      }
+      const raw = (r.stdout || "").trim();
+      if (!raw) return { path: null };
+      if (isAbsolute(raw)) return { path: raw };
+      const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
+      const top = t.status === 0 && (t.stdout || "").trim() ? t.stdout.trim() : cwd;
+      return { path: join(top, raw) };
+    }
+
     // POST /api/git-commit-template-path  { cwd } -> { path: string | null }
     // Mirrors commands::read::git_commit_template_path. `backend.ts` has
     // fetched this path since the feature shipped while no route existed, so
@@ -6019,18 +6040,9 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-commit-template-path" && req.method === "POST") {
       const { cwd } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
-      const r = spawnSync(GIT, ["config", "commit.template"], {
-        cwd: resolve(cwd),
-        encoding: "utf-8",
-      });
-      // Not configured is not an error, exactly as the Rust command decides.
-      if (r.status !== 0) return jsonResponse(req, res, { path: null });
-      const raw = (r.stdout || "").trim();
-      if (!raw) return jsonResponse(req, res, { path: null });
-      // As Rust's `var("HOME").or_else(USERPROFILE)`: a set but empty HOME is used.
-      const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
-      const expanded = raw.startsWith("~") ? home + raw.slice(1) : raw;
-      return jsonResponse(req, res, { path: expanded });
+      const found = devCommitTemplatePath(cwd);
+      if (found.error !== undefined) return jsonResponse(req, res, { error: found.error }, 400);
+      return jsonResponse(req, res, { path: found.path });
     }
 
     // POST /api/read-commit-template  { cwd } -> { content: string | null }
@@ -6039,18 +6051,25 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/read-commit-template" && req.method === "POST") {
       const { cwd } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
-      const r = spawnSync(GIT, ["config", "commit.template"], { cwd: resolve(cwd), encoding: "utf-8" });
-      const raw = r.status === 0 ? (r.stdout || "").trim() : "";
-      if (!raw) return jsonResponse(req, res, { content: null });
-      // As Rust's `var("HOME").or_else(USERPROFILE)`: a set but empty HOME is used.
-      const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
-      const path = raw.startsWith("~") ? home + raw.slice(1) : raw;
+      const found = devCommitTemplatePath(cwd);
+      if (found.error !== undefined) return jsonResponse(req, res, { error: found.error }, 400);
+      const path = found.path;
+      if (path === null) return jsonResponse(req, res, { content: null });
       try {
         const st = statSync(path);
         if (!st.isFile() || st.size > 64 * 1024) {
           return jsonResponse(req, res, { error: `Commit template is not a small regular file: ${path}` }, 400);
         }
-        return jsonResponse(req, res, { content: readFileSync(path, "utf-8") });
+        const bytes = readFileSync(path);
+        // As Rust's `read_to_string`: refuse a file that is not valid UTF-8
+        // (no U+FFFD substitution), and keep a BOM as it is.
+        let content;
+        try {
+          content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          return jsonResponse(req, res, { error: `Failed to read commit template ${path}: stream did not contain valid UTF-8` }, 400);
+        }
+        return jsonResponse(req, res, { content });
       } catch (e) {
         return jsonResponse(req, res, { error: `Failed to read commit template ${path}: ${e.message}` }, 400);
       }

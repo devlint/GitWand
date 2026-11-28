@@ -13,6 +13,7 @@
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -134,5 +135,65 @@ describe("parity: read-commit-template", () => {
     expect(node.ok).toBe(false);
     expect(rust.error.startsWith(prefix), rust.error).toBe(true);
     expect(node.error.startsWith(prefix), node.error).toBe(true);
+  });
+
+  it("a relative template is read from the top of the working tree, from a subfolder too", async () => {
+    const cwd = repoWithTemplate(".gitmessage");
+    writeFileSync(join(cwd, ".gitmessage"), "Relative\n", "utf-8");
+    const sub = join(cwd, "src", "deep");
+    mkdirSync(sub, { recursive: true });
+    for (const at of [cwd, sub]) {
+      const rust = probe(at);
+      const node = await nodeReadTemplate(dev, at);
+      expect(node).toEqual({ ok: true, value: { content: "Relative\n" } });
+      expect(rust).toMatchObject({ ok: true, value: node.value });
+    }
+  });
+
+  it("a template that is not valid UTF-8 is refused with the same message", async () => {
+    const cwd = repoWithTemplate("");
+    const path = join(cwd, "latin1.txt");
+    writeFileSync(path, Buffer.from([0x52, 0xe9, 0x73, 0x75, 0x6d, 0xe9, 0x0a])); // "Résumé" in Latin-1
+    execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(node.ok).toBe(false);
+    expect(rust.error).toBe(`Failed to read commit template ${path}: stream did not contain valid UTF-8`);
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("keeps a byte-order mark on both sides", async () => {
+    const cwd = repoWithTemplate("");
+    const path = join(cwd, "bom.txt");
+    writeFileSync(path, "\ufeffWith BOM\n", "utf-8");
+    execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n" } });
+    expect(rust).toMatchObject({ ok: true, value: node.value });
+  });
+
+  it("expands ~user to that user's home, not HOME + user, on both sides", async () => {
+    // The current user: its home is known, and it is not the test's HOME.
+    const me = userInfo();
+    const cwd = repoWithTemplate(`~${me.username}/gw-no-such-template-${process.pid}`);
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    const prefix = `Failed to read commit template ${join(me.homedir, `gw-no-such-template-${process.pid}`)}: `;
+    expect(rust.ok).toBe(false);
+    expect(node.ok).toBe(false);
+    expect(rust.error.startsWith(prefix), rust.error).toBe(true);
+    expect(node.error.startsWith(prefix), node.error).toBe(true);
+  });
+
+  it("refuses an unknown ~user identically, as git commit does", async () => {
+    const cwd = repoWithTemplate("~gw-no-such-user-xyz/template");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(node.ok).toBe(false);
+    expect(rust.error).toMatch(/failed to expand user dir/);
+    expect(node.error).toBe(rust.error);
   });
 });

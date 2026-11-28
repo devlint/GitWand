@@ -162,6 +162,9 @@ describe("dev-server worktree service", { timeout: 30_000 }, () => {
     expect(existsSync(p)).toBe(false);
   });
 
+  // 60 s, not the suite's 30: every step spawns git synchronously (worktree,
+  // wip commit, snapshots, squash, fast-forward); it took 30 s once under the
+  // full desktop suite's load (12/12 alone), as lot B's git-heavy tests did.
   it("merges back like the backend: wip commit, snapshots, squash, fast-forward", async () => {
     const { path } = repo();
     const g = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf-8" }).trim();
@@ -184,7 +187,7 @@ describe("dev-server worktree service", { timeout: 30_000 }, () => {
     g(path, "reset", "-q", "--hard");
     expect(devMergeBackFastForward(path, c.path, "main")).toEqual({ conflicts: false });
     expect(g(path, "rev-parse", "main")).toBe(g(c.path, "rev-parse", "HEAD"));
-  });
+  }, 60_000);
 
   // A provisioned monorepo worktree lists past Node's 1 MB default `maxBuffer`;
   // the Rust service reads git's output uncapped, so the mirror must too.

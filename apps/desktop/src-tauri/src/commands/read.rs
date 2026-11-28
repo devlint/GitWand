@@ -2674,17 +2674,28 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
         .map_err(|e| format!("Failed to read commit template {}: {}", path, e))
 }
 
+/// The commit template's path as git itself resolves it.
+///
+/// `git config --path` expands `~/` and `~user/` the way `git commit` does
+/// (`~user` is that user's home, not `$HOME` + `user`). A relative path is
+/// relative to the top of the working tree, where `git commit` runs from, not
+/// to the app's working directory. Exit status 1 means the key is unset; any
+/// other failure (a `~user` that does not exist) is an error, as it is for
+/// `git commit`.
 fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     use crate::git::cmd::git_cmd;
 
     let output = git_cmd()
-        .args(["config", "commit.template"])
+        .args(["config", "--path", "commit.template"])
         .current_dir(cwd)
         .output()
         .map_err(|e| e.to_string())?;
 
     if !output.status.success() {
-        return Ok(None); // Not configured — not an error
+        if output.status.code() == Some(1) {
+            return Ok(None); // Not configured — not an error
+        }
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
 
     let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -2692,17 +2703,27 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
 
-    // Expand leading ~
-    let expanded = if let Some(stripped) = raw.strip_prefix('~') {
-        let home = std::env::var("HOME")
-            .or_else(|_| std::env::var("USERPROFILE"))
-            .unwrap_or_default();
-        format!("{}{}", home, stripped)
-    } else {
-        raw
-    };
-
-    Ok(Some(expanded))
+    let path = std::path::Path::new(&raw);
+    if path.is_absolute() {
+        return Ok(Some(raw));
+    }
+    // Relative: from the top of the working tree (the cwd itself in a bare
+    // repository, which has none).
+    let top = git_cmd()
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(cwd)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| cwd.to_string());
+    Ok(Some(
+        std::path::Path::new(&top)
+            .join(path)
+            .to_string_lossy()
+            .into_owned(),
+    ))
 }
 
 // ─── Tests — Conflict Predictor (rebase / cherry-pick) ───────────────

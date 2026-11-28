@@ -51,10 +51,8 @@ _v3.15.0 (combined diffs, guided bisect, AI requests only to approved endpoints,
   - `merge_back_without_a_recorded_base_still_works`: not reproduced in 45 runs of the `scratch` tests alongside the full Rust suite (none in 15 runs on 2026-11-26 either); left as is. The `scratch.rs` test repos now remove their parent dir, where the task worktrees are created, instead of leaving it in the temp dir
   - parity-probe entries and parity tests for `read_commit_template` (empty key, template, directory, over 64 KiB, missing file) and `ai_http_request` (`none` auth against a loopback server: GET, POST body and headers, error status, redirect not followed, refused URLs and method)
 
-- Found in the lot B review, production behaviour, not changed there (tests only): `read_commit_template` (Rust and dev-server alike)
-  - resolves a relative `commit.template` (`.gitmessage`) from the app's working directory, where git resolves it from the repository: join it onto the repo
-  - the dev-server reads a template that is not valid UTF-8 with U+FFFD where Rust refuses it (the #188 shape): decode with `fatal: true` and refuse the same way, with a Latin-1 parity case
-  - expands `~user/x` as `$HOME` + `user/x`: expand only a bare `~` or `~/`
+- Found in the lot B review, production behaviour: `read_commit_template` (Rust and dev-server alike). _Fixed in lot D (`fix/commit-template-lot-d`, unreleased):_ the path comes from `git config --path` (`~/` and `~user/` expanded as `git commit` does, an unknown `~user` an error), a relative one is joined onto the top of the working tree, and the dev-server refuses a template that is not valid UTF-8 as Rust does (BOM kept on both sides); parity cases for each.
+  - Left: the Settings import swallows every error (`catch {}` in `doImportFromGitMessage`), so a template that cannot be read shows nothing at all
 
 **3.15.x — lot C: security & data safety**
 
@@ -64,7 +62,7 @@ _v3.15.0 (combined diffs, guided bisect, AI requests only to approved endpoints,
   - Antigravity in plan mode: commands, file edits and `read_url_content` checked as denied (agy 1.5.4); `search_web` not checked. A plan-mode run may write its plan artifact where agy keeps them
   - the `--force-if-includes` fallback (a force push whose destination tip cannot be read) keeps git's own blind spot for a pulled commit later reset away: it is in the branch's reflog, so git accepts the push
   - #239's reflog rule only counts a tip a commit, cherry-pick, revert or `am` made here set, or one a rebase / `pull … (finish)` / amend left. A tip set by a rebase, a branch creation or a fast-forward merge is not counted (any of them can set a collaborator's commit: a fast-forward `git rebase origin/x` writes `rebase (finish)`), so after undoing such a commit and committing again, Sync stays the default unless the patch-equivalence check passes; Force Push stays available, with its confirmation
-  - `worktreeService.devserver.test.ts` › "merges back like the backend…" timed out once at 30 s under the full desktop suite during the lot C review (12/12 alone): same load pattern as lot B's flakes
+  - `worktreeService.devserver.test.ts` › "merges back like the backend…" timed out once at 30 s under the full desktop suite during the lot C review (12/12 alone): same load pattern as lot B's flakes. _Lot D: given 60 s, like its neighbour._
   - not tested in the packaged app: the `gwimg:` image scheme (avatars, README badges, accepted PR images), the Settings endpoint list against the real keychain, the Windows Job Object (CI compiles it)
 
 ---

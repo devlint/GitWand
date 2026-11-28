@@ -15,9 +15,9 @@
  */
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -579,8 +579,10 @@ describe("parity: the two routes the audit found missing", () => {
     });
     const nodeBody = await res.json();
 
-    expect(rust.value.path).toBe(".gitmessage");
-    expect(nodeBody.path).toBe(rust.value.path);
+    // A relative template is resolved from the top of the working tree, as
+    // `git commit` does, on both sides.
+    expect(relative(realpathSync(rustDir), rust.value.path)).toBe(".gitmessage");
+    expect(relative(realpathSync(nodeDir), nodeBody.path)).toBe(".gitmessage");
   });
 
   it("git_config_identity returns the same pair on both sides", async () => {
