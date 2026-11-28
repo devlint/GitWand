@@ -5123,8 +5123,10 @@ export async function gitConfigIdentity(cwd: string): Promise<[string, string]> 
 }
 
 /**
- * Return the absolute path of the commit.template configured for the repo
- * (from `git config commit.template`), with ~ expanded. Returns null if not set.
+ * The commit.template configured for the repo, as git resolves it
+ * (`git config --path`: `~/` and `~user/` expanded, a relative path joined
+ * onto the top of the working tree). Null if not set; rejects when git cannot
+ * resolve it (an unknown `~user`), in the app and under dev:web alike.
  */
 export async function gitCommitTemplatePath(cwd: string): Promise<string | null> {
   if (isTauri()) return tauriInvoke<string | null>("git_commit_template_path", { cwd });
@@ -5133,8 +5135,8 @@ export async function gitCommitTemplatePath(cwd: string): Promise<string | null>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd }),
   });
-  if (!res.ok) return null;
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || "git_commit_template_path failed");
   return data?.path ?? null;
 }
 

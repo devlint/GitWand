@@ -2639,8 +2639,9 @@ pub(crate) async fn git_config_identity(cwd: String) -> Result<(String, String),
     Ok((name, email))
 }
 
-/// Return the absolute path of the commit.template configured for the repo,
-/// with ~ expanded to the home directory. Returns null (None) if not set.
+/// The commit.template configured for the repo, as git resolves it (see
+/// `commit_template_path_inner`). `None` if not set; an error when git cannot
+/// resolve it (an unknown `~user`) or `cwd` is not an existing absolute path.
 #[tauri::command]
 pub(crate) async fn git_commit_template_path(cwd: String) -> Result<Option<String>, String> {
     commit_template_path_inner(&cwd)
@@ -2683,7 +2684,13 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
 /// other failure (a `~user` that does not exist) is an error, as it is for
 /// `git commit`.
 fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
-    use crate::git::cmd::git_cmd;
+    use crate::git::cmd::{git_cmd, safe_repo_path};
+
+    // The webview names the repository; it must be an existing absolute path.
+    // (The template itself may live outside it: that is the point, see
+    // `read_commit_template`.)
+    let canon = safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+    let cwd = canon.to_str().ok_or("cwd is not valid UTF-8")?;
 
     let output = git_cmd()
         .args(["config", "--path", "commit.template"])

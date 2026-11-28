@@ -13,8 +13,7 @@
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
@@ -174,9 +173,18 @@ describe("parity: read-commit-template", () => {
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
-  it("expands ~user to that user's home, not HOME + user, on both sides", async () => {
+  // POSIX `~user` (passwd lookup; Git for Windows words its errors otherwise).
+  /** The current user, or null when it has no passwd entry (some CI containers). */
+  const me = (() => {
+    try {
+      return userInfo();
+    } catch {
+      return null;
+    }
+  })();
+
+  it.skipIf(process.platform === "win32" || me === null)("expands ~user to that user's home, not HOME + user, on both sides", async () => {
     // The current user: its home is known, and it is not the test's HOME.
-    const me = userInfo();
     const cwd = repoWithTemplate(`~${me.username}/gw-no-such-template-${process.pid}`);
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
@@ -187,13 +195,21 @@ describe("parity: read-commit-template", () => {
     expect(node.error.startsWith(prefix), node.error).toBe(true);
   });
 
-  it("refuses an unknown ~user identically, as git commit does", async () => {
+  it.skipIf(process.platform === "win32")("refuses an unknown ~user identically, as git commit does", async () => {
     const cwd = repoWithTemplate("~gw-no-such-user-xyz/template");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
     expect(rust.ok).toBe(false);
     expect(node.ok).toBe(false);
     expect(rust.error).toMatch(/failed to expand user dir/);
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("refuses a relative cwd with the same message", async () => {
+    const rust = probe("relative/repo");
+    const node = await nodeReadTemplate(dev, "relative/repo");
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe("invalid cwd: cwd must be absolute (got: relative/repo)");
     expect(node.error).toBe(rust.error);
   });
 });

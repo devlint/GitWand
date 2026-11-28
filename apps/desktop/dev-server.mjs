@@ -6019,7 +6019,15 @@ async function handleRequest(req, res) {
     // unset; any other failure (an unknown `~user`) is an error.
     // -> { path: string | null } | { error }
     function devCommitTemplatePath(cwd) {
-      const at = resolve(cwd);
+      // As Rust's `safe_repo_path(cwd, ".")`: an existing absolute path,
+      // canonicalized (so the bare-repository fallback below matches Rust's).
+      if (!isAbsolute(cwd)) return { error: `invalid cwd: cwd must be absolute (got: ${cwd})` };
+      let at;
+      try {
+        at = realpathSync(cwd);
+      } catch (e) {
+        return { error: `invalid cwd: cwd does not resolve: ${e.message}` };
+      }
       const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: at, encoding: "utf-8" });
       if (r.status !== 0) {
         if (r.status === 1) return { path: null };
@@ -6027,9 +6035,13 @@ async function handleRequest(req, res) {
       }
       const raw = (r.stdout || "").trim();
       if (!raw) return { path: null };
-      if (isAbsolute(raw)) return { path: raw };
+      // Absolute as Rust's `Path::is_absolute`: on Windows a drive or UNC
+      // prefix is required (`/foo` is rooted, not absolute, and gets joined).
+      const absolute =
+        process.platform === "win32" ? /^[A-Za-z]:[\\/]|^[\\/]{2}/.test(raw) : isAbsolute(raw);
+      if (absolute) return { path: raw };
       const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
-      const top = t.status === 0 && (t.stdout || "").trim() ? t.stdout.trim() : cwd;
+      const top = t.status === 0 && (t.stdout || "").trim() ? t.stdout.trim() : at;
       return { path: join(top, raw) };
     }
 
