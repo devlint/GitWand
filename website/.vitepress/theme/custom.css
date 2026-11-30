@@ -333,9 +333,3 @@ body:has(.gw-landing) .VPNavBar .divider,
 body:has(.gw-page) .VPNavBar .divider { display: none; }
 body:has(.gw-landing) .VPNavBarTitle .title,
 body:has(.gw-page) .VPNavBarTitle .title { color: var(--nc-accent-100); }
-
-/* lastUpdated is on for the sitemap's <lastmod>; the date is not shown under
-   the pages (a blog post has its own, which can differ). */
-.VPDocFooter .last-updated {
-  display: none;
-}

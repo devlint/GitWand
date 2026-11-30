@@ -11,6 +11,8 @@ import { applyAdventMeta, applyShareImage } from './advent-page'
 // to ignore the site's lastmod altogether, so these pages get none
 // (collected in transformPageData, applied in sitemap.transformItems).
 const componentPages = new Set<string>()
+/** Each page's git date, moved out of the page data (see `lastUpdated`). */
+const lastmods = new Map<string, number>()
 
 /** The sidebar label of the page at `url` (https://gitwand.app/…), if any. */
 function sidebarLabel(siteConfig: { site: { themeConfig: any } }, url: string): string | undefined {
@@ -74,17 +76,19 @@ export default defineConfig({
   // signal of which pages changed. lastUpdated takes each page's date from its
   // last git commit (deploy-website.yml checks out with fetch-depth: 0, so the
   // full history is there) and the sitemap plugin writes it as <lastmod>.
-  // The default theme also prints it under every doc page; custom.css hides
-  // that line (a blog post has its own date, which can differ).
+  // The default theme would also print it under every doc page (and render a
+  // footer, empty on pages that have none): transformPageData moves the date
+  // into `lastmods` for the sitemap and removes it from the page.
   lastUpdated: true,
 
   sitemap: {
     hostname: 'https://gitwand.app',
     transformItems(items) {
       return items.map((item) => {
-        if (!componentPages.has(item.url)) return item
-        const { lastmod: _dropped, ...rest } = item
-        return rest
+        const { lastmod: _unused, ...rest } = item
+        const date = lastmods.get(item.url)
+        if (componentPages.has(item.url) || !date) return rest
+        return { ...rest, lastmod: new Date(date).toISOString() }
       })
     },
   },
@@ -222,9 +226,13 @@ export default defineConfig({
     applyAdventMeta(pageData)
     applyShareImage(pageData)
 
+    // Same form as the sitemap's item.url (cleanUrls: no extension, index → dir/).
+    const sitemapUrl = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+    if (pageData.lastUpdated) lastmods.set(sitemapUrl, pageData.lastUpdated)
+    delete pageData.lastUpdated
+
     if (pageData.frontmatter.layout === 'page' || pageData.frontmatter.layout === 'home') {
-      // Same form as the sitemap's item.url (cleanUrls: no extension, index → dir/).
-      componentPages.add(pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, ''))
+      componentPages.add(sitemapUrl)
     }
 
     // VitePress appends " | GitWand" to every title, so a title that already
