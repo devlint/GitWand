@@ -33,6 +33,14 @@ function sidebarLabel(siteConfig: { site: { themeConfig: any } }, url: string): 
   const sidebar = siteConfig.site.themeConfig?.sidebar
   if (!sidebar) return undefined
   if (Array.isArray(sidebar)) return walk(sidebar)
+  // The page's own section first (/fix/… in the '/fix/' sidebar), so a link to
+  // it from another section, under another text, does not name its crumb.
+  const [, section] = path.split('/')
+  const own = sidebar[`/${section}/`]
+  if (own) {
+    const found = Array.isArray(own) ? walk(own) : walk(own?.items ?? [], own?.base ?? '')
+    if (found) return found
+  }
   for (const value of Object.values(sidebar) as any[]) {
     const found = Array.isArray(value) ? walk(value) : walk(value?.items ?? [], value?.base ?? '')
     if (found) return found

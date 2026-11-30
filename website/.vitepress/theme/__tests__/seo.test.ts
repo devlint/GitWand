@@ -38,6 +38,14 @@ describe('plainText', () => {
     expect(plainText('skip `__init__.py`')).toBe('skip __init__.py')
   })
 
+  it('reads a link whose label is code as its label', () => {
+    expect(plainText('Run [`gitwand preview`](/reference/cli-commands#gitwand-preview) first.')).toBe('Run gitwand preview first.')
+  })
+
+  it('strips emphasis that wraps across a line break', () => {
+    expect(plainText('This is _really\nimportant_ here.')).toBe('This is really important here.')
+  })
+
   it('keeps link syntax inside code', () => {
     expect(plainText('Write `[label](url)` in the body')).toBe('Write [label](url) in the body')
   })

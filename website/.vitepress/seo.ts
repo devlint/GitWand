@@ -11,19 +11,16 @@ import { fileURLToPath } from 'node:url'
  * the plain text follows the page, so write such names in backticks.
  */
 export function plainText(md: string): string {
-  return md
-    .split(/(`[^`]*`)/)
-    .map((part) =>
-      part.startsWith('`') && part.endsWith('`') && part.length >= 2
-        ? part.slice(1, -1)
-        : part
-            .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-            .replace(/\*/g, '')
-            .replace(/(^|[^\w])(__?)(\S(?:.*?\S)?)\2(?![\w])/g, '$1$3'),
-    )
-    .join('')
+  // Code spans are set aside first (their text is kept as is), so a link whose
+  // label is code still reads as one link, and nothing in code is stripped.
+  const code: string[] = []
+  const text = md
+    .replace(/`([^`]*)`/g, (_m, inner: string) => `\u0000${code.push(inner) - 1}\u0000`)
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\s+/g, ' ')
-    .trim()
+    .replace(/\*/g, '')
+    .replace(/(^|[^\w])(__?)(\S(?:.*?\S)?)\2(?![\w])/g, '$1$3')
+  return text.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => code[Number(i)]).trim()
 }
 
 /**

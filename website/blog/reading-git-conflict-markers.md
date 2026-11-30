@@ -15,7 +15,7 @@ head:
 
 A conflict marker is the only interface Git gives you for a merge conflict. Every GUI, every IDE merge editor, every AI agent that "resolves conflicts" is reading the same few lines of text that Git wrote into your file. So it is worth knowing exactly what those lines say — and, more importantly, what Git leaves out of them by default.
 
-**In short:** between `<<<<<<<` and `=======` is the version of the branch you are on (*ours*); between `=======` and `>>>>>>>`, the version coming in (*theirs*). Git leaves out the third version, the common ancestor (*base*), unless you run `git config --global merge.conflictStyle zdiff3` (Git 2.35+): it then sits between `|||||||` and `=======`, and most conflicts show which side changed what, which is often enough to resolve them.
+**In short:** after `<<<<<<<` comes the version of the branch you are on (*ours*); between `=======` and `>>>>>>>`, the version coming in (*theirs*). Git leaves out the third version, the common ancestor (*base*), unless you run `git config --global merge.conflictStyle zdiff3` (Git 2.35+): ours then ends at `|||||||`, the base sits between `|||||||` and `=======`, and most conflicts show which side changed what, which is often enough to resolve them.
 
 This is a reference, not a release note. Everything below was reproduced with Git 2.43 on a three-commit repository; the Git behaviour is cited from the official documentation, and the GitWand behaviour is checked against the engine's source.
 
@@ -207,7 +207,7 @@ But if you change one thing after reading this, make it the config line. Every c
 
 ### What do `<<<<<<<`, `=======` and `>>>>>>>` mean in a file?
 
-They mark a conflict Git could not merge on its own. The lines between `<<<<<<<` and `=======` are your branch's version (*ours*, `HEAD` during a merge); the lines between `=======` and `>>>>>>>` are the incoming version (*theirs*), labelled with its branch or commit. You resolve the conflict by editing the region into the result you want and deleting the three marker lines.
+They mark a conflict Git could not merge on its own. The lines after `<<<<<<<` are your branch's version (*ours*, `HEAD` during a merge), up to `=======`, or up to `|||||||` when a base section follows; the lines between `=======` and `>>>>>>>` are the incoming version (*theirs*), labelled with its branch or commit. You resolve the conflict by editing the region into the result you want and deleting the three marker lines.
 
 ### What is the `|||||||` section in a conflict?
 

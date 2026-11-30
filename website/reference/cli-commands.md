@@ -206,11 +206,11 @@ One of `--onto`, `--commit` or `--branch` is required. Options that take a value
 
 Each overlapping file with its auto-resolvable share, a total, and a risk level:
 
-| Risk | Meaning |
+| Risk (`--json`: `risk`) | Meaning |
 |------|---------|
-| `LOW` | No overlapping change, or every predicted conflict is auto-resolvable |
-| `MEDIUM` | Some file is only partly auto-resolvable |
-| `HIGH` | Some file has no auto-resolvable conflict, or a file is deleted on one side and changed on the other |
+| `LOW` (`"low"`) | No overlapping change, or every predicted conflict is auto-resolvable |
+| `MEDIUM` (`"medium"`) | Some file is only partly auto-resolvable |
+| `HIGH` (`"high"`) | Some file has no auto-resolvable conflict, or a file is deleted on one side and changed on the other |
 
 With `--json`: `{ operation, ref, risk, summary: { filesWithOverlap, totalConflicts, autoResolvable, remaining, autoResolvePercentage }, files: [...] }`.
 
