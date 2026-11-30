@@ -3,7 +3,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import MarkdownIt from 'markdown-it'
 
-const md = new MarkdownIt()
+// Set up like VitePress's renderer where it changes the text: inline HTML is
+// rendered (then stripped), not escaped into the text.
+const md = new MarkdownIt({ html: true })
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
 
@@ -22,16 +24,6 @@ export function plainText(src: string): string {
     .replace(/&(amp|lt|gt|quot|#39);/g, (_m, name: string) => ENTITIES[name])
     .replace(/\s+/g, ' ')
     .trim()
-}
-
-/**
-    // keep theirs).
-    .replace(/(^|[^\p{L}\p{N}*])(\*{1,3})([^\s*](?:.*?[^\s*])??)\2(?![\p{L}\p{N}*])/gu, '$1$3')
-    // Lazy, so `_a_ _b_` closes each span at its own underscore; a letter in
-    // any script makes an underscore part of a word, as in CommonMark.
-    .replace(/(^|[^\p{L}\p{N}_])(__?)(\S(?:.*?\S)??)\2(?![\p{L}\p{N}_])/gu, '$1$3')
-    .replace(/\s+/g, ' ') // the marks removed can leave two spaces side by side
-  return text.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => code[Number(i)]).trim()
 }
 
 /**
@@ -69,8 +61,9 @@ export function extractFaq(filePath: string): { q: string; a: string }[] {
       .filter((para) => para && !para.startsWith('|') && !para.startsWith('#'))
       .join('\n\n') // kept as paragraphs, so a list in an answer parses as one
     const answer = plainText(answerText)
-    // A question is plain text too (a question about `<<<<<<<` markers).
-    const q = plainText(question)
+    // A question is plain text too, read as the heading it is on the page (a
+    // leading "1." or "-" stays text) and without a {#custom-id} anchor.
+    const q = plainText(`# ${question.replace(/\s*\{#[^}]*\}\s*$/, '')}`)
     if (q && answer) out.push({ q, a: answer })
   }
   return out

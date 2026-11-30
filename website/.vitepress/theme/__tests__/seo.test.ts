@@ -11,7 +11,7 @@ describe('extractFaq', () => {
   it('reads each question and its prose answer as plain text', () => {
     expect(extractFaq(`${FIXTURES}/faq.md`)).toEqual([
       { q: 'What do <<<<<<< markers mean?', a: 'They mark a conflict, see the guide for more.' },
-      { q: 'Is GitWand free?', a: 'Yes, always.' },
+      { q: '1. Is GitWand free?', a: 'Yes, always.' },
     ])
   })
 
@@ -88,6 +88,10 @@ describe('plainText', () => {
     expect(plainText('Two options.\n\n- rebase\n- merge')).toBe('Two options. rebase merge')
     expect(plainText('`a``b`')).toBe('a``b')
     expect(plainText('C:\\\\`__init__.py`')).toBe('C:\\__init__.py')
+  })
+
+  it('renders inline HTML, then keeps its text', () => {
+    expect(plainText('Press <kbd>Ctrl</kbd>+<kbd>S</kbd>.')).toBe('Press Ctrl+S.')
   })
 
   it('keeps link syntax inside code', () => {

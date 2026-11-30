@@ -12,7 +12,7 @@ They mark a `conflict`, see [the guide](/guide/) for **more**.
 git status
 ```
 
-### Is [GitWand](/features) *free*?
+### 1. Is [GitWand](/features) *free*? {#free}
 
 Yes, _always_.
 
