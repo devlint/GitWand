@@ -227,7 +227,7 @@ A rebase replays your commits on top of the other branch, so the side Git calls 
 
 ### What if I commit a file that still has conflict markers?
 
-Git does not stop you once the file is staged: the markers are committed as text. `git diff --check` lists leftover conflict markers in your changes; run it before `git commit`.
+Git does not stop you once the file is staged: the markers are committed as text. `git diff --cached --check` lists leftover conflict markers in what you staged (`git diff --check` does the same for changes not staged yet); run it before `git commit`.
 
 ## Going further
 

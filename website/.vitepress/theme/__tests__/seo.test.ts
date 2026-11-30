@@ -1,17 +1,35 @@
 import { describe, it, expect } from 'vitest'
-import { extractFaq } from '../../seo'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { extractFaq, plainText } from '../../seo'
 
-const FIXTURE = '.vitepress/theme/__tests__/fixtures/faq.md'
+const FIXTURES = '.vitepress/theme/__tests__/fixtures'
+const siteDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 
 describe('extractFaq', () => {
   it('reads each question and its prose answer as plain text', () => {
-    expect(extractFaq(FIXTURE)).toEqual([
+    expect(extractFaq(`${FIXTURES}/faq.md`)).toEqual([
       { q: 'What do <<<<<<< markers mean?', a: 'They mark a conflict, see the guide for more.' },
       { q: 'Is GitWand free?', a: 'Yes, always.' },
     ])
   })
 
-  it('returns [] for a page without a FAQ', () => {
-    expect(extractFaq('guide/index.md')).toEqual([])
+  it('returns [] for a page without a FAQ section', () => {
+    const file = `${FIXTURES}/no-faq.md`
+    expect(fs.existsSync(path.join(siteDir, file))).toBe(true)
+    expect(extractFaq(file)).toEqual([])
+  })
+})
+
+describe('plainText', () => {
+  it('keeps underscores inside words and inside code', () => {
+    expect(plainText('Why does `merge_base` differ from merge_base or `__init__.py`?')).toBe(
+      'Why does merge_base differ from merge_base or __init__.py?',
+    )
+  })
+
+  it('drops emphasis marks and keeps link labels', () => {
+    expect(plainText('Is [GitWand](/features) *free* and _always_ **local**?')).toBe('Is GitWand free and always local?')
   })
 })

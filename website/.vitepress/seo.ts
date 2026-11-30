@@ -11,6 +11,25 @@ import { fileURLToPath } from 'node:url'
  * emphasis and inline code markers are stripped, and only the prose paragraphs
  * are kept (schema.org answers must not carry markup or code blocks).
  */
+/**
+ * Markdown inline text to plain text: a link becomes its label, emphasis marks
+ * go, inline code keeps its text without the backticks. Underscores inside a
+ * word (`merge_base`) or inside code (`__init__.py`) are text, not emphasis.
+ */
+export function plainText(md: string): string {
+  return md
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .split(/(`[^`]*`)/)
+    .map((part) =>
+      part.startsWith('`') && part.endsWith('`') && part.length >= 2
+        ? part.slice(1, -1)
+        : part.replace(/\*/g, '').replace(/(?<![\w])_+|_+(?![\w])/g, ''),
+    )
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function extractFaq(filePath: string): { q: string; a: string }[] {
   let raw: string
   try {
@@ -29,24 +48,16 @@ export function extractFaq(filePath: string): { q: string; a: string }[] {
   const out: { q: string; a: string }[] = []
   for (const block of body.split(/^### /m).slice(1)) {
     const [question, ...rest] = block.split('\n')
-    const answer = rest
+    const answerText = rest
       .join('\n')
       .replace(/```[\s\S]*?```/g, '')
       .split(/\n{2,}/)
       .map((para) => para.trim())
       .filter((para) => para && !para.startsWith('|') && !para.startsWith('#'))
       .join(' ')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/[*_`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-    // A question is plain text too: a link becomes its label, emphasis and
-    // inline code marks go (a question about `<<<<<<<` markers).
-    const q = question
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/[*_`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
+    const answer = plainText(answerText)
+    // A question is plain text too (a question about `<<<<<<<` markers).
+    const q = plainText(question)
     if (q && answer) out.push({ q, a: answer })
   }
   return out

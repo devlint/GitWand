@@ -182,7 +182,7 @@ Reports the number of conflicted files, total conflicts, and how many are auto-r
 
 ## `gitwand preview`
 
-Predicts the conflicts of a rebase, a cherry-pick or a merge **before** you run it, and how many of them GitWand would resolve on its own. Nothing is touched: no working tree, index or `HEAD` change. Each file changed on both sides is merged with `git merge-file` in a temporary directory, then run through the same engine as `gitwand resolve`. For a rebase, each of `HEAD`'s commits is merged against the target in turn (not against the commits replayed before it), and each file is reported once, with its most conflicted result.
+Predicts the conflicts of a rebase, a cherry-pick or a merge **before** you run it, and how many of them GitWand would resolve on its own. Nothing is touched: no working tree, index or `HEAD` change. Each file changed on both sides is merged with `git merge-file` in a temporary directory, then run through the same engine as `gitwand resolve`. For a rebase, each of `HEAD`'s commits is merged against the target in turn (not against the commits replayed before it), and each file is reported once: as a delete/modify conflict if any commit's replay gives one, otherwise from the first replay that leaves conflict markers.
 
 ```bash
 gitwand preview --onto=main            # rebase HEAD onto main
