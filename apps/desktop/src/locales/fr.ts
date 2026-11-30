@@ -1933,6 +1933,7 @@ const fr: Locale = {
       templateImport: "Importer .gitmessage",
       templateImportFailed: "Impossible d'importer le modèle de commit : {0}",
       templateImportNone: "Aucun commit.template n'est configuré pour ce dépôt.",
+      templateImportedName: "Importé (.gitmessage)",
     },
   },
 

@@ -6023,13 +6023,22 @@ async function handleRequest(req, res) {
       // path, canonicalized (so the bare-repository fallback below matches
       // Rust's), with Rust's io wording for the usual failures.
       const cwd = String(rawCwd).trim();
+      if (!cwd) return { error: "invalid cwd: cwd must not be empty" };
       if (!isAbsolute(cwd)) return { error: `invalid cwd: cwd must be absolute (got: ${cwd})` };
       let at;
       try {
         at = realpathSync(cwd);
         if (!statSync(at).isDirectory()) return { error: "invalid cwd: not a directory" };
       } catch (e) {
-        const RUST_IO = { ENOENT: "No such file or directory", ENOTDIR: "Not a directory", EACCES: "Permission denied" };
+        // Rust's io wording for the usual POSIX failures; any other keeps
+        // Node's message (the two differ there).
+        const RUST_IO = {
+          ENOENT: "No such file or directory",
+          ENOTDIR: "Not a directory",
+          EACCES: "Permission denied",
+          ELOOP: "Too many levels of symbolic links",
+          ENAMETOOLONG: "File name too long",
+        };
         const why = RUST_IO[e.code] && typeof e.errno === "number" ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})` : e.message;
         return { error: `invalid cwd: cwd does not resolve: ${why}` };
       }
@@ -6052,7 +6061,9 @@ async function handleRequest(req, res) {
       if (absolute) return { path: raw };
       const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
       const top = t.status === 0 && (t.stdout || "").trim() ? t.stdout.trim() : at;
-      return { path: join(top, raw) };
+      // As Rust's `Path::join`: the raw components, not normalized (`..` is
+      // left to the OS, which follows symlinks), with one separator.
+      return { path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
     // POST /api/git-commit-template-path  { cwd } -> { path: string | null }

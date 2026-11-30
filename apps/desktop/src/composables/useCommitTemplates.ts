@@ -12,6 +12,7 @@
 import { computed } from "vue";
 import { loadSettings, saveSettings, type CommitTemplate } from "./useSettings";
 import { readCommitTemplate } from "../utils/backend";
+import { t } from "./useI18n";
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -75,7 +76,7 @@ export async function importFromGitMessage(cwd: string): Promise<string | null> 
     .trim();
 
   const id = addTemplate({
-    name: "Importé (.gitmessage)",
+    name: t("settings.git.templateImportedName"),
     subject,
     body,
   });

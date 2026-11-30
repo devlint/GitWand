@@ -1561,11 +1561,14 @@ async function doImportFromGitMessage() {
   importingTemplate.value = true;
   templateImportError.value = null;
   templateImportNone.value = false;
+  // The repository may change before git answers: that answer is not shown.
+  const forCwd = props.cwd;
   try {
     // Null: no commit.template configured, nothing to import (said, not an error).
-    templateImportNone.value = (await importFromGit(props.cwd)) === null;
+    const imported = await importFromGit(forCwd);
+    if (props.cwd === forCwd) templateImportNone.value = imported === null;
   } catch (e) {
-    templateImportError.value = e instanceof Error ? e.message : String(e);
+    if (props.cwd === forCwd) templateImportError.value = e instanceof Error ? e.message : String(e);
   } finally {
     importingTemplate.value = false;
   }

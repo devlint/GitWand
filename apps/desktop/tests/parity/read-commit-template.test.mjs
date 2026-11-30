@@ -244,4 +244,15 @@ describe("parity: read-commit-template", () => {
     expect(rust.error).toMatch(/bad config/);
     expect(node.error).toBe(rust.error);
   });
+
+  it("joins a relative template onto the top of the tree without normalizing it, as Rust's Path::join", async () => {
+    // The error names the path: both sides must build the same one.
+    const cwd = repoWithTemplate("./sub/../missing.txt");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toContain("/./sub/../missing.txt");
+    // The OS error text differs between Rust and Node; the path is shared.
+    expect(node.error.split(": ")[0]).toBe(rust.error.split(": ")[0]);
+  });
 });
