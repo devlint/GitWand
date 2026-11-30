@@ -109,9 +109,9 @@ function detectWithoutBase(h: ClassifyInput): boolean {
  * côté-là, quel qu'il soit (l'union est symétrique).
  *
  * `null` — pas une union d'insertions — quand :
- * - une ancre n'a pas la même indentation des deux côtés (une ligne
- *   ré-indentée d'un côté, par exemple enveloppée dans un bloc) : garder l'un
- *   perdrait la ré-indentation de l'autre ;
+ * - une ancre n'a pas le même texte des deux côtés, aux espaces près (une
+ *   ligne ré-indentée d'un côté, un espace de fin ajouté) : garder l'un
+ *   perdrait le changement de l'autre ; les lignes blanches font exception ;
  * - une même ligne est hors LCS des deux côtés (`}` après `a` d'un côté,
  *   après `b` de l'autre) : déplacée, ou ajoutée de chaque côté à un endroit
  *   différent ? La garder une fois en perdrait une, deux fois en dupliquerait
@@ -121,10 +121,13 @@ export function positionalUnion(ours: string[], theirs: string[]): string[] | nu
   const oursKey = ours.map(normalizeLine);
   const theirsKey = theirs.map(normalizeLine);
   const pairs = lcs(oursKey, theirsKey);
-  // Seule l'indentation compte : un espace de fin ou un double espace en plus
-  // d'un côté ne change pas la structure (le texte de ours est gardé).
-  const indent = (l: string) => /^\s*/.exec(l)![0];
-  if (pairs.some(([oi, tj]) => indent(ours[oi]) !== indent(theirs[tj]))) return null;
+  // Une ancre doit être identique au caractère près : un espace de fin (saut
+  // de ligne Markdown), un double espace dans une chaîne, une indentation
+  // changés d'un côté seraient perdus en gardant le texte de l'autre, sans
+  // base pour dire qui a changé. Seule exception : une ligne blanche (espaces
+  // seuls ou vide), gardée telle que ours l'a.
+  const blank = (l: string) => l.trim() === "";
+  if (pairs.some(([oi, tj]) => ours[oi] !== theirs[tj] && !(blank(ours[oi]) && blank(theirs[tj])))) return null;
   const matchedOurs = new Set(pairs.map(([oi]) => oi));
   const matchedTheirs = new Set(pairs.map(([, tj]) => tj));
   const oursUnmatched = new Set(oursKey.filter((_, k) => !matchedOurs.has(k)));

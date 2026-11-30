@@ -576,6 +576,26 @@ export function tryResolveDockerfileConflict(
       };
     }
     baseStages.forEach((stage, idx) => baseStageMap.set(baseKeys[idx], stage));
+
+    // Les stages sans alias sont appariés par position : un côté qui en a
+    // échangé deux serait lu comme deux modifications, fusionnées avec le
+    // mauvais stage de l'autre côté. Un stage sans alias resté identique à un
+    // AUTRE stage sans alias de la base que celui de sa position a bougé :
+    // moteur textuel.
+    const rawOf = (stage: Instruction[]) => stage.map((i) => i.raw.join("\n")).join("\n");
+    const unaliasedBase = baseKeys.filter((k) => k.startsWith("#")).map((k) => [k, rawOf(baseStageMap.get(k)!)] as const);
+    const moved = (stages: Instruction[][], keys: string[]) =>
+      keys.some((k, idx) => {
+        if (!k.startsWith("#")) return false;
+        const raw = rawOf(stages[idx]);
+        return unaliasedBase.some(([bk, braw]) => bk !== k && braw === raw) && rawOf(baseStageMap.get(k) ?? []) !== raw;
+      });
+    if (moved(oursStages, oursKeys) || moved(theirsStages, theirsKeys)) {
+      return {
+        lines: null,
+        reason: "[dockerfile] Unaliased stages moved on one side; they are paired by position, so this falls back to the textual engine.",
+      };
+    }
   }
 
   // Un stage présent d'un seul côté : gardé s'il n'est pas dans la base
@@ -594,8 +614,9 @@ export function tryResolveDockerfileConflict(
   // ── Ordre des stages : comme pour les instructions d'un stage, on compare
   // l'ordre relatif des stages présents partout pour savoir qui a réordonné.
   // Seul theirs : son ordre est gardé ; les deux autrement : moteur textuel.
-  // Les stages sans alias sont appariés par position : leur ordre ne bouge
-  // jamais, seul un réordonnancement de stages nommés se voit.
+  // Les stages sans alias sont appariés par position : leur réordonnancement
+  // ne se voit pas ici (un échange reconnu plus haut part au moteur textuel),
+  // seul celui des stages nommés.
   const oursStageMap = new Map<string, Instruction[]>();
   oursStages.forEach((stage, idx) => oursStageMap.set(oursKeys[idx], stage));
   let theirsLeads = false;

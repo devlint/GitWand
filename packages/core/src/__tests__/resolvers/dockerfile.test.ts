@@ -912,6 +912,15 @@ describe("Dockerfile — ordre des stages", () => {
     expect(result.hunks[0].type).toBe("llm_proposed");
   });
 
+  it("deux stages sans alias échangés d'un côté : pas appariés à la mauvaise base", () => {
+    const u1 = [`FROM n`, `RUN u1`];
+    const u2 = [`FROM n`, `RUN u2`];
+    // theirs ajoute ENV au stage u1 ; apparié par position, il atterrirait sous u2.
+    const input = dockerHunk([...u2, ...u1], [...u1, ...u2], [...u1, `ENV X=1`, ...u2]);
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+
   it("chaque côté réordonne les stages autrement : pas de fusion par le résolveur", () => {
     const stageC = [`FROM n AS c`, `RUN z`];
     const input = dockerHunk(

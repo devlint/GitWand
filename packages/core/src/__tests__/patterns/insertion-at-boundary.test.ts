@@ -316,11 +316,17 @@ describe("insertion_at_boundary : chaque insertion garde sa position", () => {
     expect(result.resolutions[0].autoResolved).toBe(false);
   });
 
-  it("diff2 : un espace de fin d'un côté ne bloque pas l'union", () => {
-    const input = conflict(["a ", "b"], null, ["a", "b", "c"]);
+  it("diff2 : un espace de fin ajouté d'un côté (saut de ligne Markdown) n'est pas perdu en silence", () => {
+    const input = conflict(["line one", "line two"], null, ["line one  ", "line two", "line three"]);
+    const result = resolve(input, "README.md", { minConfidence: "medium" });
+    expect(result.resolutions[0].autoResolved).toBe(false);
+  });
+
+  it("diff2 : une ligne blanche faite d'espaces d'un côté, vide de l'autre, ne bloque pas l'union", () => {
+    const input = conflict(["a", "  ", "b"], null, ["a", "", "b", "c"]);
     const result = resolve(input, "x.txt", { minConfidence: "medium" });
     expect(result.hunks[0].type).toBe("insertion_at_boundary");
-    expect(result.resolutions[0].resolvedLines).toEqual(["a ", "b", "c"]);
+    expect(result.resolutions[0].resolvedLines).toEqual(["a", "  ", "b", "c"]);
   });
 
   it("diff2 : une ligne hors alignement des deux côtés, à des endroits différents, n'est pas une insertion pure", () => {
