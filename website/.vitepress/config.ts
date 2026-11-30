@@ -55,6 +55,11 @@ export default defineConfig({
   // /foo as /foo.html with a 200 and no redirect, which is what this requires.
   cleanUrls: true,
 
+  // PRODUCT.md is the internal design brief of the site (read by the design
+  // tooling), not a page: it was published at /PRODUCT and listed in the
+  // sitemap.
+  srcExclude: ['PRODUCT.md'],
+
   vite: {
     resolve: {
       alias: {
@@ -95,7 +100,8 @@ export default defineConfig({
     hostname: 'https://gitwand.app',
     transformItems(items) {
       return items.map((item) => {
-        if (!componentPages.has(item.url)) return item
+        // Same key as componentPages, whatever cleanUrls says (.html or not).
+        if (!componentPages.has(item.url.replace(/\.html$/, ''))) return item
         const { lastmod: _dropped, ...rest } = item
         return rest
       })
