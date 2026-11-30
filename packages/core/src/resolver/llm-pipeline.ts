@@ -19,6 +19,7 @@
  */
 
 import { forgetRetractedFormatResolvers, retractForParseTree } from "./retract.js";
+import { countByType } from "../stats/tiers.js";
 import type {
   ConflictHunk,
   GitWandOptions,
@@ -120,7 +121,8 @@ function withUnsentLlmExplained(result: MergeResult): MergeResult {
     const r = result.resolutions[i];
     return !!r && !r.autoResolved && r.hunk.type === "llm_proposed";
   };
-  return { ...result, ...forgetRetractedFormatResolvers(result.hunks, result.resolutions, unsent) };
+  const out = forgetRetractedFormatResolvers(result.hunks, result.resolutions, unsent);
+  return { ...result, ...out, stats: { ...result.stats, byType: countByType(out.hunks) } };
 }
 
 /**
@@ -266,11 +268,8 @@ export async function runLlmFallbackPhase(
     ...result.stats,
     autoResolved: autoResolvedCount,
     remaining: updatedResolutions.length - autoResolvedCount,
-    byType: {} as MergeStats["byType"],
+    byType: countByType(updatedHunks),
   };
-  for (const hunk of updatedHunks) {
-    updatedStats.byType[hunk.type] = (updatedStats.byType[hunk.type] || 0) + 1;
-  }
 
   if (!allResolved) {
     // Des conflits subsistent — pas de mergedContent
@@ -297,7 +296,7 @@ export async function runLlmFallbackPhase(
         ...result,
         hunks: retracted.hunks,
         resolutions: retracted.resolutions,
-        stats: { ...updatedStats, autoResolved: 0, remaining: updatedStats.totalConflicts },
+        stats: { ...updatedStats, autoResolved: 0, remaining: updatedStats.totalConflicts, byType: countByType(retracted.hunks) },
         mergedContent: null,
         validation: { ...validation, isValid: false, parseTreeValid: false, externalValidation: null },
       };

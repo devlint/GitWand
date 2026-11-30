@@ -15,6 +15,7 @@
  */
 
 import { retractForInvariant, retractForParseTree, withoutFormatResolver } from "./retract.js";
+import { countByType } from "../stats/tiers.js";
 import type {
   ClassifyInput,
   ConfidenceScore,
@@ -482,10 +483,9 @@ export function resolve(
   }
 
   // Calculer les stats
-  const byType = {} as Record<ConflictType, number>;
-  for (const hunk of hunks) {
-    byType[hunk.type] = (byType[hunk.type] || 0) + 1;
-  }
+  // Un llm_proposed fusionné par un résolveur de format compte comme
+  // format_semantic (cf. `statsTypeOf`).
+  const byType = countByType(hunks);
 
   const autoResolvedCount = resolutions.filter((r) => r.autoResolved).length;
 
@@ -518,7 +518,8 @@ export function resolve(
       mergedContent: null,
       hunks: retracted.hunks,
       resolutions: retracted.resolutions,
-      stats: { ...stats, autoResolved: 0, remaining: stats.totalConflicts },
+      // Retirées, les fusions des résolveurs de format ne comptent plus comme telles.
+      stats: { ...stats, autoResolved: 0, remaining: stats.totalConflicts, byType: countByType(retracted.hunks) },
       validation: { ...validation, isValid: false },
     };
   }
@@ -650,6 +651,7 @@ export async function resolveAsync(
         ...result.stats,
         autoResolved: 0,
         remaining: result.stats.totalConflicts,
+        byType: countByType(retracted.hunks),
       },
       validation: {
         ...result.validation,
