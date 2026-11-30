@@ -8,4 +8,11 @@ describe("t — positional interpolation", () => {
       "Rebase task/x onto main, then fast-forward main.",
     );
   });
+
+  it("inserts an argument holding $ patterns as text", () => {
+    // `$'`, `$&` and `$$` would be replacement patterns for a string replacement.
+    expect(t("settings.git.templateImportFailed", "~/tmpl$'x.txt $& $$")).toBe(
+      "Could not import the commit template: ~/tmpl$'x.txt $& $$",
+    );
+  });
 });

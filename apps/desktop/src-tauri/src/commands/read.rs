@@ -2725,17 +2725,35 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     if path.is_absolute() {
         return Ok(Some(raw));
     }
-    // Relative: from the top of the working tree (the cwd itself in a bare
-    // repository, which has none).
-    let top = git_cmd()
+    // Relative: from the top of the working tree. With none, only a bare
+    // repository falls back on its own directory; any other failure
+    // (dubious ownership, a cwd inside `.git`) is git's error, not a guess.
+    let toplevel = git_cmd()
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| cwd.to_string());
+        .map_err(|e| e.to_string())?;
+    let shown = String::from_utf8_lossy(&toplevel.stdout).trim().to_string();
+    let top = if toplevel.status.success() && !shown.is_empty() {
+        shown
+    } else {
+        let bare = git_cmd()
+            .args(["rev-parse", "--is-bare-repository"])
+            .current_dir(cwd)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true");
+        if !bare {
+            let stderr = String::from_utf8_lossy(&toplevel.stderr).trim().to_string();
+            return Err(if stderr.is_empty() {
+                "git rev-parse --show-toplevel failed".to_string()
+            } else {
+                stderr
+            });
+        }
+        cwd.to_string()
+    };
     Ok(Some(
         std::path::Path::new(&top)
             .join(path)

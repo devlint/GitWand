@@ -255,4 +255,24 @@ describe("parity: read-commit-template", () => {
     // The OS error text differs between Rust and Node; the path is shared.
     expect(node.error.split(": ")[0]).toBe(rust.error.split(": ")[0]);
   });
+
+  it("refuses an empty cwd with Rust's message on both sides", async () => {
+    const rust = probe("   ");
+    const node = await nodeReadTemplate(dev, "   ");
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe("invalid cwd: cwd must not be empty");
+    expect(node.error).toBe(rust.error);
+  });
+
+  it.skipIf(process.platform === "win32")("joins a relative template onto a bare repository's own directory", async () => {
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-bare-")));
+    repos.push(bare);
+    execFileSync("git", ["init", "-q", "--bare", bare]);
+    execFileSync("git", ["-C", bare, "config", "commit.template", "missing.txt"]);
+    const rust = probe(bare);
+    const node = await nodeReadTemplate(dev, bare);
+    const prefix = `Failed to read commit template ${bare}/missing.txt: `;
+    expect(rust.error.startsWith(prefix), rust.error).toBe(true);
+    expect(node.error.startsWith(prefix), node.error).toBe(true);
+  });
 });

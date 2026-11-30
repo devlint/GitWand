@@ -89,7 +89,10 @@ function t(key: LocaleKey, ...args: Array<string | number>): string {
   // Replace {0}, {1}, ... with positional args
   let result = value;
   for (let i = 0; i < args.length; i++) {
-    result = result.replaceAll(`{${i}}`, String(args[i]));
+    // A function, not a string: `$&`, `$'` or `$$` in an argument (a path, a
+    // git message) are text, not replacement patterns.
+    const value = String(args[i]);
+    result = result.replaceAll(`{${i}}`, () => value);
   }
   return result;
 }

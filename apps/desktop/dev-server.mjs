@@ -6019,10 +6019,20 @@ async function handleRequest(req, res) {
     // unset; any other failure (an unknown `~user`) is an error.
     // -> { path: string | null } | { error }
     function devCommitTemplatePath(rawCwd) {
-      // As Rust's `safe_repo_path(cwd.trim(), ".")`: an existing absolute
-      // path, canonicalized (so the bare-repository fallback below matches
-      // Rust's), with Rust's io wording for the usual failures.
-      const cwd = String(rawCwd).trim();
+      // Rust's io wording (`e.to_string()`) for the usual POSIX failures; any
+      // other keeps Node's message (the two differ there).
+      const RUST_IO = {
+        ENOENT: "No such file or directory",
+        ENOTDIR: "Not a directory",
+        EACCES: "Permission denied",
+        ELOOP: "Too many levels of symbolic links",
+        ENAMETOOLONG: "File name too long",
+      };
+      const ioWording = (e) =>
+        RUST_IO[e.code] && typeof e.errno === "number" ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})` : e.message;
+      // As Rust's `safe_repo_dir(cwd)`: an existing absolute directory,
+      // canonicalized (so the bare-repository fallback below matches Rust's).
+      const cwd = typeof rawCwd === "string" ? rawCwd.trim() : "";
       if (!cwd) return { error: "invalid cwd: cwd must not be empty" };
       // Absolute as Rust's `Path::is_absolute`: on Windows a drive or UNC
       // prefix is required (`/foo` and `\\foo` are rooted, not absolute).
@@ -6034,21 +6044,11 @@ async function handleRequest(req, res) {
         at = realpathSync(cwd);
         if (!statSync(at).isDirectory()) return { error: "invalid cwd: not a directory" };
       } catch (e) {
-        // Rust's io wording for the usual POSIX failures; any other keeps
-        // Node's message (the two differ there).
-        const RUST_IO = {
-          ENOENT: "No such file or directory",
-          ENOTDIR: "Not a directory",
-          EACCES: "Permission denied",
-          ELOOP: "Too many levels of symbolic links",
-          ENAMETOOLONG: "File name too long",
-        };
-        const why = RUST_IO[e.code] && typeof e.errno === "number" ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})` : e.message;
-        return { error: `invalid cwd: cwd does not resolve: ${why}` };
+        return { error: `invalid cwd: cwd does not resolve: ${ioWording(e)}` };
       }
       const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: at, encoding: "utf-8" });
-      // git could not be run at all: its spawn error, as Rust's `e.to_string()`.
-      if (r.error) return { error: r.error.message };
+      // git could not be run at all: its spawn error, in Rust's wording.
+      if (r.error) return { error: ioWording(r.error) };
       if (r.status !== 0) {
         if (r.status === 1) return { path: null };
         // Never an empty message, with Rust's fallbacks.
@@ -6059,18 +6059,32 @@ async function handleRequest(req, res) {
       const raw = (r.stdout || "").trim();
       if (!raw) return { path: null };
       if (absolute(raw)) return { path: raw };
+      // Relative: from the top of the working tree. With none, only a bare
+      // repository falls back on its own directory; any other failure is
+      // git's error, as in Rust.
       const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
-      const top = t.status === 0 && (t.stdout || "").trim() ? t.stdout.trim() : at;
-      // As Rust's `Path::join`: the raw components, not normalized (`..` is
-      // left to the OS, which follows symlinks), with one separator. On
-      // Windows a rooted `/foo` keeps only the drive of `top` (`C:/foo`), and
-      // either separator ends `top`.
-      if (process.platform === "win32" && /^[\\/]/.test(raw)) {
-        const drive = /^[A-Za-z]:/.exec(top)?.[0] ?? "";
-        return { path: drive + raw };
+      if (t.error) return { error: ioWording(t.error) };
+      let top = t.status === 0 ? (t.stdout || "").trim() : "";
+      if (!top) {
+        const b = spawnSync(GIT, ["rev-parse", "--is-bare-repository"], { cwd: at, encoding: "utf-8" });
+        if (!(b.status === 0 && (b.stdout || "").trim() === "true")) {
+          return { error: (t.stderr || "").trim() || "git rev-parse --show-toplevel failed" };
+        }
+        top = at;
       }
-      const endsWithSep = process.platform === "win32" ? /[\\/]$/.test(top) : top.endsWith(sep);
-      return { path: endsWithSep ? top + raw : top + sep + raw };
+      // As Rust's `Path::join`: the raw components, not normalized (`..` is
+      // left to the OS, which follows symlinks), with one separator.
+      if (process.platform === "win32") {
+        // A prefix of its own (`D:foo`, `\\\\srv\\share`) replaces `top`; a
+        // rooted `/foo` keeps only `top`'s prefix (its drive or UNC share).
+        if (/^[A-Za-z]:|^[\\/]{2}/.test(raw)) return { path: raw };
+        if (/^[\\/]/.test(raw)) {
+          const prefix = /^[\\/]{2}[^\\/]+[\\/][^\\/]+|^[A-Za-z]:/.exec(top)?.[0] ?? "";
+          return { path: prefix + raw };
+        }
+        return { path: /[\\/]$/.test(top) ? top + raw : top + sep + raw };
+      }
+      return { path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
     // POST /api/git-commit-template-path  { cwd } -> { path: string | null }
@@ -6078,8 +6092,8 @@ async function handleRequest(req, res) {
     // fetched this path since the feature shipped while no route existed, so
     // it 404'd under dev:web; found by the command-registry audit.
     if (url.pathname === "/api/git-commit-template-path" && req.method === "POST") {
+      // An empty cwd gets Rust's message from devCommitTemplatePath.
       const { cwd } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       const found = devCommitTemplatePath(cwd);
       if (found.error !== undefined) return jsonResponse(req, res, { error: found.error }, 400);
       return jsonResponse(req, res, { path: found.path });
@@ -6089,8 +6103,8 @@ async function handleRequest(req, res) {
     // Mirrors commands::read::read_commit_template: the path comes from git
     // config, never from the client, and only a small regular file is read.
     if (url.pathname === "/api/read-commit-template" && req.method === "POST") {
+      // An empty cwd gets Rust's message from devCommitTemplatePath.
       const { cwd } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       const found = devCommitTemplatePath(cwd);
       if (found.error !== undefined) return jsonResponse(req, res, { error: found.error }, 400);
       const path = found.path;
