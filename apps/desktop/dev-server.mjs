@@ -1438,10 +1438,11 @@ function combinedApplyBudget(diffs, steps, fallback, budget) {
  * `combinedGitVersion`, asked once: the dev-server's git does not change
  * while it runs (Rust's `cached_git_version`).
  */
-let gitVersionAsked = null;
-function gitVersionOnce() {
-  gitVersionAsked ??= combinedGitVersion();
-  return gitVersionAsked;
+let gitVersionKnown = null;
+async function gitVersionOnce() {
+  // A failed answer is not kept: a passing spawn failure is asked again.
+  gitVersionKnown ??= await combinedGitVersion();
+  return gitVersionKnown;
 }
 
 /** `git version 2.39.3 (Apple Git-146)` → `[2, 39]` (`stack::guard`). */
@@ -6038,6 +6039,14 @@ async function handleRequest(req, res) {
         : e.message;
     }
 
+    // As Rust's `git_config_failure`: the error of a `git config` that failed
+    // otherwise than "unset" (exit 1): git's stderr, never an empty message.
+    function devGitConfigFailure(r) {
+      const stderr = (r.stderr || "").trim();
+      if (stderr) return stderr;
+      return r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}`;
+    }
+
     // The commit template's path as git resolves it, like Rust's
     // `commit_template_path_inner`: `git config --path` expands `~/` and
     // `~user/` as `git commit` does; a relative path is relative to the top of
@@ -6090,10 +6099,7 @@ async function handleRequest(req, res) {
       if (r.status !== 0) {
         // Unset, or an `:(optional)` file that does not exist: nothing to import.
         if (r.status === 1) return { configDir, path: null };
-        // Never an empty message, with Rust's fallbacks.
-        const stderr = (r.stderr || "").trim();
-        if (stderr) return { error: stderr };
-        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
+        return { error: devGitConfigFailure(r) };
       }
       // Only the line ending git prints: spaces of a quoted value are the path's.
       const raw = withoutLineEnd(r.stdout);
@@ -6125,9 +6131,7 @@ async function handleRequest(req, res) {
       if (r.error) return { error: rustIoWording(r.error) };
       if (r.status !== 0) {
         if (r.status === 1) return { entry: null };
-        const stderr = (r.stderr || "").trim();
-        if (stderr) return { error: stderr };
-        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
+        return { error: devGitConfigFailure(r) };
       }
       const last = (r.stdout || "").split("\0").filter((e) => e !== "").pop();
       if (last === undefined) return { entry: null };
@@ -6187,9 +6191,7 @@ async function handleRequest(req, res) {
       if (r.error) return { error: rustIoWording(r.error) };
       if (r.status !== 0) {
         if (r.status === 1) return { verbose: false };
-        const stderr = (r.stderr || "").trim();
-        if (stderr) return { error: stderr };
-        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
+        return { error: devGitConfigFailure(r) };
       }
       const value = (r.stdout || "").trim();
       if (value === "true") return { verbose: true };

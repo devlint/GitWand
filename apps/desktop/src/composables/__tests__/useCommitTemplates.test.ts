@@ -96,6 +96,16 @@ describe("importFromGitMessage", () => {
     expect(tmpl?.body).toBe("  - item  \n\n\n\nFooter");
   });
 
+  it("with commit.cleanup=verbatim, keeps the subject's trailing spaces", async () => {
+    expect((await imported("Subject  \n\nBody\n", "#", "verbatim"))?.subject).toBe("Subject  ");
+    expect((await imported("Subject  \n\nBody\n", "#"))?.subject).toBe("Subject");
+  });
+
+  it("trims only the whitespace git trims (no-break space and vertical tab are text)", async () => {
+    const tmpl = await imported("Subject\n\nItem \nTab\t\n　\nVT\u000b\n", "#");
+    expect(tmpl?.body).toBe("Item \nTab\n　\nVT\u000b");
+  });
+
   it("cuts everything when the template starts with the scissors line", async () => {
     const tmpl = await imported(`# ${SCISSORS}\nSubject\n`, "#", "scissors");
     expect(tmpl?.subject).toBe("");

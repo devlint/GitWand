@@ -91,18 +91,22 @@ export async function importFromGitMessage(cwd: string): Promise<string | null> 
   const lines = content
     .split(/\r?\n/)
     .filter((l) => cleanup !== "strip" || prefix === null || !l.startsWith(prefix));
-  const nonEmpty = lines.findIndex((l) => l.trim().length > 0);
-  const subject = nonEmpty >= 0 ? lines[nonEmpty].trimEnd() : "";
+  // Whitespace as git's cleanup counts it: space, tab, CR, LF only (a no-break
+  // space or a vertical tab is text it keeps).
+  const isBlank = (l: string) => /^[ \t\r\n]*$/.test(l);
+  const trimEndGit = (l: string) => l.replace(/[ \t\r\n]+$/, "");
+  const nonEmpty = lines.findIndex((l) => !isBlank(l));
+  // `verbatim` keeps trailing whitespace, on the subject too.
+  const subject = nonEmpty < 0 ? "" : cleanup === "verbatim" ? lines[nonEmpty] : trimEndGit(lines[nonEmpty]);
   // The body as git's cleanup leaves it: except in `verbatim`, trailing
   // whitespace goes and runs of blank lines become one; indentation stays.
   // Blank lines around it go in every mode: it fills a field of its own.
   let bodyLines = lines.slice(nonEmpty + 1);
   if (cleanup !== "verbatim") {
     bodyLines = bodyLines
-      .map((l) => l.trimEnd())
+      .map(trimEndGit)
       .filter((l, i, all) => l !== "" || i === 0 || all[i - 1] !== "");
   }
-  const isBlank = (l: string) => l.trim() === "";
   while (bodyLines.length > 0 && isBlank(bodyLines[0])) bodyLines.shift();
   while (bodyLines.length > 0 && isBlank(bodyLines[bodyLines.length - 1])) bodyLines.pop();
   const body = bodyLines.join("\n");

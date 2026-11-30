@@ -2671,7 +2671,8 @@ pub struct CommitTemplateFile {
 /// path here, from git config, means the webview never names an arbitrary file
 /// to read: only the one git itself points at.
 ///
-/// Up to six git processes in a row: run off the async runtime's workers.
+/// Several git processes in a row (the repository's base, the template's
+/// path, its comment and cleanup config): run off the async runtime's workers.
 #[tauri::command]
 pub(crate) async fn read_commit_template(
     cwd: String,
@@ -2743,14 +2744,7 @@ fn last_config_entry(dir: &str, pattern: &str) -> Result<ConfigEntry, String> {
         if output.status.code() == Some(1) {
             return Ok(None);
         }
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if !stderr.is_empty() {
-            return Err(stderr);
-        }
-        return Err(match output.status.code() {
-            Some(code) => format!("git config exited with {code}"),
-            None => "git config was killed by a signal".to_string(),
-        });
+        return Err(git_config_failure(&output));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     Ok(stdout
@@ -2778,14 +2772,7 @@ fn commit_verbose_inner(dir: &str) -> Result<bool, String> {
         if output.status.code() == Some(1) {
             return Ok(false);
         }
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if !stderr.is_empty() {
-            return Err(stderr);
-        }
-        return Err(match output.status.code() {
-            Some(code) => format!("git config exited with {code}"),
-            None => "git config was killed by a signal".to_string(),
-        });
+        return Err(git_config_failure(&output));
     }
     let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Ok(match value.as_str() {
@@ -2793,6 +2780,20 @@ fn commit_verbose_inner(dir: &str) -> Result<bool, String> {
         "false" => false,
         n => n.parse::<i64>().is_ok_and(|n| n > 0),
     })
+}
+
+/// The error of a `git config` that failed otherwise than "unset" (exit 1):
+/// git's stderr, never an empty message (the Settings import shows it). The
+/// dev-server's `devGitConfigFailure` words it the same.
+fn git_config_failure(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        return stderr;
+    }
+    match output.status.code() {
+        Some(code) => format!("git config exited with {code}"),
+        None => "git config was killed by a signal".to_string(),
+    }
 }
 
 /// A git config entry as [`last_config_entry`] answers it.
@@ -2834,23 +2835,26 @@ fn comment_keys_pattern(modern: bool) -> &'static str {
     }
 }
 
-/// The version of the git GitWand runs, asked once per git binary (the
-/// binary can be changed in Settings; its version does not change under it).
+/// The version of the git GitWand runs, asked once per git binary name (it
+/// can be changed in Settings). A failed answer is not kept, so a passing
+/// spawn failure is asked again; a git upgraded in place under the same name
+/// is seen after a restart.
 fn cached_git_version() -> Option<(u32, u32)> {
     use std::sync::{Mutex, OnceLock};
-    type Seen = Option<(String, Option<(u32, u32)>)>;
+    /// The git binary's name and the version it answered.
+    type Seen = Option<(String, (u32, u32))>;
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
 
     let binary = crate::git::cmd::git_binary();
     let seen = SEEN.get_or_init(|| Mutex::new(None));
     if let Some((bin, version)) = seen.lock().unwrap().as_ref() {
         if *bin == binary {
-            return *version;
+            return Some(*version);
         }
     }
-    let version = crate::stack::guard::git_version();
+    let version = crate::stack::guard::git_version()?;
     *seen.lock().unwrap() = Some((binary, version));
-    version
+    Some(version)
 }
 
 /// The comment prefix, `commit.verbose` and the cleanup mode `git commit`
@@ -3002,15 +3006,7 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<(String, String)>, Str
             // Unset, or an `:(optional)` file that does not exist: nothing to import.
             return Ok(None);
         }
-        // Never an empty message: the Settings import shows it.
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if !stderr.is_empty() {
-            return Err(stderr);
-        }
-        return Err(match output.status.code() {
-            Some(code) => format!("git config exited with {code}"),
-            None => "git config was killed by a signal".to_string(),
-        });
+        return Err(git_config_failure(&output));
     }
 
     // Only the line ending git prints: spaces of a quoted value are the path's.
