@@ -2795,10 +2795,6 @@ fn commit_verbose_inner(dir: &str) -> Result<bool, String> {
     })
 }
 
-/// The comment prefix, `commit.verbose` and the cleanup mode `git commit`
-/// applies to an edited template in this repository, read where the
-/// template's path was (see [`CommitTemplateFile`]).
-///
 /// A git config entry as [`last_config_entry`] answers it.
 type ConfigEntry = Option<(String, Option<String>)>;
 
@@ -2838,6 +2834,29 @@ fn comment_keys_pattern(modern: bool) -> &'static str {
     }
 }
 
+/// The version of the git GitWand runs, asked once per git binary (the
+/// binary can be changed in Settings; its version does not change under it).
+fn cached_git_version() -> Option<(u32, u32)> {
+    use std::sync::{Mutex, OnceLock};
+    type Seen = Option<(String, Option<(u32, u32)>)>;
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
+
+    let binary = crate::git::cmd::git_binary();
+    let seen = SEEN.get_or_init(|| Mutex::new(None));
+    if let Some((bin, version)) = seen.lock().unwrap().as_ref() {
+        if *bin == binary {
+            return *version;
+        }
+    }
+    let version = crate::stack::guard::git_version();
+    *seen.lock().unwrap() = Some((binary, version));
+    version
+}
+
+/// The comment prefix, `commit.verbose` and the cleanup mode `git commit`
+/// applies to an edited template in this repository, read where the
+/// template's path was (see [`CommitTemplateFile`]).
+///
 /// From git 2.45, `core.commentChar` and `core.commentString` are aliases
 /// taking a string, the last one set wins; an older git (`git_version`
 /// below 2.45) reads `core.commentChar` only (see [`comment_prefix_from`]).
@@ -2845,7 +2864,7 @@ fn comment_keys_pattern(modern: bool) -> &'static str {
 /// formats GitWand meets (`2.39.3 (Apple Git-146)`, `2.45.1.windows.1`)
 /// parse, so one that does not is a newer or custom build, not an old one.
 fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, bool, String), String> {
-    let modern = crate::stack::guard::git_version().is_none_or(|v| v >= (2, 45));
+    let modern = cached_git_version().is_none_or(|v| v >= (2, 45));
     // The comment prefix first: git reads it with the rest of its config,
     // before the cleanup mode is checked.
     let prefix = comment_prefix_from(

@@ -1434,6 +1434,16 @@ function combinedApplyBudget(diffs, steps, fallback, budget) {
   return { truncated: cut, omitted: [...omitted.values()].sort(byEntry) };
 }
 
+/**
+ * `combinedGitVersion`, asked once: the dev-server's git does not change
+ * while it runs (Rust's `cached_git_version`).
+ */
+let gitVersionAsked = null;
+function gitVersionOnce() {
+  gitVersionAsked ??= combinedGitVersion();
+  return gitVersionAsked;
+}
+
 /** `git version 2.39.3 (Apple Git-146)` → `[2, 39]` (`stack::guard`). */
 async function combinedGitVersion() {
   let out;
@@ -6012,11 +6022,6 @@ async function handleRequest(req, res) {
       return jsonResponse(req, res, { error: `git ${op} ${act} failed: ${stderr || stdout}` }, 500);
     }
 
-    // The commit template's path as git resolves it, like Rust's
-    // `commit_template_path_inner`: `git config --path` expands `~/` and
-    // `~user/` as `git commit` does; a relative path is relative to the top of
-    // the working tree (the cwd in a bare repository); exit status 1 means
-    // unset; any other failure (an unknown `~user`) is an error.
     // Rust's io wording (`e.to_string()`) for the usual POSIX failures; any
     // other keeps Node's message (the two differ there). POSIX only: on
     // Windows Node's errno is libuv's, not the OS error number.
@@ -6033,6 +6038,12 @@ async function handleRequest(req, res) {
         : e.message;
     }
 
+    // The commit template's path as git resolves it, like Rust's
+    // `commit_template_path_inner`: `git config --path` expands `~/` and
+    // `~user/` as `git commit` does; a relative path is relative to the top of
+    // the working tree (the cwd in a bare repository); exit status 1 means
+    // unset; any other failure (an unknown `~user`) is an error. With the
+    // directory git config was read from, where the rest is read too.
     // -> { configDir, path: string | null } | { error }
     function devCommitTemplatePath(rawCwd) {
       const ioWording = rustIoWording;
@@ -6134,7 +6145,7 @@ async function handleRequest(req, res) {
     // `whitespace`, `verbatim` or `scissors`; git's error for a value it
     // refuses. -> { prefix: string | null, verbose, cleanup } | { error }
     async function devTemplateCleanup(dir) {
-      const v = await combinedGitVersion();
+      const v = await gitVersionOnce();
       // An unparsable version is a current git (see Rust). The old-git branch
       // below is unit-tested on the Rust side (`comment_prefix_tests`).
       const modern = v === null || v[0] > 2 || (v[0] === 2 && v[1] >= 45);
