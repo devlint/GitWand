@@ -120,14 +120,20 @@ function detectWithoutBase(h: ClassifyInput): boolean {
 export function positionalUnion(ours: string[], theirs: string[]): string[] | null {
   const oursKey = ours.map(normalizeLine);
   const theirsKey = theirs.map(normalizeLine);
-  const pairs = lcs(oursKey, theirsKey);
+  const blank = (l: string) => l.trim() === "";
+  const exact = (p: Array<[number, number]>) =>
+    p.every(([oi, tj]) => ours[oi] === theirs[tj] || (blank(ours[oi]) && blank(theirs[tj])));
+  // Alignement normalisé d'abord (comme la détection) ; s'il apparie une
+  // variante d'espaces alors qu'une copie exacte existe, l'alignement brut
+  // les départage (les lignes non appariées restent comparées normalisées).
+  let pairs = lcs(oursKey, theirsKey);
+  if (!exact(pairs)) pairs = lcs(ours, theirs);
   // Une ancre doit être identique au caractère près : un espace de fin (saut
   // de ligne Markdown), un double espace dans une chaîne, une indentation
   // changés d'un côté seraient perdus en gardant le texte de l'autre, sans
   // base pour dire qui a changé. Seule exception : une ligne blanche (espaces
   // seuls ou vide), gardée telle que ours l'a.
-  const blank = (l: string) => l.trim() === "";
-  if (pairs.some(([oi, tj]) => ours[oi] !== theirs[tj] && !(blank(ours[oi]) && blank(theirs[tj])))) return null;
+  if (!exact(pairs)) return null;
   const matchedOurs = new Set(pairs.map(([oi]) => oi));
   const matchedTheirs = new Set(pairs.map(([, tj]) => tj));
   const oursUnmatched = new Set(oursKey.filter((_, k) => !matchedOurs.has(k)));

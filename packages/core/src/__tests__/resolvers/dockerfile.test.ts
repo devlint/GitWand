@@ -921,6 +921,12 @@ describe("Dockerfile — ordre des stages", () => {
     expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
   });
 
+  it("sans base, des stages communs dans un ordre différent ne sortent pas dans l'ordre de ours", () => {
+    const input = [`<<<<<<< ours`, `FROM n AS a`, `COPY --from=b /x /x`, `FROM n AS b`, `RUN b`, `=======`, `FROM n AS b`, `RUN b`, `FROM n AS a`, `COPY --from=b /x /x`, `>>>>>>> theirs`].join("\n");
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+
   it("chaque côté réordonne les stages autrement : pas de fusion par le résolveur", () => {
     const stageC = [`FROM n AS c`, `RUN z`];
     const input = dockerHunk(

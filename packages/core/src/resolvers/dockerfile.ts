@@ -621,6 +621,19 @@ export function tryResolveDockerfileConflict(
   oursStages.forEach((stage, idx) => oursStageMap.set(oursKeys[idx], stage));
   let theirsLeads = false;
   const hasStageBase = baseStageMap.size > 0;
+  if (!hasStageBase) {
+    // Sans base, rien ne dit qui a réordonné : des stages communs dans un
+    // ordre différent de chaque côté partent au moteur textuel au lieu de
+    // sortir dans l'ordre de ours (un `COPY --from=` pourrait viser un stage
+    // défini après lui).
+    const shared = (keys: string[]) => keys.filter((k) => oursStageMap.has(k) && theirsStageMap.has(k)).join("\u0000");
+    if (shared(oursKeys) !== shared(theirsKeys)) {
+      return {
+        lines: null,
+        reason: "[dockerfile] Without a base, the two sides list the shared stages in different orders, falling back to the textual engine.",
+      };
+    }
+  }
   if (hasStageBase) {
     const common = (key: string) => baseStageMap.has(key) && oursStageMap.has(key) && theirsStageMap.has(key);
     const order = (keys: string[]) => keys.filter(common).join("\u0000");

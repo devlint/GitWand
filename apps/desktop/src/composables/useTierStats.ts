@@ -75,12 +75,16 @@ function signature(byType: Partial<Record<string, number>>): string {
  * `llm_proposed` : les empreintes écrites depuis portent le préfixe `2|`, et
  * celles d'avant (sans préfixe) sont reconnues sous toutes leurs formes
  * possibles — k des `format_semantic` d'aujourd'hui comptés `llm_proposed`
- * autrefois, pour k de 0 à leur nombre (un fichier peut mêler les deux), et
- * m des `llm_proposed` d'aujourd'hui comptés `complex` autrefois (un vrai
- * conflit établi par un résolveur de format, sous le fallback LLM, était
- * `complex` ; il reste `llm_proposed` depuis le lot E). Le repli ne vaut que
- * pour les anciennes entrées : deux conflits réels d'un même fichier
- * enregistrés depuis restent distincts.
+ * autrefois, pour k de 0 à leur nombre (un fichier peut mêler les deux). Le
+ * repli ne vaut que pour les anciennes entrées, et une seule fois : l'entrée
+ * reconnue est remplacée par l'empreinte d'aujourd'hui, elle ne peut donc pas
+ * absorber un second conflit du fichier. Deux conflits réels d'un même
+ * fichier enregistrés depuis restent distincts.
+ *
+ * Non couvert : un vrai conflit de résolveur de format sous le fallback LLM,
+ * compté `complex` avant le lot E et `llm_proposed` depuis, est recompté une
+ * fois. Le reconnaître ferait prendre pour lui tout nouveau conflit
+ * `llm_proposed` d'un fichier dont un ancien conflit était `complex`.
  *
  * Limite acceptée : une ancienne entrée ne dit pas si son `llm_proposed`
  * était une vraie proposition du modèle ou une fusion de format. Un nouveau
@@ -93,13 +97,10 @@ function fingerprints(cwd: string, path: string, stats: MergeStats): { fp: strin
   const raw = signature(stats.byType);
   const fmt = stats.byType.format_semantic ?? 0;
   const llm = stats.byType.llm_proposed ?? 0;
-  const complex = stats.byType.complex ?? 0;
   const legacy: string[] = [];
   for (let k = 0; k <= fmt; k++) {
-    for (let m = 0; m <= llm; m++) {
-      const byType = { ...stats.byType, format_semantic: fmt - k, llm_proposed: llm - m + k, complex: complex + m };
-      legacy.push(`${cwd}|${path}|${signature(byType)}`);
-    }
+    const byType = { ...stats.byType, format_semantic: fmt - k, llm_proposed: llm + k };
+    legacy.push(`${cwd}|${path}|${signature(byType)}`);
   }
   return { fp: `2|${cwd}|${path}|${raw}`, legacy };
 }
@@ -125,7 +126,16 @@ const tierStats = computed<TierStatsView>(() => {
 function recordFile(cwd: string, path: string, stats: MergeStats): void {
   if (stats.totalConflicts === 0) return;
   const { fp, legacy } = fingerprints(cwd, path, stats);
-  if (data.value.seen.includes(fp) || legacy.some((l) => data.value.seen.includes(l))) return;
+  if (data.value.seen.includes(fp)) return;
+  const matched = legacy.find((l) => data.value.seen.includes(l));
+  if (matched !== undefined) {
+    // Ancienne entrée reconnue : déjà comptée. Elle devient l'empreinte
+    // d'aujourd'hui pour ne pas absorber un autre conflit de ce fichier.
+    const next = { ...data.value, seen: data.value.seen.map((e) => (e === matched ? fp : e)) };
+    data.value = next;
+    save(next);
+    return;
+  }
 
   const next: TierStatsData = {
     byType: { ...data.value.byType },

@@ -145,6 +145,9 @@ function heldBack(hunk: ConflictHunk, effective: ConflictHunk): ConflictHunk {
  * module importé sous deux formes). La classification textuelle — par exemple
  * `insertion_at_boundary`, qui garderait les deux lignes — ne tient plus : le
  * hunk devient `complex`, confiance nulle, comme tout conflit qui demande un humain.
+ * Avec le fallback LLM activé, il devient (ou reste) `llm_proposed`, avec
+ * l'explication et la confiance d'un vrai conflit, pour que la phase LLM le
+ * prenne.
  */
 function reclassifyFormatConflict(hunk: ConflictHunk, resolverUsed: string, reason: string): ConflictHunk {
   if (hunk.type === "complex") return hunk;
@@ -633,9 +636,15 @@ export async function resolveAsync(
   const effectiveOptions = llmEnabled
     ? { ...userOptions, refactoringAware: { ...options.refactoringAware, enabled: true } }
     : userOptions;
+  // try/finally : le drapeau est global au module ; resté levé après une
+  // exception, il ferait classer `llm_proposed` les hunks des resolve() suivants.
   if (llmEnabled) setLlmFallbackEnabled(true);
-  const result = resolve(conflictedContent, filePath, effectiveOptions);
-  if (llmEnabled) setLlmFallbackEnabled(false);
+  let result: MergeResult;
+  try {
+    result = resolve(conflictedContent, filePath, effectiveOptions);
+  } finally {
+    if (llmEnabled) setLlmFallbackEnabled(false);
+  }
 
   if (options.verbose && llmEnabled && result.resolutions.some((r) => !r.autoResolved && r.hunk.type === "llm_proposed")) {
     console.error("[GitWand] LLM fallback triggered — phase 5 waiting for unresolved llm_proposed hunks.");

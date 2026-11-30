@@ -76,3 +76,13 @@ describe("countByType", () => {
     expect(countByType([hunk("llm_proposed", "json", true)])).toEqual({ llm_proposed: 1 });
   });
 });
+
+describe("drapeau du fallback LLM", () => {
+  it("est rabaissé même si resolve() lève une exception dans resolveAsync", async () => {
+    const { isLlmFallbackEnabled } = await import("../../patterns/llm-proposed.js");
+    const endpoint = { async call() { return "CANNOT_RESOLVE"; } };
+    // Un contenu non-string fait lever resolve().
+    await expect(resolveAsync(null as unknown as string, "a.txt", { llmFallback: { enabled: true, endpoint } })).rejects.toThrow();
+    expect(isLlmFallbackEnabled()).toBe(false);
+  });
+});

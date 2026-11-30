@@ -118,8 +118,9 @@ export function assembleResolution(
     }
 
     case "insertion_at_boundary": {
-      // Résolution : base + insertions ours + insertions theirs (diff3)
-      //              ou ours + lignes de theirs absentes de ours (diff2)
+      // Résolution : diff3 — la base rejouée trou par trou, chaque côté
+      // insérant à sa position (ours d'abord au même trou) ; diff2 — union
+      // positionnelle ancrée sur les lignes communes (`positionalUnion`).
       const hasBase = hunk.baseLines.length > 0;
       let merged: string[];
       if (hasBase) {

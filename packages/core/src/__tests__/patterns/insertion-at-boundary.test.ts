@@ -329,6 +329,13 @@ describe("insertion_at_boundary : chaque insertion garde sa position", () => {
     expect(result.resolutions[0].resolvedLines).toEqual(["a", "  ", "b", "c"]);
   });
 
+  it("diff2 : une copie exacte est préférée à une variante d'espaces comme ancre", () => {
+    const input = conflict(["  x", "x", "w"], null, ["x"]);
+    const result = resolve(input, "x.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["  x", "x", "w"]);
+  });
+
   it("diff2 : une ligne hors alignement des deux côtés, à des endroits différents, n'est pas une insertion pure", () => {
     const input = conflict(["a", "}", "b"], null, ["a", "b", "}", "c"]);
     const result = resolve(input, "x.txt", { minConfidence: "medium" });

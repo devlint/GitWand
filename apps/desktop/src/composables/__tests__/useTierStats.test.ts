@@ -82,11 +82,21 @@ describe("useTierStats : déduplication", () => {
     expect(ts.tierStats.value.filesRecorded).toBe(1);
   });
 
-  it("un vrai conflit de résolveur compté complex avant le lot E (llm_proposed depuis) n'est pas recompté", () => {
+  it("une ancienne entrée reconnue ne compte qu'une fois : un second conflit du fichier est compté", () => {
+    legacyStorage(["/repo|config.json|llm_proposed:1"], { llm_proposed: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "config.json", stats({ format_semantic: 1 }));
+    ts.recordFile("/repo", "config.json", stats({ format_semantic: 1 })); // refresh
+    expect(ts.tierStats.value.filesRecorded).toBe(1);
+    ts.recordFile("/repo", "config.json", stats({ llm_proposed: 1 })); // autre conflit
+    expect(ts.tierStats.value.filesRecorded).toBe(2);
+  });
+
+  it("une ancienne entrée complex n'absorbe pas un nouveau conflit llm_proposed", () => {
     legacyStorage(["/repo|a.ts|complex:1"], { complex: 1 });
     const ts = useTierStats();
     ts.recordFile("/repo", "a.ts", stats({ llm_proposed: 1 }));
-    expect(ts.tierStats.value.filesRecorded).toBe(1);
+    expect(ts.tierStats.value.filesRecorded).toBe(2);
   });
 
   it("un fichier enregistré avant le lot E sans changement de compte n'est pas recompté", () => {
