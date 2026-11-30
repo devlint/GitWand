@@ -50,8 +50,20 @@ describe('plainText', () => {
     expect(plainText('Use `` a`b `` here, not ` alone')).toBe('Use a`b here, not alone')
   })
 
-  it('leaves no double space where marks were removed', () => {
-    expect(plainText('* one\n* two, and a * b')).toBe('one two, and a b')
+  it('drops list bullets and leaves no double space', () => {
+    expect(plainText('* one\n* two')).toBe('one two')
+  })
+
+  it('keeps asterisks that are not emphasis', () => {
+    expect(plainText('ignore fixtures/** and use 2 * 3 workers, **not** *all*')).toBe('ignore fixtures/** and use 2 * 3 workers, not all')
+  })
+
+  it('reads an escaped backtick as a backtick, not a code span', () => {
+    expect(plainText('use \\`x\\` literally')).toBe('use `x` literally')
+  })
+
+  it('reads links with brackets in the label, and reference links', () => {
+    expect(plainText('see [Merge conflict in [file]](/fix/x) and [the guide][g]')).toBe('see Merge conflict in [file] and the guide')
   })
 
   it('closes each one-letter emphasis at its own underscore', () => {

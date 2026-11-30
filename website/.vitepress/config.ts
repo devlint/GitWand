@@ -99,7 +99,9 @@ export default defineConfig({
   // signal of which pages changed. lastUpdated takes each page's date from its
   // last git commit (deploy-website.yml and the release job that redeploys the site check out with fetch-depth: 0, so the
   // full history is there) and the sitemap plugin writes it as <lastmod>.
-  // The sitemap computes that date on its own; transformPageData removes it
+  // VitePress reads all the dates in one batched git log when lastUpdated is on
+  // (cacheAllGitTimestamps), and the sitemap reads the same cache. It computes
+  // the date on its own; transformPageData removes it
   // from the page data, or the default theme would print it under every doc
   // page (and render a footer, empty on pages that have none).
   lastUpdated: true,

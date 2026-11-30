@@ -17,17 +17,23 @@ export function plainText(md: string): string {
   const text = md
     // A span opens and closes with the same run of backticks (`` a`b ``);
     // one space just inside each end is padding.
-    .replace(/(`+)([\s\S]*?)\1/g, (_m, _ticks: string, inner: string) => {
+    // (An escaped backtick, \`, opens nothing: it is read as an escape below.)
+    .replace(/(?<!\\)(`+)([\s\S]*?)\1/g, (_m, _ticks: string, inner: string) => {
       const padded = inner.length > 1 && inner.startsWith(' ') && inner.endsWith(' ')
       return `\u0000${code.push(padded ? inner.slice(1, -1) : inner) - 1}\u0000`
     })
     // A backslash escape (\*, \_, \<) is the character itself, never a mark.
     .replace(/\\([!-/:-@[-`{-~])/g, (_m, ch: string) => `\u0000${code.push(ch) - 1}\u0000`)
     .replace(/`/g, '') // an unpaired backtick
-    // A URL may hold one level of parentheses (…/wiki/Foo_(bar)).
-    .replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/g, '$1')
+    // A label may hold one level of brackets ([Merge conflict in [file]]), a
+    // URL one level of parentheses (…/wiki/Foo_(bar)); [text][ref] is text.
+    .replace(/\[((?:[^[\]]|\[[^\]]*\])+)\](?:\((?:[^()]|\([^)]*\))*\)|\[[^\]]*\])/g, '$1')
+    // A list bullet at the start of a line is not text.
+    .replace(/^[ \t]*[*+-][ \t]+/gm, '')
     .replace(/\s+/g, ' ')
-    .replace(/\*/g, '')
+    // Asterisks are emphasis only when they wrap a span (2 * 3 and fixtures/**
+    // keep theirs).
+    .replace(/(^|[^\p{L}\p{N}*])(\*{1,3})([^\s*](?:.*?[^\s*])??)\2(?![\p{L}\p{N}*])/gu, '$1$3')
     // Lazy, so `_a_ _b_` closes each span at its own underscore; a letter in
     // any script makes an underscore part of a word, as in CommonMark.
     .replace(/(^|[^\p{L}\p{N}_])(__?)(\S(?:.*?\S)??)\2(?![\p{L}\p{N}_])/gu, '$1$3')
