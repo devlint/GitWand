@@ -2729,8 +2729,9 @@ fn read_commit_template_inner(cwd: &str) -> Result<Option<CommitTemplateFile>, S
 }
 
 /// The last entry of the git config keys matching `pattern` (an extended
-/// regex on the lowercase key), read in `dir`: its key, and its value (`None`
-/// for a key written with no value). `None` when no key matches.
+/// regex on the lowercase key), read in `dir`: its key, and its value's bytes
+/// as git holds them, which need not be UTF-8 (`None` for a key written with
+/// no value). `None` when no key matches.
 fn last_config_entry(dir: &str, pattern: &str) -> Result<ConfigEntry, String> {
     use crate::git::cmd::git_cmd;
 
@@ -2746,13 +2747,16 @@ fn last_config_entry(dir: &str, pattern: &str) -> Result<ConfigEntry, String> {
         }
         return Err(git_config_failure(&output));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout
-        .split('\0')
+    Ok(output
+        .stdout
+        .split(|b| *b == 0)
         .rfind(|e| !e.is_empty())
-        .map(|last| match last.split_once('\n') {
-            Some((key, value)) => (key.to_string(), Some(value.to_string())),
-            None => (last.to_string(), None),
+        .map(|last| match last.iter().position(|b| *b == b'\n') {
+            Some(nl) => (
+                String::from_utf8_lossy(&last[..nl]).into_owned(),
+                Some(last[nl + 1..].to_vec()),
+            ),
+            None => (String::from_utf8_lossy(last).into_owned(), None),
         }))
 }
 
@@ -2797,19 +2801,21 @@ fn git_config_failure(output: &std::process::Output) -> String {
 }
 
 /// A git config entry as [`last_config_entry`] answers it.
-type ConfigEntry = Option<(String, Option<String>)>;
+type ConfigEntry = Option<(String, Option<Vec<u8>>)>;
 
 /// The comment prefix `git commit` reads from the last comment key set
 /// (`entry`), for a git that knows `core.commentString` (`modern`, 2.45+:
 /// the two keys are aliases taking a string) or not (`core.commentChar`
 /// only, one byte long). `#` when unset, `None` for `auto` (any case); git's
-/// error for a value it refuses. Pure, so the old-git rules are unit-tested
-/// even where the machine's git is recent.
+/// error for a value it refuses. Read on the value's bytes, as git does; a
+/// prefix that is not UTF-8 starts no line of a template (read as UTF-8), so
+/// it is answered as none. Pure, so the old-git rules are unit-tested even
+/// where the machine's git is recent.
 fn comment_prefix_from(entry: ConfigEntry, modern: bool) -> Result<Option<String>, String> {
     match entry {
         None => Ok(Some("#".to_string())),
         Some((key, None)) => Err(format!("missing value for '{key}'")),
-        Some((_, Some(value))) if value.eq_ignore_ascii_case("auto") => Ok(None),
+        Some((_, Some(value))) if value.eq_ignore_ascii_case(b"auto") => Ok(None),
         Some((key, Some(value))) => {
             if !modern && value.len() != 1 {
                 return Err("core.commentChar should only be one character".to_string());
@@ -2817,10 +2823,10 @@ fn comment_prefix_from(entry: ConfigEntry, modern: bool) -> Result<Option<String
             if value.is_empty() {
                 return Err(format!("{key} must have at least one character"));
             }
-            if value.contains('\n') {
+            if value.contains(&b'\n') {
                 return Err(format!("{key} cannot contain newline"));
             }
-            Ok(Some(value))
+            Ok(String::from_utf8(value).ok())
         }
     }
 }
@@ -2836,25 +2842,29 @@ fn comment_keys_pattern(modern: bool) -> &'static str {
 }
 
 /// The version of the git GitWand runs, asked once per git binary name (it
-/// can be changed in Settings). A failed answer is not kept, so a passing
-/// spawn failure is asked again; a git upgraded in place under the same name
-/// is seen after a restart.
+/// can be changed in Settings). Its answer is kept, even one that does not
+/// parse (`None`); a git that could not be run is asked again. A git
+/// upgraded in place under the same name is seen after a restart.
 fn cached_git_version() -> Option<(u32, u32)> {
     use std::sync::{Mutex, OnceLock};
     /// The git binary's name and the version it answered.
-    type Seen = Option<(String, (u32, u32))>;
+    type Seen = Option<(String, Option<(u32, u32)>)>;
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
 
     let binary = crate::git::cmd::git_binary();
     let seen = SEEN.get_or_init(|| Mutex::new(None));
     if let Some((bin, version)) = seen.lock().unwrap().as_ref() {
         if *bin == binary {
-            return Some(*version);
+            return *version;
         }
     }
-    let version = crate::stack::guard::git_version()?;
+    let output = crate::git::cmd::git_cmd().arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let version = crate::stack::guard::parse_git_version(&String::from_utf8_lossy(&output.stdout));
     *seen.lock().unwrap() = Some((binary, version));
-    Some(version)
+    version
 }
 
 /// The comment prefix, `commit.verbose` and the cleanup mode `git commit`
@@ -2880,11 +2890,11 @@ fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, bool, String), S
     let cleanup = match last_config_entry(dir, r"^commit\.cleanup$")? {
         None => "strip".to_string(),
         Some((key, None)) => return Err(format!("missing value for '{key}'")),
-        Some((_, Some(mode))) => match mode.as_str() {
+        Some((_, Some(mode))) => match String::from_utf8_lossy(&mode).as_ref() {
             // A template is loaded for the editor, where `default` strips.
             "default" | "strip" => "strip".to_string(),
-            "whitespace" | "verbatim" | "scissors" => mode,
-            _ => return Err(format!("Invalid cleanup mode {mode}")),
+            mode @ ("whitespace" | "verbatim" | "scissors") => mode.to_string(),
+            mode => return Err(format!("Invalid cleanup mode {mode}")),
         },
     };
     Ok((prefix, verbose, cleanup))
@@ -2895,7 +2905,16 @@ mod comment_prefix_tests {
     use super::*;
 
     fn entry(key: &str, value: Option<&str>) -> ConfigEntry {
-        Some((key.to_string(), value.map(str::to_string)))
+        Some((key.to_string(), value.map(|v| v.as_bytes().to_vec())))
+    }
+
+    #[test]
+    fn a_prefix_that_is_not_utf8_starts_no_line_on_both_rules() {
+        // One Latin-1 byte (`§`): git accepts it, no UTF-8 line starts with it.
+        for modern in [true, false] {
+            let raw = Some(("core.commentchar".to_string(), Some(vec![0xa7])));
+            assert_eq!(comment_prefix_from(raw, modern), Ok(None));
+        }
     }
 
     #[test]

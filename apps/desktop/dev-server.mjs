@@ -1435,14 +1435,22 @@ function combinedApplyBudget(diffs, steps, fallback, budget) {
 }
 
 /**
- * `combinedGitVersion`, asked once: the dev-server's git does not change
- * while it runs (Rust's `cached_git_version`).
+ * The dev-server's git version, asked once: its git does not change while it
+ * runs (Rust's `cached_git_version`). Its answer is kept, even one that does
+ * not parse (null); a git that could not be run is asked again.
  */
-let gitVersionKnown = null;
+let gitVersionAnswer; // undefined until git answered
 async function gitVersionOnce() {
-  // A failed answer is not kept: a passing spawn failure is asked again.
-  gitVersionKnown ??= await combinedGitVersion();
-  return gitVersionKnown;
+  if (gitVersionAnswer !== undefined) return gitVersionAnswer;
+  let out;
+  try {
+    out = await gitSpawnInput(["--version"], process.cwd());
+  } catch {
+    return null;
+  }
+  if (out.code !== 0) return null;
+  gitVersionAnswer = parseGitVersionText(out.stdout);
+  return gitVersionAnswer;
 }
 
 /** `git version 2.39.3 (Apple Git-146)` → `[2, 39]` (`stack::guard`). */
@@ -1454,7 +1462,12 @@ async function combinedGitVersion() {
     return null;
   }
   if (out.code !== 0) return null;
-  const t = out.stdout.trim();
+  return parseGitVersionText(out.stdout);
+}
+
+/** `stack::guard::parse_git_version`: `git version 2.39.3 …` → `[2, 39]`, or null. */
+function parseGitVersionText(stdout) {
+  const t = stdout.trim();
   if (!t.startsWith("git version ")) return null;
   const nums = t.slice("git version ".length).split(".");
   const num = (s) => (s !== undefined && /^\d+$/.test(s) ? Number(s) : null);
@@ -6124,20 +6137,24 @@ async function handleRequest(req, res) {
 
     // As Rust's `last_config_entry`: the last git config entry whose key
     // matches `pattern`, read in `dir`.
-    // -> { entry: { key, value: string | null } | null } | { error }
+    // -> { entry: { key, value: Buffer | null } | null } | { error }
     function devLastConfigEntry(dir, pattern) {
       // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
-      const r = spawnSync(GIT, ["config", "-z", "--get-regexp", pattern], { cwd: dir, encoding: "utf-8" });
+      // Bytes: a value need not be UTF-8 (the key is git's own, ASCII).
+      const r = spawnSync(GIT, ["config", "-z", "--get-regexp", pattern], { cwd: dir });
       if (r.error) return { error: rustIoWording(r.error) };
       if (r.status !== 0) {
         if (r.status === 1) return { entry: null };
-        return { error: devGitConfigFailure(r) };
+        return { error: devGitConfigFailure({ status: r.status, stderr: r.stderr.toString("utf-8") }) };
       }
-      const last = (r.stdout || "").split("\0").filter((e) => e !== "").pop();
-      if (last === undefined) return { entry: null };
-      const nl = last.indexOf("\n");
-      if (nl < 0) return { entry: { key: last, value: null } };
-      return { entry: { key: last.slice(0, nl), value: last.slice(nl + 1) } };
+      const out = r.stdout;
+      let end = out.length;
+      while (end > 0 && out[end - 1] === 0) end--;
+      if (end === 0) return { entry: null };
+      const last = out.subarray(out.lastIndexOf(0, end - 1) + 1, end);
+      const nl = last.indexOf(0x0a);
+      if (nl < 0) return { entry: { key: last.toString("utf-8"), value: null } };
+      return { entry: { key: last.subarray(0, nl).toString("utf-8"), value: last.subarray(nl + 1) } };
     }
 
     // As Rust's `template_cleanup_inner`: the comment prefix, `commit.verbose`
@@ -6159,12 +6176,17 @@ async function handleRequest(req, res) {
       if (c.entry) {
         const { key, value } = c.entry;
         if (value === null) return { error: `missing value for '${key}'` };
-        if (/^auto$/i.test(value)) prefix = null;
+        if (/^auto$/i.test(value.toString("latin1"))) prefix = null;
         else {
-          if (!modern && Buffer.byteLength(value) !== 1) return { error: "core.commentChar should only be one character" };
-          if (value === "") return { error: `${key} must have at least one character` };
-          if (value.includes("\n")) return { error: `${key} cannot contain newline` };
-          prefix = value;
+          if (!modern && value.length !== 1) return { error: "core.commentChar should only be one character" };
+          if (value.length === 0) return { error: `${key} must have at least one character` };
+          if (value.includes(0x0a)) return { error: `${key} cannot contain newline` };
+          // A prefix that is not UTF-8 starts no line of a UTF-8 template: none.
+          try {
+            prefix = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
+          } catch {
+            prefix = null;
+          }
         }
       }
       // Read with the rest of git's config too, before the cleanup mode.
@@ -6174,8 +6196,9 @@ async function handleRequest(req, res) {
       const m = devLastConfigEntry(dir, "^commit\\.cleanup$");
       if (m.error !== undefined) return m;
       if (!m.entry) return { prefix, verbose, cleanup: "strip" };
-      const { key, value: mode } = m.entry;
-      if (mode === null) return { error: `missing value for '${key}'` };
+      const { key, value: modeBytes } = m.entry;
+      if (modeBytes === null) return { error: `missing value for '${key}'` };
+      const mode = modeBytes.toString("utf-8");
       // A template is loaded for the editor, where `default` strips.
       if (mode === "default" || mode === "strip") return { prefix, verbose, cleanup: "strip" };
       if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix, verbose, cleanup: mode };

@@ -369,6 +369,17 @@ describe("parity: read-commit-template", () => {
     });
   }
 
+  it("answers no prefix for a comment character that is not UTF-8 (it starts no line of the template)", async () => {
+    const cwd = repoWithCommentConfig([]);
+    // One Latin-1 byte (`§`), which git accepts as core.commentChar.
+    appendFileSync(join(cwd, ".git", "config"), Buffer.from("[core]\n\tcommentChar = \xa7\n", "latin1"));
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: null, cleanup: "strip", verbose: false } });
+    expect(rust.ok, rust.error).toBe(true);
+    expect(rust.value).toEqual(node.value);
+  });
+
   it("reads the comment prefix of the repository from a subfolder too", async () => {
     const cwd = repoWithCommentConfig([["core.commentChar", ";"]]);
     const sub = join(cwd, "src");
