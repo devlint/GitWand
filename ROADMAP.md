@@ -37,8 +37,9 @@ _v3.15.0 (combined diffs, guided bisect, AI requests only to approved endpoints,
 **3.15.x — lot A: resolvers** (wrong resolutions a user can see)
 
 - _Done on `fix/resolvers-dockerfile-imports`, unreleased (detail in CHANGELOG, Unreleased)._ Dockerfile resolver: one-sided deletions, comments matched by text, theirs' reorder kept; imports resolver: every import of a module compared, `require` bindings read.
-- Textual engine, "pure insertions" pattern: the union of insertions from both sides puts them after the base lines, so in a Dockerfile an instruction inserted before `USER node` on each side lands after it (seen during the lot A review; the Dockerfile resolver now settles that case itself, but other files reach the pattern). Insert each side's lines at their position
-- Dockerfile resolver: stages come out in ours' order, so a reorder of whole stages made on theirs is lost (instructions inside a stage are handled)
+- _Done in lot E (`fix/engine-lot-e`, unreleased):_ textual engine, "pure insertions" pattern: each side's insertions now land at their position in the base (ours first where both insert at the same place), not after the last base line; the diff2 union is positional too
+- _Done in lot E:_ Dockerfile resolver: a reorder of whole named stages made on theirs is kept (same rule as the instructions of a stage: two different reorders are left to the textual engine)
+- _Done in lot E:_ tier stats: with the LLM fallback on, a hunk a format resolver merged kept the `llm_proposed` type (on purpose since #324, so a withdrawn merge still reaches the LLM) and counted in the "model" tier; `MergeStats.byType` now counts it as `format_semantic` while the resolver's merge stands
 
 **3.15.x — lot B: test net** (before v4.0 moves code)
 
