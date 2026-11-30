@@ -14,20 +14,30 @@ import { applyAdventMeta, applyShareImage } from './advent-page'
 // in its frontmatter (compare/index.md).
 const componentPages = new Set<string>()
 
-/** The sidebar label of the page at `url` (https://gitwand.app/…), if any. */
+/**
+ * The sidebar label of the page at `url` (https://gitwand.app/…), if any.
+ * Links are compared without `.md`/`.html`, with a group's `base` applied.
+ */
 function sidebarLabel(siteConfig: { site: { themeConfig: any } }, url: string): string | undefined {
-  const path = url.replace('https://gitwand.app', '')
-  const walk = (items: any[]): string | undefined => {
+  const norm = (link: string) => link.replace(/\.(md|html)$/, '').replace(/\/index$/, '/')
+  const path = norm(url.replace('https://gitwand.app', ''))
+  const walk = (items: any[], base = ''): string | undefined => {
     for (const item of items ?? []) {
-      if (item.link === path && typeof item.text === 'string') return item.text
-      const found = item.items ? walk(item.items) : undefined
+      const itemBase = item.base ?? base
+      if (typeof item.link === 'string' && typeof item.text === 'string' && norm(itemBase + item.link) === path) return item.text
+      const found = item.items ? walk(item.items, itemBase) : undefined
       if (found) return found
     }
     return undefined
   }
   const sidebar = siteConfig.site.themeConfig?.sidebar
   if (!sidebar) return undefined
-  return walk(Array.isArray(sidebar) ? sidebar : Object.values(sidebar).flat())
+  if (Array.isArray(sidebar)) return walk(sidebar)
+  for (const value of Object.values(sidebar) as any[]) {
+    const found = Array.isArray(value) ? walk(value) : walk(value?.items ?? [], value?.base ?? '')
+    if (found) return found
+  }
+  return undefined
 }
 
 export default defineConfig({
@@ -282,6 +292,14 @@ export default defineConfig({
         { '@type': 'ListItem', position: 2, name: section, item: `https://gitwand.app/${segment}/` },
       ]
       if (!isSectionIndex) {
+        const label = segment === 'blog' ? undefined : sidebarLabel(siteConfig, canonicalUrl)
+        if (segment !== 'blog' && !label && !pageData.frontmatter.breadcrumb) {
+          // Not fatal: the crumb falls back to the (long) title. Said aloud so a
+          // page missing from its sidebar, or a link the lookup cannot match,
+          // does not go unnoticed.
+          console.warn(`[breadcrumb] no sidebar label for ${pageData.relativePath}, using its title`)
+        }
+        const crumbName = pageData.frontmatter.breadcrumb || label || pageData.title || pageData.frontmatter.title
         itemListElement.push({
           '@type': 'ListItem',
           position: 3,
@@ -289,9 +307,7 @@ export default defineConfig({
           // results (long): the crumb takes the page's sidebar label. A blog
           // post keeps its title (its sidebar label is a shortened, versioned
           // form). `breadcrumb:` in the frontmatter wins either way.
-          name: pageData.frontmatter.breadcrumb
-            || (segment === 'blog' ? undefined : sidebarLabel(siteConfig, canonicalUrl))
-            || pageData.title || pageData.frontmatter.title,
+          name: crumbName,
           item: canonicalUrl,
         })
       }
@@ -384,7 +400,7 @@ export default defineConfig({
         {
           text: 'Guide',
           items: [
-            { text: 'Overview', link: '/guide/' },
+            { text: 'All guides', link: '/guide/' },
             { text: 'Getting Started', link: '/guide/getting-started' },
             { text: 'Desktop App', link: '/guide/desktop' },
             { text: 'CLI', link: '/guide/cli' },
@@ -400,7 +416,7 @@ export default defineConfig({
         {
           text: 'Reference',
           items: [
-            { text: 'Overview', link: '/reference/' },
+            { text: 'All references', link: '/reference/' },
             { text: 'Core API', link: '/reference/core-api' },
             { text: 'Configuration', link: '/reference/config' },
             { text: 'CLI Commands', link: '/reference/cli-commands' },
