@@ -315,6 +315,12 @@ describe("parity: read-commit-template", () => {
     }
   });
 
+  /** Git 2.45 or later: `core.commentString`, and its wording for a refused value. */
+  const gitHasCommentString = (() => {
+    const [, major, minor] = /(\d+)\.(\d+)/.exec(execFileSync("git", ["--version"], { encoding: "utf-8" })) ?? [];
+    return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 45);
+  })();
+
   /** A repo with a `.gitmessage` template and these `git config` pairs. */
   function repoWithCommentConfig(pairs) {
     const cwd = repoWithTemplate(".gitmessage");
@@ -365,14 +371,15 @@ describe("parity: read-commit-template", () => {
     ["a value holding a newline", (cwd) => execFileSync("git", ["-C", cwd, "config", "core.commentString", "a\nb"]), "core.commentstring cannot contain newline"],
     ["a key with no value", (cwd) => appendFileSync(join(cwd, ".git", "config"), "[core]\n\tcommentChar\n"), "missing value for 'core.commentchar'"],
   ]) {
-    it(`refuses ${label} with git's message on both sides`, async () => {
+    // Git 2.45+ refuses these values as it reads any config (the template's
+    // path already), with a `fatal:` line naming the file. An older git
+    // words them otherwise ("should only be one character") and has no
+    // `core.commentString`: the case is git 2.45+ only.
+    it.skipIf(!gitHasCommentString)(`refuses ${label} with git's message on both sides`, async () => {
       const cwd = repoWithCommentConfig([]);
       edit(cwd);
       const rust = probe(cwd);
       const node = await nodeReadTemplate(dev, cwd);
-      // Git 2.45+ refuses the value as it reads any config (the template's
-      // path already), with a `fatal:` line naming the file; an older git
-      // reads it, and the comment prefix step answers git's own words.
       expect(node.ok).toBe(false);
       expect(node.error).toContain(message);
       expect(rust.ok).toBe(false);

@@ -5126,9 +5126,10 @@ export async function gitConfigIdentity(cwd: string): Promise<[string, string]> 
 export interface CommitTemplateFile {
   content: string;
   /**
-   * What starts a comment line `git commit` strips (`core.commentChar` /
-   * `core.commentString`, `#` when unset). Null for `auto`: git then picks a
-   * character no line starts with, so no line of the template is a comment.
+   * What starts the template lines `git commit` strips (`core.commentChar` /
+   * `core.commentString`, `#` when unset). Null when it strips none: `auto`
+   * (git picks a character no line starts with), or a `commit.cleanup` that
+   * keeps comments (`whitespace`, `verbatim`, `scissors`).
    */
   commentPrefix: string | null;
 }
