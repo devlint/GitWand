@@ -14,6 +14,11 @@ describe("previewOperation", () => {
     expect(chosen).toEqual({ error: expect.stringContaining("--onto=<ref>") });
   });
 
+  it("an option with a value wins over an empty or bare one", () => {
+    expect(previewOperation(parseArgs(["preview", "--onto=", "--branch=feature/x"]).flags)).toEqual({ operation: "merge", ref: "feature/x" });
+    expect(previewOperation(parseArgs(["preview", "--onto="]).flags)).toEqual({ error: expect.stringContaining("--onto= is empty") });
+  });
+
   it("asks for an operation when none is given", () => {
     expect(previewOperation(parseArgs(["preview", "--json"]).flags)).toEqual({ error: expect.stringContaining("specify") });
   });

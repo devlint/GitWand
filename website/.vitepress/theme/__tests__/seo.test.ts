@@ -94,6 +94,15 @@ describe('plainText', () => {
     expect(plainText('Press <kbd>Ctrl</kbd>+<kbd>S</kbd>.')).toBe('Press Ctrl+S.')
   })
 
+  it('keeps a <placeholder> written outside code, decodes every entity', () => {
+    expect(plainText('Run git show :1:<path> to print the base')).toBe('Run git show :1:<path> to print the base')
+    expect(plainText('<span>a&nbsp;b</span> &#x2014; ok')).toBe('a b \u2014 ok')
+  })
+
+  it('keeps backslashes in the text', () => {
+    expect(plainText('`C:\\temp` and C:\\\\x')).toBe('C:\\temp and C:\\x')
+  })
+
   it('keeps link syntax inside code', () => {
     expect(plainText('Write `[label](url)` in the body')).toBe('Write [label](url) in the body')
   })

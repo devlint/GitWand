@@ -7,7 +7,13 @@ import MarkdownIt from 'markdown-it'
 // rendered (then stripped), not escaped into the text.
 const md = new MarkdownIt({ html: true })
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
+// Tags removed from the rendered text. Anything else that looks like a tag is
+// prose (a `<path>` placeholder written outside code) and stays as text.
+const HTML_TAGS = new Set([
+  'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'del', 'div', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'hr', 'i', 'img', 'kbd', 'li', 'mark', 'ol', 'p', 'pre', 's', 'small', 'span', 'strong', 'sub', 'sup',
+  'table', 'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul',
+])
 
 /**
  * Markdown to plain text, as the page shows it: rendered by markdown-it (the
@@ -20,8 +26,12 @@ export function plainText(src: string): string {
   return md
     .render(src)
     .replace(/<\/(?:p|li|h[1-6]|pre|blockquote|tr|th|td)>|<br\s*\/?>/g, ' ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&(amp|lt|gt|quot|#39);/g, (_m, name: string) => ENTITIES[name])
+    .replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g, (tag, name: string) => (HTML_TAGS.has(name.toLowerCase()) ? '' : tag))
+    // Every entity, named or numeric (&nbsp; in raw HTML too); unescapeAll also
+    // reads backslash escapes, which the rendered text no longer has: its
+    // backslashes are doubled so they come back as they were.
+    .replace(/\\/g, '\\\\')
+    .replace(/[\s\S]*/, (text) => md.utils.unescapeAll(text))
     .replace(/\s+/g, ' ')
     .trim()
 }

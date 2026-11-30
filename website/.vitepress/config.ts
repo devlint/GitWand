@@ -109,6 +109,13 @@ export default defineConfig({
   sitemap: {
     hostname: 'https://gitwand.app',
     transformItems(items) {
+      // componentPages is filled by transformPageData, which VitePress runs on
+      // every page, in this process, before the sitemap. If that ever stops
+      // being true the set is empty: fail the build rather than give the
+      // component pages a stale <lastmod> again without a word.
+      if (componentPages.size === 0) {
+        throw new Error('[sitemap] no component page was seen by transformPageData; the <lastmod> rule for them cannot apply')
+      }
       return items.map((item) => {
         // Same key as componentPages, whatever cleanUrls says (.html or not).
         if (!componentPages.has(item.url.replace(/\.html$/, ''))) return item

@@ -261,13 +261,17 @@ export function previewOperation(
     ["commit", "cherry-pick", "<sha>"],
     ["branch", "merge", "<name>"],
   ] as const;
-  for (const [name, operation, placeholder] of options) {
+  // An option with a value wins over one given without (a script passing an
+  // empty `--onto=` next to `--branch=x` still previews the merge).
+  for (const [name, operation] of options) {
     const value = flags[name];
-    if (value === undefined) continue;
-    if (typeof value !== "string" || value === "") {
+    if (typeof value === "string" && value !== "") return { operation, ref: value };
+  }
+  for (const [name, , placeholder] of options) {
+    if (flags[name] === true) {
       return { error: `--${name} needs a value: write --${name}=${placeholder} (with "=", not a space).` };
     }
-    return { operation, ref: value };
+    if (flags[name] === "") return { error: `--${name}= is empty: give it a value (--${name}=${placeholder}).` };
   }
   return { error: "specify --onto=<ref>, --commit=<sha>, or --branch=<name>." };
 }
