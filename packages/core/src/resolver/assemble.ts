@@ -153,7 +153,7 @@ export function assembleResolution(
         if (!union) {
           return {
             lines: null,
-            reason: "Pure insertions (diff2 heuristic): a line both sides share is indented differently on each side, so the union cannot keep both. Manual resolution required.",
+            reason: "Pure insertions (diff2 heuristic): a line both sides share is indented differently on each side, or the same line sits at different places on each side, so the union cannot keep both. Manual resolution required.",
           };
         }
         merged = union;

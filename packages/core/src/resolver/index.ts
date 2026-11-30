@@ -463,8 +463,11 @@ export function resolve(
 
     const autoResolved = resolvedLines !== null;
 
-    // v1.4 — Incrémenter le compteur de hunks complexes non résolus pour fileFrequency
-    if (!autoResolved && hunk.type === "complex") {
+    // v1.4 — Incrémenter le compteur de hunks complexes non résolus pour fileFrequency.
+    // `llm_proposed` est ce que devient `complex` quand le fallback LLM est
+    // activé (y compris un vrai conflit établi par un résolveur de format) : il
+    // compte de même, sinon le fallback relâcherait la pénalité des hunks suivants.
+    if (!autoResolved && (hunk.type === "complex" || hunk.type === "llm_proposed")) {
       priorComplexHunks++;
     }
 

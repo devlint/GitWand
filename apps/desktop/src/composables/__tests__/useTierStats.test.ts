@@ -82,6 +82,13 @@ describe("useTierStats : déduplication", () => {
     expect(ts.tierStats.value.filesRecorded).toBe(1);
   });
 
+  it("un vrai conflit de résolveur compté complex avant le lot E (llm_proposed depuis) n'est pas recompté", () => {
+    legacyStorage(["/repo|a.ts|complex:1"], { complex: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "a.ts", stats({ llm_proposed: 1 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(1);
+  });
+
   it("un fichier enregistré avant le lot E sans changement de compte n'est pas recompté", () => {
     legacyStorage(["/repo|a.ts|complex:2", "/repo|b.json|format_semantic:1"], { complex: 2, format_semantic: 1 });
     const ts = useTierStats();
