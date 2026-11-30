@@ -5122,13 +5122,46 @@ export async function gitConfigIdentity(cwd: string): Promise<[string, string]> 
   return res.json();
 }
 
+/** A commit template as `git commit` would load it. */
+export interface CommitTemplateFile {
+  content: string;
+  /**
+   * What starts a comment line for `git commit` (`core.commentChar` /
+   * `core.commentString`, `#` when unset). Null for `auto`: git picks a
+   * character no line starts with, so no line is a comment, nor a scissors
+   * line.
+   */
+  commentPrefix: string | null;
+  /**
+   * `commit.cleanup` as `git commit` applies it to an edited template:
+   * `strip` (also for `default` or unset: comment lines dropped),
+   * `whitespace` / `verbatim` (kept), `scissors` (kept, and the message cut
+   * at the scissors line).
+   */
+  cleanup: CommitCleanup;
+  /**
+   * `commit.verbose` (true, or a number above 0): `git commit` then cuts the
+   * edited message at the scissors line whatever the cleanup mode.
+   */
+  verbose: boolean;
+}
+
+export type CommitCleanup = "strip" | "whitespace" | "verbatim" | "scissors";
+
+const COMMIT_CLEANUPS: readonly string[] = ["strip", "whitespace", "verbatim", "scissors"];
+
 /**
  * Read the commit.template configured for the repo, or null if unset. The
  * backend resolves the path from git config itself: the template usually
  * lives outside the repo (`~/.gitmessage`), where `readFile` refuses to read.
  */
-export async function readCommitTemplate(cwd: string): Promise<string | null> {
-  if (isTauri()) return tauriInvoke<string | null>("read_commit_template", { cwd });
+export async function readCommitTemplate(cwd: string): Promise<CommitTemplateFile | null> {
+  if (isTauri()) {
+    // Checked like the dev-server's answer: an app and a webview out of step
+    // fail here with a clear message, not deep in the import.
+    const found = await tauriInvoke<unknown>("read_commit_template", { cwd });
+    return found === null ? null : commitTemplateAnswer(found);
+  }
   const res = await devFetch(`${DEV_SERVER}/api/read-commit-template`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -5140,7 +5173,30 @@ export async function readCommitTemplate(cwd: string): Promise<string | null> {
   if (typeof data !== "object" || data === null || !("content" in data)) {
     throw new Error("read_commit_template: unexpected answer");
   }
-  return data.content ?? null;
+  if (data.content === null) return null;
+  return commitTemplateAnswer(data);
+}
+
+/** `data` as a `CommitTemplateFile`, or an error naming the command. */
+function commitTemplateAnswer(found: unknown): CommitTemplateFile {
+  const data = found as Record<string, unknown> | null;
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    typeof data.content !== "string" ||
+    !(typeof data.commentPrefix === "string" || data.commentPrefix === null) ||
+    typeof data.cleanup !== "string" ||
+    !COMMIT_CLEANUPS.includes(data.cleanup) ||
+    typeof data.verbose !== "boolean"
+  ) {
+    throw new Error("read_commit_template: unexpected answer");
+  }
+  return {
+    content: data.content,
+    commentPrefix: data.commentPrefix,
+    cleanup: data.cleanup as CommitCleanup,
+    verbose: data.verbose,
+  };
 }
 
 // ─── Re-exports from per-domain sub-modules (v2.11) ──────────────────────────

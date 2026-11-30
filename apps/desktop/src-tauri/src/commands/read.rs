@@ -2643,15 +2643,47 @@ pub(crate) async fn git_config_identity(cwd: String) -> Result<(String, String),
 /// templates are a few lines; anything bigger is not one.
 const MAX_COMMIT_TEMPLATE_BYTES: u64 = 64 * 1024;
 
+/// A commit template as `git commit` would load it.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitTemplateFile {
+    /// The file's text, as read.
+    pub content: String,
+    /// What starts a comment line for `git commit`: `core.commentChar` /
+    /// `core.commentString` (`#` when unset). `None` for `auto`, where git
+    /// picks a character no line of the message starts with: no line of the
+    /// template is a comment, nor a scissors line.
+    pub comment_prefix: Option<String>,
+    /// `commit.cleanup` as `git commit` applies it to an edited template:
+    /// `strip` (also for `default` or unset: comment lines dropped),
+    /// `whitespace` or `verbatim` (kept), `scissors` (kept, and the message
+    /// cut at the scissors line).
+    pub cleanup: String,
+    /// `commit.verbose` (true, or a number above 0): `git commit` then cuts
+    /// the edited message at the scissors line whatever the cleanup mode.
+    pub verbose: bool,
+}
+
 /// Read the commit.template configured for the repo. `None` when unset.
 ///
 /// The template usually lives outside the repository (`~/.gitmessage`), which
 /// `read_file` refuses — it only reads inside a git working tree. Resolving the
 /// path here, from git config, means the webview never names an arbitrary file
 /// to read: only the one git itself points at.
+///
+/// Several git processes in a row (the repository's base, the template's
+/// path, its comment and cleanup config): run off the async runtime's workers.
 #[tauri::command]
-pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, String> {
-    let Some(path) = commit_template_path_inner(&cwd)? else {
+pub(crate) async fn read_commit_template(
+    cwd: String,
+) -> Result<Option<CommitTemplateFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || read_commit_template_inner(&cwd))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn read_commit_template_inner(cwd: &str) -> Result<Option<CommitTemplateFile>, String> {
+    let Some((path, config_dir)) = commit_template_path_inner(cwd)? else {
         return Ok(None);
     };
     use std::io::Read;
@@ -2681,12 +2713,332 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
         return Err(not_small());
     }
     // As `read_to_string`: a file that is not valid UTF-8 is refused.
-    String::from_utf8(bytes).map(Some).map_err(|_| {
+    let content = String::from_utf8(bytes).map_err(|_| {
         fail(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "stream did not contain valid UTF-8",
         ))
+    })?;
+    let (comment_prefix, verbose, cleanup) = template_cleanup_inner(&config_dir, &content)?;
+    Ok(Some(CommitTemplateFile {
+        content,
+        comment_prefix,
+        cleanup,
+        verbose,
+    }))
+}
+
+/// Every entry of the git config keys matching `pattern` (an extended regex
+/// on the lowercase key), read in `dir`, in git's order (the last one wins):
+/// its key, and its value's bytes as git holds them, which need not be UTF-8
+/// (`None` for a key written with no value). `git commit` checks each of them
+/// as it reads its config, not only the last one.
+fn config_entries(dir: &str, pattern: &str) -> Result<Vec<ConfigItem>, String> {
+    use crate::git::cmd::git_cmd;
+
+    // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
+    let output = git_cmd()
+        .args(["config", "-z", "--get-regexp", pattern])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        if output.status.code() == Some(1) {
+            return Ok(Vec::new());
+        }
+        return Err(git_config_failure(&output));
+    }
+    Ok(output
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|e| !e.is_empty())
+        .map(|entry| match entry.iter().position(|b| *b == b'\n') {
+            Some(nl) => (
+                String::from_utf8_lossy(&entry[..nl]).into_owned(),
+                Some(entry[nl + 1..].to_vec()),
+            ),
+            None => (String::from_utf8_lossy(entry).into_owned(), None),
+        })
+        .collect())
+}
+
+/// `commit.verbose` as `git commit` reads it (a bool or a number, the last one
+/// set; above 0 is verbose), normalized by `git config --bool-or-int`
+/// (the spelling older gits know too; `--type=` is git 2.18+), whose error is
+/// git's for a value it cannot read.
+fn commit_verbose_inner(dir: &str) -> Result<bool, String> {
+    use crate::git::cmd::git_cmd;
+
+    let output = git_cmd()
+        .args(["config", "--bool-or-int", "--get", "commit.verbose"])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        if output.status.code() == Some(1) {
+            return Ok(false);
+        }
+        return Err(git_config_failure(&output));
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(match value.as_str() {
+        "true" => true,
+        "false" => false,
+        n => n.parse::<i64>().is_ok_and(|n| n > 0),
     })
+}
+
+/// The error of a `git config` that failed otherwise than "unset" (exit 1):
+/// git's stderr, never an empty message (the Settings import shows it). The
+/// dev-server's `devGitConfigFailure` words it the same.
+fn git_config_failure(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        return stderr;
+    }
+    match output.status.code() {
+        Some(code) => format!("git config exited with {code}"),
+        None => "git config was killed by a signal".to_string(),
+    }
+}
+
+/// A git config entry as [`config_entries`] answers it: key, value bytes.
+type ConfigItem = (String, Option<Vec<u8>>);
+
+/// One entry, or none when the keys are unset.
+type ConfigEntry = Option<ConfigItem>;
+
+/// The comment prefix `git commit` reads from the last comment key set
+/// (`entry`), for a git that knows `core.commentString` (`modern`, 2.45+:
+/// the two keys are aliases taking a string) or not (`core.commentChar`
+/// only, one byte long). `#` when unset, `None` for `auto` (any case); git's
+/// error for a value it refuses. Read on the value's bytes, as git does; a
+/// prefix that is not UTF-8 starts no line of a template (read as UTF-8), so
+/// it is answered as none. Pure, so the old-git rules are unit-tested even
+/// where the machine's git is recent.
+fn comment_prefix_from(entry: ConfigEntry, modern: bool) -> Result<Option<String>, String> {
+    match entry {
+        None => Ok(Some("#".to_string())),
+        Some((key, None)) => Err(format!("missing value for '{key}'")),
+        Some((_, Some(value))) if value.eq_ignore_ascii_case(b"auto") => Ok(None),
+        Some((key, Some(value))) => {
+            if !modern && value.len() != 1 {
+                return Err("core.commentChar should only be one character".to_string());
+            }
+            if value.is_empty() {
+                return Err(format!("{key} must have at least one character"));
+            }
+            if value.contains(&b'\n') {
+                return Err(format!("{key} cannot contain newline"));
+            }
+            Ok(String::from_utf8(value).ok())
+        }
+    }
+}
+
+/// The comment keys a git reads: both from 2.45, `core.commentChar` only
+/// before.
+fn comment_keys_pattern(modern: bool) -> &'static str {
+    if modern {
+        r"^core\.comment(char|string)$"
+    } else {
+        r"^core\.commentchar$"
+    }
+}
+
+/// The version of the git GitWand runs, asked once per git binary name (it
+/// can be changed in Settings). Its answer is kept, even one that does not
+/// parse (`None`); a git that could not be run is asked again. A git
+/// upgraded in place under the same name is seen after a restart.
+fn cached_git_version() -> Option<(u32, u32)> {
+    use std::sync::{Mutex, OnceLock};
+    /// The git binary's name and the version it answered.
+    type Seen = Option<(String, Option<(u32, u32)>)>;
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
+
+    let binary = crate::git::cmd::git_binary();
+    let seen = SEEN.get_or_init(|| Mutex::new(None));
+    if let Some((bin, version)) = seen.lock().unwrap().as_ref() {
+        if *bin == binary {
+            return *version;
+        }
+    }
+    let output = crate::git::cmd::git_cmd().arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let version = crate::stack::guard::parse_git_version(&String::from_utf8_lossy(&output.stdout));
+    *seen.lock().unwrap() = Some((binary, version));
+    version
+}
+
+/// The comment prefix, `commit.verbose` and the cleanup mode `git commit`
+/// applies to an edited template in this repository, read where the
+/// template's path was (see [`CommitTemplateFile`]).
+///
+/// From git 2.45, `core.commentChar` and `core.commentString` are aliases
+/// taking a string, the last one set wins; an older git (`git_version`
+/// below 2.45) reads `core.commentChar` only (see [`comment_prefix_from`]).
+/// A `git --version` that does not parse is taken as a current git: the
+/// formats GitWand meets (`2.39.3 (Apple Git-146)`, `2.45.1.windows.1`)
+/// parse, so one that does not is a newer or custom build, not an old one.
+///
+/// Each key's entries are checked in git's order, the last one wins; across
+/// keys the order is fixed (comment keys, `commit.verbose`, `commit.cleanup`),
+/// so with two bad keys the error named may be another than git's first one.
+fn template_cleanup_inner(
+    dir: &str,
+    content: &str,
+) -> Result<(Option<String>, bool, String), String> {
+    let modern = cached_git_version().is_none_or(|v| v >= (2, 45));
+    // The comment prefix first: git reads it with the rest of its config,
+    // before the cleanup mode is checked.
+    let mut prefix = comment_prefix_from(None, modern)?;
+    let mut auto = false;
+    for entry in config_entries(dir, comment_keys_pattern(modern))? {
+        auto = entry
+            .1
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case(b"auto"));
+        prefix = comment_prefix_from(Some(entry), modern)?;
+    }
+    // Read with the rest of git's config too, before the cleanup mode.
+    let verbose = commit_verbose_inner(dir)?;
+    // A key with no value is refused wherever it is; only the last value's
+    // mode is checked, as `git commit` reads it once the config is read.
+    let entries = config_entries(dir, r"^commit\.cleanup$")?;
+    if let Some((key, _)) = entries.iter().find(|(_, value)| value.is_none()) {
+        return Err(format!("missing value for '{key}'"));
+    }
+    let cleanup = match entries.into_iter().last() {
+        None => "strip".to_string(),
+        Some((key, None)) => return Err(format!("missing value for '{key}'")),
+        Some((_, Some(mode))) => match String::from_utf8_lossy(&mode).as_ref() {
+            // A template is loaded for the editor, where `default` strips.
+            "default" | "strip" => "strip".to_string(),
+            mode @ ("whitespace" | "verbatim" | "scissors") => mode.to_string(),
+            mode => return Err(format!("Invalid cleanup mode {mode}")),
+        },
+    };
+    // `auto` picks its character once the config is read, from the template.
+    if auto && !auto_comment_char_free(content) {
+        return Err(
+            "unable to select a comment character that is not used\nin the current commit message"
+                .to_string(),
+        );
+    }
+    Ok((prefix, verbose, cleanup))
+}
+
+/// Whether `core.commentChar=auto` finds a character for `message`, as git's
+/// `adjust_comment_line_char` does: `#` when the message holds none, else the
+/// first of `#;@!$%^&|:` that starts no line (git stops on none left).
+fn auto_comment_char_free(message: &str) -> bool {
+    const CANDIDATES: &[u8] = b"#;@!$%^&|:";
+    let bytes = message.as_bytes();
+    if !bytes.contains(&b'#') {
+        return true;
+    }
+    let mut used = [false; CANDIDATES.len()];
+    let mut mark = |b: u8| {
+        if let Some(i) = CANDIDATES.iter().position(|c| *c == b) {
+            used[i] = true;
+        }
+    };
+    if let Some(&first) = bytes.first() {
+        mark(first);
+    }
+    for pair in bytes.windows(2) {
+        if pair[0] == b'\n' || pair[0] == b'\r' {
+            mark(pair[1]);
+        }
+    }
+    used.iter().any(|u| !u)
+}
+
+#[cfg(test)]
+mod comment_prefix_tests {
+    use super::*;
+
+    fn entry(key: &str, value: Option<&str>) -> ConfigEntry {
+        Some((key.to_string(), value.map(|v| v.as_bytes().to_vec())))
+    }
+
+    #[test]
+    fn auto_finds_a_character_unless_every_candidate_starts_a_line() {
+        assert!(auto_comment_char_free("Subject\n; no hash at all\n"));
+        assert!(auto_comment_char_free("# hint\nSubject\n"));
+        let all = "Subject\n# a\n; b\n@ c\n! d\n$ e\n% f\n^ g\n& h\n| i\n: j\n";
+        assert!(!auto_comment_char_free(all));
+        // After a CR too, as git reads it.
+        assert!(!auto_comment_char_free(&all.replace('\n', "\r\n")));
+        // A candidate inside a line does not count.
+        assert!(auto_comment_char_free(&all.replace("\n: j", "\nj :")));
+    }
+
+    #[test]
+    fn a_prefix_that_is_not_utf8_starts_no_line_on_both_rules() {
+        // One Latin-1 byte (`§`): git accepts it, no UTF-8 line starts with it.
+        for modern in [true, false] {
+            let raw = Some(("core.commentchar".to_string(), Some(vec![0xa7])));
+            assert_eq!(comment_prefix_from(raw, modern), Ok(None));
+        }
+    }
+
+    #[test]
+    fn both_rules_read_unset_auto_and_one_character_alike() {
+        for modern in [true, false] {
+            assert_eq!(comment_prefix_from(None, modern), Ok(Some("#".into())));
+            assert_eq!(
+                comment_prefix_from(entry("core.commentchar", Some("AUTO")), modern),
+                Ok(None)
+            );
+            assert_eq!(
+                comment_prefix_from(entry("core.commentchar", Some(";")), modern),
+                Ok(Some(";".into()))
+            );
+            assert_eq!(
+                comment_prefix_from(entry("core.commentchar", None), modern),
+                Err("missing value for 'core.commentchar'".into())
+            );
+        }
+    }
+
+    #[test]
+    fn a_current_git_takes_a_string_and_refuses_empty_or_newline() {
+        assert_eq!(
+            comment_prefix_from(entry("core.commentstring", Some("//")), true),
+            Ok(Some("//".into()))
+        );
+        assert_eq!(
+            comment_prefix_from(entry("core.commentchar", Some("")), true),
+            Err("core.commentchar must have at least one character".into())
+        );
+        assert_eq!(
+            comment_prefix_from(entry("core.commentstring", Some("a\nb")), true),
+            Err("core.commentstring cannot contain newline".into())
+        );
+    }
+
+    #[test]
+    fn an_older_git_takes_one_byte_and_reads_comment_char_only() {
+        let one = Err("core.commentChar should only be one character".to_string());
+        assert_eq!(
+            comment_prefix_from(entry("core.commentchar", Some("//")), false),
+            one
+        );
+        assert_eq!(
+            comment_prefix_from(entry("core.commentchar", Some("")), false),
+            one
+        );
+        // One character, two bytes: git before 2.45 counts bytes.
+        assert_eq!(
+            comment_prefix_from(entry("core.commentchar", Some("é")), false),
+            one
+        );
+        assert_eq!(comment_keys_pattern(false), r"^core\.commentchar$");
+        assert_eq!(comment_keys_pattern(true), r"^core\.comment(char|string)$");
+    }
 }
 
 /// `s` without the one line ending git prints after a value (`\n` or
@@ -2705,8 +3057,9 @@ fn without_line_end(s: &str) -> &str {
 /// relative to the top of the working tree, where `git commit` runs from, not
 /// to the app's working directory. Exit status 1 means the key is unset; any
 /// other failure (a `~user` that does not exist) is an error, as it is for
-/// `git commit`.
-fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
+/// `git commit`. Returned with the directory git config was read from, where
+/// the rest of the template's config is read too.
+fn commit_template_path_inner(cwd: &str) -> Result<Option<(String, String)>, String> {
     use crate::git::cmd::{git_cmd, safe_repo_dir};
 
     // The webview names the repository; it must be an existing absolute path.
@@ -2728,9 +3081,10 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     // `git config --path` runs from that base: an `:(optional)` relative
     // value is checked there (where `git commit` resolves it), not in a
     // subfolder the webview happened to name.
+    let config_dir = base.as_deref().unwrap_or(cwd).to_string();
     let output = git_cmd()
         .args(["config", "--path", "commit.template"])
-        .current_dir(base.as_deref().unwrap_or(cwd))
+        .current_dir(&config_dir)
         .output()
         .map_err(|e| e.to_string())?;
 
@@ -2739,15 +3093,7 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
             // Unset, or an `:(optional)` file that does not exist: nothing to import.
             return Ok(None);
         }
-        // Never an empty message: the Settings import shows it.
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if !stderr.is_empty() {
-            return Err(stderr);
-        }
-        return Err(match output.status.code() {
-            Some(code) => format!("git config exited with {code}"),
-            None => "git config was killed by a signal".to_string(),
-        });
+        return Err(git_config_failure(&output));
     }
 
     // Only the line ending git prints: spaces of a quoted value are the path's.
@@ -2758,15 +3104,16 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
 
     let path = std::path::Path::new(&raw);
     if path.is_absolute() {
-        return Ok(Some(raw));
+        return Ok(Some((raw, config_dir)));
     }
     let base = base?;
-    Ok(Some(
+    Ok(Some((
         std::path::Path::new(&base)
             .join(path)
             .to_string_lossy()
             .into_owned(),
-    ))
+        config_dir,
+    )))
 }
 
 /// The top of the working tree, or a bare repository's own directory; git's

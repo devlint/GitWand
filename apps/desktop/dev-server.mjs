@@ -1434,6 +1434,25 @@ function combinedApplyBudget(diffs, steps, fallback, budget) {
   return { truncated: cut, omitted: [...omitted.values()].sort(byEntry) };
 }
 
+/**
+ * The dev-server's git version, asked once: its git does not change while it
+ * runs (Rust's `cached_git_version`). Its answer is kept, even one that does
+ * not parse (null); a git that could not be run is asked again.
+ */
+let gitVersionAnswer; // undefined until git answered
+async function gitVersionOnce() {
+  if (gitVersionAnswer !== undefined) return gitVersionAnswer;
+  let out;
+  try {
+    out = await gitSpawnInput(["--version"], process.cwd());
+  } catch {
+    return null;
+  }
+  if (out.code !== 0) return null;
+  gitVersionAnswer = parseGitVersionText(out.stdout);
+  return gitVersionAnswer;
+}
+
 /** `git version 2.39.3 (Apple Git-146)` → `[2, 39]` (`stack::guard`). */
 async function combinedGitVersion() {
   let out;
@@ -1443,7 +1462,12 @@ async function combinedGitVersion() {
     return null;
   }
   if (out.code !== 0) return null;
-  const t = out.stdout.trim();
+  return parseGitVersionText(out.stdout);
+}
+
+/** `stack::guard::parse_git_version`: `git version 2.39.3 …` → `[2, 39]`, or null. */
+function parseGitVersionText(stdout) {
+  const t = stdout.trim();
   if (!t.startsWith("git version ")) return null;
   const nums = t.slice("git version ".length).split(".");
   const num = (s) => (s !== undefined && /^\d+$/.test(s) ? Number(s) : null);
@@ -6012,15 +6036,10 @@ async function handleRequest(req, res) {
       return jsonResponse(req, res, { error: `git ${op} ${act} failed: ${stderr || stdout}` }, 500);
     }
 
-    // The commit template's path as git resolves it, like Rust's
-    // `commit_template_path_inner`: `git config --path` expands `~/` and
-    // `~user/` as `git commit` does; a relative path is relative to the top of
-    // the working tree (the cwd in a bare repository); exit status 1 means
-    // unset; any other failure (an unknown `~user`) is an error.
-    // -> { path: string | null } | { error }
-    function devCommitTemplatePath(rawCwd) {
-      // Rust's io wording (`e.to_string()`) for the usual POSIX failures; any
-      // other keeps Node's message (the two differ there).
+    // Rust's io wording (`e.to_string()`) for the usual POSIX failures; any
+    // other keeps Node's message (the two differ there). POSIX only: on
+    // Windows Node's errno is libuv's, not the OS error number.
+    function rustIoWording(e) {
       const RUST_IO = {
         ENOENT: "No such file or directory",
         ENOTDIR: "Not a directory",
@@ -6028,11 +6047,28 @@ async function handleRequest(req, res) {
         ELOOP: "Too many levels of symbolic links",
         ENAMETOOLONG: "File name too long",
       };
-      // POSIX only: on Windows Node's errno is libuv's, not the OS error number.
-      const ioWording = (e) =>
-        process.platform !== "win32" && RUST_IO[e.code] && typeof e.errno === "number"
-          ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})`
-          : e.message;
+      return process.platform !== "win32" && RUST_IO[e.code] && typeof e.errno === "number"
+        ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})`
+        : e.message;
+    }
+
+    // As Rust's `git_config_failure`: the error of a `git config` that failed
+    // otherwise than "unset" (exit 1): git's stderr, never an empty message.
+    function devGitConfigFailure(r) {
+      const stderr = (r.stderr || "").trim();
+      if (stderr) return stderr;
+      return r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}`;
+    }
+
+    // The commit template's path as git resolves it, like Rust's
+    // `commit_template_path_inner`: `git config --path` expands `~/` and
+    // `~user/` as `git commit` does; a relative path is relative to the top of
+    // the working tree (the cwd in a bare repository); exit status 1 means
+    // unset; any other failure (an unknown `~user`) is an error. With the
+    // directory git config was read from, where the rest is read too.
+    // -> { configDir, path: string | null } | { error }
+    function devCommitTemplatePath(rawCwd) {
+      const ioWording = rustIoWording;
       // As Rust's `safe_repo_dir(cwd)`: an existing absolute directory,
       // canonicalized (so the bare-repository fallback below matches Rust's).
       // Not trimmed (a directory name may end with a space); blank is empty.
@@ -6069,21 +6105,19 @@ async function handleRequest(req, res) {
       const base = baseDir();
       // From that base: an `:(optional)` relative value is checked where
       // `git commit` resolves it, not in a subfolder the client named.
-      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: base.dir ?? at, encoding: "utf-8" });
+      const configDir = base.dir ?? at;
+      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: configDir, encoding: "utf-8" });
       // git could not be run at all: its spawn error, in Rust's wording.
       if (r.error) return { error: ioWording(r.error) };
       if (r.status !== 0) {
         // Unset, or an `:(optional)` file that does not exist: nothing to import.
-        if (r.status === 1) return { path: null };
-        // Never an empty message, with Rust's fallbacks.
-        const stderr = (r.stderr || "").trim();
-        if (stderr) return { error: stderr };
-        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
+        if (r.status === 1) return { configDir, path: null };
+        return { error: devGitConfigFailure(r) };
       }
       // Only the line ending git prints: spaces of a quoted value are the path's.
       const raw = withoutLineEnd(r.stdout);
-      if (!raw) return { path: null };
-      if (absolute(raw)) return { path: raw };
+      if (!raw) return { configDir, path: null };
+      if (absolute(raw)) return { configDir, path: raw };
       if (base.error !== undefined) return { error: base.error };
       const top = base.dir;
       // As Rust's `Path::join`: the raw components, not normalized (`..` is
@@ -6091,17 +6125,144 @@ async function handleRequest(req, res) {
       if (process.platform === "win32") {
         // A prefix of its own (`D:foo`, `\\\\srv\\share`) replaces `top`; a
         // rooted `/foo` keeps only `top`'s prefix (its drive or UNC share).
-        if (/^[A-Za-z]:|^[\\/]{2}/.test(raw)) return { path: raw };
+        if (/^[A-Za-z]:|^[\\/]{2}/.test(raw)) return { configDir, path: raw };
         if (/^[\\/]/.test(raw)) {
           const prefix = /^[\\/]{2}[^\\/]+[\\/][^\\/]+|^[A-Za-z]:/.exec(top)?.[0] ?? "";
-          return { path: prefix + raw };
+          return { configDir, path: prefix + raw };
         }
-        return { path: /[\\/]$/.test(top) ? top + raw : top + sep + raw };
+        return { configDir, path: /[\\/]$/.test(top) ? top + raw : top + sep + raw };
       }
-      return { path: top.endsWith(sep) ? top + raw : top + sep + raw };
+      return { configDir, path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
-    // POST /api/read-commit-template  { cwd } -> { content: string | null }
+    // As Rust's `config_entries`: every git config entry whose key matches
+    // `pattern`, read in `dir`, in git's order (the last one wins); `git
+    // commit` checks each of them, not only the last one.
+    // -> { entries: { key, value: Buffer | null }[] } | { error }
+    function devConfigEntries(dir, pattern) {
+      // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
+      // Bytes: a value need not be UTF-8 (the key is git's own, ASCII).
+      const r = spawnSync(GIT, ["config", "-z", "--get-regexp", pattern], { cwd: dir });
+      if (r.error) return { error: rustIoWording(r.error) };
+      if (r.status !== 0) {
+        if (r.status === 1) return { entries: [] };
+        return { error: devGitConfigFailure({ status: r.status, stderr: r.stderr.toString("utf-8") }) };
+      }
+      const entries = [];
+      const out = r.stdout;
+      for (let start = 0; start < out.length; ) {
+        let end = out.indexOf(0, start);
+        if (end < 0) end = out.length;
+        const entry = out.subarray(start, end);
+        start = end + 1;
+        if (entry.length === 0) continue;
+        const nl = entry.indexOf(0x0a);
+        entries.push(
+          nl < 0
+            ? { key: entry.toString("utf-8"), value: null }
+            : { key: entry.subarray(0, nl).toString("utf-8"), value: entry.subarray(nl + 1) },
+        );
+      }
+      return { entries };
+    }
+
+    // As Rust's `comment_prefix_from`: the comment prefix one entry sets.
+    // -> { prefix: string | null } | { error }
+    function devCommentPrefixFrom({ key, value }, modern) {
+      if (value === null) return { error: `missing value for '${key}'` };
+      if (/^auto$/i.test(value.toString("latin1"))) return { prefix: null };
+      if (!modern && value.length !== 1) return { error: "core.commentChar should only be one character" };
+      if (value.length === 0) return { error: `${key} must have at least one character` };
+      if (value.includes(0x0a)) return { error: `${key} cannot contain newline` };
+      // A prefix that is not UTF-8 starts no line of a UTF-8 template: none.
+      try {
+        return { prefix: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value) };
+      } catch {
+        return { prefix: null };
+      }
+    }
+
+    // As Rust's `template_cleanup_inner`: the comment prefix, `commit.verbose`
+    // and the cleanup mode `git commit` applies to an edited template, read where the
+    // template's path was. From git 2.45 `core.commentChar` and
+    // `core.commentString` are aliases, the last one set wins; an older git
+    // reads `core.commentChar` only, one byte long. `#` when unset, null for
+    // `auto` (any case); cleanup `strip` (for `default` or unset too),
+    // `whitespace`, `verbatim` or `scissors`; git's error for a value it
+    // refuses. -> { prefix: string | null, verbose, cleanup } | { error }
+    // Each key's entries are checked in git's order; across keys the order is
+    // fixed (comment keys, verbose, cleanup), as in Rust.
+    async function devTemplateCleanup(dir, content) {
+      const v = await gitVersionOnce();
+      // An unparsable version is a current git (see Rust). The old-git branch
+      // below is unit-tested on the Rust side (`comment_prefix_tests`).
+      const modern = v === null || v[0] > 2 || (v[0] === 2 && v[1] >= 45);
+      const c = devConfigEntries(dir, modern ? "^core\\.comment(char|string)$" : "^core\\.commentchar$");
+      if (c.error !== undefined) return c;
+      // Each entry is checked, as git does while it reads them; the last wins.
+      let prefix = "#";
+      let auto = false;
+      for (const entry of c.entries) {
+        auto = entry.value !== null && /^auto$/i.test(entry.value.toString("latin1"));
+        const one = devCommentPrefixFrom(entry, modern);
+        if (one.error !== undefined) return one;
+        prefix = one.prefix;
+      }
+      // `auto` picks its character once the config is read, from the template.
+      const autoFailure = () =>
+        auto && !devAutoCommentCharFree(content)
+          ? { error: "unable to select a comment character that is not used\nin the current commit message" }
+          : null;
+      // Read with the rest of git's config too, before the cleanup mode.
+      const vb = devCommitVerbose(dir);
+      if (vb.error !== undefined) return vb;
+      const verbose = vb.verbose;
+      const m = devConfigEntries(dir, "^commit\\.cleanup$");
+      if (m.error !== undefined) return m;
+      // A key with no value is refused wherever it is; only the last value's
+      // mode is checked, as `git commit` reads it once the config is read.
+      const valueless = m.entries.find((e) => e.value === null);
+      if (valueless) return { error: `missing value for '${valueless.key}'` };
+      const last = m.entries[m.entries.length - 1];
+      if (!last) return autoFailure() ?? { prefix, verbose, cleanup: "strip" };
+      const mode = last.value.toString("utf-8");
+      // A template is loaded for the editor, where `default` strips.
+      if (mode === "default" || mode === "strip") return autoFailure() ?? { prefix, verbose, cleanup: "strip" };
+      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return autoFailure() ?? { prefix, verbose, cleanup: mode };
+      return { error: `Invalid cleanup mode ${mode}` };
+    }
+
+    // As Rust's `auto_comment_char_free`: git's `adjust_comment_line_char`
+    // finds a character (`#` when the message holds none, else the first of
+    // `#;@!$%^&|:` that starts no line), or stops on none left.
+    function devAutoCommentCharFree(message) {
+      if (!message.includes("#")) return true;
+      const used = new Set([message[0]]);
+      for (let i = 0; i + 1 < message.length; i++) {
+        if (message[i] === "\n" || message[i] === "\r") used.add(message[i + 1]);
+      }
+      return [..."#;@!$%^&|:"].some((c) => !used.has(c));
+    }
+
+    // As Rust's `commit_verbose_inner`: `commit.verbose` as `git commit`
+    // reads it (a bool or a number, the last one set; above 0 is verbose),
+    // normalized by `git config --bool-or-int` (older gits know it too; `--type=` is 2.18+), whose error is git's.
+    // -> { verbose: boolean } | { error }
+    function devCommitVerbose(dir) {
+      const r = spawnSync(GIT, ["config", "--bool-or-int", "--get", "commit.verbose"], { cwd: dir, encoding: "utf-8" });
+      if (r.error) return { error: rustIoWording(r.error) };
+      if (r.status !== 0) {
+        if (r.status === 1) return { verbose: false };
+        return { error: devGitConfigFailure(r) };
+      }
+      const value = (r.stdout || "").trim();
+      if (value === "true") return { verbose: true };
+      if (value === "false") return { verbose: false };
+      return { verbose: /^[+-]?\d+$/.test(value) && Number(value) > 0 };
+    }
+
+    // POST /api/read-commit-template  { cwd }
+    //   -> { content: null } when unset, else { content, commentPrefix, cleanup, verbose }
     // Mirrors commands::read::read_commit_template: the path comes from git
     // config, never from the client, and only a small regular file is read.
     if (url.pathname === "/api/read-commit-template" && req.method === "POST") {
@@ -6134,7 +6295,9 @@ async function handleRequest(req, res) {
         } catch {
           return jsonResponse(req, res, { error: `Failed to read commit template ${path}: stream did not contain valid UTF-8` }, 400);
         }
-        return jsonResponse(req, res, { content });
+        const how = await devTemplateCleanup(found.configDir, content);
+        if (how.error !== undefined) return jsonResponse(req, res, { error: how.error }, 400);
+        return jsonResponse(req, res, { content, commentPrefix: how.prefix, cleanup: how.cleanup, verbose: how.verbose });
       } catch (e) {
         return jsonResponse(req, res, { error: `Failed to read commit template ${path}: ${e.message}` }, 400);
       } finally {
