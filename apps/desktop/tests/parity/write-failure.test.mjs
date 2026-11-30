@@ -553,7 +553,7 @@ describe("parity on failure: index, ref and submodule commands", () => {
  * `/api/git-commit-template-path`, went with its unused command in lot D;
  * read-commit-template.test.mjs pins the same path resolution.)
  */
-describe("parity: the two routes the audit found missing", () => {
+describe("parity: the git-config-identity route the audit found missing", () => {
   it("git_config_identity returns the same pair on both sides", async () => {
     const rustDir = baseRepo();
     const nodeDir = baseRepo();

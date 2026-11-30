@@ -66,7 +66,9 @@ export async function importFromGitMessage(cwd: string): Promise<string | null> 
   if (raw === null) return null;
 
   // Parse: first non-comment, non-empty line = subject; rest = body
-  const lines = raw.split("\n").filter((l) => !l.startsWith("#"));
+  // CRLF too (a template saved on Windows). Comment lines are `#` ones:
+  // `core.commentChar` is not read here (see ROADMAP).
+  const lines = raw.split(/\r?\n/).filter((l) => !l.startsWith("#"));
   const nonEmpty = lines.findIndex((l) => l.trim().length > 0);
   const subject = nonEmpty >= 0 ? lines[nonEmpty].trimEnd() : "";
   const body = lines

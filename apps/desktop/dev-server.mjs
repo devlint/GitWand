@@ -10,7 +10,7 @@
 
 import { createServer } from "node:http";
 import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, chmodSync, watch } from "node:fs";
+import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
 import { resolve, join, dirname, basename, sep, isAbsolute, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Socket } from "node:net";
@@ -6052,10 +6052,28 @@ async function handleRequest(req, res) {
       } catch (e) {
         return { error: `invalid cwd: cwd does not resolve: ${ioWording(e)}` };
       }
-      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: at, encoding: "utf-8" });
+      // The directory a relative template is relative to, as Rust's
+      // `repo_base_dir`: the top of the working tree, or a bare repository's
+      // own directory; git's error otherwise (used only for a relative value).
+      const baseDir = () => {
+        const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
+        if (t.error) return { error: ioWording(t.error) };
+        const shown = t.status === 0 ? withoutLineEnd(t.stdout) : "";
+        if (shown) return { dir: shown };
+        const b = spawnSync(GIT, ["rev-parse", "--is-bare-repository"], { cwd: at, encoding: "utf-8" });
+        const d = spawnSync(GIT, ["rev-parse", "--absolute-git-dir"], { cwd: at, encoding: "utf-8" });
+        const gitDir = d.status === 0 ? withoutLineEnd(d.stdout) : "";
+        if (b.status === 0 && (b.stdout || "").trim() === "true" && gitDir) return { dir: gitDir };
+        return { error: (t.stderr || "").trim() || "git rev-parse --show-toplevel failed" };
+      };
+      const base = baseDir();
+      // From that base: an `:(optional)` relative value is checked where
+      // `git commit` resolves it, not in a subfolder the client named.
+      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: base.dir ?? at, encoding: "utf-8" });
       // git could not be run at all: its spawn error, in Rust's wording.
       if (r.error) return { error: ioWording(r.error) };
       if (r.status !== 0) {
+        // Unset, or an `:(optional)` file that does not exist: nothing to import.
         if (r.status === 1) return { path: null };
         // Never an empty message, with Rust's fallbacks.
         const stderr = (r.stderr || "").trim();
@@ -6066,22 +6084,8 @@ async function handleRequest(req, res) {
       const raw = withoutLineEnd(r.stdout);
       if (!raw) return { path: null };
       if (absolute(raw)) return { path: raw };
-      // Relative: from the top of the working tree. With none, only a bare
-      // repository falls back on its own directory; any other failure is
-      // git's error, as in Rust.
-      const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
-      if (t.error) return { error: ioWording(t.error) };
-      let top = t.status === 0 ? withoutLineEnd(t.stdout) : "";
-      if (!top) {
-        // A bare repository: its own directory (not the cwd, maybe a subfolder).
-        const b = spawnSync(GIT, ["rev-parse", "--is-bare-repository"], { cwd: at, encoding: "utf-8" });
-        const d = spawnSync(GIT, ["rev-parse", "--absolute-git-dir"], { cwd: at, encoding: "utf-8" });
-        const gitDir = d.status === 0 ? withoutLineEnd(d.stdout) : "";
-        if (!(b.status === 0 && (b.stdout || "").trim() === "true" && gitDir)) {
-          return { error: (t.stderr || "").trim() || "git rev-parse --show-toplevel failed" };
-        }
-        top = gitDir;
-      }
+      if (base.error !== undefined) return { error: base.error };
+      const top = base.dir;
       // As Rust's `Path::join`: the raw components, not normalized (`..` is
       // left to the OS, which follows symlinks), with one separator.
       if (process.platform === "win32") {
@@ -6107,12 +6111,21 @@ async function handleRequest(req, res) {
       if (found.error !== undefined) return jsonResponse(req, res, { error: found.error }, 400);
       const path = found.path;
       if (path === null) return jsonResponse(req, res, { content: null });
+      // As Rust: opened once (non-blocking, so a FIFO does not hang the
+      // open), checked and read through that descriptor, never past the cap.
+      const MAX = 64 * 1024;
+      let fd = null;
       try {
-        const st = statSync(path);
-        if (!st.isFile() || st.size > 64 * 1024) {
-          return jsonResponse(req, res, { error: `Commit template is not a small regular file: ${path}` }, 400);
-        }
-        const bytes = readFileSync(path);
+        fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+        const st = fstatSync(fd);
+        const notSmall = () =>
+          jsonResponse(req, res, { error: `Commit template is not a small regular file: ${path}` }, 400);
+        if (!st.isFile() || st.size > MAX) return notSmall();
+        const buf = Buffer.alloc(MAX + 1);
+        let n = 0;
+        for (let got; n < buf.length && (got = readSync(fd, buf, n, buf.length - n, null)) > 0; ) n += got;
+        if (n > MAX) return notSmall();
+        const bytes = buf.subarray(0, n);
         // As Rust's `read_to_string`: refuse a file that is not valid UTF-8
         // (no U+FFFD substitution), and keep a BOM as it is.
         let content;
@@ -6124,6 +6137,8 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, { content });
       } catch (e) {
         return jsonResponse(req, res, { error: `Failed to read commit template ${path}: ${e.message}` }, 400);
+      } finally {
+        if (fd !== null) closeSync(fd);
       }
     }
 

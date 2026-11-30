@@ -2654,17 +2654,39 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
     let Some(path) = commit_template_path_inner(&cwd)? else {
         return Ok(None);
     };
-    let meta = std::fs::metadata(&path)
-        .map_err(|e| format!("Failed to read commit template {}: {}", path, e))?;
-    if !meta.is_file() || meta.len() > MAX_COMMIT_TEMPLATE_BYTES {
-        return Err(format!(
-            "Commit template is not a small regular file: {}",
-            path
-        ));
+    use std::io::Read;
+
+    let fail = |e: std::io::Error| format!("Failed to read commit template {}: {}", path, e);
+    let not_small = || format!("Commit template is not a small regular file: {}", path);
+    // Opened once, then checked and read through that handle: a file swapped
+    // or grown after the check is not read past the cap. Non-blocking on Unix,
+    // so a FIFO put in its place does not hang the open.
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
     }
-    std::fs::read_to_string(&path)
-        .map(Some)
-        .map_err(|e| format!("Failed to read commit template {}: {}", path, e))
+    let file = options.open(&path).map_err(fail)?;
+    let meta = file.metadata().map_err(fail)?;
+    if !meta.is_file() || meta.len() > MAX_COMMIT_TEMPLATE_BYTES {
+        return Err(not_small());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_COMMIT_TEMPLATE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(fail)?;
+    if bytes.len() as u64 > MAX_COMMIT_TEMPLATE_BYTES {
+        return Err(not_small());
+    }
+    // As `read_to_string`: a file that is not valid UTF-8 is refused.
+    String::from_utf8(bytes).map(Some).map_err(|_| {
+        fail(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        ))
+    })
 }
 
 /// `s` without the one line ending git prints after a value (`\n` or
@@ -2696,15 +2718,26 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     let cwd_display = crate::worktree::hooks::display_path(&canon);
     let cwd = cwd_display.as_str();
 
+    // The directory a relative template is relative to: the top of the
+    // working tree, or a bare repository's own directory
+    // (`--absolute-git-dir`, not the cwd, which may be a subfolder of it).
+    // Any other failure (dubious ownership, a cwd inside `.git`) is git's
+    // error, used only if the template turns out to be relative.
+    let base = repo_base_dir(cwd);
+
+    // `git config --path` runs from that base: an `:(optional)` relative
+    // value is checked there (where `git commit` resolves it), not in a
+    // subfolder the webview happened to name.
     let output = git_cmd()
         .args(["config", "--path", "commit.template"])
-        .current_dir(cwd)
+        .current_dir(base.as_deref().unwrap_or(cwd))
         .output()
         .map_err(|e| e.to_string())?;
 
     if !output.status.success() {
         if output.status.code() == Some(1) {
-            return Ok(None); // Not configured — not an error
+            // Unset, or an `:(optional)` file that does not exist: nothing to import.
+            return Ok(None);
         }
         // Never an empty message: the Settings import shows it.
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -2727,52 +2760,55 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     if path.is_absolute() {
         return Ok(Some(raw));
     }
-    // Relative: from the top of the working tree. With none, only a bare
-    // repository falls back, on its own directory (`--absolute-git-dir`, not
-    // the cwd, which may be a subfolder of it); any other failure (dubious
-    // ownership, a cwd inside `.git`) is git's error, not a guess.
+    let base = base?;
+    Ok(Some(
+        std::path::Path::new(&base)
+            .join(path)
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
+/// The top of the working tree, or a bare repository's own directory; git's
+/// error otherwise.
+fn repo_base_dir(cwd: &str) -> Result<String, String> {
+    use crate::git::cmd::git_cmd;
+
     let toplevel = git_cmd()
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .output()
         .map_err(|e| e.to_string())?;
     let shown = without_line_end(&String::from_utf8_lossy(&toplevel.stdout)).to_string();
-    let top = if toplevel.status.success() && !shown.is_empty() {
-        shown
-    } else {
-        let bare = git_cmd()
-            .args(["rev-parse", "--is-bare-repository"])
-            .current_dir(cwd)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true");
-        let git_dir = git_cmd()
-            .args(["rev-parse", "--absolute-git-dir"])
-            .current_dir(cwd)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| without_line_end(&String::from_utf8_lossy(&o.stdout)).to_string())
-            .filter(|d| !d.is_empty());
-        match (bare, git_dir) {
-            (true, Some(dir)) => dir,
-            _ => {
-                let stderr = String::from_utf8_lossy(&toplevel.stderr).trim().to_string();
-                return Err(if stderr.is_empty() {
-                    "git rev-parse --show-toplevel failed".to_string()
-                } else {
-                    stderr
-                });
-            }
+    if toplevel.status.success() && !shown.is_empty() {
+        return Ok(shown);
+    }
+    let bare = git_cmd()
+        .args(["rev-parse", "--is-bare-repository"])
+        .current_dir(cwd)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true");
+    let git_dir = git_cmd()
+        .args(["rev-parse", "--absolute-git-dir"])
+        .current_dir(cwd)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| without_line_end(&String::from_utf8_lossy(&o.stdout)).to_string())
+        .filter(|d| !d.is_empty());
+    match (bare, git_dir) {
+        (true, Some(dir)) => Ok(dir),
+        _ => {
+            let stderr = String::from_utf8_lossy(&toplevel.stderr).trim().to_string();
+            Err(if stderr.is_empty() {
+                "git rev-parse --show-toplevel failed".to_string()
+            } else {
+                stderr
+            })
         }
-    };
-    Ok(Some(
-        std::path::Path::new(&top)
-            .join(path)
-            .to_string_lossy()
-            .into_owned(),
-    ))
+    }
 }
 
 // ─── Tests — Conflict Predictor (rebase / cherry-pick) ───────────────

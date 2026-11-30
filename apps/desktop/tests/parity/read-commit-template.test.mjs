@@ -301,4 +301,17 @@ describe("parity: read-commit-template", () => {
     expect(node).toEqual({ ok: true, value: { content: "Trailing space\n" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
+
+  it("checks an :(optional) relative template at the top of the repository, from a subfolder too", async () => {
+    const cwd = repoWithTemplate(":(optional).gitmessage");
+    writeFileSync(join(cwd, ".gitmessage"), "Optional\n", "utf-8");
+    const sub = join(cwd, "sub");
+    mkdirSync(sub);
+    for (const at of [cwd, sub]) {
+      const rust = probe(at);
+      const node = await nodeReadTemplate(dev, at);
+      expect(node).toEqual({ ok: true, value: { content: "Optional\n" } });
+      expect(rust).toMatchObject({ ok: true, value: node.value });
+    }
+  });
 });
