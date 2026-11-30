@@ -12,7 +12,7 @@
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -83,7 +83,7 @@ describe("parity: read-commit-template", () => {
     execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Subject\n\n# Why:\n# Refs: #\n" } });
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n\n# Why:\n# Refs: #\n", commentPrefix: "#" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -92,7 +92,7 @@ describe("parity: read-commit-template", () => {
     const cwd = repoWithTemplate("~/.gitmessage");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "From home\n" } });
+    expect(node).toEqual({ ok: true, value: { content: "From home\n", commentPrefix: "#" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -144,7 +144,7 @@ describe("parity: read-commit-template", () => {
     for (const at of [cwd, sub]) {
       const rust = probe(at);
       const node = await nodeReadTemplate(dev, at);
-      expect(node).toEqual({ ok: true, value: { content: "Relative\n" } });
+      expect(node).toEqual({ ok: true, value: { content: "Relative\n", commentPrefix: "#" } });
       expect(rust).toMatchObject({ ok: true, value: node.value });
     }
   });
@@ -169,7 +169,7 @@ describe("parity: read-commit-template", () => {
     execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n" } });
+    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n", commentPrefix: "#" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -284,7 +284,7 @@ describe("parity: read-commit-template", () => {
     writeFileSync(join(cwd, " spaced.txt"), "Spaced\n", "utf-8");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Spaced\n" } });
+    expect(node).toEqual({ ok: true, value: { content: "Spaced\n", commentPrefix: "#" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -298,7 +298,7 @@ describe("parity: read-commit-template", () => {
     writeFileSync(join(cwd, ".gitmessage"), "Trailing space\n", "utf-8");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n" } });
+    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n", commentPrefix: "#" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -310,8 +310,67 @@ describe("parity: read-commit-template", () => {
     for (const at of [cwd, sub]) {
       const rust = probe(at);
       const node = await nodeReadTemplate(dev, at);
-      expect(node).toEqual({ ok: true, value: { content: "Optional\n" } });
+      expect(node).toEqual({ ok: true, value: { content: "Optional\n", commentPrefix: "#" } });
       expect(rust).toMatchObject({ ok: true, value: node.value });
     }
   });
+
+  /** A repo with a `.gitmessage` template and these `git config` pairs. */
+  function repoWithCommentConfig(pairs) {
+    const cwd = repoWithTemplate(".gitmessage");
+    writeFileSync(join(cwd, ".gitmessage"), "Subject\n", "utf-8");
+    for (const [key, value] of pairs) execFileSync("git", ["-C", cwd, "config", "--add", key, value]);
+    return cwd;
+  }
+
+  for (const [label, pairs, prefix] of [
+    ["core.commentChar", [["core.commentChar", ";"]], ";"],
+    ["a core.commentString of several characters", [["core.commentString", "//"]], "//"],
+    ["the last of the two aliases (commentString set last)", [["core.commentChar", ";"], ["core.commentString", "//"]], "//"],
+    ["the last of the two aliases (commentChar set last)", [["core.commentString", "//"], ["core.commentChar", ";"]], ";"],
+    ["the last of a key set twice", [["core.commentChar", ";"], ["core.commentChar", "%"]], "%"],
+    ["a value with leading spaces, kept", [["core.commentString", "  ;"]], "  ;"],
+    ["auto, as null", [["core.commentChar", "auto"]], null],
+    ["AUTO, as null too", [["core.commentString", "AUTO"]], null],
+  ]) {
+    it(`answers the comment prefix from ${label} on both sides`, async () => {
+      const cwd = repoWithCommentConfig(pairs);
+      const rust = probe(cwd);
+      const node = await nodeReadTemplate(dev, cwd);
+      expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: prefix } });
+      expect(rust.ok, rust.error).toBe(true);
+      expect(rust.value).toEqual(node.value);
+    });
+  }
+
+  it("reads the comment prefix of the repository from a subfolder too", async () => {
+    const cwd = repoWithCommentConfig([["core.commentChar", ";"]]);
+    const sub = join(cwd, "src");
+    mkdirSync(sub);
+    const rust = probe(sub);
+    const node = await nodeReadTemplate(dev, sub);
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: ";" } });
+    expect(rust.ok, rust.error).toBe(true);
+    expect(rust.value).toEqual(node.value);
+  });
+
+  for (const [label, edit, message] of [
+    ["an empty value", (cwd) => execFileSync("git", ["-C", cwd, "config", "core.commentChar", ""]), "core.commentchar must have at least one character"],
+    ["a value holding a newline", (cwd) => execFileSync("git", ["-C", cwd, "config", "core.commentString", "a\nb"]), "core.commentstring cannot contain newline"],
+    ["a key with no value", (cwd) => appendFileSync(join(cwd, ".git", "config"), "[core]\n\tcommentChar\n"), "missing value for 'core.commentchar'"],
+  ]) {
+    it(`refuses ${label} with git's message on both sides`, async () => {
+      const cwd = repoWithCommentConfig([]);
+      edit(cwd);
+      const rust = probe(cwd);
+      const node = await nodeReadTemplate(dev, cwd);
+      // Git 2.45+ refuses the value as it reads any config (the template's
+      // path already), with a `fatal:` line naming the file; an older git
+      // reads it, and the comment prefix step answers git's own words.
+      expect(node.ok).toBe(false);
+      expect(node.error).toContain(message);
+      expect(rust.ok).toBe(false);
+      expect(rust.error).toBe(node.error);
+    });
+  }
 });

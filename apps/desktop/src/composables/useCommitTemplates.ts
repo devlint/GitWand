@@ -62,13 +62,17 @@ export function removeTemplate(id: string): void {
  * Throws if the file cannot be read.
  */
 export async function importFromGitMessage(cwd: string): Promise<string | null> {
-  const raw = await readCommitTemplate(cwd);
-  if (raw === null) return null;
+  const template = await readCommitTemplate(cwd);
+  if (template === null) return null;
 
   // Parse: first non-comment, non-empty line = subject; rest = body
-  // CRLF too (a template saved on Windows). Comment lines are `#` ones:
-  // `core.commentChar` is not read here (see ROADMAP).
-  const lines = raw.split(/\r?\n/).filter((l) => !l.startsWith("#"));
+  // CRLF too (a template saved on Windows). Comment lines are those `git
+  // commit` strips: starting with the repo's comment prefix (`#` unless
+  // `core.commentChar` says otherwise; none for `auto`).
+  const prefix = template.commentPrefix;
+  const lines = template.content
+    .split(/\r?\n/)
+    .filter((l) => prefix === null || !l.startsWith(prefix));
   const nonEmpty = lines.findIndex((l) => l.trim().length > 0);
   const subject = nonEmpty >= 0 ? lines[nonEmpty].trimEnd() : "";
   const body = lines

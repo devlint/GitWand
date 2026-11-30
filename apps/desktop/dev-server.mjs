@@ -6069,12 +6069,13 @@ async function handleRequest(req, res) {
       const base = baseDir();
       // From that base: an `:(optional)` relative value is checked where
       // `git commit` resolves it, not in a subfolder the client named.
-      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: base.dir ?? at, encoding: "utf-8" });
+      const configDir = base.dir ?? at;
+      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: configDir, encoding: "utf-8" });
       // git could not be run at all: its spawn error, in Rust's wording.
       if (r.error) return { error: ioWording(r.error) };
       if (r.status !== 0) {
         // Unset, or an `:(optional)` file that does not exist: nothing to import.
-        if (r.status === 1) return { path: null };
+        if (r.status === 1) return { configDir, path: null };
         // Never an empty message, with Rust's fallbacks.
         const stderr = (r.stderr || "").trim();
         if (stderr) return { error: stderr };
@@ -6082,8 +6083,8 @@ async function handleRequest(req, res) {
       }
       // Only the line ending git prints: spaces of a quoted value are the path's.
       const raw = withoutLineEnd(r.stdout);
-      if (!raw) return { path: null };
-      if (absolute(raw)) return { path: raw };
+      if (!raw) return { configDir, path: null };
+      if (absolute(raw)) return { configDir, path: raw };
       if (base.error !== undefined) return { error: base.error };
       const top = base.dir;
       // As Rust's `Path::join`: the raw components, not normalized (`..` is
@@ -6091,17 +6092,44 @@ async function handleRequest(req, res) {
       if (process.platform === "win32") {
         // A prefix of its own (`D:foo`, `\\\\srv\\share`) replaces `top`; a
         // rooted `/foo` keeps only `top`'s prefix (its drive or UNC share).
-        if (/^[A-Za-z]:|^[\\/]{2}/.test(raw)) return { path: raw };
+        if (/^[A-Za-z]:|^[\\/]{2}/.test(raw)) return { configDir, path: raw };
         if (/^[\\/]/.test(raw)) {
           const prefix = /^[\\/]{2}[^\\/]+[\\/][^\\/]+|^[A-Za-z]:/.exec(top)?.[0] ?? "";
-          return { path: prefix + raw };
+          return { configDir, path: prefix + raw };
         }
-        return { path: /[\\/]$/.test(top) ? top + raw : top + sep + raw };
+        return { configDir, path: /[\\/]$/.test(top) ? top + raw : top + sep + raw };
       }
-      return { path: top.endsWith(sep) ? top + raw : top + sep + raw };
+      return { configDir, path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
-    // POST /api/read-commit-template  { cwd } -> { content: string | null }
+    // As Rust's `comment_prefix_inner`: what starts a comment line for `git
+    // commit`, read where the template's path was. `core.commentChar` and
+    // `core.commentString` are aliases, the last one set wins; `#` when
+    // unset, null for `auto` (any case); git's error for a value it refuses.
+    function devCommentPrefix(dir) {
+      // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
+      const r = spawnSync(GIT, ["config", "-z", "--get-regexp", "^core\\.comment(char|string)$"], { cwd: dir, encoding: "utf-8" });
+      if (r.error) return { error: r.error.message };
+      if (r.status !== 0) {
+        if (r.status === 1) return { prefix: "#" };
+        const stderr = (r.stderr || "").trim();
+        if (stderr) return { error: stderr };
+        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
+      }
+      const last = (r.stdout || "").split("\0").filter((e) => e !== "").pop();
+      if (last === undefined) return { prefix: "#" };
+      const nl = last.indexOf("\n");
+      if (nl < 0) return { error: `missing value for '${last}'` };
+      const key = last.slice(0, nl);
+      const value = last.slice(nl + 1);
+      if (value === "") return { error: `${key} must have at least one character` };
+      if (value.includes("\n")) return { error: `${key} cannot contain newline` };
+      if (value.toLowerCase() === "auto") return { prefix: null };
+      return { prefix: value };
+    }
+
+    // POST /api/read-commit-template  { cwd }
+    //   -> { content: null } when unset, else { content, commentPrefix }
     // Mirrors commands::read::read_commit_template: the path comes from git
     // config, never from the client, and only a small regular file is read.
     if (url.pathname === "/api/read-commit-template" && req.method === "POST") {
@@ -6134,7 +6162,9 @@ async function handleRequest(req, res) {
         } catch {
           return jsonResponse(req, res, { error: `Failed to read commit template ${path}: stream did not contain valid UTF-8` }, 400);
         }
-        return jsonResponse(req, res, { content });
+        const comment = devCommentPrefix(found.configDir);
+        if (comment.error !== undefined) return jsonResponse(req, res, { error: comment.error }, 400);
+        return jsonResponse(req, res, { content, commentPrefix: comment.prefix });
       } catch (e) {
         return jsonResponse(req, res, { error: `Failed to read commit template ${path}: ${e.message}` }, 400);
       } finally {

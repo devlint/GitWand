@@ -7,6 +7,13 @@ vi.mock("../../utils/backend", () => ({
 
 import { importFromGitMessage, findTemplate } from "../useCommitTemplates";
 
+/** Import a template whose comment prefix is `commentPrefix`. */
+async function imported(content: string, commentPrefix: string | null) {
+  readCommitTemplate.mockResolvedValue({ content, commentPrefix });
+  const id = await importFromGitMessage("/repo");
+  return findTemplate(id!);
+}
+
 describe("importFromGitMessage", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -14,9 +21,7 @@ describe("importFromGitMessage", () => {
   });
 
   it("reads a template saved with Windows line endings", async () => {
-    readCommitTemplate.mockResolvedValue("# comment\r\nSubject line\r\n\r\nBody one\r\nBody two\r\n");
-    const id = await importFromGitMessage("/repo");
-    const tmpl = findTemplate(id!);
+    const tmpl = await imported("# comment\r\nSubject line\r\n\r\nBody one\r\nBody two\r\n", "#");
     expect(tmpl?.subject).toBe("Subject line");
     expect(tmpl?.body).toBe("Body one\nBody two");
     expect(tmpl?.body).not.toContain("\r");
@@ -25,5 +30,23 @@ describe("importFromGitMessage", () => {
   it("imports nothing when there is no template", async () => {
     readCommitTemplate.mockResolvedValue(null);
     expect(await importFromGitMessage("/repo")).toBeNull();
+  });
+
+  it("drops the lines of the repo's core.commentChar, keeps # lines then", async () => {
+    const tmpl = await imported("; why\nSubject\n\n# Refs: #12\n; drop me\nBody\n", ";");
+    expect(tmpl?.subject).toBe("Subject");
+    expect(tmpl?.body).toBe("# Refs: #12\nBody");
+  });
+
+  it("drops the lines of a core.commentString of several characters", async () => {
+    const tmpl = await imported("// help\nSubject\n\n/ kept\n// dropped\nBody\n", "//");
+    expect(tmpl?.subject).toBe("Subject");
+    expect(tmpl?.body).toBe("/ kept\nBody");
+  });
+
+  it("keeps every line with core.commentChar=auto, as git commit does", async () => {
+    const tmpl = await imported("# Subject hint\n\n; body\n", null);
+    expect(tmpl?.subject).toBe("# Subject hint");
+    expect(tmpl?.body).toBe("; body");
   });
 });

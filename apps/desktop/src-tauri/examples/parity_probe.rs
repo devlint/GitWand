@@ -304,7 +304,14 @@ fn main() -> ExitCode {
                 Ok(v) => v,
                 Err(code) => return code,
             };
-            to_json(read_commit_template_parity(cwd).map(|content| json!({ "content": content })))
+            // The dev route's shape: `{ content: null }` when unset.
+            to_json(read_commit_template_parity(cwd).map(|found| {
+                if found.is_null() {
+                    json!({ "content": null })
+                } else {
+                    found
+                }
+            }))
         }
         "ai-http-request" => {
             let method = match must_str("method") {

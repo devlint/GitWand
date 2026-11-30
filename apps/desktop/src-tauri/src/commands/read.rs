@@ -2643,6 +2643,19 @@ pub(crate) async fn git_config_identity(cwd: String) -> Result<(String, String),
 /// templates are a few lines; anything bigger is not one.
 const MAX_COMMIT_TEMPLATE_BYTES: u64 = 64 * 1024;
 
+/// A commit template as `git commit` would load it.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitTemplateFile {
+    /// The file's text, as read.
+    pub content: String,
+    /// What starts a comment line `git commit` strips: `core.commentChar` /
+    /// `core.commentString` (`#` when unset). `None` for `auto`, where git
+    /// picks a character no line of the message starts with, so no line of
+    /// the template is a comment.
+    pub comment_prefix: Option<String>,
+}
+
 /// Read the commit.template configured for the repo. `None` when unset.
 ///
 /// The template usually lives outside the repository (`~/.gitmessage`), which
@@ -2650,8 +2663,10 @@ const MAX_COMMIT_TEMPLATE_BYTES: u64 = 64 * 1024;
 /// path here, from git config, means the webview never names an arbitrary file
 /// to read: only the one git itself points at.
 #[tauri::command]
-pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, String> {
-    let Some(path) = commit_template_path_inner(&cwd)? else {
+pub(crate) async fn read_commit_template(
+    cwd: String,
+) -> Result<Option<CommitTemplateFile>, String> {
+    let Some((path, config_dir)) = commit_template_path_inner(&cwd)? else {
         return Ok(None);
     };
     use std::io::Read;
@@ -2681,12 +2696,69 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
         return Err(not_small());
     }
     // As `read_to_string`: a file that is not valid UTF-8 is refused.
-    String::from_utf8(bytes).map(Some).map_err(|_| {
+    let content = String::from_utf8(bytes).map_err(|_| {
         fail(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "stream did not contain valid UTF-8",
         ))
-    })
+    })?;
+    let comment_prefix = comment_prefix_inner(&config_dir)?;
+    Ok(Some(CommitTemplateFile {
+        content,
+        comment_prefix,
+    }))
+}
+
+/// What starts a comment line for `git commit` in this repository, read where
+/// the template's path was. `core.commentChar` and `core.commentString` are
+/// aliases: the last one set wins, as in git. `#` when neither is set, `None`
+/// for `auto` (any case). A value git refuses (empty, holding a newline, or a
+/// key with no value) is git's error, as `git commit` would stop on it.
+fn comment_prefix_inner(dir: &str) -> Result<Option<String>, String> {
+    use crate::git::cmd::git_cmd;
+
+    // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
+    let output = git_cmd()
+        .args([
+            "config",
+            "-z",
+            "--get-regexp",
+            r"^core\.comment(char|string)$",
+        ])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        if output.status.code() == Some(1) {
+            return Ok(Some("#".to_string()));
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !stderr.is_empty() {
+            return Err(stderr);
+        }
+        return Err(match output.status.code() {
+            Some(code) => format!("git config exited with {code}"),
+            None => "git config was killed by a signal".to_string(),
+        });
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let Some(last) = stdout.split('\0').rfind(|e| !e.is_empty()) else {
+        return Ok(Some("#".to_string()));
+    };
+    // git's own messages for a value it refuses.
+    let Some((key, value)) = last.split_once('\n') else {
+        return Err(format!("missing value for '{last}'"));
+    };
+    if value.is_empty() {
+        return Err(format!("{key} must have at least one character"));
+    }
+    if value.contains('\n') {
+        return Err(format!("{key} cannot contain newline"));
+    }
+    if value.eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    Ok(Some(value.to_string()))
 }
 
 /// `s` without the one line ending git prints after a value (`\n` or
@@ -2705,8 +2777,9 @@ fn without_line_end(s: &str) -> &str {
 /// relative to the top of the working tree, where `git commit` runs from, not
 /// to the app's working directory. Exit status 1 means the key is unset; any
 /// other failure (a `~user` that does not exist) is an error, as it is for
-/// `git commit`.
-fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
+/// `git commit`. Returned with the directory git config was read from, where
+/// the rest of the template's config is read too.
+fn commit_template_path_inner(cwd: &str) -> Result<Option<(String, String)>, String> {
     use crate::git::cmd::{git_cmd, safe_repo_dir};
 
     // The webview names the repository; it must be an existing absolute path.
@@ -2728,9 +2801,10 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     // `git config --path` runs from that base: an `:(optional)` relative
     // value is checked there (where `git commit` resolves it), not in a
     // subfolder the webview happened to name.
+    let config_dir = base.as_deref().unwrap_or(cwd).to_string();
     let output = git_cmd()
         .args(["config", "--path", "commit.template"])
-        .current_dir(base.as_deref().unwrap_or(cwd))
+        .current_dir(&config_dir)
         .output()
         .map_err(|e| e.to_string())?;
 
@@ -2758,15 +2832,16 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
 
     let path = std::path::Path::new(&raw);
     if path.is_absolute() {
-        return Ok(Some(raw));
+        return Ok(Some((raw, config_dir)));
     }
     let base = base?;
-    Ok(Some(
+    Ok(Some((
         std::path::Path::new(&base)
             .join(path)
             .to_string_lossy()
             .into_owned(),
-    ))
+        config_dir,
+    )))
 }
 
 /// The top of the working tree, or a bare repository's own directory; git's

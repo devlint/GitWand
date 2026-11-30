@@ -5122,13 +5122,24 @@ export async function gitConfigIdentity(cwd: string): Promise<[string, string]> 
   return res.json();
 }
 
+/** A commit template as `git commit` would load it. */
+export interface CommitTemplateFile {
+  content: string;
+  /**
+   * What starts a comment line `git commit` strips (`core.commentChar` /
+   * `core.commentString`, `#` when unset). Null for `auto`: git then picks a
+   * character no line starts with, so no line of the template is a comment.
+   */
+  commentPrefix: string | null;
+}
+
 /**
  * Read the commit.template configured for the repo, or null if unset. The
  * backend resolves the path from git config itself: the template usually
  * lives outside the repo (`~/.gitmessage`), where `readFile` refuses to read.
  */
-export async function readCommitTemplate(cwd: string): Promise<string | null> {
-  if (isTauri()) return tauriInvoke<string | null>("read_commit_template", { cwd });
+export async function readCommitTemplate(cwd: string): Promise<CommitTemplateFile | null> {
+  if (isTauri()) return tauriInvoke<CommitTemplateFile | null>("read_commit_template", { cwd });
   const res = await devFetch(`${DEV_SERVER}/api/read-commit-template`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -5140,7 +5151,14 @@ export async function readCommitTemplate(cwd: string): Promise<string | null> {
   if (typeof data !== "object" || data === null || !("content" in data)) {
     throw new Error("read_commit_template: unexpected answer");
   }
-  return data.content ?? null;
+  if (data.content === null) return null;
+  if (
+    typeof data.content !== "string" ||
+    !(typeof data.commentPrefix === "string" || data.commentPrefix === null)
+  ) {
+    throw new Error("read_commit_template: unexpected answer");
+  }
+  return { content: data.content, commentPrefix: data.commentPrefix };
 }
 
 // ─── Re-exports from per-domain sub-modules (v2.11) ──────────────────────────
