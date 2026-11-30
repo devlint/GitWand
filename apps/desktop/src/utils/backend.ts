@@ -5156,7 +5156,12 @@ const COMMIT_CLEANUPS: readonly string[] = ["strip", "whitespace", "verbatim", "
  * lives outside the repo (`~/.gitmessage`), where `readFile` refuses to read.
  */
 export async function readCommitTemplate(cwd: string): Promise<CommitTemplateFile | null> {
-  if (isTauri()) return tauriInvoke<CommitTemplateFile | null>("read_commit_template", { cwd });
+  if (isTauri()) {
+    // Checked like the dev-server's answer: an app and a webview out of step
+    // fail here with a clear message, not deep in the import.
+    const found = await tauriInvoke<unknown>("read_commit_template", { cwd });
+    return found === null ? null : commitTemplateAnswer(found);
+  }
   const res = await devFetch(`${DEV_SERVER}/api/read-commit-template`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -5169,9 +5174,18 @@ export async function readCommitTemplate(cwd: string): Promise<CommitTemplateFil
     throw new Error("read_commit_template: unexpected answer");
   }
   if (data.content === null) return null;
+  return commitTemplateAnswer(data);
+}
+
+/** `data` as a `CommitTemplateFile`, or an error naming the command. */
+function commitTemplateAnswer(found: unknown): CommitTemplateFile {
+  const data = found as Record<string, unknown> | null;
   if (
+    typeof data !== "object" ||
+    data === null ||
     typeof data.content !== "string" ||
     !(typeof data.commentPrefix === "string" || data.commentPrefix === null) ||
+    typeof data.cleanup !== "string" ||
     !COMMIT_CLEANUPS.includes(data.cleanup) ||
     typeof data.verbose !== "boolean"
   ) {
@@ -5180,7 +5194,7 @@ export async function readCommitTemplate(cwd: string): Promise<CommitTemplateFil
   return {
     content: data.content,
     commentPrefix: data.commentPrefix,
-    cleanup: data.cleanup,
+    cleanup: data.cleanup as CommitCleanup,
     verbose: data.verbose,
   };
 }

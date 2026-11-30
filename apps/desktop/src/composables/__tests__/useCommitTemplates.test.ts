@@ -86,6 +86,16 @@ describe("importFromGitMessage", () => {
     expect(tmpl?.body).toBe("Notes");
   });
 
+  it("keeps the body's indentation and squeezes blank lines, as git's strip does", async () => {
+    const tmpl = await imported("Subject\n\n  - item  \n\n\n\nFooter\n", "#");
+    expect(tmpl?.body).toBe("  - item\n\nFooter");
+  });
+
+  it("with commit.cleanup=verbatim, keeps blank lines and trailing spaces inside the body", async () => {
+    const tmpl = await imported("Subject\n\n  - item  \n\n\n\nFooter\n\n", "#", "verbatim");
+    expect(tmpl?.body).toBe("  - item  \n\n\n\nFooter");
+  });
+
   it("cuts everything when the template starts with the scissors line", async () => {
     const tmpl = await imported(`# ${SCISSORS}\nSubject\n`, "#", "scissors");
     expect(tmpl?.subject).toBe("");

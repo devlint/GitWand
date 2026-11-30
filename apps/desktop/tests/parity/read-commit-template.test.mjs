@@ -319,10 +319,17 @@ describe("parity: read-commit-template", () => {
   /**
    * Git 2.45 or later (`core.commentString`, and its wording for a refused
    * value) for both sides: the probe runs `git` from PATH, the dev-server the
-   * one `resolveBin` finds (Homebrew first), which may differ.
+   * one `resolveBin` finds (Homebrew first), which may differ. A git that
+   * does not run skips those cases instead of failing the whole file.
    */
   const gitHasCommentString = [...new Set(["git", resolveBin("git")])].every((bin) => {
-    const [, major, minor] = /(\d+)\.(\d+)/.exec(execFileSync(bin, ["--version"], { encoding: "utf-8" })) ?? [];
+    let version;
+    try {
+      version = execFileSync(bin, ["--version"], { encoding: "utf-8" });
+    } catch {
+      return false;
+    }
+    const [, major, minor] = /(\d+)\.(\d+)/.exec(version) ?? [];
     return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 45);
   });
 

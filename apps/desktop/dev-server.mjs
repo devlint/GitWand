@@ -6135,6 +6135,8 @@ async function handleRequest(req, res) {
     // refuses. -> { prefix: string | null, verbose, cleanup } | { error }
     async function devTemplateCleanup(dir) {
       const v = await combinedGitVersion();
+      // An unparsable version is a current git (see Rust). The old-git branch
+      // below is unit-tested on the Rust side (`comment_prefix_tests`).
       const modern = v === null || v[0] > 2 || (v[0] === 2 && v[1] >= 45);
       const c = devLastConfigEntry(dir, modern ? "^core\\.comment(char|string)$" : "^core\\.commentchar$");
       if (c.error !== undefined) return c;
@@ -6167,10 +6169,10 @@ async function handleRequest(req, res) {
 
     // As Rust's `commit_verbose_inner`: `commit.verbose` as `git commit`
     // reads it (a bool or a number, the last one set; above 0 is verbose),
-    // normalized by `git config --type=bool-or-int`, whose error is git's.
+    // normalized by `git config --bool-or-int` (older gits know it too; `--type=` is 2.18+), whose error is git's.
     // -> { verbose: boolean } | { error }
     function devCommitVerbose(dir) {
-      const r = spawnSync(GIT, ["config", "--type=bool-or-int", "--get", "commit.verbose"], { cwd: dir, encoding: "utf-8" });
+      const r = spawnSync(GIT, ["config", "--bool-or-int", "--get", "commit.verbose"], { cwd: dir, encoding: "utf-8" });
       if (r.error) return { error: rustIoWording(r.error) };
       if (r.status !== 0) {
         if (r.status === 1) return { verbose: false };
