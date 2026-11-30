@@ -6017,10 +6017,10 @@ async function handleRequest(req, res) {
     // `~user/` as `git commit` does; a relative path is relative to the top of
     // the working tree (the cwd in a bare repository); exit status 1 means
     // unset; any other failure (an unknown `~user`) is an error.
-    // -> { path: string | null } | { error }
-    function devCommitTemplatePath(rawCwd) {
-      // Rust's io wording (`e.to_string()`) for the usual POSIX failures; any
-      // other keeps Node's message (the two differ there).
+    // Rust's io wording (`e.to_string()`) for the usual POSIX failures; any
+    // other keeps Node's message (the two differ there). POSIX only: on
+    // Windows Node's errno is libuv's, not the OS error number.
+    function rustIoWording(e) {
       const RUST_IO = {
         ENOENT: "No such file or directory",
         ENOTDIR: "Not a directory",
@@ -6028,11 +6028,14 @@ async function handleRequest(req, res) {
         ELOOP: "Too many levels of symbolic links",
         ENAMETOOLONG: "File name too long",
       };
-      // POSIX only: on Windows Node's errno is libuv's, not the OS error number.
-      const ioWording = (e) =>
-        process.platform !== "win32" && RUST_IO[e.code] && typeof e.errno === "number"
-          ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})`
-          : e.message;
+      return process.platform !== "win32" && RUST_IO[e.code] && typeof e.errno === "number"
+        ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})`
+        : e.message;
+    }
+
+    // -> { configDir, path: string | null } | { error }
+    function devCommitTemplatePath(rawCwd) {
+      const ioWording = rustIoWording;
       // As Rust's `safe_repo_dir(cwd)`: an existing absolute directory,
       // canonicalized (so the bare-repository fallback below matches Rust's).
       // Not trimmed (a directory name may end with a space); blank is empty.
@@ -6102,30 +6105,52 @@ async function handleRequest(req, res) {
       return { configDir, path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
-    // As Rust's `comment_prefix_inner`: what starts a comment line for `git
-    // commit`, read where the template's path was. `core.commentChar` and
-    // `core.commentString` are aliases, the last one set wins; `#` when
-    // unset, null for `auto` (any case); git's error for a value it refuses.
-    function devCommentPrefix(dir) {
+    // As Rust's `last_config_entry`: the last git config entry whose key
+    // matches `pattern`, read in `dir`.
+    // -> { entry: { key, value: string | null } | null } | { error }
+    function devLastConfigEntry(dir, pattern) {
       // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
-      const r = spawnSync(GIT, ["config", "-z", "--get-regexp", "^core\\.comment(char|string)$"], { cwd: dir, encoding: "utf-8" });
-      if (r.error) return { error: r.error.message };
+      const r = spawnSync(GIT, ["config", "-z", "--get-regexp", pattern], { cwd: dir, encoding: "utf-8" });
+      if (r.error) return { error: rustIoWording(r.error) };
       if (r.status !== 0) {
-        if (r.status === 1) return { prefix: "#" };
+        if (r.status === 1) return { entry: null };
         const stderr = (r.stderr || "").trim();
         if (stderr) return { error: stderr };
         return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
       }
       const last = (r.stdout || "").split("\0").filter((e) => e !== "").pop();
-      if (last === undefined) return { prefix: "#" };
+      if (last === undefined) return { entry: null };
       const nl = last.indexOf("\n");
-      if (nl < 0) return { error: `missing value for '${last}'` };
-      const key = last.slice(0, nl);
-      const value = last.slice(nl + 1);
-      if (value === "") return { error: `${key} must have at least one character` };
-      if (value.includes("\n")) return { error: `${key} cannot contain newline` };
-      if (value.toLowerCase() === "auto") return { prefix: null };
-      return { prefix: value };
+      if (nl < 0) return { entry: { key: last, value: null } };
+      return { entry: { key: last.slice(0, nl), value: last.slice(nl + 1) } };
+    }
+
+    // As Rust's `comment_prefix_inner`: what starts the template lines `git
+    // commit` strips, read where the template's path was; null when it strips
+    // none. `core.commentChar` and `core.commentString` are aliases, the last
+    // one set wins (git 2.45+ rules); `#` when unset, null for `auto` (any
+    // case) or a `commit.cleanup` that keeps comments; git's error for a
+    // value it refuses. -> { prefix: string | null } | { error }
+    function devCommentPrefix(dir) {
+      const c = devLastConfigEntry(dir, "^core\\.comment(char|string)$");
+      if (c.error !== undefined) return c;
+      let prefix = "#";
+      if (c.entry) {
+        const { key, value } = c.entry;
+        if (value === null) return { error: `missing value for '${key}'` };
+        if (value === "") return { error: `${key} must have at least one character` };
+        if (value.includes("\n")) return { error: `${key} cannot contain newline` };
+        prefix = /^auto$/i.test(value) ? null : value;
+      }
+      const m = devLastConfigEntry(dir, "^commit\\.cleanup$");
+      if (m.error !== undefined) return m;
+      if (!m.entry) return { prefix };
+      const { key, value: mode } = m.entry;
+      if (mode === null) return { error: `missing value for '${key}'` };
+      // A template is loaded for the editor, where `default` strips.
+      if (mode === "default" || mode === "strip") return { prefix };
+      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix: null };
+      return { error: `Invalid cleanup mode ${mode}` };
     }
 
     // POST /api/read-commit-template  { cwd }

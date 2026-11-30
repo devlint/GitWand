@@ -332,6 +332,12 @@ describe("parity: read-commit-template", () => {
     ["a value with leading spaces, kept", [["core.commentString", "  ;"]], "  ;"],
     ["auto, as null", [["core.commentChar", "auto"]], null],
     ["AUTO, as null too", [["core.commentString", "AUTO"]], null],
+    ["commit.cleanup=strip", [["core.commentChar", ";"], ["commit.cleanup", "strip"]], ";"],
+    ["commit.cleanup=default", [["commit.cleanup", "default"]], "#"],
+    ["commit.cleanup=whitespace, which keeps comments: null", [["core.commentChar", ";"], ["commit.cleanup", "whitespace"]], null],
+    ["commit.cleanup=verbatim: null", [["commit.cleanup", "verbatim"]], null],
+    ["commit.cleanup=scissors: null", [["commit.cleanup", "scissors"]], null],
+    ["the last commit.cleanup set", [["commit.cleanup", "verbatim"], ["commit.cleanup", "strip"]], "#"],
   ]) {
     it(`answers the comment prefix from ${label} on both sides`, async () => {
       const cwd = repoWithCommentConfig(pairs);
@@ -371,6 +377,22 @@ describe("parity: read-commit-template", () => {
       expect(node.error).toContain(message);
       expect(rust.ok).toBe(false);
       expect(rust.error).toBe(node.error);
+    });
+  }
+
+  for (const [label, edit, message] of [
+    ["an unknown commit.cleanup", (cwd) => execFileSync("git", ["-C", cwd, "config", "commit.cleanup", "bogus"]), "Invalid cleanup mode bogus"],
+    ["a commit.cleanup in another case (git compares it exactly)", (cwd) => execFileSync("git", ["-C", cwd, "config", "commit.cleanup", "Strip"]), "Invalid cleanup mode Strip"],
+    ["a commit.cleanup with no value", (cwd) => appendFileSync(join(cwd, ".git", "config"), "[commit]\n\tcleanup\n"), "missing value for 'commit.cleanup'"],
+  ]) {
+    it(`refuses ${label} as git commit does, on both sides`, async () => {
+      const cwd = repoWithCommentConfig([]);
+      edit(cwd);
+      const rust = probe(cwd);
+      const node = await nodeReadTemplate(dev, cwd);
+      expect(node).toEqual({ ok: false, error: message });
+      expect(rust.ok).toBe(false);
+      expect(rust.error).toBe(message);
     });
   }
 });

@@ -44,7 +44,7 @@ describe("importFromGitMessage", () => {
     expect(tmpl?.body).toBe("/ kept\nBody");
   });
 
-  it("keeps every line with core.commentChar=auto, as git commit does", async () => {
+  it("keeps every line when git strips none (auto, or a cleanup mode that keeps comments)", async () => {
     const tmpl = await imported("# Subject hint\n\n; body\n", null);
     expect(tmpl?.subject).toBe("# Subject hint");
     expect(tmpl?.body).toBe("; body");

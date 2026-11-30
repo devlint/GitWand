@@ -2649,10 +2649,11 @@ const MAX_COMMIT_TEMPLATE_BYTES: u64 = 64 * 1024;
 pub struct CommitTemplateFile {
     /// The file's text, as read.
     pub content: String,
-    /// What starts a comment line `git commit` strips: `core.commentChar` /
-    /// `core.commentString` (`#` when unset). `None` for `auto`, where git
-    /// picks a character no line of the message starts with, so no line of
-    /// the template is a comment.
+    /// What starts the template lines `git commit` strips: `core.commentChar`
+    /// / `core.commentString` (`#` when unset). `None` when it strips none:
+    /// `auto` (git picks a character no line of the message starts with), or
+    /// a `commit.cleanup` that keeps comments (`whitespace`, `verbatim`,
+    /// `scissors`).
     pub comment_prefix: Option<String>,
 }
 
@@ -2709,28 +2710,21 @@ pub(crate) async fn read_commit_template(
     }))
 }
 
-/// What starts a comment line for `git commit` in this repository, read where
-/// the template's path was. `core.commentChar` and `core.commentString` are
-/// aliases: the last one set wins, as in git. `#` when neither is set, `None`
-/// for `auto` (any case). A value git refuses (empty, holding a newline, or a
-/// key with no value) is git's error, as `git commit` would stop on it.
-fn comment_prefix_inner(dir: &str) -> Result<Option<String>, String> {
+/// The last entry of the git config keys matching `pattern` (an extended
+/// regex on the lowercase key), read in `dir`: its key, and its value (`None`
+/// for a key written with no value). `None` when no key matches.
+fn last_config_entry(dir: &str, pattern: &str) -> Result<Option<(String, Option<String>)>, String> {
     use crate::git::cmd::git_cmd;
 
     // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
     let output = git_cmd()
-        .args([
-            "config",
-            "-z",
-            "--get-regexp",
-            r"^core\.comment(char|string)$",
-        ])
+        .args(["config", "-z", "--get-regexp", pattern])
         .current_dir(dir)
         .output()
         .map_err(|e| e.to_string())?;
     if !output.status.success() {
         if output.status.code() == Some(1) {
-            return Ok(Some("#".to_string()));
+            return Ok(None);
         }
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if !stderr.is_empty() {
@@ -2742,23 +2736,55 @@ fn comment_prefix_inner(dir: &str) -> Result<Option<String>, String> {
         });
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let Some(last) = stdout.split('\0').rfind(|e| !e.is_empty()) else {
-        return Ok(Some("#".to_string()));
+    Ok(stdout
+        .split('\0')
+        .rfind(|e| !e.is_empty())
+        .map(|last| match last.split_once('\n') {
+            Some((key, value)) => (key.to_string(), Some(value.to_string())),
+            None => (last.to_string(), None),
+        }))
+}
+
+/// What starts the template lines `git commit` strips in this repository,
+/// read where the template's path was; `None` when it strips none.
+///
+/// `core.commentChar` and `core.commentString` are aliases: the last one set
+/// wins, as in git 2.45+ (an older git has no `core.commentString` and takes
+/// one character only; GitWand follows the current rules). `#` when neither
+/// is set; none for `auto` (any case), where git picks a character no line of
+/// the message starts with. `commit.cleanup` set to `whitespace`, `verbatim`
+/// or `scissors` keeps comment lines: none either. A value git refuses is
+/// git's error, as `git commit` would stop on it.
+fn comment_prefix_inner(dir: &str) -> Result<Option<String>, String> {
+    // The comment prefix first: git reads it with the rest of its config,
+    // before the cleanup mode is checked.
+    let prefix = match last_config_entry(dir, r"^core\.comment(char|string)$")? {
+        None => Some("#".to_string()),
+        Some((key, None)) => return Err(format!("missing value for '{key}'")),
+        Some((key, Some(value))) => {
+            if value.is_empty() {
+                return Err(format!("{key} must have at least one character"));
+            }
+            if value.contains('\n') {
+                return Err(format!("{key} cannot contain newline"));
+            }
+            if value.eq_ignore_ascii_case("auto") {
+                None
+            } else {
+                Some(value)
+            }
+        }
     };
-    // git's own messages for a value it refuses.
-    let Some((key, value)) = last.split_once('\n') else {
-        return Err(format!("missing value for '{last}'"));
-    };
-    if value.is_empty() {
-        return Err(format!("{key} must have at least one character"));
+    match last_config_entry(dir, r"^commit\.cleanup$")? {
+        None => Ok(prefix),
+        Some((key, None)) => Err(format!("missing value for '{key}'")),
+        Some((_, Some(mode))) => match mode.as_str() {
+            // A template is loaded for the editor, where `default` strips.
+            "default" | "strip" => Ok(prefix),
+            "whitespace" | "verbatim" | "scissors" => Ok(None),
+            _ => Err(format!("Invalid cleanup mode {mode}")),
+        },
     }
-    if value.contains('\n') {
-        return Err(format!("{key} cannot contain newline"));
-    }
-    if value.eq_ignore_ascii_case("auto") {
-        return Ok(None);
-    }
-    Ok(Some(value.to_string()))
 }
 
 /// `s` without the one line ending git prints after a value (`\n` or

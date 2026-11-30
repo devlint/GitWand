@@ -68,7 +68,8 @@ export async function importFromGitMessage(cwd: string): Promise<string | null> 
   // Parse: first non-comment, non-empty line = subject; rest = body
   // CRLF too (a template saved on Windows). Comment lines are those `git
   // commit` strips: starting with the repo's comment prefix (`#` unless
-  // `core.commentChar` says otherwise; none for `auto`).
+  // `core.commentChar` says otherwise; none for `auto`, or when
+  // `commit.cleanup` keeps comments).
   const prefix = template.commentPrefix;
   const lines = template.content
     .split(/\r?\n/)
