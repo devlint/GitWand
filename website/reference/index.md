@@ -1,6 +1,6 @@
 ---
 title: 'GitWand reference — core API, configuration and CLI commands'
-description: 'Reference for GitWand: the @gitwand/core API for programmatic conflict resolution, every .gitwandrc option, and every CLI command with its options and exit codes.'
+description: 'Reference for GitWand: the @gitwand/core API for programmatic conflict resolution, every .gitwandrc option, and the main CLI commands with their options and exit codes.'
 ---
 
 # Reference

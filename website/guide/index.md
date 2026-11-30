@@ -25,5 +25,5 @@ GitWand is one conflict engine behind four entry points. Start with [Getting Sta
 
 ## See also
 
-- [Reference](/reference/) — the core API, every configuration option and every CLI command
+- [Reference](/reference/) — the core API, every configuration option and the main CLI commands
 - [Fix a conflict](/fix/) — practical guides indexed by the message git printed

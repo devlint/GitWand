@@ -1,6 +1,6 @@
 ---
 title: 'GitWand CLI commands reference — resolve, status, conventions'
-description: 'Reference for the GitWand CLI commands — resolve, status, conventions, advent: arguments, options, output formats and exit codes for scripting and CI pipelines.'
+description: 'Reference for the main GitWand CLI commands — resolve, status, conventions, advent: arguments, options, output formats and exit codes for scripting and CI pipelines.'
 ---
 
 # CLI Commands
