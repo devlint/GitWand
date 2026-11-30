@@ -242,6 +242,19 @@ Since v3.11, a repository can also set a numeric bar from 0 to 100. A resolution
 
 It is combined with the policy's label threshold above, never replaces it: it can only make GitWand apply less, never more. The same bar can be set in the desktop app (**Settings → AI (Core & Setup) → Resolution confidence**), on the CLI and through the MCP tools.
 
+## Secrets scanner
+
+The `secrets` key tunes the scanner that checks staged changes for credentials (in the desktop app before a commit, and in `gitwand scan`): extra patterns, paths or values to ignore, and the entropy threshold. Format and defaults in the [`gitwand scan` reference](/reference/cli-commands#gitwand-scan).
+
+```json
+{
+  "secrets": {
+    "patterns": [{ "id": "internal_token", "regex": "itok_[0-9a-f]{32}", "severity": "high" }],
+    "ignore": ["fixtures/**"]
+  }
+}
+```
+
 ## Worktrees
 
 Since v3.13, a `worktree` section tells GitWand how to prepare a new worktree and how to tear it down. The full flow is described in the [Desktop App guide](/guide/desktop#worktrees-ai-tasks).

@@ -40,7 +40,9 @@ export function extractFaq(filePath: string): { q: string; a: string }[] {
       .replace(/[*_`]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
-    if (question.trim() && answer) out.push({ q: question.trim(), a: answer })
+    // Inline code marks are markup too (a question about `<<<<<<<` markers).
+    const q = question.replace(/`/g, '').trim()
+    if (q && answer) out.push({ q, a: answer })
   }
   return out
 }

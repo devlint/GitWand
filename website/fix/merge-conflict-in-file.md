@@ -66,7 +66,7 @@ const timeout = 30_000
 
 Both sides changed it, from 10s. That is a real decision. Without the base you could not tell that apart from "one side changed it, the other didn't" — which needs no decision at all.
 
-`zdiff3` (git 2.35+) is the same as `diff3` but trims lines common to both sides out of the conflict region, so the hunks are smaller. There is no downside; the only reason it is not the default is backwards compatibility.
+`zdiff3` (git 2.35+) is the same as `diff3` but trims lines common to both sides out of the conflict region, so the hunks are smaller. There is no downside; the only reason it is not the default is backwards compatibility. The three styles side by side, on the same conflict: [Reading a Git conflict marker](/blog/reading-git-conflict-markers).
 
 ## The four ways out
 
