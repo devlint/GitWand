@@ -1,37 +1,30 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import MarkdownIt from 'markdown-it'
+
+const md = new MarkdownIt()
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }
 
 /**
- * Markdown inline text to plain text: a link becomes its label, emphasis marks
- * go, inline code keeps its text (links included) without the backticks.
- * Underscores are emphasis only when they wrap a span (`_x_`, `__x__`), so
- * identifiers keep theirs (`merge_base`, `_id`). A name like `__init__.py`
- * outside a code span is rendered bold by Markdown itself ("init" in bold):
- * the plain text follows the page, so write such names in backticks.
+ * Markdown to plain text, as the page shows it: rendered by markdown-it (the
+ * CommonMark parser VitePress uses), then stripped of its tags. A link reads
+ * as its label, emphasis and code marks go, escapes and code keep their
+ * characters, a list reads as its items. No hand-written rules: an earlier
+ * regex version kept meeting Markdown it read differently from the page.
  */
-export function plainText(md: string): string {
-  // Code spans are set aside first (their text is kept as is), so a link whose
-  // label is code still reads as one link, and nothing in code is stripped.
-  const code: string[] = []
-  const text = md
-    // A span opens and closes with the same run of backticks (`` a`b ``);
-    // one space just inside each end is padding.
-    // (An escaped backtick, \`, opens nothing: it is read as an escape below.)
-    .replace(/(?<!\\)(`+)([\s\S]*?)\1/g, (_m, _ticks: string, inner: string) => {
-      const padded = inner.length > 1 && inner.startsWith(' ') && inner.endsWith(' ')
-      return `\u0000${code.push(padded ? inner.slice(1, -1) : inner) - 1}\u0000`
-    })
-    // A backslash escape (\*, \_, \<) is the character itself, never a mark.
-    .replace(/\\([!-/:-@[-`{-~])/g, (_m, ch: string) => `\u0000${code.push(ch) - 1}\u0000`)
-    .replace(/`/g, '') // an unpaired backtick
-    // A label may hold one level of brackets ([Merge conflict in [file]]), a
-    // URL one level of parentheses (…/wiki/Foo_(bar)); [text][ref] is text.
-    .replace(/\[((?:[^[\]]|\[[^\]]*\])+)\](?:\((?:[^()]|\([^)]*\))*\)|\[[^\]]*\])/g, '$1')
-    // A list bullet at the start of a line is not text.
-    .replace(/^[ \t]*[*+-][ \t]+/gm, '')
+export function plainText(src: string): string {
+  return md
+    .render(src)
+    .replace(/<\/(?:p|li|h[1-6]|pre|blockquote|tr|th|td)>|<br\s*\/?>/g, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(amp|lt|gt|quot|#39);/g, (_m, name: string) => ENTITIES[name])
     .replace(/\s+/g, ' ')
-    // Asterisks are emphasis only when they wrap a span (2 * 3 and fixtures/**
+    .trim()
+}
+
+/**
     // keep theirs).
     .replace(/(^|[^\p{L}\p{N}*])(\*{1,3})([^\s*](?:.*?[^\s*])??)\2(?![\p{L}\p{N}*])/gu, '$1$3')
     // Lazy, so `_a_ _b_` closes each span at its own underscore; a letter in
@@ -74,7 +67,7 @@ export function extractFaq(filePath: string): { q: string; a: string }[] {
       .split(/\n{2,}/)
       .map((para) => para.trim())
       .filter((para) => para && !para.startsWith('|') && !para.startsWith('#'))
-      .join(' ')
+      .join('\n\n') // kept as paragraphs, so a list in an answer parses as one
     const answer = plainText(answerText)
     // A question is plain text too (a question about `<<<<<<<` markers).
     const q = plainText(question)

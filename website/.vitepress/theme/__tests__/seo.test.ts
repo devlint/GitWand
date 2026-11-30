@@ -46,8 +46,8 @@ describe('plainText', () => {
     expect(plainText('This is _really\nimportant_ here.')).toBe('This is really important here.')
   })
 
-  it('reads double-backtick spans and drops an unpaired backtick', () => {
-    expect(plainText('Use `` a`b `` here, not ` alone')).toBe('Use a`b here, not alone')
+  it('reads double-backtick spans and keeps an unpaired backtick, as CommonMark does', () => {
+    expect(plainText('Use `` a`b `` here, not ` alone')).toBe('Use a`b here, not ` alone')
   })
 
   it('drops list bullets and leaves no double space', () => {
@@ -62,8 +62,9 @@ describe('plainText', () => {
     expect(plainText('use \\`x\\` literally')).toBe('use `x` literally')
   })
 
-  it('reads links with brackets in the label, and reference links', () => {
-    expect(plainText('see [Merge conflict in [file]](/fix/x) and [the guide][g]')).toBe('see Merge conflict in [file] and the guide')
+  it('reads links with brackets in the label; an undefined reference stays text', () => {
+    expect(plainText('see [Merge conflict in [file]](/fix/x) and [the guide][g]')).toBe('see Merge conflict in [file] and [the guide][g]')
+    expect(plainText('read rows[0][1] first')).toBe('read rows[0][1] first')
   })
 
   it('closes each one-letter emphasis at its own underscore', () => {
@@ -80,6 +81,13 @@ describe('plainText', () => {
 
   it('keeps underscores inside words of any script', () => {
     expect(plainText('naïve_impl_ and café_foo_')).toBe('naïve_impl_ and café_foo_')
+  })
+
+  it('reads nested emphasis, list items after a paragraph, exact backtick runs', () => {
+    expect(plainText('**not *all* of them**')).toBe('not all of them')
+    expect(plainText('Two options.\n\n- rebase\n- merge')).toBe('Two options. rebase merge')
+    expect(plainText('`a``b`')).toBe('a``b')
+    expect(plainText('C:\\\\`__init__.py`')).toBe('C:\\__init__.py')
   })
 
   it('keeps link syntax inside code', () => {

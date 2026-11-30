@@ -7,10 +7,10 @@
  * par le moteur `resolve()` de `@gitwand/core` pour évaluer ce que
  * GitWand peut auto-résoudre vs. ce qui nécessite une intervention.
  *
- * Options :
- *   --onto <ref>    Rebase preview : rebaser HEAD sur <ref>
- *   --commit <sha>  Cherry-pick preview : cherry-picker <sha> sur HEAD
- *   --branch <name> Merge preview : merger <name> dans HEAD
+ * Options (valeur après `=`, comme toutes les options du CLI) :
+ *   --onto=<ref>    Rebase preview : rebaser HEAD sur <ref>
+ *   --commit=<sha>  Cherry-pick preview : cherry-picker <sha> sur HEAD
+ *   --branch=<name> Merge preview : merger <name> dans HEAD
  *   --json          Output machine-readable JSON
  *   --ci            Identique à --json (pour CI/CD pipelines)
  *
@@ -247,33 +247,44 @@ function buildFilePreview(content: string, file: string): {
 
 // ─── Command entry point ────────────────────────────────────
 
+/**
+ * The operation the flags ask for. Options take their value after `=`
+ * (`--onto=main`): with a space, `parseArgs` reads `--onto` as `true` and
+ * `main` as a positional argument, so a flag without a value is an error that
+ * names the right form, not a ref called `true`.
+ */
+export function previewOperation(
+  flags: Record<string, boolean | string>,
+): { operation: "rebase" | "cherry-pick" | "merge"; ref: string } | { error: string } {
+  const options = [
+    ["onto", "rebase", "<ref>"],
+    ["commit", "cherry-pick", "<sha>"],
+    ["branch", "merge", "<name>"],
+  ] as const;
+  for (const [name, operation, placeholder] of options) {
+    const value = flags[name];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || value === "") {
+      return { error: `--${name} needs a value: write --${name}=${placeholder} (with "=", not a space).` };
+    }
+    return { operation, ref: value };
+  }
+  return { error: "specify --onto=<ref>, --commit=<sha>, or --branch=<name>." };
+}
+
 export async function cmdPreview(flags: Record<string, boolean | string>): Promise<void> {
   const isCIMode = flags.ci || flags.json;
-  const onto = flags.onto as string | undefined;
-  const commit = flags.commit as string | undefined;
-  const branch = flags.branch as string | undefined;
   const cwd = process.cwd();
 
   if (!isCIMode) printBanner();
 
   // Determine operation
-  let operation: "rebase" | "cherry-pick" | "merge";
-  let ref: string;
-  if (onto) {
-    operation = "rebase";
-    ref = onto;
-  } else if (commit) {
-    operation = "cherry-pick";
-    ref = commit;
-  } else if (branch) {
-    operation = "merge";
-    ref = branch;
-  } else {
-    console.error(
-      `${c.red}Error: specify --onto <ref>, --commit <sha>, or --branch <name>.${c.reset}\n`,
-    );
+  const chosen = previewOperation(flags);
+  if ("error" in chosen) {
+    console.error(`${c.red}Error: ${chosen.error}${c.reset}\n`);
     process.exit(2);
   }
+  const { operation, ref } = chosen;
 
   // Resolve refs
   const headSha = revParse(cwd, "HEAD");
