@@ -25,6 +25,15 @@ import { lcs } from "../diff/index.js";
  * Lignes que `side` insère dans `base`, rangées par trou : `gaps[i]` précède
  * `base[i]`, `gaps[base.length]` suit la dernière ligne. `null` si l'alignement
  * ne couvre pas toute la base (le côté a supprimé ou modifié une ligne).
+ *
+ * L'alignement est rendu canonique : un bloc inséré qui commence par la ligne
+ * de base qui le suit (`}`, ligne vide) peut « glisser » — la LCS peut avoir
+ * rattaché la base à la dernière copie, `[}, g {, b]` avant le `}` de base, au
+ * lieu de `[g {, b, }]` après lui. On rattache toujours la ligne de base à sa
+ * première copie (le bloc glisse vers la droite) : la base reste collée à son
+ * contexte, et une insertion de l'autre côté dans le même bloc (`c` avant le
+ * `}` qui ferme `f`) ne se retrouve pas dans le bloc ajouté. Le résultat ne
+ * dépend plus du côté qui a ajouté le bloc.
  */
 function insertionsByGap(base: string[], side: string[]): string[][] | null {
   const pairs = lcs(base, side);
@@ -36,6 +45,15 @@ function insertionsByGap(base: string[], side: string[]): string[][] | null {
     j = sj + 1;
   }
   while (j < side.length) gaps[base.length].push(side[j++]);
+  // Glissement : `B + base[g]` avec B[0] === base[g] se lit aussi
+  // `base[g] + (B[1..] + base[g])` — le reste rejoint le trou suivant.
+  for (let g = 0; g < base.length; g++) {
+    const block = gaps[g];
+    if (block.length > 0 && block[0] === base[g]) {
+      gaps[g + 1] = [...block.slice(1), base[g], ...gaps[g + 1]];
+      gaps[g] = [];
+    }
+  }
   return gaps;
 }
 

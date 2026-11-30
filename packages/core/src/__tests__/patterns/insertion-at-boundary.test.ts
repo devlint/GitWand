@@ -316,6 +316,25 @@ describe("insertion_at_boundary : chaque insertion garde sa position", () => {
     expect(result.resolutions[0].autoResolved).toBe(false);
   });
 
+  it("diff2 : une ligne hors alignement des deux côtés, à des endroits différents, n'est pas une insertion pure", () => {
+    const input = conflict(["a", "}", "b"], null, ["a", "b", "}", "c"]);
+    const result = resolve(input, "x.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).not.toBe("insertion_at_boundary");
+    expect(result.resolutions[0].autoResolved).toBe(false);
+  });
+
+  it("un bloc ajouté après la fin d'un bloc de base n'avale pas une insertion de l'autre côté dans ce bloc", () => {
+    const f = ["f {", "a", "}"];
+    const appended = [...f, "g {", "b", "}"];
+    const inside = ["f {", "a", "c", "}"];
+    const expected = ["f {", "a", "c", "}", "g {", "b", "}"];
+    for (const [ours, theirs] of [[appended, inside], [inside, appended]]) {
+      const result = resolve(conflict(ours, f, theirs), "x.txt");
+      expect(result.hunks[0].type).toBe("insertion_at_boundary");
+      expect(result.resolutions[0].resolvedLines).toEqual(expected);
+    }
+  });
+
   it("diff2 : un second `}` est gardé, quel que soit le côté qui l'a (union symétrique)", () => {
     const small = ["f {", "a", "}"];
     const big = ["f {", "a", "}", "g {", "b", "}"];
