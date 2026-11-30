@@ -41,7 +41,13 @@ interface Instruction {
   value?: string;
 }
 
-type FormatResult = { lines: string[] | null; reason: string };
+/**
+ * `conflict: true` : un vrai conflit établi par le résolveur (deux ordres de
+ * stages incompatibles), à laisser à l'utilisateur — pas un « je ne sais pas »
+ * qui passerait la main au moteur textuel, lequel appliquerait l'un des deux
+ * ordres (ou un troisième, cassé) sans rien demander.
+ */
+type FormatResult = { lines: string[] | null; reason: string; conflict?: boolean };
 
 // ─── Parser ──────────────────────────────────────────────────
 
@@ -602,7 +608,8 @@ export function tryResolveDockerfileConflict(
     if (oursMoved && theirsMoved && order(oursKeys) !== order(theirsKeys)) {
       return {
         lines: null,
-        reason: "[dockerfile] Both sides reordered the stages differently, falling back to the textual engine.",
+        reason: "[dockerfile] Both sides reordered the stages differently; keeping one order would drop the other, so this is left to you.",
+        conflict: true,
       };
     }
     theirsLeads = theirsMoved && !oursMoved;
@@ -662,7 +669,8 @@ export function tryResolveDockerfileConflict(
     if (stageOut.slice(0, pos).some((e) => (otherIndex.get(e.key) ?? -Infinity) > oIdx)) {
       return {
         lines: null,
-        reason: "[dockerfile] A stage added on one side has no consistent place in the other side's stage order, falling back to the textual engine.",
+        reason: "[dockerfile] A stage added on one side has no consistent place in the other side's stage order (it may depend on a stage the other side moved), so this is left to you.",
+        conflict: true,
       };
     }
     stageOut.splice(pos, 0, { key, lines: stage.flatMap((i) => i.raw), otherIdx: oIdx });

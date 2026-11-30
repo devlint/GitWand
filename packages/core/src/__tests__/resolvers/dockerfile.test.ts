@@ -859,6 +859,21 @@ describe("Dockerfile — ordre des stages", () => {
     );
     const result = resolve(input, "Dockerfile");
     expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+    // Un vrai conflit : ni le moteur textuel ni un autre pattern n'applique un ordre.
+    expect(result.resolutions[0]?.autoResolved).toBe(false);
+    expect(result.stats.autoResolved).toBe(0);
+  });
+
+  it("theirs échange deux stages, ours ajoute entre eux un stage qui dépend du premier : laissé à l'utilisateur", () => {
+    const stageC = [`FROM n AS c`, `COPY --from=a /x /x`];
+    const input = dockerHunk(
+      [...stageA("A=1"), ...stageC, ...stageB],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1")],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.autoResolved).toBe(false);
+    expect(result.mergedContent).toBeNull();
   });
 
   it("chaque côté réordonne les stages autrement : pas de fusion par le résolveur", () => {
@@ -870,5 +885,8 @@ describe("Dockerfile — ordre des stages", () => {
     );
     const result = resolve(input, "Dockerfile");
     expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+    // Un vrai conflit : ni le moteur textuel ni un autre pattern n'applique un ordre.
+    expect(result.resolutions[0]?.autoResolved).toBe(false);
+    expect(result.stats.autoResolved).toBe(0);
   });
 });

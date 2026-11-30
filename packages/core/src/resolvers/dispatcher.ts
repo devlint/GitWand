@@ -212,7 +212,12 @@ export function tryFormatAwareResolve(
     if (result.lines !== null) {
       return { lines: result.lines, reason: `[dockerfile] ${result.reason}`, resolverUsed: "dockerfile" };
     }
-    return { lines: null, reason: `[dockerfile] ${result.reason}`, resolverUsed: "dockerfile" };
+    return {
+      lines: null,
+      reason: `[dockerfile] ${result.reason}`,
+      resolverUsed: "dockerfile",
+      ...(result.conflict ? { conflict: true } : {}),
+    };
   }
 
   // ── Lockfiles (avant JSON car package-lock.json est un .json) ──
