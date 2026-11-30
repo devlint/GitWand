@@ -531,7 +531,13 @@ export interface MergeStats {
   autoResolved: number;
   /** Nombre de conflits restants (nécessitent intervention) */
   remaining: number;
-  /** Répartition par type */
+  /**
+   * Répartition par type compté (`statsTypeOf`, `stats/tiers.ts`) : le type
+   * du hunk, sauf un `llm_proposed` qu'un résolveur de format a fusionné (le
+   * LLM ne l'a pas vu), compté `format_semantic` tant que la fusion tient
+   * alors que `hunks[].type` reste `llm_proposed` (pour qu'une fusion retirée
+   * reparte au LLM). Le hunk nomme alors son résolveur (`formatResolver`).
+   */
   byType: Record<ConflictType, number>;
 }
 

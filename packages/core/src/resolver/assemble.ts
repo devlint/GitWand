@@ -17,7 +17,7 @@ import type { MergePolicy, PolicyConfig } from "../config.js";
 import { mergeNonOverlapping } from "../diff.js";
 import { stripVolatileValues } from "./generated-detection.js";
 import { getLastRefMergeResult } from "../patterns/refactoring-aware-merge.js";
-import { pickNewerSemverSide, hasUnorderableVersionPair } from "../patterns/utils.js";
+import { pickNewerSemverSide, hasUnorderableVersionPair, normalizeLine } from "../patterns/utils.js";
 import { lcs } from "../diff/index.js";
 
 /**
@@ -41,19 +41,26 @@ function insertionsByGap(base: string[], side: string[]): string[][] | null {
 /**
  * Union de deux versions sans base : les lignes alignées par la LCS servent
  * d'ancres, et entre deux ancres on garde ce que seul ours a puis ce que seul
- * theirs a. Une ligne de theirs hors LCS qui correspond à une ligne de ours
- * elle aussi hors LCS (la même ligne, déplacée) n'est pas recopiée (compte en
- * multiset). Une ligne de theirs hors LCS dont le texte n'est dans ours qu'à
- * des lignes alignées (un second `}`, une ligne répétée) est ambiguë sans
- * base : vraie insertion (la perdre) ou doublon (la recopier) ? `null` —
- * résolution manuelle plutôt que l'un ou l'autre en silence.
+ * theirs a. Les lignes sont comparées normalisées (espaces), comme le fait la
+ * détection : la même ligne indentée autrement n'est pas recopiée ; le texte
+ * émis est celui de ours pour les ancres.
+ *
+ * Une ligne de theirs hors LCS qui correspond à une ligne de ours elle aussi
+ * hors LCS (la même ligne, déplacée) n'est pas recopiée (compte en multiset).
+ * Une ligne de theirs hors LCS dont le texte n'est dans ours qu'à des lignes
+ * alignées (un second `}`, une ligne répétée) est ambiguë sans base : vraie
+ * insertion (la perdre) ou doublon (la recopier) ? `null` — résolution
+ * manuelle plutôt que l'un ou l'autre en silence. Une ligne vide n'est jamais
+ * ambiguë : c'est un séparateur, gardé.
  */
 function positionalUnion(ours: string[], theirs: string[]): string[] | null {
-  const pairs = lcs(ours, theirs);
+  const oursKey = ours.map(normalizeLine);
+  const theirsKey = theirs.map(normalizeLine);
+  const pairs = lcs(oursKey, theirsKey);
   const matchedOurs = new Set(pairs.map(([oi]) => oi));
-  const oursText = new Set(ours);
+  const oursText = new Set(oursKey);
   const oursUnmatched = new Map<string, number>();
-  ours.forEach((l, k) => {
+  oursKey.forEach((l, k) => {
     if (!matchedOurs.has(k)) oursUnmatched.set(l, (oursUnmatched.get(l) ?? 0) + 1);
   });
   const out: string[] = [];
@@ -63,9 +70,10 @@ function positionalUnion(ours: string[], theirs: string[]): string[] | null {
   const flush = (oi: number, tj: number): void => {
     while (i < oi) out.push(ours[i++]);
     for (; j < tj; j++) {
-      const n = oursUnmatched.get(theirs[j]) ?? 0;
-      if (n > 0) oursUnmatched.set(theirs[j], n - 1);
-      else if (oursText.has(theirs[j])) ambiguous = true;
+      const key = theirsKey[j];
+      const n = oursUnmatched.get(key) ?? 0;
+      if (n > 0) oursUnmatched.set(key, n - 1);
+      else if (key !== "" && oursText.has(key)) ambiguous = true;
       else out.push(theirs[j]);
     }
   };

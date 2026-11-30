@@ -75,6 +75,13 @@ describe("useTierStats : déduplication", () => {
     expect(ts.tierStats.value.totalHunks).toBe(2);
   });
 
+  it("un fichier enregistré avant le lot E qui mêlait format_semantic et llm_proposed n'est pas recompté", () => {
+    legacyStorage(["/repo|f.json|format_semantic:1,llm_proposed:1"], { format_semantic: 1, llm_proposed: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "f.json", stats({ format_semantic: 2 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(1);
+  });
+
   it("un fichier enregistré avant le lot E sans changement de compte n'est pas recompté", () => {
     legacyStorage(["/repo|a.ts|complex:2", "/repo|b.json|format_semantic:1"], { complex: 2, format_semantic: 1 });
     const ts = useTierStats();

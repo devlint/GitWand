@@ -73,18 +73,20 @@ function signature(byType: Partial<Record<string, number>>): string {
  * Empreinte d'un fichier enregistré. Depuis le lot E, un hunk fusionné par un
  * résolveur de format sous le fallback LLM compte `format_semantic` au lieu de
  * `llm_proposed` : les empreintes écrites depuis portent le préfixe `2|`, et
- * celles d'avant (sans préfixe) sont reconnues sous leurs deux formes
- * possibles — signature telle quelle, ou avec ces `format_semantic` comptés
- * `llm_proposed`. Le repli ne vaut que pour les anciennes entrées : deux
- * conflits réels d'un même fichier enregistrés depuis restent distincts.
+ * celles d'avant (sans préfixe) sont reconnues sous toutes leurs formes
+ * possibles — k des `format_semantic` d'aujourd'hui comptés `llm_proposed`
+ * autrefois, pour k de 0 à leur nombre (un fichier peut mêler les deux). Le
+ * repli ne vaut que pour les anciennes entrées : deux conflits réels d'un même
+ * fichier enregistrés depuis restent distincts.
  */
 function fingerprints(cwd: string, path: string, stats: MergeStats): { fp: string; legacy: string[] } {
   const raw = signature(stats.byType);
-  const legacy = [`${cwd}|${path}|${raw}`];
   const fmt = stats.byType.format_semantic ?? 0;
-  if (fmt > 0) {
-    const folded = { ...stats.byType, format_semantic: 0, llm_proposed: (stats.byType.llm_proposed ?? 0) + fmt };
-    legacy.push(`${cwd}|${path}|${signature(folded)}`);
+  const llm = stats.byType.llm_proposed ?? 0;
+  const legacy: string[] = [];
+  for (let k = 0; k <= fmt; k++) {
+    const byType = { ...stats.byType, format_semantic: fmt - k, llm_proposed: llm + k };
+    legacy.push(`${cwd}|${path}|${signature(byType)}`);
   }
   return { fp: `2|${cwd}|${path}|${raw}`, legacy };
 }
