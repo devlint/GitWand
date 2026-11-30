@@ -29,6 +29,19 @@ describe('plainText', () => {
     )
   })
 
+  it('keeps underscores of identifiers written outside code', () => {
+    expect(plainText('merge_base, _id and __dirname stay')).toBe('merge_base, _id and __dirname stay')
+  })
+
+  it('follows Markdown where it reads emphasis (__init__.py renders a bold init)', () => {
+    expect(plainText('skip __init__.py')).toBe('skip init.py')
+    expect(plainText('skip `__init__.py`')).toBe('skip __init__.py')
+  })
+
+  it('keeps link syntax inside code', () => {
+    expect(plainText('Write `[label](url)` in the body')).toBe('Write [label](url) in the body')
+  })
+
   it('drops emphasis marks and keeps link labels', () => {
     expect(plainText('Is [GitWand](/features) *free* and _always_ **local**?')).toBe('Is GitWand free and always local?')
   })

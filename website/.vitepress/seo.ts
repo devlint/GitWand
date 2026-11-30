@@ -3,6 +3,30 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /**
+ * Markdown inline text to plain text: a link becomes its label, emphasis marks
+ * go, inline code keeps its text (links included) without the backticks.
+ * Underscores are emphasis only when they wrap a span (`_x_`, `__x__`), so
+ * identifiers keep theirs (`merge_base`, `_id`). A name like `__init__.py`
+ * outside a code span is rendered bold by Markdown itself ("init" in bold):
+ * the plain text follows the page, so write such names in backticks.
+ */
+export function plainText(md: string): string {
+  return md
+    .split(/(`[^`]*`)/)
+    .map((part) =>
+      part.startsWith('`') && part.endsWith('`') && part.length >= 2
+        ? part.slice(1, -1)
+        : part
+            .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+            .replace(/\*/g, '')
+            .replace(/(^|[^\w])(__?)(\S(?:.*?\S)?)\2(?![\w])/g, '$1$3'),
+    )
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
  * Pulls "### question" / answer pairs out of the `## FAQ` section of a source
  * markdown file, so the FAQPage JSON-LD is generated from the same text the
  * reader sees. Returns [] when the page has no FAQ section.
@@ -11,25 +35,6 @@ import { fileURLToPath } from 'node:url'
  * emphasis and inline code markers are stripped, and only the prose paragraphs
  * are kept (schema.org answers must not carry markup or code blocks).
  */
-/**
- * Markdown inline text to plain text: a link becomes its label, emphasis marks
- * go, inline code keeps its text without the backticks. Underscores inside a
- * word (`merge_base`) or inside code (`__init__.py`) are text, not emphasis.
- */
-export function plainText(md: string): string {
-  return md
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .split(/(`[^`]*`)/)
-    .map((part) =>
-      part.startsWith('`') && part.endsWith('`') && part.length >= 2
-        ? part.slice(1, -1)
-        : part.replace(/\*/g, '').replace(/(?<![\w])_+|_+(?![\w])/g, ''),
-    )
-    .join('')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
 export function extractFaq(filePath: string): { q: string; a: string }[] {
   let raw: string
   try {
