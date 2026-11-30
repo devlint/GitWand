@@ -287,4 +287,18 @@ describe("parity: read-commit-template", () => {
     expect(node).toEqual({ ok: true, value: { content: "Spaced\n" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
+
+  it.skipIf(process.platform === "win32")("reads the template of a repository whose folder name ends with a space", async () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-space-")));
+    repos.push(parent);
+    const cwd = join(parent, "proj ");
+    mkdirSync(cwd);
+    execFileSync("git", ["init", "-q", cwd]);
+    execFileSync("git", ["-C", cwd, "config", "commit.template", ".gitmessage"]);
+    writeFileSync(join(cwd, ".gitmessage"), "Trailing space\n", "utf-8");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n" } });
+    expect(rust).toMatchObject({ ok: true, value: node.value });
+  });
 });

@@ -2675,6 +2675,13 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
         .map_err(|e| format!("Failed to read commit template {}: {}", path, e))
 }
 
+/// `s` without the one line ending git prints after a value (`\n` or
+/// `\r\n`): a path's own spaces, even trailing ones, are kept.
+fn without_line_end(s: &str) -> &str {
+    let s = s.strip_suffix('\n').unwrap_or(s);
+    s.strip_suffix('\r').unwrap_or(s)
+}
+
 /// The commit template's path as git itself resolves it.
 ///
 /// `git config --path` expands `~/` and `~user/` the way `git commit` does
@@ -2717,9 +2724,7 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     }
 
     // Only the line ending git prints: spaces of a quoted value are the path's.
-    let raw = String::from_utf8_lossy(&output.stdout)
-        .trim_end_matches(['\n', '\r'])
-        .to_string();
+    let raw = without_line_end(&String::from_utf8_lossy(&output.stdout)).to_string();
     if raw.is_empty() {
         return Ok(None);
     }
@@ -2737,7 +2742,7 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
         .current_dir(cwd)
         .output()
         .map_err(|e| e.to_string())?;
-    let shown = String::from_utf8_lossy(&toplevel.stdout).trim().to_string();
+    let shown = without_line_end(&String::from_utf8_lossy(&toplevel.stdout)).to_string();
     let top = if toplevel.status.success() && !shown.is_empty() {
         shown
     } else {
@@ -2754,7 +2759,7 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
             .output()
             .ok()
             .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .map(|o| without_line_end(&String::from_utf8_lossy(&o.stdout)).to_string())
             .filter(|d| !d.is_empty());
         match (bare, git_dir) {
             (true, Some(dir)) => dir,

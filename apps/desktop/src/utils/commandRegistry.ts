@@ -408,6 +408,8 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // ─── Routes written to close a gap this audit found ───────────────────────
   // Both were fetched by backend.ts while dev-server.mjs declared neither, so
   // both 404'd under pnpm dev:web. Pinned at parity in write-failure.test.mjs.
+  // (git_commit_template_path, found by the same audit, has no caller left:
+  // its Rust command and route stay only for the parity tests.)
   read_commit_template: { route: "/api/read-commit-template" },
   git_config_identity: { route: "/api/git-config-identity" },
 

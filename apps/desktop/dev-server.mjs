@@ -6035,8 +6035,11 @@ async function handleRequest(req, res) {
           : e.message;
       // As Rust's `safe_repo_dir(cwd)`: an existing absolute directory,
       // canonicalized (so the bare-repository fallback below matches Rust's).
-      const cwd = typeof rawCwd === "string" ? rawCwd.trim() : "";
-      if (!cwd) return { error: "invalid cwd: cwd must not be empty" };
+      // Not trimmed (a directory name may end with a space); blank is empty.
+      const cwd = typeof rawCwd === "string" ? rawCwd : "";
+      if (!cwd.trim()) return { error: "invalid cwd: cwd must not be empty" };
+      // Only the one line ending git prints after a value.
+      const withoutLineEnd = (s) => (s || "").replace(/\r?\n$/, "");
       // Absolute as Rust's `Path::is_absolute`: on Windows a drive or UNC
       // prefix is required (`/foo` and `\\foo` are rooted, not absolute).
       const WIN_ABSOLUTE = /^[A-Za-z]:[\\/]|^[\\/]{2}/;
@@ -6060,7 +6063,7 @@ async function handleRequest(req, res) {
         return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
       }
       // Only the line ending git prints: spaces of a quoted value are the path's.
-      const raw = (r.stdout || "").replace(/\r?\n$/, "");
+      const raw = withoutLineEnd(r.stdout);
       if (!raw) return { path: null };
       if (absolute(raw)) return { path: raw };
       // Relative: from the top of the working tree. With none, only a bare
@@ -6068,12 +6071,12 @@ async function handleRequest(req, res) {
       // git's error, as in Rust.
       const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
       if (t.error) return { error: ioWording(t.error) };
-      let top = t.status === 0 ? (t.stdout || "").trim() : "";
+      let top = t.status === 0 ? withoutLineEnd(t.stdout) : "";
       if (!top) {
         // A bare repository: its own directory (not the cwd, maybe a subfolder).
         const b = spawnSync(GIT, ["rev-parse", "--is-bare-repository"], { cwd: at, encoding: "utf-8" });
         const d = spawnSync(GIT, ["rev-parse", "--absolute-git-dir"], { cwd: at, encoding: "utf-8" });
-        const gitDir = d.status === 0 ? (d.stdout || "").trim() : "";
+        const gitDir = d.status === 0 ? withoutLineEnd(d.stdout) : "";
         if (!(b.status === 0 && (b.stdout || "").trim() === "true" && gitDir)) {
           return { error: (t.stderr || "").trim() || "git rev-parse --show-toplevel failed" };
         }
@@ -6095,9 +6098,9 @@ async function handleRequest(req, res) {
     }
 
     // POST /api/git-commit-template-path  { cwd } -> { path: string | null }
-    // Mirrors commands::read::git_commit_template_path. `backend.ts` has
-    // fetched this path since the feature shipped while no route existed, so
-    // it 404'd under dev:web; found by the command-registry audit.
+    // Mirrors commands::read::git_commit_template_path. The frontend no longer
+    // calls it (its wrapper went with lot D); kept, like the Rust command, for
+    // the parity tests that pin the path resolution read-commit-template uses.
     if (url.pathname === "/api/git-commit-template-path" && req.method === "POST") {
       // An empty cwd gets Rust's message from devCommitTemplatePath.
       const { cwd } = await readBody(req);

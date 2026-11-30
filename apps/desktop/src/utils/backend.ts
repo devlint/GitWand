@@ -5134,9 +5134,11 @@ export async function readCommitTemplate(cwd: string): Promise<string | null> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd }),
   });
-  const data = await res.json().catch(() => ({}));
+  // A body that is not the route's answer is an error, not "no template".
+  const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error || "read_commit_template failed");
-  return data?.content ?? null;
+  if (!data || !("content" in data)) throw new Error("read_commit_template: unexpected answer");
+  return data.content ?? null;
 }
 
 // ─── Re-exports from per-domain sub-modules (v2.11) ──────────────────────────
