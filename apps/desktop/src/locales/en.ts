@@ -1952,6 +1952,9 @@ const en = {
       templateBody: "Body (optional)",
       templateAdd: "Add template",
       templateImport: "Import .gitmessage",
+      templateImportFailed: "Could not import the commit template: {0}",
+      templateImportNone: "No commit template to import (commit.template is unset, or its optional file is missing).",
+      templateImportedName: "Imported (.gitmessage)",
     },
   },
 

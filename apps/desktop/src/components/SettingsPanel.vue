@@ -121,7 +121,7 @@ import {
   refreshSettings as refreshSharedSettings,
   settingsRevision,
 } from "../composables/useSettings";
-import { gitCommitTemplatePath, openExternalUrl, telemetryGetState, telemetrySetEnabled, softwareRenderingGetState, softwareRenderingSetEnabled } from "../utils/backend";
+import { openExternalUrl, telemetryGetState, telemetrySetEnabled, softwareRenderingGetState, softwareRenderingSetEnabled } from "../utils/backend";
 import { useAiApiKey, useAiApiKeyDraft, stripAiApiKey, toPersistedSettings, normalizeEndpointSetting } from "../composables/useAiApiKey";
 import { useAllowedAiEndpoints } from "../composables/useAllowedAiEndpoints";
 export type { AIProvider };
@@ -1523,6 +1523,15 @@ const templateForm = ref<{ name: string; subject: string; body: string }>({
 const editingTemplateId = ref<string | null>(null);
 const showTemplateForm = ref(false);
 const importingTemplate = ref(false);
+/** Why the last .gitmessage import failed (git's or the backend's message), or null. */
+const templateImportError = ref<string | null>(null);
+/** The last import found no commit.template configured. */
+const templateImportNone = ref(false);
+// Another repository: the last import's outcome was about the previous one.
+watch(() => props.cwd, () => {
+  templateImportError.value = null;
+  templateImportNone.value = false;
+});
 
 function openAddTemplate() {
   templateForm.value = { name: "", subject: "", body: "" };
@@ -1550,10 +1559,18 @@ function saveTemplateForm() {
 async function doImportFromGitMessage() {
   if (!props.cwd) return;
   importingTemplate.value = true;
+  templateImportError.value = null;
+  templateImportNone.value = false;
+  // The repository may change before git answers. The template is still
+  // added (templates are global, not per repository); only the outcome
+  // message, which is about the previous repository, is not shown.
+  const forCwd = props.cwd;
   try {
-    await importFromGit(props.cwd);
-  } catch {
-    // silent — template path not configured
+    // Null: no commit.template configured, nothing to import (said, not an error).
+    const imported = await importFromGit(forCwd);
+    if (props.cwd === forCwd) templateImportNone.value = imported === null;
+  } catch (e) {
+    if (props.cwd === forCwd) templateImportError.value = e instanceof Error ? e.message : String(e);
   } finally {
     importingTemplate.value = false;
   }
@@ -2490,6 +2507,12 @@ function openAiTemplateKind(kind: AiTemplateKind) {
             </div>
 
             <div class="sp-group__body">
+              <div v-if="templateImportError !== null" class="sp-connect-error">
+                {{ t('settings.git.templateImportFailed', templateImportError) }}
+              </div>
+              <div v-else-if="templateImportNone" class="sp-hint">
+                {{ t('settings.git.templateImportNone') }}
+              </div>
               <div v-if="templates.length === 0 && !showTemplateForm" class="sp-group__empty">
                 {{ t('settings.git.templatesEmpty') }}
               </div>

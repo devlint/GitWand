@@ -2639,13 +2639,6 @@ pub(crate) async fn git_config_identity(cwd: String) -> Result<(String, String),
     Ok((name, email))
 }
 
-/// Return the absolute path of the commit.template configured for the repo,
-/// with ~ expanded to the home directory. Returns null (None) if not set.
-#[tauri::command]
-pub(crate) async fn git_commit_template_path(cwd: String) -> Result<Option<String>, String> {
-    commit_template_path_inner(&cwd)
-}
-
 /// Upper bound on a commit template read by `read_commit_template`. Real
 /// templates are a few lines; anything bigger is not one.
 const MAX_COMMIT_TEMPLATE_BYTES: u64 = 64 * 1024;
@@ -2661,48 +2654,161 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
     let Some(path) = commit_template_path_inner(&cwd)? else {
         return Ok(None);
     };
-    let meta = std::fs::metadata(&path)
-        .map_err(|e| format!("Failed to read commit template {}: {}", path, e))?;
-    if !meta.is_file() || meta.len() > MAX_COMMIT_TEMPLATE_BYTES {
-        return Err(format!(
-            "Commit template is not a small regular file: {}",
-            path
-        ));
+    use std::io::Read;
+
+    let fail = |e: std::io::Error| format!("Failed to read commit template {}: {}", path, e);
+    let not_small = || format!("Commit template is not a small regular file: {}", path);
+    // Opened once, then checked and read through that handle: a file swapped
+    // or grown after the check is not read past the cap. Non-blocking on Unix,
+    // so a FIFO put in its place does not hang the open.
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
     }
-    std::fs::read_to_string(&path)
-        .map(Some)
-        .map_err(|e| format!("Failed to read commit template {}: {}", path, e))
+    let file = options.open(&path).map_err(fail)?;
+    let meta = file.metadata().map_err(fail)?;
+    if !meta.is_file() || meta.len() > MAX_COMMIT_TEMPLATE_BYTES {
+        return Err(not_small());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_COMMIT_TEMPLATE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(fail)?;
+    if bytes.len() as u64 > MAX_COMMIT_TEMPLATE_BYTES {
+        return Err(not_small());
+    }
+    // As `read_to_string`: a file that is not valid UTF-8 is refused.
+    String::from_utf8(bytes).map(Some).map_err(|_| {
+        fail(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        ))
+    })
 }
 
-fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
-    use crate::git::cmd::git_cmd;
+/// `s` without the one line ending git prints after a value (`\n` or
+/// `\r\n`): a path's own spaces, even trailing ones, are kept.
+fn without_line_end(s: &str) -> &str {
+    match s.strip_suffix('\n') {
+        Some(s) => s.strip_suffix('\r').unwrap_or(s),
+        None => s,
+    }
+}
 
+/// The commit template's path as git itself resolves it.
+///
+/// `git config --path` expands `~/` and `~user/` the way `git commit` does
+/// (`~user` is that user's home, not `$HOME` + `user`). A relative path is
+/// relative to the top of the working tree, where `git commit` runs from, not
+/// to the app's working directory. Exit status 1 means the key is unset; any
+/// other failure (a `~user` that does not exist) is an error, as it is for
+/// `git commit`.
+fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
+    use crate::git::cmd::{git_cmd, safe_repo_dir};
+
+    // The webview names the repository; it must be an existing absolute path.
+    // (The template itself may live outside it: that is the point, see
+    // `read_commit_template`.)
+    let canon = safe_repo_dir(cwd).map_err(|e| format!("invalid cwd: {e}"))?;
+    // Without Windows' `\\?\` prefix, which git does not take (and which the
+    // bare-repository fallback below would otherwise return).
+    let cwd_display = crate::worktree::hooks::display_path(&canon);
+    let cwd = cwd_display.as_str();
+
+    // The directory a relative template is relative to: the top of the
+    // working tree, or a bare repository's own directory
+    // (`--absolute-git-dir`, not the cwd, which may be a subfolder of it).
+    // Any other failure (dubious ownership, a cwd inside `.git`) is git's
+    // error, used only if the template turns out to be relative.
+    let base = repo_base_dir(cwd);
+
+    // `git config --path` runs from that base: an `:(optional)` relative
+    // value is checked there (where `git commit` resolves it), not in a
+    // subfolder the webview happened to name.
     let output = git_cmd()
-        .args(["config", "commit.template"])
-        .current_dir(cwd)
+        .args(["config", "--path", "commit.template"])
+        .current_dir(base.as_deref().unwrap_or(cwd))
         .output()
         .map_err(|e| e.to_string())?;
 
     if !output.status.success() {
-        return Ok(None); // Not configured — not an error
+        if output.status.code() == Some(1) {
+            // Unset, or an `:(optional)` file that does not exist: nothing to import.
+            return Ok(None);
+        }
+        // Never an empty message: the Settings import shows it.
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !stderr.is_empty() {
+            return Err(stderr);
+        }
+        return Err(match output.status.code() {
+            Some(code) => format!("git config exited with {code}"),
+            None => "git config was killed by a signal".to_string(),
+        });
     }
 
-    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    // Only the line ending git prints: spaces of a quoted value are the path's.
+    let raw = without_line_end(&String::from_utf8_lossy(&output.stdout)).to_string();
     if raw.is_empty() {
         return Ok(None);
     }
 
-    // Expand leading ~
-    let expanded = if let Some(stripped) = raw.strip_prefix('~') {
-        let home = std::env::var("HOME")
-            .or_else(|_| std::env::var("USERPROFILE"))
-            .unwrap_or_default();
-        format!("{}{}", home, stripped)
-    } else {
-        raw
-    };
+    let path = std::path::Path::new(&raw);
+    if path.is_absolute() {
+        return Ok(Some(raw));
+    }
+    let base = base?;
+    Ok(Some(
+        std::path::Path::new(&base)
+            .join(path)
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
 
-    Ok(Some(expanded))
+/// The top of the working tree, or a bare repository's own directory; git's
+/// error otherwise.
+fn repo_base_dir(cwd: &str) -> Result<String, String> {
+    use crate::git::cmd::git_cmd;
+
+    let toplevel = git_cmd()
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let shown = without_line_end(&String::from_utf8_lossy(&toplevel.stdout)).to_string();
+    if toplevel.status.success() && !shown.is_empty() {
+        return Ok(shown);
+    }
+    let bare = git_cmd()
+        .args(["rev-parse", "--is-bare-repository"])
+        .current_dir(cwd)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true");
+    let git_dir = git_cmd()
+        .args(["rev-parse", "--absolute-git-dir"])
+        .current_dir(cwd)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| without_line_end(&String::from_utf8_lossy(&o.stdout)).to_string())
+        .filter(|d| !d.is_empty());
+    match (bare, git_dir) {
+        (true, Some(dir)) => Ok(dir),
+        _ => {
+            let stderr = String::from_utf8_lossy(&toplevel.stderr).trim().to_string();
+            Err(if stderr.is_empty() {
+                "git rev-parse --show-toplevel failed".to_string()
+            } else {
+                stderr
+            })
+        }
+    }
 }
 
 // ─── Tests — Conflict Predictor (rebase / cherry-pick) ───────────────

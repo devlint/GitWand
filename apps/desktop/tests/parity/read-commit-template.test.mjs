@@ -13,7 +13,7 @@
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
@@ -134,5 +134,184 @@ describe("parity: read-commit-template", () => {
     expect(node.ok).toBe(false);
     expect(rust.error.startsWith(prefix), rust.error).toBe(true);
     expect(node.error.startsWith(prefix), node.error).toBe(true);
+  });
+
+  it("a relative template is read from the top of the working tree, from a subfolder too", async () => {
+    const cwd = repoWithTemplate(".gitmessage");
+    writeFileSync(join(cwd, ".gitmessage"), "Relative\n", "utf-8");
+    const sub = join(cwd, "src", "deep");
+    mkdirSync(sub, { recursive: true });
+    for (const at of [cwd, sub]) {
+      const rust = probe(at);
+      const node = await nodeReadTemplate(dev, at);
+      expect(node).toEqual({ ok: true, value: { content: "Relative\n" } });
+      expect(rust).toMatchObject({ ok: true, value: node.value });
+    }
+  });
+
+  it("a template that is not valid UTF-8 is refused with the same message", async () => {
+    const cwd = repoWithTemplate("");
+    const path = join(cwd, "latin1.txt");
+    writeFileSync(path, Buffer.from([0x52, 0xe9, 0x73, 0x75, 0x6d, 0xe9, 0x0a])); // "Résumé" in Latin-1
+    execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(node.ok).toBe(false);
+    expect(rust.error).toBe(`Failed to read commit template ${path}: stream did not contain valid UTF-8`);
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("keeps a byte-order mark on both sides", async () => {
+    const cwd = repoWithTemplate("");
+    const path = join(cwd, "bom.txt");
+    writeFileSync(path, "\ufeffWith BOM\n", "utf-8");
+    execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n" } });
+    expect(rust).toMatchObject({ ok: true, value: node.value });
+  });
+
+  // POSIX `~user` (passwd lookup; Git for Windows words its errors otherwise).
+  /** The current user, or null when it has no passwd entry (some CI containers). */
+  const me = (() => {
+    try {
+      return userInfo();
+    } catch {
+      return null;
+    }
+  })();
+
+  it.skipIf(process.platform === "win32" || me === null)("expands ~user to that user's home, not HOME + user, on both sides", async () => {
+    // The current user: its home is known, and it is not the test's HOME.
+    const cwd = repoWithTemplate(`~${me.username}/gw-no-such-template-${process.pid}`);
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    const prefix = `Failed to read commit template ${join(me.homedir, `gw-no-such-template-${process.pid}`)}: `;
+    expect(rust.ok).toBe(false);
+    expect(node.ok).toBe(false);
+    expect(rust.error.startsWith(prefix), rust.error).toBe(true);
+    expect(node.error.startsWith(prefix), node.error).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("refuses an unknown ~user identically, as git commit does", async () => {
+    const cwd = repoWithTemplate("~gw-no-such-user-xyz/template");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(node.ok).toBe(false);
+    expect(rust.error).toMatch(/failed to expand user dir/);
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("refuses a relative cwd with the same message", async () => {
+    const rust = probe("relative/repo");
+    const node = await nodeReadTemplate(dev, "relative/repo");
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe("invalid cwd: cwd must be absolute (got: relative/repo)");
+    expect(node.error).toBe(rust.error);
+  });
+
+  // POSIX wording (Windows' io errors are worded and numbered otherwise).
+  it.skipIf(process.platform === "win32")("refuses a cwd that does not exist with the same message", async () => {
+    const missing = join(home, `gw-no-such-repo-${process.pid}`);
+    const rust = probe(missing);
+    const node = await nodeReadTemplate(dev, missing);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toMatch(/^invalid cwd: cwd does not resolve: /);
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("refuses a cwd that is a file with the same message", async () => {
+    const cwd = repoWithTemplate("");
+    const file = join(cwd, "README.md");
+    writeFileSync(file, "x\n", "utf-8");
+    const rust = probe(file);
+    const node = await nodeReadTemplate(dev, file);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe("invalid cwd: not a directory");
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("reports a malformed git config as git does, on both sides", async () => {
+    // As for `git commit`: a config git cannot read is an error, not "no template".
+    const cwd = repoWithTemplate("");
+    writeFileSync(join(cwd, ".git", "config"), "[core\n\tbare = false\n", "utf-8");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toMatch(/bad config/);
+    expect(node.error).toBe(rust.error);
+  });
+
+  it.skipIf(process.platform === "win32")("joins a relative template onto the top of the tree without normalizing it, as Rust's Path::join", async () => {
+    // The error names the path: both sides must build the same one.
+    const cwd = repoWithTemplate("./sub/../missing.txt");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toContain("/./sub/../missing.txt");
+    // The OS error text differs between Rust and Node; the path is shared.
+    expect(node.error.split(": ")[0]).toBe(rust.error.split(": ")[0]);
+  });
+
+  it("refuses an empty cwd with Rust's message on both sides", async () => {
+    const rust = probe("   ");
+    const node = await nodeReadTemplate(dev, "   ");
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe("invalid cwd: cwd must not be empty");
+    expect(node.error).toBe(rust.error);
+  });
+
+  it.skipIf(process.platform === "win32")("joins a relative template onto a bare repository's own directory", async () => {
+    const bare = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-bare-")));
+    repos.push(bare);
+    execFileSync("git", ["init", "-q", "--bare", bare]);
+    execFileSync("git", ["-C", bare, "config", "commit.template", "missing.txt"]);
+    const prefix = `Failed to read commit template ${bare}/missing.txt: `;
+    // From a subfolder of it too: the repository's directory, not the cwd.
+    for (const at of [bare, join(bare, "hooks")]) {
+      const rust = probe(at);
+      const node = await nodeReadTemplate(dev, at);
+      expect(rust.error.startsWith(prefix), rust.error).toBe(true);
+      expect(node.error.startsWith(prefix), node.error).toBe(true);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the spaces of a quoted template path, as git does", async () => {
+    const cwd = repoWithTemplate(" spaced.txt");
+    writeFileSync(join(cwd, " spaced.txt"), "Spaced\n", "utf-8");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "Spaced\n" } });
+    expect(rust).toMatchObject({ ok: true, value: node.value });
+  });
+
+  it.skipIf(process.platform === "win32")("reads the template of a repository whose folder name ends with a space", async () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "gw-commit-template-space-")));
+    repos.push(parent);
+    const cwd = join(parent, "proj ");
+    mkdirSync(cwd);
+    execFileSync("git", ["init", "-q", cwd]);
+    execFileSync("git", ["-C", cwd, "config", "commit.template", ".gitmessage"]);
+    writeFileSync(join(cwd, ".gitmessage"), "Trailing space\n", "utf-8");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n" } });
+    expect(rust).toMatchObject({ ok: true, value: node.value });
+  });
+
+  it("checks an :(optional) relative template at the top of the repository, from a subfolder too", async () => {
+    const cwd = repoWithTemplate(":(optional).gitmessage");
+    writeFileSync(join(cwd, ".gitmessage"), "Optional\n", "utf-8");
+    const sub = join(cwd, "sub");
+    mkdirSync(sub);
+    for (const at of [cwd, sub]) {
+      const rust = probe(at);
+      const node = await nodeReadTemplate(dev, at);
+      expect(node).toEqual({ ok: true, value: { content: "Optional\n" } });
+      expect(rust).toMatchObject({ ok: true, value: node.value });
+    }
   });
 });

@@ -84,6 +84,18 @@ pub(crate) fn require_git_worktree(cwd: &str) -> Result<(), String> {
     }
 }
 
+/// `cwd` itself, validated as `safe_repo_path(cwd, ".")` does, and required
+/// to be a directory. A file is refused first, with one message on every
+/// platform: Linux's realpath rejects `file/.` with its own. Not trimmed: a
+/// directory name may end with a space.
+pub(crate) fn safe_repo_dir(cwd: &str) -> Result<PathBuf, String> {
+    let given = Path::new(cwd);
+    if given.is_absolute() && given.exists() && !given.is_dir() {
+        return Err("not a directory".to_string());
+    }
+    safe_repo_path(cwd, ".")
+}
+
 /// Ensure `rel_path`, resolved under `cwd`, stays inside the canonical `cwd`.
 ///
 /// Rejects empty paths, absolute `rel_path` that would escape the root,

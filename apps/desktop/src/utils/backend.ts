@@ -5123,22 +5123,6 @@ export async function gitConfigIdentity(cwd: string): Promise<[string, string]> 
 }
 
 /**
- * Return the absolute path of the commit.template configured for the repo
- * (from `git config commit.template`), with ~ expanded. Returns null if not set.
- */
-export async function gitCommitTemplatePath(cwd: string): Promise<string | null> {
-  if (isTauri()) return tauriInvoke<string | null>("git_commit_template_path", { cwd });
-  const res = await devFetch(`${DEV_SERVER}/api/git-commit-template-path`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
-  });
-  if (!res.ok) return null;
-  const data = await res.json();
-  return data?.path ?? null;
-}
-
-/**
  * Read the commit.template configured for the repo, or null if unset. The
  * backend resolves the path from git config itself: the template usually
  * lives outside the repo (`~/.gitmessage`), where `readFile` refuses to read.
@@ -5150,9 +5134,13 @@ export async function readCommitTemplate(cwd: string): Promise<string | null> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd }),
   });
-  const data = await res.json();
+  // A body that is not the route's answer is an error, not "no template".
+  const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error || "read_commit_template failed");
-  return data?.content ?? null;
+  if (typeof data !== "object" || data === null || !("content" in data)) {
+    throw new Error("read_commit_template: unexpected answer");
+  }
+  return data.content ?? null;
 }
 
 // ─── Re-exports from per-domain sub-modules (v2.11) ──────────────────────────

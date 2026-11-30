@@ -10,7 +10,7 @@
 
 import { createServer } from "node:http";
 import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, chmodSync, watch } from "node:fs";
+import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
 import { resolve, join, dirname, basename, sep, isAbsolute, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Socket } from "node:net";
@@ -6012,47 +6012,133 @@ async function handleRequest(req, res) {
       return jsonResponse(req, res, { error: `git ${op} ${act} failed: ${stderr || stdout}` }, 500);
     }
 
-    // POST /api/git-commit-template-path  { cwd } -> { path: string | null }
-    // Mirrors commands::read::git_commit_template_path. `backend.ts` has
-    // fetched this path since the feature shipped while no route existed, so
-    // it 404'd under dev:web; found by the command-registry audit.
-    if (url.pathname === "/api/git-commit-template-path" && req.method === "POST") {
-      const { cwd } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
-      const r = spawnSync(GIT, ["config", "commit.template"], {
-        cwd: resolve(cwd),
-        encoding: "utf-8",
-      });
-      // Not configured is not an error, exactly as the Rust command decides.
-      if (r.status !== 0) return jsonResponse(req, res, { path: null });
-      const raw = (r.stdout || "").trim();
-      if (!raw) return jsonResponse(req, res, { path: null });
-      // As Rust's `var("HOME").or_else(USERPROFILE)`: a set but empty HOME is used.
-      const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
-      const expanded = raw.startsWith("~") ? home + raw.slice(1) : raw;
-      return jsonResponse(req, res, { path: expanded });
+    // The commit template's path as git resolves it, like Rust's
+    // `commit_template_path_inner`: `git config --path` expands `~/` and
+    // `~user/` as `git commit` does; a relative path is relative to the top of
+    // the working tree (the cwd in a bare repository); exit status 1 means
+    // unset; any other failure (an unknown `~user`) is an error.
+    // -> { path: string | null } | { error }
+    function devCommitTemplatePath(rawCwd) {
+      // Rust's io wording (`e.to_string()`) for the usual POSIX failures; any
+      // other keeps Node's message (the two differ there).
+      const RUST_IO = {
+        ENOENT: "No such file or directory",
+        ENOTDIR: "Not a directory",
+        EACCES: "Permission denied",
+        ELOOP: "Too many levels of symbolic links",
+        ENAMETOOLONG: "File name too long",
+      };
+      // POSIX only: on Windows Node's errno is libuv's, not the OS error number.
+      const ioWording = (e) =>
+        process.platform !== "win32" && RUST_IO[e.code] && typeof e.errno === "number"
+          ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})`
+          : e.message;
+      // As Rust's `safe_repo_dir(cwd)`: an existing absolute directory,
+      // canonicalized (so the bare-repository fallback below matches Rust's).
+      // Not trimmed (a directory name may end with a space); blank is empty.
+      const cwd = typeof rawCwd === "string" ? rawCwd : "";
+      if (!cwd.trim()) return { error: "invalid cwd: cwd must not be empty" };
+      // Only the one line ending git prints after a value.
+      const withoutLineEnd = (s) => (s || "").replace(/\r?\n$/, "");
+      // Absolute as Rust's `Path::is_absolute`: on Windows a drive or UNC
+      // prefix is required (`/foo` and `\\foo` are rooted, not absolute).
+      const WIN_ABSOLUTE = /^[A-Za-z]:[\\/]|^[\\/]{2}/;
+      const absolute = (p) => (process.platform === "win32" ? WIN_ABSOLUTE.test(p) : isAbsolute(p));
+      if (!absolute(cwd)) return { error: `invalid cwd: cwd must be absolute (got: ${cwd})` };
+      let at;
+      try {
+        at = realpathSync(cwd);
+        if (!statSync(at).isDirectory()) return { error: "invalid cwd: not a directory" };
+      } catch (e) {
+        return { error: `invalid cwd: cwd does not resolve: ${ioWording(e)}` };
+      }
+      // The directory a relative template is relative to, as Rust's
+      // `repo_base_dir`: the top of the working tree, or a bare repository's
+      // own directory; git's error otherwise (used only for a relative value).
+      const baseDir = () => {
+        const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
+        if (t.error) return { error: ioWording(t.error) };
+        const shown = t.status === 0 ? withoutLineEnd(t.stdout) : "";
+        if (shown) return { dir: shown };
+        const b = spawnSync(GIT, ["rev-parse", "--is-bare-repository"], { cwd: at, encoding: "utf-8" });
+        const d = spawnSync(GIT, ["rev-parse", "--absolute-git-dir"], { cwd: at, encoding: "utf-8" });
+        const gitDir = d.status === 0 ? withoutLineEnd(d.stdout) : "";
+        if (b.status === 0 && (b.stdout || "").trim() === "true" && gitDir) return { dir: gitDir };
+        return { error: (t.stderr || "").trim() || "git rev-parse --show-toplevel failed" };
+      };
+      const base = baseDir();
+      // From that base: an `:(optional)` relative value is checked where
+      // `git commit` resolves it, not in a subfolder the client named.
+      const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: base.dir ?? at, encoding: "utf-8" });
+      // git could not be run at all: its spawn error, in Rust's wording.
+      if (r.error) return { error: ioWording(r.error) };
+      if (r.status !== 0) {
+        // Unset, or an `:(optional)` file that does not exist: nothing to import.
+        if (r.status === 1) return { path: null };
+        // Never an empty message, with Rust's fallbacks.
+        const stderr = (r.stderr || "").trim();
+        if (stderr) return { error: stderr };
+        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
+      }
+      // Only the line ending git prints: spaces of a quoted value are the path's.
+      const raw = withoutLineEnd(r.stdout);
+      if (!raw) return { path: null };
+      if (absolute(raw)) return { path: raw };
+      if (base.error !== undefined) return { error: base.error };
+      const top = base.dir;
+      // As Rust's `Path::join`: the raw components, not normalized (`..` is
+      // left to the OS, which follows symlinks), with one separator.
+      if (process.platform === "win32") {
+        // A prefix of its own (`D:foo`, `\\\\srv\\share`) replaces `top`; a
+        // rooted `/foo` keeps only `top`'s prefix (its drive or UNC share).
+        if (/^[A-Za-z]:|^[\\/]{2}/.test(raw)) return { path: raw };
+        if (/^[\\/]/.test(raw)) {
+          const prefix = /^[\\/]{2}[^\\/]+[\\/][^\\/]+|^[A-Za-z]:/.exec(top)?.[0] ?? "";
+          return { path: prefix + raw };
+        }
+        return { path: /[\\/]$/.test(top) ? top + raw : top + sep + raw };
+      }
+      return { path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
     // POST /api/read-commit-template  { cwd } -> { content: string | null }
     // Mirrors commands::read::read_commit_template: the path comes from git
     // config, never from the client, and only a small regular file is read.
     if (url.pathname === "/api/read-commit-template" && req.method === "POST") {
+      // An empty cwd gets Rust's message from devCommitTemplatePath.
       const { cwd } = await readBody(req);
-      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
-      const r = spawnSync(GIT, ["config", "commit.template"], { cwd: resolve(cwd), encoding: "utf-8" });
-      const raw = r.status === 0 ? (r.stdout || "").trim() : "";
-      if (!raw) return jsonResponse(req, res, { content: null });
-      // As Rust's `var("HOME").or_else(USERPROFILE)`: a set but empty HOME is used.
-      const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
-      const path = raw.startsWith("~") ? home + raw.slice(1) : raw;
+      const found = devCommitTemplatePath(cwd);
+      if (found.error !== undefined) return jsonResponse(req, res, { error: found.error }, 400);
+      const path = found.path;
+      if (path === null) return jsonResponse(req, res, { content: null });
+      // As Rust: opened once (non-blocking, so a FIFO does not hang the
+      // open), checked and read through that descriptor, never past the cap.
+      const MAX = 64 * 1024;
+      let fd = null;
       try {
-        const st = statSync(path);
-        if (!st.isFile() || st.size > 64 * 1024) {
-          return jsonResponse(req, res, { error: `Commit template is not a small regular file: ${path}` }, 400);
+        fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+        const st = fstatSync(fd);
+        const notSmall = () =>
+          jsonResponse(req, res, { error: `Commit template is not a small regular file: ${path}` }, 400);
+        if (!st.isFile() || st.size > MAX) return notSmall();
+        const buf = Buffer.alloc(MAX + 1);
+        let n = 0;
+        for (let got; n < buf.length && (got = readSync(fd, buf, n, buf.length - n, null)) > 0; ) n += got;
+        if (n > MAX) return notSmall();
+        const bytes = buf.subarray(0, n);
+        // As Rust's `read_to_string`: refuse a file that is not valid UTF-8
+        // (no U+FFFD substitution), and keep a BOM as it is.
+        let content;
+        try {
+          content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          return jsonResponse(req, res, { error: `Failed to read commit template ${path}: stream did not contain valid UTF-8` }, 400);
         }
-        return jsonResponse(req, res, { content: readFileSync(path, "utf-8") });
+        return jsonResponse(req, res, { content });
       } catch (e) {
         return jsonResponse(req, res, { error: `Failed to read commit template ${path}: ${e.message}` }, 400);
+      } finally {
+        if (fd !== null) closeSync(fd);
       }
     }
 

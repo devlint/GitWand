@@ -86,12 +86,14 @@ function t(key: LocaleKey, ...args: Array<string | number>): string {
 
   if (typeof value !== "string") return key;
 
-  // Replace {0}, {1}, ... with positional args
-  let result = value;
-  for (let i = 0; i < args.length; i++) {
-    result = result.replaceAll(`{${i}}`, String(args[i]));
-  }
-  return result;
+  // Replace {0}, {1}, ... with positional args, in one pass and through a
+  // function: an argument (a path, a git message) is text, so a `{1}` or a
+  // `$&` / `$'` / `$$` inside it is not substituted again.
+  // Canonical indexes only (`{0}`, `{12}`): a `{01}` in a string is text.
+  return value.replace(/\{(0|[1-9]\d*)\}/g, (placeholder, index: string) => {
+    const i = Number(index);
+    return i < args.length ? String(args[i]) : placeholder;
+  });
 }
 
 /**

@@ -1931,6 +1931,9 @@ const fr: Locale = {
       templateBody: "Corps (optionnel)",
       templateAdd: "Ajouter un template",
       templateImport: "Importer .gitmessage",
+      templateImportFailed: "Impossible d'importer le modèle de commit : {0}",
+      templateImportNone: "Aucun modèle de commit à importer (commit.template n'est pas défini, ou son fichier optionnel est absent).",
+      templateImportedName: "Importé (.gitmessage)",
     },
   },
 
