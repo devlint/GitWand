@@ -380,6 +380,16 @@ describe("parity: read-commit-template", () => {
     expect(rust.value).toEqual(node.value);
   });
 
+  it("refuses auto when every candidate starts a line, as git commit does", async () => {
+    const cwd = repoWithCommentConfig([["core.commentChar", "auto"]]);
+    writeFileSync(join(cwd, ".gitmessage"), "Subject\n# a\n; b\n@ c\n! d\n$ e\n% f\n^ g\n& h\n| i\n: j\n", "utf-8");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: false, error: "unable to select a comment character that is not used\nin the current commit message" });
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe(node.error);
+  });
+
   it("reads the comment prefix of the repository from a subfolder too", async () => {
     const cwd = repoWithCommentConfig([["core.commentChar", ";"]]);
     const sub = join(cwd, "src");

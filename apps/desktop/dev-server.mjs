@@ -6190,7 +6190,9 @@ async function handleRequest(req, res) {
     // `auto` (any case); cleanup `strip` (for `default` or unset too),
     // `whitespace`, `verbatim` or `scissors`; git's error for a value it
     // refuses. -> { prefix: string | null, verbose, cleanup } | { error }
-    async function devTemplateCleanup(dir) {
+    // Each key's entries are checked in git's order; across keys the order is
+    // fixed (comment keys, verbose, cleanup), as in Rust.
+    async function devTemplateCleanup(dir, content) {
       const v = await gitVersionOnce();
       // An unparsable version is a current git (see Rust). The old-git branch
       // below is unit-tested on the Rust side (`comment_prefix_tests`).
@@ -6199,11 +6201,18 @@ async function handleRequest(req, res) {
       if (c.error !== undefined) return c;
       // Each entry is checked, as git does while it reads them; the last wins.
       let prefix = "#";
+      let auto = false;
       for (const entry of c.entries) {
+        auto = entry.value !== null && /^auto$/i.test(entry.value.toString("latin1"));
         const one = devCommentPrefixFrom(entry, modern);
         if (one.error !== undefined) return one;
         prefix = one.prefix;
       }
+      // `auto` picks its character once the config is read, from the template.
+      const autoFailure = () =>
+        auto && !devAutoCommentCharFree(content)
+          ? { error: "unable to select a comment character that is not used\nin the current commit message" }
+          : null;
       // Read with the rest of git's config too, before the cleanup mode.
       const vb = devCommitVerbose(dir);
       if (vb.error !== undefined) return vb;
@@ -6215,12 +6224,24 @@ async function handleRequest(req, res) {
       const valueless = m.entries.find((e) => e.value === null);
       if (valueless) return { error: `missing value for '${valueless.key}'` };
       const last = m.entries[m.entries.length - 1];
-      if (!last) return { prefix, verbose, cleanup: "strip" };
+      if (!last) return autoFailure() ?? { prefix, verbose, cleanup: "strip" };
       const mode = last.value.toString("utf-8");
       // A template is loaded for the editor, where `default` strips.
-      if (mode === "default" || mode === "strip") return { prefix, verbose, cleanup: "strip" };
-      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix, verbose, cleanup: mode };
+      if (mode === "default" || mode === "strip") return autoFailure() ?? { prefix, verbose, cleanup: "strip" };
+      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return autoFailure() ?? { prefix, verbose, cleanup: mode };
       return { error: `Invalid cleanup mode ${mode}` };
+    }
+
+    // As Rust's `auto_comment_char_free`: git's `adjust_comment_line_char`
+    // finds a character (`#` when the message holds none, else the first of
+    // `#;@!$%^&|:` that starts no line), or stops on none left.
+    function devAutoCommentCharFree(message) {
+      if (!message.includes("#")) return true;
+      const used = new Set([message[0]]);
+      for (let i = 0; i + 1 < message.length; i++) {
+        if (message[i] === "\n" || message[i] === "\r") used.add(message[i + 1]);
+      }
+      return [..."#;@!$%^&|:"].some((c) => !used.has(c));
     }
 
     // As Rust's `commit_verbose_inner`: `commit.verbose` as `git commit`
@@ -6274,7 +6295,7 @@ async function handleRequest(req, res) {
         } catch {
           return jsonResponse(req, res, { error: `Failed to read commit template ${path}: stream did not contain valid UTF-8` }, 400);
         }
-        const how = await devTemplateCleanup(found.configDir);
+        const how = await devTemplateCleanup(found.configDir, content);
         if (how.error !== undefined) return jsonResponse(req, res, { error: how.error }, 400);
         return jsonResponse(req, res, { content, commentPrefix: how.prefix, cleanup: how.cleanup, verbose: how.verbose });
       } catch (e) {

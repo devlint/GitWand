@@ -2719,7 +2719,7 @@ fn read_commit_template_inner(cwd: &str) -> Result<Option<CommitTemplateFile>, S
             "stream did not contain valid UTF-8",
         ))
     })?;
-    let (comment_prefix, verbose, cleanup) = template_cleanup_inner(&config_dir)?;
+    let (comment_prefix, verbose, cleanup) = template_cleanup_inner(&config_dir, &content)?;
     Ok(Some(CommitTemplateFile {
         content,
         comment_prefix,
@@ -2882,13 +2882,24 @@ fn cached_git_version() -> Option<(u32, u32)> {
 /// A `git --version` that does not parse is taken as a current git: the
 /// formats GitWand meets (`2.39.3 (Apple Git-146)`, `2.45.1.windows.1`)
 /// parse, so one that does not is a newer or custom build, not an old one.
-fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, bool, String), String> {
+///
+/// Each key's entries are checked in git's order, the last one wins; across
+/// keys the order is fixed (comment keys, `commit.verbose`, `commit.cleanup`),
+/// so with two bad keys the error named may be another than git's first one.
+fn template_cleanup_inner(
+    dir: &str,
+    content: &str,
+) -> Result<(Option<String>, bool, String), String> {
     let modern = cached_git_version().is_none_or(|v| v >= (2, 45));
     // The comment prefix first: git reads it with the rest of its config,
     // before the cleanup mode is checked.
-    // Each entry is checked, as git does while it reads them; the last wins.
     let mut prefix = comment_prefix_from(None, modern)?;
+    let mut auto = false;
     for entry in config_entries(dir, comment_keys_pattern(modern))? {
+        auto = entry
+            .1
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case(b"auto"));
         prefix = comment_prefix_from(Some(entry), modern)?;
     }
     // Read with the rest of git's config too, before the cleanup mode.
@@ -2909,7 +2920,40 @@ fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, bool, String), S
             mode => return Err(format!("Invalid cleanup mode {mode}")),
         },
     };
+    // `auto` picks its character once the config is read, from the template.
+    if auto && !auto_comment_char_free(content) {
+        return Err(
+            "unable to select a comment character that is not used\nin the current commit message"
+                .to_string(),
+        );
+    }
     Ok((prefix, verbose, cleanup))
+}
+
+/// Whether `core.commentChar=auto` finds a character for `message`, as git's
+/// `adjust_comment_line_char` does: `#` when the message holds none, else the
+/// first of `#;@!$%^&|:` that starts no line (git stops on none left).
+fn auto_comment_char_free(message: &str) -> bool {
+    const CANDIDATES: &[u8] = b"#;@!$%^&|:";
+    let bytes = message.as_bytes();
+    if !bytes.contains(&b'#') {
+        return true;
+    }
+    let mut used = [false; CANDIDATES.len()];
+    let mut mark = |b: u8| {
+        if let Some(i) = CANDIDATES.iter().position(|c| *c == b) {
+            used[i] = true;
+        }
+    };
+    if let Some(&first) = bytes.first() {
+        mark(first);
+    }
+    for pair in bytes.windows(2) {
+        if pair[0] == b'\n' || pair[0] == b'\r' {
+            mark(pair[1]);
+        }
+    }
+    used.iter().any(|u| !u)
 }
 
 #[cfg(test)]
@@ -2918,6 +2962,18 @@ mod comment_prefix_tests {
 
     fn entry(key: &str, value: Option<&str>) -> ConfigEntry {
         Some((key.to_string(), value.map(|v| v.as_bytes().to_vec())))
+    }
+
+    #[test]
+    fn auto_finds_a_character_unless_every_candidate_starts_a_line() {
+        assert!(auto_comment_char_free("Subject\n; no hash at all\n"));
+        assert!(auto_comment_char_free("# hint\nSubject\n"));
+        let all = "Subject\n# a\n; b\n@ c\n! d\n$ e\n% f\n^ g\n& h\n| i\n: j\n";
+        assert!(!auto_comment_char_free(all));
+        // After a CR too, as git reads it.
+        assert!(!auto_comment_char_free(&all.replace('\n', "\r\n")));
+        // A candidate inside a line does not count.
+        assert!(auto_comment_char_free(&all.replace("\n: j", "\nj :")));
     }
 
     #[test]
