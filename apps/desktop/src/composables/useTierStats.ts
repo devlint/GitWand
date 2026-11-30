@@ -61,9 +61,25 @@ function save(data: TierStatsData): void {
 // ─── État module (singleton, pattern stores du projet) ─────────────
 let data = ref<TierStatsData>(load());
 
+/**
+ * Types comptés ensemble dans l'empreinte : depuis le lot E, un hunk fusionné
+ * par un résolveur de format sous le fallback LLM compte `format_semantic`
+ * au lieu de `llm_proposed`. Sans ce regroupement, un fichier déjà enregistré
+ * sous l'ancien compte aurait une nouvelle empreinte et serait recompté.
+ */
+const FINGERPRINT_BUCKET: Partial<Record<string, string>> = {
+  format_semantic: "format_semantic|llm_proposed",
+  llm_proposed: "format_semantic|llm_proposed",
+};
+
 function fingerprint(cwd: string, path: string, stats: MergeStats): string {
-  const sig = Object.entries(stats.byType)
-    .filter(([, n]) => n > 0)
+  const buckets = new Map<string, number>();
+  for (const [t, n] of Object.entries(stats.byType)) {
+    if (!(n > 0)) continue;
+    const bucket = FINGERPRINT_BUCKET[t] ?? t;
+    buckets.set(bucket, (buckets.get(bucket) ?? 0) + n);
+  }
+  const sig = [...buckets]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([t, n]) => `${t}:${n}`)
     .join(",");

@@ -41,19 +41,30 @@ function insertionsByGap(base: string[], side: string[]): string[][] | null {
 /**
  * Union de deux versions sans base : les lignes alignées par la LCS servent
  * d'ancres, et entre deux ancres on garde ce que seul ours a puis ce que seul
- * theirs a. Une ligne de theirs déjà présente ailleurs dans ours n'est pas
- * recopiée.
+ * theirs a. Une ligne de theirs hors LCS qui correspond à une ligne de ours
+ * elle aussi hors LCS (la même ligne, déplacée) n'est pas recopiée ; le compte
+ * est un multiset, pour qu'un second `}` ajouté par theirs ne se perde pas
+ * parce que ours a déjà un `}` ailleurs (aligné, lui).
  */
 function positionalUnion(ours: string[], theirs: string[]): string[] {
-  const oursSet = new Set(ours);
+  const pairs = lcs(ours, theirs);
+  const matchedOurs = new Set(pairs.map(([oi]) => oi));
+  const oursUnmatched = new Map<string, number>();
+  ours.forEach((l, k) => {
+    if (!matchedOurs.has(k)) oursUnmatched.set(l, (oursUnmatched.get(l) ?? 0) + 1);
+  });
   const out: string[] = [];
   let i = 0;
   let j = 0;
   const flush = (oi: number, tj: number): void => {
     while (i < oi) out.push(ours[i++]);
-    for (; j < tj; j++) if (!oursSet.has(theirs[j])) out.push(theirs[j]);
+    for (; j < tj; j++) {
+      const n = oursUnmatched.get(theirs[j]) ?? 0;
+      if (n > 0) oursUnmatched.set(theirs[j], n - 1);
+      else out.push(theirs[j]);
+    }
   };
-  for (const [oi, tj] of lcs(ours, theirs)) {
+  for (const [oi, tj] of pairs) {
     flush(oi, tj);
     out.push(ours[i++]);
     j++;

@@ -59,6 +59,14 @@ describe("useTierStats : déduplication", () => {
     expect(ts.tierStats.value.totalHunks).toBe(2);
   });
 
+  it("un fichier enregistré avant le lot E (llm_proposed) n'est pas recompté sous format_semantic", () => {
+    const ts = useTierStats();
+    ts.recordFile("/repo", "config.json", stats({ llm_proposed: 1, complex: 1 }));
+    ts.recordFile("/repo", "config.json", stats({ format_semantic: 1, complex: 1 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(1);
+    expect(ts.tierStats.value.totalHunks).toBe(2);
+  });
+
   it("le même fichier avec une signature différente est recompté (nouveau conflit)", () => {
     const ts = useTierStats();
     ts.recordFile("/repo", "a.ts", stats({ complex: 2 }));

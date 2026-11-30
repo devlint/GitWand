@@ -516,15 +516,20 @@ export function tryResolveDockerfileConflict(
   const theirsStages = splitByStage(theirsInstructions);
 
   // Clé d'appariement des stages : l'alias `AS x` s'il existe, sinon la
-  // position parmi les stages sans alias. Un stage sans FROM (hunk qui ne
-  // contient que des instructions du milieu d'un stage) compte comme un stage
-  // sans alias. Ne JAMAIS apparier par l'image : un FROM modifié des deux côtés
-  // (node:20 vs node:22) ne s'apparierait pas et les deux stages seraient gardés.
+  // position parmi les stages sans alias. Le bloc sans FROM en tête du hunk
+  // (la suite du stage ouvert avant le hunk) a sa propre clé, `lead` : apparié
+  // à un stage sans alias de l'autre côté, il pourrait sortir après un stage
+  // nommé, dans un autre stage de build que le sien ; d'un seul côté, les
+  // comptes de stages sans alias diffèrent et c'est le moteur textuel. Il est
+  // premier partout où il existe, donc toujours placé en tête. Ne JAMAIS
+  // apparier par l'image : un FROM modifié des deux côtés (node:20 vs
+  // node:22) ne s'apparierait pas et les deux stages seraient gardés.
   const stageKeys = (stages: Instruction[][]): string[] => {
     let unaliased = 0;
     return stages.map((stage) => {
-      const alias = stage.find((i) => i.kind === "FROM")?.key;
-      return alias !== undefined ? `alias:${alias}` : `#${unaliased++}`;
+      const from = stage.find((i) => i.kind === "FROM");
+      if (!from) return "lead";
+      return from.key !== undefined ? `alias:${from.key}` : `#${unaliased++}`;
     });
   };
   const oursKeys = stageKeys(oursStages);

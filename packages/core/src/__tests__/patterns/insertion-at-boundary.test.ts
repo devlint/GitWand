@@ -295,15 +295,18 @@ describe("insertion_at_boundary : chaque insertion garde sa position", () => {
   });
 
   it("une insertion qui duplique une ligne de base garde sa position", () => {
-    const input = conflict(["}", "A", "}"], ["A", "}"], ["A", "X", "}"]);
+    const input = conflict(["}", "A", "}"], ["A", "}"], ["X", "A", "}"]);
     const result = resolve(input, "list.txt");
-    const res = result.resolutions[0];
-    if (res.autoResolved) {
-      const lines = res.resolvedLines!;
-      expect(lines.filter((l) => l === "}")).toHaveLength(2);
-      expect(lines).toContain("X");
-      expect(lines.indexOf("X")).toBeGreaterThan(lines.indexOf("A"));
-    }
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].autoResolved).toBe(true);
+    expect(result.resolutions[0].resolvedLines).toEqual(["}", "X", "A", "}"]);
+  });
+
+  it("diff2 : une ligne ajoutée par theirs dont le texte est déjà dans ours (aligné) n'est pas perdue", () => {
+    const input = conflict(["A", "foo", "B"], null, ["A", "foo", "B", "C", "foo"]);
+    const result = resolve(input, "list.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["A", "foo", "B", "C", "foo"]);
   });
 
   it("diff2 : la ligne que seul theirs a ajoutée garde sa position", () => {

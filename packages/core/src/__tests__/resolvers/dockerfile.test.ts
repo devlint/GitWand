@@ -816,6 +816,31 @@ describe("Dockerfile — ordre des stages", () => {
     expect(result.mergedContent).toBe([...stageB, ...stageA("A=1"), ...stageC].join("\n"));
   });
 
+  it("le bloc sans FROM en tête n'est pas apparié à un stage sans alias de l'autre côté", () => {
+    const input = dockerHunk(
+      [`RUN x2`, ...stageA("A=1")],
+      [`RUN x`, ...stageA("A=1")],
+      [...stageA("A=1"), `FROM n`, `RUN x`],
+    );
+    const result = resolve(input, "Dockerfile");
+    // Pas de fusion qui mettrait `RUN x2` sous le stage `a` ou sous `FROM n`.
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+
+  it("ours réordonne, theirs insère un stage entre deux autres : refusé (sa place se contredit)", () => {
+    // Theirs a mis `t` avant `b` (par exemple parce que `b` fait
+    // `COPY --from=t`) ; ours a mis `b` avant `a`. Aucune place ne respecte
+    // les deux ordres : le placer après `a` mettrait `t` après `b`.
+    const stageT = [`FROM n AS t`, `RUN t`];
+    const input = dockerHunk(
+      [...stageB, ...stageA("A=1")],
+      [...stageA("A=1"), ...stageB],
+      [...stageA("A=1"), ...stageT, ...stageB],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+
   it("chaque côté réordonne les stages autrement : pas de fusion par le résolveur", () => {
     const stageC = [`FROM n AS c`, `RUN z`];
     const input = dockerHunk(
