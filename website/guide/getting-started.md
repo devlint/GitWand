@@ -1,5 +1,5 @@
 ---
-title: Getting Started — GitWand
+title: 'Install GitWand — desktop Git client, CLI and VS Code extension'
 description: Install GitWand as a desktop app, CLI tool, or VS Code extension. All three share the same conflict resolution engine. macOS, Linux, Windows.
 ---
 

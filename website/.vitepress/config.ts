@@ -46,12 +46,23 @@ export default defineConfig({
     },
   },
 
+  // Search Console read the sitemap without a single <lastmod>, so it had no
+  // signal of which pages changed. lastUpdated takes each page's date from its
+  // last git commit (deploy-website.yml checks out with fetch-depth: 0, so the
+  // full history is there) and the sitemap plugin writes it as <lastmod>.
+  lastUpdated: true,
+
   sitemap: {
     hostname: 'https://gitwand.app',
   },
 
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+    // Google Search shows a site icon only from a square bitmap whose side is a
+    // multiple of 48 px, and crawlers that ask for /favicon.ico got a 404.
+    ['link', { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/favicon-192.png' }],
+    ['link', { rel: 'icon', href: '/favicon.ico', sizes: '16x16 32x32 48x48' }],
+    ['link', { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }],
     // Typographie du thème Nocturne : Inter pour le texte, JetBrains Mono pour
     // tout ce qui cite du code (terminal, diffs, étiquettes, tableaux).
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
@@ -174,6 +185,16 @@ export default defineConfig({
     // image (the global head entries are gone).
     applyAdventMeta(pageData)
     applyShareImage(pageData)
+
+    // VitePress appends " | GitWand" to every title, so a title that already
+    // names GitWand read "Getting Started — GitWand | GitWand" (half the site,
+    // seen in the Search Console pass). Such a title is used as is.
+    const ownTitle: unknown = pageData.frontmatter.title ?? pageData.title
+    // (VitePress reads `pageData.titleTemplate`, copied from the frontmatter
+    // before this hook runs.)
+    if (pageData.titleTemplate === undefined && typeof ownTitle === 'string' && ownTitle.includes('GitWand')) {
+      pageData.titleTemplate = ':title'
+    }
 
     const canonicalUrl = `https://gitwand.app/${pageData.relativePath}`
       .replace(/\/?index\.md$/, '/')
@@ -310,6 +331,7 @@ export default defineConfig({
         {
           text: 'Guide',
           items: [
+            { text: 'Overview', link: '/guide/' },
             { text: 'Getting Started', link: '/guide/getting-started' },
             { text: 'Desktop App', link: '/guide/desktop' },
             { text: 'CLI', link: '/guide/cli' },
@@ -325,6 +347,7 @@ export default defineConfig({
         {
           text: 'Reference',
           items: [
+            { text: 'Overview', link: '/reference/' },
             { text: 'Core API', link: '/reference/core-api' },
             { text: 'Configuration', link: '/reference/config' },
             { text: 'CLI Commands', link: '/reference/cli-commands' },

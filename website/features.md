@@ -1,7 +1,7 @@
 ---
 layout: page
-title: GitWand features — native Git client, conflict engine, AI & MCP
-description: The full GitWand feature set across desktop, CLI and VS Code — smart conflict resolution, worktrees, PR review, AI, MCP server — plus a feature-by-feature comparison with GitHub Desktop, GitKraken, Fork, Tower and Sublime Merge.
+title: GitWand features — Git client, conflict engine, AI and MCP
+description: Every GitWand feature in the desktop app, CLI and VS Code — conflict auto-resolution, worktrees, PR review, AI, MCP — compared with the popular Git clients.
 head:
   - - meta
     - property: og:title
