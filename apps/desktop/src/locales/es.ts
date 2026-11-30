@@ -1923,6 +1923,7 @@ const es: Locale = {
       templateAdd: "Agregar plantilla",
       templateImport: "Importar .gitmessage",
       templateImportFailed: "No se pudo importar la plantilla de commit: {0}",
+      templateImportNone: "No hay ningún commit.template configurado para este repositorio.",
     },
   },
 

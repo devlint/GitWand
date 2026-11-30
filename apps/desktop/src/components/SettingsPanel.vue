@@ -121,7 +121,7 @@ import {
   refreshSettings as refreshSharedSettings,
   settingsRevision,
 } from "../composables/useSettings";
-import { gitCommitTemplatePath, openExternalUrl, telemetryGetState, telemetrySetEnabled, softwareRenderingGetState, softwareRenderingSetEnabled } from "../utils/backend";
+import { openExternalUrl, telemetryGetState, telemetrySetEnabled, softwareRenderingGetState, softwareRenderingSetEnabled } from "../utils/backend";
 import { useAiApiKey, useAiApiKeyDraft, stripAiApiKey, toPersistedSettings, normalizeEndpointSetting } from "../composables/useAiApiKey";
 import { useAllowedAiEndpoints } from "../composables/useAllowedAiEndpoints";
 export type { AIProvider };
@@ -1525,6 +1525,13 @@ const showTemplateForm = ref(false);
 const importingTemplate = ref(false);
 /** Why the last .gitmessage import failed (git's or the backend's message), or null. */
 const templateImportError = ref<string | null>(null);
+/** The last import found no commit.template configured. */
+const templateImportNone = ref(false);
+// Another repository: the last import's outcome was about the previous one.
+watch(() => props.cwd, () => {
+  templateImportError.value = null;
+  templateImportNone.value = false;
+});
 
 function openAddTemplate() {
   templateForm.value = { name: "", subject: "", body: "" };
@@ -1553,9 +1560,10 @@ async function doImportFromGitMessage() {
   if (!props.cwd) return;
   importingTemplate.value = true;
   templateImportError.value = null;
+  templateImportNone.value = false;
   try {
-    // Null (no template configured) is not an error: nothing to import.
-    await importFromGit(props.cwd);
+    // Null: no commit.template configured, nothing to import (said, not an error).
+    templateImportNone.value = (await importFromGit(props.cwd)) === null;
   } catch (e) {
     templateImportError.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -2494,8 +2502,11 @@ function openAiTemplateKind(kind: AiTemplateKind) {
             </div>
 
             <div class="sp-group__body">
-              <div v-if="templateImportError" class="sp-connect-error">
+              <div v-if="templateImportError !== null" class="sp-connect-error">
                 {{ t('settings.git.templateImportFailed', templateImportError) }}
+              </div>
+              <div v-else-if="templateImportNone" class="sp-hint">
+                {{ t('settings.git.templateImportNone') }}
               </div>
               <div v-if="templates.length === 0 && !showTemplateForm" class="sp-group__empty">
                 {{ t('settings.git.templatesEmpty') }}

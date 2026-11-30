@@ -2690,6 +2690,9 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     // (The template itself may live outside it: that is the point, see
     // `read_commit_template`.)
     let canon = safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+    if !canon.is_dir() {
+        return Err("invalid cwd: not a directory".to_string());
+    }
     // Without Windows' `\\?\` prefix, which git does not take (and which the
     // bare-repository fallback below would otherwise return).
     let cwd_display = crate::worktree::hooks::display_path(&canon);
@@ -2705,7 +2708,15 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
         if output.status.code() == Some(1) {
             return Ok(None); // Not configured — not an error
         }
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        // Never an empty message: the Settings import shows it.
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !stderr.is_empty() {
+            return Err(stderr);
+        }
+        return Err(match output.status.code() {
+            Some(code) => format!("git config exited with {code}"),
+            None => "git config was killed by a signal".to_string(),
+        });
     }
 
     let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();

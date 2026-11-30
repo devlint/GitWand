@@ -1953,6 +1953,7 @@ const en = {
       templateAdd: "Add template",
       templateImport: "Import .gitmessage",
       templateImportFailed: "Could not import the commit template: {0}",
+      templateImportNone: "No commit.template is configured for this repository.",
     },
   },
 

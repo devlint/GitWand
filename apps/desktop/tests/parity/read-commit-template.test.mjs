@@ -213,12 +213,35 @@ describe("parity: read-commit-template", () => {
     expect(node.error).toBe(rust.error);
   });
 
-  it("refuses a cwd that does not exist with the same message", async () => {
+  // POSIX wording (Windows' io errors are worded and numbered otherwise).
+  it.skipIf(process.platform === "win32")("refuses a cwd that does not exist with the same message", async () => {
     const missing = join(home, `gw-no-such-repo-${process.pid}`);
     const rust = probe(missing);
     const node = await nodeReadTemplate(dev, missing);
     expect(rust.ok).toBe(false);
     expect(rust.error).toMatch(/^invalid cwd: cwd does not resolve: /);
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("refuses a cwd that is a file with the same message", async () => {
+    const cwd = repoWithTemplate("");
+    const file = join(cwd, "README.md");
+    writeFileSync(file, "x\n", "utf-8");
+    const rust = probe(file);
+    const node = await nodeReadTemplate(dev, file);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe("invalid cwd: not a directory");
+    expect(node.error).toBe(rust.error);
+  });
+
+  it("reports a malformed git config as git does, on both sides", async () => {
+    // As for `git commit`: a config git cannot read is an error, not "no template".
+    const cwd = repoWithTemplate("");
+    writeFileSync(join(cwd, ".git", "config"), "[core\n\tbare = false\n", "utf-8");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toMatch(/bad config/);
     expect(node.error).toBe(rust.error);
   });
 });

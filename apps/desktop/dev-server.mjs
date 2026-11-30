@@ -6027,6 +6027,7 @@ async function handleRequest(req, res) {
       let at;
       try {
         at = realpathSync(cwd);
+        if (!statSync(at).isDirectory()) return { error: "invalid cwd: not a directory" };
       } catch (e) {
         const RUST_IO = { ENOENT: "No such file or directory", ENOTDIR: "Not a directory", EACCES: "Permission denied" };
         const why = RUST_IO[e.code] && typeof e.errno === "number" ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})` : e.message;
@@ -6034,10 +6035,13 @@ async function handleRequest(req, res) {
       }
       const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: at, encoding: "utf-8" });
       // git could not be run at all: its spawn error, as Rust's `e.to_string()`.
-      if (r.status === null) return { error: r.error?.message || "git could not be run" };
+      if (r.error) return { error: r.error.message };
       if (r.status !== 0) {
         if (r.status === 1) return { path: null };
-        return { error: (r.stderr || "").trim() || `git config exited with ${r.status}` };
+        // Never an empty message, with Rust's fallbacks.
+        const stderr = (r.stderr || "").trim();
+        if (stderr) return { error: stderr };
+        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
       }
       const raw = (r.stdout || "").trim();
       if (!raw) return { path: null };

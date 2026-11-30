@@ -1934,6 +1934,7 @@ const zhCN: Locale = {
       templateAdd: "添加模板",
       templateImport: "导入 .gitmessage",
       templateImportFailed: "无法导入提交模板：{0}",
+      templateImportNone: "此仓库未配置 commit.template。",
     },
   },
 
