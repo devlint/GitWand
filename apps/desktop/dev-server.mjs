@@ -6135,26 +6135,51 @@ async function handleRequest(req, res) {
       return { configDir, path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
-    // As Rust's `last_config_entry`: the last git config entry whose key
-    // matches `pattern`, read in `dir`.
-    // -> { entry: { key, value: Buffer | null } | null } | { error }
-    function devLastConfigEntry(dir, pattern) {
+    // As Rust's `config_entries`: every git config entry whose key matches
+    // `pattern`, read in `dir`, in git's order (the last one wins); `git
+    // commit` checks each of them, not only the last one.
+    // -> { entries: { key, value: Buffer | null }[] } | { error }
+    function devConfigEntries(dir, pattern) {
       // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
       // Bytes: a value need not be UTF-8 (the key is git's own, ASCII).
       const r = spawnSync(GIT, ["config", "-z", "--get-regexp", pattern], { cwd: dir });
       if (r.error) return { error: rustIoWording(r.error) };
       if (r.status !== 0) {
-        if (r.status === 1) return { entry: null };
+        if (r.status === 1) return { entries: [] };
         return { error: devGitConfigFailure({ status: r.status, stderr: r.stderr.toString("utf-8") }) };
       }
+      const entries = [];
       const out = r.stdout;
-      let end = out.length;
-      while (end > 0 && out[end - 1] === 0) end--;
-      if (end === 0) return { entry: null };
-      const last = out.subarray(out.lastIndexOf(0, end - 1) + 1, end);
-      const nl = last.indexOf(0x0a);
-      if (nl < 0) return { entry: { key: last.toString("utf-8"), value: null } };
-      return { entry: { key: last.subarray(0, nl).toString("utf-8"), value: last.subarray(nl + 1) } };
+      for (let start = 0; start < out.length; ) {
+        let end = out.indexOf(0, start);
+        if (end < 0) end = out.length;
+        const entry = out.subarray(start, end);
+        start = end + 1;
+        if (entry.length === 0) continue;
+        const nl = entry.indexOf(0x0a);
+        entries.push(
+          nl < 0
+            ? { key: entry.toString("utf-8"), value: null }
+            : { key: entry.subarray(0, nl).toString("utf-8"), value: entry.subarray(nl + 1) },
+        );
+      }
+      return { entries };
+    }
+
+    // As Rust's `comment_prefix_from`: the comment prefix one entry sets.
+    // -> { prefix: string | null } | { error }
+    function devCommentPrefixFrom({ key, value }, modern) {
+      if (value === null) return { error: `missing value for '${key}'` };
+      if (/^auto$/i.test(value.toString("latin1"))) return { prefix: null };
+      if (!modern && value.length !== 1) return { error: "core.commentChar should only be one character" };
+      if (value.length === 0) return { error: `${key} must have at least one character` };
+      if (value.includes(0x0a)) return { error: `${key} cannot contain newline` };
+      // A prefix that is not UTF-8 starts no line of a UTF-8 template: none.
+      try {
+        return { prefix: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value) };
+      } catch {
+        return { prefix: null };
+      }
     }
 
     // As Rust's `template_cleanup_inner`: the comment prefix, `commit.verbose`
@@ -6170,35 +6195,28 @@ async function handleRequest(req, res) {
       // An unparsable version is a current git (see Rust). The old-git branch
       // below is unit-tested on the Rust side (`comment_prefix_tests`).
       const modern = v === null || v[0] > 2 || (v[0] === 2 && v[1] >= 45);
-      const c = devLastConfigEntry(dir, modern ? "^core\\.comment(char|string)$" : "^core\\.commentchar$");
+      const c = devConfigEntries(dir, modern ? "^core\\.comment(char|string)$" : "^core\\.commentchar$");
       if (c.error !== undefined) return c;
+      // Each entry is checked, as git does while it reads them; the last wins.
       let prefix = "#";
-      if (c.entry) {
-        const { key, value } = c.entry;
-        if (value === null) return { error: `missing value for '${key}'` };
-        if (/^auto$/i.test(value.toString("latin1"))) prefix = null;
-        else {
-          if (!modern && value.length !== 1) return { error: "core.commentChar should only be one character" };
-          if (value.length === 0) return { error: `${key} must have at least one character` };
-          if (value.includes(0x0a)) return { error: `${key} cannot contain newline` };
-          // A prefix that is not UTF-8 starts no line of a UTF-8 template: none.
-          try {
-            prefix = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
-          } catch {
-            prefix = null;
-          }
-        }
+      for (const entry of c.entries) {
+        const one = devCommentPrefixFrom(entry, modern);
+        if (one.error !== undefined) return one;
+        prefix = one.prefix;
       }
       // Read with the rest of git's config too, before the cleanup mode.
       const vb = devCommitVerbose(dir);
       if (vb.error !== undefined) return vb;
       const verbose = vb.verbose;
-      const m = devLastConfigEntry(dir, "^commit\\.cleanup$");
+      const m = devConfigEntries(dir, "^commit\\.cleanup$");
       if (m.error !== undefined) return m;
-      if (!m.entry) return { prefix, verbose, cleanup: "strip" };
-      const { key, value: modeBytes } = m.entry;
-      if (modeBytes === null) return { error: `missing value for '${key}'` };
-      const mode = modeBytes.toString("utf-8");
+      // A key with no value is refused wherever it is; only the last value's
+      // mode is checked, as `git commit` reads it once the config is read.
+      const valueless = m.entries.find((e) => e.value === null);
+      if (valueless) return { error: `missing value for '${valueless.key}'` };
+      const last = m.entries[m.entries.length - 1];
+      if (!last) return { prefix, verbose, cleanup: "strip" };
+      const mode = last.value.toString("utf-8");
       // A template is loaded for the editor, where `default` strips.
       if (mode === "default" || mode === "strip") return { prefix, verbose, cleanup: "strip" };
       if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix, verbose, cleanup: mode };

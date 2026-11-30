@@ -2728,11 +2728,12 @@ fn read_commit_template_inner(cwd: &str) -> Result<Option<CommitTemplateFile>, S
     }))
 }
 
-/// The last entry of the git config keys matching `pattern` (an extended
-/// regex on the lowercase key), read in `dir`: its key, and its value's bytes
-/// as git holds them, which need not be UTF-8 (`None` for a key written with
-/// no value). `None` when no key matches.
-fn last_config_entry(dir: &str, pattern: &str) -> Result<ConfigEntry, String> {
+/// Every entry of the git config keys matching `pattern` (an extended regex
+/// on the lowercase key), read in `dir`, in git's order (the last one wins):
+/// its key, and its value's bytes as git holds them, which need not be UTF-8
+/// (`None` for a key written with no value). `git commit` checks each of them
+/// as it reads its config, not only the last one.
+fn config_entries(dir: &str, pattern: &str) -> Result<Vec<ConfigItem>, String> {
     use crate::git::cmd::git_cmd;
 
     // `-z`: each entry is `key\nvalue\0`, or `key\0` for a key with no value.
@@ -2743,21 +2744,22 @@ fn last_config_entry(dir: &str, pattern: &str) -> Result<ConfigEntry, String> {
         .map_err(|e| e.to_string())?;
     if !output.status.success() {
         if output.status.code() == Some(1) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         return Err(git_config_failure(&output));
     }
     Ok(output
         .stdout
         .split(|b| *b == 0)
-        .rfind(|e| !e.is_empty())
-        .map(|last| match last.iter().position(|b| *b == b'\n') {
+        .filter(|e| !e.is_empty())
+        .map(|entry| match entry.iter().position(|b| *b == b'\n') {
             Some(nl) => (
-                String::from_utf8_lossy(&last[..nl]).into_owned(),
-                Some(last[nl + 1..].to_vec()),
+                String::from_utf8_lossy(&entry[..nl]).into_owned(),
+                Some(entry[nl + 1..].to_vec()),
             ),
-            None => (String::from_utf8_lossy(last).into_owned(), None),
-        }))
+            None => (String::from_utf8_lossy(entry).into_owned(), None),
+        })
+        .collect())
 }
 
 /// `commit.verbose` as `git commit` reads it (a bool or a number, the last one
@@ -2800,8 +2802,11 @@ fn git_config_failure(output: &std::process::Output) -> String {
     }
 }
 
-/// A git config entry as [`last_config_entry`] answers it.
-type ConfigEntry = Option<(String, Option<Vec<u8>>)>;
+/// A git config entry as [`config_entries`] answers it: key, value bytes.
+type ConfigItem = (String, Option<Vec<u8>>);
+
+/// One entry, or none when the keys are unset.
+type ConfigEntry = Option<ConfigItem>;
 
 /// The comment prefix `git commit` reads from the last comment key set
 /// (`entry`), for a git that knows `core.commentString` (`modern`, 2.45+:
@@ -2881,13 +2886,20 @@ fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, bool, String), S
     let modern = cached_git_version().is_none_or(|v| v >= (2, 45));
     // The comment prefix first: git reads it with the rest of its config,
     // before the cleanup mode is checked.
-    let prefix = comment_prefix_from(
-        last_config_entry(dir, comment_keys_pattern(modern))?,
-        modern,
-    )?;
+    // Each entry is checked, as git does while it reads them; the last wins.
+    let mut prefix = comment_prefix_from(None, modern)?;
+    for entry in config_entries(dir, comment_keys_pattern(modern))? {
+        prefix = comment_prefix_from(Some(entry), modern)?;
+    }
     // Read with the rest of git's config too, before the cleanup mode.
     let verbose = commit_verbose_inner(dir)?;
-    let cleanup = match last_config_entry(dir, r"^commit\.cleanup$")? {
+    // A key with no value is refused wherever it is; only the last value's
+    // mode is checked, as `git commit` reads it once the config is read.
+    let entries = config_entries(dir, r"^commit\.cleanup$")?;
+    if let Some((key, _)) = entries.iter().find(|(_, value)| value.is_none()) {
+        return Err(format!("missing value for '{key}'"));
+    }
+    let cleanup = match entries.into_iter().last() {
         None => "strip".to_string(),
         Some((key, None)) => return Err(format!("missing value for '{key}'")),
         Some((_, Some(mode))) => match String::from_utf8_lossy(&mode).as_ref() {

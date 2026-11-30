@@ -454,6 +454,8 @@ describe("parity: read-commit-template", () => {
     ["an unknown commit.cleanup", (cwd) => execFileSync("git", ["-C", cwd, "config", "commit.cleanup", "bogus"]), "Invalid cleanup mode bogus"],
     ["a commit.cleanup in another case (git compares it exactly)", (cwd) => execFileSync("git", ["-C", cwd, "config", "commit.cleanup", "Strip"]), "Invalid cleanup mode Strip"],
     ["a commit.cleanup with no value", (cwd) => appendFileSync(join(cwd, ".git", "config"), "[commit]\n\tcleanup\n"), "missing value for 'commit.cleanup'"],
+    // git commit checks every entry it reads, not only the last one.
+    ["a commit.cleanup with no value before a valid one", (cwd) => appendFileSync(join(cwd, ".git", "config"), "[commit]\n\tcleanup\n\tcleanup = strip\n"), "missing value for 'commit.cleanup'"],
   ]) {
     it(`refuses ${label} as git commit does, on both sides`, async () => {
       const cwd = repoWithCommentConfig([]);
