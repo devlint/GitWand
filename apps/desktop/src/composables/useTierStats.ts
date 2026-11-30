@@ -78,6 +78,13 @@ function signature(byType: Partial<Record<string, number>>): string {
  * autrefois, pour k de 0 à leur nombre (un fichier peut mêler les deux). Le
  * repli ne vaut que pour les anciennes entrées : deux conflits réels d'un même
  * fichier enregistrés depuis restent distincts.
+ *
+ * Limite acceptée : une ancienne entrée ne dit pas si son `llm_proposed`
+ * était une vraie proposition du modèle ou une fusion de format. Un nouveau
+ * conflit du même fichier, de même forme une fois ses `format_semantic`
+ * décalés, est donc pris pour elle et non compté, jusqu'à ce que le plafond
+ * FIFO (MAX_FINGERPRINTS) l'évince. Le compter à tort aurait le même coût
+ * dans l'autre sens, pour tous les fichiers déjà enregistrés.
  */
 function fingerprints(cwd: string, path: string, stats: MergeStats): { fp: string; legacy: string[] } {
   const raw = signature(stats.byType);

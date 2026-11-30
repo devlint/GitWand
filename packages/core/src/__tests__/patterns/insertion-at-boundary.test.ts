@@ -309,19 +309,21 @@ describe("insertion_at_boundary : chaque insertion garde sa position", () => {
     expect(result.resolutions[0].resolvedLines).toEqual(["a", "", "b", "", "c"]);
   });
 
-  it("diff2 : la même ligne indentée autrement n'est pas recopiée", () => {
-    const input = conflict(["A", "B"], null, ["A ", "B", "C"]);
-    const result = resolve(input, "list.txt", { minConfidence: "medium" });
-    expect(result.hunks[0].type).toBe("insertion_at_boundary");
-    expect(result.resolutions[0].resolvedLines).toEqual(["A", "B", "C"]);
+  it("diff2 : une ligne ré-indentée d'un côté n'est ni recopiée ni ré-indentée en silence", () => {
+    const input = conflict(["a()", "b()"], null, ["if x:", "    a()", "    b()"]);
+    const result = resolve(input, "x.py", { minConfidence: "medium" });
+    expect(result.hunks[0].type).not.toBe("insertion_at_boundary");
+    expect(result.resolutions[0].autoResolved).toBe(false);
   });
 
-  it("diff2 : une ligne ajoutée par theirs dont le texte est déjà dans ours (aligné) : ni perdue ni recopiée en silence", () => {
-    const input = conflict(["A", "foo", "B"], null, ["A", "foo", "B", "C", "foo"]);
-    const result = resolve(input, "list.txt", { minConfidence: "medium" });
-    expect(result.hunks[0].type).toBe("insertion_at_boundary");
-    expect(result.resolutions[0].autoResolved).toBe(false);
-    expect(result.resolutions[0].resolvedLines).toBeNull();
+  it("diff2 : un second `}` est gardé, quel que soit le côté qui l'a (union symétrique)", () => {
+    const small = ["f {", "a", "}"];
+    const big = ["f {", "a", "}", "g {", "b", "}"];
+    for (const [ours, theirs] of [[small, big], [big, small]]) {
+      const result = resolve(conflict(ours, null, theirs), "x.txt", { minConfidence: "medium" });
+      expect(result.hunks[0].type).toBe("insertion_at_boundary");
+      expect(result.resolutions[0].resolvedLines).toEqual(big);
+    }
   });
 
   it("diff2 : la ligne que seul theirs a ajoutée garde sa position", () => {

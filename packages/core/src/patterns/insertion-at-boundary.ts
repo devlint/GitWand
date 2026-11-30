@@ -99,6 +99,53 @@ function detectWithoutBase(h: ClassifyInput): boolean {
   }
 }
 
+// ─── Union sans base (diff2) ─────────────────────────────────
+
+/**
+ * Union de deux versions sans base, utilisée par la détection diff2 et par
+ * l'assemblage : les lignes alignées par la LCS (comparées normalisées, comme
+ * la détection) servent d'ancres, et entre deux ancres on garde ce que seul
+ * ours a puis ce que seul theirs a. Quand un côté contient l'autre, c'est ce
+ * côté-là, quel qu'il soit (l'union est symétrique). Une ligne de theirs hors
+ * LCS qui correspond à une ligne de ours elle aussi hors LCS (la même ligne,
+ * déplacée) n'est pas recopiée (compte en multiset).
+ *
+ * `null` quand une ancre n'a pas le même texte brut des deux côtés (une ligne
+ * ré-indentée d'un côté, par exemple enveloppée dans un bloc) : garder l'un
+ * perdrait la ré-indentation de l'autre, sans base pour dire qui l'a faite.
+ */
+export function positionalUnion(ours: string[], theirs: string[]): string[] | null {
+  const pairs = lcs(ours.map(normalizeLine), theirs.map(normalizeLine));
+  if (pairs.some(([oi, tj]) => ours[oi] !== theirs[tj])) return null;
+  const matchedOurs = new Set(pairs.map(([oi]) => oi));
+  const oursUnmatched = new Map<string, number>();
+  ours.forEach((l, k) => {
+    if (!matchedOurs.has(k)) {
+      const key = normalizeLine(l);
+      oursUnmatched.set(key, (oursUnmatched.get(key) ?? 0) + 1);
+    }
+  });
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  const flush = (oi: number, tj: number): void => {
+    while (i < oi) out.push(ours[i++]);
+    for (; j < tj; j++) {
+      const key = normalizeLine(theirs[j]);
+      const n = oursUnmatched.get(key) ?? 0;
+      if (n > 0) oursUnmatched.set(key, n - 1);
+      else out.push(theirs[j]);
+    }
+  };
+  for (const [oi, tj] of pairs) {
+    flush(oi, tj);
+    out.push(ours[i++]);
+    j++;
+  }
+  flush(ours.length, theirs.length);
+  return out;
+}
+
 // ─── Plugin ──────────────────────────────────────────────────
 
 const insertionAtBoundary: PatternPlugin = {
@@ -110,7 +157,8 @@ const insertionAtBoundary: PatternPlugin = {
     const hasBase = h.baseLines.length > 0;
 
     if (!hasBase) {
-      return detectWithoutBase(h);
+      // L'union doit aussi pouvoir se faire sans perdre une ré-indentation.
+      return detectWithoutBase(h) && positionalUnion(h.oursLines, h.theirsLines) !== null;
     }
 
     // diff3 : vérifier qu'il n'y a que des ajouts (pas de suppressions)

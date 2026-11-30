@@ -17,7 +17,8 @@ import type { MergePolicy, PolicyConfig } from "../config.js";
 import { mergeNonOverlapping } from "../diff.js";
 import { stripVolatileValues } from "./generated-detection.js";
 import { getLastRefMergeResult } from "../patterns/refactoring-aware-merge.js";
-import { pickNewerSemverSide, hasUnorderableVersionPair, normalizeLine } from "../patterns/utils.js";
+import { pickNewerSemverSide, hasUnorderableVersionPair } from "../patterns/utils.js";
+import { positionalUnion } from "../patterns/insertion-at-boundary.js";
 import { lcs } from "../diff/index.js";
 
 /**
@@ -36,54 +37,6 @@ function insertionsByGap(base: string[], side: string[]): string[][] | null {
   }
   while (j < side.length) gaps[base.length].push(side[j++]);
   return gaps;
-}
-
-/**
- * Union de deux versions sans base : les lignes alignées par la LCS servent
- * d'ancres, et entre deux ancres on garde ce que seul ours a puis ce que seul
- * theirs a. Les lignes sont comparées normalisées (espaces), comme le fait la
- * détection : la même ligne indentée autrement n'est pas recopiée ; le texte
- * émis est celui de ours pour les ancres.
- *
- * Une ligne de theirs hors LCS qui correspond à une ligne de ours elle aussi
- * hors LCS (la même ligne, déplacée) n'est pas recopiée (compte en multiset).
- * Une ligne de theirs hors LCS dont le texte n'est dans ours qu'à des lignes
- * alignées (un second `}`, une ligne répétée) est ambiguë sans base : vraie
- * insertion (la perdre) ou doublon (la recopier) ? `null` — résolution
- * manuelle plutôt que l'un ou l'autre en silence. Une ligne vide n'est jamais
- * ambiguë : c'est un séparateur, gardé.
- */
-function positionalUnion(ours: string[], theirs: string[]): string[] | null {
-  const oursKey = ours.map(normalizeLine);
-  const theirsKey = theirs.map(normalizeLine);
-  const pairs = lcs(oursKey, theirsKey);
-  const matchedOurs = new Set(pairs.map(([oi]) => oi));
-  const oursText = new Set(oursKey);
-  const oursUnmatched = new Map<string, number>();
-  oursKey.forEach((l, k) => {
-    if (!matchedOurs.has(k)) oursUnmatched.set(l, (oursUnmatched.get(l) ?? 0) + 1);
-  });
-  const out: string[] = [];
-  let ambiguous = false;
-  let i = 0;
-  let j = 0;
-  const flush = (oi: number, tj: number): void => {
-    while (i < oi) out.push(ours[i++]);
-    for (; j < tj; j++) {
-      const key = theirsKey[j];
-      const n = oursUnmatched.get(key) ?? 0;
-      if (n > 0) oursUnmatched.set(key, n - 1);
-      else if (key !== "" && oursText.has(key)) ambiguous = true;
-      else out.push(theirs[j]);
-    }
-  };
-  for (const [oi, tj] of pairs) {
-    flush(oi, tj);
-    out.push(ours[i++]);
-    j++;
-  }
-  flush(ours.length, theirs.length);
-  return ambiguous ? null : out;
 }
 
 /**
@@ -175,15 +128,14 @@ export function assembleResolution(
           if (g < hunk.baseLines.length) merged.push(hunk.baseLines[g]);
         }
       } else {
-        // Heuristique diff2 : union positionnelle. Les lignes communes (LCS
-        // ours/theirs) servent d'ancres ; entre deux ancres, ce que seul ours
-        // a, puis ce que seul theirs a — sauf les lignes de theirs déjà
-        // présentes ailleurs dans ours (pas de doublon, comme avant).
+        // Heuristique diff2 : union positionnelle (cf. `positionalUnion`). La
+        // détection a déjà écarté le cas où elle échoue ; le refus ici est un
+        // garde-fou.
         const union = positionalUnion(hunk.oursLines, hunk.theirsLines);
         if (!union) {
           return {
             lines: null,
-            reason: "Pure insertions (diff2 heuristic): theirs adds a line whose text ours already has elsewhere; without a base, keeping it may duplicate it and dropping it may lose it. Manual resolution required.",
+            reason: "Pure insertions (diff2 heuristic): a line both sides share is indented differently on each side, so the union cannot keep both. Manual resolution required.",
           };
         }
         merged = union;
