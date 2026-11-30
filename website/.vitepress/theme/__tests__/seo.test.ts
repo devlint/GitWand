@@ -46,6 +46,14 @@ describe('plainText', () => {
     expect(plainText('This is _really\nimportant_ here.')).toBe('This is really important here.')
   })
 
+  it('reads double-backtick spans and drops an unpaired backtick', () => {
+    expect(plainText('Use `` a`b `` here, not ` alone')).toBe('Use a`b here, not alone')
+  })
+
+  it('leaves no double space where marks were removed', () => {
+    expect(plainText('* one\n* two, and a * b')).toBe('one two, and a b')
+  })
+
   it('keeps link syntax inside code', () => {
     expect(plainText('Write `[label](url)` in the body')).toBe('Write [label](url) in the body')
   })

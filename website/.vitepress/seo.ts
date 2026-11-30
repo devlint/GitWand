@@ -15,11 +15,18 @@ export function plainText(md: string): string {
   // label is code still reads as one link, and nothing in code is stripped.
   const code: string[] = []
   const text = md
-    .replace(/`([^`]*)`/g, (_m, inner: string) => `\u0000${code.push(inner) - 1}\u0000`)
+    // A span opens and closes with the same run of backticks (`` a`b ``);
+    // one space just inside each end is padding.
+    .replace(/(`+)([\s\S]*?)\1/g, (_m, _ticks: string, inner: string) => {
+      const padded = inner.length > 1 && inner.startsWith(' ') && inner.endsWith(' ')
+      return `\u0000${code.push(padded ? inner.slice(1, -1) : inner) - 1}\u0000`
+    })
+    .replace(/`/g, '') // an unpaired backtick
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\s+/g, ' ')
     .replace(/\*/g, '')
     .replace(/(^|[^\w])(__?)(\S(?:.*?\S)?)\2(?![\w])/g, '$1$3')
+    .replace(/\s+/g, ' ') // the marks removed can leave two spaces side by side
   return text.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => code[Number(i)]).trim()
 }
 

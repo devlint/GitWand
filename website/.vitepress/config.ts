@@ -258,12 +258,12 @@ export default defineConfig({
     }
 
     // VitePress appends " | GitWand" to every title, so a title that already
-    // names GitWand read "Getting Started — GitWand | GitWand" (half the site,
+    // names GitWand (in any case: @gitwand/core) read "Getting Started — GitWand | GitWand" (half the site,
     // seen in the Search Console pass). Such a title is used as is.
     const ownTitle: unknown = pageData.frontmatter.title ?? pageData.title
     // (VitePress reads `pageData.titleTemplate`, copied from the frontmatter
     // before this hook runs.)
-    if (pageData.titleTemplate === undefined && typeof ownTitle === 'string' && ownTitle.includes('GitWand')) {
+    if (pageData.titleTemplate === undefined && typeof ownTitle === 'string' && /gitwand/i.test(ownTitle)) {
       pageData.titleTemplate = ':title'
     }
 
