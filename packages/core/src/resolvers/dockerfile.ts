@@ -577,25 +577,53 @@ export function tryResolveDockerfileConflict(
     reason: "[dockerfile] A stage deleted on one side was changed on the other, falling back to the textual engine.",
   };
 
-  // Les stages suivent l'ordre de ours ; un stage présent seulement dans
-  // theirs se place juste après celui qui le précède dans theirs (pas à la
-  // fin : un stage utilisé par `COPY --from=` doit venir avant).
-  const stageOut: { key: string; lines: string[]; theirsIdx?: number }[] = [];
+  // ── Ordre des stages : comme pour les instructions d'un stage, on compare
+  // l'ordre relatif des stages présents partout pour savoir qui a réordonné.
+  // Seul theirs : son ordre est gardé ; les deux autrement : moteur textuel.
+  // Les stages sans alias sont appariés par position : leur ordre ne bouge
+  // jamais, seul un réordonnancement de stages nommés se voit.
+  const oursStageMap = new Map<string, Instruction[]>();
+  oursStages.forEach((stage, idx) => oursStageMap.set(oursKeys[idx], stage));
+  let theirsLeads = false;
+  if (baseStageMap.size > 0) {
+    const common = (key: string) => baseStageMap.has(key) && oursStageMap.has(key) && theirsStageMap.has(key);
+    const order = (keys: string[]) => keys.filter(common).join("\u0000");
+    const baseOrder = order([...baseStageMap.keys()]);
+    const oursMoved = order(oursKeys) !== baseOrder;
+    const theirsMoved = order(theirsKeys) !== baseOrder;
+    if (oursMoved && theirsMoved && order(oursKeys) !== order(theirsKeys)) {
+      return {
+        lines: null,
+        reason: "[dockerfile] Both sides reordered the stages differently, falling back to the textual engine.",
+      };
+    }
+    theirsLeads = theirsMoved && !oursMoved;
+  }
+
+  // Les stages suivent l'ordre du côté qui mène (ours, sauf si seul theirs a
+  // réordonné) ; un stage présent seulement de l'autre côté se place après
+  // tous ceux qui le précèdent de son côté (pas à la fin : un stage utilisé
+  // par `COPY --from=` doit venir avant).
+  const [leadStages, leadKeys, otherStages, otherKeys, otherMap] = theirsLeads
+    ? [theirsStages, theirsKeys, oursStages, oursKeys, oursStageMap]
+    : [oursStages, oursKeys, theirsStages, theirsKeys, theirsStageMap];
+  const stageOut: { key: string; lines: string[]; otherIdx?: number }[] = [];
   const seenStages = new Set<string>();
 
-  for (const [idx, oursStage] of oursStages.entries()) {
-    const key = oursKeys[idx];
-    const theirsStage = theirsStageMap.get(key);
+  for (const [idx, leadStage] of leadStages.entries()) {
+    const key = leadKeys[idx];
+    const otherStage = otherMap.get(key);
     seenStages.add(key);
 
-    if (!theirsStage) {
-      // Stage seulement dans ours : ajouté, ou supprimé par theirs.
-      const kept = oneSidedStage(oursStage, baseStageMap.get(key));
+    if (!otherStage) {
+      // Stage d'un seul côté : ajouté, ou supprimé par l'autre.
+      const kept = oneSidedStage(leadStage, baseStageMap.get(key));
       if (kept === null) return stageConflict;
-      if (kept) stageOut.push({ key, lines: oursStage.flatMap((i) => i.raw) });
+      if (kept) stageOut.push({ key, lines: leadStage.flatMap((i) => i.raw) });
       continue;
     }
 
+    const [oursStage, theirsStage] = theirsLeads ? [otherStage, leadStage] : [leadStage, otherStage];
     const merged = mergeStage(oursStage, theirsStage, baseStageMap.get(key));
     if (!merged) {
       return {
@@ -606,20 +634,30 @@ export function tryResolveDockerfileConflict(
     stageOut.push({ key, lines: merged });
   }
 
-  // Stages seulement dans theirs : ajoutés, ou supprimés par ours.
-  for (const [tIdx, stage] of theirsStages.entries()) {
-    const key = theirsKeys[tIdx];
+  // Stages seulement de l'autre côté : ajoutés, ou supprimés par le côté qui mène.
+  const otherIndex = new Map(otherKeys.map((k, i) => [k, i]));
+  for (const [oIdx, stage] of otherStages.entries()) {
+    const key = otherKeys[oIdx];
     if (seenStages.has(key)) continue;
     const kept = oneSidedStage(stage, baseStageMap.get(key));
     if (kept === null) return stageConflict;
     if (!kept) continue;
+    // Après le dernier (dans la sortie) des stages qui le précèdent de son
+    // côté, puis après les ajouts précédents du même côté au même endroit.
     let pos = 0;
-    for (let j = tIdx - 1; j >= 0; j--) {
-      const found = stageOut.findIndex((e) => e.key === theirsKeys[j]);
-      if (found >= 0) { pos = found + 1; break; }
+    stageOut.forEach((e, k) => {
+      if ((otherIndex.get(e.key) ?? Infinity) < oIdx) pos = k + 1;
+    });
+    while (pos < stageOut.length && stageOut[pos].otherIdx !== undefined && stageOut[pos].otherIdx! < oIdx) pos++;
+    // Un stage qui le suit de son côté placé avant lui : les deux côtés se
+    // contredisent sur sa place, moteur textuel.
+    if (stageOut.slice(0, pos).some((e) => (otherIndex.get(e.key) ?? -Infinity) > oIdx)) {
+      return {
+        lines: null,
+        reason: "[dockerfile] A stage added on one side has no consistent place in the other side's stage order, falling back to the textual engine.",
+      };
     }
-    while (pos < stageOut.length && stageOut[pos].theirsIdx !== undefined && stageOut[pos].theirsIdx! < tIdx) pos++;
-    stageOut.splice(pos, 0, { key, lines: stage.flatMap((i) => i.raw), theirsIdx: tIdx });
+    stageOut.splice(pos, 0, { key, lines: stage.flatMap((i) => i.raw), otherIdx: oIdx });
   }
   const resultLines = stageOut.flatMap((e) => e.lines);
 

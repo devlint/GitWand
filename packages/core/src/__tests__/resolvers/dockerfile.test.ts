@@ -770,3 +770,60 @@ describe("Dockerfile — review du lot A, passe 10", () => {
     expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/does not have the same unaliased stages/);
   });
 });
+
+// ─── Ordre des stages (lot E) ────────────────────────────────────────────────
+//
+// Régression : les stages sortaient toujours dans l'ordre de ours, donc un
+// réordonnancement de stages entiers fait par theirs était perdu. Même règle
+// que pour les instructions d'un stage : seul theirs a réordonné → son ordre ;
+// les deux autrement → moteur textuel.
+
+describe("Dockerfile — ordre des stages", () => {
+  const stageA = (env: string) => [`FROM n AS a`, `ENV ${env}`];
+  const stageB = [`FROM n AS b`, `RUN y`];
+
+  it("theirs réordonne les stages, ours change un stage : ordre de theirs, changement de ours", () => {
+    const input = dockerHunk(
+      [...stageA("A=2"), ...stageB],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1")],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=2")].join("\n"));
+  });
+
+  it("ours réordonne les stages, theirs change un stage : ordre de ours, changement de theirs", () => {
+    const input = dockerHunk(
+      [...stageB, ...stageA("A=1")],
+      [...stageA("A=1"), ...stageB],
+      [...stageA("A=2"), ...stageB],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=2")].join("\n"));
+  });
+
+  it("theirs réordonne, ours ajoute un stage en fin : il reste après tous ceux qui le précédaient", () => {
+    const stageC = [`FROM n AS c`, `RUN z`];
+    const input = dockerHunk(
+      [...stageA("A=1"), ...stageB, ...stageC],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1")],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=1"), ...stageC].join("\n"));
+  });
+
+  it("chaque côté réordonne les stages autrement : pas de fusion par le résolveur", () => {
+    const stageC = [`FROM n AS c`, `RUN z`];
+    const input = dockerHunk(
+      [...stageC, ...stageA("A=1"), ...stageB],
+      [...stageA("A=1"), ...stageB, ...stageC],
+      [...stageB, ...stageA("A=1"), ...stageC],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+});
