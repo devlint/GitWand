@@ -155,7 +155,9 @@ const BUDGETS = {
   // OpenAI-compatible provider).
   // QA follow-ups (#323): 1,010 KB — the imports resolver's indentation,
   // quote and comment handling (`@gitwand/core` is in the main chunk).
-  main_max_kb: 1011,
+  // Lot E (#326): 1,012 KB — insertions placed by gap, the diff2 positional
+  // union, the Dockerfile stage order, the tier-stats counting.
+  main_max_kb: 1013,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
