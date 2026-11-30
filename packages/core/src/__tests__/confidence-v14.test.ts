@@ -12,6 +12,7 @@
 
 import { describe, it, expect } from "vitest";
 import { resolve } from "../resolver.js";
+import { resolveAsync } from "../index.js";
 import { toConflictHunk } from "../parser.js";
 
 // ─── F31 — zdiff3 détection ───────────────────────────────────
@@ -277,6 +278,22 @@ describe("fileFrequency — pénalité sur les fichiers avec hunks complexes", (
     expect(result.resolutions[0].autoResolved).toBe(false);
 
     // Le second hunk (same_change) devrait avoir fileFrequency > 0
+    expect(result.hunks[1].confidence.dimensions.fileFrequency).toBe(20);
+  });
+
+  it("avec le fallback LLM, un hunk llm_proposed non résolu compte aussi (le fallback ne relâche pas la pénalité)", async () => {
+    // Hunk 1 : deux réordonnancements de stages différents — vrai conflit du
+    // résolveur Dockerfile, gardé llm_proposed pour la phase LLM.
+    const input = [
+      `<<<<<<< ours`, `FROM n AS b`, `RUN b`, `FROM n AS a`, `RUN a`, `FROM n AS c`, `RUN c`,
+      `||||||| base`, `FROM n AS a`, `RUN a`, `FROM n AS b`, `RUN b`, `FROM n AS c`, `RUN c`,
+      `=======`, `FROM n AS c`, `RUN c`, `FROM n AS a`, `RUN a`, `FROM n AS b`, `RUN b`, `>>>>>>> theirs`,
+      `RUN between`,
+      `<<<<<<< ours`, `ENV X=1`, `=======`, `ENV X=1`, `>>>>>>> theirs`,
+    ].join("\n");
+    const endpoint = { async call() { return "CANNOT_RESOLVE"; } };
+    const result = await resolveAsync(input, "Dockerfile", { llmFallback: { enabled: true, endpoint }, validationLevel: "off" });
+    expect(result.hunks[0].type).toBe("llm_proposed");
     expect(result.hunks[1].confidence.dimensions.fileFrequency).toBe(20);
   });
 

@@ -242,3 +242,133 @@ describe("insertion_at_boundary : insertion identique à une ligne de la base", 
     }
   });
 });
+
+// ─── Position des insertions (lot E) ─────────────────────────────────────────
+//
+// Régression : l'assemblage rendait `base + insertions ours + insertions theirs`,
+// donc toute insertion faite AVANT une ligne de base atterrissait APRÈS la
+// dernière ligne de base — deux instructions insérées avant `USER node` se
+// retrouvaient après. Chaque insertion doit garder sa position ; au même point,
+// ours d'abord puis theirs.
+
+function conflict(ours: string[], base: string[] | null, theirs: string[]): string {
+  return [
+    `<<<<<<< ours`,
+    ...ours,
+    ...(base ? [`||||||| base`, ...base] : []),
+    `=======`,
+    ...theirs,
+    `>>>>>>> theirs`,
+  ].join("\n");
+}
+
+describe("insertion_at_boundary : chaque insertion garde sa position", () => {
+  it("deux insertions avant une même ligne de base restent avant elle", () => {
+    const input = conflict(
+      ["FROM node", "WORKDIR /app", "RUN a", "USER node", "CMD x"],
+      ["FROM node", "WORKDIR /app", "USER node", "CMD x"],
+      ["FROM node", "WORKDIR /app", "RUN b", "USER node", "CMD x"],
+    );
+    const result = resolve(input, "steps.txt");
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual([
+      "FROM node", "WORKDIR /app", "RUN a", "RUN b", "USER node", "CMD x",
+    ]);
+  });
+
+  it("des insertions en tête restent en tête", () => {
+    const input = conflict(["o", "A", "B"], ["A", "B"], ["t", "A", "B"]);
+    const result = resolve(input, "list.txt");
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["o", "t", "A", "B"]);
+  });
+
+  it("plusieurs points d'insertion par côté gardent chacun leur place", () => {
+    const input = conflict(
+      ["A", "o1", "B", "C", "o2"],
+      ["A", "B", "C"],
+      ["A", "t1", "B", "C"],
+    );
+    const result = resolve(input, "list.txt");
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["A", "o1", "t1", "B", "C", "o2"]);
+  });
+
+  it("une insertion qui duplique une ligne de base garde sa position", () => {
+    const input = conflict(["}", "A", "}"], ["A", "}"], ["X", "A", "}"]);
+    const result = resolve(input, "list.txt");
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].autoResolved).toBe(true);
+    expect(result.resolutions[0].resolvedLines).toEqual(["}", "X", "A", "}"]);
+  });
+
+  it("diff2 : une ligne vide ajoutée par theirs n'est pas ambiguë (séparateur gardé)", () => {
+    const input = conflict(["a", "", "b"], null, ["a", "", "b", "", "c"]);
+    const result = resolve(input, "notes.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["a", "", "b", "", "c"]);
+  });
+
+  it("diff2 : une ligne ré-indentée d'un côté n'est ni recopiée ni ré-indentée en silence", () => {
+    const input = conflict(["a()", "b()"], null, ["if x:", "    a()", "    b()"]);
+    const result = resolve(input, "x.py", { minConfidence: "medium" });
+    expect(result.hunks[0].type).not.toBe("insertion_at_boundary");
+    expect(result.resolutions[0].autoResolved).toBe(false);
+  });
+
+  it("diff2 : un espace de fin ajouté d'un côté (saut de ligne Markdown) n'est pas perdu en silence", () => {
+    const input = conflict(["line one", "line two"], null, ["line one  ", "line two", "line three"]);
+    const result = resolve(input, "README.md", { minConfidence: "medium" });
+    expect(result.resolutions[0].autoResolved).toBe(false);
+  });
+
+  it("diff2 : une ligne blanche faite d'espaces d'un côté, vide de l'autre, ne bloque pas l'union", () => {
+    const input = conflict(["a", "  ", "b"], null, ["a", "", "b", "c"]);
+    const result = resolve(input, "x.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["a", "  ", "b", "c"]);
+  });
+
+  it("diff2 : une copie exacte est préférée à une variante d'espaces comme ancre", () => {
+    const input = conflict(["  x", "x", "w"], null, ["x"]);
+    const result = resolve(input, "x.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["  x", "x", "w"]);
+  });
+
+  it("diff2 : une ligne hors alignement des deux côtés, à des endroits différents, n'est pas une insertion pure", () => {
+    const input = conflict(["a", "}", "b"], null, ["a", "b", "}", "c"]);
+    const result = resolve(input, "x.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).not.toBe("insertion_at_boundary");
+    expect(result.resolutions[0].autoResolved).toBe(false);
+  });
+
+  it("un bloc ajouté après la fin d'un bloc de base n'avale pas une insertion de l'autre côté dans ce bloc", () => {
+    const f = ["f {", "a", "}"];
+    const appended = [...f, "g {", "b", "}"];
+    const inside = ["f {", "a", "c", "}"];
+    const expected = ["f {", "a", "c", "}", "g {", "b", "}"];
+    for (const [ours, theirs] of [[appended, inside], [inside, appended]]) {
+      const result = resolve(conflict(ours, f, theirs), "x.txt");
+      expect(result.hunks[0].type).toBe("insertion_at_boundary");
+      expect(result.resolutions[0].resolvedLines).toEqual(expected);
+    }
+  });
+
+  it("diff2 : un second `}` est gardé, quel que soit le côté qui l'a (union symétrique)", () => {
+    const small = ["f {", "a", "}"];
+    const big = ["f {", "a", "}", "g {", "b", "}"];
+    for (const [ours, theirs] of [[small, big], [big, small]]) {
+      const result = resolve(conflict(ours, null, theirs), "x.txt", { minConfidence: "medium" });
+      expect(result.hunks[0].type).toBe("insertion_at_boundary");
+      expect(result.resolutions[0].resolvedLines).toEqual(big);
+    }
+  });
+
+  it("diff2 : la ligne que seul theirs a ajoutée garde sa position", () => {
+    const input = conflict(["A", "C", "D"], null, ["A", "B", "C", "D"]);
+    const result = resolve(input, "list.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["A", "B", "C", "D"]);
+  });
+});

@@ -16,7 +16,35 @@
  * not resolution structs — the contract argument is the real one.)
  */
 
-import type { ConflictType } from "../types.js";
+import type { ConflictHunk, ConflictType } from "../types.js";
+
+/**
+ * Le type sous lequel un hunk compte dans `MergeStats.byType`. C'est son type,
+ * sauf pour un `llm_proposed` (ce que devient `complex` quand le fallback LLM
+ * est activé) qu'un résolveur de format a fusionné : il garde ce type pour
+ * qu'une fusion retirée reparte au LLM (#324), mais aucun modèle n'a servi —
+ * il compte comme `format_semantic` tant que la fusion tient (le résolveur est
+ * nommé, le LLM ne l'a pas vu). Retirée ou refusée, le résolveur n'est plus
+ * nommé et le hunk recompte comme `llm_proposed`.
+ */
+export function statsTypeOf(hunk: Pick<ConflictHunk, "type" | "formatResolver" | "trace">): ConflictType {
+  if (hunk.type === "llm_proposed" && hunk.formatResolver !== undefined && hunk.trace?.llmTrace === undefined) {
+    return "format_semantic";
+  }
+  return hunk.type;
+}
+
+/** `MergeStats.byType` : nombre de hunks par type compté (cf. `statsTypeOf`). */
+export function countByType(
+  hunks: readonly Pick<ConflictHunk, "type" | "formatResolver" | "trace">[],
+): Record<ConflictType, number> {
+  const byType = {} as Record<ConflictType, number>;
+  for (const hunk of hunks) {
+    const type = statsTypeOf(hunk);
+    byType[type] = (byType[type] || 0) + 1;
+  }
+  return byType;
+}
 
 export type ResolutionTier = "trivial" | "advancedDeterministic" | "model" | "unresolved";
 

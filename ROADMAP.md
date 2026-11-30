@@ -32,13 +32,14 @@ _v3.15.0 (combined diffs, guided bisect, AI requests only to approved endpoints,
 - #315, known gap, accepted: a ref that moves and comes back between two reads leaves stale decorations until the next ref move or a manual refresh.
 - #314, not tested: Windows, a real `glab`, the native dialog in the packaged app (see the checklist below). Its leftovers are in lot C.
 - #265: a stale block reason can linger up to one fetch tick (30 s); a branch literally named `HEAD` or `unknown` is treated as detached.
-- **Bundle budget** — 1,002 KB after 3.15.0 (main chunk measured at 1,001 KB), then 1,005 KB for the lot A resolvers (measured at 1,004 KB: `@gitwand/core` is in the main chunk), 1,009 KB for lot C (measured at 1,008 KB), and 1,011 KB for the QA follow-ups (#323, measured at 1,010 KB). These raises were the last ones: from v4.0 a feature lands in a lazy chunk.
+- **Bundle budget** — 1,002 KB after 3.15.0 (main chunk measured at 1,001 KB), then 1,005 KB for the lot A resolvers (measured at 1,004 KB: `@gitwand/core` is in the main chunk), 1,009 KB for lot C (measured at 1,008 KB), 1,011 KB for the QA follow-ups (#323, measured at 1,010 KB), and 1,013 KB for lot E (#326, measured at 1,012 KB). These raises were the last ones: from v4.0 a feature lands in a lazy chunk.
 
 **3.15.x — lot A: resolvers** (wrong resolutions a user can see)
 
 - _Done on `fix/resolvers-dockerfile-imports`, unreleased (detail in CHANGELOG, Unreleased)._ Dockerfile resolver: one-sided deletions, comments matched by text, theirs' reorder kept; imports resolver: every import of a module compared, `require` bindings read.
-- Textual engine, "pure insertions" pattern: the union of insertions from both sides puts them after the base lines, so in a Dockerfile an instruction inserted before `USER node` on each side lands after it (seen during the lot A review; the Dockerfile resolver now settles that case itself, but other files reach the pattern). Insert each side's lines at their position
-- Dockerfile resolver: stages come out in ours' order, so a reorder of whole stages made on theirs is lost (instructions inside a stage are handled)
+- _Done in lot E (`fix/engine-lot-e`, unreleased):_ textual engine, "pure insertions" pattern: each side's insertions now land at their position in the base (ours first where both insert at the same place), not after the last base line; the diff2 union is positional too
+- _Done in lot E:_ Dockerfile resolver: a reorder of whole named stages made on theirs is kept (two different reorders, or a stage added between two stages the other side swapped, are reported as a conflict instead of reaching the textual engine)
+- _Done in lot E:_ tier stats: with the LLM fallback on, a hunk a format resolver merged kept the `llm_proposed` type (on purpose since #324, so a withdrawn merge still reaches the LLM) and counted in the "model" tier; `MergeStats.byType` now counts it as `format_semantic` while the resolver's merge stands
 
 **3.15.x — lot B: test net** (before v4.0 moves code)
 

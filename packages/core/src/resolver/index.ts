@@ -15,6 +15,7 @@
  */
 
 import { retractForInvariant, retractForParseTree, withoutFormatResolver } from "./retract.js";
+import { countByType } from "../stats/tiers.js";
 import type {
   ClassifyInput,
   ConfidenceScore,
@@ -52,7 +53,7 @@ import {
 } from "./policy.js";
 import { dispatchFormatAware } from "./format-dispatch.js";
 import { assembleResolution } from "./assemble.js";
-import { setLlmFallbackEnabled } from "../patterns/llm-proposed.js";
+import { setLlmFallbackEnabled, isLlmFallbackEnabled } from "../patterns/llm-proposed.js";
 import { setRefMergeEnabled } from "../patterns/refactoring-aware-merge.js";
 import complexPattern from "../patterns/complex.js";
 import { runLlmFallbackPhase } from "./llm-pipeline.js";
@@ -144,11 +145,35 @@ function heldBack(hunk: ConflictHunk, effective: ConflictHunk): ConflictHunk {
  * module importé sous deux formes). La classification textuelle — par exemple
  * `insertion_at_boundary`, qui garderait les deux lignes — ne tient plus : le
  * hunk devient `complex`, confiance nulle, comme tout conflit qui demande un humain.
+ * Avec le fallback LLM activé, il devient (ou reste) `llm_proposed`, avec
+ * l'explication et la confiance d'un vrai conflit, pour que la phase LLM le
+ * prenne.
  */
 function reclassifyFormatConflict(hunk: ConflictHunk, resolverUsed: string, reason: string): ConflictHunk {
   if (hunk.type === "complex") return hunk;
   // `complex` ignore son entrée (score et texte fixes) ; endLine n'est pas porté par le hunk.
   const input: ClassifyInput = { ...hunk, endLine: hunk.startLine };
+  // `llm_proposed` est ce que devient `complex` quand le fallback LLM est
+  // activé : un vrai conflit établi par le résolveur devient (ou reste)
+  // `llm_proposed`, pour que la phase LLM le prenne (en `complex`, elle ne le
+  // verrait jamais) — y compris un hunk que le classifieur avait pris pour un
+  // pattern textuel (`reorder_only` pour deux réordonnancements de stages) —,
+  // avec l'explication et la confiance d'un vrai conflit.
+  if (hunk.type === "llm_proposed" || isLlmFallbackEnabled()) {
+    return {
+      ...hunk,
+      type: "llm_proposed",
+      confidence: complexPattern.confidence(input),
+      explanation: complexPattern.explanation(input),
+      explanationRef: complexPattern.explanationRef?.(input),
+      trace: {
+        ...hunk.trace,
+        selected: "llm_proposed",
+        summary: `Format-aware resolver "${resolverUsed}" found a genuine conflict — left to the LLM fallback.`,
+        steps: [...hunk.trace.steps, { type: "complex" as ConflictType, passed: true, reason }],
+      },
+    };
+  }
   return {
     ...hunk,
     type: "complex",
@@ -441,8 +466,11 @@ export function resolve(
 
     const autoResolved = resolvedLines !== null;
 
-    // v1.4 — Incrémenter le compteur de hunks complexes non résolus pour fileFrequency
-    if (!autoResolved && hunk.type === "complex") {
+    // v1.4 — Incrémenter le compteur de hunks complexes non résolus pour fileFrequency.
+    // `llm_proposed` est ce que devient `complex` quand le fallback LLM est
+    // activé (y compris un vrai conflit établi par un résolveur de format) : il
+    // compte de même, sinon le fallback relâcherait la pénalité des hunks suivants.
+    if (!autoResolved && (hunk.type === "complex" || hunk.type === "llm_proposed")) {
       priorComplexHunks++;
     }
 
@@ -482,10 +510,9 @@ export function resolve(
   }
 
   // Calculer les stats
-  const byType = {} as Record<ConflictType, number>;
-  for (const hunk of hunks) {
-    byType[hunk.type] = (byType[hunk.type] || 0) + 1;
-  }
+  // Un llm_proposed fusionné par un résolveur de format compte comme
+  // format_semantic (cf. `statsTypeOf`).
+  const byType = countByType(hunks);
 
   const autoResolvedCount = resolutions.filter((r) => r.autoResolved).length;
 
@@ -518,7 +545,8 @@ export function resolve(
       mergedContent: null,
       hunks: retracted.hunks,
       resolutions: retracted.resolutions,
-      stats: { ...stats, autoResolved: 0, remaining: stats.totalConflicts },
+      // Retirées, les fusions des résolveurs de format ne comptent plus comme telles.
+      stats: { ...stats, autoResolved: 0, remaining: stats.totalConflicts, byType: countByType(retracted.hunks) },
       validation: { ...validation, isValid: false },
     };
   }
@@ -608,9 +636,15 @@ export async function resolveAsync(
   const effectiveOptions = llmEnabled
     ? { ...userOptions, refactoringAware: { ...options.refactoringAware, enabled: true } }
     : userOptions;
+  // try/finally : le drapeau est global au module ; resté levé après une
+  // exception, il ferait classer `llm_proposed` les hunks des resolve() suivants.
   if (llmEnabled) setLlmFallbackEnabled(true);
-  const result = resolve(conflictedContent, filePath, effectiveOptions);
-  if (llmEnabled) setLlmFallbackEnabled(false);
+  let result: MergeResult;
+  try {
+    result = resolve(conflictedContent, filePath, effectiveOptions);
+  } finally {
+    if (llmEnabled) setLlmFallbackEnabled(false);
+  }
 
   if (options.verbose && llmEnabled && result.resolutions.some((r) => !r.autoResolved && r.hunk.type === "llm_proposed")) {
     console.error("[GitWand] LLM fallback triggered — phase 5 waiting for unresolved llm_proposed hunks.");
@@ -650,6 +684,7 @@ export async function resolveAsync(
         ...result.stats,
         autoResolved: 0,
         remaining: result.stats.totalConflicts,
+        byType: countByType(retracted.hunks),
       },
       validation: {
         ...result.validation,

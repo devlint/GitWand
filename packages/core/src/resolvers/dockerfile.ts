@@ -41,7 +41,13 @@ interface Instruction {
   value?: string;
 }
 
-type FormatResult = { lines: string[] | null; reason: string };
+/**
+ * `conflict: true` : un vrai conflit établi par le résolveur (deux ordres de
+ * stages incompatibles), à laisser à l'utilisateur — pas un « je ne sais pas »
+ * qui passerait la main au moteur textuel, lequel appliquerait l'un des deux
+ * ordres (ou un troisième, cassé) sans rien demander.
+ */
+type FormatResult = { lines: string[] | null; reason: string; conflict?: boolean };
 
 // ─── Parser ──────────────────────────────────────────────────
 
@@ -516,25 +522,33 @@ export function tryResolveDockerfileConflict(
   const theirsStages = splitByStage(theirsInstructions);
 
   // Clé d'appariement des stages : l'alias `AS x` s'il existe, sinon la
-  // position parmi les stages sans alias. Un stage sans FROM (hunk qui ne
-  // contient que des instructions du milieu d'un stage) compte comme un stage
-  // sans alias. Ne JAMAIS apparier par l'image : un FROM modifié des deux côtés
-  // (node:20 vs node:22) ne s'apparierait pas et les deux stages seraient gardés.
+  // position parmi les stages sans alias. Le bloc sans FROM en tête du hunk
+  // (la suite du stage ouvert avant le hunk) a sa propre clé, `lead` : apparié
+  // à un stage sans alias de l'autre côté, il pourrait sortir après un stage
+  // nommé, dans un autre stage de build que le sien. Il compte avec les stages
+  // positionnels (cf. `positionalShape`) : présent d'un côté ou dans la base
+  // seulement, c'est le moteur textuel. Il est premier partout où il existe,
+  // donc toujours placé en tête. Ne JAMAIS
+  // apparier par l'image : un FROM modifié des deux côtés (node:20 vs
+  // node:22) ne s'apparierait pas et les deux stages seraient gardés.
   const stageKeys = (stages: Instruction[][]): string[] => {
     let unaliased = 0;
     return stages.map((stage) => {
-      const alias = stage.find((i) => i.kind === "FROM")?.key;
-      return alias !== undefined ? `alias:${alias}` : `#${unaliased++}`;
+      const from = stage.find((i) => i.kind === "FROM");
+      if (!from) return "lead";
+      return from.key !== undefined ? `alias:${from.key}` : `#${unaliased++}`;
     });
   };
   const oursKeys = stageKeys(oursStages);
   const theirsKeys = stageKeys(theirsStages);
 
   // L'appariement par position n'a de sens que si les deux côtés ont le même
-  // nombre de stages sans alias. Sinon (stage ajouté d'un côté, alias ajouté ou
-  // retiré d'un côté) on ne sait pas qui correspond à qui : moteur textuel.
-  const countUnaliased = (keys: string[]) => keys.filter((k) => k.startsWith("#")).length;
-  if (countUnaliased(oursKeys) !== countUnaliased(theirsKeys)) {
+  // nombre de stages sans alias, et tous deux un bloc sans FROM en tête ou
+  // aucun. Sinon (stage ajouté d'un côté, alias ajouté ou retiré d'un côté) on
+  // ne sait pas qui correspond à qui : moteur textuel.
+  const positionalShape = (keys: string[]) =>
+    `${keys.includes("lead") ? "lead+" : ""}${keys.filter((k) => k.startsWith("#")).length}`;
+  if (positionalShape(oursKeys) !== positionalShape(theirsKeys)) {
     return {
       lines: null,
       reason: "[dockerfile] The two sides do not have the same unaliased stages, so they cannot be paired; falling back to the textual engine.",
@@ -552,16 +566,36 @@ export function tryResolveDockerfileConflict(
   if (baseHasInstructions) {
     const baseStages = splitByStage(parseDockerfileInstructions(baseLines));
     const baseKeys = stageKeys(baseStages);
-    // Une base qui n'a pas les mêmes stages sans alias ne s'apparie pas ; la
-    // fusion sans base (diff2) perdrait un changement d'un seul côté au profit
-    // de « prefer theirs » : moteur textuel.
-    if (countUnaliased(baseKeys) !== countUnaliased(oursKeys)) {
+    // Une base qui n'a pas les mêmes stages sans alias (ni le même bloc sans
+    // FROM en tête) ne s'apparie pas ; la fusion sans base (diff2) perdrait un
+    // changement d'un seul côté au profit de « prefer theirs » : moteur textuel.
+    if (positionalShape(baseKeys) !== positionalShape(oursKeys)) {
       return {
         lines: null,
         reason: "[dockerfile] The base does not have the same unaliased stages as the two sides, falling back to the textual engine.",
       };
     }
     baseStages.forEach((stage, idx) => baseStageMap.set(baseKeys[idx], stage));
+
+    // Les stages sans alias sont appariés par position : un côté qui en a
+    // échangé deux serait lu comme deux modifications, fusionnées avec le
+    // mauvais stage de l'autre côté. Un stage sans alias resté identique à un
+    // AUTRE stage sans alias de la base que celui de sa position a bougé :
+    // moteur textuel.
+    const rawOf = (stage: Instruction[]) => stage.map((i) => i.raw.join("\n")).join("\n");
+    const unaliasedBase = baseKeys.filter((k) => k.startsWith("#")).map((k) => [k, rawOf(baseStageMap.get(k)!)] as const);
+    const moved = (stages: Instruction[][], keys: string[]) =>
+      keys.some((k, idx) => {
+        if (!k.startsWith("#")) return false;
+        const raw = rawOf(stages[idx]);
+        return unaliasedBase.some(([bk, braw]) => bk !== k && braw === raw) && rawOf(baseStageMap.get(k) ?? []) !== raw;
+      });
+    if (moved(oursStages, oursKeys) || moved(theirsStages, theirsKeys)) {
+      return {
+        lines: null,
+        reason: "[dockerfile] Unaliased stages moved on one side; they are paired by position, so this falls back to the textual engine.",
+      };
+    }
   }
 
   // Un stage présent d'un seul côté : gardé s'il n'est pas dans la base
@@ -577,25 +611,69 @@ export function tryResolveDockerfileConflict(
     reason: "[dockerfile] A stage deleted on one side was changed on the other, falling back to the textual engine.",
   };
 
-  // Les stages suivent l'ordre de ours ; un stage présent seulement dans
-  // theirs se place juste après celui qui le précède dans theirs (pas à la
-  // fin : un stage utilisé par `COPY --from=` doit venir avant).
-  const stageOut: { key: string; lines: string[]; theirsIdx?: number }[] = [];
+  // ── Ordre des stages : comme pour les instructions d'un stage, on compare
+  // l'ordre relatif des stages présents partout pour savoir qui a réordonné.
+  // Seul theirs : son ordre est gardé ; les deux autrement : moteur textuel.
+  // Les stages sans alias sont appariés par position : leur réordonnancement
+  // ne se voit pas ici (un échange reconnu plus haut part au moteur textuel),
+  // seul celui des stages nommés.
+  const oursStageMap = new Map<string, Instruction[]>();
+  oursStages.forEach((stage, idx) => oursStageMap.set(oursKeys[idx], stage));
+  let theirsLeads = false;
+  const hasStageBase = baseStageMap.size > 0;
+  if (!hasStageBase) {
+    // Sans base, rien ne dit qui a réordonné : des stages communs dans un
+    // ordre différent de chaque côté partent au moteur textuel au lieu de
+    // sortir dans l'ordre de ours (un `COPY --from=` pourrait viser un stage
+    // défini après lui).
+    const shared = (keys: string[]) => keys.filter((k) => oursStageMap.has(k) && theirsStageMap.has(k)).join("\u0000");
+    if (shared(oursKeys) !== shared(theirsKeys)) {
+      return {
+        lines: null,
+        reason: "[dockerfile] Without a base, the two sides list the shared stages in different orders, falling back to the textual engine.",
+      };
+    }
+  }
+  if (hasStageBase) {
+    const common = (key: string) => baseStageMap.has(key) && oursStageMap.has(key) && theirsStageMap.has(key);
+    const order = (keys: string[]) => keys.filter(common).join("\u0000");
+    const baseOrder = order([...baseStageMap.keys()]);
+    const oursMoved = order(oursKeys) !== baseOrder;
+    const theirsMoved = order(theirsKeys) !== baseOrder;
+    if (oursMoved && theirsMoved && order(oursKeys) !== order(theirsKeys)) {
+      return {
+        lines: null,
+        reason: "[dockerfile] Both sides reordered the stages differently; keeping one order would drop the other, so this is left to you.",
+        conflict: true,
+      };
+    }
+    theirsLeads = theirsMoved && !oursMoved;
+  }
+
+  // Les stages suivent l'ordre du côté qui mène (ours, sauf si seul theirs a
+  // réordonné) ; un stage présent seulement de l'autre côté se place après
+  // tous ceux qui le précèdent de son côté (pas à la fin : un stage utilisé
+  // par `COPY --from=` doit venir avant).
+  const [leadStages, leadKeys, otherStages, otherKeys, otherMap] = theirsLeads
+    ? [theirsStages, theirsKeys, oursStages, oursKeys, oursStageMap]
+    : [oursStages, oursKeys, theirsStages, theirsKeys, theirsStageMap];
+  const stageOut: { key: string; lines: string[]; otherIdx?: number; leadOnly?: boolean }[] = [];
   const seenStages = new Set<string>();
 
-  for (const [idx, oursStage] of oursStages.entries()) {
-    const key = oursKeys[idx];
-    const theirsStage = theirsStageMap.get(key);
+  for (const [idx, leadStage] of leadStages.entries()) {
+    const key = leadKeys[idx];
+    const otherStage = otherMap.get(key);
     seenStages.add(key);
 
-    if (!theirsStage) {
-      // Stage seulement dans ours : ajouté, ou supprimé par theirs.
-      const kept = oneSidedStage(oursStage, baseStageMap.get(key));
+    if (!otherStage) {
+      // Stage d'un seul côté : ajouté, ou supprimé par l'autre.
+      const kept = oneSidedStage(leadStage, baseStageMap.get(key));
       if (kept === null) return stageConflict;
-      if (kept) stageOut.push({ key, lines: oursStage.flatMap((i) => i.raw) });
+      if (kept) stageOut.push({ key, lines: leadStage.flatMap((i) => i.raw), leadOnly: !baseStageMap.has(key) });
       continue;
     }
 
+    const [oursStage, theirsStage] = theirsLeads ? [otherStage, leadStage] : [leadStage, otherStage];
     const merged = mergeStage(oursStage, theirsStage, baseStageMap.get(key));
     if (!merged) {
       return {
@@ -606,20 +684,43 @@ export function tryResolveDockerfileConflict(
     stageOut.push({ key, lines: merged });
   }
 
-  // Stages seulement dans theirs : ajoutés, ou supprimés par ours.
-  for (const [tIdx, stage] of theirsStages.entries()) {
-    const key = theirsKeys[tIdx];
+  // Stages seulement de l'autre côté : ajoutés, ou supprimés par le côté qui mène.
+  const otherIndex = new Map(otherKeys.map((k, i) => [k, i]));
+  for (const [oIdx, stage] of otherStages.entries()) {
+    const key = otherKeys[oIdx];
     if (seenStages.has(key)) continue;
     const kept = oneSidedStage(stage, baseStageMap.get(key));
     if (kept === null) return stageConflict;
     if (!kept) continue;
+    // Après le dernier (dans la sortie) des stages qui le précèdent de son
+    // côté, puis après les ajouts précédents du même côté au même endroit.
     let pos = 0;
-    for (let j = tIdx - 1; j >= 0; j--) {
-      const found = stageOut.findIndex((e) => e.key === theirsKeys[j]);
-      if (found >= 0) { pos = found + 1; break; }
+    stageOut.forEach((e, k) => {
+      if ((otherIndex.get(e.key) ?? Infinity) < oIdx) pos = k + 1;
+    });
+    // Quand ours mène, ses propres ajouts au même endroit passent aussi
+    // devant (ours d'abord, comme pour les insertions du moteur textuel).
+    const skip = (e: (typeof stageOut)[number]) =>
+      (e.otherIdx !== undefined && e.otherIdx < oIdx) || (!theirsLeads && e.leadOnly === true);
+    while (pos < stageOut.length && skip(stageOut[pos])) pos++;
+    // Un stage qui le suit de son côté placé avant lui : les deux côtés se
+    // contredisent sur sa place, moteur textuel.
+    // Avec une base, c'est un vrai conflit (un côté a réordonné, l'autre a
+    // ajouté entre les stages déplacés) ; sans base (diff2), rien ne dit qui a
+    // réordonné : moteur textuel, comme pour les autres cas sans base.
+    if (stageOut.slice(0, pos).some((e) => (otherIndex.get(e.key) ?? -Infinity) > oIdx)) {
+      return hasStageBase
+        ? {
+            lines: null,
+            reason: "[dockerfile] A stage added on one side has no consistent place in the other side's stage order (it may depend on a stage the other side moved), so this is left to you.",
+            conflict: true,
+          }
+        : {
+            lines: null,
+            reason: "[dockerfile] Without a base, the two sides list the stages in orders that leave an added stage no consistent place, falling back to the textual engine.",
+          };
     }
-    while (pos < stageOut.length && stageOut[pos].theirsIdx !== undefined && stageOut[pos].theirsIdx! < tIdx) pos++;
-    stageOut.splice(pos, 0, { key, lines: stage.flatMap((i) => i.raw), theirsIdx: tIdx });
+    stageOut.splice(pos, 0, { key, lines: stage.flatMap((i) => i.raw), otherIdx: oIdx });
   }
   const resultLines = stageOut.flatMap((e) => e.lines);
 

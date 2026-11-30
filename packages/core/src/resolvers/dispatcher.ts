@@ -208,11 +208,18 @@ export function tryFormatAwareResolve(
       hunk.oursLines,
       hunk.theirsLines,
     );
+    // Certaines raisons du résolveur portent déjà le préfixe.
+    const reason = result.reason.startsWith("[dockerfile]") ? result.reason : `[dockerfile] ${result.reason}`;
 
     if (result.lines !== null) {
-      return { lines: result.lines, reason: `[dockerfile] ${result.reason}`, resolverUsed: "dockerfile" };
+      return { lines: result.lines, reason, resolverUsed: "dockerfile" };
     }
-    return { lines: null, reason: `[dockerfile] ${result.reason}`, resolverUsed: "dockerfile" };
+    return {
+      lines: null,
+      reason,
+      resolverUsed: "dockerfile",
+      ...(result.conflict ? { conflict: true } : {}),
+    };
   }
 
   // ── Lockfiles (avant JSON car package-lock.json est un .json) ──

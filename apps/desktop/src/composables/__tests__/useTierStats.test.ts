@@ -59,6 +59,62 @@ describe("useTierStats : déduplication", () => {
     expect(ts.tierStats.value.totalHunks).toBe(2);
   });
 
+  /** Un agrégat tel qu'une version d'avant le lot E l'a écrit (empreintes sans préfixe). */
+  function legacyStorage(seen: string[], byType: Record<string, number>): void {
+    const total = Object.values(byType).reduce((a, b) => a + b, 0);
+    localStorage.setItem("gitwand-tier-stats", JSON.stringify({ byType, filesRecorded: seen.length, since: "2026-11-01T00:00:00.000Z", seen }));
+    __resetTierStatsForTests({ keepStorage: true });
+    expect(useTierStats().tierStats.value.totalHunks).toBe(total);
+  }
+
+  it("un fichier enregistré avant le lot E sous llm_proposed n'est pas recompté sous format_semantic", () => {
+    legacyStorage(["/repo|config.json|complex:1,llm_proposed:1"], { complex: 1, llm_proposed: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "config.json", stats({ format_semantic: 1, complex: 1 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(1);
+    expect(ts.tierStats.value.totalHunks).toBe(2);
+  });
+
+  it("un fichier enregistré avant le lot E qui mêlait format_semantic et llm_proposed n'est pas recompté", () => {
+    legacyStorage(["/repo|f.json|format_semantic:1,llm_proposed:1"], { format_semantic: 1, llm_proposed: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "f.json", stats({ format_semantic: 2 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(1);
+  });
+
+  it("une ancienne entrée reconnue ne compte qu'une fois : un second conflit du fichier est compté", () => {
+    legacyStorage(["/repo|config.json|llm_proposed:1"], { llm_proposed: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "config.json", stats({ format_semantic: 1 }));
+    ts.recordFile("/repo", "config.json", stats({ format_semantic: 1 })); // refresh
+    expect(ts.tierStats.value.filesRecorded).toBe(1);
+    ts.recordFile("/repo", "config.json", stats({ llm_proposed: 1 })); // autre conflit
+    expect(ts.tierStats.value.filesRecorded).toBe(2);
+  });
+
+  it("une ancienne entrée complex n'absorbe pas un nouveau conflit llm_proposed", () => {
+    legacyStorage(["/repo|a.ts|complex:1"], { complex: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "a.ts", stats({ llm_proposed: 1 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(2);
+  });
+
+  it("un fichier enregistré avant le lot E sans changement de compte n'est pas recompté", () => {
+    legacyStorage(["/repo|a.ts|complex:2", "/repo|b.json|format_semantic:1"], { complex: 2, format_semantic: 1 });
+    const ts = useTierStats();
+    ts.recordFile("/repo", "a.ts", stats({ complex: 2 }));
+    ts.recordFile("/repo", "b.json", stats({ format_semantic: 1 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(2);
+    expect(ts.tierStats.value.totalHunks).toBe(3);
+  });
+
+  it("depuis le lot E, une fusion de format puis une vraie proposition du modèle dans le même fichier comptent deux fois", () => {
+    const ts = useTierStats();
+    ts.recordFile("/repo", "config.json", stats({ format_semantic: 1 }));
+    ts.recordFile("/repo", "config.json", stats({ llm_proposed: 1 }));
+    expect(ts.tierStats.value.filesRecorded).toBe(2);
+  });
+
   it("le même fichier avec une signature différente est recompté (nouveau conflit)", () => {
     const ts = useTierStats();
     ts.recordFile("/repo", "a.ts", stats({ complex: 2 }));

@@ -99,6 +99,61 @@ function detectWithoutBase(h: ClassifyInput): boolean {
   }
 }
 
+// ─── Union sans base (diff2) ─────────────────────────────────
+
+/**
+ * Union de deux versions sans base, utilisée par la détection diff2 et par
+ * l'assemblage : les lignes alignées par la LCS (comparées normalisées, comme
+ * la détection) servent d'ancres, et entre deux ancres on garde ce que seul
+ * ours a puis ce que seul theirs a. Quand un côté contient l'autre, c'est ce
+ * côté-là, quel qu'il soit (l'union est symétrique).
+ *
+ * `null` — pas une union d'insertions — quand :
+ * - une ancre n'a pas le même texte des deux côtés, aux espaces près (une
+ *   ligne ré-indentée d'un côté, un espace de fin ajouté) : garder l'un
+ *   perdrait le changement de l'autre ; les lignes blanches font exception ;
+ * - une même ligne est hors LCS des deux côtés (`}` après `a` d'un côté,
+ *   après `b` de l'autre) : déplacée, ou ajoutée de chaque côté à un endroit
+ *   différent ? La garder une fois en perdrait une, deux fois en dupliquerait
+ *   une.
+ */
+export function positionalUnion(ours: string[], theirs: string[]): string[] | null {
+  const oursKey = ours.map(normalizeLine);
+  const theirsKey = theirs.map(normalizeLine);
+  const blank = (l: string) => l.trim() === "";
+  const exact = (p: Array<[number, number]>) =>
+    p.every(([oi, tj]) => ours[oi] === theirs[tj] || (blank(ours[oi]) && blank(theirs[tj])));
+  // Alignement normalisé d'abord (comme la détection) ; s'il apparie une
+  // variante d'espaces alors qu'une copie exacte existe, l'alignement brut
+  // les départage (les lignes non appariées restent comparées normalisées).
+  let pairs = lcs(oursKey, theirsKey);
+  if (!exact(pairs)) pairs = lcs(ours, theirs);
+  // Une ancre doit être identique au caractère près : un espace de fin (saut
+  // de ligne Markdown), un double espace dans une chaîne, une indentation
+  // changés d'un côté seraient perdus en gardant le texte de l'autre, sans
+  // base pour dire qui a changé. Seule exception : une ligne blanche (espaces
+  // seuls ou vide), gardée telle que ours l'a.
+  if (!exact(pairs)) return null;
+  const matchedOurs = new Set(pairs.map(([oi]) => oi));
+  const matchedTheirs = new Set(pairs.map(([, tj]) => tj));
+  const oursUnmatched = new Set(oursKey.filter((_, k) => !matchedOurs.has(k)));
+  if (theirsKey.some((key, k) => !matchedTheirs.has(k) && oursUnmatched.has(key))) return null;
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  const flush = (oi: number, tj: number): void => {
+    while (i < oi) out.push(ours[i++]);
+    while (j < tj) out.push(theirs[j++]);
+  };
+  for (const [oi, tj] of pairs) {
+    flush(oi, tj);
+    out.push(ours[i++]);
+    j++;
+  }
+  flush(ours.length, theirs.length);
+  return out;
+}
+
 // ─── Plugin ──────────────────────────────────────────────────
 
 const insertionAtBoundary: PatternPlugin = {
@@ -110,7 +165,8 @@ const insertionAtBoundary: PatternPlugin = {
     const hasBase = h.baseLines.length > 0;
 
     if (!hasBase) {
-      return detectWithoutBase(h);
+      // L'union doit aussi pouvoir se faire sans perdre une ré-indentation.
+      return detectWithoutBase(h) && positionalUnion(h.oursLines, h.theirsLines) !== null;
     }
 
     // diff3 : vérifier qu'il n'y a que des ajouts (pas de suppressions)

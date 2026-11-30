@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from "vitest";
 import { resolve } from "../../resolver.js";
+import { resolveAsync } from "../../index.js";
 
 // ─── F30 — Dockerfile multi-stage ENV + FROM ──────────────────
 
@@ -768,5 +769,175 @@ describe("Dockerfile — review du lot A, passe 10", () => {
     const input = [`<<<<<<< ours`, `FROM a AS b`, `RUN x`, `ENV A=1`, `||||||| base`, ``, `=======`, `FROM a AS b`, `RUN x`, `ENV B=1`, `>>>>>>> theirs`].join("\n");
     const result = resolve(input, "Dockerfile");
     expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/does not have the same unaliased stages/);
+  });
+});
+
+// ─── Ordre des stages (lot E) ────────────────────────────────────────────────
+//
+// Régression : les stages sortaient toujours dans l'ordre de ours, donc un
+// réordonnancement de stages entiers fait par theirs était perdu. Même règle
+// que pour les instructions d'un stage : seul theirs a réordonné → son ordre ;
+// les deux autrement → moteur textuel.
+
+describe("Dockerfile — ordre des stages", () => {
+  const stageA = (env: string) => [`FROM n AS a`, `ENV ${env}`];
+  const stageB = [`FROM n AS b`, `RUN y`];
+
+  it("theirs réordonne les stages, ours change un stage : ordre de theirs, changement de ours", () => {
+    const input = dockerHunk(
+      [...stageA("A=2"), ...stageB],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1")],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=2")].join("\n"));
+  });
+
+  it("ours réordonne les stages, theirs change un stage : ordre de ours, changement de theirs", () => {
+    const input = dockerHunk(
+      [...stageB, ...stageA("A=1")],
+      [...stageA("A=1"), ...stageB],
+      [...stageA("A=2"), ...stageB],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=2")].join("\n"));
+  });
+
+  it("theirs réordonne, ours ajoute un stage en fin : il reste après tous ceux qui le précédaient", () => {
+    const stageC = [`FROM n AS c`, `RUN z`];
+    const input = dockerHunk(
+      [...stageA("A=1"), ...stageB, ...stageC],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1")],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=1"), ...stageC].join("\n"));
+  });
+
+  it("un bloc sans FROM en tête ajouté des deux côtés, absent de la base : moteur textuel", () => {
+    const input = dockerHunk([`ENV A=1`, `FROM n`], [`FROM n`], [`ENV A=2`, `FROM n`]);
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+    expect(result.mergedContent ?? "").not.toBe([`ENV A=2`, `FROM n`].join("\n"));
+  });
+
+  it("theirs réordonne, chaque côté ajoute un stage en fin : chacun après ses prédécesseurs, ours d'abord", () => {
+    const stageC = [`FROM n AS c`, `COPY --from=b /x /x`];
+    const stageT = [`FROM n AS t`, `RUN t`];
+    const input = dockerHunk(
+      [...stageA("A=1"), ...stageB, ...stageC],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1"), ...stageT],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=1"), ...stageC, ...stageT].join("\n"));
+  });
+
+  it("le bloc sans FROM en tête n'est pas apparié à un stage sans alias de l'autre côté", () => {
+    const input = dockerHunk(
+      [`RUN x2`, ...stageA("A=1")],
+      [`RUN x`, ...stageA("A=1")],
+      [...stageA("A=1"), `FROM n`, `RUN x`],
+    );
+    const result = resolve(input, "Dockerfile");
+    // Pas de fusion qui mettrait `RUN x2` sous le stage `a` ou sous `FROM n`.
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+
+  it("ours réordonne, theirs insère un stage entre deux autres : refusé (sa place se contredit)", () => {
+    // Theirs a mis `t` avant `b` (par exemple parce que `b` fait
+    // `COPY --from=t`) ; ours a mis `b` avant `a`. Aucune place ne respecte
+    // les deux ordres : le placer après `a` mettrait `t` après `b`.
+    const stageT = [`FROM n AS t`, `RUN t`];
+    const input = dockerHunk(
+      [...stageB, ...stageA("A=1")],
+      [...stageA("A=1"), ...stageB],
+      [...stageA("A=1"), ...stageT, ...stageB],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+    // Un vrai conflit : ni le moteur textuel ni un autre pattern n'applique un ordre.
+    expect(result.resolutions[0]?.autoResolved).toBe(false);
+    expect(result.stats.autoResolved).toBe(0);
+  });
+
+  it("theirs échange deux stages, ours ajoute entre eux un stage qui dépend du premier : laissé à l'utilisateur", () => {
+    const stageC = [`FROM n AS c`, `COPY --from=a /x /x`];
+    const input = dockerHunk(
+      [...stageA("A=1"), ...stageC, ...stageB],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1")],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.autoResolved).toBe(false);
+    expect(result.mergedContent).toBeNull();
+  });
+
+  it("chaque côté ajoute un stage au même endroit : ours d'abord, quel que soit le côté qui mène", () => {
+    const stageX = [`FROM n AS x`, `RUN x`];
+    const stageT = [`FROM n AS t`, `RUN t`];
+    const input = dockerHunk(
+      [...stageA("A=2"), ...stageX, ...stageB],
+      [...stageA("A=1"), ...stageB],
+      [...stageA("A=1"), ...stageT, ...stageB],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageA("A=2"), ...stageX, ...stageT, ...stageB].join("\n"));
+  });
+
+  it("sans base, un stage ajouté sans place cohérente part au moteur textuel, pas en conflit", () => {
+    const input = [`<<<<<<< ours`, `FROM n AS a`, `FROM n AS b`, `=======`, `FROM n AS b`, `FROM n AS t`, `FROM n AS a`, `>>>>>>> theirs`].join("\n");
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/so this is left to you/);
+    expect(result.hunks[0].trace.summary).not.toMatch(/genuine conflict/);
+  });
+
+  it("conflit d'ordre de stages avec le fallback LLM : le hunk part au LLM, raison sans préfixe doublé", async () => {
+    const input = dockerHunk(
+      [...stageB, ...stageA("A=1"), `FROM n AS c`, `RUN z`],
+      [...stageA("A=1"), ...stageB, `FROM n AS c`, `RUN z`],
+      [`FROM n AS c`, `RUN z`, ...stageA("A=1"), ...stageB],
+    );
+    const sync = resolve(input, "Dockerfile");
+    expect(sync.resolutions[0]?.resolutionReason ?? "").not.toMatch(/\[dockerfile\] \[dockerfile\]/);
+    let calls = 0;
+    const endpoint = { async call() { calls++; return "CANNOT_RESOLVE"; } };
+    const result = await resolveAsync(input, "Dockerfile", { llmFallback: { enabled: true, endpoint }, validationLevel: "off" });
+    expect(calls).toBe(1);
+    expect(result.hunks[0].type).toBe("llm_proposed");
+  });
+
+  it("deux stages sans alias échangés d'un côté : pas appariés à la mauvaise base", () => {
+    const u1 = [`FROM n`, `RUN u1`];
+    const u2 = [`FROM n`, `RUN u2`];
+    // theirs ajoute ENV au stage u1 ; apparié par position, il atterrirait sous u2.
+    const input = dockerHunk([...u2, ...u1], [...u1, ...u2], [...u1, `ENV X=1`, ...u2]);
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+
+  it("sans base, des stages communs dans un ordre différent ne sortent pas dans l'ordre de ours", () => {
+    const input = [`<<<<<<< ours`, `FROM n AS a`, `COPY --from=b /x /x`, `FROM n AS b`, `RUN b`, `=======`, `FROM n AS b`, `RUN b`, `FROM n AS a`, `COPY --from=b /x /x`, `>>>>>>> theirs`].join("\n");
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+  });
+
+  it("chaque côté réordonne les stages autrement : pas de fusion par le résolveur", () => {
+    const stageC = [`FROM n AS c`, `RUN z`];
+    const input = dockerHunk(
+      [...stageC, ...stageA("A=1"), ...stageB],
+      [...stageA("A=1"), ...stageB, ...stageC],
+      [...stageB, ...stageA("A=1"), ...stageC],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+    // Un vrai conflit : ni le moteur textuel ni un autre pattern n'applique un ordre.
+    expect(result.resolutions[0]?.autoResolved).toBe(false);
+    expect(result.stats.autoResolved).toBe(0);
   });
 });
