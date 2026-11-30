@@ -2639,14 +2639,6 @@ pub(crate) async fn git_config_identity(cwd: String) -> Result<(String, String),
     Ok((name, email))
 }
 
-/// The commit.template configured for the repo, as git resolves it (see
-/// `commit_template_path_inner`). `None` if not set; an error when git cannot
-/// resolve it (an unknown `~user`) or `cwd` is not an existing absolute path.
-#[tauri::command]
-pub(crate) async fn git_commit_template_path(cwd: String) -> Result<Option<String>, String> {
-    commit_template_path_inner(&cwd)
-}
-
 /// Upper bound on a commit template read by `read_commit_template`. Real
 /// templates are a few lines; anything bigger is not one.
 const MAX_COMMIT_TEMPLATE_BYTES: u64 = 64 * 1024;
@@ -2678,8 +2670,10 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
 /// `s` without the one line ending git prints after a value (`\n` or
 /// `\r\n`): a path's own spaces, even trailing ones, are kept.
 fn without_line_end(s: &str) -> &str {
-    let s = s.strip_suffix('\n').unwrap_or(s);
-    s.strip_suffix('\r').unwrap_or(s)
+    match s.strip_suffix('\n') {
+        Some(s) => s.strip_suffix('\r').unwrap_or(s),
+        None => s,
+    }
 }
 
 /// The commit template's path as git itself resolves it.

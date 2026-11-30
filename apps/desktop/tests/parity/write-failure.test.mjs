@@ -15,9 +15,9 @@
  */
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -546,45 +546,14 @@ describe("parity on failure: index, ref and submodule commands", () => {
 });
 
 /**
- * The two routes the registry audit found missing: `backend.ts` fetched
- * `/api/git-commit-template-path` and `/api/git-config-identity`, and
- * `dev-server.mjs` declared neither, so both 404'd under `pnpm dev:web`.
- * Fixed here, and pinned at parity so the fix is the Rust behaviour rather
- * than an approximation of it.
+ * A route the registry audit found missing: `backend.ts` fetched
+ * `/api/git-config-identity` and `dev-server.mjs` did not declare it, so it
+ * 404'd under `pnpm dev:web`. Fixed, and pinned at parity so the fix is the
+ * Rust behaviour rather than an approximation of it. (The other one,
+ * `/api/git-commit-template-path`, went with its unused command in lot D;
+ * read-commit-template.test.mjs pins the same path resolution.)
  */
 describe("parity: the two routes the audit found missing", () => {
-  it("git_commit_template_path answers null identically when unset", async () => {
-    const rustDir = baseRepo();
-    const nodeDir = baseRepo();
-
-    const rust = rustRun(rustDir, "git_commit_template_path", {});
-    const node = await nodeRun(dev, "/api/git-commit-template-path", { cwd: nodeDir });
-
-    expect(rust.ok, `rust failed: ${rust.error}`).toBe(true);
-    expect(node.ok, `node failed: ${node.error}`).toBe(true);
-    expect(rust.value.path).toBeNull();
-  });
-
-  it("git_commit_template_path returns the same configured path on both sides", async () => {
-    const rustDir = baseRepo();
-    const nodeDir = baseRepo();
-    git(rustDir, ["config", "commit.template", ".gitmessage"]);
-    git(nodeDir, ["config", "commit.template", ".gitmessage"]);
-
-    const rust = rustRun(rustDir, "git_commit_template_path", {});
-    const res = await dev.fetch("/api/git-commit-template-path", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cwd: nodeDir }),
-    });
-    const nodeBody = await res.json();
-
-    // A relative template is resolved from the top of the working tree, as
-    // `git commit` does, on both sides.
-    expect(relative(realpathSync(rustDir), rust.value.path)).toBe(".gitmessage");
-    expect(relative(realpathSync(nodeDir), nodeBody.path)).toBe(".gitmessage");
-  });
-
   it("git_config_identity returns the same pair on both sides", async () => {
     const rustDir = baseRepo();
     const nodeDir = baseRepo();

@@ -612,12 +612,8 @@ pub fn command_parity(
             s("label")?,
         ))
         .map(parity_ok_marker),
-        // Read commands, reachable here so the two 404s below can be pinned at
-        // parity rather than merely fixed.
-        "git_commit_template_path" => {
-            tauri::async_runtime::block_on(commands::read::git_commit_template_path(s("cwd")?))
-                .map(|p| serde_json::json!({ "path": p }))
-        }
+        // Read commands, reachable here so a 404 found by the registry audit
+        // can be pinned at parity rather than merely fixed.
         "git_config_identity" => {
             tauri::async_runtime::block_on(commands::read::git_config_identity(s("cwd")?))
                 .map(|(name, email)| serde_json::json!([name, email]))
@@ -1327,7 +1323,6 @@ pub fn run() {
             // ── v2.12 Branch Management & Identity ──
             commands::read::git_branch_merged,
             commands::read::git_config_identity,
-            commands::read::git_commit_template_path,
             commands::read::read_commit_template,
             // ── v2.21.0 Monorepo Scope ──
             commands::read::git_rev_count,

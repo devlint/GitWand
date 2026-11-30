@@ -6097,18 +6097,6 @@ async function handleRequest(req, res) {
       return { path: top.endsWith(sep) ? top + raw : top + sep + raw };
     }
 
-    // POST /api/git-commit-template-path  { cwd } -> { path: string | null }
-    // Mirrors commands::read::git_commit_template_path. The frontend no longer
-    // calls it (its wrapper went with lot D); kept, like the Rust command, for
-    // the parity tests that pin the path resolution read-commit-template uses.
-    if (url.pathname === "/api/git-commit-template-path" && req.method === "POST") {
-      // An empty cwd gets Rust's message from devCommitTemplatePath.
-      const { cwd } = await readBody(req);
-      const found = devCommitTemplatePath(cwd);
-      if (found.error !== undefined) return jsonResponse(req, res, { error: found.error }, 400);
-      return jsonResponse(req, res, { path: found.path });
-    }
-
     // POST /api/read-commit-template  { cwd } -> { content: string | null }
     // Mirrors commands::read::read_commit_template: the path comes from git
     // config, never from the client, and only a small regular file is read.

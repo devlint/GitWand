@@ -5137,7 +5137,9 @@ export async function readCommitTemplate(cwd: string): Promise<string | null> {
   // A body that is not the route's answer is an error, not "no template".
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error || "read_commit_template failed");
-  if (!data || !("content" in data)) throw new Error("read_commit_template: unexpected answer");
+  if (typeof data !== "object" || data === null || !("content" in data)) {
+    throw new Error("read_commit_template: unexpected answer");
+  }
   return data.content ?? null;
 }
 

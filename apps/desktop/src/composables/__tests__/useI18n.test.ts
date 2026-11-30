@@ -21,4 +21,8 @@ describe("t — positional interpolation", () => {
       "Rebase task/{1} onto main, then fast-forward main.",
     );
   });
+
+  it("leaves a non-canonical placeholder such as {01} as text", () => {
+    expect(t("settings.git.templateImportFailed", "a{01}b")).toBe("Could not import the commit template: a{01}b");
+  });
 });
