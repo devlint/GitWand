@@ -1,29 +1,31 @@
 import { defineConfig } from 'vitepress'
 import { extractFaq } from './seo'
 import { fileURLToPath } from 'node:url'
-import { execFileSync } from 'node:child_process'
 import { applyAdventMeta, applyShareImage } from './advent-page'
 
 
 // Pages drawn by a Vue component of the theme (`layout: page`: the home page,
-// /features, /conflict-engine…) change when the component does, which their
-// .md file's git date does not show. Their sitemap <lastmod> is the latest of
-// that date and the theme's last commit (collected in transformPageData, read
-// in sitemap.transformItems).
+// /features, /conflict-engine, the advent calendar…) change with the
+// component, the blog posts, the advent data… none of which their .md file's
+// git date shows. A <lastmod> that does not track the content teaches Google
+// to ignore the site's lastmod altogether, so these pages get none
+// (collected in transformPageData, applied in sitemap.transformItems).
 const componentPages = new Set<string>()
-let themeDate: string | null | undefined
-function lastThemeCommit(): string | null {
-  if (themeDate !== undefined) return themeDate
-  try {
-    const out = execFileSync('git', ['log', '-1', '--format=%cI', '--', '.'], {
-      cwd: fileURLToPath(new URL('./theme', import.meta.url)),
-      encoding: 'utf8',
-    }).trim()
-    themeDate = out ? new Date(out).toISOString() : null
-  } catch {
-    themeDate = null
+
+/** The sidebar label of the page at `url` (https://gitwand.app/…), if any. */
+function sidebarLabel(siteConfig: { site: { themeConfig: any } }, url: string): string | undefined {
+  const path = url.replace('https://gitwand.app', '')
+  const walk = (items: any[]): string | undefined => {
+    for (const item of items ?? []) {
+      if (item.link === path && typeof item.text === 'string') return item.text
+      const found = item.items ? walk(item.items) : undefined
+      if (found) return found
+    }
+    return undefined
   }
-  return themeDate
+  const sidebar = siteConfig.site.themeConfig?.sidebar
+  if (!sidebar) return undefined
+  return walk(Array.isArray(sidebar) ? sidebar : Object.values(sidebar).flat())
 }
 
 export default defineConfig({
@@ -72,27 +74,27 @@ export default defineConfig({
   // signal of which pages changed. lastUpdated takes each page's date from its
   // last git commit (deploy-website.yml checks out with fetch-depth: 0, so the
   // full history is there) and the sitemap plugin writes it as <lastmod>.
+  // The default theme also prints it under every doc page; custom.css hides
+  // that line (a blog post has its own date, which can differ).
   lastUpdated: true,
 
   sitemap: {
     hostname: 'https://gitwand.app',
     transformItems(items) {
-      const theme = lastThemeCommit()
-      if (!theme) return items
       return items.map((item) => {
         if (!componentPages.has(item.url)) return item
-        const page = item.lastmod ? new Date(item.lastmod).toISOString() : null
-        return { ...item, lastmod: page && page > theme ? page : theme }
+        const { lastmod: _dropped, ...rest } = item
+        return rest
       })
     },
   },
 
   head: [
-    // Usual order: the ICO with sizes="32x32" first (crawlers and old browsers
-    // ask for /favicon.ico, which was a 404), then the SVG, which browsers that
-    // read it prefer since it declares no fixed size. Google Search shows a site
-    // icon only from a square bitmap whose side is a multiple of 48 px: the
-    // 192 px PNG.
+    // Usual order: the ICO (a single 32 px image) with sizes="32x32" first
+    // (crawlers and old browsers ask for /favicon.ico, which was a 404), then
+    // the SVG, which browsers that read it prefer since it declares no fixed
+    // size. Google Search shows a site icon only from a square bitmap whose
+    // side is a multiple of 48 px: the 192 px PNG.
     ['link', { rel: 'icon', href: '/favicon.ico', sizes: '32x32' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     ['link', { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/favicon-192.png' }],
@@ -209,7 +211,7 @@ export default defineConfig({
   // without .html) happen to serve the same content. A page that already sets its own
   // `rel: canonical` in frontmatter (e.g. a post cross-posted from elsewhere, pointing back at
   // the original) is left alone instead of getting a conflicting second canonical tag.
-  transformPageData(pageData) {
+  transformPageData(pageData, { siteConfig }) {
     const hasOwnCanonical = (pageData.frontmatter.head || []).some(
       ([tag, attrs]: [string, Record<string, string>]) => tag === 'link' && attrs?.rel === 'canonical'
     )
@@ -277,9 +279,10 @@ export default defineConfig({
         itemListElement.push({
           '@type': 'ListItem',
           position: 3,
-          // A page whose title is written for search results (long) can name
-          // its crumb with `breadcrumb:` in its frontmatter.
-          name: pageData.frontmatter.breadcrumb || pageData.title || pageData.frontmatter.title,
+          // A title written for search results is long; the crumb takes the
+          // page's sidebar label when it has one (`breadcrumb:` in the
+          // frontmatter wins), its title otherwise (blog posts).
+          name: pageData.frontmatter.breadcrumb || sidebarLabel(siteConfig, canonicalUrl) || pageData.title || pageData.frontmatter.title,
           item: canonicalUrl,
         })
       }
