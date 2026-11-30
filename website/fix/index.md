@@ -18,7 +18,7 @@ Guides indexed by the thing that just happened, not by concept. Commands first, 
 
 | What you're seeing | Guide |
 |---|---|
-| `CONFLICT (content): Merge conflict in <file>` — a merge stopped and you need to read the markers | [Merge conflict in a file](/fix/merge-conflict-in-file) |
+| `CONFLICT (content): Merge conflict in [file]` — a merge stopped and you need to read the markers | [Merge conflict in a file](/fix/merge-conflict-in-file) |
 | `CONFLICT (content): Merge conflict in package-lock.json` / `yarn.lock` / `pnpm-lock.yaml` / `Cargo.lock` | [Lockfile conflicts](/fix/package-lock-json-merge-conflict) |
 | The same conflict comes back on every commit of a rebase | [Rebase repeats the same conflict](/fix/rebase-same-conflict-every-commit) |
 | You want git to remember a resolution and replay it | [git rerere explained](/fix/git-rerere) |
@@ -37,6 +37,7 @@ The first turns "two similar-looking blocks" into "here is who changed what". Th
 
 ## Going further
 
+- [Reading a Git conflict marker](/blog/reading-git-conflict-markers) — ours, theirs and the base, and what `diff3` and `zdiff3` change
 - [How GitWand's conflict engine works](/guide/conflict-resolution) — the classification pipeline, patterns and confidence scoring
 - [The state of automatic merge conflict resolution in 2026](/blog/state-of-merge-conflict-resolution-2026) — a survey of the field: textual, AST-based, semantic, refactoring-aware and LLM approaches
 - [Auto-merge failure modes](/blog/auto-merge-failure-modes) — where automatic resolution goes wrong, catalogued honestly

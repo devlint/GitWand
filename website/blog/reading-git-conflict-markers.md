@@ -15,6 +15,8 @@ head:
 
 A conflict marker is the only interface Git gives you for a merge conflict. Every GUI, every IDE merge editor, every AI agent that "resolves conflicts" is reading the same few lines of text that Git wrote into your file. So it is worth knowing exactly what those lines say — and, more importantly, what Git leaves out of them by default.
 
+**In short:** after `<<<<<<<` comes the version of the branch you are on (*ours*); between `=======` and `>>>>>>>`, the version coming in (*theirs*). Git leaves out the third version, the common ancestor (*base*), unless you run `git config --global merge.conflictStyle zdiff3` (Git 2.35+): ours then ends at `|||||||`, the base sits between `|||||||` and `=======`, and most conflicts show which side changed what, which is often enough to resolve them.
+
 This is a reference, not a release note. Everything below was reproduced with Git 2.43 on a three-commit repository; the Git behaviour is cited from the official documentation, and the GitWand behaviour is checked against the engine's source.
 
 ---
@@ -183,6 +185,7 @@ Where the base comes from depends on how you run GitWand:
 
 - **The desktop app** recovers it for you. When a file's markers have no base section, it rebuilds the three-way conflict from Git's index so the base-dependent patterns can still run — unless the file was edited outside the markers since the conflict, in which case it keeps your working copy and classifies what is there.
 - **The CLI and the MCP server** read the markers on disk as they are. If your repository uses the default style, they see no base, and the base-dependent patterns are skipped. Setting `merge.conflictStyle zdiff3` is the single most useful thing you can do for them.
+- **Before a merge or rebase**, [`gitwand preview`](/reference/cli-commands#gitwand-preview) (`--onto=main`, `--branch=feature`) simulates it with `git merge-file --diff3`, so the base is always there, whatever your `conflictStyle`, and reports how many of the predicted conflicts are trivial.
 
 To see this on your own conflicts, without writing anything:
 
@@ -199,3 +202,37 @@ For coding agents, the same engine is exposed as an MCP server (`npx @gitwand/mc
 A base makes trivial hunks visible. It does not make hard ones easy. When both sides rewrote the same lines differently, the base shows you where each started, and the decision is still yours. And a line-based three-way merge knows nothing about meaning: two edits to different lines can still break each other, which is why GitWand scores every resolution, refuses `complex` hunks, and logs why each pattern matched or did not. The known ways this goes wrong are catalogued in [How often does GitWand's auto-merge get it wrong?](/blog/auto-merge-failure-modes); the design of the pattern registry is in [How I built automatic merge conflict resolution](/blog/automatic-merge-conflict-resolution).
 
 But if you change one thing after reading this, make it the config line. Every conflict you read from now on will tell you not just what the two sides say, but where they started.
+
+## FAQ
+
+### What do `<<<<<<<`, `=======` and `>>>>>>>` mean in a file?
+
+They mark a conflict Git could not merge on its own. The lines after `<<<<<<<` are your branch's version (*ours*, `HEAD` during a merge), up to `=======`, or up to `|||||||` when a base section follows; the lines between `=======` and `>>>>>>>` are the incoming version (*theirs*), labelled with its branch or commit. You resolve the conflict by editing the region into the result you want and deleting the three marker lines.
+
+### What is the `|||||||` section in a conflict?
+
+It is the base: the common ancestor's version of that region, written only when `merge.conflictStyle` is `diff3` or `zdiff3`. The label after `|||||||` names the ancestor commit. Comparing each side to the base tells you which side changed what.
+
+### What is the difference between diff3 and zdiff3?
+
+Both add the base section. `zdiff3` ("zealous diff3", Git 2.35+) also moves lines that are identical on both sides at the start or end of the conflict out of it, so the hunk is as small as with the default style. Use `zdiff3` unless your Git is older than 2.35.
+
+### How do I see the base in a conflict I already have?
+
+Run `git checkout --conflict=zdiff3 -- path/to/file`: Git rewrites that file's markers from the three versions it keeps in the index. It discards any edit you already made to that file. `git show :1:path/to/file` prints the base alone.
+
+### Why are ours and theirs reversed during a rebase?
+
+A rebase replays your commits on top of the other branch, so the side Git calls *ours* is the branch you are rebasing onto, and your own commit is *theirs*. Comparing each side to the base gives the same answer whatever the labels say.
+
+### What if I commit a file that still has conflict markers?
+
+Git does not stop you once the file is staged: the markers are committed as text. `git diff --cached --check` lists leftover conflict markers in what you staged (`git diff --check` does the same for changes not staged yet); run it before `git commit`.
+
+## Going further
+
+- [CONFLICT (content): Merge conflict in a file](/fix/merge-conflict-in-file) — once you have read the hunk: the four ways out, and how to verify before you commit
+- [The conflicts you resolve by hand that were never decisions](/blog/trivial-conflicts-taxonomy) — the shapes the base makes visible, one by one
+- [Rebase or merge: which one gives you fewer conflicts?](/blog/rebase-vs-merge-conflicts) — why the same change conflicts differently depending on the operation
+- [Git rebase keeps asking for the same conflict](/fix/rebase-same-conflict-every-commit) and [git rerere explained](/fix/git-rerere) — resolve a conflict once, let Git replay it
+- [Lockfile conflicts](/blog/lockfile-conflicts-by-ecosystem) — the one family where reading the markers is the wrong move

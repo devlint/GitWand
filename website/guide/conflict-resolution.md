@@ -197,7 +197,8 @@ interface ValidationResult {
 The engine is the general case. If you landed here from a specific message git
 printed, these guides go straight to it:
 
-- [`CONFLICT (content): Merge conflict in <file>`](/fix/merge-conflict-in-file) — reading the markers, the four ways out
+- [`CONFLICT (content): Merge conflict in [file]`](/fix/merge-conflict-in-file) — reading the markers, the four ways out
+- [Reading a Git conflict marker](/blog/reading-git-conflict-markers) — ours, theirs, base, and why `zdiff3` is the better default
 - [Lockfile conflicts](/fix/package-lock-json-merge-conflict) — `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`
 - [A rebase that repeats the same conflict](/fix/rebase-same-conflict-every-commit) — why it happens, and how to stop it
 - [`git rerere`](/fix/git-rerere) — what it stores, and where it stops helping

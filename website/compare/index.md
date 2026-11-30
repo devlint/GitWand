@@ -1,4 +1,7 @@
 ---
+# <CompareMatrix /> draws the comparison from theme data the .md date does not
+# track: no <lastmod> in the sitemap rather than a stale one.
+lastUpdated: false
 title: GitWand vs other Git clients — honest comparisons
 description: How GitWand compares to GitKraken, Fork, Sublime Merge, GitHub Desktop and GitButler — price, stack, conflict resolution, PR review, AI features. Honest verdicts, updated July 2026.
 head:

@@ -1,6 +1,6 @@
 ---
-title: 'GitWand CLI commands reference — resolve, check, explain'
-description: 'Complete reference for every GitWand CLI command: arguments, options, output formats and exit codes for scripting and CI pipelines.'
+title: 'GitWand CLI commands reference — resolve, preview, scan, conventions'
+description: 'Reference for every GitWand CLI command — resolve, status, preview, scan, conventions, advent: arguments, options, output formats and exit codes for scripting and CI pipelines.'
 ---
 
 # CLI Commands
@@ -177,6 +177,97 @@ gitwand status
 ```
 
 Reports the number of conflicted files, total conflicts, and how many are auto-resolvable.
+
+---
+
+## `gitwand preview`
+
+Predicts the conflicts of a rebase, a cherry-pick or a merge **before** you run it, and how many of them GitWand would resolve on its own. Nothing is touched: no working tree, index or `HEAD` change. Each file changed on both sides is merged with `git merge-file` in a temporary directory, then run through the same engine as `gitwand resolve`. For a rebase, each of `HEAD`'s commits is merged against the target in turn (not against the commits replayed before it), and each file is reported once: as a delete/modify conflict if any commit's replay gives one, otherwise from the first replay that leaves conflict markers.
+
+```bash
+gitwand preview --onto=main            # rebase HEAD onto main
+gitwand preview --commit=a1b2c3d       # cherry-pick a1b2c3d onto HEAD
+gitwand preview --branch=feature/x     # merge feature/x into HEAD
+gitwand preview --onto=main --json     # machine-readable, for CI
+```
+
+### Options
+
+One of `--onto`, `--commit` or `--branch` is required. Options that take a value are written with `=` (`--onto=main`).
+
+| Option | Description |
+|--------|-------------|
+| `--onto=<ref>` | Rebase preview: replay `HEAD`'s commits onto `<ref>` |
+| `--commit=<sha>` | Cherry-pick preview: apply `<sha>` onto `HEAD` |
+| `--branch=<name>` | Merge preview: merge `<name>` into `HEAD` |
+| `--json` / `--ci` | Machine-readable output |
+
+### Output
+
+Each overlapping file with its auto-resolvable share, a total, and a risk level:
+
+| Risk (`--json`: `risk`) | Meaning |
+|------|---------|
+| `LOW` (`"low"`) | No overlapping change, or every predicted conflict is auto-resolvable |
+| `MEDIUM` (`"medium"`) | Some file is only partly auto-resolvable |
+| `HIGH` (`"high"`) | Some file has no auto-resolvable conflict, or a file is deleted on one side and changed on the other |
+
+With `--json`: `{ operation, ref, risk, summary: { filesWithOverlap, totalConflicts, autoResolvable, remaining, autoResolvePercentage }, files: [...] }`.
+
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Predicted clean, or every predicted conflict is auto-resolvable |
+| `1` | At least one predicted conflict would need you |
+| `2` | Error: no operation given, unknown ref, no common ancestor, not a git repository |
+
+---
+
+## `gitwand scan`
+
+Scans the **staged** changes for secrets before you commit: AWS, GCP, Azure, GitHub and GitLab credentials, Slack tokens, Stripe live keys, OpenAI and Anthropic keys, private key headers, JWTs, and long values too random to be code. Only added lines are read. Entirely local, no network call. Findings show a masked excerpt, never the secret itself.
+
+```bash
+gitwand scan             # report findings, exit 0
+gitwand scan --strict    # exit 1 when something is found (for a pre-commit hook)
+gitwand scan --json      # { "findings": [{ file, line, patternId, severity, redactedExcerpt }] }
+```
+
+### Options
+
+| Option | Description |
+|--------|-------------|
+| `--strict` | Exit `1` when there is at least one finding. Without it the scan is informational |
+| `--json` | Machine-readable output |
+| `--staged` | The default and only mode today (accepted for scripts that spell it out) |
+
+### Configuration
+
+The scanner reads the `secrets` key of `.gitwandrc`:
+
+```json
+{
+  "secrets": {
+    "enabled": true,
+    "patterns": [
+      { "id": "internal_token", "regex": "itok_[0-9a-f]{32}", "severity": "high" }
+    ],
+    "ignore": ["fixtures/**", "/AKIAFAKEFAKEFAKEFAKE/"],
+    "entropyThreshold": 4.0
+  }
+}
+```
+
+`patterns` adds to the built-in catalogue (`severity`: `high`, `medium` or `low`, `medium` when absent; a regex without lookarounds or backreferences, as the desktop app runs the same patterns in Rust). `ignore` takes path globs, or a `/regex/` matched against the value found. `entropyThreshold` (bits per character, 0–8, default 4.0; 0 turns the entropy check off) tunes the "too random" detection.
+
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | No finding, or findings without `--strict` |
+| `1` | Findings with `--strict` |
+| `2` | The staged changes could not be read (git not runnable, output too large) |
 
 ---
 

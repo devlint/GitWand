@@ -4,6 +4,50 @@ import { fileURLToPath } from 'node:url'
 import { applyAdventMeta, applyShareImage } from './advent-page'
 
 
+// Pages drawn by a Vue component of the theme (`layout: page`: the home page,
+// /features, /conflict-engine, the advent calendar…) change with the
+// component, the blog posts, the advent data… none of which their .md file's
+// git date shows. A <lastmod> that does not track the content teaches Google
+// to ignore the site's lastmod altogether, so these pages get none
+// (collected in transformPageData, applied in sitemap.transformItems). A page
+// with the doc layout that renders such a component says `lastUpdated: false`
+// in its frontmatter (compare/index.md).
+const componentPages = new Set<string>()
+
+/**
+ * The sidebar label of the page at `url` (https://gitwand.app/…), if any.
+ * Links are compared without `.md`/`.html`, with a group's `base` applied.
+ */
+function sidebarLabel(siteConfig: { site: { themeConfig: any } }, url: string): string | undefined {
+  const norm = (link: string) => link.replace(/\.(md|html)$/, '').replace(/\/index$/, '/')
+  const path = norm(url.replace('https://gitwand.app', ''))
+  const walk = (items: any[], base = ''): string | undefined => {
+    for (const item of items ?? []) {
+      const itemBase = item.base ?? base
+      if (typeof item.link === 'string' && typeof item.text === 'string' && norm(itemBase + item.link) === path) return item.text
+      const found = item.items ? walk(item.items, itemBase) : undefined
+      if (found) return found
+    }
+    return undefined
+  }
+  const sidebar = siteConfig.site.themeConfig?.sidebar
+  if (!sidebar) return undefined
+  if (Array.isArray(sidebar)) return walk(sidebar)
+  // The page's own section first (/fix/… in the '/fix/' sidebar), so a link to
+  // it from another section, under another text, does not name its crumb.
+  const [, section] = path.split('/')
+  const own = sidebar[`/${section}/`]
+  if (own) {
+    const found = Array.isArray(own) ? walk(own) : walk(own?.items ?? [], own?.base ?? '')
+    if (found) return found
+  }
+  for (const value of Object.values(sidebar) as any[]) {
+    const found = Array.isArray(value) ? walk(value) : walk(value?.items ?? [], value?.base ?? '')
+    if (found) return found
+  }
+  return undefined
+}
+
 export default defineConfig({
   title: 'GitWand',
   // Nocturne is a dark-only theme: force dark mode, which also removes the
@@ -18,6 +62,11 @@ export default defineConfig({
   // extensionless form everywhere, sitemap included. GitHub Pages already serves
   // /foo as /foo.html with a 200 and no redirect, which is what this requires.
   cleanUrls: true,
+
+  // PRODUCT.md is the internal design brief of the site (read by the design
+  // tooling), not a page: it was published at /PRODUCT and listed in the
+  // sitemap.
+  srcExclude: ['PRODUCT.md'],
 
   vite: {
     resolve: {
@@ -46,12 +95,46 @@ export default defineConfig({
     },
   },
 
+  // Search Console read the sitemap without a single <lastmod>, so it had no
+  // signal of which pages changed. lastUpdated takes each page's date from its
+  // last git commit (deploy-website.yml and the release job that redeploys the site check out with fetch-depth: 0, so the
+  // full history is there) and the sitemap plugin writes it as <lastmod>.
+  // VitePress reads all the dates in one batched git log when lastUpdated is on
+  // (cacheAllGitTimestamps), and the sitemap reads the same cache. It computes
+  // the date on its own; transformPageData removes it
+  // from the page data, or the default theme would print it under every doc
+  // page (and render a footer, empty on pages that have none).
+  lastUpdated: true,
+
   sitemap: {
     hostname: 'https://gitwand.app',
+    transformItems(items) {
+      // componentPages is filled by transformPageData, which VitePress runs on
+      // every page, in this process, before the sitemap. If that ever stops
+      // being true the set is empty: fail the build rather than give the
+      // component pages a stale <lastmod> again without a word.
+      if (componentPages.size === 0) {
+        throw new Error('[sitemap] no component page was seen by transformPageData; the <lastmod> rule for them cannot apply')
+      }
+      return items.map((item) => {
+        // Same key as componentPages, whatever cleanUrls says (.html or not).
+        if (!componentPages.has(item.url.replace(/\.html$/, ''))) return item
+        const { lastmod: _dropped, ...rest } = item
+        return rest
+      })
+    },
   },
 
   head: [
+    // Usual pair: the ICO (a single 32 px image, sizes="32x32"; crawlers and
+    // old browsers ask for /favicon.ico, which was a 404), then the SVG, which
+    // browsers that read it use for tabs. Google Search shows a site icon only
+    // from a square bitmap whose side is a multiple of 48 px; it also reads
+    // apple-touch-icon, which is therefore 192 px (iOS scales it) rather than a
+    // third rel="icon" that browsers could pick for tabs over the SVG.
+    ['link', { rel: 'icon', href: '/favicon.ico', sizes: '32x32' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+    ['link', { rel: 'apple-touch-icon', sizes: '192x192', href: '/apple-touch-icon.png' }],
     // Typographie du thème Nocturne : Inter pour le texte, JetBrains Mono pour
     // tout ce qui cite du code (terminal, diffs, étiquettes, tableaux).
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
@@ -164,7 +247,7 @@ export default defineConfig({
   // without .html) happen to serve the same content. A page that already sets its own
   // `rel: canonical` in frontmatter (e.g. a post cross-posted from elsewhere, pointing back at
   // the original) is left alone instead of getting a conflicting second canonical tag.
-  transformPageData(pageData) {
+  transformPageData(pageData, { siteConfig }) {
     const hasOwnCanonical = (pageData.frontmatter.head || []).some(
       ([tag, attrs]: [string, Record<string, string>]) => tag === 'link' && attrs?.rel === 'canonical'
     )
@@ -174,6 +257,24 @@ export default defineConfig({
     // image (the global head entries are gone).
     applyAdventMeta(pageData)
     applyShareImage(pageData)
+
+    // Same form as the sitemap's item.url (cleanUrls: no extension, index → dir/).
+    const sitemapUrl = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+    delete pageData.lastUpdated // shown nowhere; the sitemap has its own (see lastUpdated)
+
+    if (pageData.frontmatter.layout === 'page' || pageData.frontmatter.layout === 'home') {
+      componentPages.add(sitemapUrl)
+    }
+
+    // VitePress appends " | GitWand" to every title, so a title that already
+    // names GitWand (in any case: @gitwand/core) read "Getting Started — GitWand | GitWand" (half the site,
+    // seen in the Search Console pass). Such a title is used as is.
+    const ownTitle: unknown = pageData.frontmatter.title ?? pageData.title
+    // (VitePress reads `pageData.titleTemplate`, copied from the frontmatter
+    // before this hook runs.)
+    if (pageData.titleTemplate === undefined && typeof ownTitle === 'string' && /gitwand/i.test(ownTitle)) {
+      pageData.titleTemplate = ':title'
+    }
 
     const canonicalUrl = `https://gitwand.app/${pageData.relativePath}`
       .replace(/\/?index\.md$/, '/')
@@ -214,10 +315,22 @@ export default defineConfig({
         { '@type': 'ListItem', position: 2, name: section, item: `https://gitwand.app/${segment}/` },
       ]
       if (!isSectionIndex) {
+        const label = segment === 'blog' ? undefined : sidebarLabel(siteConfig, canonicalUrl)
+        if (segment !== 'blog' && !label && !pageData.frontmatter.breadcrumb) {
+          // Not fatal: the crumb falls back to the (long) title. Said aloud so a
+          // page missing from its sidebar, or a link the lookup cannot match,
+          // does not go unnoticed.
+          console.warn(`[breadcrumb] no sidebar label for ${pageData.relativePath}, using its title`)
+        }
+        const crumbName = pageData.frontmatter.breadcrumb || label || pageData.title || pageData.frontmatter.title
         itemListElement.push({
           '@type': 'ListItem',
           position: 3,
-          name: pageData.title || pageData.frontmatter.title,
+          // A guide, reference, fix or compare title is written for search
+          // results (long): the crumb takes the page's sidebar label. A blog
+          // post keeps its title (its sidebar label is a shortened, versioned
+          // form). `breadcrumb:` in the frontmatter wins either way.
+          name: crumbName,
           item: canonicalUrl,
         })
       }
@@ -310,6 +423,7 @@ export default defineConfig({
         {
           text: 'Guide',
           items: [
+            { text: 'All guides', link: '/guide/' },
             { text: 'Getting Started', link: '/guide/getting-started' },
             { text: 'Desktop App', link: '/guide/desktop' },
             { text: 'CLI', link: '/guide/cli' },
@@ -325,6 +439,7 @@ export default defineConfig({
         {
           text: 'Reference',
           items: [
+            { text: 'All references', link: '/reference/' },
             { text: 'Core API', link: '/reference/core-api' },
             { text: 'Configuration', link: '/reference/config' },
             { text: 'CLI Commands', link: '/reference/cli-commands' },

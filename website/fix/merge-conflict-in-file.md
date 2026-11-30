@@ -1,16 +1,16 @@
 ---
-title: "CONFLICT (content): Merge conflict in <file> — what it means and how to fix it"
+title: "CONFLICT (content): Merge conflict in [file] — what it means and how to fix it"
 description: 'Git stopped mid-merge with "CONFLICT (content): Merge conflict in". Here is exactly what git did to your working tree, how to read the markers, the four ways out, and how to make the next one resolve itself.'
 head:
   - - meta
     - property: og:title
-      content: "CONFLICT (content): Merge conflict in <file> — how to fix it"
+      content: "CONFLICT (content): Merge conflict in [file] — how to fix it"
   - - meta
     - property: og:description
       content: What git actually did to your files, how to read the markers, and the four ways out — with the commands.
 ---
 
-# CONFLICT (content): Merge conflict in \<file\>
+# CONFLICT (content): Merge conflict in [file]
 
 ```
 Auto-merging src/api/client.ts
@@ -66,7 +66,7 @@ const timeout = 30_000
 
 Both sides changed it, from 10s. That is a real decision. Without the base you could not tell that apart from "one side changed it, the other didn't" — which needs no decision at all.
 
-`zdiff3` (git 2.35+) is the same as `diff3` but trims lines common to both sides out of the conflict region, so the hunks are smaller. There is no downside; the only reason it is not the default is backwards compatibility.
+`zdiff3` (git 2.35+) is the same as `diff3` but trims lines common to both sides out of the conflict region, so the hunks are smaller. There is no downside; the only reason it is not the default is backwards compatibility. The three styles side by side, on the same conflict: [Reading a Git conflict marker](/blog/reading-git-conflict-markers).
 
 ## The four ways out
 

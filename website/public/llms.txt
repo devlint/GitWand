@@ -29,7 +29,7 @@ Key facts:
 ## Fix a conflict (task guides)
 
 - [Fix a Git conflict](https://gitwand.app/fix/): index of guides by symptom
-- [CONFLICT (content): Merge conflict in <file>](https://gitwand.app/fix/merge-conflict-in-file): reading conflict markers, zdiff3, the four ways out
+- [Merge conflict in a file: CONFLICT (content)](https://gitwand.app/fix/merge-conflict-in-file): reading conflict markers, zdiff3, the four ways out
 - [Lockfile conflicts](https://gitwand.app/fix/package-lock-json-merge-conflict): package-lock.json, yarn.lock, pnpm-lock.yaml, Cargo.lock
 - [Rebase repeats the same conflict](https://gitwand.app/fix/rebase-same-conflict-every-commit): why a rebase replays conflicts, and the four fixes
 - [git rerere explained](https://gitwand.app/fix/git-rerere): what it stores, and where it stops helping

@@ -269,6 +269,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The site built below takes each sitemap <lastmod> from git
+          # (lastUpdated in website/.vitepress/config.ts): a shallow clone
+          # would date every page with the tag commit.
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@v4
 
