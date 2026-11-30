@@ -18,6 +18,49 @@ import { mergeNonOverlapping } from "../diff.js";
 import { stripVolatileValues } from "./generated-detection.js";
 import { getLastRefMergeResult } from "../patterns/refactoring-aware-merge.js";
 import { pickNewerSemverSide, hasUnorderableVersionPair } from "../patterns/utils.js";
+import { lcs } from "../diff/index.js";
+
+/**
+ * Lignes que `side` insère dans `base`, rangées par trou : `gaps[i]` précède
+ * `base[i]`, `gaps[base.length]` suit la dernière ligne. `null` si l'alignement
+ * ne couvre pas toute la base (le côté a supprimé ou modifié une ligne).
+ */
+function insertionsByGap(base: string[], side: string[]): string[][] | null {
+  const pairs = lcs(base, side);
+  if (pairs.length !== base.length) return null;
+  const gaps: string[][] = Array.from({ length: base.length + 1 }, () => []);
+  let j = 0;
+  for (const [bi, sj] of pairs) {
+    while (j < sj) gaps[bi].push(side[j++]);
+    j = sj + 1;
+  }
+  while (j < side.length) gaps[base.length].push(side[j++]);
+  return gaps;
+}
+
+/**
+ * Union de deux versions sans base : les lignes alignées par la LCS servent
+ * d'ancres, et entre deux ancres on garde ce que seul ours a puis ce que seul
+ * theirs a. Une ligne de theirs déjà présente ailleurs dans ours n'est pas
+ * recopiée.
+ */
+function positionalUnion(ours: string[], theirs: string[]): string[] {
+  const oursSet = new Set(ours);
+  const out: string[] = [];
+  let i = 0;
+  let j = 0;
+  const flush = (oi: number, tj: number): void => {
+    while (i < oi) out.push(ours[i++]);
+    for (; j < tj; j++) if (!oursSet.has(theirs[j])) out.push(theirs[j]);
+  };
+  for (const [oi, tj] of lcs(ours, theirs)) {
+    flush(oi, tj);
+    out.push(ours[i++]);
+    j++;
+  }
+  flush(ours.length, theirs.length);
+  return out;
+}
 
 /**
  * Applique la stratégie textuelle correspondant au type de hunk.
@@ -85,34 +128,38 @@ export function assembleResolution(
       const hasBase = hunk.baseLines.length > 0;
       let merged: string[];
       if (hasBase) {
-        // Trouver les lignes ajoutées par chaque côté. Comptage MULTISET, pas
-        // Set : une insertion textuellement identique à une ligne de base (un
-        // `}` dupliqué, une ligne répétée) est une vraie insertion — un simple
-        // Set(baseLines) la filtrait et la PERDAIT silencieusement du résultat.
-        const baseCount = new Map<string, number>();
-        for (const l of hunk.baseLines) baseCount.set(l, (baseCount.get(l) ?? 0) + 1);
-        const insertionsOf = (lines: string[]): string[] => {
-          const remaining = new Map(baseCount);
-          const out: string[] = [];
-          for (const l of lines) {
-            const n = remaining.get(l) ?? 0;
-            if (n > 0) remaining.set(l, n - 1);
-            else out.push(l);
-          }
-          return out;
-        };
-        const oursInsertions = insertionsOf(hunk.oursLines);
-        const theirsInsertions = insertionsOf(hunk.theirsLines);
-        merged = [...hunk.baseLines, ...oursInsertions, ...theirsInsertions];
+        // Chaque insertion garde sa POSITION : on rattache les lignes ajoutées
+        // par chaque côté au trou de la base où elles tombent (avant la ligne
+        // de base i, ou en fin), puis on rejoue la base trou par trou — ours
+        // d'abord, theirs ensuite au même trou. L'ancien `base + ours + theirs`
+        // envoyait après la dernière ligne de base toute insertion faite avant
+        // elle (un `RUN` inséré avant `USER node` se retrouvait après).
+        // L'alignement est celui de la détection (même `lcs`, mêmes
+        // arguments), qui a vérifié qu'il couvre toute la base ; une insertion
+        // identique à une ligne de base (un `}` dupliqué) reste une insertion.
+        const oursGaps = insertionsByGap(hunk.baseLines, hunk.oursLines);
+        const theirsGaps = insertionsByGap(hunk.baseLines, hunk.theirsLines);
+        if (!oursGaps || !theirsGaps) {
+          return {
+            lines: null,
+            reason: "Pure insertions: a side no longer contains the whole base at resolution time, so the insertions cannot be placed.",
+          };
+        }
+        merged = [];
+        for (let g = 0; g <= hunk.baseLines.length; g++) {
+          merged.push(...oursGaps[g], ...theirsGaps[g]);
+          if (g < hunk.baseLines.length) merged.push(hunk.baseLines[g]);
+        }
       } else {
-        // Heuristique diff2 : union (ours ordre préservé, on ajoute ce qui manque de theirs)
-        const oursSet = new Set(hunk.oursLines);
-        const theirsOnly = hunk.theirsLines.filter((l) => !oursSet.has(l));
-        merged = [...hunk.oursLines, ...theirsOnly];
+        // Heuristique diff2 : union positionnelle. Les lignes communes (LCS
+        // ours/theirs) servent d'ancres ; entre deux ancres, ce que seul ours
+        // a, puis ce que seul theirs a — sauf les lignes de theirs déjà
+        // présentes ailleurs dans ours (pas de doublon, comme avant).
+        merged = positionalUnion(hunk.oursLines, hunk.theirsLines);
       }
       return {
         lines: merged,
-        reason: `Pure insertions: union of the ${hasBase ? "insertions (base + ours + theirs)" : "lines (diff2 heuristic)"}. ${merged.length} lines in the result.`,
+        reason: `Pure insertions: union of the ${hasBase ? "insertions, each at its position in the base (ours first where both insert)" : "lines (diff2 heuristic)"}. ${merged.length} lines in the result.`,
       };
     }
 

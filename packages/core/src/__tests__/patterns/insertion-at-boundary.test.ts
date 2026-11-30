@@ -242,3 +242,74 @@ describe("insertion_at_boundary : insertion identique à une ligne de la base", 
     }
   });
 });
+
+// ─── Position des insertions (lot E) ─────────────────────────────────────────
+//
+// Régression : l'assemblage rendait `base + insertions ours + insertions theirs`,
+// donc toute insertion faite AVANT une ligne de base atterrissait APRÈS la
+// dernière ligne de base — deux instructions insérées avant `USER node` se
+// retrouvaient après. Chaque insertion doit garder sa position ; au même point,
+// ours d'abord puis theirs.
+
+function conflict(ours: string[], base: string[] | null, theirs: string[]): string {
+  return [
+    `<<<<<<< ours`,
+    ...ours,
+    ...(base ? [`||||||| base`, ...base] : []),
+    `=======`,
+    ...theirs,
+    `>>>>>>> theirs`,
+  ].join("\n");
+}
+
+describe("insertion_at_boundary : chaque insertion garde sa position", () => {
+  it("deux insertions avant une même ligne de base restent avant elle", () => {
+    const input = conflict(
+      ["FROM node", "WORKDIR /app", "RUN a", "USER node", "CMD x"],
+      ["FROM node", "WORKDIR /app", "USER node", "CMD x"],
+      ["FROM node", "WORKDIR /app", "RUN b", "USER node", "CMD x"],
+    );
+    const result = resolve(input, "steps.txt");
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual([
+      "FROM node", "WORKDIR /app", "RUN a", "RUN b", "USER node", "CMD x",
+    ]);
+  });
+
+  it("des insertions en tête restent en tête", () => {
+    const input = conflict(["o", "A", "B"], ["A", "B"], ["t", "A", "B"]);
+    const result = resolve(input, "list.txt");
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["o", "t", "A", "B"]);
+  });
+
+  it("plusieurs points d'insertion par côté gardent chacun leur place", () => {
+    const input = conflict(
+      ["A", "o1", "B", "C", "o2"],
+      ["A", "B", "C"],
+      ["A", "t1", "B", "C"],
+    );
+    const result = resolve(input, "list.txt");
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["A", "o1", "t1", "B", "C", "o2"]);
+  });
+
+  it("une insertion qui duplique une ligne de base garde sa position", () => {
+    const input = conflict(["}", "A", "}"], ["A", "}"], ["A", "X", "}"]);
+    const result = resolve(input, "list.txt");
+    const res = result.resolutions[0];
+    if (res.autoResolved) {
+      const lines = res.resolvedLines!;
+      expect(lines.filter((l) => l === "}")).toHaveLength(2);
+      expect(lines).toContain("X");
+      expect(lines.indexOf("X")).toBeGreaterThan(lines.indexOf("A"));
+    }
+  });
+
+  it("diff2 : la ligne que seul theirs a ajoutée garde sa position", () => {
+    const input = conflict(["A", "C", "D"], null, ["A", "B", "C", "D"]);
+    const result = resolve(input, "list.txt", { minConfidence: "medium" });
+    expect(result.hunks[0].type).toBe("insertion_at_boundary");
+    expect(result.resolutions[0].resolvedLines).toEqual(["A", "B", "C", "D"]);
+  });
+});
