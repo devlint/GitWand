@@ -89,7 +89,7 @@ export default defineConfig({
 
   // Search Console read the sitemap without a single <lastmod>, so it had no
   // signal of which pages changed. lastUpdated takes each page's date from its
-  // last git commit (deploy-website.yml checks out with fetch-depth: 0, so the
+  // last git commit (deploy-website.yml and the release job that redeploys the site check out with fetch-depth: 0, so the
   // full history is there) and the sitemap plugin writes it as <lastmod>.
   // The sitemap computes that date on its own; transformPageData removes it
   // from the page data, or the default theme would print it under every doc
