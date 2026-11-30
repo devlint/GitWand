@@ -6028,8 +6028,11 @@ async function handleRequest(req, res) {
         ELOOP: "Too many levels of symbolic links",
         ENAMETOOLONG: "File name too long",
       };
+      // POSIX only: on Windows Node's errno is libuv's, not the OS error number.
       const ioWording = (e) =>
-        RUST_IO[e.code] && typeof e.errno === "number" ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})` : e.message;
+        process.platform !== "win32" && RUST_IO[e.code] && typeof e.errno === "number"
+          ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})`
+          : e.message;
       // As Rust's `safe_repo_dir(cwd)`: an existing absolute directory,
       // canonicalized (so the bare-repository fallback below matches Rust's).
       const cwd = typeof rawCwd === "string" ? rawCwd.trim() : "";
@@ -6056,7 +6059,8 @@ async function handleRequest(req, res) {
         if (stderr) return { error: stderr };
         return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
       }
-      const raw = (r.stdout || "").trim();
+      // Only the line ending git prints: spaces of a quoted value are the path's.
+      const raw = (r.stdout || "").replace(/\r?\n$/, "");
       if (!raw) return { path: null };
       if (absolute(raw)) return { path: raw };
       // Relative: from the top of the working tree. With none, only a bare
@@ -6066,11 +6070,14 @@ async function handleRequest(req, res) {
       if (t.error) return { error: ioWording(t.error) };
       let top = t.status === 0 ? (t.stdout || "").trim() : "";
       if (!top) {
+        // A bare repository: its own directory (not the cwd, maybe a subfolder).
         const b = spawnSync(GIT, ["rev-parse", "--is-bare-repository"], { cwd: at, encoding: "utf-8" });
-        if (!(b.status === 0 && (b.stdout || "").trim() === "true")) {
+        const d = spawnSync(GIT, ["rev-parse", "--absolute-git-dir"], { cwd: at, encoding: "utf-8" });
+        const gitDir = d.status === 0 ? (d.stdout || "").trim() : "";
+        if (!(b.status === 0 && (b.stdout || "").trim() === "true" && gitDir)) {
           return { error: (t.stderr || "").trim() || "git rev-parse --show-toplevel failed" };
         }
-        top = at;
+        top = gitDir;
       }
       // As Rust's `Path::join`: the raw components, not normalized (`..` is
       // left to the OS, which follows symlinks), with one separator.

@@ -5123,24 +5123,6 @@ export async function gitConfigIdentity(cwd: string): Promise<[string, string]> 
 }
 
 /**
- * The commit.template configured for the repo, as git resolves it
- * (`git config --path`: `~/` and `~user/` expanded, a relative path joined
- * onto the top of the working tree). Null if not set; rejects when git cannot
- * resolve it (an unknown `~user`), in the app and under dev:web alike.
- */
-export async function gitCommitTemplatePath(cwd: string): Promise<string | null> {
-  if (isTauri()) return tauriInvoke<string | null>("git_commit_template_path", { cwd });
-  const res = await devFetch(`${DEV_SERVER}/api/git-commit-template-path`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error || "git_commit_template_path failed");
-  return data?.path ?? null;
-}
-
-/**
  * Read the commit.template configured for the repo, or null if unset. The
  * backend resolves the path from git config itself: the template usually
  * lives outside the repo (`~/.gitmessage`), where `readFile` refuses to read.

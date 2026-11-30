@@ -15,4 +15,10 @@ describe("t — positional interpolation", () => {
       "Could not import the commit template: ~/tmpl$'x.txt $& $$",
     );
   });
+
+  it("does not substitute a placeholder found inside an argument", () => {
+    expect(t("mergeBack.previewIntro.rebase", "task/{1}", "main")).toBe(
+      "Rebase task/{1} onto main, then fast-forward main.",
+    );
+  });
 });

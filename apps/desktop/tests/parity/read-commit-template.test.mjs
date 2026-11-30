@@ -269,10 +269,22 @@ describe("parity: read-commit-template", () => {
     repos.push(bare);
     execFileSync("git", ["init", "-q", "--bare", bare]);
     execFileSync("git", ["-C", bare, "config", "commit.template", "missing.txt"]);
-    const rust = probe(bare);
-    const node = await nodeReadTemplate(dev, bare);
     const prefix = `Failed to read commit template ${bare}/missing.txt: `;
-    expect(rust.error.startsWith(prefix), rust.error).toBe(true);
-    expect(node.error.startsWith(prefix), node.error).toBe(true);
+    // From a subfolder of it too: the repository's directory, not the cwd.
+    for (const at of [bare, join(bare, "hooks")]) {
+      const rust = probe(at);
+      const node = await nodeReadTemplate(dev, at);
+      expect(rust.error.startsWith(prefix), rust.error).toBe(true);
+      expect(node.error.startsWith(prefix), node.error).toBe(true);
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the spaces of a quoted template path, as git does", async () => {
+    const cwd = repoWithTemplate(" spaced.txt");
+    writeFileSync(join(cwd, " spaced.txt"), "Spaced\n", "utf-8");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "Spaced\n" } });
+    expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 });
