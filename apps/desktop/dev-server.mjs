@@ -6018,20 +6018,26 @@ async function handleRequest(req, res) {
     // the working tree (the cwd in a bare repository); exit status 1 means
     // unset; any other failure (an unknown `~user`) is an error.
     // -> { path: string | null } | { error }
-    function devCommitTemplatePath(cwd) {
-      // As Rust's `safe_repo_path(cwd, ".")`: an existing absolute path,
-      // canonicalized (so the bare-repository fallback below matches Rust's).
+    function devCommitTemplatePath(rawCwd) {
+      // As Rust's `safe_repo_path(cwd.trim(), ".")`: an existing absolute
+      // path, canonicalized (so the bare-repository fallback below matches
+      // Rust's), with Rust's io wording for the usual failures.
+      const cwd = String(rawCwd).trim();
       if (!isAbsolute(cwd)) return { error: `invalid cwd: cwd must be absolute (got: ${cwd})` };
       let at;
       try {
         at = realpathSync(cwd);
       } catch (e) {
-        return { error: `invalid cwd: cwd does not resolve: ${e.message}` };
+        const RUST_IO = { ENOENT: "No such file or directory", ENOTDIR: "Not a directory", EACCES: "Permission denied" };
+        const why = RUST_IO[e.code] && typeof e.errno === "number" ? `${RUST_IO[e.code]} (os error ${Math.abs(e.errno)})` : e.message;
+        return { error: `invalid cwd: cwd does not resolve: ${why}` };
       }
       const r = spawnSync(GIT, ["config", "--path", "commit.template"], { cwd: at, encoding: "utf-8" });
+      // git could not be run at all: its spawn error, as Rust's `e.to_string()`.
+      if (r.status === null) return { error: r.error?.message || "git could not be run" };
       if (r.status !== 0) {
         if (r.status === 1) return { path: null };
-        return { error: (r.stderr || "").trim() };
+        return { error: (r.stderr || "").trim() || `git config exited with ${r.status}` };
       }
       const raw = (r.stdout || "").trim();
       if (!raw) return { path: null };

@@ -2690,7 +2690,10 @@ fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
     // (The template itself may live outside it: that is the point, see
     // `read_commit_template`.)
     let canon = safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
-    let cwd = canon.to_str().ok_or("cwd is not valid UTF-8")?;
+    // Without Windows' `\\?\` prefix, which git does not take (and which the
+    // bare-repository fallback below would otherwise return).
+    let cwd_display = crate::worktree::hooks::display_path(&canon);
+    let cwd = cwd_display.as_str();
 
     let output = git_cmd()
         .args(["config", "--path", "commit.template"])

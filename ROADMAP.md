@@ -52,7 +52,6 @@ _v3.15.0 (combined diffs, guided bisect, AI requests only to approved endpoints,
   - parity-probe entries and parity tests for `read_commit_template` (empty key, template, directory, over 64 KiB, missing file) and `ai_http_request` (`none` auth against a loopback server: GET, POST body and headers, error status, redirect not followed, refused URLs and method)
 
 - Found in the lot B review, production behaviour: `read_commit_template` (Rust and dev-server alike). _Fixed in lot D (`fix/commit-template-lot-d`, unreleased):_ the path comes from `git config --path` (`~/` and `~user/` expanded as `git commit` does, an unknown `~user` an error), a relative one is joined onto the top of the working tree, and the dev-server refuses a template that is not valid UTF-8 as Rust does (BOM kept on both sides); parity cases for each.
-  - Left: the Settings import swallows every error (`catch {}` in `doImportFromGitMessage`), so a template that cannot be read shows nothing at all
 
 **3.15.x — lot C: security & data safety**
 

@@ -1933,6 +1933,7 @@ const zhCN: Locale = {
       templateBody: "正文（可选）",
       templateAdd: "添加模板",
       templateImport: "导入 .gitmessage",
+      templateImportFailed: "无法导入提交模板：{0}",
     },
   },
 

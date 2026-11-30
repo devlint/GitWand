@@ -1523,6 +1523,8 @@ const templateForm = ref<{ name: string; subject: string; body: string }>({
 const editingTemplateId = ref<string | null>(null);
 const showTemplateForm = ref(false);
 const importingTemplate = ref(false);
+/** Why the last .gitmessage import failed (git's or the backend's message), or null. */
+const templateImportError = ref<string | null>(null);
 
 function openAddTemplate() {
   templateForm.value = { name: "", subject: "", body: "" };
@@ -1550,10 +1552,12 @@ function saveTemplateForm() {
 async function doImportFromGitMessage() {
   if (!props.cwd) return;
   importingTemplate.value = true;
+  templateImportError.value = null;
   try {
+    // Null (no template configured) is not an error: nothing to import.
     await importFromGit(props.cwd);
-  } catch {
-    // silent — template path not configured
+  } catch (e) {
+    templateImportError.value = e instanceof Error ? e.message : String(e);
   } finally {
     importingTemplate.value = false;
   }
@@ -2490,6 +2494,9 @@ function openAiTemplateKind(kind: AiTemplateKind) {
             </div>
 
             <div class="sp-group__body">
+              <div v-if="templateImportError" class="sp-connect-error">
+                {{ t('settings.git.templateImportFailed', templateImportError) }}
+              </div>
               <div v-if="templates.length === 0 && !showTemplateForm" class="sp-group__empty">
                 {{ t('settings.git.templatesEmpty') }}
               </div>

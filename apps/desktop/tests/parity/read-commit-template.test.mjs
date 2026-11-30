@@ -212,4 +212,13 @@ describe("parity: read-commit-template", () => {
     expect(rust.error).toBe("invalid cwd: cwd must be absolute (got: relative/repo)");
     expect(node.error).toBe(rust.error);
   });
+
+  it("refuses a cwd that does not exist with the same message", async () => {
+    const missing = join(home, `gw-no-such-repo-${process.pid}`);
+    const rust = probe(missing);
+    const node = await nodeReadTemplate(dev, missing);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toMatch(/^invalid cwd: cwd does not resolve: /);
+    expect(node.error).toBe(rust.error);
+  });
 });

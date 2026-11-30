@@ -1922,6 +1922,7 @@ const ptBR: Locale = {
       templateBody: "Corpo (opcional)",
       templateAdd: "Adicionar modelo",
       templateImport: "Importar .gitmessage",
+      templateImportFailed: "Não foi possível importar o modelo de commit: {0}",
     },
   },
 

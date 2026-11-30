@@ -1952,6 +1952,7 @@ const en = {
       templateBody: "Body (optional)",
       templateAdd: "Add template",
       templateImport: "Import .gitmessage",
+      templateImportFailed: "Could not import the commit template: {0}",
     },
   },
 
