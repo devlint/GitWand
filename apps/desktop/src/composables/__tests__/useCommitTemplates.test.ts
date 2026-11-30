@@ -8,8 +8,8 @@ vi.mock("../../utils/backend", () => ({
 import { importFromGitMessage, findTemplate } from "../useCommitTemplates";
 
 /** Import a template with this comment prefix and cleanup mode. */
-async function imported(content: string, commentPrefix: string | null, cleanup = "strip") {
-  readCommitTemplate.mockResolvedValue({ content, commentPrefix, cleanup });
+async function imported(content: string, commentPrefix: string | null, cleanup = "strip", verbose = false) {
+  readCommitTemplate.mockResolvedValue({ content, commentPrefix, cleanup, verbose });
   const id = await importFromGitMessage("/repo");
   return findTemplate(id!);
 }
@@ -73,6 +73,17 @@ describe("importFromGitMessage", () => {
     expect((await imported(`Subject\r\n# ${SCISSORS}\r\nKept\r\n`, "#", "scissors"))?.body).toBe(`# ${SCISSORS}\nKept`);
     expect((await imported(`Subject\n# ${SCISSORS}`, "#", "scissors"))?.body).toBe(`# ${SCISSORS}`);
     expect((await imported(`Subject\n# ${SCISSORS}\nKept\n`, null, "scissors"))?.body).toBe(`# ${SCISSORS}\nKept`);
+  });
+
+  it("with commit.verbose, cuts at the scissors line in strip mode too, then strips", async () => {
+    const tmpl = await imported(`Subject\n\n# hint\nBody\n# ${SCISSORS}\nNotes\n`, "#", "strip", true);
+    expect(tmpl?.subject).toBe("Subject");
+    expect(tmpl?.body).toBe("Body");
+  });
+
+  it("without commit.verbose, strip mode keeps what follows the scissors line", async () => {
+    const tmpl = await imported(`Subject\n\n# ${SCISSORS}\nNotes\n`, "#", "strip", false);
+    expect(tmpl?.body).toBe("Notes");
   });
 
   it("cuts everything when the template starts with the scissors line", async () => {

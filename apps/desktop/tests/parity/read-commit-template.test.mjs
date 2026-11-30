@@ -15,6 +15,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
+import { resolveBin } from "../../dev-bin.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
 import { mkTempRepo } from "./fixtures.mjs";
@@ -83,7 +84,7 @@ describe("parity: read-commit-template", () => {
     execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Subject\n\n# Why:\n# Refs: #\n", commentPrefix: "#", cleanup: "strip" } });
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n\n# Why:\n# Refs: #\n", commentPrefix: "#", cleanup: "strip", verbose: false } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -92,7 +93,7 @@ describe("parity: read-commit-template", () => {
     const cwd = repoWithTemplate("~/.gitmessage");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "From home\n", commentPrefix: "#", cleanup: "strip" } });
+    expect(node).toEqual({ ok: true, value: { content: "From home\n", commentPrefix: "#", cleanup: "strip", verbose: false } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -144,7 +145,7 @@ describe("parity: read-commit-template", () => {
     for (const at of [cwd, sub]) {
       const rust = probe(at);
       const node = await nodeReadTemplate(dev, at);
-      expect(node).toEqual({ ok: true, value: { content: "Relative\n", commentPrefix: "#", cleanup: "strip" } });
+      expect(node).toEqual({ ok: true, value: { content: "Relative\n", commentPrefix: "#", cleanup: "strip", verbose: false } });
       expect(rust).toMatchObject({ ok: true, value: node.value });
     }
   });
@@ -169,7 +170,7 @@ describe("parity: read-commit-template", () => {
     execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n", commentPrefix: "#", cleanup: "strip" } });
+    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n", commentPrefix: "#", cleanup: "strip", verbose: false } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -284,7 +285,7 @@ describe("parity: read-commit-template", () => {
     writeFileSync(join(cwd, " spaced.txt"), "Spaced\n", "utf-8");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Spaced\n", commentPrefix: "#", cleanup: "strip" } });
+    expect(node).toEqual({ ok: true, value: { content: "Spaced\n", commentPrefix: "#", cleanup: "strip", verbose: false } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -298,7 +299,7 @@ describe("parity: read-commit-template", () => {
     writeFileSync(join(cwd, ".gitmessage"), "Trailing space\n", "utf-8");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n", commentPrefix: "#", cleanup: "strip" } });
+    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n", commentPrefix: "#", cleanup: "strip", verbose: false } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -310,16 +311,20 @@ describe("parity: read-commit-template", () => {
     for (const at of [cwd, sub]) {
       const rust = probe(at);
       const node = await nodeReadTemplate(dev, at);
-      expect(node).toEqual({ ok: true, value: { content: "Optional\n", commentPrefix: "#", cleanup: "strip" } });
+      expect(node).toEqual({ ok: true, value: { content: "Optional\n", commentPrefix: "#", cleanup: "strip", verbose: false } });
       expect(rust).toMatchObject({ ok: true, value: node.value });
     }
   });
 
-  /** Git 2.45 or later: `core.commentString`, and its wording for a refused value. */
-  const gitHasCommentString = (() => {
-    const [, major, minor] = /(\d+)\.(\d+)/.exec(execFileSync("git", ["--version"], { encoding: "utf-8" })) ?? [];
+  /**
+   * Git 2.45 or later (`core.commentString`, and its wording for a refused
+   * value) for both sides: the probe runs `git` from PATH, the dev-server the
+   * one `resolveBin` finds (Homebrew first), which may differ.
+   */
+  const gitHasCommentString = [...new Set(["git", resolveBin("git")])].every((bin) => {
+    const [, major, minor] = /(\d+)\.(\d+)/.exec(execFileSync(bin, ["--version"], { encoding: "utf-8" })) ?? [];
     return Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 45);
-  })();
+  });
 
   /** A repo with a `.gitmessage` template and these `git config` pairs. */
   function repoWithCommentConfig(pairs) {
@@ -351,7 +356,7 @@ describe("parity: read-commit-template", () => {
       const cwd = repoWithCommentConfig(pairs);
       const rust = probe(cwd);
       const node = await nodeReadTemplate(dev, cwd);
-      expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: prefix, cleanup } });
+      expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: prefix, cleanup, verbose: false } });
       expect(rust.ok, rust.error).toBe(true);
       expect(rust.value).toEqual(node.value);
     });
@@ -363,9 +368,47 @@ describe("parity: read-commit-template", () => {
     mkdirSync(sub);
     const rust = probe(sub);
     const node = await nodeReadTemplate(dev, sub);
-    expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: ";", cleanup: "strip" } });
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: ";", cleanup: "strip", verbose: false } });
     expect(rust.ok, rust.error).toBe(true);
     expect(rust.value).toEqual(node.value);
+  });
+
+  for (const [label, values, verbose] of [
+    ["true", ["true"], true],
+    ["yes", ["yes"], true],
+    ["a number above 0", ["2"], true],
+    ["0", ["0"], false],
+    ["a negative number", ["-1"], false],
+    ["false", ["false"], false],
+    ["the last value set", ["true", "false"], false],
+  ]) {
+    it(`reads commit.verbose set to ${label} on both sides`, async () => {
+      const cwd = repoWithCommentConfig(values.map((v) => ["commit.verbose", v]));
+      const rust = probe(cwd);
+      const node = await nodeReadTemplate(dev, cwd);
+      expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: "#", cleanup: "strip", verbose } });
+      expect(rust.ok, rust.error).toBe(true);
+      expect(rust.value).toEqual(node.value);
+    });
+  }
+
+  it("reads a commit.verbose key with no value as true, as git does", async () => {
+    const cwd = repoWithCommentConfig([]);
+    appendFileSync(join(cwd, ".git", "config"), "[commit]\n\tverbose\n");
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: "#", cleanup: "strip", verbose: true } });
+    expect(rust.value).toEqual(node.value);
+  });
+
+  it("refuses a commit.verbose git cannot read with git's message on both sides", async () => {
+    const cwd = repoWithCommentConfig([["commit.verbose", "bogus"]]);
+    const rust = probe(cwd);
+    const node = await nodeReadTemplate(dev, cwd);
+    expect(node.ok).toBe(false);
+    expect(node.error).toMatch(/bad numeric config value 'bogus' for 'commit.verbose'/);
+    expect(rust.ok).toBe(false);
+    expect(rust.error).toBe(node.error);
   });
 
   for (const [label, edit, message] of [

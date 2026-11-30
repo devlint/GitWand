@@ -5139,6 +5139,11 @@ export interface CommitTemplateFile {
    * at the scissors line).
    */
   cleanup: CommitCleanup;
+  /**
+   * `commit.verbose` (true, or a number above 0): `git commit` then cuts the
+   * edited message at the scissors line whatever the cleanup mode.
+   */
+  verbose: boolean;
 }
 
 export type CommitCleanup = "strip" | "whitespace" | "verbatim" | "scissors";
@@ -5167,11 +5172,17 @@ export async function readCommitTemplate(cwd: string): Promise<CommitTemplateFil
   if (
     typeof data.content !== "string" ||
     !(typeof data.commentPrefix === "string" || data.commentPrefix === null) ||
-    !COMMIT_CLEANUPS.includes(data.cleanup)
+    !COMMIT_CLEANUPS.includes(data.cleanup) ||
+    typeof data.verbose !== "boolean"
   ) {
     throw new Error("read_commit_template: unexpected answer");
   }
-  return { content: data.content, commentPrefix: data.commentPrefix, cleanup: data.cleanup };
+  return {
+    content: data.content,
+    commentPrefix: data.commentPrefix,
+    cleanup: data.cleanup,
+    verbose: data.verbose,
+  };
 }
 
 // ─── Re-exports from per-domain sub-modules (v2.11) ──────────────────────────

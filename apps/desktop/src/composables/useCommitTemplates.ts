@@ -79,13 +79,13 @@ export async function importFromGitMessage(cwd: string): Promise<string | null> 
 
   // Parse: first non-comment, non-empty line = subject; rest = body
   // CRLF too (a template saved on Windows). As `git commit` cleans an
-  // edited template: `scissors` cuts at the scissors line, `strip` drops the
-  // lines starting with the repo's comment prefix (`#` unless
-  // `core.commentChar` says otherwise); `whitespace` and `verbatim` keep
-  // them, and so does `auto` (no prefix).
-  const { commentPrefix: prefix, cleanup } = template;
+  // edited template: `scissors` (or `commit.verbose`) cuts at the scissors
+  // line, `strip` drops the lines starting with the repo's comment prefix
+  // (`#` unless `core.commentChar` says otherwise); `whitespace` and
+  // `verbatim` keep them, and so does `auto` (no prefix).
+  const { commentPrefix: prefix, cleanup, verbose } = template;
   const content =
-    cleanup === "scissors" && prefix !== null
+    (cleanup === "scissors" || verbose) && prefix !== null
       ? template.content.slice(0, scissorsEnd(template.content, prefix))
       : template.content;
   const lines = content

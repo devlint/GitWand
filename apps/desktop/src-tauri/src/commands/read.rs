@@ -2659,6 +2659,9 @@ pub struct CommitTemplateFile {
     /// `whitespace` or `verbatim` (kept), `scissors` (kept, and the message
     /// cut at the scissors line).
     pub cleanup: String,
+    /// `commit.verbose` (true, or a number above 0): `git commit` then cuts
+    /// the edited message at the scissors line whatever the cleanup mode.
+    pub verbose: bool,
 }
 
 /// Read the commit.template configured for the repo. `None` when unset.
@@ -2707,11 +2710,12 @@ pub(crate) async fn read_commit_template(
             "stream did not contain valid UTF-8",
         ))
     })?;
-    let (comment_prefix, cleanup) = template_cleanup_inner(&config_dir)?;
+    let (comment_prefix, verbose, cleanup) = template_cleanup_inner(&config_dir)?;
     Ok(Some(CommitTemplateFile {
         content,
         comment_prefix,
         cleanup,
+        verbose,
     }))
 }
 
@@ -2750,16 +2754,48 @@ fn last_config_entry(dir: &str, pattern: &str) -> Result<Option<(String, Option<
         }))
 }
 
-/// The comment prefix and the cleanup mode `git commit` applies to an edited
-/// template in this repository, read where the template's path was (see
-/// [`CommitTemplateFile`]).
+/// `commit.verbose` as `git commit` reads it (a bool or a number, the last one
+/// set; above 0 is verbose), normalized by `git config --type=bool-or-int`,
+/// whose error is git's for a value it cannot read.
+fn commit_verbose_inner(dir: &str) -> Result<bool, String> {
+    use crate::git::cmd::git_cmd;
+
+    let output = git_cmd()
+        .args(["config", "--type=bool-or-int", "--get", "commit.verbose"])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        if output.status.code() == Some(1) {
+            return Ok(false);
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !stderr.is_empty() {
+            return Err(stderr);
+        }
+        return Err(match output.status.code() {
+            Some(code) => format!("git config exited with {code}"),
+            None => "git config was killed by a signal".to_string(),
+        });
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Ok(match value.as_str() {
+        "true" => true,
+        "false" => false,
+        n => n.parse::<i64>().is_ok_and(|n| n > 0),
+    })
+}
+
+/// The comment prefix, `commit.verbose` and the cleanup mode `git commit`
+/// applies to an edited template in this repository, read where the
+/// template's path was (see [`CommitTemplateFile`]).
 ///
 /// From git 2.45, `core.commentChar` and `core.commentString` are aliases
 /// taking a string, the last one set wins; an older git (`git_version`
 /// below 2.45) reads `core.commentChar` only, one byte long. `#` when unset,
 /// `None` for `auto` (any case). A value git refuses is git's error, as
 /// `git commit` would stop on it.
-fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, String), String> {
+fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, bool, String), String> {
     let modern = crate::stack::guard::git_version().is_none_or(|v| v >= (2, 45));
     // The comment prefix first: git reads it with the rest of its config,
     // before the cleanup mode is checked.
@@ -2785,6 +2821,8 @@ fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, String), String>
             Some(value)
         }
     };
+    // Read with the rest of git's config too, before the cleanup mode.
+    let verbose = commit_verbose_inner(dir)?;
     let cleanup = match last_config_entry(dir, r"^commit\.cleanup$")? {
         None => "strip".to_string(),
         Some((key, None)) => return Err(format!("missing value for '{key}'")),
@@ -2795,7 +2833,7 @@ fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, String), String>
             _ => return Err(format!("Invalid cleanup mode {mode}")),
         },
     };
-    Ok((prefix, cleanup))
+    Ok((prefix, verbose, cleanup))
 }
 
 /// `s` without the one line ending git prints after a value (`\n` or

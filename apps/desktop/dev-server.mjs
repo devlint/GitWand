@@ -6125,14 +6125,14 @@ async function handleRequest(req, res) {
       return { entry: { key: last.slice(0, nl), value: last.slice(nl + 1) } };
     }
 
-    // As Rust's `template_cleanup_inner`: the comment prefix and the cleanup
-    // mode `git commit` applies to an edited template, read where the
+    // As Rust's `template_cleanup_inner`: the comment prefix, `commit.verbose`
+    // and the cleanup mode `git commit` applies to an edited template, read where the
     // template's path was. From git 2.45 `core.commentChar` and
     // `core.commentString` are aliases, the last one set wins; an older git
     // reads `core.commentChar` only, one byte long. `#` when unset, null for
     // `auto` (any case); cleanup `strip` (for `default` or unset too),
     // `whitespace`, `verbatim` or `scissors`; git's error for a value it
-    // refuses. -> { prefix: string | null, cleanup } | { error }
+    // refuses. -> { prefix: string | null, verbose, cleanup } | { error }
     async function devTemplateCleanup(dir) {
       const v = await combinedGitVersion();
       const modern = v === null || v[0] > 2 || (v[0] === 2 && v[1] >= 45);
@@ -6150,19 +6150,42 @@ async function handleRequest(req, res) {
           prefix = value;
         }
       }
+      // Read with the rest of git's config too, before the cleanup mode.
+      const vb = devCommitVerbose(dir);
+      if (vb.error !== undefined) return vb;
+      const verbose = vb.verbose;
       const m = devLastConfigEntry(dir, "^commit\\.cleanup$");
       if (m.error !== undefined) return m;
-      if (!m.entry) return { prefix, cleanup: "strip" };
+      if (!m.entry) return { prefix, verbose, cleanup: "strip" };
       const { key, value: mode } = m.entry;
       if (mode === null) return { error: `missing value for '${key}'` };
       // A template is loaded for the editor, where `default` strips.
-      if (mode === "default" || mode === "strip") return { prefix, cleanup: "strip" };
-      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix, cleanup: mode };
+      if (mode === "default" || mode === "strip") return { prefix, verbose, cleanup: "strip" };
+      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix, verbose, cleanup: mode };
       return { error: `Invalid cleanup mode ${mode}` };
     }
 
+    // As Rust's `commit_verbose_inner`: `commit.verbose` as `git commit`
+    // reads it (a bool or a number, the last one set; above 0 is verbose),
+    // normalized by `git config --type=bool-or-int`, whose error is git's.
+    // -> { verbose: boolean } | { error }
+    function devCommitVerbose(dir) {
+      const r = spawnSync(GIT, ["config", "--type=bool-or-int", "--get", "commit.verbose"], { cwd: dir, encoding: "utf-8" });
+      if (r.error) return { error: rustIoWording(r.error) };
+      if (r.status !== 0) {
+        if (r.status === 1) return { verbose: false };
+        const stderr = (r.stderr || "").trim();
+        if (stderr) return { error: stderr };
+        return { error: r.status === null ? "git config was killed by a signal" : `git config exited with ${r.status}` };
+      }
+      const value = (r.stdout || "").trim();
+      if (value === "true") return { verbose: true };
+      if (value === "false") return { verbose: false };
+      return { verbose: /^[+-]?\d+$/.test(value) && Number(value) > 0 };
+    }
+
     // POST /api/read-commit-template  { cwd }
-    //   -> { content: null } when unset, else { content, commentPrefix, cleanup }
+    //   -> { content: null } when unset, else { content, commentPrefix, cleanup, verbose }
     // Mirrors commands::read::read_commit_template: the path comes from git
     // config, never from the client, and only a small regular file is read.
     if (url.pathname === "/api/read-commit-template" && req.method === "POST") {
@@ -6197,7 +6220,7 @@ async function handleRequest(req, res) {
         }
         const how = await devTemplateCleanup(found.configDir);
         if (how.error !== undefined) return jsonResponse(req, res, { error: how.error }, 400);
-        return jsonResponse(req, res, { content, commentPrefix: how.prefix, cleanup: how.cleanup });
+        return jsonResponse(req, res, { content, commentPrefix: how.prefix, cleanup: how.cleanup, verbose: how.verbose });
       } catch (e) {
         return jsonResponse(req, res, { error: `Failed to read commit template ${path}: ${e.message}` }, 400);
       } finally {
