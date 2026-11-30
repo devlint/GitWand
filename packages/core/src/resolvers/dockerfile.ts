@@ -599,7 +599,8 @@ export function tryResolveDockerfileConflict(
   const oursStageMap = new Map<string, Instruction[]>();
   oursStages.forEach((stage, idx) => oursStageMap.set(oursKeys[idx], stage));
   let theirsLeads = false;
-  if (baseStageMap.size > 0) {
+  const hasStageBase = baseStageMap.size > 0;
+  if (hasStageBase) {
     const common = (key: string) => baseStageMap.has(key) && oursStageMap.has(key) && theirsStageMap.has(key);
     const order = (keys: string[]) => keys.filter(common).join("\u0000");
     const baseOrder = order([...baseStageMap.keys()]);
@@ -622,7 +623,7 @@ export function tryResolveDockerfileConflict(
   const [leadStages, leadKeys, otherStages, otherKeys, otherMap] = theirsLeads
     ? [theirsStages, theirsKeys, oursStages, oursKeys, oursStageMap]
     : [oursStages, oursKeys, theirsStages, theirsKeys, theirsStageMap];
-  const stageOut: { key: string; lines: string[]; otherIdx?: number }[] = [];
+  const stageOut: { key: string; lines: string[]; otherIdx?: number; leadOnly?: boolean }[] = [];
   const seenStages = new Set<string>();
 
   for (const [idx, leadStage] of leadStages.entries()) {
@@ -634,7 +635,7 @@ export function tryResolveDockerfileConflict(
       // Stage d'un seul côté : ajouté, ou supprimé par l'autre.
       const kept = oneSidedStage(leadStage, baseStageMap.get(key));
       if (kept === null) return stageConflict;
-      if (kept) stageOut.push({ key, lines: leadStage.flatMap((i) => i.raw) });
+      if (kept) stageOut.push({ key, lines: leadStage.flatMap((i) => i.raw), leadOnly: !baseStageMap.has(key) });
       continue;
     }
 
@@ -663,15 +664,27 @@ export function tryResolveDockerfileConflict(
     stageOut.forEach((e, k) => {
       if ((otherIndex.get(e.key) ?? Infinity) < oIdx) pos = k + 1;
     });
-    while (pos < stageOut.length && stageOut[pos].otherIdx !== undefined && stageOut[pos].otherIdx! < oIdx) pos++;
+    // Quand ours mène, ses propres ajouts au même endroit passent aussi
+    // devant (ours d'abord, comme pour les insertions du moteur textuel).
+    const skip = (e: (typeof stageOut)[number]) =>
+      (e.otherIdx !== undefined && e.otherIdx < oIdx) || (!theirsLeads && e.leadOnly === true);
+    while (pos < stageOut.length && skip(stageOut[pos])) pos++;
     // Un stage qui le suit de son côté placé avant lui : les deux côtés se
     // contredisent sur sa place, moteur textuel.
+    // Avec une base, c'est un vrai conflit (un côté a réordonné, l'autre a
+    // ajouté entre les stages déplacés) ; sans base (diff2), rien ne dit qui a
+    // réordonné : moteur textuel, comme pour les autres cas sans base.
     if (stageOut.slice(0, pos).some((e) => (otherIndex.get(e.key) ?? -Infinity) > oIdx)) {
-      return {
-        lines: null,
-        reason: "[dockerfile] A stage added on one side has no consistent place in the other side's stage order (it may depend on a stage the other side moved), so this is left to you.",
-        conflict: true,
-      };
+      return hasStageBase
+        ? {
+            lines: null,
+            reason: "[dockerfile] A stage added on one side has no consistent place in the other side's stage order (it may depend on a stage the other side moved), so this is left to you.",
+            conflict: true,
+          }
+        : {
+            lines: null,
+            reason: "[dockerfile] Without a base, the two sides list the stages in orders that leave an added stage no consistent place, falling back to the textual engine.",
+          };
     }
     stageOut.splice(pos, 0, { key, lines: stage.flatMap((i) => i.raw), otherIdx: oIdx });
   }

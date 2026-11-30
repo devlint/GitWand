@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from "vitest";
 import { resolve } from "../../resolver.js";
+import { resolveAsync } from "../../index.js";
 
 // ─── F30 — Dockerfile multi-stage ENV + FROM ──────────────────
 
@@ -874,6 +875,41 @@ describe("Dockerfile — ordre des stages", () => {
     const result = resolve(input, "Dockerfile");
     expect(result.resolutions[0]?.autoResolved).toBe(false);
     expect(result.mergedContent).toBeNull();
+  });
+
+  it("chaque côté ajoute un stage au même endroit : ours d'abord, quel que soit le côté qui mène", () => {
+    const stageX = [`FROM n AS x`, `RUN x`];
+    const stageT = [`FROM n AS t`, `RUN t`];
+    const input = dockerHunk(
+      [...stageA("A=2"), ...stageX, ...stageB],
+      [...stageA("A=1"), ...stageB],
+      [...stageA("A=1"), ...stageT, ...stageB],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageA("A=2"), ...stageX, ...stageT, ...stageB].join("\n"));
+  });
+
+  it("sans base, un stage ajouté sans place cohérente part au moteur textuel, pas en conflit", () => {
+    const input = [`<<<<<<< ours`, `FROM n AS a`, `FROM n AS b`, `=======`, `FROM n AS b`, `FROM n AS t`, `FROM n AS a`, `>>>>>>> theirs`].join("\n");
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/so this is left to you/);
+    expect(result.hunks[0].trace.summary).not.toMatch(/genuine conflict/);
+  });
+
+  it("conflit d'ordre de stages avec le fallback LLM : le hunk part au LLM, raison sans préfixe doublé", async () => {
+    const input = dockerHunk(
+      [...stageB, ...stageA("A=1"), `FROM n AS c`, `RUN z`],
+      [...stageA("A=1"), ...stageB, `FROM n AS c`, `RUN z`],
+      [`FROM n AS c`, `RUN z`, ...stageA("A=1"), ...stageB],
+    );
+    const sync = resolve(input, "Dockerfile");
+    expect(sync.resolutions[0]?.resolutionReason ?? "").not.toMatch(/\[dockerfile\] \[dockerfile\]/);
+    let calls = 0;
+    const endpoint = { async call() { calls++; return "CANNOT_RESOLVE"; } };
+    const result = await resolveAsync(input, "Dockerfile", { llmFallback: { enabled: true, endpoint }, validationLevel: "off" });
+    expect(calls).toBe(1);
+    expect(result.hunks[0].type).toBe("llm_proposed");
   });
 
   it("chaque côté réordonne les stages autrement : pas de fusion par le résolveur", () => {

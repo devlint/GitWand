@@ -109,7 +109,7 @@ function detectWithoutBase(h: ClassifyInput): boolean {
  * côté-là, quel qu'il soit (l'union est symétrique).
  *
  * `null` — pas une union d'insertions — quand :
- * - une ancre n'a pas le même texte brut des deux côtés (une ligne
+ * - une ancre n'a pas la même indentation des deux côtés (une ligne
  *   ré-indentée d'un côté, par exemple enveloppée dans un bloc) : garder l'un
  *   perdrait la ré-indentation de l'autre ;
  * - une même ligne est hors LCS des deux côtés (`}` après `a` d'un côté,
@@ -121,7 +121,10 @@ export function positionalUnion(ours: string[], theirs: string[]): string[] | nu
   const oursKey = ours.map(normalizeLine);
   const theirsKey = theirs.map(normalizeLine);
   const pairs = lcs(oursKey, theirsKey);
-  if (pairs.some(([oi, tj]) => ours[oi] !== theirs[tj])) return null;
+  // Seule l'indentation compte : un espace de fin ou un double espace en plus
+  // d'un côté ne change pas la structure (le texte de ours est gardé).
+  const indent = (l: string) => /^\s*/.exec(l)![0];
+  if (pairs.some(([oi, tj]) => indent(ours[oi]) !== indent(theirs[tj]))) return null;
   const matchedOurs = new Set(pairs.map(([oi]) => oi));
   const matchedTheirs = new Set(pairs.map(([, tj]) => tj));
   const oursUnmatched = new Set(oursKey.filter((_, k) => !matchedOurs.has(k)));
