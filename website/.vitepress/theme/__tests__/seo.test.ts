@@ -54,6 +54,22 @@ describe('plainText', () => {
     expect(plainText('* one\n* two, and a * b')).toBe('one two, and a b')
   })
 
+  it('closes each one-letter emphasis at its own underscore', () => {
+    expect(plainText('_a_ and _b_')).toBe('a and b')
+  })
+
+  it('reads a link whose URL holds parentheses', () => {
+    expect(plainText('see [docs](https://en.wikipedia.org/wiki/Foo_(bar)) now')).toBe('see docs now')
+  })
+
+  it('reads backslash escapes as the character', () => {
+    expect(plainText('escaped \\*star\\* and \\_u\\_ in \\<file\\>')).toBe('escaped *star* and _u_ in <file>')
+  })
+
+  it('keeps underscores inside words of any script', () => {
+    expect(plainText('naïve_impl_ and café_foo_')).toBe('naïve_impl_ and café_foo_')
+  })
+
   it('keeps link syntax inside code', () => {
     expect(plainText('Write `[label](url)` in the body')).toBe('Write [label](url) in the body')
   })

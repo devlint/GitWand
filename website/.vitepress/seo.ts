@@ -21,11 +21,16 @@ export function plainText(md: string): string {
       const padded = inner.length > 1 && inner.startsWith(' ') && inner.endsWith(' ')
       return `\u0000${code.push(padded ? inner.slice(1, -1) : inner) - 1}\u0000`
     })
+    // A backslash escape (\*, \_, \<) is the character itself, never a mark.
+    .replace(/\\([!-/:-@[-`{-~])/g, (_m, ch: string) => `\u0000${code.push(ch) - 1}\u0000`)
     .replace(/`/g, '') // an unpaired backtick
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    // A URL may hold one level of parentheses (…/wiki/Foo_(bar)).
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/g, '$1')
     .replace(/\s+/g, ' ')
     .replace(/\*/g, '')
-    .replace(/(^|[^\w])(__?)(\S(?:.*?\S)?)\2(?![\w])/g, '$1$3')
+    // Lazy, so `_a_ _b_` closes each span at its own underscore; a letter in
+    // any script makes an underscore part of a word, as in CommonMark.
+    .replace(/(^|[^\p{L}\p{N}_])(__?)(\S(?:.*?\S)??)\2(?![\p{L}\p{N}_])/gu, '$1$3')
     .replace(/\s+/g, ' ') // the marks removed can leave two spaces side by side
   return text.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => code[Number(i)]).trim()
 }
