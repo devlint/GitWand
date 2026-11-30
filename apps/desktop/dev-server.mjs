@@ -6024,7 +6024,11 @@ async function handleRequest(req, res) {
       // Rust's), with Rust's io wording for the usual failures.
       const cwd = String(rawCwd).trim();
       if (!cwd) return { error: "invalid cwd: cwd must not be empty" };
-      if (!isAbsolute(cwd)) return { error: `invalid cwd: cwd must be absolute (got: ${cwd})` };
+      // Absolute as Rust's `Path::is_absolute`: on Windows a drive or UNC
+      // prefix is required (`/foo` and `\\foo` are rooted, not absolute).
+      const WIN_ABSOLUTE = /^[A-Za-z]:[\\/]|^[\\/]{2}/;
+      const absolute = (p) => (process.platform === "win32" ? WIN_ABSOLUTE.test(p) : isAbsolute(p));
+      if (!absolute(cwd)) return { error: `invalid cwd: cwd must be absolute (got: ${cwd})` };
       let at;
       try {
         at = realpathSync(cwd);
@@ -6054,16 +6058,19 @@ async function handleRequest(req, res) {
       }
       const raw = (r.stdout || "").trim();
       if (!raw) return { path: null };
-      // Absolute as Rust's `Path::is_absolute`: on Windows a drive or UNC
-      // prefix is required (`/foo` is rooted, not absolute, and gets joined).
-      const absolute =
-        process.platform === "win32" ? /^[A-Za-z]:[\\/]|^[\\/]{2}/.test(raw) : isAbsolute(raw);
-      if (absolute) return { path: raw };
+      if (absolute(raw)) return { path: raw };
       const t = spawnSync(GIT, ["rev-parse", "--show-toplevel"], { cwd: at, encoding: "utf-8" });
       const top = t.status === 0 && (t.stdout || "").trim() ? t.stdout.trim() : at;
       // As Rust's `Path::join`: the raw components, not normalized (`..` is
-      // left to the OS, which follows symlinks), with one separator.
-      return { path: top.endsWith(sep) ? top + raw : top + sep + raw };
+      // left to the OS, which follows symlinks), with one separator. On
+      // Windows a rooted `/foo` keeps only the drive of `top` (`C:/foo`), and
+      // either separator ends `top`.
+      if (process.platform === "win32" && /^[\\/]/.test(raw)) {
+        const drive = /^[A-Za-z]:/.exec(top)?.[0] ?? "";
+        return { path: drive + raw };
+      }
+      const endsWithSep = process.platform === "win32" ? /[\\/]$/.test(top) : top.endsWith(sep);
+      return { path: endsWithSep ? top + raw : top + sep + raw };
     }
 
     // POST /api/git-commit-template-path  { cwd } -> { path: string | null }

@@ -5152,7 +5152,7 @@ export async function readCommitTemplate(cwd: string): Promise<string | null> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cwd }),
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error || "read_commit_template failed");
   return data?.content ?? null;
 }

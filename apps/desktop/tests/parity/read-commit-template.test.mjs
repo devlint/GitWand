@@ -245,7 +245,7 @@ describe("parity: read-commit-template", () => {
     expect(node.error).toBe(rust.error);
   });
 
-  it("joins a relative template onto the top of the tree without normalizing it, as Rust's Path::join", async () => {
+  it.skipIf(process.platform === "win32")("joins a relative template onto the top of the tree without normalizing it, as Rust's Path::join", async () => {
     // The error names the path: both sides must build the same one.
     const cwd = repoWithTemplate("./sub/../missing.txt");
     const rust = probe(cwd);

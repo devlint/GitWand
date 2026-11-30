@@ -1561,7 +1561,9 @@ async function doImportFromGitMessage() {
   importingTemplate.value = true;
   templateImportError.value = null;
   templateImportNone.value = false;
-  // The repository may change before git answers: that answer is not shown.
+  // The repository may change before git answers. The template is still
+  // added (templates are global, not per repository); only the outcome
+  // message, which is about the previous repository, is not shown.
   const forCwd = props.cwd;
   try {
     // Null: no commit.template configured, nothing to import (said, not an error).

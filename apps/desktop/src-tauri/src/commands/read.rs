@@ -2684,18 +2684,12 @@ pub(crate) async fn read_commit_template(cwd: String) -> Result<Option<String>, 
 /// other failure (a `~user` that does not exist) is an error, as it is for
 /// `git commit`.
 fn commit_template_path_inner(cwd: &str) -> Result<Option<String>, String> {
-    use crate::git::cmd::{git_cmd, safe_repo_path};
+    use crate::git::cmd::{git_cmd, safe_repo_dir};
 
     // The webview names the repository; it must be an existing absolute path.
     // (The template itself may live outside it: that is the point, see
     // `read_commit_template`.)
-    // A file is refused before `safe_repo_path`: Linux's realpath rejects
-    // `file/.` there with a different message than macOS's.
-    let given = std::path::Path::new(cwd.trim());
-    if given.is_absolute() && given.exists() && !given.is_dir() {
-        return Err("invalid cwd: not a directory".to_string());
-    }
-    let canon = safe_repo_path(cwd.trim(), ".").map_err(|e| format!("invalid cwd: {e}"))?;
+    let canon = safe_repo_dir(cwd).map_err(|e| format!("invalid cwd: {e}"))?;
     // Without Windows' `\\?\` prefix, which git does not take (and which the
     // bare-repository fallback below would otherwise return).
     let cwd_display = crate::worktree::hooks::display_path(&canon);
