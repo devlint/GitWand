@@ -10,7 +10,7 @@ head:
       content: What git actually did to your files, how to read the markers, and the four ways out — with the commands.
 ---
 
-# CONFLICT (content): Merge conflict in \<file\>
+# CONFLICT (content): Merge conflict in [file]
 
 ```
 Auto-merging src/api/client.ts

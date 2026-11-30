@@ -287,10 +287,13 @@ export default defineConfig({
         itemListElement.push({
           '@type': 'ListItem',
           position: 3,
-          // A title written for search results is long; the crumb takes the
-          // page's sidebar label when it has one (`breadcrumb:` in the
-          // frontmatter wins), its title otherwise (blog posts).
-          name: pageData.frontmatter.breadcrumb || sidebarLabel(siteConfig, canonicalUrl) || pageData.title || pageData.frontmatter.title,
+          // A guide, reference, fix or compare title is written for search
+          // results (long): the crumb takes the page's sidebar label. A blog
+          // post keeps its title (its sidebar label is a shortened, versioned
+          // form). `breadcrumb:` in the frontmatter wins either way.
+          name: pageData.frontmatter.breadcrumb
+            || (segment === 'blog' ? undefined : sidebarLabel(siteConfig, canonicalUrl))
+            || pageData.title || pageData.frontmatter.title,
           item: canonicalUrl,
         })
       }

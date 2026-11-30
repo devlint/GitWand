@@ -18,7 +18,7 @@ Guides indexed by the thing that just happened, not by concept. Commands first, 
 
 | What you're seeing | Guide |
 |---|---|
-| `CONFLICT (content): Merge conflict in <file>` — a merge stopped and you need to read the markers | [Merge conflict in a file](/fix/merge-conflict-in-file) |
+| `CONFLICT (content): Merge conflict in [file]` — a merge stopped and you need to read the markers | [Merge conflict in a file](/fix/merge-conflict-in-file) |
 | `CONFLICT (content): Merge conflict in package-lock.json` / `yarn.lock` / `pnpm-lock.yaml` / `Cargo.lock` | [Lockfile conflicts](/fix/package-lock-json-merge-conflict) |
 | The same conflict comes back on every commit of a rebase | [Rebase repeats the same conflict](/fix/rebase-same-conflict-every-commit) |
 | You want git to remember a resolution and replay it | [git rerere explained](/fix/git-rerere) |
