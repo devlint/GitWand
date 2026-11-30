@@ -5126,13 +5126,24 @@ export async function gitConfigIdentity(cwd: string): Promise<[string, string]> 
 export interface CommitTemplateFile {
   content: string;
   /**
-   * What starts the template lines `git commit` strips (`core.commentChar` /
-   * `core.commentString`, `#` when unset). Null when it strips none: `auto`
-   * (git picks a character no line starts with), or a `commit.cleanup` that
-   * keeps comments (`whitespace`, `verbatim`, `scissors`).
+   * What starts a comment line for `git commit` (`core.commentChar` /
+   * `core.commentString`, `#` when unset). Null for `auto`: git picks a
+   * character no line starts with, so no line is a comment, nor a scissors
+   * line.
    */
   commentPrefix: string | null;
+  /**
+   * `commit.cleanup` as `git commit` applies it to an edited template:
+   * `strip` (also for `default` or unset: comment lines dropped),
+   * `whitespace` / `verbatim` (kept), `scissors` (kept, and the message cut
+   * at the scissors line).
+   */
+  cleanup: CommitCleanup;
 }
+
+export type CommitCleanup = "strip" | "whitespace" | "verbatim" | "scissors";
+
+const COMMIT_CLEANUPS: readonly string[] = ["strip", "whitespace", "verbatim", "scissors"];
 
 /**
  * Read the commit.template configured for the repo, or null if unset. The
@@ -5155,11 +5166,12 @@ export async function readCommitTemplate(cwd: string): Promise<CommitTemplateFil
   if (data.content === null) return null;
   if (
     typeof data.content !== "string" ||
-    !(typeof data.commentPrefix === "string" || data.commentPrefix === null)
+    !(typeof data.commentPrefix === "string" || data.commentPrefix === null) ||
+    !COMMIT_CLEANUPS.includes(data.cleanup)
   ) {
     throw new Error("read_commit_template: unexpected answer");
   }
-  return { content: data.content, commentPrefix: data.commentPrefix };
+  return { content: data.content, commentPrefix: data.commentPrefix, cleanup: data.cleanup };
 }
 
 // ─── Re-exports from per-domain sub-modules (v2.11) ──────────────────────────

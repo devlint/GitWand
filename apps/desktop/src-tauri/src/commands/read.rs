@@ -2649,12 +2649,16 @@ const MAX_COMMIT_TEMPLATE_BYTES: u64 = 64 * 1024;
 pub struct CommitTemplateFile {
     /// The file's text, as read.
     pub content: String,
-    /// What starts the template lines `git commit` strips: `core.commentChar`
-    /// / `core.commentString` (`#` when unset). `None` when it strips none:
-    /// `auto` (git picks a character no line of the message starts with), or
-    /// a `commit.cleanup` that keeps comments (`whitespace`, `verbatim`,
-    /// `scissors`).
+    /// What starts a comment line for `git commit`: `core.commentChar` /
+    /// `core.commentString` (`#` when unset). `None` for `auto`, where git
+    /// picks a character no line of the message starts with: no line of the
+    /// template is a comment, nor a scissors line.
     pub comment_prefix: Option<String>,
+    /// `commit.cleanup` as `git commit` applies it to an edited template:
+    /// `strip` (also for `default` or unset: comment lines dropped),
+    /// `whitespace` or `verbatim` (kept), `scissors` (kept, and the message
+    /// cut at the scissors line).
+    pub cleanup: String,
 }
 
 /// Read the commit.template configured for the repo. `None` when unset.
@@ -2703,10 +2707,11 @@ pub(crate) async fn read_commit_template(
             "stream did not contain valid UTF-8",
         ))
     })?;
-    let comment_prefix = comment_prefix_inner(&config_dir)?;
+    let (comment_prefix, cleanup) = template_cleanup_inner(&config_dir)?;
     Ok(Some(CommitTemplateFile {
         content,
         comment_prefix,
+        cleanup,
     }))
 }
 
@@ -2745,46 +2750,52 @@ fn last_config_entry(dir: &str, pattern: &str) -> Result<Option<(String, Option<
         }))
 }
 
-/// What starts the template lines `git commit` strips in this repository,
-/// read where the template's path was; `None` when it strips none.
+/// The comment prefix and the cleanup mode `git commit` applies to an edited
+/// template in this repository, read where the template's path was (see
+/// [`CommitTemplateFile`]).
 ///
-/// `core.commentChar` and `core.commentString` are aliases: the last one set
-/// wins, as in git 2.45+ (an older git has no `core.commentString` and takes
-/// one character only; GitWand follows the current rules). `#` when neither
-/// is set; none for `auto` (any case), where git picks a character no line of
-/// the message starts with. `commit.cleanup` set to `whitespace`, `verbatim`
-/// or `scissors` keeps comment lines: none either. A value git refuses is
-/// git's error, as `git commit` would stop on it.
-fn comment_prefix_inner(dir: &str) -> Result<Option<String>, String> {
+/// From git 2.45, `core.commentChar` and `core.commentString` are aliases
+/// taking a string, the last one set wins; an older git (`git_version`
+/// below 2.45) reads `core.commentChar` only, one byte long. `#` when unset,
+/// `None` for `auto` (any case). A value git refuses is git's error, as
+/// `git commit` would stop on it.
+fn template_cleanup_inner(dir: &str) -> Result<(Option<String>, String), String> {
+    let modern = crate::stack::guard::git_version().is_none_or(|v| v >= (2, 45));
     // The comment prefix first: git reads it with the rest of its config,
     // before the cleanup mode is checked.
-    let prefix = match last_config_entry(dir, r"^core\.comment(char|string)$")? {
+    let pattern = if modern {
+        r"^core\.comment(char|string)$"
+    } else {
+        r"^core\.commentchar$"
+    };
+    let prefix = match last_config_entry(dir, pattern)? {
         None => Some("#".to_string()),
         Some((key, None)) => return Err(format!("missing value for '{key}'")),
+        Some((_, Some(value))) if value.eq_ignore_ascii_case("auto") => None,
         Some((key, Some(value))) => {
+            if !modern && value.len() != 1 {
+                return Err("core.commentChar should only be one character".to_string());
+            }
             if value.is_empty() {
                 return Err(format!("{key} must have at least one character"));
             }
             if value.contains('\n') {
                 return Err(format!("{key} cannot contain newline"));
             }
-            if value.eq_ignore_ascii_case("auto") {
-                None
-            } else {
-                Some(value)
-            }
+            Some(value)
         }
     };
-    match last_config_entry(dir, r"^commit\.cleanup$")? {
-        None => Ok(prefix),
-        Some((key, None)) => Err(format!("missing value for '{key}'")),
+    let cleanup = match last_config_entry(dir, r"^commit\.cleanup$")? {
+        None => "strip".to_string(),
+        Some((key, None)) => return Err(format!("missing value for '{key}'")),
         Some((_, Some(mode))) => match mode.as_str() {
             // A template is loaded for the editor, where `default` strips.
-            "default" | "strip" => Ok(prefix),
-            "whitespace" | "verbatim" | "scissors" => Ok(None),
-            _ => Err(format!("Invalid cleanup mode {mode}")),
+            "default" | "strip" => "strip".to_string(),
+            "whitespace" | "verbatim" | "scissors" => mode,
+            _ => return Err(format!("Invalid cleanup mode {mode}")),
         },
-    }
+    };
+    Ok((prefix, cleanup))
 }
 
 /// `s` without the one line ending git prints after a value (`\n` or

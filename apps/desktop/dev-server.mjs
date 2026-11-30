@@ -6125,36 +6125,44 @@ async function handleRequest(req, res) {
       return { entry: { key: last.slice(0, nl), value: last.slice(nl + 1) } };
     }
 
-    // As Rust's `comment_prefix_inner`: what starts the template lines `git
-    // commit` strips, read where the template's path was; null when it strips
-    // none. `core.commentChar` and `core.commentString` are aliases, the last
-    // one set wins (git 2.45+ rules); `#` when unset, null for `auto` (any
-    // case) or a `commit.cleanup` that keeps comments; git's error for a
-    // value it refuses. -> { prefix: string | null } | { error }
-    function devCommentPrefix(dir) {
-      const c = devLastConfigEntry(dir, "^core\\.comment(char|string)$");
+    // As Rust's `template_cleanup_inner`: the comment prefix and the cleanup
+    // mode `git commit` applies to an edited template, read where the
+    // template's path was. From git 2.45 `core.commentChar` and
+    // `core.commentString` are aliases, the last one set wins; an older git
+    // reads `core.commentChar` only, one byte long. `#` when unset, null for
+    // `auto` (any case); cleanup `strip` (for `default` or unset too),
+    // `whitespace`, `verbatim` or `scissors`; git's error for a value it
+    // refuses. -> { prefix: string | null, cleanup } | { error }
+    async function devTemplateCleanup(dir) {
+      const v = await combinedGitVersion();
+      const modern = v === null || v[0] > 2 || (v[0] === 2 && v[1] >= 45);
+      const c = devLastConfigEntry(dir, modern ? "^core\\.comment(char|string)$" : "^core\\.commentchar$");
       if (c.error !== undefined) return c;
       let prefix = "#";
       if (c.entry) {
         const { key, value } = c.entry;
         if (value === null) return { error: `missing value for '${key}'` };
-        if (value === "") return { error: `${key} must have at least one character` };
-        if (value.includes("\n")) return { error: `${key} cannot contain newline` };
-        prefix = /^auto$/i.test(value) ? null : value;
+        if (/^auto$/i.test(value)) prefix = null;
+        else {
+          if (!modern && Buffer.byteLength(value) !== 1) return { error: "core.commentChar should only be one character" };
+          if (value === "") return { error: `${key} must have at least one character` };
+          if (value.includes("\n")) return { error: `${key} cannot contain newline` };
+          prefix = value;
+        }
       }
       const m = devLastConfigEntry(dir, "^commit\\.cleanup$");
       if (m.error !== undefined) return m;
-      if (!m.entry) return { prefix };
+      if (!m.entry) return { prefix, cleanup: "strip" };
       const { key, value: mode } = m.entry;
       if (mode === null) return { error: `missing value for '${key}'` };
       // A template is loaded for the editor, where `default` strips.
-      if (mode === "default" || mode === "strip") return { prefix };
-      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix: null };
+      if (mode === "default" || mode === "strip") return { prefix, cleanup: "strip" };
+      if (mode === "whitespace" || mode === "verbatim" || mode === "scissors") return { prefix, cleanup: mode };
       return { error: `Invalid cleanup mode ${mode}` };
     }
 
     // POST /api/read-commit-template  { cwd }
-    //   -> { content: null } when unset, else { content, commentPrefix }
+    //   -> { content: null } when unset, else { content, commentPrefix, cleanup }
     // Mirrors commands::read::read_commit_template: the path comes from git
     // config, never from the client, and only a small regular file is read.
     if (url.pathname === "/api/read-commit-template" && req.method === "POST") {
@@ -6187,9 +6195,9 @@ async function handleRequest(req, res) {
         } catch {
           return jsonResponse(req, res, { error: `Failed to read commit template ${path}: stream did not contain valid UTF-8` }, 400);
         }
-        const comment = devCommentPrefix(found.configDir);
-        if (comment.error !== undefined) return jsonResponse(req, res, { error: comment.error }, 400);
-        return jsonResponse(req, res, { content, commentPrefix: comment.prefix });
+        const how = await devTemplateCleanup(found.configDir);
+        if (how.error !== undefined) return jsonResponse(req, res, { error: how.error }, 400);
+        return jsonResponse(req, res, { content, commentPrefix: how.prefix, cleanup: how.cleanup });
       } catch (e) {
         return jsonResponse(req, res, { error: `Failed to read commit template ${path}: ${e.message}` }, 400);
       } finally {

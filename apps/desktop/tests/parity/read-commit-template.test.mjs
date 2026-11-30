@@ -83,7 +83,7 @@ describe("parity: read-commit-template", () => {
     execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Subject\n\n# Why:\n# Refs: #\n", commentPrefix: "#" } });
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n\n# Why:\n# Refs: #\n", commentPrefix: "#", cleanup: "strip" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -92,7 +92,7 @@ describe("parity: read-commit-template", () => {
     const cwd = repoWithTemplate("~/.gitmessage");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "From home\n", commentPrefix: "#" } });
+    expect(node).toEqual({ ok: true, value: { content: "From home\n", commentPrefix: "#", cleanup: "strip" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -144,7 +144,7 @@ describe("parity: read-commit-template", () => {
     for (const at of [cwd, sub]) {
       const rust = probe(at);
       const node = await nodeReadTemplate(dev, at);
-      expect(node).toEqual({ ok: true, value: { content: "Relative\n", commentPrefix: "#" } });
+      expect(node).toEqual({ ok: true, value: { content: "Relative\n", commentPrefix: "#", cleanup: "strip" } });
       expect(rust).toMatchObject({ ok: true, value: node.value });
     }
   });
@@ -169,7 +169,7 @@ describe("parity: read-commit-template", () => {
     execFileSync("git", ["-C", cwd, "config", "commit.template", path]);
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n", commentPrefix: "#" } });
+    expect(node).toEqual({ ok: true, value: { content: "\ufeffWith BOM\n", commentPrefix: "#", cleanup: "strip" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -284,7 +284,7 @@ describe("parity: read-commit-template", () => {
     writeFileSync(join(cwd, " spaced.txt"), "Spaced\n", "utf-8");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Spaced\n", commentPrefix: "#" } });
+    expect(node).toEqual({ ok: true, value: { content: "Spaced\n", commentPrefix: "#", cleanup: "strip" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -298,7 +298,7 @@ describe("parity: read-commit-template", () => {
     writeFileSync(join(cwd, ".gitmessage"), "Trailing space\n", "utf-8");
     const rust = probe(cwd);
     const node = await nodeReadTemplate(dev, cwd);
-    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n", commentPrefix: "#" } });
+    expect(node).toEqual({ ok: true, value: { content: "Trailing space\n", commentPrefix: "#", cleanup: "strip" } });
     expect(rust).toMatchObject({ ok: true, value: node.value });
   });
 
@@ -310,7 +310,7 @@ describe("parity: read-commit-template", () => {
     for (const at of [cwd, sub]) {
       const rust = probe(at);
       const node = await nodeReadTemplate(dev, at);
-      expect(node).toEqual({ ok: true, value: { content: "Optional\n", commentPrefix: "#" } });
+      expect(node).toEqual({ ok: true, value: { content: "Optional\n", commentPrefix: "#", cleanup: "strip" } });
       expect(rust).toMatchObject({ ok: true, value: node.value });
     }
   });
@@ -329,27 +329,29 @@ describe("parity: read-commit-template", () => {
     return cwd;
   }
 
-  for (const [label, pairs, prefix] of [
-    ["core.commentChar", [["core.commentChar", ";"]], ";"],
-    ["a core.commentString of several characters", [["core.commentString", "//"]], "//"],
-    ["the last of the two aliases (commentString set last)", [["core.commentChar", ";"], ["core.commentString", "//"]], "//"],
-    ["the last of the two aliases (commentChar set last)", [["core.commentString", "//"], ["core.commentChar", ";"]], ";"],
-    ["the last of a key set twice", [["core.commentChar", ";"], ["core.commentChar", "%"]], "%"],
-    ["a value with leading spaces, kept", [["core.commentString", "  ;"]], "  ;"],
-    ["auto, as null", [["core.commentChar", "auto"]], null],
-    ["AUTO, as null too", [["core.commentString", "AUTO"]], null],
-    ["commit.cleanup=strip", [["core.commentChar", ";"], ["commit.cleanup", "strip"]], ";"],
-    ["commit.cleanup=default", [["commit.cleanup", "default"]], "#"],
-    ["commit.cleanup=whitespace, which keeps comments: null", [["core.commentChar", ";"], ["commit.cleanup", "whitespace"]], null],
-    ["commit.cleanup=verbatim: null", [["commit.cleanup", "verbatim"]], null],
-    ["commit.cleanup=scissors: null", [["commit.cleanup", "scissors"]], null],
-    ["the last commit.cleanup set", [["commit.cleanup", "verbatim"], ["commit.cleanup", "strip"]], "#"],
+  for (const [label, pairs, prefix, cleanup] of [
+    ["core.commentChar", [["core.commentChar", ";"]], ";", "strip"],
+    ["a core.commentString of several characters", [["core.commentString", "//"]], "//", "strip"],
+    ["the last of the two aliases (commentString set last)", [["core.commentChar", ";"], ["core.commentString", "//"]], "//", "strip"],
+    ["the last of the two aliases (commentChar set last)", [["core.commentString", "//"], ["core.commentChar", ";"]], ";", "strip"],
+    ["the last of a key set twice", [["core.commentChar", ";"], ["core.commentChar", "%"]], "%", "strip"],
+    ["a value with leading spaces, kept", [["core.commentString", "  ;"]], "  ;", "strip"],
+    ["auto, as null", [["core.commentChar", "auto"]], null, "strip"],
+    ["AUTO, as null too", [["core.commentString", "AUTO"]], null, "strip"],
+    ["commit.cleanup=strip", [["core.commentChar", ";"], ["commit.cleanup", "strip"]], ";", "strip"],
+    ["commit.cleanup=default, as strip", [["commit.cleanup", "default"]], "#", "strip"],
+    ["commit.cleanup=whitespace", [["core.commentChar", ";"], ["commit.cleanup", "whitespace"]], ";", "whitespace"],
+    ["commit.cleanup=verbatim", [["commit.cleanup", "verbatim"]], "#", "verbatim"],
+    ["commit.cleanup=scissors", [["commit.cleanup", "scissors"]], "#", "scissors"],
+    ["the last commit.cleanup set", [["commit.cleanup", "verbatim"], ["commit.cleanup", "strip"]], "#", "strip"],
   ]) {
-    it(`answers the comment prefix from ${label} on both sides`, async () => {
+    // `core.commentString` is git 2.45+: an older git ignores it (both sides do too).
+    const needsCommentString = pairs.some(([key]) => key === "core.commentString");
+    it.skipIf(needsCommentString && !gitHasCommentString)(`answers the comment prefix and cleanup from ${label} on both sides`, async () => {
       const cwd = repoWithCommentConfig(pairs);
       const rust = probe(cwd);
       const node = await nodeReadTemplate(dev, cwd);
-      expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: prefix } });
+      expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: prefix, cleanup } });
       expect(rust.ok, rust.error).toBe(true);
       expect(rust.value).toEqual(node.value);
     });
@@ -361,7 +363,7 @@ describe("parity: read-commit-template", () => {
     mkdirSync(sub);
     const rust = probe(sub);
     const node = await nodeReadTemplate(dev, sub);
-    expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: ";" } });
+    expect(node).toEqual({ ok: true, value: { content: "Subject\n", commentPrefix: ";", cleanup: "strip" } });
     expect(rust.ok, rust.error).toBe(true);
     expect(rust.value).toEqual(node.value);
   });

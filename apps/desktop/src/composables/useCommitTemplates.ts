@@ -56,6 +56,18 @@ export function removeTemplate(id: string): void {
 }
 
 /**
+ * Where `git commit --cleanup=scissors` cuts `content` (git's
+ * `wt_status_locate_end`): at the first line that is exactly the scissors
+ * line, its line ending included; the whole length when there is none.
+ */
+function scissorsEnd(content: string, prefix: string): number {
+  const line = `\n${prefix} ------------------------ >8 ------------------------\n`;
+  if (content.startsWith(line.slice(1))) return 0;
+  const at = content.indexOf(line);
+  return at < 0 ? content.length : at + 1;
+}
+
+/**
  * Import the repo's git commit.template file as a new GitWand template.
  * The backend resolves the path from git config and reads the file.
  * No-op if commit.template is not configured.
@@ -66,14 +78,19 @@ export async function importFromGitMessage(cwd: string): Promise<string | null> 
   if (template === null) return null;
 
   // Parse: first non-comment, non-empty line = subject; rest = body
-  // CRLF too (a template saved on Windows). Comment lines are those `git
-  // commit` strips: starting with the repo's comment prefix (`#` unless
-  // `core.commentChar` says otherwise; none for `auto`, or when
-  // `commit.cleanup` keeps comments).
-  const prefix = template.commentPrefix;
-  const lines = template.content
+  // CRLF too (a template saved on Windows). As `git commit` cleans an
+  // edited template: `scissors` cuts at the scissors line, `strip` drops the
+  // lines starting with the repo's comment prefix (`#` unless
+  // `core.commentChar` says otherwise); `whitespace` and `verbatim` keep
+  // them, and so does `auto` (no prefix).
+  const { commentPrefix: prefix, cleanup } = template;
+  const content =
+    cleanup === "scissors" && prefix !== null
+      ? template.content.slice(0, scissorsEnd(template.content, prefix))
+      : template.content;
+  const lines = content
     .split(/\r?\n/)
-    .filter((l) => prefix === null || !l.startsWith(prefix));
+    .filter((l) => cleanup !== "strip" || prefix === null || !l.startsWith(prefix));
   const nonEmpty = lines.findIndex((l) => l.trim().length > 0);
   const subject = nonEmpty >= 0 ? lines[nonEmpty].trimEnd() : "";
   const body = lines

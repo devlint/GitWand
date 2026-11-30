@@ -7,12 +7,14 @@ vi.mock("../../utils/backend", () => ({
 
 import { importFromGitMessage, findTemplate } from "../useCommitTemplates";
 
-/** Import a template whose comment prefix is `commentPrefix`. */
-async function imported(content: string, commentPrefix: string | null) {
-  readCommitTemplate.mockResolvedValue({ content, commentPrefix });
+/** Import a template with this comment prefix and cleanup mode. */
+async function imported(content: string, commentPrefix: string | null, cleanup = "strip") {
+  readCommitTemplate.mockResolvedValue({ content, commentPrefix, cleanup });
   const id = await importFromGitMessage("/repo");
   return findTemplate(id!);
 }
+
+const SCISSORS = "------------------------ >8 ------------------------";
 
 describe("importFromGitMessage", () => {
   beforeEach(() => {
@@ -44,9 +46,38 @@ describe("importFromGitMessage", () => {
     expect(tmpl?.body).toBe("/ kept\nBody");
   });
 
-  it("keeps every line when git strips none (auto, or a cleanup mode that keeps comments)", async () => {
+  it("keeps every line with core.commentChar=auto", async () => {
     const tmpl = await imported("# Subject hint\n\n; body\n", null);
     expect(tmpl?.subject).toBe("# Subject hint");
     expect(tmpl?.body).toBe("; body");
+  });
+
+  it.each(["whitespace", "verbatim"])("keeps comment lines with commit.cleanup=%s", async (cleanup) => {
+    const tmpl = await imported("# hint\nSubject\n\nBody\n", "#", cleanup);
+    expect(tmpl?.subject).toBe("# hint");
+    expect(tmpl?.body).toBe("Subject\n\nBody");
+  });
+
+  it("with commit.cleanup=scissors, keeps comments and cuts at the scissors line", async () => {
+    const tmpl = await imported(`Subject\n\n# hint\nBody\n# ${SCISSORS}\nDo not include\n`, "#", "scissors");
+    expect(tmpl?.subject).toBe("Subject");
+    expect(tmpl?.body).toBe("# hint\nBody");
+  });
+
+  it("cuts at a scissors line written with the repo's comment prefix only", async () => {
+    const tmpl = await imported(`Subject\n# ${SCISSORS}\nKept\n; ${SCISSORS}\nCut\n`, ";", "scissors");
+    expect(tmpl?.body).toBe(`# ${SCISSORS}\nKept`);
+  });
+
+  it("does not cut at a scissors line git does not see as one (CRLF, no line end, auto)", async () => {
+    expect((await imported(`Subject\r\n# ${SCISSORS}\r\nKept\r\n`, "#", "scissors"))?.body).toBe(`# ${SCISSORS}\nKept`);
+    expect((await imported(`Subject\n# ${SCISSORS}`, "#", "scissors"))?.body).toBe(`# ${SCISSORS}`);
+    expect((await imported(`Subject\n# ${SCISSORS}\nKept\n`, null, "scissors"))?.body).toBe(`# ${SCISSORS}\nKept`);
+  });
+
+  it("cuts everything when the template starts with the scissors line", async () => {
+    const tmpl = await imported(`# ${SCISSORS}\nSubject\n`, "#", "scissors");
+    expect(tmpl?.subject).toBe("");
+    expect(tmpl?.body).toBe("");
   });
 });
