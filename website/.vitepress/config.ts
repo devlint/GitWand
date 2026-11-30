@@ -11,8 +11,6 @@ import { applyAdventMeta, applyShareImage } from './advent-page'
 // to ignore the site's lastmod altogether, so these pages get none
 // (collected in transformPageData, applied in sitemap.transformItems).
 const componentPages = new Set<string>()
-/** Each page's git date, moved out of the page data (see `lastUpdated`). */
-const lastmods = new Map<string, number>()
 
 /** The sidebar label of the page at `url` (https://gitwand.app/…), if any. */
 function sidebarLabel(siteConfig: { site: { themeConfig: any } }, url: string): string | undefined {
@@ -76,33 +74,32 @@ export default defineConfig({
   // signal of which pages changed. lastUpdated takes each page's date from its
   // last git commit (deploy-website.yml checks out with fetch-depth: 0, so the
   // full history is there) and the sitemap plugin writes it as <lastmod>.
-  // The default theme would also print it under every doc page (and render a
-  // footer, empty on pages that have none): transformPageData moves the date
-  // into `lastmods` for the sitemap and removes it from the page.
+  // The sitemap computes that date on its own; transformPageData removes it
+  // from the page data, or the default theme would print it under every doc
+  // page (and render a footer, empty on pages that have none).
   lastUpdated: true,
 
   sitemap: {
     hostname: 'https://gitwand.app',
     transformItems(items) {
       return items.map((item) => {
-        const { lastmod: _unused, ...rest } = item
-        const date = lastmods.get(item.url)
-        if (componentPages.has(item.url) || !date) return rest
-        return { ...rest, lastmod: new Date(date).toISOString() }
+        if (!componentPages.has(item.url)) return item
+        const { lastmod: _dropped, ...rest } = item
+        return rest
       })
     },
   },
 
   head: [
-    // Usual order: the ICO (a single 32 px image) with sizes="32x32" first
-    // (crawlers and old browsers ask for /favicon.ico, which was a 404), then
-    // the SVG, which browsers that read it prefer since it declares no fixed
-    // size. Google Search shows a site icon only from a square bitmap whose
-    // side is a multiple of 48 px: the 192 px PNG.
+    // Usual pair: the ICO (a single 32 px image, sizes="32x32"; crawlers and
+    // old browsers ask for /favicon.ico, which was a 404), then the SVG, which
+    // browsers that read it use for tabs. Google Search shows a site icon only
+    // from a square bitmap whose side is a multiple of 48 px; it also reads
+    // apple-touch-icon, which is therefore 192 px (iOS scales it) rather than a
+    // third rel="icon" that browsers could pick for tabs over the SVG.
     ['link', { rel: 'icon', href: '/favicon.ico', sizes: '32x32' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
-    ['link', { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/favicon-192.png' }],
-    ['link', { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }],
+    ['link', { rel: 'apple-touch-icon', sizes: '192x192', href: '/apple-touch-icon.png' }],
     // Typographie du thème Nocturne : Inter pour le texte, JetBrains Mono pour
     // tout ce qui cite du code (terminal, diffs, étiquettes, tableaux).
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
@@ -228,8 +225,7 @@ export default defineConfig({
 
     // Same form as the sitemap's item.url (cleanUrls: no extension, index → dir/).
     const sitemapUrl = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
-    if (pageData.lastUpdated) lastmods.set(sitemapUrl, pageData.lastUpdated)
-    delete pageData.lastUpdated
+    delete pageData.lastUpdated // shown nowhere; the sitemap has its own (see lastUpdated)
 
     if (pageData.frontmatter.layout === 'page' || pageData.frontmatter.layout === 'home') {
       componentPages.add(sitemapUrl)
