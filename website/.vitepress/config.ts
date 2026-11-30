@@ -9,7 +9,9 @@ import { applyAdventMeta, applyShareImage } from './advent-page'
 // component, the blog posts, the advent data… none of which their .md file's
 // git date shows. A <lastmod> that does not track the content teaches Google
 // to ignore the site's lastmod altogether, so these pages get none
-// (collected in transformPageData, applied in sitemap.transformItems).
+// (collected in transformPageData, applied in sitemap.transformItems). A page
+// with the doc layout that renders such a component says `lastUpdated: false`
+// in its frontmatter (compare/index.md).
 const componentPages = new Set<string>()
 
 /** The sidebar label of the page at `url` (https://gitwand.app/…), if any. */
