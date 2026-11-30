@@ -1,8 +1,30 @@
 import { defineConfig } from 'vitepress'
 import { extractFaq } from './seo'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
 import { applyAdventMeta, applyShareImage } from './advent-page'
 
+
+// Pages drawn by a Vue component of the theme (`layout: page`: the home page,
+// /features, /conflict-engine…) change when the component does, which their
+// .md file's git date does not show. Their sitemap <lastmod> is the latest of
+// that date and the theme's last commit (collected in transformPageData, read
+// in sitemap.transformItems).
+const componentPages = new Set<string>()
+let themeDate: string | null | undefined
+function lastThemeCommit(): string | null {
+  if (themeDate !== undefined) return themeDate
+  try {
+    const out = execFileSync('git', ['log', '-1', '--format=%cI', '--', '.'], {
+      cwd: fileURLToPath(new URL('./theme', import.meta.url)),
+      encoding: 'utf8',
+    }).trim()
+    themeDate = out ? new Date(out).toISOString() : null
+  } catch {
+    themeDate = null
+  }
+  return themeDate
+}
 
 export default defineConfig({
   title: 'GitWand',
@@ -54,14 +76,26 @@ export default defineConfig({
 
   sitemap: {
     hostname: 'https://gitwand.app',
+    transformItems(items) {
+      const theme = lastThemeCommit()
+      if (!theme) return items
+      return items.map((item) => {
+        if (!componentPages.has(item.url)) return item
+        const page = item.lastmod ? new Date(item.lastmod).toISOString() : null
+        return { ...item, lastmod: page && page > theme ? page : theme }
+      })
+    },
   },
 
   head: [
+    // Usual order: the ICO with sizes="32x32" first (crawlers and old browsers
+    // ask for /favicon.ico, which was a 404), then the SVG, which browsers that
+    // read it prefer since it declares no fixed size. Google Search shows a site
+    // icon only from a square bitmap whose side is a multiple of 48 px: the
+    // 192 px PNG.
+    ['link', { rel: 'icon', href: '/favicon.ico', sizes: '32x32' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
-    // Google Search shows a site icon only from a square bitmap whose side is a
-    // multiple of 48 px, and crawlers that ask for /favicon.ico got a 404.
     ['link', { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/favicon-192.png' }],
-    ['link', { rel: 'icon', href: '/favicon.ico', sizes: '16x16 32x32 48x48' }],
     ['link', { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }],
     // Typographie du thème Nocturne : Inter pour le texte, JetBrains Mono pour
     // tout ce qui cite du code (terminal, diffs, étiquettes, tableaux).
@@ -186,6 +220,11 @@ export default defineConfig({
     applyAdventMeta(pageData)
     applyShareImage(pageData)
 
+    if (pageData.frontmatter.layout === 'page' || pageData.frontmatter.layout === 'home') {
+      // Same form as the sitemap's item.url (cleanUrls: no extension, index → dir/).
+      componentPages.add(pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, ''))
+    }
+
     // VitePress appends " | GitWand" to every title, so a title that already
     // names GitWand read "Getting Started — GitWand | GitWand" (half the site,
     // seen in the Search Console pass). Such a title is used as is.
@@ -238,7 +277,9 @@ export default defineConfig({
         itemListElement.push({
           '@type': 'ListItem',
           position: 3,
-          name: pageData.title || pageData.frontmatter.title,
+          // A page whose title is written for search results (long) can name
+          // its crumb with `breadcrumb:` in its frontmatter.
+          name: pageData.frontmatter.breadcrumb || pageData.title || pageData.frontmatter.title,
           item: canonicalUrl,
         })
       }

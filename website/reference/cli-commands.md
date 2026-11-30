@@ -1,5 +1,5 @@
 ---
-title: 'GitWand CLI commands reference — resolve, check, explain'
+title: 'GitWand CLI commands reference — resolve, status, conventions'
 description: 'Complete reference for every GitWand CLI command: arguments, options, output formats and exit codes for scripting and CI pipelines.'
 ---
 

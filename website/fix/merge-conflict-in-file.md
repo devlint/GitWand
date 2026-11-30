@@ -4,7 +4,7 @@ description: 'Git stopped mid-merge with "CONFLICT (content): Merge conflict in"
 head:
   - - meta
     - property: og:title
-      content: "CONFLICT (content): Merge conflict in <file> — how to fix it"
+      content: "CONFLICT (content): Merge conflict in [file] — how to fix it"
   - - meta
     - property: og:description
       content: What git actually did to your files, how to read the markers, and the four ways out — with the commands.

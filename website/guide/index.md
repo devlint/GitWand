@@ -13,7 +13,7 @@ GitWand is one conflict engine behind four entry points. Start with [Getting Sta
 |---|---|
 | [Getting Started](/guide/getting-started) | Install the desktop app, the CLI or the VS Code extension on macOS, Linux or Windows |
 | [Desktop app](/guide/desktop) | The native Git client: diffs, hunk staging, Git Tree, branches, worktrees, PR review |
-| [CLI](/guide/cli) | `gitwand resolve`, `check` and `explain` in a terminal, a Git hook or CI, with exit codes |
+| [CLI](/guide/cli) | `gitwand resolve` and `status` in a terminal, a Git hook or CI, with exit codes; `conventions` to derive policies from a repo's history |
 | [VS Code extension](/guide/vscode) | Conflicted hunks as CodeLens and diagnostics, resolved in one click |
 | [MCP server](/guide/mcp) | Conflict resolution for Claude Code, Cursor, Windsurf and any MCP client |
 | [AI integrations](/guide/ai) | Claude Code, the Anthropic API, OpenAI-compatible endpoints or Ollama for commit messages, PR descriptions and explanations |
