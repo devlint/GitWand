@@ -816,6 +816,26 @@ describe("Dockerfile — ordre des stages", () => {
     expect(result.mergedContent).toBe([...stageB, ...stageA("A=1"), ...stageC].join("\n"));
   });
 
+  it("un bloc sans FROM en tête ajouté des deux côtés, absent de la base : moteur textuel", () => {
+    const input = dockerHunk([`ENV A=1`, `FROM n`], [`FROM n`], [`ENV A=2`, `FROM n`]);
+    const result = resolve(input, "Dockerfile");
+    expect(result.resolutions[0]?.resolutionReason ?? "").not.toMatch(/Dockerfile merged by stage/);
+    expect(result.mergedContent ?? "").not.toBe([`ENV A=2`, `FROM n`].join("\n"));
+  });
+
+  it("theirs réordonne, chaque côté ajoute un stage en fin : chacun après ses prédécesseurs, ours d'abord", () => {
+    const stageC = [`FROM n AS c`, `COPY --from=b /x /x`];
+    const stageT = [`FROM n AS t`, `RUN t`];
+    const input = dockerHunk(
+      [...stageA("A=1"), ...stageB, ...stageC],
+      [...stageA("A=1"), ...stageB],
+      [...stageB, ...stageA("A=1"), ...stageT],
+    );
+    const result = resolve(input, "Dockerfile");
+    expect(result.stats.autoResolved).toBe(1);
+    expect(result.mergedContent).toBe([...stageB, ...stageA("A=1"), ...stageC, ...stageT].join("\n"));
+  });
+
   it("le bloc sans FROM en tête n'est pas apparié à un stage sans alias de l'autre côté", () => {
     const input = dockerHunk(
       [`RUN x2`, ...stageA("A=1")],

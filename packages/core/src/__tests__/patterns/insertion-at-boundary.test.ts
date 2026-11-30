@@ -302,11 +302,12 @@ describe("insertion_at_boundary : chaque insertion garde sa position", () => {
     expect(result.resolutions[0].resolvedLines).toEqual(["}", "X", "A", "}"]);
   });
 
-  it("diff2 : une ligne ajoutée par theirs dont le texte est déjà dans ours (aligné) n'est pas perdue", () => {
+  it("diff2 : une ligne ajoutée par theirs dont le texte est déjà dans ours (aligné) : ni perdue ni recopiée en silence", () => {
     const input = conflict(["A", "foo", "B"], null, ["A", "foo", "B", "C", "foo"]);
     const result = resolve(input, "list.txt", { minConfidence: "medium" });
     expect(result.hunks[0].type).toBe("insertion_at_boundary");
-    expect(result.resolutions[0].resolvedLines).toEqual(["A", "foo", "B", "C", "foo"]);
+    expect(result.resolutions[0].autoResolved).toBe(false);
+    expect(result.resolutions[0].resolvedLines).toBeNull();
   });
 
   it("diff2 : la ligne que seul theirs a ajoutée garde sa position", () => {

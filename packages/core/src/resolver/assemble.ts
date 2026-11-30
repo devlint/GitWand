@@ -42,18 +42,22 @@ function insertionsByGap(base: string[], side: string[]): string[][] | null {
  * Union de deux versions sans base : les lignes alignées par la LCS servent
  * d'ancres, et entre deux ancres on garde ce que seul ours a puis ce que seul
  * theirs a. Une ligne de theirs hors LCS qui correspond à une ligne de ours
- * elle aussi hors LCS (la même ligne, déplacée) n'est pas recopiée ; le compte
- * est un multiset, pour qu'un second `}` ajouté par theirs ne se perde pas
- * parce que ours a déjà un `}` ailleurs (aligné, lui).
+ * elle aussi hors LCS (la même ligne, déplacée) n'est pas recopiée (compte en
+ * multiset). Une ligne de theirs hors LCS dont le texte n'est dans ours qu'à
+ * des lignes alignées (un second `}`, une ligne répétée) est ambiguë sans
+ * base : vraie insertion (la perdre) ou doublon (la recopier) ? `null` —
+ * résolution manuelle plutôt que l'un ou l'autre en silence.
  */
-function positionalUnion(ours: string[], theirs: string[]): string[] {
+function positionalUnion(ours: string[], theirs: string[]): string[] | null {
   const pairs = lcs(ours, theirs);
   const matchedOurs = new Set(pairs.map(([oi]) => oi));
+  const oursText = new Set(ours);
   const oursUnmatched = new Map<string, number>();
   ours.forEach((l, k) => {
     if (!matchedOurs.has(k)) oursUnmatched.set(l, (oursUnmatched.get(l) ?? 0) + 1);
   });
   const out: string[] = [];
+  let ambiguous = false;
   let i = 0;
   let j = 0;
   const flush = (oi: number, tj: number): void => {
@@ -61,6 +65,7 @@ function positionalUnion(ours: string[], theirs: string[]): string[] {
     for (; j < tj; j++) {
       const n = oursUnmatched.get(theirs[j]) ?? 0;
       if (n > 0) oursUnmatched.set(theirs[j], n - 1);
+      else if (oursText.has(theirs[j])) ambiguous = true;
       else out.push(theirs[j]);
     }
   };
@@ -70,7 +75,7 @@ function positionalUnion(ours: string[], theirs: string[]): string[] {
     j++;
   }
   flush(ours.length, theirs.length);
-  return out;
+  return ambiguous ? null : out;
 }
 
 /**
@@ -166,7 +171,14 @@ export function assembleResolution(
         // ours/theirs) servent d'ancres ; entre deux ancres, ce que seul ours
         // a, puis ce que seul theirs a — sauf les lignes de theirs déjà
         // présentes ailleurs dans ours (pas de doublon, comme avant).
-        merged = positionalUnion(hunk.oursLines, hunk.theirsLines);
+        const union = positionalUnion(hunk.oursLines, hunk.theirsLines);
+        if (!union) {
+          return {
+            lines: null,
+            reason: "Pure insertions (diff2 heuristic): theirs adds a line whose text ours already has elsewhere; without a base, keeping it may duplicate it and dropping it may lose it. Manual resolution required.",
+          };
+        }
+        merged = union;
       }
       return {
         lines: merged,

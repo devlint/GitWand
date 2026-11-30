@@ -519,9 +519,10 @@ export function tryResolveDockerfileConflict(
   // position parmi les stages sans alias. Le bloc sans FROM en tête du hunk
   // (la suite du stage ouvert avant le hunk) a sa propre clé, `lead` : apparié
   // à un stage sans alias de l'autre côté, il pourrait sortir après un stage
-  // nommé, dans un autre stage de build que le sien ; d'un seul côté, les
-  // comptes de stages sans alias diffèrent et c'est le moteur textuel. Il est
-  // premier partout où il existe, donc toujours placé en tête. Ne JAMAIS
+  // nommé, dans un autre stage de build que le sien. Il compte avec les stages
+  // positionnels (cf. `positionalShape`) : présent d'un côté ou dans la base
+  // seulement, c'est le moteur textuel. Il est premier partout où il existe,
+  // donc toujours placé en tête. Ne JAMAIS
   // apparier par l'image : un FROM modifié des deux côtés (node:20 vs
   // node:22) ne s'apparierait pas et les deux stages seraient gardés.
   const stageKeys = (stages: Instruction[][]): string[] => {
@@ -536,10 +537,12 @@ export function tryResolveDockerfileConflict(
   const theirsKeys = stageKeys(theirsStages);
 
   // L'appariement par position n'a de sens que si les deux côtés ont le même
-  // nombre de stages sans alias. Sinon (stage ajouté d'un côté, alias ajouté ou
-  // retiré d'un côté) on ne sait pas qui correspond à qui : moteur textuel.
-  const countUnaliased = (keys: string[]) => keys.filter((k) => k.startsWith("#")).length;
-  if (countUnaliased(oursKeys) !== countUnaliased(theirsKeys)) {
+  // nombre de stages sans alias, et tous deux un bloc sans FROM en tête ou
+  // aucun. Sinon (stage ajouté d'un côté, alias ajouté ou retiré d'un côté) on
+  // ne sait pas qui correspond à qui : moteur textuel.
+  const positionalShape = (keys: string[]) =>
+    `${keys.includes("lead") ? "lead+" : ""}${keys.filter((k) => k.startsWith("#")).length}`;
+  if (positionalShape(oursKeys) !== positionalShape(theirsKeys)) {
     return {
       lines: null,
       reason: "[dockerfile] The two sides do not have the same unaliased stages, so they cannot be paired; falling back to the textual engine.",
@@ -557,10 +560,10 @@ export function tryResolveDockerfileConflict(
   if (baseHasInstructions) {
     const baseStages = splitByStage(parseDockerfileInstructions(baseLines));
     const baseKeys = stageKeys(baseStages);
-    // Une base qui n'a pas les mêmes stages sans alias ne s'apparie pas ; la
-    // fusion sans base (diff2) perdrait un changement d'un seul côté au profit
-    // de « prefer theirs » : moteur textuel.
-    if (countUnaliased(baseKeys) !== countUnaliased(oursKeys)) {
+    // Une base qui n'a pas les mêmes stages sans alias (ni le même bloc sans
+    // FROM en tête) ne s'apparie pas ; la fusion sans base (diff2) perdrait un
+    // changement d'un seul côté au profit de « prefer theirs » : moteur textuel.
+    if (positionalShape(baseKeys) !== positionalShape(oursKeys)) {
       return {
         lines: null,
         reason: "[dockerfile] The base does not have the same unaliased stages as the two sides, falling back to the textual engine.",

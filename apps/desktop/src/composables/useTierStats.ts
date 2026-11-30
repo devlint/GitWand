@@ -61,29 +61,32 @@ function save(data: TierStatsData): void {
 // ─── État module (singleton, pattern stores du projet) ─────────────
 let data = ref<TierStatsData>(load());
 
-/**
- * Types comptés ensemble dans l'empreinte : depuis le lot E, un hunk fusionné
- * par un résolveur de format sous le fallback LLM compte `format_semantic`
- * au lieu de `llm_proposed`. Sans ce regroupement, un fichier déjà enregistré
- * sous l'ancien compte aurait une nouvelle empreinte et serait recompté.
- */
-const FINGERPRINT_BUCKET: Partial<Record<string, string>> = {
-  format_semantic: "format_semantic|llm_proposed",
-  llm_proposed: "format_semantic|llm_proposed",
-};
-
-function fingerprint(cwd: string, path: string, stats: MergeStats): string {
-  const buckets = new Map<string, number>();
-  for (const [t, n] of Object.entries(stats.byType)) {
-    if (!(n > 0)) continue;
-    const bucket = FINGERPRINT_BUCKET[t] ?? t;
-    buckets.set(bucket, (buckets.get(bucket) ?? 0) + n);
-  }
-  const sig = [...buckets]
+function signature(byType: Partial<Record<string, number>>): string {
+  return Object.entries(byType)
+    .filter(([, n]) => (n ?? 0) > 0)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([t, n]) => `${t}:${n}`)
     .join(",");
-  return `${cwd}|${path}|${sig}`;
+}
+
+/**
+ * Empreinte d'un fichier enregistré. Depuis le lot E, un hunk fusionné par un
+ * résolveur de format sous le fallback LLM compte `format_semantic` au lieu de
+ * `llm_proposed` : les empreintes écrites depuis portent le préfixe `2|`, et
+ * celles d'avant (sans préfixe) sont reconnues sous leurs deux formes
+ * possibles — signature telle quelle, ou avec ces `format_semantic` comptés
+ * `llm_proposed`. Le repli ne vaut que pour les anciennes entrées : deux
+ * conflits réels d'un même fichier enregistrés depuis restent distincts.
+ */
+function fingerprints(cwd: string, path: string, stats: MergeStats): { fp: string; legacy: string[] } {
+  const raw = signature(stats.byType);
+  const legacy = [`${cwd}|${path}|${raw}`];
+  const fmt = stats.byType.format_semantic ?? 0;
+  if (fmt > 0) {
+    const folded = { ...stats.byType, format_semantic: 0, llm_proposed: (stats.byType.llm_proposed ?? 0) + fmt };
+    legacy.push(`${cwd}|${path}|${signature(folded)}`);
+  }
+  return { fp: `2|${cwd}|${path}|${raw}`, legacy };
 }
 
 export interface TierStatsView {
@@ -106,8 +109,8 @@ const tierStats = computed<TierStatsView>(() => {
 
 function recordFile(cwd: string, path: string, stats: MergeStats): void {
   if (stats.totalConflicts === 0) return;
-  const fp = fingerprint(cwd, path, stats);
-  if (data.value.seen.includes(fp)) return;
+  const { fp, legacy } = fingerprints(cwd, path, stats);
+  if (data.value.seen.includes(fp) || legacy.some((l) => data.value.seen.includes(l))) return;
 
   const next: TierStatsData = {
     byType: { ...data.value.byType },
