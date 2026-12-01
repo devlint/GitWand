@@ -2,7 +2,7 @@
 
 # src-tauri — Backend Rust (Tauri)
 
-Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 133 lignes, mesuré 2026-08-18) est le bootstrap : structs de données partagées, `git_binary()`, `safe_repo_path()` et le `generate_handler!` final. La logique applicative elle-même vit dans `src/commands/` : 252 `#[tauri::command]` répartis sur 16 des 18 fichiers du répertoire (22 102 lignes au total ; `mod.rs` et `curl_util.rs` n'en déclarent aucune) — voir le détail plus bas. `src/git/` (2 840 lignes) porte l'exécution git bas niveau, `src/types.rs` (1 062 lignes) les types partagés. `src/main.rs` est un entry point minimal.
+Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 977 lignes, mesuré 2026-12-01 ; chiffres à jour dans `docs/v4/app-map.md`) est le bootstrap : structs de données partagées, `git_binary()`, `safe_repo_path()` et le `generate_handler!` final. La logique applicative elle-même vit dans `src/commands/` : 349 `#[tauri::command]` répartis sur 30 modules (compte à jour dans `docs/v4/app-map.md` ; 22 102 lignes au total ; `mod.rs` et `curl_util.rs` n'en déclarent aucune) — voir le détail plus bas. `src/git/` (2 840 lignes) porte l'exécution git bas niveau, `src/types.rs` (1 062 lignes) les types partagés. `src/main.rs` est un entry point minimal.
 
 ---
 
@@ -79,7 +79,7 @@ Command::new("sh")
 1. Imports et structs de données partagées (`GitStatus`, `ConflictFile`, `CommitInfo`, etc.)
 2. `git_binary()` — résolution du chemin git configurable
 3. `safe_repo_path()` — validation des chemins
-4. `run()` (L~389) — `tauri::generate_handler![...]` qui enregistre les 252 commandes
+4. `run()` (L~389) — `tauri::generate_handler![...]` qui enregistre les 349 commandes (compte à jour dans `docs/v4/app-map.md`)
 
 Les commandes elles-mêmes vivent dans `src/commands/`, un fichier par domaine
 (mesuré 2026-08-18, `#[tauri::command]` par fichier) :
