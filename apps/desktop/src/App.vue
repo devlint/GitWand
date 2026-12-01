@@ -2323,7 +2323,6 @@ const showHelp = ref(false);
 // Mounted as a docked panel below the main content when toggled on.
 const showTerminal = ref(false);
 const termSessions = useTerminalSessions();
-const terminalPanelRef = ref<any>(null);
 
 // ─── v3.13 worktree setup tabs ───────────────────────────
 // A new worktree's `setup` runs in a read-only tab listed under `repoPath`;
@@ -5291,11 +5290,9 @@ onUnmounted(() => {
       <KeepAlive>
         <TerminalPanel
           v-if="showTerminal && repoFolderPath"
-          ref="terminalPanelRef"
           :repo-path="repoFolderPath"
           @close="showTerminal = false"
-          @new="openTerminalTab()"
-          @new-agent="(tool: string) => repoFolderPath && onLaunchAgent({ path: repoFolderPath, tool })"
+          @launch-error="reportAgentLaunchError"
           @open-sessions="showAgents = true"
           @new-ai-task="onNewAiTask"
         />

@@ -11,10 +11,13 @@
  * only the layout APIs jsdom lacks are stubbed (element sizes, animation
  * frames, ResizeObserver). `utils/backend` is mocked: no git behaviour is
  * under test, only the panel's own wiring.
+ *
+ * The last blocks mount `TerminalSurface` directly, two at once, the way the
+ * workspace shell keeps one per task with only the selected one shown.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 42),
@@ -31,10 +34,11 @@ vi.mock("../../utils/backend", () => ({
 
 import en from "../../locales/en";
 import TerminalPanel from "../TerminalPanel.vue";
+import TerminalSurface from "../terminal/TerminalSurface.vue";
 import { vTooltip } from "../../directives/tooltip";
 import { useTerminalSessions, simulateChunkForTab, __resetForTests } from "../../composables/useTerminalSessions";
 import { routeOutput, openSession, __resetOutputForTests } from "../../composables/terminalOutput";
-import { terminalClose } from "../../utils/backend";
+import { terminalClose, terminalOpen, terminalResize } from "../../utils/backend";
 
 const REPO = "/repo";
 
@@ -92,8 +96,6 @@ function mountPanel() {
       h(TerminalPanel, {
         repoPath: REPO,
         onClose: on("close"),
-        onNew: on("new"),
-        onNewAgent: on("new-agent"),
         onOpenSessions: on("open-sessions"),
         onNewAiTask: on("new-ai-task"),
         onLaunchError: on("launch-error"),
@@ -188,13 +190,26 @@ describe("TerminalPanel", () => {
       en.terminal.menuOpenCode,
       en.terminal.menuAntigravity,
     ]);
+    // The menu opens the session itself, in the panel's repo; a failed spawn
+    // goes up as launch-error.
     items[0].click();
     await settle();
     container.querySelector<HTMLElement>(".tp__new")!.click();
     await settle();
     container.querySelectorAll<HTMLElement>(".tp__menu-item")[1].click();
     await settle();
-    expect(events).toEqual([["new"], ["new-agent", "claude"]]);
+    expect(useTerminalSessions().tabsFor(REPO).map((t) => t.type)).toEqual(["shell", "claude"]);
+    expect(vi.mocked(terminalOpen).mock.calls.map((c) => [c[0], c[1].agent])).toEqual([
+      [REPO, undefined],
+      [REPO, "claude"],
+    ]);
+    const err = new Error("spawn failed");
+    vi.mocked(terminalOpen).mockRejectedValueOnce(err);
+    container.querySelector<HTMLElement>(".tp__new")!.click();
+    await settle();
+    container.querySelectorAll<HTMLElement>(".tp__menu-item")[2].click();
+    await settle();
+    expect(events).toEqual([["launch-error", "codex", err]]);
   });
 
   it("shows the empty hint when the scope has no tab", async () => {
@@ -213,5 +228,98 @@ describe("TerminalPanel", () => {
     expect(s.terminalFocused.value).toBe(true);
     tabs.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     expect(s.terminalFocused.value).toBe(false);
+  });
+});
+
+describe("TerminalSurface — first-output resize kick", () => {
+  it("is not spent while the host has no size", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(0);
+    const tab = await openSession(REPO, REPO);
+    routeOutput(tab.id, "boot");
+    mountPanel();
+    await settle();
+    // Flushed at mount on an unsized host: no kick (it would send a stale size).
+    expect(vi.mocked(terminalResize)).not.toHaveBeenCalled();
+    width.mockReturnValue(320);
+    routeOutput(tab.id, "more");
+    // 40×3 cells: the kick shrinks by one row first.
+    expect(vi.mocked(terminalResize)).toHaveBeenCalledWith(42, 40, 2);
+  });
+});
+
+describe("TerminalSurface — two at once", () => {
+  const A = "/wt/a";
+  const B = "/wt/b";
+
+  /** Two surfaces side by side, as the workspace shell keeps one per task. */
+  function mountTwo(shownA = true, shownB = false) {
+    const state = reactive({ shownA, shownB });
+    const Wrapper = defineComponent({
+      setup: () => () =>
+        h("div", [
+          h("div", { class: "slot-a" }, [h(TerminalSurface, { scope: A, cwd: A, shown: state.shownA })]),
+          h("div", { class: "slot-b" }, [h(TerminalSurface, { scope: B, cwd: B, shown: state.shownB })]),
+        ]),
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    app = createApp(Wrapper);
+    app.directive("tooltip", vTooltip);
+    app.mount(container);
+    const root = (cls: string) => container.querySelector<HTMLElement>(`.${cls} .tp-surface`)!;
+    return { state, a: () => root("slot-a"), b: () => root("slot-b") };
+  }
+
+  it("a hidden surface does not touch terminalFocused", async () => {
+    const { a, b } = mountTwo(true, false);
+    await settle();
+    const s = useTerminalSessions();
+    b().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(s.terminalFocused.value).toBe(false);
+    a().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(s.terminalFocused.value).toBe(true);
+    b().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    b().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    expect(s.terminalFocused.value).toBe(true);
+  });
+
+  it("hiding the focused surface clears terminalFocused", async () => {
+    const { state, a } = mountTwo(true, false);
+    await settle();
+    const s = useTerminalSessions();
+    a().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(s.terminalFocused.value).toBe(true);
+    state.shownA = false;
+    await settle();
+    expect(s.terminalFocused.value).toBe(false);
+  });
+
+  it("search opens in the surface that asked for it", async () => {
+    const { a, b } = mountTwo(true, true);
+    await openSession(A, A);
+    await openSession(B, B);
+    await settle();
+    b().dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    const input = b().querySelector<HTMLInputElement>(".tp__search-input");
+    expect(input).not.toBeNull();
+    expect(a().querySelector(".tp__search-input")).toBeNull();
+    expect(document.activeElement).toBe(input);
+    // With both bars open, each surface still focuses its own input.
+    a().dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.activeElement).toBe(a().querySelector(".tp__search-input"));
+    b().dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("output for a tab of a hidden surface is still written to its terminal", async () => {
+    const { b } = mountTwo(true, false);
+    const tab = await openSession(B, B);
+    await settle();
+    routeOutput(tab.id, "unseen");
+    paint();
+    expect(b().querySelector(".tp__host")!.textContent).toContain("unseen");
   });
 });
