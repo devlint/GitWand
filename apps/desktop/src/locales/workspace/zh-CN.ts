@@ -30,6 +30,9 @@ const dict: Record<WorkspaceKey, string> = {
   closeRepoNamed: "关闭 {0}",
   newTaskIn: "在 {0} 中新建任务",
   loadingTasks: "正在列出工作树…",
+  newTaskName: "任务名称",
+  newTaskCreate: "创建任务",
+  newTaskCreating: "正在创建…",
 };
 
 export default dict;

@@ -17,16 +17,20 @@ import {
   type TerminalTab,
   type TerminalTabType,
 } from "../composables/useTerminalSessions";
-import { openSession } from "../composables/terminalOutput";
+import { openSession, runHookTab } from "../composables/terminalOutput";
+import { registerSetupRunner } from "../composables/useWorktreeCreation";
+import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import { isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { switchInterface } from "../utils/interfaceSwitchAction";
 import { tw } from "../utils/workspaceStrings";
+import NewTaskDialog from "./NewTaskDialog.vue";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskLabel } from "./taskLabel";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
+import { useNewTask } from "./useNewTask";
 import { useTasks, type TaskGroup } from "./useTasks";
 import { adjacentTask, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 
@@ -34,6 +38,7 @@ const emit = defineEmits<{ ready: [] }>();
 
 const SettingsPanel = defineAsyncComponent(() => import("../components/SettingsPanel.vue"));
 const FolderPicker = defineAsyncComponent(() => import("../components/FolderPicker.vue"));
+const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
 
 const { t } = useI18n();
 const { settings } = useSettings();
@@ -268,8 +273,26 @@ async function closeRepo(repoPath: string) {
   if (tab) repoTabs.closeTab(tab.id);
 }
 
-/** Creating a task comes with the next step of the slice. */
-function onNewTask(_repoPath: string) {}
+// ─── New task ────────────────────────────────────────────────────────
+const newTask = useNewTask({
+  groups,
+  refresh: tasks.refresh,
+  select: tasks.select,
+  report: (text) => (errorLine.value = text),
+});
+// The trust question of the worktree service (module state), above the dialog.
+const hookTrust = useWorktreeHookTrust();
+
+// A new task's setup runs in a read-only tab of its own surface. Only one
+// shell is mounted at a time: this replaces the classic interface's runner.
+registerSetupRunner(async (scope, cwd, path, name, hash) => {
+  try {
+    return await runHookTab("setup", scope, cwd, path, name, hash);
+  } catch (err) {
+    errorLine.value = t("worktree.setupStartFailed", (err as { message?: string })?.message ?? String(err));
+    throw err;
+  }
+});
 
 // ─── Settings, back to classic ───────────────────────────────────────
 const showSettings = ref(false);
@@ -311,7 +334,7 @@ async function backToClassic() {
       :loading="loadingRepos"
       :summaries="summaries"
       @select="tasks.select"
-      @new-task="onNewTask"
+      @new-task="newTask.open"
       @close-repo="closeRepo"
       @open-repo="openRepo"
       @settings="showSettings = true"
@@ -373,6 +396,23 @@ async function backToClassic() {
 
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
     <SettingsPanel v-if="showSettings" :error-log="NO_LOG" :cwd="selected?.repoPath" @close="onSettingsClose" />
+    <NewTaskDialog
+      v-if="newTask.repoPath.value !== null"
+      :key="newTask.repoPath.value"
+      :repo-name="newTask.repoName.value"
+      :base-line="newTask.baseLine.value"
+      :busy="newTask.busy.value"
+      :error="newTask.error.value"
+      @create="newTask.create"
+      @cancel="newTask.cancel"
+    />
+    <WorktreeHookTrustModal
+      v-if="hookTrust.pending.value"
+      :status="hookTrust.pending.value"
+      :error="hookTrust.error.value"
+      :busy="hookTrust.busy.value"
+      @answer="hookTrust.answer"
+    />
     <BaseModal v-if="pendingConfirm" :title="pendingConfirm.title" size="sm" role="alertdialog" @close="settleConfirm(false)">
       <p class="ws-confirm__message">{{ pendingConfirm.message }}</p>
       <template #footer>

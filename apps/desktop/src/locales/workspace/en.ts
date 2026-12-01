@@ -37,6 +37,9 @@ const en = {
   closeRepoNamed: "Close {0}",
   newTaskIn: "New task in {0}",
   loadingTasks: "Listing worktrees…",
+  newTaskName: "Task name",
+  newTaskCreate: "Create task",
+  newTaskCreating: "Creating…",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

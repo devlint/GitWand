@@ -30,6 +30,9 @@ const dict: Record<WorkspaceKey, string> = {
   closeRepoNamed: "Cerrar {0}",
   newTaskIn: "Nueva tarea en {0}",
   loadingTasks: "Listando worktrees…",
+  newTaskName: "Nombre de la tarea",
+  newTaskCreate: "Crear tarea",
+  newTaskCreating: "Creando…",
 };
 
 export default dict;
