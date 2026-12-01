@@ -936,6 +936,31 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(text).toContain(tw("liveOther", 3));
   });
 
+  it("an agent's icon leaves the row when its session ends, and the row's names are announced separately", async () => {
+    await mountShell();
+    container.querySelector<HTMLElement>('.ws-launcher [data-launch="claude"]')!.click();
+    await vi.waitFor(() => expect(surface("/r1")?.querySelector(".tp__host")).toBeTruthy(), { timeout: 5000 });
+    await settle();
+    const { openSession } = await import("../../composables/terminalOutput");
+    const codex = await openSession("/r1", "/r1", "codex");
+    await settle();
+    /** What assistive tech reads: the row's text without its aria-hidden parts. */
+    const spoken = () => {
+      const copy = row("/r1").cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+      return copy.textContent!.replace(/\s+/g, " ").trim();
+    };
+    const list = (items: string[]) => new Intl.ListFormat("en", { style: "short", type: "unit" }).format(items);
+    expect(row("/r1").querySelectorAll(".ws-row__agent")).toHaveLength(2);
+    expect(spoken()).toBe(`main ${list([t("terminal.menuClaude"), t("terminal.menuCodex"), tw("liveOther", 2)])}`);
+    expect(spoken()).toBe("main Claude Code, Codex, 2 live sessions");
+    h.exits.get(codex.sessionId)!(0);
+    await settle();
+    expect(row("/r1").querySelectorAll(".ws-row__agent")).toHaveLength(1);
+    expect(row("/r1").querySelector(".ws-row__live")!.textContent!.trim()).toBe("1");
+    expect(spoken()).toBe("main Claude Code, 1 live session");
+  });
+
   it("names say which repository a group button acts on, and the live count is part of the row's name", async () => {
     await mountShell();
     expect(group("/r2").querySelector(`[aria-label="${tw("newTaskIn", "r2")}"]`)).not.toBeNull();

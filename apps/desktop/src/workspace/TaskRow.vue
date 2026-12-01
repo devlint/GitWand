@@ -14,7 +14,7 @@ const props = defineProps<{
   summary: SessionSummary;
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 /** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
 const AGENT_NAMES: Record<AgentType, () => string> = {
   claude: () => t("terminal.menuClaude"),
@@ -27,6 +27,19 @@ const label = computed(() => taskLabel(props.task));
 const liveText = computed(() =>
   props.summary.live === 1 ? tw("liveOne") : tw("liveOther", props.summary.live),
 );
+/**
+ * What assistive tech reads after the label: the agents' names, then the live
+ * count, as a list in the UI language ("Claude Code, Codex, 2 live sessions"),
+ * so they are not run together. Empty when there is nothing to say.
+ */
+const spokenSessions = computed(() => {
+  const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
+  if (props.summary.live > 0) items.push(liveText.value);
+  if (items.length === 0) return "";
+  // An old webview without Intl.ListFormat still gets distinct words.
+  if (typeof Intl.ListFormat !== "function") return items.join(", ");
+  return new Intl.ListFormat(locale.value, { style: "short", type: "unit" }).format(items);
+});
 </script>
 
 <template>
@@ -44,14 +57,10 @@ const liveText = computed(() =>
       </svg>
     </span>
     <span class="ws-row__label">{{ label }}</span>
-    <template v-for="agent in summary.agents" :key="agent">
-      <AgentIcon class="ws-row__agent" :agent="agent" :size="12" />
-      <span class="ws-row__sr">{{ AGENT_NAMES[agent]() }}</span>
-    </template>
-    <template v-if="summary.live > 0">
-      <span class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
-      <span class="ws-row__sr">{{ liveText }}</span>
-    </template>
+    <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="12" />
+    <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
+    <!-- The leading space keeps it a separate word from the label. -->
+    <span v-if="spokenSessions" class="ws-row__sr">{{ " " + spokenSessions }}</span>
     <span v-if="summary.unread && !selected" class="ws-row__unread" role="img" :aria-label="tw('unread')" />
   </button>
 </template>
