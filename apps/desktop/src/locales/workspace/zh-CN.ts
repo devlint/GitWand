@@ -1,7 +1,6 @@
 import type { WorkspaceKey } from "./en";
 
 const dict: Record<WorkspaceKey, string> = {
-  title: "工作区",
   "preview.title": "预览",
   "preview.workspace": "启动时进入工作区",
   "preview.workspaceHint": "GitWand 4 的任务侧边栏和会话模式。更改此项会重新加载窗口。",
@@ -12,7 +11,6 @@ const dict: Record<WorkspaceKey, string> = {
   tasks: "任务",
   modes: "模式",
   modeSession: "会话",
-  newTask: "新建任务",
   closeRepo: "关闭仓库",
   closeRepoConfirm: "关闭 {0}？",
   openRepo: "打开仓库",

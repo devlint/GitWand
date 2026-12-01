@@ -33,7 +33,7 @@ describe("tw", () => {
 
   it("returns the English string at once", () => {
     setLocale("en");
-    expect(tw("title")).toBe("Workspace");
+    expect(tw("tasks")).toBe("Tasks");
   });
 
   it("replaces positional placeholders", () => {
@@ -44,23 +44,23 @@ describe("tw", () => {
   it("returns the UI language's string once its dictionary has loaded", async () => {
     setLocale("fr");
     await loadWorkspaceStrings("fr");
-    expect(tw("title")).toBe(fr.title);
-    expect(tw("title")).not.toBe(en.title);
+    expect(tw("tasks")).toBe(fr.tasks);
+    expect(tw("tasks")).not.toBe(en.tasks);
     expect(tw("preview.sessionsWarningOther", 2)).toBe(fr["preview.sessionsWarningOther"].replace("{0}", "2"));
   });
 
   it("loads the UI language's dictionary on its own, from the first string asked for", async () => {
     setLocale("pt-BR");
-    expect(tw("title")).toBe(en.title);
-    await vi.waitFor(() => expect(tw("title")).toBe(ptBR.title));
+    expect(tw("tasks")).toBe(en.tasks);
+    await vi.waitFor(() => expect(tw("tasks")).toBe(ptBR.tasks));
   });
 
   it("ends on the last language after two quick switches", async () => {
     setLocale("zh-CN");
-    tw("title");
+    tw("tasks");
     setLocale("fr");
-    tw("title");
-    await vi.waitFor(() => expect(tw("title")).toBe(fr.title));
+    tw("tasks");
+    await vi.waitFor(() => expect(tw("tasks")).toBe(fr.tasks));
   });
 
   it("keeps English when the import fails, and a later call tries again", async () => {
@@ -70,14 +70,14 @@ describe("tw", () => {
       failEs.n = 1;
       failEs.attempts = 0;
       setLocale("es");
-      expect(() => tw("title")).not.toThrow();
+      expect(() => tw("tasks")).not.toThrow();
       // While the failing import is pending, no second one starts.
-      tw("title");
+      tw("tasks");
       await loadWorkspaceStrings("es");
       expect(failEs.attempts).toBe(1);
-      expect(tw("title")).toBe(en.title);
+      expect(tw("tasks")).toBe(en.tasks);
       // The failure is not cached: this call (or the one above) retried.
-      await vi.waitFor(() => expect(tw("title")).not.toBe(en.title));
+      await vi.waitFor(() => expect(tw("tasks")).not.toBe(en.tasks));
       expect(failEs.attempts).toBe(2);
       await new Promise((r) => setTimeout(r, 0));
       expect(unhandled).not.toHaveBeenCalled();

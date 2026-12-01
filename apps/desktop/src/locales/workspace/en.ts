@@ -8,18 +8,16 @@
  * here does not compile until every dictionary has it.
  */
 const en = {
-  title: "Workspace",
   "preview.title": "Preview",
   "preview.workspace": "Start in the workspace",
   "preview.workspaceHint": "The task sidebar and Session mode of GitWand 4. Changing this reloads the window.",
   "preview.sessionsWarningOne": "1 terminal session will be closed.",
   "preview.sessionsWarningOther": "{0} terminal sessions will be closed.",
-  "preview.reload": "Close them and reload",
+  "preview.reload": "Close sessions and reload",
   "task.listEmpty": "No worktree listed",
   tasks: "Tasks",
   modes: "Modes",
   modeSession: "Session",
-  newTask: "New task",
   closeRepo: "Close repository",
   closeRepoConfirm: "Close {0}?",
   openRepo: "Open repository",

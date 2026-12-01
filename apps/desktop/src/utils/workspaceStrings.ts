@@ -61,7 +61,8 @@ export function tw(key: WorkspaceKey, ...args: Array<string | number>): string {
   // Reading `locale` makes a render depend on it: after a language change the
   // next render asks again, and that call starts the new dictionary's load.
   const dict = dictionaries[locale.value];
-  if (!dict) void loadWorkspaceStrings(locale.value);
+  // English has no loader (it is imported above): nothing to start for it.
+  if (!dict && LOADERS[locale.value]) void loadWorkspaceStrings(locale.value);
   const template = dict?.[key] ?? en[key];
   return template.replace(/\{(0|[1-9]\d*)\}/g, (placeholder, index: string) => {
     const i = Number(index);

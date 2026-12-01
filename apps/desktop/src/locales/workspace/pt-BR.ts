@@ -1,7 +1,6 @@
 import type { WorkspaceKey } from "./en";
 
 const dict: Record<WorkspaceKey, string> = {
-  title: "Espaço de trabalho",
   "preview.title": "Prévia",
   "preview.workspace": "Iniciar no espaço de trabalho",
   "preview.workspaceHint": "A barra lateral de tarefas e o modo Sessão do GitWand 4. Alterar esta opção recarrega a janela.",
@@ -12,7 +11,6 @@ const dict: Record<WorkspaceKey, string> = {
   tasks: "Tarefas",
   modes: "Modos",
   modeSession: "Sessão",
-  newTask: "Nova tarefa",
   closeRepo: "Fechar repositório",
   closeRepoConfirm: "Fechar {0}?",
   openRepo: "Abrir repositório",
