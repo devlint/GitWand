@@ -8,28 +8,36 @@ export const MAX_BUFFERED_CHARS = 4 * 1024 * 1024;
 
 const buffers = new Map<number, { chunks: string[]; size: number }>();
 const sinks = new Map<number, (chunk: string) => void>();
+// Removed tabs: their late output (last PTY chunk, a hook's exit line) is
+// dropped rather than buffered forever. Ids are never reused.
+const removed = new Set<number>();
 
 function forget(tabId: number): void {
   buffers.delete(tabId);
   sinks.delete(tabId);
+  removed.add(tabId);
 }
 onTabRemoved(forget);
 
 /** A tab's output: to the terminal attached to it, else buffered. */
 export function routeOutput(tabId: number, chunk: string): void {
+  if (removed.has(tabId)) return;
   const sink = sinks.get(tabId);
   if (sink) return sink(chunk);
   let buf = buffers.get(tabId);
   if (!buf) buffers.set(tabId, (buf = { chunks: [], size: 0 }));
   buf.chunks.push(chunk);
   buf.size += chunk.length;
+  // A single chunk over the cap goes too: the buffer then ends empty.
   while (buf.size > MAX_BUFFERED_CHARS) buf.size -= buf.chunks.shift()!.length;
 }
 
 /** Flushes the tab's buffer to `sink`, then streams to it until detached. */
 export function attachTerminal(tabId: number, sink: (chunk: string) => void): () => void {
-  for (const chunk of buffers.get(tabId)?.chunks ?? []) sink(chunk);
+  const chunks = buffers.get(tabId)?.chunks ?? [];
+  // Taken out first: a sink that throws mid-flush gets nothing twice.
   buffers.delete(tabId);
+  for (const chunk of chunks) sink(chunk);
   sinks.set(tabId, sink);
   return () => {
     if (sinks.get(tabId) === sink) sinks.delete(tabId);
@@ -107,6 +115,7 @@ export async function runHookTab(
 export function __resetOutputForTests(): void {
   buffers.clear();
   sinks.clear();
+  removed.clear();
   // The sessions' test reset drops their listeners; registering twice is harmless.
   onTabRemoved(forget);
 }

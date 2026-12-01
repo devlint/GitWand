@@ -2325,39 +2325,15 @@ const showTerminal = ref(false);
 const termSessions = useTerminalSessions();
 const terminalPanelRef = ref<any>(null);
 
-/** Shows the terminal panel and waits for it to mount; false if it never does. */
-async function ensureTerminalPanel(): Promise<boolean> {
-  showTerminal.value = true;
-  // defineAsyncComponent needs multiple ticks to load; wait until ref is set.
-  if (terminalPanelRef.value) return true;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      // Guard against a chunk-load failure or JS error in the TerminalPanel
-      // dynamic import: if the component never mounts, the watch fires on
-      // nothing and the Promise hangs forever, leaving the UI frozen with
-      // showTerminal=true but nothing rendered.
-      const timer = setTimeout(() => {
-        stop();
-        reject(new Error("TerminalPanel mount timeout"));
-      }, 10_000);
-      const stop = watch(terminalPanelRef, val => {
-        if (val) { clearTimeout(timer); stop(); resolve(); }
-      });
-    });
-    return true;
-  } catch {
-    showTerminal.value = false;
-    return false;
-  }
-}
-
 // ─── v3.13 worktree setup tabs ───────────────────────────
 // A new worktree's `setup` runs in a read-only tab listed under `repoPath`;
 // it ends on a ✓/✗ line. Registered once: useWorktreeCreation calls it.
 const worktreeCreation = useWorktreeCreation();
 
+// The hook runners show the panel; output is buffered by the router
+// (terminalOutput.ts) even if the panel never mounts.
 registerSetupRunner(async (repoPath, cwd, path, name, hash) => {
-  await ensureTerminalPanel();
+  showTerminal.value = true;
   try {
     return await runHookTab("setup", repoPath, cwd, path, name, hash);
   } catch (err) {
@@ -2367,8 +2343,8 @@ registerSetupRunner(async (repoPath, cwd, path, name, hash) => {
 });
 
 registerRemovalHost({
-  runTeardown: async (repoPath, cwd, path, name, hash) => {
-    await ensureTerminalPanel();
+  runTeardown: (repoPath, cwd, path, name, hash) => {
+    showTerminal.value = true;
     return runHookTab("teardown", repoPath, cwd, path, name, hash);
   },
   // Every tab open in the worktree, whichever repo key it is listed under
@@ -2430,20 +2406,17 @@ async function onRestoreWorktree(snapshot: SnapshotMeta) {
 }
 
 /** "Open the log" on a worktree card: focus its setup tab. */
-async function onOpenSetupLog(payload: { repoPath: string; tabId: number }) {
-  if (!(await ensureTerminalPanel())) return;
+function onOpenSetupLog(payload: { repoPath: string; tabId: number }) {
+  showTerminal.value = true;
   termSessions.setActive(payload.repoPath, payload.tabId);
 }
 
 async function openTerminalTab(cwd?: string, type?: TerminalTabType) {
-  if (!repoFolderPath.value) return;
-  // Capture the repo this tab belongs to at open time. The output callback
-  // below must notify THIS repo, not whatever repo happens to be active when a
-  // chunk arrives — a long-running command keeps emitting after the user
-  // switches/closes the repo, and reading repoFolderPath.value at fire time
-  // would refresh the wrong (or a closed/null) repo.
+  // The tab is listed under the repo shown now: its output refreshes that
+  // repo, whichever one is shown when the output arrives.
   const repoPath = repoFolderPath.value;
-  if (!(await ensureTerminalPanel())) return;
+  if (!repoPath) return;
+  showTerminal.value = true;
   return openSession(repoPath, cwd ?? repoPath, type);
 }
 
