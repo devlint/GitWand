@@ -1,0 +1,985 @@
+/**
+ * The app map's hand-written part: which domain each frontend source file and
+ * each Tauri command belongs to, how each domain is tested, and the proposed v4
+ * fate of every component.
+ *
+ * Data only — no logic, no imports. `src/__tests__/appMap.test.ts` fails when a
+ * file or command under `apps/desktop` is not filed here, is filed twice, or is
+ * named here and no longer exists. Design:
+ * docs/superpowers/specs/2026-12-01-v4-app-map-second-pass-design.md.
+ *
+ * - `files`: paths relative to `apps/desktop/src`, exact, or with `*` (any run
+ *   of characters except `/`) for a real family of files only. Test files
+ *   follow the file they test and are not listed.
+ * - `rustModules`: every command of the module. A module whose commands span
+ *   domains (`commands/ops.rs`, `read.rs`, `files.rs`, `workspace.rs`) is not
+ *   listed there; each of its commands is listed under `commands`.
+ * - `shell` frames the app and is replaced by the new workspace shell. `shared`
+ *   has no domain of its own and is used by at least two other domains; a file
+ *   used by one domain belongs to that domain. A feature that fits no domain is
+ *   a decision to raise, not an addition to `shared`.
+ * - An AI generator belongs to the feature it serves (commit message →
+ *   repository, PR description → forges); `ai` holds the providers, the
+ *   templates and the review engine.
+ */
+
+export const DOMAINS = {
+  // ─── Repository & status ────────────────────────────────────────────────
+  repository: {
+    title: "Repository & status",
+    files: [
+      // The seasonal card lives on the Dashboard and nowhere else.
+      "components/AdventCard.vue",
+      "components/BranchDirtySwitchModal.vue",
+      "components/BranchNameField.vue",
+      "components/CloneModal.vue",
+      // The log of every git command GitWand ran: repository-wide transparency,
+      // not part of the frame.
+      "components/CommandLogPanel.vue",
+      // The repository overview (log, contributors, README, PRs).
+      "components/DashboardView.vue",
+      "components/MonorepoPanel.vue",
+      "components/RepoSidebar.vue",
+      // Stacked branches are branch relationships; the restack preview reuses
+      // the merge preview panel but the flow is the stack's.
+      "components/RestackDialog.vue",
+      "components/ScopePicker.vue",
+      "components/SecretsFindingsModal.vue",
+      "components/Stack*.vue",
+      "components/StashManager.vue",
+      "components/SubmodulePanel.vue",
+      // Time Machine (snapshots, reflog undo): the restore points.
+      "components/TimeMachinePanel.vue",
+      "components/TrackedIgnoredNotice.vue",
+      "components/UndoToast.vue",
+      "components/WorkspacePanel.vue",
+      // Branch pickers and sync live in the header folder but are repository
+      // features, not frame.
+      "components/header/BranchDeleteModal.vue",
+      "components/header/BranchMenu.vue",
+      "components/header/BranchRenameModal.vue",
+      "components/header/BranchRowActions.vue",
+      "components/header/BranchSelector.vue",
+      "components/header/SyncSplitButton.vue",
+      "composables/useAbsorb.ts",
+      "composables/useAdventCard.ts",
+      // Named system prompts for the commit message generator, picked in the
+      // commit panel.
+      "composables/useAiPromptPresets.ts",
+      "composables/useArchivedBranches.ts",
+      "composables/useAutoFastForward.ts",
+      "composables/useBranchName.ts",
+      "composables/useBranchUpdatePrompt.ts",
+      "composables/useCommandLog.ts",
+      "composables/useCommitMessage.ts",
+      "composables/useCommitTemplates.ts",
+      "composables/useFileTree.ts",
+      "composables/useForcePush.ts",
+      "composables/useGitRepo.ts",
+      // Identity profiles are edited in Settings but applied to every commit.
+      "composables/useIdentity.ts",
+      "composables/usePinnedBranches.ts",
+      "composables/useRepoPoller.ts",
+      "composables/useRepoWatcher.ts",
+      "composables/useRestackHost.ts",
+      "composables/useSecretsScanner.ts",
+      "composables/useSnapshotLabels.ts",
+      "composables/useSnapshots.ts",
+      "composables/useStack*.ts",
+      "composables/useStashMessage.ts",
+      "composables/useSyncAction.ts",
+      "composables/useTimeMachine.ts",
+      "composables/useTrackedIgnored.ts",
+      "composables/useUndoStack.ts",
+      "composables/useUndoToast.ts",
+      "composables/useWatcherRefreshQueue.ts",
+      // Monorepo scope of the sidebar; the File Explorer reads it too.
+      "composables/useWorkspaceScope.ts",
+      "utils/branchSort.ts",
+      "utils/branchSwitchDecision.ts",
+      "utils/commitSignature.ts",
+      // Detects a merge or rebase in progress for the status view.
+      "utils/conflictOperation.ts",
+      "utils/discardPlan.ts",
+      "utils/fetchRefresh.ts",
+      "utils/pullDirtyDecision.ts",
+      "utils/refspec.ts",
+      "utils/repoStats.ts",
+      "utils/restackRefusal.ts",
+      "utils/stackOnError.ts",
+    ],
+    rustModules: [
+      "commands/secrets.rs",
+      "commands/snapshots.rs",
+      "commands/stack.rs",
+      "commands/tracked_ignored.rs",
+      "commands/watcher.rs",
+    ],
+    commands: [
+      // commands/ops.rs
+      "detect_monorepo",
+      "get_command_log",
+      "git_add_to_gitignore",
+      "git_amend_commit",
+      "git_author_line_stats",
+      // No frontend caller today; branch and tag completion.
+      "git_autocomplete",
+      "git_branch_top_authors",
+      "git_branches",
+      "git_clone",
+      "git_commit",
+      "git_commit_submodule_changes",
+      "git_create_branch",
+      "git_delete_branch",
+      "git_delete_remote_branch",
+      "git_discard",
+      // The generic escape hatch: called from every domain, filed with the
+      // repository view that owns the git process.
+      "git_exec",
+      "git_fast_forward_to_upstream",
+      "git_fetch",
+      "git_get_user",
+      "git_pull",
+      "git_push",
+      "git_push_branch",
+      "git_remote_info",
+      "git_rename_branch",
+      "git_shortlog",
+      "git_stage",
+      "git_stage_patch",
+      "git_stash",
+      "git_stash_apply",
+      "git_stash_clear",
+      "git_stash_drop",
+      "git_stash_list",
+      "git_stash_pop",
+      "git_stash_show",
+      "git_submodule_add",
+      "git_submodule_branches",
+      "git_submodule_check_updates",
+      "git_submodule_init",
+      "git_submodule_list",
+      "git_submodule_update",
+      "git_submodule_update_one",
+      "git_switch_branch",
+      "git_unstage",
+      "git_unstage_patch",
+      // commands/read.rs
+      "git_branch_merged",
+      "git_config_identity",
+      "git_refs_fingerprint",
+      "git_repo_state",
+      "git_rev_count",
+      "git_status",
+      "read_commit_template",
+      // commands/workspace.rs — the multi-repository workspace and its scope
+      "path_exists",
+      "workspace_fetch_all",
+      "workspace_pull_all",
+      "workspace_read",
+      "workspace_status_all",
+      "workspace_write",
+    ],
+    tests: {
+      unit: "useGitRepo-*, useRepoPoller, useRepoWatcher, useStacks*, useTimeMachine*, useSnapshots, useSyncAction, useForcePush, StashManager-date, the Stack* components; real-repo suites discardPlan.git, pullAutostash.git, upstreamRewrite.git.",
+      parity: "git-status, git-branches, git-fast-forward, git-pull-autostash, git-push-force, git-remote-info, git-stash-list, git-commit-submodule-changes, git-submodule-branches, git-tracked-ignored, read-commit-template, scan-secrets, snapshot-list, snapshot-restore, stack.",
+      devWeb: "Status, staging, commit, branches, stash, submodules, stacks, Time Machine and the secrets scan run against a real repository through dev-server routes.",
+      devWebCannot: "watch_repo_* are served by the dev-server's own watcher, so the Rust watcher (the #287 Linux reload loop) is not exercised; get_command_log (desktop only) and git_autocomplete have no route; fetch and push to a real remote with credentials are outside the parity suite.",
+      packagedOnly: "The watcher on Linux (#287 reload loop) and Windows; Credential Manager on push (#314); the Windows hook commands through cmd /D /C.",
+    },
+  },
+
+  // ─── History & Git Tree ─────────────────────────────────────────────────
+  history: {
+    title: "History & Git Tree",
+    files: [
+      "components/BisectBanner.vue",
+      "components/CherryPickPanel.vue",
+      "components/CommitGraph.vue",
+      "components/CommitLog.vue",
+      "components/EditCommitOverlay.vue",
+      "components/FileHistoryViewer.vue",
+      "components/RebaseEditor.vue",
+      // Release notes are written from the commits between two tags.
+      "components/ReleaseNotesModal.vue",
+      "components/SplitCommitModal.vue",
+      // Tags are refs on commits: created from the Git Tree's context menu.
+      "components/TagsPanel.vue",
+      "composables/bisectError.ts",
+      "composables/releaseNotesState.ts",
+      "composables/useBisectStart.ts",
+      "composables/useBisectStatus.ts",
+      "composables/useBlameContext.ts",
+      // `#<n>` in the Git Tree's branch filter resolves a PR to its branch.
+      "composables/useBranchPrSearch.ts",
+      "composables/useCommitActions.ts",
+      "composables/useCommitSearch.ts",
+      // The Git Tree's multi-selection, read by the combined diff.
+      "composables/useCommitSelection.ts",
+      "composables/useFileCompare.ts",
+      "composables/useFileHistoryCombine.ts",
+      "composables/useFileHistoryLists.ts",
+      "composables/useInteractiveRebase.ts",
+      "composables/useReleaseNotes.ts",
+      "composables/useSplitCommit.ts",
+      "composables/useSquashSuggestion.ts",
+      "composables/useStickyWidth.ts",
+      "composables/useTagSuggestion.ts",
+      "utils/bisectEndpoints.ts",
+      // Only the file history's combined diff uses it.
+      "utils/combinedPaths.ts",
+      "utils/dagLayout.ts",
+      "utils/fileHistoryNames.ts",
+      "utils/graphLayoutPin.ts",
+    ],
+    rustModules: ["commands/bisect.rs"],
+    commands: [
+      // commands/ops.rs
+      "git_checkout_commit",
+      "git_cherry_pick",
+      "git_create_tag",
+      "git_delete_remote_tag",
+      "git_delete_tag",
+      "git_interactive_rebase",
+      "git_list_tags",
+      // The Git Tree's fork point.
+      "git_merge_base",
+      "git_push_tags",
+      "git_rebase_onto",
+      "git_reset_to_commit",
+      "git_revert_commit",
+      "git_split_commit",
+      "git_unpushed_tags",
+      // commands/read.rs
+      "git_blame",
+      "git_file_diff",
+      "git_file_log",
+      "git_file_log_pickaxe",
+      "git_file_log_range",
+      "git_log",
+      "git_show",
+    ],
+    tests: {
+      unit: "CommitGraph.* (multi-select, bisect and stack menus, remote dedup), dagLayout, graphLayoutPin, useCommitSelection, useBisectStart, BisectBanner, useFileCompare, useFileHistoryLists, useFileHistoryCombine, useInteractiveRebase-pending-split; real-repo rebaseContinue.git.",
+      parity: "git-log, git-show, git-blame, git-bisect-status, git-rebase-onto, git-cherry-pick-wip.",
+      devWeb: "The Git Tree, file history, blame, interactive rebase, split commit, tags and a guided bisect (bisect.devserver.test.ts) on a real repository.",
+      devWebCannot: "AI release notes, squash suggestions and blame context go through the dev-server's spawnSync provider call, which blocks its thread: responsiveness during a call is not representative.",
+      packagedOnly: "none",
+    },
+  },
+
+  // ─── Diff ───────────────────────────────────────────────────────────────
+  diff: {
+    title: "Diff",
+    files: [
+      // The File Explorer is filed here with the diff viewer and the editor:
+      // together they become the Files mode of v4.0.
+      "components/CodeEditor.vue",
+      "components/CombinedDiff*.vue",
+      "components/CommitDiffViewer.vue",
+      "components/DiffViewer.vue",
+      "components/FileExplorerPanel.vue",
+      "components/FileTreePane.vue",
+      "components/FolderDiffTree.vue",
+      "components/ImageDiffViewer.vue",
+      "composables/explorerTabView.ts",
+      "composables/fileTreeKeymap.ts",
+      "composables/useBlameGutter.ts",
+      "composables/useCodeMirror.ts",
+      "composables/useCombinedDiff.ts",
+      "composables/useCombinedSummary.ts",
+      "composables/useDiffEdit.ts",
+      "composables/useFileExplorer.ts",
+      "composables/useFilePreview.ts",
+      "composables/useLazyRepoTree.ts",
+      // Row ranges in a diff, used by the commit diff, the file history and the
+      // PR diff alike.
+      "composables/useLineRange.ts",
+      "composables/useTreeScopeRoot.ts",
+      "utils/codemirrorLibs.ts",
+      "utils/combinedAttribution.ts",
+      "utils/combinedCache.ts",
+      "utils/combinedError.ts",
+      // The Escape ladder's combined-diff rung, read by App.vue.
+      "utils/combinedEsc.ts",
+      "utils/combinedLoader.ts",
+      "utils/commitColors.ts",
+      "utils/diffLineKey.ts",
+      "utils/diffMode.ts",
+      "utils/diffRange.ts",
+      "utils/highlight.ts",
+      "utils/imagePath.ts",
+      "utils/latestOnly.ts",
+      // Partial staging builds its patch here; the diff viewer is where lines
+      // are picked.
+      "utils/patchBuilder.ts",
+      "utils/revealLabel.ts",
+      "utils/unifiedDiff.ts",
+      "utils/wordDiff.ts",
+    ],
+    rustModules: ["commands/combined.rs"],
+    commands: [
+      // commands/ops.rs
+      "open_in_editor",
+      "reveal_in_file_manager",
+      // commands/read.rs
+      "git_diff",
+      // commands/files.rs
+      "folder_diff",
+      "list_dir",
+      "list_repo_dir",
+      "list_repo_tree",
+      "read_file",
+      "read_file_at_revision",
+      "write_file",
+    ],
+    tests: {
+      unit: "DiffViewer-*, CommitDiffViewer.*, CombinedDiffBody*, FileExplorerPanel, FileTreePane, useLazyRepoTree, useFilePreview, useDiffEdit, useCodeMirror, useCombinedDiff, combined* utils, unifiedDiff, diffRange.",
+      parity: "git-diff, git-file-diff, git-combined-diff, git-file-lineage, diff-edit-roundtrip, read-file, list-repo-dir, write-failure, write-file-symlink.",
+      devWeb: "Working-tree and commit diffs, combined diffs, the File Explorer tree, editing and saving a file.",
+      devWebCannot: "The dev-server keeps CRLF in diff line content where Rust strips it, and combined @@@ header numbers differ (ROADMAP, 'One diff parser'); open_in_editor has no route (desktop only).",
+      packagedOnly: "Reveal in Finder/Explorer and open in the external editor; read_file/write_file path checks against the real filesystem permissions.",
+    },
+  },
+
+  // ─── Merge & resolution ─────────────────────────────────────────────────
+  merge: {
+    title: "Merge & resolution",
+    files: [
+      "components/ConflictAlert.vue",
+      "components/FileList.vue",
+      // The LLM trace of a resolution, shown inside the merge editor.
+      "components/LlmTracePanel.vue",
+      "components/MergeApplyReport.vue",
+      "components/MergeEditor.vue",
+      "components/MergePreviewPanel.vue",
+      "components/MergeSuccessModal.vue",
+      // A merge, rebase or cherry-pick in progress: continue / abort.
+      "components/RebaseProgressBanner.vue",
+      "components/ResolutionPreviewPanel.vue",
+      "components/ResolveAutoSummaryModal.vue",
+      "components/TokenMergePanel.vue",
+      "composables/useAcceptedReports.ts",
+      // The AI queue of the merge editor's hunks.
+      "composables/useAiHunkQueue.ts",
+      "composables/useApplyFromPreview.ts",
+      "composables/useConflictEditorSelection.ts",
+      "composables/useConflictHistory.ts",
+      // Custom automations fire on a conflicted file; edited in Settings.
+      "composables/useCustomAutomations.ts",
+      "composables/useGitWand.ts",
+      "composables/useHunkExplanation.ts",
+      "composables/useMergePreview.ts",
+      "composables/useMergeRisk.ts",
+      "composables/useResolutionMemory.ts",
+      "composables/useResolutionSelection.ts",
+      "composables/useTierStats.ts",
+      // Translated conflict explanations, loaded by utils/hunkExplanation.ts.
+      "locales/explain/*.ts",
+      "utils/coreEngine.ts",
+      "utils/diffHighlight.ts",
+      "utils/hunkExplanation.ts",
+      "utils/llmFallbackRc.ts",
+      "utils/operationKinds.ts",
+      // The "report bad resolution" issue body: its content is the resolution.
+      "utils/resolutionReport.ts",
+      "workers/coreEngine.worker.ts",
+    ],
+    commands: [
+      // commands/ops.rs
+      "get_conflicted_files",
+      "get_tree_conflicts",
+      "git_conflict_check",
+      "git_merge",
+      "git_operation_action",
+      "reconstruct_conflict",
+      "resolve_tree_conflict",
+      // Runs a custom automation's shell step.
+      "shell_exec",
+      // commands/read.rs
+      "preview_cherry_pick",
+      "preview_merge",
+      "preview_rebase",
+      "preview_restack",
+    ],
+    tests: {
+      unit: "MergeEditor-*, MergePreviewPanel-*, useGitWand-* (bulk, races, reset, base recovery), useMergePreview-*, useApplyFromPreview, useAiHunkQueue, useConflictHistory, coreEngine, llm-fallback-integration, mergeEditor-cwd-wiring; real-repo mergeAbort.git and operationAction.git. The engine itself is tested in packages/core.",
+      parity: "preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action.",
+      devWeb: "Conflicts on a real repository, merge preview and apply, the merge editor, resolution with the engine in its Web Worker.",
+      devWebCannot: "AI hunk resolution and explanations: the dev-server spawns the provider with spawnSync, so a batch runs serialized and blocks every other request (measured 10.1 s); git_conflict_check and shell_exec (a custom automation's shell step) have no route.",
+      packagedOnly: "The AI hunk queue's responsiveness while a real batch runs (Real-machine checklist, issue #196).",
+    },
+  },
+
+  // ─── Forges & PRs ───────────────────────────────────────────────────────
+  forges: {
+    title: "Forges & PRs",
+    files: [
+      "components/CreateIssueModal.vue",
+      "components/ForkModal.vue",
+      "components/IssueDetailView.vue",
+      // The `#` issue list under a commit field (#301): forge data.
+      "components/IssueSuggestList.vue",
+      "components/LaunchpadView.vue",
+      "components/Pr*.vue",
+      "components/PullRequestPanel.vue",
+      // The forge accounts tab of Settings, with its sign-in flows.
+      "components/SettingsAccountsTab.vue",
+      "composables/createdIssueToast.ts",
+      "composables/forge/*.ts",
+      "composables/issueLister.ts",
+      "composables/useAccounts.ts",
+      "composables/useAzureAuth.ts",
+      "composables/useCreateIssue.ts",
+      "composables/useCredentials.ts",
+      "composables/useDeviceFlowAuth.ts",
+      "composables/useGithubAuth.ts",
+      "composables/useIssuePanel.ts",
+      "composables/useIssueSuggest.ts",
+      "composables/useLaunchpad*.ts",
+      "composables/usePrAttachments.ts",
+      "composables/usePrCache.ts",
+      "composables/usePrDescription.ts",
+      "composables/usePrHunkCritique.ts",
+      "composables/usePrPanel.ts",
+      "composables/usePrReviewKeymap.ts",
+      "composables/usePrReviewNav.ts",
+      "composables/useRepoActionCards.ts",
+      // Each folder's origin remote, read for the issue features (#301).
+      "composables/useRepoRemote.ts",
+      "composables/useReviewIntelligence.ts",
+      "utils/backend-bitbucket.ts",
+      "utils/backend-gitea.ts",
+      "utils/backend-gitlab.ts",
+      "utils/backend-pr.ts",
+      "utils/ciChecks.ts",
+      "utils/forgeNames.ts",
+      "utils/forgeUrls.ts",
+      "utils/githubAttachments.ts",
+      "utils/issuePrefill.ts",
+      "utils/issueRefs.ts",
+      "utils/issueTemplates.ts",
+      "utils/prBodyMedia.ts",
+      "utils/prCommentThreads.ts",
+      "utils/reportGuard.ts",
+    ],
+    rustModules: [
+      "commands/azure.rs",
+      "commands/bitbucket.rs",
+      "commands/credentials.rs",
+      "commands/gh.rs",
+      "commands/gh_issues.rs",
+      "commands/gitea.rs",
+      "commands/github_api.rs",
+      "commands/gitlab.rs",
+    ],
+    commands: [
+      // commands/ops.rs
+      "gh_current_user",
+      "gh_fork",
+      "pr_files",
+      // commands/workspace.rs — the Launchpad's cross-repository reads
+      "workspace_issues_all",
+      "workspace_prs_all",
+      "workspace_wip_all",
+    ],
+    tests: {
+      unit: "usePrPanel-* (about 20 files), usePrCache-*, useLaunchpad*, LaunchpadView, the forge providers (AzureProvider, GitLabProvider, GiteaProvider, CursorProvider), backend-pr*, backend-gitlab*, backend-gitea, useCreateIssue-*, CreateIssueModal-*, ciChecks, mapCICheck.",
+      parity: "gitea-remote-info only; the forge commands are compared through the *.devserver.test.ts files instead: ghBranchPr, issues, devPrRepo.",
+      devWeb: "GitHub through gh: PR list, detail, review, merge, issues and issue creation; Gitea read paths.",
+      devWebCannot: "GitLab, Azure DevOps and Bitbucket were never exercised for real (no glab pipeline, no Azure build); most forge commands have no route (none of Azure's, one of Bitbucket's); keychain credentials (credentials.rs) are desktop only.",
+      packagedOnly: "Issue creation (#301) and private-repository attachments (#302) in the packaged app; gh targeting and GitHub Enterprise (#300); the live CI tab on a real GitLab pipeline and an Azure build (#295, #296).",
+    },
+  },
+
+  // ─── AI ─────────────────────────────────────────────────────────────────
+  ai: {
+    title: "AI",
+    files: [
+      "components/AiContextButton.vue",
+      // The AI affordance icon, shown wherever an AI action is offered.
+      "components/AiSparkle.vue",
+      "components/AiTemplateMenu.vue",
+      // Commit Review: the AI review of the staged diff, a gate at commit.
+      "components/CommitReviewDecisionModal.vue",
+      "components/CommitReviewModal.vue",
+      // Installs GitWand's MCP server into agent clients.
+      "components/SettingsMcpTab.vue",
+      "composables/aiTemplateDefaults.ts",
+      "composables/commitReviewKeymap.ts",
+      "composables/commitReviewState.ts",
+      "composables/prAiLocale.ts",
+      // The review engine (pre-review, findings, annotations, summary) serves
+      // Commit Review and the PR review alike.
+      "composables/prAnnotations.ts",
+      "composables/useAIProvider.ts",
+      "composables/useAiApiKey.ts",
+      "composables/useAiExtraContext.ts",
+      "composables/useAiTemplates.ts",
+      "composables/useAllowedAiEndpoints.ts",
+      "composables/useCommitReview.ts",
+      "composables/useCommitReviewNav.ts",
+      "composables/useMcpRegistry.ts",
+      "composables/usePrFindingFilter.ts",
+      "composables/usePrPreReview.ts",
+      "composables/usePrReviewQueue.ts",
+      "composables/usePrSummary.ts",
+      "utils/backend-ai.ts",
+      "utils/reviewFindingsSort.ts",
+      "utils/reviewFixPrompt.ts",
+    ],
+    rustModules: ["commands/ai.rs", "commands/ai_http.rs", "commands/mcp_catalog.rs"],
+    tests: {
+      unit: "useAIProvider-* (prompt, opencode, OpenAI-compatible without key), useAiTemplates, useAiApiKey, useAllowedAiEndpoints, useCommitReview, CommitReviewModal, usePrPreReview, usePrReviewQueue, usePrSummary, prAnnotations; Rust commands::ai::tests pins spawn_blocking.",
+      parity: "ai-http-request, dev-ai-endpoint-gate.",
+      devWeb: "Every CLI provider and HTTP endpoint can be called for real; templates, endpoint approval and Commit Review findings render.",
+      devWebCannot: "The dev-server runs CLI providers with spawnSync on its one thread: concurrency, cancellation and the app's responsiveness during a call are the opposite of Rust's; the MCP catalog commands have no route.",
+      packagedOnly: "The OS keychain for the API key; the window keeps painting during a real AI batch (Real-machine checklist).",
+    },
+  },
+
+  // ─── Worktrees & agents ─────────────────────────────────────────────────
+  worktrees: {
+    title: "Worktrees & agents",
+    files: [
+      "components/AgentSessionsPanel.vue",
+      // An AI task is a scratch worktree with an agent in it.
+      "components/AiTaskCloseModal.vue",
+      "components/AiTaskNameModal.vue",
+      // Merge-back of a worktree's work (v3.13); its fate is the merge surface.
+      "components/MergeBackDialog.vue",
+      "components/WorktreeHookTrustModal.vue",
+      "components/WorktreeManager.vue",
+      "components/WorktreeRemoveDialog.vue",
+      "composables/useAiTasks.ts",
+      "composables/useScratchWorktree.ts",
+      "composables/useWorktree*.ts",
+      "utils/worktreeBase.ts",
+      "utils/worktreeParser.ts",
+    ],
+    rustModules: [
+      "commands/scratch.rs",
+      "commands/worktree.rs",
+      "commands/worktree_processes.rs",
+      "commands/worktree_trust.rs",
+    ],
+    commands: [
+      // commands/ops.rs
+      "agent_session_launch",
+      "agent_session_list",
+      "git_worktree_add",
+      "git_worktree_list",
+      "git_worktree_prune",
+      "git_worktree_remove",
+      "git_worktree_repair",
+      "git_worktree_status_all",
+    ],
+    tests: {
+      unit: "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring.",
+      parity: "worktree-guard, worktree-merge-back-check, worktree-resolve-base; the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
+      devWeb: "Creation, hook trust, merge-back, removal with teardown and restore as worktree on real repositories (QA 2026-11-07).",
+      devWebCannot: "scratch_worktree_discard and scratch_worktree_merge_back have no route; process teardown is the dev-server's, not the Job Object / process-group code of Rust.",
+      packagedOnly: "Windows: hook commands through cmd /D /C, %VAR% expansion, Job Object teardown (Real-machine checklist).",
+    },
+  },
+
+  // ─── Terminal ───────────────────────────────────────────────────────────
+  terminal: {
+    title: "Terminal",
+    files: [
+      "components/AgentIcon.vue",
+      "components/TerminalPanel.vue",
+      "composables/useTerminalSessions.ts",
+      "utils/paths.ts",
+      "utils/terminalEvents.ts",
+      "utils/vt/*.ts",
+    ],
+    rustModules: ["commands/terminal.rs"],
+    tests: {
+      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalEvents, terminalShortcuts, AgentIcon, paths.",
+      parity: "none",
+      devWeb: "A real PTY session through the dev-server's terminal routes: rendering, input, resize.",
+      devWebCannot: "The Rust PTY and its exit events; long sessions and recovery after a freeze, v4.0's largest risk.",
+      packagedOnly: "ConPTY exit events on Windows (Real-machine checklist); an all-day session in the packaged app.",
+    },
+  },
+
+  // ─── Settings ───────────────────────────────────────────────────────────
+  settings: {
+    title: "Settings",
+    files: [
+      // Settings tab for the scheduled tasks and the custom automations.
+      "components/AutomationsPanel.vue",
+      // Settings tab for the repository's git hooks.
+      "components/HooksPanel.vue",
+      "components/SettingsPanel.vue",
+      // Runs the scheduled tasks configured in Settings > Automations.
+      "composables/useScheduler.ts",
+      // The settings declaration read by every domain; it has a domain.
+      "composables/useSettings.ts",
+      "utils/gitwandHook.ts",
+      "utils/secretsHook.ts",
+    ],
+    rustModules: ["commands/render_fallback.rs", "commands/telemetry.rs"],
+    commands: [
+      // commands/ops.rs
+      "git_hook_create",
+      "git_hook_delete",
+      "git_hook_list",
+      "git_hook_toggle",
+      "read_gitwandrc",
+      // The git binary path setting.
+      "set_git_config",
+      // commands/files.rs
+      "write_gitwandrc",
+    ],
+    tests: {
+      unit: "useSettings-* (AI history, commit review, review AI, WIP tab, browse removed), gitwandHook, secretsHook, llmFallbackRc.",
+      parity: "read-gitwandrc-cors.",
+      devWeb: "The panel and its tabs, .gitwandrc read and write, hooks listing and toggling.",
+      devWebCannot: "set_git_config has no route; telemetry and the software-rendering switch answer an in-memory toggle (dev:web sends nothing and has no webview to switch).",
+      packagedOnly: "The software-rendering fallback on Linux (#257, only the #135 and #139 reporters can confirm); telemetry against the real endpoint.",
+    },
+  },
+
+  // ─── Shell (replaced by the workspace shell) ────────────────────────────
+  shell: {
+    title: "Shell",
+    files: [
+      "App.vue",
+      // The frontend's agent notes: documentation of the frame.
+      "CLAUDE.md",
+      "components/AppDock.vue",
+      "components/AppHeader.vue",
+      // The welcome screen with no repository open.
+      "components/EmptyState.vue",
+      // Opening a repository folder.
+      "components/FolderPicker.vue",
+      "components/HelpView.vue",
+      "components/RepoTabBar.vue",
+      "components/UpdateModal.vue",
+      "components/header/HeaderLogo.vue",
+      "components/header/RepoTabStrip.vue",
+      "components/header/SearchPalette.vue",
+      "components/header/SearchTrigger.vue",
+      // Bridges between the native menu and the popovers it opens.
+      "composables/branchPickerBridge.ts",
+      "composables/useAppMenu.ts",
+      "composables/useCollapseOnOverflow.ts",
+      // Offline detection: the frame's online state, read through
+      // utils/networkGuard.ts by the domains that go to the network.
+      "composables/useConnectivity.ts",
+      "composables/useFolderHistory.ts",
+      "composables/useHeaderAlign.ts",
+      "composables/useNetworkStatus.ts",
+      "composables/useOsNotification.ts",
+      "composables/useRepoTabs.ts",
+      "main.ts",
+    ],
+    rustModules: ["commands/network.rs"],
+    tests: {
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src.",
+      parity: "none",
+      devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
+      devWebCannot: "The native macOS menu (useAppMenu), the native folder dialog, OS notifications, the updater.",
+      packagedOnly: "The updater and its manifest, the native menu, the folder dialog (#314), OS notifications.",
+    },
+  },
+
+  // ─── Shared (no domain of its own, used by two domains or more) ─────────
+  shared: {
+    title: "Shared",
+    files: [
+      "components/Avatar.vue",
+      "components/BaseModal.vue",
+      // Part of BaseModal; HelpView borrows it.
+      "components/ModalCloseButton.vue",
+      "components/RemoteImagesNotice.vue",
+      "composables/useAvatar.ts",
+      "composables/useDraggableResizable.ts",
+      "composables/useI18n.ts",
+      "composables/useLogs.ts",
+      "composables/useRemoteImages.ts",
+      "composables/useResizeObserver.ts",
+      "composables/useSafeHtml.ts",
+      "composables/useTheme.ts",
+      "composables/useVirtualRows.ts",
+      // Registered globally in main.ts; used as v-tooltip in every domain.
+      "directives/tooltip.ts",
+      // The UI strings; locales/index.ts loads the four non-English ones.
+      "locales/*.ts",
+      // The IPC layer: the wrappers every domain calls, and the registry of
+      // their dev-server routes (read by the CI guards).
+      "utils/backend-core.ts",
+      "utils/backend.ts",
+      "utils/commandRegistry.ts",
+      "utils/commandRegistryParse.ts",
+      "utils/concurrentMap.ts",
+      "utils/contextMenu.ts",
+      "utils/editableTarget.ts",
+      "utils/escapeHtml.ts",
+      "utils/escapeRegExp.ts",
+      // Part of BaseModal.
+      "utils/focusTrap.ts",
+      "utils/idleSchedule.ts",
+      "utils/imageProxy.ts",
+      // Part of useSafeHtml, with utils/urlSafety.ts.
+      "utils/markdown.ts",
+      "utils/networkGuard.ts",
+      // git arguments for a patch read through git_exec, by the repository,
+      // history and AI generators.
+      "utils/patchArgs.ts",
+      "utils/platform.ts",
+      "utils/relativeTime.ts",
+      // Part of useSafeHtml.
+      "utils/urlSafety.ts",
+    ],
+    commands: [
+      // commands/ops.rs — opens a link in the browser, from every domain
+      "open_url",
+    ],
+    tests: {
+      unit: "BaseModal.focus, focusTrap, useI18n, useSafeHtml, markdown, urlSafety, imageProxy, useRemoteImages, useVirtualRows*, tooltip, relativeTime, concurrentMap, idleSchedule, platformToggle, patchArgs.git, commandRegistry and commandRegistry-parse (the route guard).",
+      parity: "dev-image-proxy.",
+      devWeb: "Modals, avatars, markdown and remote-image consent render as in the app; the five locales load.",
+      devWebCannot: "open_url has no route (desktop only).",
+      packagedOnly: "The gwimg: image proxy protocol under the packaged CSP.",
+    },
+  },
+};
+
+/**
+ * Proposed v4 fate of every component. All `reviewed: false`: the maintainer
+ * flips each one after reading it.
+ *
+ * - keep: used as it is, with no new host to choose (shared pieces, children
+ *   that follow their parent).
+ * - rehome: the same component, lodged in `to`: sidebar, session, files,
+ *   integration, integrate, instrument, palette or settings.
+ * - replace: its job stays, a new v4 component (`by`) does it.
+ * - remove: the function itself goes (`note` says why).
+ */
+export const FATES = {
+  "App.vue": { fate: "replace", by: "the workspace shell", reviewed: false },
+  "components/AdventCard.vue": {
+    fate: "remove",
+    note: "Lives only on the Dashboard, which goes. Re-home it (palette) only if the calendar is wanted next December.",
+    reviewed: false,
+  },
+  "components/AgentIcon.vue": { fate: "keep", note: "Follows the terminal into the Session mode and the task rows.", reviewed: false },
+  "components/AgentSessionsPanel.vue": {
+    fate: "replace",
+    by: "the task sidebar",
+    note: "Guess: a list of agent sessions is what the task sidebar shows.",
+    reviewed: false,
+  },
+  "components/AiContextButton.vue": { fate: "keep", reviewed: false },
+  "components/AiSparkle.vue": { fate: "keep", reviewed: false },
+  "components/AiTaskCloseModal.vue": {
+    fate: "replace",
+    by: "closing a task from the task sidebar",
+    note: "Guess: an AI task is a v4 task; its close flow joins the worktree removal of the sidebar.",
+    reviewed: false,
+  },
+  "components/AiTaskNameModal.vue": {
+    fate: "replace",
+    by: "task creation (from a branch, a PR or an issue)",
+    note: "Guess: naming an AI task becomes the first step of creating a task.",
+    reviewed: false,
+  },
+  "components/AiTemplateMenu.vue": { fate: "keep", reviewed: false },
+  "components/AppDock.vue": { fate: "replace", by: "the task sidebar", reviewed: false },
+  "components/AppHeader.vue": { fate: "replace", by: "the task sidebar", reviewed: false },
+  "components/AutomationsPanel.vue": { fate: "rehome", to: "settings", reviewed: false },
+  "components/Avatar.vue": { fate: "keep", reviewed: false },
+  "components/BaseModal.vue": { fate: "keep", reviewed: false },
+  "components/BisectBanner.vue": { fate: "rehome", to: "palette", note: "Bisect starts from the palette; the banner shows while one runs.", reviewed: false },
+  "components/BranchDirtySwitchModal.vue": { fate: "keep", reviewed: false },
+  "components/BranchNameField.vue": { fate: "keep", reviewed: false },
+  "components/CherryPickPanel.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
+  "components/CloneModal.vue": {
+    fate: "rehome",
+    to: "sidebar",
+    note: "Guess: adding a repository happens from the task sidebar.",
+    reviewed: false,
+  },
+  "components/CodeEditor.vue": { fate: "keep", note: "Follows the diff viewer and the merge editor.", reviewed: false },
+  "components/CombinedDiffBody.vue": { fate: "keep", reviewed: false },
+  "components/CombinedDiffView.vue": { fate: "keep", note: "Opened from the graph instrument, as today from the Git Tree.", reviewed: false },
+  "components/CommandLogPanel.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "Guess: seeing every git command run is control and visibility; could also be a palette entry.",
+    reviewed: false,
+  },
+  "components/CommitDiffViewer.vue": { fate: "keep", note: "Follows the graph instrument.", reviewed: false },
+  "components/CommitGraph.vue": { fate: "rehome", to: "instrument", note: "The graph instrument: every task's branch against the target.", reviewed: false },
+  "components/CommitLog.vue": { fate: "remove", note: "Nothing imports it (the Git Tree replaced it).", reviewed: false },
+  "components/CommitReviewDecisionModal.vue": { fate: "keep", note: "Commit Review is a gate at the Git boundary.", reviewed: false },
+  "components/CommitReviewModal.vue": { fate: "keep", note: "Commit Review is a gate at the Git boundary.", reviewed: false },
+  "components/ConflictAlert.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
+  "components/CreateIssueModal.vue": { fate: "rehome", to: "palette", note: "New issue is a palette action.", reviewed: false },
+  "components/DashboardView.vue": {
+    fate: "remove",
+    note: "Guess: the repository view is no longer a destination and the centre always shows a task; its log, contributors and README are not re-homed.",
+    reviewed: false,
+  },
+  "components/DiffViewer.vue": { fate: "rehome", to: "files", reviewed: false },
+  "components/EditCommitOverlay.vue": { fate: "keep", note: "Follows the graph and the rebase editor.", reviewed: false },
+  "components/EmptyState.vue": {
+    fate: "remove",
+    note: "The centre is never empty: there is always a selected task, no \"select something\" screen.",
+    reviewed: false,
+  },
+  "components/FileExplorerPanel.vue": { fate: "rehome", to: "files", reviewed: false },
+  "components/FileHistoryViewer.vue": {
+    fate: "rehome",
+    to: "files",
+    note: "Guess: a file's history opens from the file; could be a graph instrument view instead.",
+    reviewed: false,
+  },
+  "components/FileList.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
+  "components/FileTreePane.vue": { fate: "keep", note: "Follows the File Explorer into the Files mode.", reviewed: false },
+  "components/FolderDiffTree.vue": { fate: "remove", note: "Nothing imports it; folder_diff has no other caller.", reviewed: false },
+  "components/FolderPicker.vue": {
+    fate: "rehome",
+    to: "sidebar",
+    note: "Guess: opening a repository adds it to the task sidebar.",
+    reviewed: false,
+  },
+  "components/ForkModal.vue": { fate: "rehome", to: "palette", note: "Guess: forking is occasional.", reviewed: false },
+  "components/HelpView.vue": { fate: "rehome", to: "palette", note: "Guess: help opens from the palette rather than the dock.", reviewed: false },
+  "components/HooksPanel.vue": { fate: "rehome", to: "settings", reviewed: false },
+  "components/ImageDiffViewer.vue": { fate: "rehome", to: "files", reviewed: false },
+  "components/IssueDetailView.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "Guess: read beside the task with PR & CI; a task can start from an issue.",
+    reviewed: false,
+  },
+  "components/IssueSuggestList.vue": { fate: "keep", note: "Follows the commit field.", reviewed: false },
+  "components/LaunchpadView.vue": {
+    fate: "replace",
+    by: "the task sidebar, across repositories, with what waits for an answer on top",
+    note: "Guess: the cross-repository inbox is what the sidebar becomes; alternative: rehome to instrument for PRs that are not tasks.",
+    reviewed: false,
+  },
+  "components/LlmTracePanel.vue": { fate: "keep", note: "Guess: lodged inside the merge surface (v4.1) with the merge editor.", reviewed: false },
+  "components/MergeApplyReport.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
+  "components/MergeBackDialog.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
+  "components/MergeEditor.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
+  "components/MergePreviewPanel.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
+  "components/MergeSuccessModal.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
+  "components/ModalCloseButton.vue": { fate: "keep", reviewed: false },
+  "components/MonorepoPanel.vue": { fate: "remove", note: "Nothing imports it (ScopePicker took over).", reviewed: false },
+  "components/PrCommentThread.vue": { fate: "keep", note: "Follows the PR view.", reviewed: false },
+  "components/PrCreateView.vue": { fate: "rehome", to: "instrument", note: "PR & CI instrument, opened from the task.", reviewed: false },
+  "components/PrDetailView.vue": { fate: "rehome", to: "instrument", note: "PR & CI instrument.", reviewed: false },
+  "components/PrInlineDiff.vue": { fate: "keep", note: "Follows the PR view.", reviewed: false },
+  "components/PrIntelligencePanel.vue": { fate: "keep", note: "Follows the PR view.", reviewed: false },
+  "components/PrListSidebar.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "Guess: the PR state of a task shows in its sidebar row; the list of the repository's other PRs stays in the PR & CI instrument.",
+    reviewed: false,
+  },
+  "components/PrReactions.vue": { fate: "keep", reviewed: false },
+  "components/PrReviewModal.vue": { fate: "keep", reviewed: false },
+  "components/PullRequestPanel.vue": { fate: "remove", note: "Nothing imports it (PrDetailView took over).", reviewed: false },
+  "components/RebaseEditor.vue": {
+    fate: "rehome",
+    to: "integration",
+    note: "Guess: reordering and squashing a task's commits before integrating it; alternative: palette.",
+    reviewed: false,
+  },
+  "components/RebaseProgressBanner.vue": {
+    fate: "rehome",
+    to: "integration",
+    note: "Guess: an operation in progress is shown where the task is integrated.",
+    reviewed: false,
+  },
+  "components/ReleaseNotesModal.vue": { fate: "rehome", to: "palette", reviewed: false },
+  "components/RemoteImagesNotice.vue": { fate: "keep", reviewed: false },
+  "components/RepoSidebar.vue": {
+    fate: "replace",
+    by: "the Files mode's changed-files list and commit form",
+    note: "Guess: the sidebar slot goes to the task list; the changes and the commit form move into the task's Files mode.",
+    reviewed: false,
+  },
+  "components/RepoTabBar.vue": { fate: "replace", by: "the task sidebar", note: "Nothing imports it today.", reviewed: false },
+  "components/ResolutionPreviewPanel.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
+  "components/ResolveAutoSummaryModal.vue": { fate: "replace", by: "the merge surface (v4.1)", reviewed: false },
+  "components/RestackDialog.vue": {
+    fate: "keep",
+    note: "Guess: stacks are a v4.4 topic; the dialog may join the merge surface since it embeds the merge preview.",
+    reviewed: false,
+  },
+  "components/ScopePicker.vue": {
+    fate: "rehome",
+    to: "files",
+    note: "Guess: the monorepo scope narrows the Files tree.",
+    reviewed: false,
+  },
+  "components/SecretsFindingsModal.vue": { fate: "keep", note: "The secrets scan is a gate at commit.", reviewed: false },
+  "components/SettingsAccountsTab.vue": { fate: "rehome", to: "settings", reviewed: false },
+  "components/SettingsMcpTab.vue": { fate: "rehome", to: "settings", reviewed: false },
+  "components/SettingsPanel.vue": {
+    fate: "rehome",
+    to: "settings",
+    note: "Cut by domain on the way (ROADMAP, 'The largest files').",
+    reviewed: false,
+  },
+  "components/SplitCommitModal.vue": { fate: "keep", reviewed: false },
+  "components/StackBadge.vue": { fate: "keep", reviewed: false },
+  "components/StackBanner.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "Guess: the stack's state shown beside the graph instrument.",
+    reviewed: false,
+  },
+  "components/StackBranchMenu.vue": { fate: "keep", reviewed: false },
+  "components/StackOnDialog.vue": { fate: "keep", reviewed: false },
+  "components/StackOnHost.vue": { fate: "keep", reviewed: false },
+  "components/StashManager.vue": { fate: "rehome", to: "palette", reviewed: false },
+  "components/SubmodulePanel.vue": { fate: "rehome", to: "palette", reviewed: false },
+  "components/TagsPanel.vue": { fate: "rehome", to: "palette", reviewed: false },
+  "components/TerminalPanel.vue": { fate: "rehome", to: "session", reviewed: false },
+  "components/TimeMachinePanel.vue": { fate: "rehome", to: "instrument", note: "The restore points instrument.", reviewed: false },
+  "components/TokenMergePanel.vue": { fate: "keep", note: "Guess: lodged inside the merge surface (v4.1) with the merge editor.", reviewed: false },
+  "components/TrackedIgnoredNotice.vue": { fate: "keep", note: "Follows the changed-files list.", reviewed: false },
+  "components/UndoToast.vue": { fate: "keep", reviewed: false },
+  "components/UpdateModal.vue": { fate: "keep", reviewed: false },
+  "components/WorkspacePanel.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
+  "components/WorktreeHookTrustModal.vue": { fate: "keep", reviewed: false },
+  "components/WorktreeManager.vue": { fate: "replace", by: "the worktrees view", reviewed: false },
+  "components/WorktreeRemoveDialog.vue": { fate: "keep", reviewed: false },
+  "components/header/BranchDeleteModal.vue": { fate: "keep", reviewed: false },
+  "components/header/BranchMenu.vue": { fate: "keep", note: "Follows the branch selector.", reviewed: false },
+  "components/header/BranchRenameModal.vue": { fate: "keep", reviewed: false },
+  "components/header/BranchRowActions.vue": { fate: "keep", note: "Follows the branch selector.", reviewed: false },
+  "components/header/BranchSelector.vue": {
+    fate: "rehome",
+    to: "palette",
+    note: "Guess: switching or creating a branch becomes a palette action once tasks carry their branch; alternative: the graph instrument.",
+    reviewed: false,
+  },
+  "components/header/HeaderLogo.vue": {
+    fate: "remove",
+    note: "Guess: the header it sits in goes; the task sidebar carries no logo.",
+    reviewed: false,
+  },
+  "components/header/RepoTabStrip.vue": { fate: "replace", by: "the task sidebar", reviewed: false },
+  "components/header/SearchPalette.vue": { fate: "rehome", to: "palette", note: "It is the palette; it gains stash, tags, submodules, bisect, release notes, new issue.", reviewed: false },
+  "components/header/SearchTrigger.vue": {
+    fate: "rehome",
+    to: "sidebar",
+    note: "Guess: the palette's visible entry point moves to the sidebar.",
+    reviewed: false,
+  },
+  "components/header/SyncSplitButton.vue": {
+    fate: "rehome",
+    to: "sidebar",
+    note: "Guess: pull and push per task, from its row (push held until validated).",
+    reviewed: false,
+  },
+};
