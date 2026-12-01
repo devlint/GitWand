@@ -559,6 +559,9 @@ export const DOMAINS = {
       "composables/useScratchWorktree.ts",
       "composables/useWorktree*.ts",
       "utils/worktreeBase.ts",
+      // The base line of a creation form, shared by the worktree manager and the
+      // workspace's new-task dialog.
+      "utils/worktreeBaseLine.ts",
       "utils/worktreeParser.ts",
     ],
     rustModules: [
@@ -593,6 +596,11 @@ export const DOMAINS = {
     files: [
       "components/AgentIcon.vue",
       "components/TerminalPanel.vue",
+      // One scope's terminals (tab strip, emulator, search), mounted by the
+      // classic panel and by the workspace's Session mode.
+      "components/terminal/TerminalSurface.vue",
+      // Output kept for a tab with no surface mounted, replayed on attach.
+      "composables/terminalOutput.ts",
       "composables/useTerminalSessions.ts",
       "utils/paths.ts",
       "utils/terminalEvents.ts",
@@ -600,7 +608,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/terminal.rs"],
     tests: {
-      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalEvents, terminalShortcuts, AgentIcon, paths.",
+      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths.",
       parity: "none",
       devWeb: "A real PTY session through the dev-server's terminal routes: rendering, input, resize.",
       devWebCannot: "The Rust PTY and its exit events; long sessions and recovery after a freeze, v4.0's largest risk.",
@@ -651,6 +659,8 @@ export const DOMAINS = {
     title: "Shell",
     files: [
       "App.vue",
+      // What every root needs before it is mounted, classic or workspace.
+      "bootstrap.ts",
       "components/AppDock.vue",
       "components/AppHeader.vue",
       // The welcome screen with no repository open.
@@ -676,11 +686,35 @@ export const DOMAINS = {
       "composables/useNetworkStatus.ts",
       "composables/useOsNotification.ts",
       "composables/useRepoTabs.ts",
+      // The workspace preview's strings, loaded by utils/workspaceStrings.ts
+      // (on the model of locales/explain/ and utils/hunkExplanation.ts).
+      "locales/workspace/*.ts",
       "main.ts",
+      // Which interface main.ts mounts, and the switch between the two (the
+      // switch is shown in Settings > General > Preview).
+      "utils/interfaceSwitch.ts",
+      "utils/interfaceSwitchAction.ts",
+      "utils/workspaceStrings.ts",
+      // The workspace shell (v4 preview, behind the workspacePreview setting):
+      // its own lazy chunk, imported only by main.ts.
+      "workspace/NewTaskDialog.vue",
+      "workspace/TaskLauncher.vue",
+      "workspace/TaskRow.vue",
+      "workspace/TaskSidebar.vue",
+      "workspace/WorkspaceBody.vue",
+      "workspace/WorkspaceShell.vue",
+      "workspace/paths.ts",
+      "workspace/taskLabel.ts",
+      "workspace/taskSummary.ts",
+      "workspace/useConfirmDialog.ts",
+      "workspace/useNewTask.ts",
+      "workspace/useSidebarWidth.ts",
+      "workspace/useTasks.ts",
+      "workspace/useWorkspaceKeymap.ts",
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, useSidebarWidth, taskSummary, paths.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menu (useAppMenu), the native folder dialog, OS notifications, the updater.",
@@ -1006,4 +1040,11 @@ export const FATES = {
     note: "Guess: pull and push per task, from its row (push held until validated).",
     reviewed: false,
   },
+  "components/terminal/TerminalSurface.vue": { fate: "keep", note: "Already the Session mode's surface in the workspace preview.", reviewed: false },
+  "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
+  "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
+  "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
+  "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
+  "workspace/WorkspaceBody.vue": { fate: "keep", reviewed: false },
+  "workspace/WorkspaceShell.vue": { fate: "keep", note: "The workspace shell's first slice; App.vue's replacement.", reviewed: false },
 };
