@@ -1,0 +1,255 @@
+import { describe, it, expect, vi } from "vitest";
+import { ref, nextTick } from "vue";
+import type { WorktreeEntry } from "../../utils/backend";
+import {
+  createTasks,
+  tasksFromWorktrees,
+  fallbackTask,
+  resolveSelection,
+  goneTasks,
+  SELECTED_TASK_KEY,
+  type TaskGroup,
+} from "../useTasks";
+
+function entry(path: string, over: Partial<WorktreeEntry> = {}): WorktreeEntry {
+  return {
+    path,
+    branch: "",
+    head: "abcdef1234567",
+    is_main: false,
+    is_locked: false,
+    lock_reason: null,
+    is_bare: false,
+    is_prunable: false,
+    prunable_reason: null,
+    ...over,
+  };
+}
+
+function memoryStorage() {
+  const m = new Map<string, string>();
+  const setItem = vi.fn((k: string, v: string) => void m.set(k, v));
+  return {
+    map: m,
+    setItem,
+    getItem: (k: string) => (m.has(k) ? m.get(k)! : null),
+    removeItem: (k: string) => void m.delete(k),
+  };
+}
+
+function setup(
+  repos: { path: string; name: string }[],
+  listing: Record<string, WorktreeEntry[] | Error>,
+  stored?: string,
+) {
+  const storage = memoryStorage();
+  if (stored) storage.map.set(SELECTED_TASK_KEY, stored);
+  const reposRef = ref(repos);
+  const list = vi.fn(async (p: string) => {
+    const r = listing[p];
+    if (r instanceof Error) throw r;
+    return r ?? [];
+  });
+  const disposeScope = vi.fn(async (_p: string) => {});
+  const tasks = createTasks({ repos: reposRef, list, disposeScope, storage });
+  return { tasks, repos: reposRef, list, disposeScope, storage, listing };
+}
+
+const paths = (g: TaskGroup) => g.tasks.map((t) => t.path);
+
+describe("pure helpers", () => {
+  it("tasksFromWorktrees normalises a detached branch to an empty string", () => {
+    const [t] = tasksFromWorktrees("/r", [entry("/r", { is_main: true, branch: "(detached HEAD)" })]);
+    expect(t.branch).toBe("");
+    expect(t.head).toBe("abcdef1234567");
+  });
+
+  it("tasksFromWorktrees treats a main path differing by a trailing slash as the repository", () => {
+    const [t] = tasksFromWorktrees("/r", [entry("/r/", { is_main: true })]);
+    expect(t.path).toBe("/r");
+  });
+
+  it("resolveSelection and goneTasks", () => {
+    const g: TaskGroup[] = [
+      { repoPath: "/a", name: "a", tasks: [fallbackTask("/a", null)] },
+      { repoPath: "/b", name: "b", tasks: [fallbackTask("/b", null)] },
+    ];
+    expect(resolveSelection(g, "/b", null)).toBe("/b");
+    expect(resolveSelection(g, "/x", "/b")).toBe("/b");
+    expect(resolveSelection(g, "/x", "/zz")).toBe("/a");
+    expect(resolveSelection([], "/x", null)).toBeNull();
+    expect(goneTasks(g, [g[1]])).toEqual(["/a"]);
+  });
+});
+
+describe("createTasks", () => {
+  it("groups by repository in the order of the open repositories, main worktree first", async () => {
+    const { tasks } = setup(
+      [
+        { path: "/b", name: "b" },
+        { path: "/a", name: "a" },
+      ],
+      {
+        "/a": [entry("/a", { is_main: true, branch: "main" })],
+        "/b": [entry("/b-wt", { branch: "x" }), entry("/b", { is_main: true, branch: "main" })],
+      },
+    );
+    await tasks.refreshAll();
+    expect(tasks.groups.value.map((g) => g.repoPath)).toEqual(["/b", "/a"]);
+    expect(paths(tasks.groups.value[0])).toEqual(["/b", "/b-wt"]);
+    expect(tasks.groups.value[0].tasks[1].repoPath).toBe("/b");
+  });
+
+  it("leaves out bare and prunable worktrees", async () => {
+    const { tasks } = setup([{ path: "/a", name: "a" }], {
+      "/a": [
+        entry("/a", { is_main: true }),
+        entry("/a-bare", { is_bare: true }),
+        entry("/a-gone", { is_prunable: true }),
+        entry("/a-ok"),
+      ],
+    });
+    await tasks.refreshAll();
+    expect(paths(tasks.groups.value[0])).toEqual(["/a", "/a-ok"]);
+  });
+
+  it("a listing that fails keeps the group with one task carrying the error", async () => {
+    const { tasks } = setup([{ path: "/r", name: "r" }], { "/r": new Error("boom") });
+    await expect(tasks.refresh("/r")).resolves.toBeUndefined();
+    expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", isMain: true, error: "boom" }]);
+  });
+
+  it("a listing that returns nothing keeps the group with the repository itself", async () => {
+    const { tasks } = setup([{ path: "/r", name: "r" }], { "/r": [] });
+    await tasks.refreshAll();
+    expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", isMain: true, branch: "", error: null }]);
+  });
+
+  it("selection: the stored path when it still exists", async () => {
+    const { tasks } = setup(
+      [{ path: "/a", name: "a" }],
+      { "/a": [entry("/a", { is_main: true }), entry("/a-wt")] },
+      "/a-wt",
+    );
+    await tasks.refreshAll();
+    expect(tasks.selected.value?.path).toBe("/a-wt");
+  });
+
+  it("selection: first task when nothing is stored", async () => {
+    const { tasks } = setup(
+      [{ path: "/a", name: "a" }],
+      { "/a": [entry("/a-wt"), entry("/a", { is_main: true })] },
+    );
+    expect(tasks.selected.value).toBeNull();
+    await tasks.refreshAll();
+    expect(tasks.selected.value?.path).toBe("/a");
+  });
+
+  it("selection: a worktree that disappears hands over to its repository's main worktree, and its sessions are disposed", async () => {
+    const { tasks, listing, disposeScope, storage } = setup([{ path: "/r", name: "r" }], {
+      "/r": [entry("/r", { is_main: true }), entry("/wt")],
+    });
+    await tasks.refreshAll();
+    tasks.select("/wt");
+    await vi.waitFor(() => expect(tasks.selected.value?.path).toBe("/wt"));
+    listing["/r"] = [entry("/r", { is_main: true })];
+    await tasks.refresh("/r");
+    expect(tasks.selected.value?.path).toBe("/r");
+    expect(disposeScope).toHaveBeenCalledTimes(1);
+    expect(disposeScope).toHaveBeenCalledWith("/wt");
+    expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/r");
+  });
+
+  it("a task that merely moves is not disposed", async () => {
+    const { tasks, listing, disposeScope } = setup([{ path: "/r", name: "r" }], {
+      "/r": [entry("/r", { is_main: true }), entry("/a"), entry("/b")],
+    });
+    await tasks.refreshAll();
+    listing["/r"] = [entry("/r", { is_main: true }), entry("/b"), entry("/a")];
+    await tasks.refresh("/r");
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("closing a repository removes its group, disposes each of its tasks' sessions, and reselects", async () => {
+    const { tasks, repos, disposeScope } = setup(
+      [
+        { path: "/a", name: "a" },
+        { path: "/b", name: "b" },
+      ],
+      {
+        "/a": [entry("/a", { is_main: true })],
+        "/b": [entry("/b", { is_main: true }), entry("/elsewhere/wt")],
+      },
+      "/elsewhere/wt",
+    );
+    await tasks.refreshAll();
+    expect(tasks.selected.value?.path).toBe("/elsewhere/wt");
+    repos.value = [{ path: "/a", name: "a" }];
+    await nextTick();
+    await vi.waitFor(() => expect(disposeScope).toHaveBeenCalledTimes(2));
+    expect(disposeScope.mock.calls.map((c) => c[0]).sort()).toEqual(["/b", "/elsewhere/wt"]);
+    expect(tasks.groups.value.map((g) => g.repoPath)).toEqual(["/a"]);
+    expect(tasks.selected.value?.path).toBe("/a");
+  });
+
+  it("a repository that is opened gets a group", async () => {
+    const { tasks, repos } = setup([{ path: "/a", name: "a" }], {
+      "/a": [entry("/a", { is_main: true })],
+      "/n": [entry("/n", { is_main: true })],
+    });
+    await tasks.refreshAll();
+    repos.value = [...repos.value, { path: "/n", name: "n" }];
+    await nextTick();
+    await vi.waitFor(() => expect(tasks.groups.value.map((g) => g.repoPath)).toEqual(["/a", "/n"]));
+  });
+
+  it("select persists under SELECTED_TASK_KEY and refreshes that repository", async () => {
+    const { tasks, list, storage } = setup(
+      [
+        { path: "/a", name: "a" },
+        { path: "/b", name: "b" },
+      ],
+      {
+        "/a": [entry("/a", { is_main: true })],
+        "/b": [entry("/b", { is_main: true })],
+      },
+    );
+    await tasks.refreshAll();
+    list.mockClear();
+    tasks.select("/b");
+    expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/b");
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith("/b");
+  });
+
+  it("a slower earlier refresh does not overwrite a later one", async () => {
+    const storage = memoryStorage();
+    const slow = { resolve: (_: WorktreeEntry[]) => {} };
+    let call = 0;
+    const list = vi.fn((_p: string) => {
+      call++;
+      if (call === 1) return new Promise<WorktreeEntry[]>((r) => (slow.resolve = r));
+      return Promise.resolve([entry("/r", { is_main: true }), entry("/new")]);
+    });
+    const tasks = createTasks({
+      repos: ref([{ path: "/r", name: "r" }]),
+      list,
+      disposeScope: async () => {},
+      storage,
+    });
+    const first = tasks.refresh("/r");
+    await tasks.refresh("/r");
+    slow.resolve([entry("/r", { is_main: true })]);
+    await first;
+    expect(paths(tasks.groups.value[0])).toEqual(["/r", "/new"]);
+  });
+
+  it("does not write gitwand-open-tabs", async () => {
+    const { tasks, storage } = setup([{ path: "/a", name: "a" }], {
+      "/a": [entry("/a", { is_main: true })],
+    });
+    await tasks.refreshAll();
+    tasks.select("/a");
+    expect(storage.setItem.mock.calls.every((c) => c[0] !== "gitwand-open-tabs")).toBe(true);
+  });
+});
