@@ -93,7 +93,9 @@ export function onTabRemoved(cb: (tabId: number) => void): void {
 }
 
 function emitRemoved(tabId: number): void {
-  for (const cb of removedListeners) cb(tabId);
+  for (const cb of removedListeners) {
+    try { cb(tabId); } catch (err) { console.error(err); }
+  }
 }
 
 /** Output to this tab is not seen: background tab, or its scope is off screen. */

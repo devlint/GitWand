@@ -226,4 +226,32 @@ describe("useTerminalSessions", () => {
     await s.disposeCwd("/wt/c");
     expect(gone).toEqual([a.id, b.id, c.id]);
   });
+
+  it("un écouteur onTabRemoved qui lève ne fuit pas la session ni ne coupe les autres écouteurs", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = useTerminalSessions();
+    const gone: number[] = [];
+    onTabRemoved(() => { throw new Error("boom"); });
+    onTabRemoved((id) => gone.push(id));
+    const tab = await s.openTab("/wt/a", "/wt/a", () => {});
+    await s.closeTab("/wt/a", tab.id);
+    expect(terminalClose).toHaveBeenCalledWith(42);
+    expect(gone).toEqual([tab.id]);
+    expect(err).toHaveBeenCalledTimes(1);
+    err.mockRestore();
+  });
+  it("scope suivi sans scope affiché (null) : l'onglet actif de tout scope devient non lu", async () => {
+    const s = useTerminalSessions();
+    const tab = await s.openTab("/wt/a", "/wt/a", () => {});
+    s.setShownScope(null);
+    simulateChunkForTab("/wt/a", tab.id);
+    expect(tab.hasUnread).toBe(true);
+  });
+  it("scope affiché : l'onglet actif de ce scope ne devient pas non lu", async () => {
+    const s = useTerminalSessions();
+    const tab = await s.openTab("/wt/a", "/wt/a", () => {});
+    s.setShownScope("/wt/a");
+    simulateChunkForTab("/wt/a", tab.id);
+    expect(tab.hasUnread).toBe(false);
+  });
 });
