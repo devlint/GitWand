@@ -17,6 +17,7 @@ import { fsTree } from "../../map/fsTree.mjs";
 import { scan } from "../../map/scan.mjs";
 import { resolve } from "../../map/resolve.mjs";
 import { DOMAINS, FATES } from "../../map/domains.mjs";
+import { buildMap, renderMarkdown } from "../../map/render.mjs";
 import { COMMAND_REGISTRY } from "../utils/commandRegistry";
 import {
   findRegisteredCommands,
@@ -40,5 +41,11 @@ describe("app map", () => {
 
   it("files every source file, command and component", () => {
     expect(r.errors).toEqual([]);
+  });
+
+  it("generates without error", () => {
+    expect(() =>
+      renderMarkdown(buildMap(s, r, { DOMAINS, FATES }, { commit: "test" }), null),
+    ).not.toThrow();
   });
 });
