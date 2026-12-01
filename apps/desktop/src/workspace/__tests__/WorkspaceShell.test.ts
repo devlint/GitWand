@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   watch: null as null | ((ev: { kinds: string[]; paths: string[]; truncated: boolean }) => void),
   /** What happened, in order, when Settings closes. */
   order: [] as string[],
+  /** useLaunchpadPrs().refresh, as the PR-activity poll calls it. */
+  prRefresh: vi.fn(async (_repos: unknown) => {}),
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) => {
@@ -52,6 +54,11 @@ vi.mock("../../utils/backend", async (importOriginal) => {
   };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+/** The forge layer of the PR-activity poll: records which repositories it is asked about. */
+vi.mock("../../composables/useLaunchpadPrs", async () => {
+  const { ref } = await import("vue");
+  return { useLaunchpadPrs: () => ({ allPrs: ref([]), refresh: h.prRefresh }) };
+});
 vi.mock("../../composables/useSettings", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../composables/useSettings")>();
   return {
@@ -73,7 +80,7 @@ vi.mock("../../components/SettingsPanel.vue", async () => {
       setup(props, { emit }) {
         const ask = inject<(o: { title: string; message: string }) => Promise<boolean>>("askConfirm");
         return () =>
-          el("div", { class: "settings-stub", "data-cwd": props.cwd }, [
+          el("div", { class: "settings-stub", "data-cwd": props.cwd, "data-log": String(props.errorLog?.length ?? 0) }, [
             el("button", {
               class: "settings-stub__ask",
               onClick: () => ask?.({ title: "Install hook?", message: "It edits .git/hooks" }).then((ok) => (h.order.push(`asked:${ok}`))),
@@ -612,6 +619,36 @@ describe("WorkspaceShell", () => {
     expect(r2[0].querySelector(".ws-row__warn")).not.toBeNull();
     r2[0].dispatchEvent(new MouseEvent("mouseenter"));
     expect(document.querySelector(".gw-tooltip")?.textContent).toContain("not a git repository");
+  });
+});
+
+describe("WorkspaceShell — PR activity notifications", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("polls the open repositories' PRs every 60 s while mounted, and stops on unmount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mountShell();
+    h.prRefresh.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.prRefresh).toHaveBeenCalledTimes(1);
+    expect(h.prRefresh.mock.calls[0][0]).toEqual([
+      { path: "/r1", name: "r1" },
+      { path: "/r2", name: "r2" },
+    ]);
+    app!.unmount();
+    app = null;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.prRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("Settings gets the app log, where the notifications are written", async () => {
+    const { useLogs } = await import("../../composables/useLogs");
+    useLogs().clear();
+    useLogs().log("info", "r1: PR #1 opened", "notifications");
+    await mountShell();
+    container.querySelector<HTMLElement>(".ws-sidebar__settings")!.click();
+    await vi.waitFor(() => expect(container.querySelector(".settings-stub")).not.toBeNull(), { timeout: 5000 });
+    expect(container.querySelector(".settings-stub")!.getAttribute("data-log")).toBe("1");
   });
 });
 

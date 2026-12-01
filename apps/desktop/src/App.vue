@@ -130,7 +130,6 @@ import { useAutoFastForward } from "./composables/useAutoFastForward";
 import { useRepoWatcher } from "./composables/useRepoWatcher";
 import { useTrackedIgnored, shouldRecheckTrackedIgnored } from "./composables/useTrackedIgnored";
 import { useWatcherRefreshQueue } from "./composables/useWatcherRefreshQueue";
-import { useLaunchpadPoller } from "./composables/useLaunchpadPoller";
 import { useSecretsScanner } from "./composables/useSecretsScanner";
 import { useCommitReview } from "./composables/useCommitReview";
 import { useCommitReviewNav } from "./composables/useCommitReviewNav";
@@ -143,9 +142,7 @@ import {
   type ReviewDecision,
 } from "./composables/commitReviewState";
 import { resolveCommitReviewShortcut } from "./composables/commitReviewKeymap";
-import { useLaunchpadPrs } from "./composables/useLaunchpadPrs";
-import { diffLaunchpad, isBotAuthor, type LaunchpadEvent } from "./composables/useLaunchpadNotifications";
-import { osNotify } from "./composables/useOsNotification";
+import { usePrActivityNotifications } from "./composables/usePrActivityNotifications";
 import { getTemplateLang } from "./composables/useAiTemplates";
 import { useFolderHistory } from "./composables/useFolderHistory";
 import { useAppMenu } from "./composables/useAppMenu";
@@ -3577,73 +3574,9 @@ watch(launchpadOpenRequest, () => {
 });
 
 // ─── PR Activity Notifications (v2.16) ───────────────────
-// Background poll → snapshot diff → native OS notification. A dedicated
-// poller (not useRepoPoller, which pauses when hidden) keeps running in the
-// background so the user is notified about PR activity without GitWand in the
-// foreground. Notifications are emitted only when the window is hidden; in the
-// foreground the Launchpad updates visually and we just advance the snapshot.
-const { allPrs: notifyPrs, refresh: refreshNotifyPrs } = useLaunchpadPrs();
-
-/** Repos for the background PR-activity poll — the open repo tabs. */
-async function resolveNotifyRepos(): Promise<WorkspaceRepo[]> {
-  return launchpadRepos.value;
-}
-
-/** Granularity + "by people" gate for a single event. */
-function notifyEventAllowed(ev: LaunchpadEvent): boolean {
-  const level = settings.value.notificationLevel;
-  if (level === "none") return false;
-  if (settings.value.notificationsByPeople && isBotAuthor(ev.author)) return false;
-  if (level === "all") return true;
-  if (level === "reviews") {
-    return ev.kind === "review-requested" || ev.kind === "review-decided" || ev.kind === "new-comment";
-  }
-  if (level === "ci") {
-    return ev.kind === "ci-flip" && ev.detail === "FAILURE";
-  }
-  return false;
-}
-
-/** Localised one-line body for an event. */
-function notifyBody(ev: LaunchpadEvent): string {
-  switch (ev.kind) {
-    case "new-pr": return t("notify.newPr", ev.prNumber, ev.prTitle);
-    case "closed": return t("notify.closed", ev.prNumber, ev.prTitle);
-    case "ci-flip": return t("notify.ciFlip", ev.detail ?? "", ev.prNumber, ev.prTitle);
-    case "review-requested": return t("notify.reviewRequested", ev.prNumber, ev.prTitle);
-    case "review-decided": return t("notify.reviewDecided", ev.detail ?? "", ev.prNumber, ev.prTitle);
-    case "new-comment": return t("notify.newComment", ev.prNumber, ev.prTitle);
-  }
-  return ev.prTitle;
-}
-
-const launchpadPoller = useLaunchpadPoller({
-  isEnabled: () =>
-    // Skip work when the Launchpad has been removed from the dock — the user
-    // opted out of that surface, so there's no reason to spend a cross-repo PR
-    // poll (and GitHub quota) on its notifications.
-    !settings.value.dockHideLaunchpad &&
-    settings.value.notifications &&
-    settings.value.notificationLevel !== "none" &&
-    !isOffline.value,
-  onTick: async () => {
-    const repos = await resolveNotifyRepos();
-    if (repos.length === 0) return;
-    await refreshNotifyPrs(repos);
-    const events = diffLaunchpad(notifyPrs.value);
-    if (events.length === 0) return;
-    // Emit OS notifications only when the window is in the background.
-    const hidden = typeof document !== "undefined" && document.hidden;
-    for (const ev of events) {
-      if (!notifyEventAllowed(ev)) continue;
-      const body = notifyBody(ev);
-      pushLogEntry("info", `${ev.repoName}: ${body}`, "notifications");
-      if (hidden) void osNotify(ev.repoName, body);
-    }
-  },
-});
-
-onMounted(() => launchpadPoller.start());
+// Background poll of the open repo tabs' PRs → app log + OS notification when
+// hidden (usePrActivityNotifications, shared with the workspace preview).
+usePrActivityNotifications({ repos: () => launchpadRepos.value, isOffline: () => isOffline.value });
 
 // ─── Worktree manager panel ──────────────────────────────
 const showWorktrees = ref(false);

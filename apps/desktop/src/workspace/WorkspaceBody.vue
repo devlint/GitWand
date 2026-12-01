@@ -11,6 +11,10 @@ import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
+import { usePrActivityNotifications } from "../composables/usePrActivityNotifications";
+import { useLogs } from "../composables/useLogs";
+import { useNetworkStatus } from "../composables/useNetworkStatus";
+import { useConnectivity } from "../composables/useConnectivity";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -325,7 +329,6 @@ registerSetupRunner(async (scope, cwd, path, name, hash) => {
 
 // ─── Settings, back to classic ───────────────────────────────────────
 const showSettings = ref(false);
-const NO_LOG: never[] = [];
 
 async function onSettingsClose() {
   showSettings.value = false;
@@ -348,6 +351,17 @@ onMounted(() => {
   updateTimer = setTimeout(() => void runUpdateCheck(), 5_000);
 });
 onBeforeUnmount(() => clearTimeout(updateTimer));
+
+// ─── PR activity notifications: as the classic interface ─────────────
+// The open repositories' PRs, polled in the background; each event goes to the
+// app log (Settings › Logs) and, with the window hidden, to an OS notification.
+const { isOffline: navIsOffline } = useNetworkStatus();
+const { isOnline: probedOnline } = useConnectivity();
+usePrActivityNotifications({
+  repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
+  isOffline: () => navIsOffline.value || !probedOnline.value,
+});
+const { entries: logEntries } = useLogs();
 
 // The native menu (macOS, Tauri): without it Tauri's default one closes the window on Cmd+W.
 useWorkspaceMenu({
@@ -446,7 +460,7 @@ async function backToClassic() {
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
     <SettingsPanel
       v-if="showSettings"
-      :error-log="NO_LOG"
+      :error-log="logEntries"
       :cwd="selected?.repoPath"
       @close="onSettingsClose"
       @open-update-modal="(info) => (pendingUpdate = info)"

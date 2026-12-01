@@ -441,6 +441,8 @@ export const DOMAINS = {
       "composables/useIssuePanel.ts",
       "composables/useIssueSuggest.ts",
       "composables/useLaunchpad*.ts",
+      // The background PR-activity poll and its notifications, shared by App.vue and the workspace.
+      "composables/usePrActivityNotifications.ts",
       "composables/usePrAttachments.ts",
       "composables/usePrCache.ts",
       "composables/usePrDescription.ts",
