@@ -5,6 +5,28 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
+## v3.15.1 — December 2026
+
+### Merges that keep what each side meant
+
+When both branches only added lines, the merge used to put every insertion after the last line they shared, so a `RUN` inserted before `USER node` on each side ended up after it. Each insertion now lands where it was made, ours first when both sides inserted at the same place.
+
+The Dockerfile resolver no longer brings back an instruction or a whole stage one side deleted, keeps the comments each side changed above the instruction they belong to, and keeps a reorder made on theirs, of instructions or of whole stages. Two different reorders, or a `WORKDIR` changed differently on each side, are left to you instead of one side winning silently. The imports resolver now compares every import of a module, reads the names a `require` binds, and keeps your file's quotes, semicolons and indentation.
+
+### AI tools with less reach
+
+GitWand's calls to coding assistants now give them only what they need. Antigravity runs in plan mode, where it cannot run commands or edit files. Copilot sees a single tool, the viewer that reads the prompt. opencode runs without your MCP servers, and Codex without your `config.toml`. Prompts no longer go on a command line, where other local users could read them. curl ignores your `.curlrc`, remote images are fetched by GitWand rather than the window, and Settings › AI lists the AI endpoints you allowed, each with a Revoke button. An OpenAI-compatible server on your machine or local network no longer needs a key.
+
+### Your language, your template
+
+The line that explains each conflict in the merge editor ("Only the incoming branch modified this block…") is now in French, Spanish, Portuguese and Chinese too, loaded only for the language you use.
+
+Importing your git commit template now reads it the way `git commit` does: the file git points at (a relative path, `~user/`), the repository's comment character (`core.commentChar`, `core.commentString`, `auto`), and its cleanup mode, so the imported subject and body hold exactly what a commit would.
+
+### Fixes
+
+Force Push is no longer offered for a collaborator's commit you pulled and then reset away (#239). A pull request's title or description no longer flips back after you edit it (#234). With the LLM fallback on, the `strict` and `prefer-safety` policies refuse a format-aware merge again, and a hunk a format resolver merged no longer counts as resolved by the model in the resolution stats. `gitwand preview --onto main` now says to write `--onto=main` instead of looking for a ref called `true`.
+
 ## v3.15.0 — November 2026
 
 ### Several commits, reviewed as one change
