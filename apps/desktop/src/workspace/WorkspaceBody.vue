@@ -33,7 +33,8 @@ import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
 import { samePath } from "./paths";
 import { useTasks, type TaskGroup } from "./useTasks";
-import { adjacentTask, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { useWorkspaceMenu } from "./workspaceMenu";
 
 const emit = defineEmits<{ ready: [] }>();
 
@@ -168,13 +169,20 @@ sessions.setMutationHandler((scope) => {
 
 const onWindowFocus = () => void tasks.refreshAll();
 
+/** Cmd+W (keymap and native menu): the selected task's active tab, only while a terminal has focus. */
+const closeTab = createCloseTab(
+  () => sessions.terminalFocused.value,
+  () => dispatchTerminalShortcut("close", selectedPath.value, () => {}),
+);
+
 useWorkspaceKeymap({
   task(dir) {
     const path = adjacentTask(groups.value, selectedPath.value, dir);
     if (path !== null) tasks.select(path);
   },
   terminal(action) {
-    dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
+    if (action === "close") closeTab();
+    else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
   },
 });
 
@@ -319,6 +327,13 @@ async function onSettingsClose() {
     // Non-fatal: falls back to the system "git".
   }
 }
+
+// The native menu (macOS, Tauri): without it Tauri's default one closes the window on Cmd+W.
+useWorkspaceMenu({
+  openSettings: () => (showSettings.value = true),
+  openRepository: () => void openRepo(),
+  closeTab,
+});
 
 async function backToClassic() {
   const live = sessions.liveCount();

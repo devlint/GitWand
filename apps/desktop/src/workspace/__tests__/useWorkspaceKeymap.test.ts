@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
-import { adjacentTask, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
 import type { Task, TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
@@ -43,6 +43,34 @@ describe("adjacentTask", () => {
   });
   it("is null without tasks", () => {
     expect(adjacentTask([], null, "next")).toBeNull();
+  });
+});
+
+describe("createCloseTab", () => {
+  it("closes only while a terminal has focus", () => {
+    let focused = false;
+    const close = vi.fn();
+    let clock = 0;
+    const closeTab = createCloseTab(() => focused, close, () => clock);
+    closeTab();
+    expect(close).not.toHaveBeenCalled();
+    focused = true;
+    clock = 1000;
+    closeTab();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("one press reaching both the keymap and the menu closes one tab; a later press closes another", () => {
+    const close = vi.fn();
+    let clock = 1000;
+    const closeTab = createCloseTab(() => true, close, () => clock);
+    closeTab();
+    clock += 5;
+    closeTab();
+    expect(close).toHaveBeenCalledTimes(1);
+    clock += CLOSE_TAB_DEDUPE_MS;
+    closeTab();
+    expect(close).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -107,6 +135,39 @@ describe("useWorkspaceKeymap", () => {
     child.dispatchEvent(ev);
     expect(handlers.terminal).toHaveBeenCalledWith("new");
     expect(ev.defaultPrevented).toBe(true);
+  });
+
+  // Cmd/Ctrl+W never reaches the native menu (macOS: "Close Window", which
+  // would end every session without asking).
+  const closeKey = (mod: "metaKey" | "ctrlKey"): KeyboardEventInit => ({ key: "w", [mod]: true, bubbles: true, cancelable: true });
+
+  it.each(["metaKey", "ctrlKey"] as const)("%s+W with no terminal focused is swallowed and closes nothing", (mod) => {
+    const child = mount();
+    const ev = new KeyboardEvent("keydown", closeKey(mod));
+    child.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(handlers.terminal).not.toHaveBeenCalled();
+  });
+
+  it("Cmd/Ctrl+W with a terminal focused closes its tab", () => {
+    const child = mount();
+    useTerminalSessions().terminalFocused.value = true;
+    const ev = new KeyboardEvent("keydown", closeKey("metaKey"));
+    child.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(handlers.terminal).toHaveBeenCalledWith("close");
+  });
+
+  it("Cmd/Ctrl+W while a modal is open is swallowed and closes nothing", () => {
+    const child = mount();
+    useTerminalSessions().terminalFocused.value = true;
+    const dlg = document.createElement("div");
+    dlg.setAttribute("role", "dialog");
+    document.body.appendChild(dlg);
+    const ev = new KeyboardEvent("keydown", closeKey("metaKey"));
+    child.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(handlers.terminal).not.toHaveBeenCalled();
   });
 
   it("does nothing while a modal is open", () => {

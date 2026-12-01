@@ -26,6 +26,31 @@ export function adjacentTask(groups: TaskGroup[], selected: string | null, dir: 
   return paths[(i + step + paths.length) % paths.length];
 }
 
+/** A second Cmd+W call closer than this to the first is the same key press. */
+export const CLOSE_TAB_DEDUPE_MS = 250;
+
+/**
+ * Cmd+W, from the keymap and from the native menu's "Close tab". Closes only
+ * while a terminal has focus. The webview's `preventDefault` is expected to
+ * keep the key from the menu (the classic interface relies on the same), but
+ * should one press reach both, the second call is ignored rather than
+ * closing a second tab.
+ */
+export function createCloseTab(
+  focused: () => boolean,
+  close: () => void,
+  now: () => number = () => performance.now(),
+): () => void {
+  let last = -Infinity;
+  return () => {
+    if (!focused()) return;
+    const at = now();
+    if (at - last < CLOSE_TAB_DEDUPE_MS) return;
+    last = at;
+    close();
+  };
+}
+
 /** The one window-level key listener of the workspace shell. */
 export function useWorkspaceKeymap(handlers: {
   task(dir: "next" | "prev"): void;
@@ -34,6 +59,12 @@ export function useWorkspaceKeymap(handlers: {
   const { terminalFocused } = useTerminalSessions();
 
   function onKeydown(e: KeyboardEvent): void {
+    // Cmd/Ctrl+W is always swallowed, whatever has focus: left alone it would
+    // reach the native menu (on macOS Tauri's default one has "Close Window"
+    // on Cmd+W), closing the window and every session without asking. It
+    // closes the selected task's active tab only when a terminal has focus
+    // (resolveTerminalShortcut below), and does nothing otherwise.
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") e.preventDefault();
     // BaseModal renders role="dialog" (or "alertdialog" through its `role` prop).
     if (document.querySelector("[role=dialog], [role=alertdialog]")) return;
     const dir = resolveTaskShortcut(e, IS_MAC);

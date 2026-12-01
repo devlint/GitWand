@@ -349,6 +349,40 @@ describe("WorkspaceShell", () => {
     expect(calls[calls.length - 1][0]).toBe(FEAT);
   });
 
+  it("Cmd+W with a terminal focused closes the selected task's active tab, and only that one", async () => {
+    await mountShell();
+    await launchShell();
+    await select(FEAT);
+    await launchShell();
+    const host = surface(FEAT)!.querySelector<HTMLElement>(".tp__host")!;
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    host.dispatchEvent(new KeyboardEvent("keydown", termKey()));
+    await settle();
+    const s = useTerminalSessions();
+    expect(s.tabsFor(FEAT)).toHaveLength(2);
+    const ev = new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true });
+    host.dispatchEvent(ev);
+    await settle();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(s.tabsFor(FEAT)).toHaveLength(1);
+    expect(s.tabsFor("/r1")).toHaveLength(1);
+  });
+
+  it("Cmd+W with the focus on a task row closes nothing, and the key does not reach the native menu", async () => {
+    await mountShell();
+    await launchShell();
+    const r = row("/r1");
+    r.focus();
+    r.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(useTerminalSessions().terminalFocused.value).toBe(false);
+    const ev = new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true });
+    r.dispatchEvent(ev);
+    await settle();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(useTerminalSessions().tabsFor("/r1")).toHaveLength(1);
+    expect(terminalClose).not.toHaveBeenCalled();
+  });
+
   it("closing a repository with live sessions asks first; confirming closes them and removes the group", async () => {
     await mountShell();
     await select("/r2");
