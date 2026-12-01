@@ -49,6 +49,10 @@ export function fallbackTask(repoPath: string, error: string | null): Task {
   return { repoPath, path: repoPath, branch: "", head: "", isMain: true, isLocked: false, error };
 }
 
+function isFallback(t: Task): boolean {
+  return t.path === t.repoPath && t.isMain && t.branch === "" && t.head === "";
+}
+
 /**
  * Pure. `wanted` if it is still there; else the main task of `wantedRepo` if
  * that repository is still open; else the first task; else null.
@@ -149,15 +153,34 @@ export function createTasks(deps: {
     const mine = ++counter;
     latest.set(repoPath, mine);
     let tasks: Task[];
+    /** Set when the listing failed (message) or had no usable entry (null). */
+    let failure: string | null | undefined;
     try {
-      const entries = await list(repoPath);
-      tasks = tasksFromWorktrees(repoPath, entries);
-      if (tasks.length === 0) tasks = [fallbackTask(repoPath, null)];
+      tasks = tasksFromWorktrees(repoPath, await list(repoPath));
+      if (tasks.length === 0) failure = null;
     } catch (e) {
-      tasks = [fallbackTask(repoPath, e instanceof Error ? e.message : String(e))];
+      tasks = [];
+      failure = e instanceof Error ? e.message : String(e);
     }
     // Superseded by a later refresh, or the repository was closed meanwhile.
     if (latest.get(repoPath) !== mine || !repos.value.some((r) => r.path === repoPath)) return;
+
+    if (failure !== undefined) {
+      // A failed listing never closes sessions: keep what an earlier listing
+      // gave, flag its main task, dispose nothing, leave the selection alone.
+      const existing = groups.value.find((g) => g.repoPath === repoPath)?.tasks ?? [];
+      if (!existing.some((t) => !isFallback(t))) {
+        tasks = [fallbackTask(repoPath, failure)];
+      } else {
+        const message = failure ?? "No worktree listed";
+        const flagged = existing.find((t) => t.isMain) ?? existing[0];
+        tasks = existing.map((t) => (t === flagged ? { ...t, error: message } : t));
+      }
+      const byRepo = new Map(groups.value.map((g) => [g.repoPath, g]));
+      byRepo.set(repoPath, { repoPath, name: "", tasks });
+      setGroups(byRepo);
+      return;
+    }
 
     const before = groups.value;
     const byRepo = new Map(before.map((g) => [g.repoPath, g]));

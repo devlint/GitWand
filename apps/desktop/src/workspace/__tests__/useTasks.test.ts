@@ -244,6 +244,63 @@ describe("createTasks", () => {
     expect(paths(tasks.groups.value[0])).toEqual(["/r", "/new"]);
   });
 
+  it("a listing that fails after a successful one keeps the tasks, marks the main task with the error and disposes nothing", async () => {
+    const { tasks, listing, disposeScope } = setup(
+      [{ path: "/r", name: "r" }],
+      { "/r": [entry("/r", { is_main: true }), entry("/wt")] },
+      "/wt",
+    );
+    await tasks.refreshAll();
+    listing["/r"] = new Error("locked");
+    await tasks.refresh("/r");
+    expect(paths(tasks.groups.value[0])).toEqual(["/r", "/wt"]);
+    expect(tasks.groups.value[0].tasks.map((t) => t.error)).toEqual(["locked", null]);
+    expect(disposeScope).not.toHaveBeenCalled();
+    expect(tasks.selected.value?.path).toBe("/wt");
+    listing["/r"] = [];
+    await tasks.refresh("/r");
+    expect(paths(tasks.groups.value[0])).toEqual(["/r", "/wt"]);
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("the next successful listing clears the error", async () => {
+    const { tasks, listing } = setup([{ path: "/r", name: "r" }], {
+      "/r": [entry("/r", { is_main: true })],
+    });
+    await tasks.refreshAll();
+    listing["/r"] = new Error("boom");
+    await tasks.refresh("/r");
+    expect(tasks.groups.value[0].tasks[0].error).toBe("boom");
+    listing["/r"] = [entry("/r", { is_main: true })];
+    await tasks.refresh("/r");
+    expect(tasks.groups.value[0].tasks[0].error).toBeNull();
+  });
+
+  it("a listing that fails twice then drops a worktree on success disposes only that worktree", async () => {
+    const { tasks, listing, disposeScope } = setup([{ path: "/r", name: "r" }], {
+      "/r": [entry("/r", { is_main: true }), entry("/a"), entry("/b")],
+    });
+    await tasks.refreshAll();
+    listing["/r"] = new Error("x");
+    await tasks.refresh("/r");
+    await tasks.refresh("/r");
+    expect(disposeScope).not.toHaveBeenCalled();
+    listing["/r"] = [entry("/r", { is_main: true }), entry("/a")];
+    await tasks.refresh("/r");
+    expect(disposeScope.mock.calls).toEqual([["/b"]]);
+  });
+
+  it("a fallback task replaced by the real main worktree is not disposed", async () => {
+    const { tasks, listing, disposeScope } = setup([{ path: "/r", name: "r" }], {
+      "/r": new Error("boom"),
+    });
+    await tasks.refreshAll();
+    listing["/r"] = [entry("/r/", { is_main: true, branch: "main" })];
+    await tasks.refresh("/r");
+    expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", branch: "main", error: null }]);
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
   it("does not write gitwand-open-tabs", async () => {
     const { tasks, storage } = setup([{ path: "/a", name: "a" }], {
       "/a": [entry("/a", { is_main: true })],
