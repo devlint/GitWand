@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createApp, nextTick, type App } from "vue";
+import { createApp, nextTick, type App, type Component } from "vue";
 
 /** The body is loaded lazily: let its import settle and render. */
 async function settle() {
@@ -17,12 +17,11 @@ async function settle() {
   }
 }
 
-const mode = vi.hoisted(() => ({ value: "ok" as "ok" | "throw-setup" | "throw-click" }));
+const mode = vi.hoisted(() => ({ value: "ok" as "ok" | "fail-load" | "throw-setup" | "throw-click" }));
 
 vi.mock("../WorkspaceBody.vue", async () => {
   const { defineComponent, h, onMounted } = await import("vue");
-  return {
-    default: defineComponent({
+  const body = defineComponent({
       emits: ["ready"],
       setup(_props, { emit }) {
         if (mode.value === "throw-setup") throw new Error("body exploded");
@@ -35,7 +34,13 @@ vi.mock("../WorkspaceBody.vue", async () => {
             },
           });
       },
-    }),
+  });
+  return {
+    // Read when the shell's loader resolves: "fail-load" stands for a body chunk that does not load.
+    get default() {
+      if (mode.value === "fail-load") throw new Error("chunk failed to load");
+      return body;
+    },
   };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
@@ -49,10 +54,10 @@ let app: App | null = null;
 let container: HTMLElement;
 let caught: unknown[] = [];
 
-function mount() {
+function mount(root: Component = WorkspaceShell) {
   container = document.createElement("div");
   document.body.appendChild(container);
-  app = createApp(WorkspaceShell);
+  app = createApp(root);
   app.directive("tooltip", vTooltip);
   // Stands for the app's own error reporting: what reaches it was not swallowed.
   app.config.errorHandler = (err) => {
@@ -76,6 +81,22 @@ afterEach(() => {
 });
 
 describe("WorkspaceShell — error boundary", () => {
+  it("a body chunk that fails to load shows the fallback", async () => {
+    mode.value = "fail-load";
+    // A fresh shell: its async body caches the first body it loaded.
+    vi.resetModules();
+    const { default: FreshShell } = await import("../WorkspaceShell.vue");
+    const { switchInterface: freshSwitch } = await import("../../utils/interfaceSwitchAction");
+    mount(FreshShell);
+    await settle();
+    const fallback = container.querySelector<HTMLElement>(".ws-crash");
+    expect(fallback).not.toBeNull();
+    expect(fallback!.textContent).toContain("chunk failed to load");
+    fallback!.querySelector<HTMLElement>("button.btn")!.click();
+    expect(freshSwitch).toHaveBeenCalledWith(false);
+    expect(caught).toEqual([]);
+  });
+
   it("a body that throws in setup shows the fallback, and its button goes back to classic", async () => {
     mode.value = "throw-setup";
     mount();

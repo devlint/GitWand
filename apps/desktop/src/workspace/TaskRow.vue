@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** One task (a worktree) in the sidebar. Presentational: the parent selects. */
 import { computed } from "vue";
-import { AgentIcon } from "./terminalChunk";
+import AgentIcon from "../components/AgentIcon.vue";
 import { tw } from "../utils/workspaceStrings";
 import type { SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";

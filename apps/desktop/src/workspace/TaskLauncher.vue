@@ -3,7 +3,7 @@
  * What the centre shows for a task with no session: start a shell or one of
  * the agents GitWand knows. Presentational: the parent opens the session.
  */
-import { AgentIcon } from "./terminalChunk";
+import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import type { TerminalTabType } from "../composables/useTerminalSessions";
 import { tw } from "../utils/workspaceStrings";

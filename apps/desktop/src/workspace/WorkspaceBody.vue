@@ -6,6 +6,7 @@
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
+import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
@@ -23,7 +24,6 @@ import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useTasks } from "./useTasks";
 import { adjacentTask, useWorkspaceKeymap } from "./useWorkspaceKeymap";
-import { TerminalSurface } from "./terminalChunk";
 
 const emit = defineEmits<{ ready: [] }>();
 

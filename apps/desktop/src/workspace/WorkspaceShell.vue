@@ -7,9 +7,9 @@
  * on, so a short fallback offers the way back to the classic interface.
  * Errors after the body is up are left to the usual handling.
  *
- * Kept free of styles and of the body's imports on purpose: `main.ts` lists
- * this chunk's static dependencies in the main chunk, so each file it pulls
- * in (a stylesheet, a shared chunk) would grow the main chunk.
+ * The body is a chunk of its own, loaded here: a failed load of it is a start
+ * failure like any other and shows the fallback too, which a static import
+ * (failing with this very chunk, before the boundary exists) could not do.
  */
 import { defineAsyncComponent, onErrorCaptured, shallowRef } from "vue";
 import { useTheme } from "../composables/useTheme";
@@ -33,42 +33,46 @@ onErrorCaptured((err) => {
   failure.value = err instanceof Error ? err.message : String(err);
   return false;
 });
-
-// No stylesheet in this chunk (see above): the fallback is laid out inline
-// with the design tokens.
-const crashStyle = {
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: "var(--space-5)",
-  height: "100vh",
-  padding: "var(--space-8)",
-  background: "var(--color-bg)",
-  color: "var(--color-text)",
-} as const;
-const titleStyle = { margin: "0", fontSize: "var(--font-size-lg)", fontWeight: "var(--font-weight-semibold)" } as const;
-const errorStyle = {
-  margin: "0",
-  maxWidth: "min(720px, 100%)",
-  maxHeight: "40vh",
-  overflow: "auto",
-  padding: "var(--space-4) var(--space-5)",
-  borderRadius: "var(--radius-md)",
-  background: "var(--color-bg-secondary)",
-  color: "var(--color-text-muted)",
-  fontFamily: "var(--font-mono)",
-  fontSize: "var(--font-size-sm)",
-  whiteSpace: "pre-wrap",
-  wordBreak: "break-word",
-} as const;
 </script>
 
 <template>
-  <div v-if="failure !== null" class="ws-crash" role="alert" :style="crashStyle">
-    <p :style="titleStyle">{{ tw("crashed") }}</p>
-    <pre :style="errorStyle">{{ failure }}</pre>
+  <div v-if="failure !== null" class="ws-crash" role="alert">
+    <p class="ws-crash__title">{{ tw("crashed") }}</p>
+    <pre class="ws-crash__error">{{ failure }}</pre>
     <button type="button" class="btn btn--primary" @click="switchInterface(false)">{{ tw("backToClassic") }}</button>
   </div>
   <WorkspaceBody v-else @ready="onBodyReady" />
 </template>
+
+<style scoped>
+.ws-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  height: 100vh;
+  padding: var(--space-8);
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+.ws-crash__title {
+  margin: 0;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-crash__error {
+  margin: 0;
+  max-width: min(720px, 100%);
+  max-height: 40vh;
+  overflow: auto;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+</style>
