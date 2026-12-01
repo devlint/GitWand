@@ -1,4 +1,15 @@
 import App from "./App.vue";
 import { createGitWandApp } from "./bootstrap";
+import { storedInterface } from "./utils/interfaceSwitch";
+import type { Component } from "vue";
 
-createGitWandApp(App).mount("#app");
+// The GitWand 4 workspace preview is a lazy chunk; a failed load starts classic.
+// Written for size: this file is in the main chunk.
+const root: Component | Promise<Component> =
+  storedInterface() === "workspace"
+    ? import("./workspace/WorkspaceShell.vue").then(
+        (m) => m.default,
+        (e) => (console.error("[workspace] load failed:", e), App),
+      )
+    : App;
+Promise.resolve(root).then((r) => createGitWandApp(r).mount("#app"));

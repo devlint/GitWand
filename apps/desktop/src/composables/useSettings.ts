@@ -493,6 +493,12 @@ export interface AppSettings {
    * every author email of the repos you browse to a third party.
    */
   gravatarEnabled: boolean;
+  /**
+   * GitWand 4 preview: start in the workspace interface instead of the
+   * classic one. Read once at startup by `main.ts` (`storedInterface`);
+   * changed only through `switchInterface`, which reloads. Default: false.
+   */
+  workspacePreview: boolean;
 }
 
 export type TerminalMode = "floating" | "fullscreen" | "bottom";
@@ -605,6 +611,7 @@ export const defaultAppSettings: AppSettings = {
   allowRemoteImages:                 false,
   remoteImagesByRepo:                {},
   gravatarEnabled:                   false,
+  workspacePreview:                  false,
 };
 
 const SETTINGS_KEY = "gitwand-settings";

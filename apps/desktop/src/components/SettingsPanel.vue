@@ -6,6 +6,9 @@ import { useI18n } from "../composables/useI18n";
 import type { LocaleKey } from "../locales/en";
 import { useTierStats } from "../composables/useTierStats";
 import { useTheme } from "../composables/useTheme";
+import { useTerminalSessions } from "../composables/useTerminalSessions";
+import { switchInterface } from "../utils/interfaceSwitchAction";
+import { tw } from "../utils/workspaceStrings";
 import BaseModal from "./BaseModal.vue";
 import HooksPanel from "./HooksPanel.vue";
 import AutomationsPanel from "./AutomationsPanel.vue";
@@ -290,6 +293,8 @@ interface Settings {
   remoteImagesByRepo: Record<string, boolean>;
   /** Look up commit authors on Gravatar (off: leaks author emails). */
   gravatarEnabled: boolean;
+  /** GitWand 4 preview: start in the workspace (changed via switchInterface, which reloads). */
+  workspacePreview: boolean;
 }
 
 const defaultSettings: Settings = {
@@ -395,6 +400,7 @@ const defaultSettings: Settings = {
   allowRemoteImages: false,
   remoteImagesByRepo: {},
   gravatarEnabled: false,
+  workspacePreview: false,
 };
 
 function loadSettings(): Settings {
@@ -441,6 +447,30 @@ function updateClampedSetting<K extends keyof Settings>(
   if (!Number.isFinite(parsed)) return;
   const clamped = Math.min(max, Math.max(min, Math.round(parsed)));
   updateSetting(key, clamped as Settings[K]);
+}
+
+// GitWand 4 preview. Not an updateSetting: switching interface reloads the
+// window, which closes every terminal session — with some open, the checkbox
+// springs back and the row asks first.
+const { liveCount } = useTerminalSessions();
+/** The interface asked for while the sessions warning is shown, else null. */
+const previewRequested = ref<boolean | null>(null);
+const previewSessionCount = ref(0);
+
+function onWorkspacePreviewChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const n = liveCount();
+  if (n === 0) {
+    void switchInterface(input.checked);
+    return;
+  }
+  previewRequested.value = input.checked;
+  previewSessionCount.value = n;
+  input.checked = settings.value.workspacePreview;
+}
+
+function confirmWorkspacePreview() {
+  if (previewRequested.value !== null) void switchInterface(previewRequested.value);
 }
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -1972,6 +2002,28 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <span>{{ t('settings.softwareRendering') }}</span>
             </label>
             <span class="sp-hint">{{ softwareRenderingAuto ? t('settings.softwareRenderingAuto') : t('settings.softwareRenderingHint') }}</span>
+          </div>
+
+          <!-- GitWand 4 preview: the workspace interface (switching reloads) -->
+          <h3 class="sp-section-label">{{ tw('preview.title') }}</h3>
+          <div class="sp-row sp-row--checkbox">
+            <label class="sp-checkbox-label" for="setting-workspace-preview">
+              <input id="setting-workspace-preview" type="checkbox" class="sp-checkbox"
+                :checked="settings.workspacePreview" @change="onWorkspacePreviewChange" />
+              <span>{{ tw('preview.workspace') }}</span>
+            </label>
+            <span class="sp-hint">{{ tw('preview.workspaceHint') }}</span>
+            <template v-if="previewRequested !== null">
+              <span class="sp-hint sp-hint--warning" role="alert">{{ tw('preview.sessionsWarning', previewSessionCount) }}</span>
+              <div class="sp-preview-actions">
+                <button type="button" class="btn btn--ghost sp-btn--sm" @click="previewRequested = null">
+                  {{ t('common.cancel') }}
+                </button>
+                <button type="button" class="btn btn--danger sp-btn--sm" @click="confirmWorkspacePreview">
+                  {{ tw('preview.reload') }}
+                </button>
+              </div>
+            </template>
           </div>
         </template>
 
@@ -4284,6 +4336,16 @@ function openAiTemplateKind(kind: AiTemplateKind) {
 
 .sp-hint--ok {
   color: var(--color-success);
+}
+
+.sp-hint--warning {
+  color: var(--color-warning, #d39e3a);
+}
+
+.sp-preview-actions {
+  display: flex;
+  gap: var(--space-2);
+  padding-left: var(--space-8);
 }
 
 .sp-link {
