@@ -46,7 +46,15 @@ export function bundleStats() {
     },
     writeBundle() {
       let chunks = [];
-      if (existsSync(target)) chunks = JSON.parse(readFileSync(target, "utf8"));
+      if (existsSync(target)) {
+        // A corrupt file (a build killed mid-write) is treated as absent: it must not abort the build.
+        try {
+          const parsed = JSON.parse(readFileSync(target, "utf8"));
+          if (Array.isArray(parsed)) chunks = parsed.filter((c) => c && typeof c.file === "string");
+        } catch {
+          chunks = [];
+        }
+      }
       const byFile = new Map(chunks.map((c) => [c.file, c]));
       for (const [file, c] of pending) byFile.set(file, c);
       pending.clear();

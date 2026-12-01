@@ -159,6 +159,9 @@ function orderedLines(obj) {
 const importers = (f) => f.eager.length + f.lazy.length;
 const yesNo = (b) => (b ? "yes" : "—");
 
+/** "KB (raw, minified JS)" -> "KB": column titles carry the short unit, the full one is stated once. */
+const shortUnit = (unit) => unit.replace(/\s*\(.*$/, "");
+
 /**
  * @param {import("./render.mjs").AppMap} map
  * @param {import("./render.mjs").Weights | null} weights
@@ -198,7 +201,7 @@ export function renderMarkdown(map, weights) {
           t.commands,
           t.commandsWithoutRoute,
           t.filesWithoutTest,
-          w ? `${num(w.main)} + ${num(w.lazy)} ${weights.unit}` : "—",
+          w ? `${num(w.main)} + ${num(w.lazy)} ${shortUnit(weights.unit)}` : "—",
         ];
       }),
     ),
@@ -330,12 +333,12 @@ export function renderMarkdown(map, weights) {
     out.push("## Bundle weight");
     out.push("");
     out.push(
-      `_Measured at \`${weights.measuredAt}\`, in ${weights.unit} of emitted, minified JS. Per-domain figures are estimates: each module's share is scaled to the emitted size of its chunk._`,
+      `_Measured at \`${weights.measuredAt}\`. Sizes are in ${weights.unit}, as emitted by the build. Per-domain figures are estimates: each module's share is scaled to the emitted size of its chunk._`,
     );
     out.push("");
     out.push(
       ...table(
-        ["Domain", `Main (${weights.unit})`, `Lazy (${weights.unit})`],
+        ["Domain", `Main (${shortUnit(weights.unit)})`, `Lazy (${shortUnit(weights.unit)})`],
         orderedLines(weights.domains).map(([id, w]) => [id, num(w.main), num(w.lazy)]),
       ),
     );
@@ -344,7 +347,7 @@ export function renderMarkdown(map, weights) {
     out.push("");
     out.push(
       ...table(
-        ["Chunk", weights.unit, "Entry", "Domains inside"],
+        ["Chunk", shortUnit(weights.unit), "Entry", "Domains inside"],
         [...weights.chunks]
           .sort((a, b) => b.kb - a.kb || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
           .map((c) => [
@@ -362,7 +365,7 @@ export function renderMarkdown(map, weights) {
     if (vendor.length) {
       out.push("### Vendor");
       out.push("");
-      out.push(...table(["Package", weights.unit], vendor.map(([k, v]) => [`\`${k}\``, num(v)])));
+      out.push(...table(["Package", shortUnit(weights.unit)], vendor.map(([k, v]) => [`\`${k}\``, num(v)])));
       out.push("");
     }
   }

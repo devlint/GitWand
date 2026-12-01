@@ -11,7 +11,7 @@
  * Only this script touches the disk and git; `map/render.mjs` is pure.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,6 +86,16 @@ if (process.argv.includes("--weights")) {
     const file = resolvePath(dist, chunk.file);
     if (!existsSync(file)) fail(`${chunk.file} is in modules.json but not in dist; rebuild with GITWAND_BUNDLE_STATS=1 pnpm build.`);
     emittedBytes[chunk.file] = statSync(file).size;
+  }
+  // The reverse case: an emitted .js with no stats cannot be attributed to a domain. Warn, keep going.
+  const assetsDir = resolvePath(dist, "assets");
+  if (existsSync(assetsDir)) {
+    const known = new Set(chunks.map((c) => c.file));
+    for (const name of readdirSync(assetsDir).sort()) {
+      if (name.endsWith(".js") && !known.has(`assets/${name}`)) {
+        console.error(`app-map: warning: assets/${name} is in dist but not in modules.json; its weight is not counted.`);
+      }
+    }
   }
   const weights = foldWeights(
     chunks,

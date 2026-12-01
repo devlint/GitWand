@@ -724,6 +724,7 @@ export const DOMAINS = {
       // Part of BaseModal.
       "utils/focusTrap.ts",
       "utils/idleSchedule.ts",
+      // Rewrites remote image URLs for the gwimg: proxy; used by Avatar, useSafeHtml, PrDetailView and usePrAttachments.
       "utils/imageProxy.ts",
       // Part of useSafeHtml, with utils/urlSafety.ts.
       "utils/markdown.ts",

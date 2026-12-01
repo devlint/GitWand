@@ -164,7 +164,7 @@ describe("renderMarkdown", () => {
   it("prints weights in the summary and a section when given", () => {
     const weights: Weights = {
       measuredAt: "abc1234",
-      unit: "KB",
+      unit: "KB (raw, minified JS)",
       domains: { merge: { main: 12.5, lazy: 3 } },
       chunks: [{ file: "index.js", kb: 100, entry: true, domains: { merge: 12.5 } }],
       vendor: { vue: 80 },
@@ -173,6 +173,11 @@ describe("renderMarkdown", () => {
     expect(out).toContain("| merge | 2 | 1 | 3 | 1 | 1 | 12.5 + 3 KB |");
     expect(out).toContain("Bundle weight");
     expect(out).toContain("index.js");
+    // The unit is stated once, in the sentence under the heading; column titles carry the short one.
+    expect(out).toContain("| Domain | Main (KB) | Lazy (KB) |");
+    expect(out).toContain("| Chunk | KB | Entry | Domains inside |");
+    expect(out).toContain("| Package | KB |");
+    expect(out.split("raw, minified JS").length - 1).toBe(1);
   });
 
   it("pluralises the counts line and writes None. for an empty test level", () => {

@@ -88,7 +88,8 @@ export function foldWeights(chunks, emittedBytes, fileDomain, roots, meta) {
     measuredAt: meta.commit,
     unit: UNIT,
     domains: ordered(domains, (w) => ({ main: r1(w.main), lazy: r1(w.lazy) })),
-    chunks: outChunks,
+    // Size then name, so two snapshots diff cleanly whatever order Rollup emitted the chunks in.
+    chunks: outChunks.sort((a, b) => b.kb - a.kb || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)),
     vendor: Object.fromEntries(
       Object.entries(vendor)
         .map(([k, v]) => [k, r1(v)])

@@ -129,6 +129,22 @@ describe("foldWeights", () => {
       { commit: "c" },
     );
     expect(w.chunks[0].domains).toEqual({});
-    expect(w.domains.merge ?? { main: 0, lazy: 0 }).toEqual({ main: 0, lazy: 0 });
+    expect(w.domains).toEqual({});
+  });
+
+  it("lists chunks by size descending, then file name, whatever the input order", () => {
+    const chunk = (file: string, isEntry = false) => ({
+      file,
+      isEntry,
+      modules: { [`${SRC}/components/Foo.vue`]: 1 },
+    });
+    const w = foldWeights(
+      [chunk("b.js"), chunk("small.js"), chunk("a.js"), chunk("big.js", true)],
+      { "b.js": 10 * KB, "small.js": 2 * KB, "a.js": 10 * KB, "big.js": 50 * KB },
+      fileDomain,
+      roots,
+      { commit: "c" },
+    );
+    expect(w.chunks.map((c) => c.file)).toEqual(["big.js", "a.js", "b.js", "small.js"]);
   });
 });
