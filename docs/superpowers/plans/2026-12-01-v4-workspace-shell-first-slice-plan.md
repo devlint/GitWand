@@ -303,7 +303,7 @@ Already established while writing this plan (verify, then extend):
 | Item | Where today | Finding |
 |---|---|---|
 | `main.css`, `v-tooltip` | `main.ts` (before Task 5) | both — moved to `bootstrap.ts`, imported by `main.ts` after `App.vue` so CSS order and module evaluation order are unchanged |
-| Theme (`data-theme`) | `useTheme()` in `App.vue:228` (the `watchEffect` is in the composable, `useTheme.ts:32`) | both — **workspace provides**: it calls `useTheme()` in its setup. Left in `App.vue`, which needs `theme` / `toggle`; a call in `bootstrap.ts` would add a second app-lifetime watcher for nothing |
+| Theme (`data-theme`) | `useTheme()` in `App.vue:228` (the `watchEffect` is in the composable, `useTheme.ts:32`) | **workspace provides** — the shell calls `useTheme()` in its own setup, as `App.vue` does. Not in `bootstrap.ts`: the `watchEffect` lives in the composable, `App.vue` needs `theme` / `toggle` from its own call, and a bootstrap call would add a second app-lifetime watcher for nothing |
 | Locale | `useI18n.ts:41` module load | nothing to do |
 | `--code-font-size` / `--code-tab-size` | `applyCodeStyles()` `App.vue:4134` | classic only in this slice (no editor; `TerminalSurface` / `utils/vt` do not read them; `main.css:81` defaults apply) |
 | Open repositories | `useRepoTabs.ts:102` hydrates at module load; `App.vue:716` `watch(activeRepoPath, …, { immediate })` opens the restored repo | hydration: nothing to do; opening it with `useGitRepo`: classic only |
