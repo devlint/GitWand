@@ -37,6 +37,10 @@ describe("adjacentTask", () => {
     expect(adjacentTask(groups, null, "next")).toBe("a");
     expect(adjacentTask(groups, null, "prev")).toBe("c");
   });
+  it("treats an unknown selection like no selection", () => {
+    expect(adjacentTask(groups, "zzz", "next")).toBe("a");
+    expect(adjacentTask(groups, "zzz", "prev")).toBe("c");
+  });
   it("is null without tasks", () => {
     expect(adjacentTask([], null, "next")).toBeNull();
   });
@@ -94,8 +98,10 @@ describe("useWorkspaceKeymap", () => {
 
   it("routes a terminal shortcut only while a terminal is focused", () => {
     const child = mount();
-    child.dispatchEvent(new KeyboardEvent("keydown", termKey()));
+    const unfocused = new KeyboardEvent("keydown", termKey());
+    child.dispatchEvent(unfocused);
     expect(handlers.terminal).not.toHaveBeenCalled();
+    expect(unfocused.defaultPrevented).toBe(false);
     useTerminalSessions().terminalFocused.value = true;
     const ev = new KeyboardEvent("keydown", termKey());
     child.dispatchEvent(ev);
