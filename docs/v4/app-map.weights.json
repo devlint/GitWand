@@ -1,5 +1,5 @@
 {
- "measuredAt": "0bccdc14",
+ "measuredAt": "2d8177ed",
  "unit": "KB (raw, minified JS)",
  "domains": {
   "repository": {
@@ -65,6 +65,27 @@
  },
  "chunks": [
   {
+   "file": "assets/index-DhvmkVnf.js",
+   "kb": 1013,
+   "entry": true,
+   "domains": {
+    "repository": 185.8,
+    "history": 14.5,
+    "diff": 6.1,
+    "merge": 30.8,
+    "forges": 101.8,
+    "ai": 42.9,
+    "worktrees": 9.1,
+    "terminal": 3.5,
+    "settings": 5.1,
+    "shell": 181,
+    "shared": 151.5,
+    "core": 29.5,
+    "vendor": 249.2,
+    "other": 1.8
+   }
+  },
+  {
    "file": "assets/coreEngine.worker-BrNCZTK8.js",
    "kb": 273,
    "entry": false,
@@ -75,243 +96,30 @@
    }
   },
   {
-   "file": "assets/strict-node-CZrOoeFW.js",
-   "kb": 1,
+   "file": "assets/index-B99McQxF.js",
+   "kb": 197,
    "entry": false,
    "domains": {
-    "core": 1.4
+    "vendor": 197.1
    }
   },
   {
-   "file": "assets/web-tree-sitter-Cm3fTo94.js",
-   "kb": 73,
+   "file": "assets/SettingsPanel-DNvR8iIC.js",
+   "kb": 160,
    "entry": false,
    "domains": {
-    "vendor": 72.6
+    "forges": 12,
+    "ai": 16.8,
+    "settings": 131.3
    }
   },
   {
-   "file": "assets/node-C5Bd_BeM.js",
-   "kb": 1,
+   "file": "assets/index-DBLbjlAN.js",
+   "kb": 160,
    "entry": false,
    "domains": {
-    "core": 0.5
-   }
-  },
-  {
-   "file": "assets/tauri-D45tX4dt.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "core": 0.5
-   }
-  },
-  {
-   "file": "assets/browser-DbbYO1Su.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "core": 0.3
-   }
-  },
-  {
-   "file": "assets/__vite-browser-external-9wXp6ZBx.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "other": 0
-   }
-  },
-  {
-   "file": "assets/combinedError-CdV9Jrfy.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "diff": 0.8
-   }
-  },
-  {
-   "file": "assets/useResizeObserver-3mzPvC0N.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "shared": 0.2
-   }
-  },
-  {
-   "file": "assets/useCommitSelection-DvEjtVwl.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "history": 1.3
-   }
-  },
-  {
-   "file": "assets/diffRange-CQjTaflU.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "diff": 1.3
-   }
-  },
-  {
-   "file": "assets/useLineRange-Dw5AwK2n.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "diff": 1.1
-   }
-  },
-  {
-   "file": "assets/useRemoteImages-CtkbyBXF.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "shared": 0.8
-   }
-  },
-  {
-   "file": "assets/useCustomAutomations-gW_yTiaF.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "merge": 1.3
-   }
-  },
-  {
-   "file": "assets/hunkExplanation-Bn_bGExg.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "merge": 1
-   }
-  },
-  {
-   "file": "assets/diffLineKey-CwmdNLMM.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "diff": 0.1
-   }
-  },
-  {
-   "file": "assets/wordDiff-D-3P0zeF.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "diff": 1.6
-   }
-  },
-  {
-   "file": "assets/contextMenu--l-2eJ2Z.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "shared": 0.1
-   }
-  },
-  {
-   "file": "assets/useReleaseNotes-DJ71fO_z.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "history": 4.1
-   }
-  },
-  {
-   "file": "assets/useDraggableResizable-D2UumYqd.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "shared": 5.5
-   }
-  },
-  {
-   "file": "assets/createdIssueToast-BmM6jSZn.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "forges": 0.7
-   }
-  },
-  {
-   "file": "assets/event-CU9H2WDg.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 1.4
-   }
-  },
-  {
-   "file": "assets/index-BuN6ZRfT.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 1.1
-   }
-  },
-  {
-   "file": "assets/index-CdZHs6ik.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "vendor": 0.2
-   }
-  },
-  {
-   "file": "assets/index-CGSGInxB.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.6
-   }
-  },
-  {
-   "file": "assets/useStacksFlow-CxEjasMM.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "repository": 4.4
-   }
-  },
-  {
-   "file": "assets/GitLabProvider-D0NfFIy9.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "forges": 3.6
-   }
-  },
-  {
-   "file": "assets/BitbucketProvider-hmKbE_NM.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "forges": 2.2
-   }
-  },
-  {
-   "file": "assets/AzureProvider-BsvNcaiO.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "forges": 1.6
-   }
-  },
-  {
-   "file": "assets/CursorProvider-B0iJB5fK.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "forges": 1.5
-   }
-  },
-  {
-   "file": "assets/GiteaProvider-CaCDHF1S.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "forges": 1.6
+    "core": 137.5,
+    "vendor": 22.4
    }
   },
   {
@@ -347,211 +155,43 @@
    }
   },
   {
-   "file": "assets/fr-eu5Q1rWt.js",
-   "kb": 3,
+   "file": "assets/PrDetailView-Cq1ugGzJ.js",
+   "kb": 109,
    "entry": false,
    "domains": {
-    "merge": 3.4
+    "forges": 109.2
    }
   },
   {
-   "file": "assets/es-eZrhNwzr.js",
-   "kb": 3,
+   "file": "assets/index-BwBuvcZG.js",
+   "kb": 102,
    "entry": false,
    "domains": {
-    "merge": 3.3
+    "vendor": 101.5
    }
   },
   {
-   "file": "assets/pt-BR-BTnuxP_-.js",
-   "kb": 3,
+   "file": "assets/index-v-_lqnr6.js",
+   "kb": 96,
    "entry": false,
    "domains": {
-    "merge": 3.3
+    "vendor": 96
    }
   },
   {
-   "file": "assets/zh-CN-CPtVnzyO.js",
-   "kb": 3,
+   "file": "assets/index-BWRfwd21.js",
+   "kb": 85,
    "entry": false,
    "domains": {
-    "merge": 3
+    "vendor": 85
    }
   },
   {
-   "file": "assets/scss-UZl0Ag-9.js",
-   "kb": 14,
+   "file": "assets/web-tree-sitter-Cm3fTo94.js",
+   "kb": 73,
    "entry": false,
    "domains": {
-    "vendor": 14.2
-   }
-  },
-  {
-   "file": "assets/python-CXf-_D6G.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.5
-   }
-  },
-  {
-   "file": "assets/rust-DsMvwcVK.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.9
-   }
-  },
-  {
-   "file": "assets/go-4VmnRw3R.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 1.4
-   }
-  },
-  {
-   "file": "assets/java-DUnkFH8J.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.6
-   }
-  },
-  {
-   "file": "assets/kotlin-Za0-TyUR.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.2
-   }
-  },
-  {
-   "file": "assets/swift-jkyvy0ac.js",
-   "kb": 8,
-   "entry": false,
-   "domains": {
-    "vendor": 8
-   }
-  },
-  {
-   "file": "assets/bash-I8pq0VWm.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.1
-   }
-  },
-  {
-   "file": "assets/shell-DYhVHYSm.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "vendor": 0.2
-   }
-  },
-  {
-   "file": "assets/sql-BC88IN-V.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 6.3
-   }
-  },
-  {
-   "file": "assets/php-kjAv1gW4.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 6.3
-   }
-  },
-  {
-   "file": "assets/ruby-CcVTKuP4.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 3.8
-   }
-  },
-  {
-   "file": "assets/csharp-D-6syieo.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 4
-   }
-  },
-  {
-   "file": "assets/cpp-BFCWVspj.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 5.9
-   }
-  },
-  {
-   "file": "assets/c-D87IyN5J.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 4.6
-   }
-  },
-  {
-   "file": "assets/dockerfile-Co-AyC30.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "vendor": 0.4
-   }
-  },
-  {
-   "file": "assets/ini-B3BVgEsG.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.9
-   }
-  },
-  {
-   "file": "assets/index-CSXJNMZo.js",
-   "kb": 29,
-   "entry": false,
-   "domains": {
-    "vendor": 28.6
-   }
-  },
-  {
-   "file": "assets/index-C37z3oPL.js",
-   "kb": 35,
-   "entry": false,
-   "domains": {
-    "vendor": 34.7
-   }
-  },
-  {
-   "file": "assets/index-8NByAhcJ.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.7
-   }
-  },
-  {
-   "file": "assets/index-CNfb6Or8.js",
-   "kb": 19,
-   "entry": false,
-   "domains": {
-    "vendor": 19.1
-   }
-  },
-  {
-   "file": "assets/strict-node-C4UTtirG.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "core": 1.5
+    "vendor": 72.6
    }
   },
   {
@@ -563,11 +203,190 @@
    }
   },
   {
+   "file": "assets/index-Dky3hfr9.js",
+   "kb": 71,
+   "entry": false,
+   "domains": {
+    "vendor": 71.4
+   }
+  },
+  {
+   "file": "assets/index-B3-2NlNd.js",
+   "kb": 69,
+   "entry": false,
+   "domains": {
+    "vendor": 69.2
+   }
+  },
+  {
+   "file": "assets/CommitGraph--J2sKs3O.js",
+   "kb": 65,
+   "entry": false,
+   "domains": {
+    "history": 64.9
+   }
+  },
+  {
+   "file": "assets/TerminalPanel-N5u0_D-U.js",
+   "kb": 59,
+   "entry": false,
+   "domains": {
+    "terminal": 58.6,
+    "other": 0.1
+   }
+  },
+  {
+   "file": "assets/highlight-kqz6MqnQ.js",
+   "kb": 57,
+   "entry": false,
+   "domains": {
+    "diff": 1.7,
+    "vendor": 55.4,
+    "other": 0.1
+   }
+  },
+  {
+   "file": "assets/index-B5xqOMJf.js",
+   "kb": 55,
+   "entry": false,
+   "domains": {
+    "vendor": 54.8
+   }
+  },
+  {
+   "file": "assets/index-3rrqBiBw.js",
+   "kb": 48,
+   "entry": false,
+   "domains": {
+    "vendor": 48.4
+   }
+  },
+  {
+   "file": "assets/MergeEditor-ByIKP62T.js",
+   "kb": 47,
+   "entry": false,
+   "domains": {
+    "merge": 46.6
+   }
+  },
+  {
+   "file": "assets/index-DZzZ3u9L.js",
+   "kb": 44,
+   "entry": false,
+   "domains": {
+    "vendor": 44.1
+   }
+  },
+  {
+   "file": "assets/index-BjF87zwJ.js",
+   "kb": 43,
+   "entry": false,
+   "domains": {
+    "vendor": 43.4
+   }
+  },
+  {
+   "file": "assets/index-B87q3W0k.js",
+   "kb": 40,
+   "entry": false,
+   "domains": {
+    "vendor": 39.8
+   }
+  },
+  {
+   "file": "assets/sql-D0XecflT.js",
+   "kb": 36,
+   "entry": false,
+   "domains": {
+    "vendor": 36.2
+   }
+  },
+  {
+   "file": "assets/index-C37z3oPL.js",
+   "kb": 35,
+   "entry": false,
+   "domains": {
+    "vendor": 34.7
+   }
+  },
+  {
    "file": "assets/index-BGRzFw1O.js",
    "kb": 32,
    "entry": false,
    "domains": {
     "vendor": 31.6
+   }
+  },
+  {
+   "file": "assets/index-CkeaN9l7.js",
+   "kb": 31,
+   "entry": false,
+   "domains": {
+    "vendor": 31.4
+   }
+  },
+  {
+   "file": "assets/index-DBHq0zvD.js",
+   "kb": 30,
+   "entry": false,
+   "domains": {
+    "vendor": 30.2
+   }
+  },
+  {
+   "file": "assets/index-CSXJNMZo.js",
+   "kb": 29,
+   "entry": false,
+   "domains": {
+    "vendor": 28.6
+   }
+  },
+  {
+   "file": "assets/DashboardView-CL8TnznS.js",
+   "kb": 28,
+   "entry": false,
+   "domains": {
+    "repository": 28.5
+   }
+  },
+  {
+   "file": "assets/FileExplorerPanel-D0Ce3y2x.js",
+   "kb": 28,
+   "entry": false,
+   "domains": {
+    "diff": 27.9
+   }
+  },
+  {
+   "file": "assets/index-293WUdkn.js",
+   "kb": 28,
+   "entry": false,
+   "domains": {
+    "vendor": 27.6
+   }
+  },
+  {
+   "file": "assets/index-DitqColl.js",
+   "kb": 28,
+   "entry": false,
+   "domains": {
+    "vendor": 28.2
+   }
+  },
+  {
+   "file": "assets/LaunchpadView-CJs1j1nx.js",
+   "kb": 27,
+   "entry": false,
+   "domains": {
+    "forges": 27.5
+   }
+  },
+  {
+   "file": "assets/css-BnMrqG3P.js",
+   "kb": 26,
+   "entry": false,
+   "domains": {
+    "vendor": 26.5
    }
   },
   {
@@ -579,19 +398,60 @@
    }
   },
   {
-   "file": "assets/index-B4hxHV8_.js",
-   "kb": 21,
+   "file": "assets/stylus-B533Al4x.js",
+   "kb": 25,
    "entry": false,
    "domains": {
-    "vendor": 20.5
+    "vendor": 25.2
    }
   },
   {
-   "file": "assets/index-khGO5Y5I.js",
-   "kb": 16,
+   "file": "assets/index-DFF0OM1Y.js",
+   "kb": 23,
    "entry": false,
    "domains": {
-    "vendor": 16
+    "vendor": 22.6
+   }
+  },
+  {
+   "file": "assets/useVirtualRows-CDVKXLrr.js",
+   "kb": 23,
+   "entry": false,
+   "domains": {
+    "shared": 0.5,
+    "vendor": 22.4
+   }
+  },
+  {
+   "file": "assets/clike-B9uivgTg.js",
+   "kb": 22,
+   "entry": false,
+   "domains": {
+    "vendor": 21.8
+   }
+  },
+  {
+   "file": "assets/DiffViewer-0Kz-p8A1.js",
+   "kb": 21,
+   "entry": false,
+   "domains": {
+    "diff": 20.7
+   }
+  },
+  {
+   "file": "assets/FileHistoryViewer-Bo0IgF0-.js",
+   "kb": 21,
+   "entry": false,
+   "domains": {
+    "history": 20.8
+   }
+  },
+  {
+   "file": "assets/PrCreateView-Cn0rNzI8.js",
+   "kb": 21,
+   "entry": false,
+   "domains": {
+    "forges": 20.7
    }
   },
   {
@@ -603,27 +463,556 @@
    }
   },
   {
-   "file": "assets/index-B3Y9iXgK.js",
-   "kb": 3,
+   "file": "assets/index-B4hxHV8_.js",
+   "kb": 21,
    "entry": false,
    "domains": {
-    "vendor": 2.6
+    "vendor": 20.5
    }
   },
   {
-   "file": "assets/apl-B4CMkyY2.js",
-   "kb": 2,
+   "file": "assets/RebaseEditor-BbGOKcBx.js",
+   "kb": 20,
    "entry": false,
    "domains": {
-    "vendor": 2.2
+    "history": 20.3
    }
   },
   {
-   "file": "assets/asciiarmor-Df11BRmG.js",
-   "kb": 1,
+   "file": "assets/index-CNfb6Or8.js",
+   "kb": 19,
    "entry": false,
    "domains": {
-    "vendor": 0.8
+    "vendor": 19.1
+   }
+  },
+  {
+   "file": "assets/AdventCard-DgGi8FYE.js",
+   "kb": 17,
+   "entry": false,
+   "domains": {
+    "repository": 3.8,
+    "advent": 12.9
+   }
+  },
+  {
+   "file": "assets/javascript-iXu5QeM3.js",
+   "kb": 17,
+   "entry": false,
+   "domains": {
+    "vendor": 16.7
+   }
+  },
+  {
+   "file": "assets/index-khGO5Y5I.js",
+   "kb": 16,
+   "entry": false,
+   "domains": {
+    "vendor": 16
+   }
+  },
+  {
+   "file": "assets/CommitDiffViewer-Bwubyn1H.js",
+   "kb": 15,
+   "entry": false,
+   "domains": {
+    "diff": 14.9
+   }
+  },
+  {
+   "file": "assets/MergePreviewPanel-DmJq-_Qj.js",
+   "kb": 15,
+   "entry": false,
+   "domains": {
+    "merge": 15
+   }
+  },
+  {
+   "file": "assets/CombinedDiffView-BTin2rAn.js",
+   "kb": 14,
+   "entry": false,
+   "domains": {
+    "diff": 14.2
+   }
+  },
+  {
+   "file": "assets/WorktreeManager-Cr7FyTru.js",
+   "kb": 14,
+   "entry": false,
+   "domains": {
+    "worktrees": 13.6
+   }
+  },
+  {
+   "file": "assets/index-S3vwkaC5.js",
+   "kb": 14,
+   "entry": false,
+   "domains": {
+    "vendor": 14.4
+   }
+  },
+  {
+   "file": "assets/scss-UZl0Ag-9.js",
+   "kb": 14,
+   "entry": false,
+   "domains": {
+    "vendor": 14.2
+   }
+  },
+  {
+   "file": "assets/CreateIssueModal-KgVhfbpR.js",
+   "kb": 13,
+   "entry": false,
+   "domains": {
+    "forges": 13.3
+   }
+  },
+  {
+   "file": "assets/index-EiDdAPYX.js",
+   "kb": 12,
+   "entry": false,
+   "domains": {
+    "vendor": 12.5
+   }
+  },
+  {
+   "file": "assets/clojure-BMjYHr_A.js",
+   "kb": 11,
+   "entry": false,
+   "domains": {
+    "vendor": 10.6
+   }
+  },
+  {
+   "file": "assets/idl-BEugSyMb.js",
+   "kb": 11,
+   "entry": false,
+   "domains": {
+    "vendor": 11.4
+   }
+  },
+  {
+   "file": "assets/gherkin-heZmZLOM.js",
+   "kb": 10,
+   "entry": false,
+   "domains": {
+    "vendor": 9.9
+   }
+  },
+  {
+   "file": "assets/perl-CdXCOZ3F.js",
+   "kb": 10,
+   "entry": false,
+   "domains": {
+    "vendor": 9.5
+   }
+  },
+  {
+   "file": "assets/HelpView-B6HMRy6s.js",
+   "kb": 9,
+   "entry": false,
+   "domains": {
+    "shell": 8.9
+   }
+  },
+  {
+   "file": "assets/TagsPanel-sfZaJf_P.js",
+   "kb": 9,
+   "entry": false,
+   "domains": {
+    "history": 8.7
+   }
+  },
+  {
+   "file": "assets/sas-B4kiWyti.js",
+   "kb": 9,
+   "entry": false,
+   "domains": {
+    "vendor": 9.1
+   }
+  },
+  {
+   "file": "assets/useFilePreview-DF2_aZ0t.js",
+   "kb": 9,
+   "entry": false,
+   "domains": {
+    "diff": 8.5
+   }
+  },
+  {
+   "file": "assets/ImageDiffViewer-C4S0JUfa.js",
+   "kb": 8,
+   "entry": false,
+   "domains": {
+    "diff": 8.1
+   }
+  },
+  {
+   "file": "assets/erlang-BNw1qcRV.js",
+   "kb": 8,
+   "entry": false,
+   "domains": {
+    "vendor": 7.9
+   }
+  },
+  {
+   "file": "assets/haxe-H-WmDvRZ.js",
+   "kb": 8,
+   "entry": false,
+   "domains": {
+    "vendor": 7.7
+   }
+  },
+  {
+   "file": "assets/powershell-CFHJl5sT.js",
+   "kb": 8,
+   "entry": false,
+   "domains": {
+    "vendor": 7.6
+   }
+  },
+  {
+   "file": "assets/swift-jkyvy0ac.js",
+   "kb": 8,
+   "entry": false,
+   "domains": {
+    "vendor": 8
+   }
+  },
+  {
+   "file": "assets/usePrDescription-B33fdO0k.js",
+   "kb": 8,
+   "entry": false,
+   "domains": {
+    "forges": 8.4
+   }
+  },
+  {
+   "file": "assets/verilog-C6RDOZhf.js",
+   "kb": 8,
+   "entry": false,
+   "domains": {
+    "vendor": 8.1
+   }
+  },
+  {
+   "file": "assets/MergeBackDialog-Cdt-trfk.js",
+   "kb": 7,
+   "entry": false,
+   "domains": {
+    "worktrees": 6.9
+   }
+  },
+  {
+   "file": "assets/SearchPalette-DahlE4nh.js",
+   "kb": 7,
+   "entry": false,
+   "domains": {
+    "shell": 6.8
+   }
+  },
+  {
+   "file": "assets/SplitCommitModal-rxHORT26.js",
+   "kb": 7,
+   "entry": false,
+   "domains": {
+    "history": 7
+   }
+  },
+  {
+   "file": "assets/nginx-DdIZxoE0.js",
+   "kb": 7,
+   "entry": false,
+   "domains": {
+    "vendor": 7.2
+   }
+  },
+  {
+   "file": "assets/nsis-LY0VT_u5.js",
+   "kb": 7,
+   "entry": false,
+   "domains": {
+    "vendor": 6.9
+   }
+  },
+  {
+   "file": "assets/pug-DeIclll2.js",
+   "kb": 7,
+   "entry": false,
+   "domains": {
+    "vendor": 6.5
+   }
+  },
+  {
+   "file": "assets/textile-CnDTJFAw.js",
+   "kb": 7,
+   "entry": false,
+   "domains": {
+    "vendor": 6.6
+   }
+  },
+  {
+   "file": "assets/AgentSessionsPanel-CvbR5zjF.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "worktrees": 6
+   }
+  },
+  {
+   "file": "assets/BisectBanner-D-SnpLaH.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "history": 5.8
+   }
+  },
+  {
+   "file": "assets/FolderPicker-D8ywqPhL.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "shell": 6.2
+   }
+  },
+  {
+   "file": "assets/ReleaseNotesModal-BJcVvy3F.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "history": 5.9
+   }
+  },
+  {
+   "file": "assets/StashManager-zCsE5Eav.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "repository": 5.6
+   }
+  },
+  {
+   "file": "assets/SubmodulePanel-CBzxeObg.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "repository": 6.2
+   }
+  },
+  {
+   "file": "assets/TimeMachinePanel-DWC2ckbn.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "repository": 6.4
+   }
+  },
+  {
+   "file": "assets/WorktreeRemoveDialog-DGwn-CCG.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "worktrees": 6.2
+   }
+  },
+  {
+   "file": "assets/cobol-CWcv1MsR.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 6.1
+   }
+  },
+  {
+   "file": "assets/cpp-BFCWVspj.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 5.9
+   }
+  },
+  {
+   "file": "assets/mirc-CjQqDB4T.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 5.8
+   }
+  },
+  {
+   "file": "assets/php-kjAv1gW4.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 6.3
+   }
+  },
+  {
+   "file": "assets/python-BuPzkPfP.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 6.3
+   }
+  },
+  {
+   "file": "assets/scheme-C41bIUwD.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 6.2
+   }
+  },
+  {
+   "file": "assets/sql-BC88IN-V.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 6.3
+   }
+  },
+  {
+   "file": "assets/vbscript-BuJXcnF6.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 5.7
+   }
+  },
+  {
+   "file": "assets/xquery-DzFWVndE.js",
+   "kb": 6,
+   "entry": false,
+   "domains": {
+    "vendor": 6.5
+   }
+  },
+  {
+   "file": "assets/c-D87IyN5J.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 4.6
+   }
+  },
+  {
+   "file": "assets/crystal-SjHAIU92.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 5
+   }
+  },
+  {
+   "file": "assets/ecl-Cabwm37j.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 5
+   }
+  },
+  {
+   "file": "assets/fortran-DYz_wnZ1.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 4.5
+   }
+  },
+  {
+   "file": "assets/index-COuwtXTA.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 5
+   }
+  },
+  {
+   "file": "assets/julia-DuME0IfC.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 5.3
+   }
+  },
+  {
+   "file": "assets/mllike-CXdrOF99.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 4.7
+   }
+  },
+  {
+   "file": "assets/ruby-BK5aLJev.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 5.1
+   }
+  },
+  {
+   "file": "assets/ttcn-CfJYG6tj.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "vendor": 4.7
+   }
+  },
+  {
+   "file": "assets/useDraggableResizable-D2UumYqd.js",
+   "kb": 5,
+   "entry": false,
+   "domains": {
+    "shared": 5.5
+   }
+  },
+  {
+   "file": "assets/CloneModal-BopDTqAf.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "repository": 4.4
+   }
+  },
+  {
+   "file": "assets/GitLabProvider-D0NfFIy9.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "forges": 3.6
+   }
+  },
+  {
+   "file": "assets/IssueDetailView-7pxPXrr_.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "forges": 4.3
+   }
+  },
+  {
+   "file": "assets/RebaseProgressBanner-BQe3SwxT.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "merge": 3.8
+   }
+  },
+  {
+   "file": "assets/RestackDialog-BoqOuNR6.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "repository": 3.9
+   }
+  },
+  {
+   "file": "assets/StackBanner-B3KNsze5.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "repository": 4.1
    }
   },
   {
@@ -643,54 +1032,6 @@
    }
   },
   {
-   "file": "assets/brainfuck-C4LP7Hcl.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.6
-   }
-  },
-  {
-   "file": "assets/cobol-CWcv1MsR.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 6.1
-   }
-  },
-  {
-   "file": "assets/clike-B9uivgTg.js",
-   "kb": 22,
-   "entry": false,
-   "domains": {
-    "vendor": 21.8
-   }
-  },
-  {
-   "file": "assets/clojure-BMjYHr_A.js",
-   "kb": 11,
-   "entry": false,
-   "domains": {
-    "vendor": 10.6
-   }
-  },
-  {
-   "file": "assets/css-BnMrqG3P.js",
-   "kb": 26,
-   "entry": false,
-   "domains": {
-    "vendor": 26.5
-   }
-  },
-  {
-   "file": "assets/cmake-BQqOBYOt.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.8
-   }
-  },
-  {
    "file": "assets/coffeescript-S37ZYGWr.js",
    "kb": 4,
    "entry": false,
@@ -699,35 +1040,11 @@
    }
   },
   {
-   "file": "assets/commonlisp-DBKNyK5s.js",
-   "kb": 2,
+   "file": "assets/csharp-D-6syieo.js",
+   "kb": 4,
    "entry": false,
    "domains": {
-    "vendor": 2.3
-   }
-  },
-  {
-   "file": "assets/cypher-C_CwsFkJ.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.5
-   }
-  },
-  {
-   "file": "assets/python-BuPzkPfP.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 6.3
-   }
-  },
-  {
-   "file": "assets/crystal-SjHAIU92.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 5
+    "vendor": 4
    }
   },
   {
@@ -739,11 +1056,499 @@
    }
   },
   {
-   "file": "assets/diff-DbItnlRl.js",
-   "kb": 0,
+   "file": "assets/dylan-DwRh75JA.js",
+   "kb": 4,
    "entry": false,
    "domains": {
-    "vendor": 0.3
+    "vendor": 4
+   }
+  },
+  {
+   "file": "assets/gas-Bneqetm1.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 4.5
+   }
+  },
+  {
+   "file": "assets/groovy-D9Dt4D0W.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 4
+   }
+  },
+  {
+   "file": "assets/haskell-Cw1EW3IL.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 4.1
+   }
+  },
+  {
+   "file": "assets/livescript-BwQOo05w.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 4
+   }
+  },
+  {
+   "file": "assets/q-pXgVlZs6.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 3.9
+   }
+  },
+  {
+   "file": "assets/ruby-CcVTKuP4.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 3.8
+   }
+  },
+  {
+   "file": "assets/swift-BzpIVaGY.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 3.9
+   }
+  },
+  {
+   "file": "assets/ttcn-cfg-B9xdYoR4.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 4
+   }
+  },
+  {
+   "file": "assets/useCodeMirror-Dj8pkHls.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "diff": 3.6
+   }
+  },
+  {
+   "file": "assets/useReleaseNotes-DJ71fO_z.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "history": 4.1
+   }
+  },
+  {
+   "file": "assets/useStacksFlow-CxEjasMM.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "repository": 4.4
+   }
+  },
+  {
+   "file": "assets/vb-CmGdzxic.js",
+   "kb": 4,
+   "entry": false,
+   "domains": {
+    "vendor": 3.8
+   }
+  },
+  {
+   "file": "assets/AiContextButton-DaIWvrjC.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "ai": 2.7
+   }
+  },
+  {
+   "file": "assets/CommandLogPanel-DXE1OEt6.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "repository": 3
+   }
+  },
+  {
+   "file": "assets/CommitReviewModal-D9u9aYLg.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "ai": 3.4
+   }
+  },
+  {
+   "file": "assets/ForkModal-7Dmw6q_d.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "forges": 3.5
+   }
+  },
+  {
+   "file": "assets/MergeSuccessModal-DGvi7bba.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "merge": 2.8
+   }
+  },
+  {
+   "file": "assets/StackOnHost-DuICj_VZ.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "repository": 3
+   }
+  },
+  {
+   "file": "assets/UpdateModal-BnGkyCSl.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "shell": 3.1
+   }
+  },
+  {
+   "file": "assets/bash-I8pq0VWm.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.1
+   }
+  },
+  {
+   "file": "assets/cypher-C_CwsFkJ.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.5
+   }
+  },
+  {
+   "file": "assets/es-eZrhNwzr.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "merge": 3.3
+   }
+  },
+  {
+   "file": "assets/fr-eu5Q1rWt.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "merge": 3.4
+   }
+  },
+  {
+   "file": "assets/index-8NByAhcJ.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.7
+   }
+  },
+  {
+   "file": "assets/index-B3Y9iXgK.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.6
+   }
+  },
+  {
+   "file": "assets/index-DkeaNoF5.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.4
+   }
+  },
+  {
+   "file": "assets/java-DUnkFH8J.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.6
+   }
+  },
+  {
+   "file": "assets/kotlin-Za0-TyUR.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.2
+   }
+  },
+  {
+   "file": "assets/lua-VAEuO923.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.3
+   }
+  },
+  {
+   "file": "assets/modelica-Dc1JOy9r.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.7
+   }
+  },
+  {
+   "file": "assets/mscgen-BA5vi2Kp.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.4
+   }
+  },
+  {
+   "file": "assets/oz-BzwKVEFT.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.8
+   }
+  },
+  {
+   "file": "assets/pt-BR-BTnuxP_-.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "merge": 3.3
+   }
+  },
+  {
+   "file": "assets/python-CXf-_D6G.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.5
+   }
+  },
+  {
+   "file": "assets/r-B6wPVr8A.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.9
+   }
+  },
+  {
+   "file": "assets/rust-DsMvwcVK.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.9
+   }
+  },
+  {
+   "file": "assets/shell-CjFT_Tl9.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.5
+   }
+  },
+  {
+   "file": "assets/sparql-DkYu6x3z.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.5
+   }
+  },
+  {
+   "file": "assets/stex-C3f8Ysf7.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.1
+   }
+  },
+  {
+   "file": "assets/tiddlywiki-DO-Gjzrf.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.7
+   }
+  },
+  {
+   "file": "assets/tiki-DGYXhP31.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.2
+   }
+  },
+  {
+   "file": "assets/velocity-D8B20fx6.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 2.6
+   }
+  },
+  {
+   "file": "assets/vhdl-lSbBsy5d.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "vendor": 3.3
+   }
+  },
+  {
+   "file": "assets/zh-CN-CPtVnzyO.js",
+   "kb": 3,
+   "entry": false,
+   "domains": {
+    "merge": 3
+   }
+  },
+  {
+   "file": "assets/AiTaskCloseModal-CYGxBsAo.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "worktrees": 2.4
+   }
+  },
+  {
+   "file": "assets/AiTaskNameModal-BNbQDWqE.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "worktrees": 1.9
+   }
+  },
+  {
+   "file": "assets/AzureProvider-BsvNcaiO.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "forges": 1.6
+   }
+  },
+  {
+   "file": "assets/BitbucketProvider-hmKbE_NM.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "forges": 2.2
+   }
+  },
+  {
+   "file": "assets/BranchDeleteModal-B0BFIEZd.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "repository": 1.9
+   }
+  },
+  {
+   "file": "assets/BranchRenameModal-BqfW-yll.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "repository": 1.9
+   }
+  },
+  {
+   "file": "assets/CommitReviewDecisionModal-Bw61tdgF.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "ai": 2.1
+   }
+  },
+  {
+   "file": "assets/CursorProvider-B0iJB5fK.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "forges": 1.5
+   }
+  },
+  {
+   "file": "assets/EditCommitOverlay-agNttI4k.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "history": 2.5
+   }
+  },
+  {
+   "file": "assets/GiteaProvider-CaCDHF1S.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "forges": 1.6
+   }
+  },
+  {
+   "file": "assets/IssueSuggestList-B_6z70Bt.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "forges": 1.5
+   }
+  },
+  {
+   "file": "assets/SecretsFindingsModal-C92Kq1r5.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "repository": 2
+   }
+  },
+  {
+   "file": "assets/StackBadge-70orIBMD.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "repository": 1.5
+   }
+  },
+  {
+   "file": "assets/StackBranchMenu-BoPovV3R.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "repository": 2.2
+   }
+  },
+  {
+   "file": "assets/WorktreeHookTrustModal-CGh_JdXO.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "worktrees": 1.6
+   }
+  },
+  {
+   "file": "assets/apl-B4CMkyY2.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "vendor": 2.2
+   }
+  },
+  {
+   "file": "assets/commonlisp-DBKNyK5s.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "vendor": 2.3
    }
   },
   {
@@ -755,14 +1560,6 @@
    }
   },
   {
-   "file": "assets/simple-mode-GW_nhZxv.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "vendor": 2.2
-   }
-  },
-  {
    "file": "assets/dtd-DF_7sFjM.js",
    "kb": 2,
    "entry": false,
@@ -771,27 +1568,11 @@
    }
   },
   {
-   "file": "assets/dylan-DwRh75JA.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 4
-   }
-  },
-  {
    "file": "assets/ebnf-CDyGwa7X.js",
    "kb": 2,
    "entry": false,
    "domains": {
     "vendor": 1.9
-   }
-  },
-  {
-   "file": "assets/ecl-Cabwm37j.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 5
    }
   },
   {
@@ -808,22 +1589,6 @@
    "entry": false,
    "domains": {
     "vendor": 1.8
-   }
-  },
-  {
-   "file": "assets/erlang-BNw1qcRV.js",
-   "kb": 8,
-   "entry": false,
-   "domains": {
-    "vendor": 7.9
-   }
-  },
-  {
-   "file": "assets/sql-D0XecflT.js",
-   "kb": 36,
-   "entry": false,
-   "domains": {
-    "vendor": 36.2
    }
   },
   {
@@ -851,115 +1616,11 @@
    }
   },
   {
-   "file": "assets/fortran-DYz_wnZ1.js",
-   "kb": 5,
+   "file": "assets/index-qJhmNr5e.js",
+   "kb": 2,
    "entry": false,
    "domains": {
-    "vendor": 4.5
-   }
-  },
-  {
-   "file": "assets/mllike-CXdrOF99.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 4.7
-   }
-  },
-  {
-   "file": "assets/gas-Bneqetm1.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 4.5
-   }
-  },
-  {
-   "file": "assets/gherkin-heZmZLOM.js",
-   "kb": 10,
-   "entry": false,
-   "domains": {
-    "vendor": 9.9
-   }
-  },
-  {
-   "file": "assets/groovy-D9Dt4D0W.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 4
-   }
-  },
-  {
-   "file": "assets/haskell-Cw1EW3IL.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 4.1
-   }
-  },
-  {
-   "file": "assets/haxe-H-WmDvRZ.js",
-   "kb": 8,
-   "entry": false,
-   "domains": {
-    "vendor": 7.7
-   }
-  },
-  {
-   "file": "assets/http-DBlCnlav.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.8
-   }
-  },
-  {
-   "file": "assets/idl-BEugSyMb.js",
-   "kb": 11,
-   "entry": false,
-   "domains": {
-    "vendor": 11.4
-   }
-  },
-  {
-   "file": "assets/javascript-iXu5QeM3.js",
-   "kb": 17,
-   "entry": false,
-   "domains": {
-    "vendor": 16.7
-   }
-  },
-  {
-   "file": "assets/julia-DuME0IfC.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 5.3
-   }
-  },
-  {
-   "file": "assets/livescript-BwQOo05w.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 4
-   }
-  },
-  {
-   "file": "assets/lua-VAEuO923.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.3
-   }
-  },
-  {
-   "file": "assets/mirc-CjQqDB4T.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 5.8
+    "vendor": 2.4
    }
   },
   {
@@ -971,43 +1632,11 @@
    }
   },
   {
-   "file": "assets/modelica-Dc1JOy9r.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.7
-   }
-  },
-  {
    "file": "assets/mumps-BT43cFF4.js",
    "kb": 2,
    "entry": false,
    "domains": {
     "vendor": 2
-   }
-  },
-  {
-   "file": "assets/mbox-CNhZ1qSd.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 1.4
-   }
-  },
-  {
-   "file": "assets/nginx-DdIZxoE0.js",
-   "kb": 7,
-   "entry": false,
-   "domains": {
-    "vendor": 7.2
-   }
-  },
-  {
-   "file": "assets/nsis-LY0VT_u5.js",
-   "kb": 7,
-   "entry": false,
-   "domains": {
-    "vendor": 6.9
    }
   },
   {
@@ -1027,27 +1656,11 @@
    }
   },
   {
-   "file": "assets/oz-BzwKVEFT.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.8
-   }
-  },
-  {
    "file": "assets/pascal--L3eBynH.js",
    "kb": 2,
    "entry": false,
    "domains": {
     "vendor": 2.2
-   }
-  },
-  {
-   "file": "assets/perl-CdXCOZ3F.js",
-   "kb": 10,
-   "entry": false,
-   "domains": {
-    "vendor": 9.5
    }
   },
   {
@@ -1059,59 +1672,11 @@
    }
   },
   {
-   "file": "assets/powershell-CFHJl5sT.js",
-   "kb": 8,
-   "entry": false,
-   "domains": {
-    "vendor": 7.6
-   }
-  },
-  {
-   "file": "assets/properties-C78fOPTZ.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.7
-   }
-  },
-  {
-   "file": "assets/protobuf-ChK-085T.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.8
-   }
-  },
-  {
-   "file": "assets/pug-DeIclll2.js",
-   "kb": 7,
-   "entry": false,
-   "domains": {
-    "vendor": 6.5
-   }
-  },
-  {
    "file": "assets/puppet-DMA9R1ak.js",
    "kb": 2,
    "entry": false,
    "domains": {
     "vendor": 2.5
-   }
-  },
-  {
-   "file": "assets/q-pXgVlZs6.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 3.9
-   }
-  },
-  {
-   "file": "assets/r-B6wPVr8A.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.9
    }
   },
   {
@@ -1123,43 +1688,19 @@
    }
   },
   {
-   "file": "assets/ruby-BK5aLJev.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 5.1
-   }
-  },
-  {
-   "file": "assets/sas-B4kiWyti.js",
-   "kb": 9,
-   "entry": false,
-   "domains": {
-    "vendor": 9.1
-   }
-  },
-  {
-   "file": "assets/scheme-C41bIUwD.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 6.2
-   }
-  },
-  {
-   "file": "assets/shell-CjFT_Tl9.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.5
-   }
-  },
-  {
    "file": "assets/sieve-C3Gn_uJK.js",
    "kb": 2,
    "entry": false,
    "domains": {
     "vendor": 1.6
+   }
+  },
+  {
+   "file": "assets/simple-mode-GW_nhZxv.js",
+   "kb": 2,
+   "entry": false,
+   "domains": {
+    "vendor": 2.2
    }
   },
   {
@@ -1171,59 +1712,11 @@
    }
   },
   {
-   "file": "assets/solr-DehyRSwq.js",
-   "kb": 1,
+   "file": "assets/strict-node-C4UTtirG.js",
+   "kb": 2,
    "entry": false,
    "domains": {
-    "vendor": 0.8
-   }
-  },
-  {
-   "file": "assets/sparql-DkYu6x3z.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.5
-   }
-  },
-  {
-   "file": "assets/spreadsheet-BCZA_wO0.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 1.1
-   }
-  },
-  {
-   "file": "assets/stylus-B533Al4x.js",
-   "kb": 25,
-   "entry": false,
-   "domains": {
-    "vendor": 25.2
-   }
-  },
-  {
-   "file": "assets/swift-BzpIVaGY.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 3.9
-   }
-  },
-  {
-   "file": "assets/stex-C3f8Ysf7.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.1
-   }
-  },
-  {
-   "file": "assets/verilog-C6RDOZhf.js",
-   "kb": 8,
-   "entry": false,
-   "domains": {
-    "vendor": 8.1
+    "core": 1.5
    }
   },
   {
@@ -1232,62 +1725,6 @@
    "entry": false,
    "domains": {
     "vendor": 2.3
-   }
-  },
-  {
-   "file": "assets/textile-CnDTJFAw.js",
-   "kb": 7,
-   "entry": false,
-   "domains": {
-    "vendor": 6.6
-   }
-  },
-  {
-   "file": "assets/tiddlywiki-DO-Gjzrf.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.7
-   }
-  },
-  {
-   "file": "assets/tiki-DGYXhP31.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.2
-   }
-  },
-  {
-   "file": "assets/toml-Bm5Em-hy.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 1.1
-   }
-  },
-  {
-   "file": "assets/troff-wAsdV37c.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "vendor": 0.9
-   }
-  },
-  {
-   "file": "assets/ttcn-CfJYG6tj.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 4.7
-   }
-  },
-  {
-   "file": "assets/ttcn-cfg-B9xdYoR4.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "vendor": 4
    }
   },
   {
@@ -1307,43 +1744,11 @@
    }
   },
   {
-   "file": "assets/vb-CmGdzxic.js",
-   "kb": 4,
+   "file": "assets/wordDiff-D-3P0zeF.js",
+   "kb": 2,
    "entry": false,
    "domains": {
-    "vendor": 3.8
-   }
-  },
-  {
-   "file": "assets/vbscript-BuJXcnF6.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 5.7
-   }
-  },
-  {
-   "file": "assets/velocity-D8B20fx6.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 2.6
-   }
-  },
-  {
-   "file": "assets/vhdl-lSbBsy5d.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.3
-   }
-  },
-  {
-   "file": "assets/xquery-DzFWVndE.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "vendor": 6.5
+    "diff": 1.6
    }
   },
   {
@@ -1363,419 +1768,11 @@
    }
   },
   {
-   "file": "assets/mscgen-BA5vi2Kp.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.4
-   }
-  },
-  {
-   "file": "assets/index-DkeaNoF5.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "vendor": 3.4
-   }
-  },
-  {
-   "file": "assets/index-COuwtXTA.js",
-   "kb": 5,
-   "entry": false,
-   "domains": {
-    "vendor": 5
-   }
-  },
-  {
-   "file": "assets/__vite-browser-external-BIHI7g3E.js",
-   "kb": 0,
-   "entry": false,
-   "domains": {
-    "other": 0
-   }
-  },
-  {
-   "file": "assets/usePrDescription-B33fdO0k.js",
-   "kb": 8,
-   "entry": false,
-   "domains": {
-    "forges": 8.4
-   }
-  },
-  {
-   "file": "assets/useFilePreview-DF2_aZ0t.js",
-   "kb": 9,
-   "entry": false,
-   "domains": {
-    "diff": 8.5
-   }
-  },
-  {
-   "file": "assets/useCodeMirror-Dj8pkHls.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "diff": 3.6
-   }
-  },
-  {
-   "file": "assets/StackBranchMenu-BoPovV3R.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "repository": 2.2
-   }
-  },
-  {
-   "file": "assets/index-3rrqBiBw.js",
-   "kb": 48,
-   "entry": false,
-   "domains": {
-    "vendor": 48.4
-   }
-  },
-  {
-   "file": "assets/index-BwBuvcZG.js",
-   "kb": 102,
-   "entry": false,
-   "domains": {
-    "vendor": 101.5
-   }
-  },
-  {
-   "file": "assets/index-293WUdkn.js",
-   "kb": 28,
-   "entry": false,
-   "domains": {
-    "vendor": 27.6
-   }
-  },
-  {
-   "file": "assets/index-DBHq0zvD.js",
-   "kb": 30,
-   "entry": false,
-   "domains": {
-    "vendor": 30.2
-   }
-  },
-  {
-   "file": "assets/index-DitqColl.js",
-   "kb": 28,
-   "entry": false,
-   "domains": {
-    "vendor": 28.2
-   }
-  },
-  {
-   "file": "assets/index-BWRfwd21.js",
-   "kb": 85,
-   "entry": false,
-   "domains": {
-    "vendor": 85
-   }
-  },
-  {
-   "file": "assets/index-B87q3W0k.js",
-   "kb": 40,
-   "entry": false,
-   "domains": {
-    "vendor": 39.8
-   }
-  },
-  {
-   "file": "assets/index-qJhmNr5e.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "vendor": 2.4
-   }
-  },
-  {
-   "file": "assets/index-BjF87zwJ.js",
-   "kb": 43,
-   "entry": false,
-   "domains": {
-    "vendor": 43.4
-   }
-  },
-  {
-   "file": "assets/index-v-_lqnr6.js",
-   "kb": 96,
-   "entry": false,
-   "domains": {
-    "vendor": 96
-   }
-  },
-  {
-   "file": "assets/index-DZzZ3u9L.js",
-   "kb": 44,
-   "entry": false,
-   "domains": {
-    "vendor": 44.1
-   }
-  },
-  {
-   "file": "assets/index-B3-2NlNd.js",
-   "kb": 69,
-   "entry": false,
-   "domains": {
-    "vendor": 69.2
-   }
-  },
-  {
-   "file": "assets/index-DFF0OM1Y.js",
-   "kb": 23,
-   "entry": false,
-   "domains": {
-    "vendor": 22.6
-   }
-  },
-  {
-   "file": "assets/index-S3vwkaC5.js",
-   "kb": 14,
-   "entry": false,
-   "domains": {
-    "vendor": 14.4
-   }
-  },
-  {
-   "file": "assets/index-EiDdAPYX.js",
-   "kb": 12,
-   "entry": false,
-   "domains": {
-    "vendor": 12.5
-   }
-  },
-  {
-   "file": "assets/ImageDiffViewer-C4S0JUfa.js",
-   "kb": 8,
-   "entry": false,
-   "domains": {
-    "diff": 8.1
-   }
-  },
-  {
-   "file": "assets/IssueDetailView-7pxPXrr_.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "forges": 4.3
-   }
-  },
-  {
-   "file": "assets/PrCreateView-Cn0rNzI8.js",
-   "kb": 21,
-   "entry": false,
-   "domains": {
-    "forges": 20.7
-   }
-  },
-  {
-   "file": "assets/CreateIssueModal-KgVhfbpR.js",
-   "kb": 13,
-   "entry": false,
-   "domains": {
-    "forges": 13.3
-   }
-  },
-  {
-   "file": "assets/DashboardView-CL8TnznS.js",
-   "kb": 28,
-   "entry": false,
-   "domains": {
-    "repository": 28.5
-   }
-  },
-  {
-   "file": "assets/RemoteImagesNotice-POGKU7fM.js",
+   "file": "assets/BranchDirtySwitchModal-B4imRhbE.js",
    "kb": 1,
    "entry": false,
    "domains": {
-    "shared": 0.9
-   }
-  },
-  {
-   "file": "assets/HelpView-B6HMRy6s.js",
-   "kb": 9,
-   "entry": false,
-   "domains": {
-    "shell": 8.9
-   }
-  },
-  {
-   "file": "assets/FolderPicker-D8ywqPhL.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "shell": 6.2
-   }
-  },
-  {
-   "file": "assets/MergeSuccessModal-DGvi7bba.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "merge": 2.8
-   }
-  },
-  {
-   "file": "assets/RebaseProgressBanner-BQe3SwxT.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "merge": 3.8
-   }
-  },
-  {
-   "file": "assets/StackBanner-B3KNsze5.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "repository": 4.1
-   }
-  },
-  {
-   "file": "assets/StashManager-zCsE5Eav.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "repository": 5.6
-   }
-  },
-  {
-   "file": "assets/TagsPanel-sfZaJf_P.js",
-   "kb": 9,
-   "entry": false,
-   "domains": {
-    "history": 8.7
-   }
-  },
-  {
-   "file": "assets/WorktreeManager-Cr7FyTru.js",
-   "kb": 14,
-   "entry": false,
-   "domains": {
-    "worktrees": 13.6
-   }
-  },
-  {
-   "file": "assets/SubmodulePanel-CBzxeObg.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "repository": 6.2
-   }
-  },
-  {
-   "file": "assets/ReleaseNotesModal-BJcVvy3F.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "history": 5.9
-   }
-  },
-  {
-   "file": "assets/AgentSessionsPanel-CvbR5zjF.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "worktrees": 6
-   }
-  },
-  {
-   "file": "assets/AiTaskCloseModal-CYGxBsAo.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "worktrees": 2.4
-   }
-  },
-  {
-   "file": "assets/WorktreeRemoveDialog-DGwn-CCG.js",
-   "kb": 6,
-   "entry": false,
-   "domains": {
-    "worktrees": 6.2
-   }
-  },
-  {
-   "file": "assets/MergeBackDialog-Cdt-trfk.js",
-   "kb": 7,
-   "entry": false,
-   "domains": {
-    "worktrees": 6.9
-   }
-  },
-  {
-   "file": "assets/DiffViewer-0Kz-p8A1.js",
-   "kb": 21,
-   "entry": false,
-   "domains": {
-    "diff": 20.7
-   }
-  },
-  {
-   "file": "assets/AiTaskNameModal-BNbQDWqE.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "worktrees": 1.9
-   }
-  },
-  {
-   "file": "assets/WorktreeHookTrustModal-CGh_JdXO.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "worktrees": 1.6
-   }
-  },
-  {
-   "file": "assets/SearchPalette-DahlE4nh.js",
-   "kb": 7,
-   "entry": false,
-   "domains": {
-    "shell": 6.8
-   }
-  },
-  {
-   "file": "assets/BranchRenameModal-BqfW-yll.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "repository": 1.9
-   }
-  },
-  {
-   "file": "assets/BranchDeleteModal-B0BFIEZd.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "repository": 1.9
-   }
-  },
-  {
-   "file": "assets/CloneModal-BopDTqAf.js",
-   "kb": 4,
-   "entry": false,
-   "domains": {
-    "repository": 4.4
-   }
-  },
-  {
-   "file": "assets/ForkModal-7Dmw6q_d.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "forges": 3.5
-   }
-  },
-  {
-   "file": "assets/UpdateModal-BnGkyCSl.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "shell": 3.1
+    "repository": 1.5
    }
   },
   {
@@ -1787,70 +1784,6 @@
    }
   },
   {
-   "file": "assets/EditCommitOverlay-agNttI4k.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "history": 2.5
-   }
-  },
-  {
-   "file": "assets/SplitCommitModal-rxHORT26.js",
-   "kb": 7,
-   "entry": false,
-   "domains": {
-    "history": 7
-   }
-  },
-  {
-   "file": "assets/BranchDirtySwitchModal-B4imRhbE.js",
-   "kb": 1,
-   "entry": false,
-   "domains": {
-    "repository": 1.5
-   }
-  },
-  {
-   "file": "assets/SecretsFindingsModal-C92Kq1r5.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "repository": 2
-   }
-  },
-  {
-   "file": "assets/CommitReviewModal-D9u9aYLg.js",
-   "kb": 3,
-   "entry": false,
-   "domains": {
-    "ai": 3.4
-   }
-  },
-  {
-   "file": "assets/CommitReviewDecisionModal-Bw61tdgF.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "ai": 2.1
-   }
-  },
-  {
-   "file": "assets/StackBadge-70orIBMD.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "repository": 1.5
-   }
-  },
-  {
-   "file": "assets/IssueSuggestList-B_6z70Bt.js",
-   "kb": 2,
-   "entry": false,
-   "domains": {
-    "forges": 1.5
-   }
-  },
-  {
    "file": "assets/CodeEditor-8Y5oFjMJ.js",
    "kb": 1,
    "entry": false,
@@ -1859,240 +1792,307 @@
    }
   },
   {
-   "file": "assets/index-CkeaN9l7.js",
-   "kb": 31,
+   "file": "assets/RemoteImagesNotice-POGKU7fM.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "vendor": 31.4
+    "shared": 0.9
    }
   },
   {
-   "file": "assets/index-Dky3hfr9.js",
-   "kb": 71,
+   "file": "assets/asciiarmor-Df11BRmG.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "vendor": 71.4
+    "vendor": 0.8
    }
   },
   {
-   "file": "assets/RebaseEditor-BbGOKcBx.js",
-   "kb": 20,
+   "file": "assets/brainfuck-C4LP7Hcl.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "history": 20.3
+    "vendor": 0.6
    }
   },
   {
-   "file": "assets/BisectBanner-D-SnpLaH.js",
-   "kb": 6,
+   "file": "assets/cmake-BQqOBYOt.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "history": 5.8
+    "vendor": 0.8
    }
   },
   {
-   "file": "assets/TimeMachinePanel-DWC2ckbn.js",
-   "kb": 6,
+   "file": "assets/combinedError-CdV9Jrfy.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "repository": 6.4
+    "diff": 0.8
    }
   },
   {
-   "file": "assets/AiContextButton-DaIWvrjC.js",
-   "kb": 3,
+   "file": "assets/createdIssueToast-BmM6jSZn.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "ai": 2.7
+    "forges": 0.7
    }
   },
   {
-   "file": "assets/RestackDialog-BoqOuNR6.js",
-   "kb": 4,
+   "file": "assets/diffRange-CQjTaflU.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "repository": 3.9
+    "diff": 1.3
    }
   },
   {
-   "file": "assets/CommandLogPanel-DXE1OEt6.js",
-   "kb": 3,
+   "file": "assets/event-CU9H2WDg.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "repository": 3
+    "vendor": 1.4
    }
   },
   {
-   "file": "assets/index-B99McQxF.js",
-   "kb": 197,
+   "file": "assets/go-4VmnRw3R.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "vendor": 197.1
+    "vendor": 1.4
    }
   },
   {
-   "file": "assets/CommitDiffViewer-Bwubyn1H.js",
-   "kb": 15,
+   "file": "assets/http-DBlCnlav.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "diff": 14.9
+    "vendor": 0.8
    }
   },
   {
-   "file": "assets/useVirtualRows-CDVKXLrr.js",
-   "kb": 23,
+   "file": "assets/hunkExplanation-Bn_bGExg.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "shared": 0.5,
-    "vendor": 22.4
+    "merge": 1
    }
   },
   {
-   "file": "assets/StackOnHost-DuICj_VZ.js",
-   "kb": 3,
+   "file": "assets/index-BuN6ZRfT.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "repository": 3
+    "vendor": 1.1
    }
   },
   {
-   "file": "assets/CommitGraph--J2sKs3O.js",
-   "kb": 65,
+   "file": "assets/index-CGSGInxB.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "history": 64.9
+    "vendor": 0.6
    }
   },
   {
-   "file": "assets/MergePreviewPanel-DmJq-_Qj.js",
-   "kb": 15,
+   "file": "assets/ini-B3BVgEsG.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "merge": 15
+    "vendor": 0.9
    }
   },
   {
-   "file": "assets/AdventCard-DgGi8FYE.js",
-   "kb": 17,
+   "file": "assets/mbox-CNhZ1qSd.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "repository": 3.8,
-    "advent": 12.9
+    "vendor": 1.4
    }
   },
   {
-   "file": "assets/FileHistoryViewer-Bo0IgF0-.js",
-   "kb": 21,
+   "file": "assets/node-C5Bd_BeM.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "history": 20.8
+    "core": 0.5
    }
   },
   {
-   "file": "assets/LaunchpadView-CJs1j1nx.js",
-   "kb": 27,
+   "file": "assets/properties-C78fOPTZ.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "forges": 27.5
+    "vendor": 0.7
    }
   },
   {
-   "file": "assets/CombinedDiffView-BTin2rAn.js",
-   "kb": 14,
+   "file": "assets/protobuf-ChK-085T.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "diff": 14.2
+    "vendor": 0.8
    }
   },
   {
-   "file": "assets/TerminalPanel-N5u0_D-U.js",
-   "kb": 59,
+   "file": "assets/solr-DehyRSwq.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "terminal": 58.6,
-    "other": 0.1
+    "vendor": 0.8
    }
   },
   {
-   "file": "assets/FileExplorerPanel-D0Ce3y2x.js",
-   "kb": 28,
+   "file": "assets/spreadsheet-BCZA_wO0.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "diff": 27.9
+    "vendor": 1.1
    }
   },
   {
-   "file": "assets/highlight-kqz6MqnQ.js",
-   "kb": 57,
+   "file": "assets/strict-node-CZrOoeFW.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "diff": 1.7,
-    "vendor": 55.4,
-    "other": 0.1
+    "core": 1.4
    }
   },
   {
-   "file": "assets/MergeEditor-ByIKP62T.js",
-   "kb": 47,
+   "file": "assets/tauri-D45tX4dt.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "merge": 46.6
+    "core": 0.5
    }
   },
   {
-   "file": "assets/PrDetailView-Cq1ugGzJ.js",
-   "kb": 109,
+   "file": "assets/toml-Bm5Em-hy.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "forges": 109.2
+    "vendor": 1.1
    }
   },
   {
-   "file": "assets/SettingsPanel-DNvR8iIC.js",
-   "kb": 160,
+   "file": "assets/troff-wAsdV37c.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "forges": 12,
-    "ai": 16.8,
-    "settings": 131.3
+    "vendor": 0.9
    }
   },
   {
-   "file": "assets/index-DBLbjlAN.js",
-   "kb": 160,
+   "file": "assets/useCommitSelection-DvEjtVwl.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "core": 137.5,
-    "vendor": 22.4
+    "history": 1.3
    }
   },
   {
-   "file": "assets/index-DhvmkVnf.js",
-   "kb": 1013,
-   "entry": true,
+   "file": "assets/useCustomAutomations-gW_yTiaF.js",
+   "kb": 1,
+   "entry": false,
    "domains": {
-    "repository": 185.8,
-    "history": 14.5,
-    "diff": 6.1,
-    "merge": 30.8,
-    "forges": 101.8,
-    "ai": 42.9,
-    "worktrees": 9.1,
-    "terminal": 3.5,
-    "settings": 5.1,
-    "shell": 181,
-    "shared": 151.5,
-    "core": 29.5,
-    "vendor": 249.2,
-    "other": 1.8
+    "merge": 1.3
    }
   },
   {
-   "file": "assets/index-B5xqOMJf.js",
-   "kb": 55,
+   "file": "assets/useLineRange-Dw5AwK2n.js",
+   "kb": 1,
    "entry": false,
    "domains": {
-    "vendor": 54.8
+    "diff": 1.1
+   }
+  },
+  {
+   "file": "assets/useRemoteImages-CtkbyBXF.js",
+   "kb": 1,
+   "entry": false,
+   "domains": {
+    "shared": 0.8
+   }
+  },
+  {
+   "file": "assets/__vite-browser-external-9wXp6ZBx.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "other": 0
+   }
+  },
+  {
+   "file": "assets/__vite-browser-external-BIHI7g3E.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "other": 0
+   }
+  },
+  {
+   "file": "assets/browser-DbbYO1Su.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "core": 0.3
+   }
+  },
+  {
+   "file": "assets/contextMenu--l-2eJ2Z.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "shared": 0.1
+   }
+  },
+  {
+   "file": "assets/diff-DbItnlRl.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "vendor": 0.3
+   }
+  },
+  {
+   "file": "assets/diffLineKey-CwmdNLMM.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "diff": 0.1
+   }
+  },
+  {
+   "file": "assets/dockerfile-Co-AyC30.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "vendor": 0.4
+   }
+  },
+  {
+   "file": "assets/index-CdZHs6ik.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "vendor": 0.2
+   }
+  },
+  {
+   "file": "assets/shell-DYhVHYSm.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "vendor": 0.2
+   }
+  },
+  {
+   "file": "assets/useResizeObserver-3mzPvC0N.js",
+   "kb": 0,
+   "entry": false,
+   "domains": {
+    "shared": 0.2
    }
   }
  ],

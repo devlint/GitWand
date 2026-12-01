@@ -1,22 +1,22 @@
 # GitWand — app map, by domain
 
-_Generated from commit `0bccdc14` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `2d8177ed` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
 | Domain | Views | Composables | Commands | Commands without route | Files without test | Weight |
 | --- | --- | --- | --- | --- | --- | --- |
-| repository | 28 | 32 | 72 | 1 | 32 | 185.8 + 85.7 KB (raw, minified JS) |
-| history | 10 | 18 | 25 | 0 | 19 | 14.5 + 141.2 KB (raw, minified JS) |
-| diff | 9 | 12 | 12 | 0 | 5 | 6.1 + 105.7 KB (raw, minified JS) |
-| merge | 11 | 13 | 12 | 1 | 10 | 30.8 + 84.2 KB (raw, minified JS) |
-| forges | 15 | 38 | 160 | 97 | 24 | 101.8 + 211.6 KB (raw, minified JS) |
-| ai | 6 | 17 | 24 | 4 | 7 | 42.9 + 24.9 KB (raw, minified JS) |
-| worktrees | 7 | 6 | 27 | 2 | 7 | 9.1 + 38.7 KB (raw, minified JS) |
-| terminal | 2 | 1 | 4 | 0 | 1 | 3.5 + 58.6 KB (raw, minified JS) |
-| settings | 3 | 2 | 11 | 1 | 5 | 5.1 + 131.3 KB (raw, minified JS) |
-| shell | 12 | 9 | 1 | 0 | 18 | 181 + 25 KB (raw, minified JS) |
-| shared | 4 | 9 | 1 | 0 | 8 | 151.5 + 539 KB (raw, minified JS) |
+| repository | 28 | 32 | 72 | 1 | 32 | 185.8 + 85.7 KB |
+| history | 10 | 18 | 25 | 0 | 19 | 14.5 + 141.2 KB |
+| diff | 9 | 12 | 12 | 0 | 5 | 6.1 + 105.7 KB |
+| merge | 11 | 13 | 12 | 1 | 10 | 30.8 + 84.2 KB |
+| forges | 15 | 38 | 160 | 97 | 24 | 101.8 + 211.6 KB |
+| ai | 6 | 17 | 24 | 4 | 7 | 42.9 + 24.9 KB |
+| worktrees | 7 | 6 | 27 | 2 | 7 | 9.1 + 38.7 KB |
+| terminal | 2 | 1 | 4 | 0 | 1 | 3.5 + 58.6 KB |
+| settings | 3 | 2 | 11 | 1 | 5 | 5.1 + 131.3 KB |
+| shell | 12 | 9 | 1 | 0 | 18 | 181 + 25 KB |
+| shared | 4 | 9 | 1 | 0 | 8 | 151.5 + 539 KB |
 
 _Commands without route: no dev-server route yet (`GAP`) or absent from the registry; desktop-only commands are not counted. Files without test: views and composables with no test file._
 
@@ -1128,9 +1128,9 @@ _A file belongs in `shared` only when at least two domains other than `shell` im
 
 ## Bundle weight
 
-_Measured at `0bccdc14`, in KB (raw, minified JS) of emitted, minified JS. Per-domain figures are estimates: each module's share is scaled to the emitted size of its chunk._
+_Measured at `2d8177ed`. Sizes are in KB (raw, minified JS), as emitted by the build. Per-domain figures are estimates: each module's share is scaled to the emitted size of its chunk._
 
-| Domain | Main (KB (raw, minified JS)) | Lazy (KB (raw, minified JS)) |
+| Domain | Main (KB) | Lazy (KB) |
 | --- | --- | --- |
 | repository | 185.8 | 85.7 |
 | history | 14.5 | 141.2 |
@@ -1150,7 +1150,7 @@ _Measured at `0bccdc14`, in KB (raw, minified JS) of emitted, minified JS. Per-d
 
 ### Chunks
 
-| Chunk | KB (raw, minified JS) | Entry | Domains inside |
+| Chunk | KB | Entry | Domains inside |
 | --- | --- | --- | --- |
 | `assets/index-DhvmkVnf.js` | 1013 | yes | repository 185.8, history 14.5, diff 6.1, merge 30.8, forges 101.8, ai 42.9, worktrees 9.1, terminal 3.5, settings 5.1, shell 181, shared 151.5, core 29.5, vendor 249.2, other 1.8 |
 | `assets/coreEngine.worker-BrNCZTK8.js` | 273 | — | merge 0.7, core 136.6, vendor 135.8 |
@@ -1406,7 +1406,7 @@ _Measured at `0bccdc14`, in KB (raw, minified JS) of emitted, minified JS. Per-d
 
 ### Vendor
 
-| Package | KB (raw, minified JS) |
+| Package | KB |
 | --- | --- |
 | `@codemirror/legacy-modes` | 460.8 |
 | `yaml` | 219 |
