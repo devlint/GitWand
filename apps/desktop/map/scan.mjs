@@ -69,11 +69,46 @@ function frontendCode(rel, text) {
   return stripJsComments(text);
 }
 
-/** @param {string} s */
+/**
+ * Comments removed, everything else (strings, templates, regex literals) kept
+ * verbatim. Aware of regex literals (told from division by the previous
+ * significant token) and of template literals with nested `${ … }`, so a quote
+ * inside a regex or a `//` inside a regex or template never starts a string or
+ * a comment.
+ * @param {string} s
+ */
 function stripJsComments(s) {
+  const REGEX_AFTER = "(,=:[!&|?{};+-*%<>~^";
+  const REGEX_WORDS = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "yield", "await"]);
+  const isIdent = (/** @type {string} */ ch) => /[A-Za-z0-9_$]/.test(ch);
   const parts = [];
-  let i = 0;
   const n = s.length;
+  /** brace depth at which each open `${` expects its closing `}` */
+  const tplStack = [];
+  let depth = 0;
+  let prev = "";
+  let word = "";
+  let i = 0;
+
+  /** Copy template text from `from` (after the backtick or a closing `}`) up to the closing backtick or a `${`; returns the next index. */
+  const template = (/** @type {number} */ from) => {
+    let j = from;
+    while (j < n && s[j] !== "`") {
+      if (s[j] === "\\") j += 2;
+      else if (s[j] === "$" && s[j + 1] === "{") {
+        parts.push(s.slice(from, j + 2));
+        tplStack.push(depth);
+        prev = "{";
+        word = "";
+        return j + 2;
+      } else j++;
+    }
+    parts.push(s.slice(from, j + 1));
+    prev = '"';
+    word = "";
+    return j + 1;
+  };
+
   while (i < n) {
     const c = s[i];
     const next = s[i + 1];
@@ -84,13 +119,42 @@ function stripJsComments(s) {
       const end = s.indexOf("*/", i + 2);
       i = end === -1 ? n : end + 2;
       parts.push(" ");
-    } else if (c === '"' || c === "'" || c === "`") {
+    } else if (c === '"' || c === "'") {
       let j = i + 1;
-      while (j < n && s[j] !== c) j += s[j] === "\\" ? 2 : 1;
+      while (j < n && s[j] !== c && s[j] !== "\n") j += s[j] === "\\" ? 2 : 1;
       parts.push(s.slice(i, j + 1));
       i = j + 1;
+      prev = '"';
+      word = "";
+    } else if (c === "`") {
+      parts.push("`");
+      i = template(i + 1);
+    } else if (c === "/" && (prev === "" || REGEX_AFTER.includes(prev) || REGEX_WORDS.has(word))) {
+      let j = i + 1;
+      let inClass = false;
+      while (j < n && s[j] !== "\n") {
+        const ch = s[j];
+        if (ch === "\\") j += 2;
+        else if (ch === "[") { inClass = true; j++; }
+        else if (ch === "]") { inClass = false; j++; }
+        else if (ch === "/" && !inClass) break;
+        else j++;
+      }
+      parts.push(s.slice(i, j + 1));
+      i = j + 1;
+      prev = "/";
+      word = "";
+    } else if (c === "}" && tplStack.length && tplStack[tplStack.length - 1] === depth) {
+      tplStack.pop();
+      parts.push("}");
+      i = template(i + 1);
     } else {
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
       parts.push(c);
+      if (isIdent(c)) word = i > 0 && isIdent(s[i - 1]) ? word + c : c;
+      else if (!/\s/.test(c)) word = "";
+      if (!/\s/.test(c)) prev = c;
       i++;
     }
   }
@@ -105,6 +169,7 @@ function stripJsComments(s) {
  * @param {Set<string>} known
  */
 function resolveImport(from, spec, known) {
+  spec = spec.replace(/\?.*$/, "");
   let base;
   if (spec.startsWith("@/")) base = spec.slice(2);
   else if (spec.startsWith("./") || spec.startsWith("../")) {
@@ -118,6 +183,8 @@ function resolveImport(from, spec, known) {
   } else return null;
   const candidates = [
     base,
+    // TS source written with its emitted extension: `./x.js` is `x.ts`.
+    ...(base.endsWith(".js") ? [`${base.slice(0, -3)}.ts`] : []),
     ...RESOLVE_EXT.map((e) => base + e),
     ...RESOLVE_EXT.map((e) => `${base}/index${e}`),
   ];
@@ -141,9 +208,14 @@ export function scan(tree, registry, parse) {
 
   const sourcePaths = frontRel.filter(isSource).sort();
   const known = new Set(sourcePaths);
-  const testBasenames = frontRel
-    .filter((f) => /(^|\/)__tests__\//.test(f) && /\.test\.[cm]?[jt]s$/.test(f))
-    .map((f) => f.slice(f.lastIndexOf("/") + 1));
+  /** directory of a test file (`dir` or `dir/__tests__`) -> its basenames */
+  const testsByDir = new Map();
+  for (const f of frontRel) {
+    if (!/\.test\.ts$/.test(f)) continue;
+    const slash = f.lastIndexOf("/");
+    const dir = slash === -1 ? "" : f.slice(0, slash);
+    (testsByDir.get(dir) ?? testsByDir.set(dir, []).get(dir)).push(f.slice(slash + 1));
+  }
 
   /** Non-test code files, comments stripped. */
   const code = new Map();
@@ -173,6 +245,7 @@ export function scan(tree, registry, parse) {
 
   const sources = sourcePaths.map((path) => {
     const text = read(FRONT + path);
+    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     const stem = path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
     const loc = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
     const imp = importers.get(path);
@@ -184,8 +257,10 @@ export function scan(tree, registry, parse) {
           ? "composable"
           : "other",
       loc,
-      test: testBasenames.some(
-        (b) => b === `${stem}.test.ts` || (b.startsWith(`${stem}.`) && b.endsWith(".test.ts")),
+      test: [dir, dir ? `${dir}/__tests__` : "__tests__"].some((d) =>
+        (testsByDir.get(d) ?? []).some(
+          (b) => b === `${stem}.test.ts` || (b.startsWith(`${stem}.`) && b.endsWith(".test.ts")),
+        ),
       ),
       eager: [...(imp?.eager ?? [])].sort(),
       lazy: [...(imp?.lazy ?? [])].sort(),
@@ -201,7 +276,12 @@ export function scan(tree, registry, parse) {
   const declared = new Map();
   for (const f of rustFiles.slice().sort()) {
     for (const m of parse.stripRustCommentsAndStrings(read(f)).matchAll(attrRe)) {
-      if (!declared.has(m[1])) declared.set(m[1], f.slice(RUST.length));
+      const module = f.slice(RUST.length);
+      const first = declared.get(m[1]);
+      if (first !== undefined && first !== module) {
+        throw new Error(`Tauri command "${m[1]}" is declared in both ${first} and ${module}`);
+      }
+      declared.set(m[1], module);
     }
   }
 
@@ -228,13 +308,13 @@ export function scan(tree, registry, parse) {
       return {
         name,
         module,
-        registry: entry
-          ? entry.route
-            ? "route"
-            : entry.desktopOnly?.startsWith("GAP:")
+        registry: entry?.route
+          ? "route"
+          : typeof entry?.desktopOnly === "string"
+            ? entry.desktopOnly.startsWith("GAP:")
               ? "gap"
               : "desktopOnly"
-          : null,
+            : null,
         callers: [...(literalFiles.get(name) ?? [])].sort(),
       };
     });

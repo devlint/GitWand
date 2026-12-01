@@ -72,6 +72,37 @@ describe("scan: commands", () => {
     expect(s.commands[0]!.callers).toEqual([]);
   });
 
+  it("counts single-quote and backtick literals as callers", () => {
+    const s = run({
+      "src-tauri/src/lib.rs": lib(["cmd_a", "cmd_b"]),
+      "src-tauri/src/x.rs":
+        "#[tauri::command]\nfn cmd_a() {}\n#[tauri::command]\nfn cmd_b() {}",
+      "src/utils/a.ts": "invoke('cmd_a');",
+      "src/utils/b.ts": "invoke(`cmd_b`);",
+    });
+    expect(s.commands.map((c) => c.callers)).toEqual([["utils/a.ts"], ["utils/b.ts"]]);
+  });
+
+  it("throws naming the command and both modules when it is declared twice", () => {
+    const tree = {
+      "src-tauri/src/lib.rs": lib(["dup"]),
+      "src-tauri/src/a.rs": "#[tauri::command]\nfn dup() {}",
+      "src-tauri/src/b.rs": "#[tauri::command]\nfn dup() {}",
+    };
+    expect(() => run(tree)).toThrow(/"dup".*a\.rs.*b\.rs/);
+  });
+
+  it("reports an entry with neither route nor desktopOnly as null", () => {
+    const s = run(
+      {
+        "src-tauri/src/lib.rs": lib(["a"]),
+        "src-tauri/src/x.rs": "#[tauri::command]\nfn a() {}",
+      },
+      { a: {} },
+    );
+    expect(s.commands[0]!.registry).toBeNull();
+  });
+
   it("classifies each command against the registry", () => {
     const s = run(
       {
@@ -108,21 +139,82 @@ describe("scan: sources", () => {
     expect(get("composables/index.ts").eager).toEqual(["utils/loader.ts"]);
   });
 
-  it("marks test: true for Foo.vue when __tests__/Foo.test.ts or __tests__/Foo.bar.test.ts exists", () => {
+  it("marks test: true for Foo.vue when __tests__/Foo.test.ts or __tests__/Foo.bar.test.ts exists beside it", () => {
     const s = run({
       "src/components/Foo.vue": "",
       "src/components/Bar.vue": "",
       "src/components/Baz.vue": "",
+      "src/components/Qux.vue": "",
       "src/components/__tests__/Foo.test.ts": "",
-      "src/__tests__/Bar.bar.test.ts": "",
-      "src/__tests__/Bazooka.test.ts": "",
+      "src/components/__tests__/Bar.bar.test.ts": "",
+      "src/components/Qux.test.ts": "",
+      "src/__tests__/Baz.test.ts": "",
     });
     const t = Object.fromEntries(s.sources.map((f) => [f.path, f.test]));
     expect(t).toEqual({
       "components/Bar.vue": true,
       "components/Baz.vue": false,
       "components/Foo.vue": true,
+      "components/Qux.vue": true,
     });
+  });
+
+  it("does not take a test in another directory for the file's own", () => {
+    const s = run({
+      "src/utils/foo.ts": "",
+      "src/utils/index.ts": "",
+      "src/composables/index.ts": "",
+      "src/composables/__tests__/foo.test.ts": "",
+      "src/composables/__tests__/index.test.ts": "",
+    });
+    const t = Object.fromEntries(s.sources.map((f) => [f.path, f.test]));
+    expect(t).toEqual({
+      "composables/index.ts": true,
+      "utils/foo.ts": false,
+      "utils/index.ts": false,
+    });
+  });
+
+  it("resolves ./x.js to x.ts and strips a ?worker / ?url / ?raw query", () => {
+    const s = run({
+      "src/utils/x.ts": "",
+      "src/workers/w.ts": "",
+      "src/assets/a.svg": "",
+      "src/utils/raw.txt": "",
+      "src/utils/user.ts":
+        'import { x } from "./x.js";\nimport W from "../workers/w.ts?worker";\nimport r from "./raw.txt?raw";',
+    });
+    const get = (p: string) => s.sources.find((f) => f.path === p)!;
+    expect(get("utils/x.ts").eager).toEqual(["utils/user.ts"]);
+    expect(get("workers/w.ts").eager).toEqual(["utils/user.ts"]);
+    expect(get("utils/raw.txt").eager).toEqual(["utils/user.ts"]);
+  });
+
+  it("finds an import after a regex literal containing a quote, and ignores a later comment", () => {
+    const s = run({
+      "src-tauri/src/lib.rs": lib(["cmd_b"]),
+      "src-tauri/src/x.rs": "#[tauri::command]\nfn cmd_b() {}",
+      "src/utils/a.ts": "",
+      "src/utils/b.ts":
+        'const r = /["\']/;\nimport x from "./a";\n// invoke("cmd_b")\nconst q = \'z\';',
+    });
+    expect(s.sources.find((f) => f.path === "utils/a.ts")!.eager).toEqual(["utils/b.ts"]);
+    expect(s.commands[0]!.callers).toEqual([]);
+  });
+
+  it("is not thrown off by a regex ending in // or a template with ${}", () => {
+    const s = run({
+      "src-tauri/src/lib.rs": lib(["cmd_a", "cmd_b"]),
+      "src-tauri/src/x.rs":
+        "#[tauri::command]\nfn cmd_a() {}\n#[tauri::command]\nfn cmd_b() {}",
+      "src/utils/a.ts": "",
+      "src/utils/b.ts": 'const r = /\\/\\//; import x from "./a"; invoke("cmd_a");',
+      "src/utils/c.ts":
+        'const t = `x ${a ? `"${b}"` : 1} // y`;\nimport x from "./a";\ninvoke("cmd_b");\n// invoke("cmd_a")',
+    });
+    expect(s.sources.find((f) => f.path === "utils/a.ts")!.eager).toEqual(["utils/b.ts", "utils/c.ts"]);
+    const callers = Object.fromEntries(s.commands.map((c) => [c.name, c.callers]));
+    expect(callers).toEqual({ cmd_a: ["utils/b.ts"], cmd_b: ["utils/c.ts"] });
   });
 
   it("types files and leaves out tests, declarations, scaffolding, assets and locale JSON", () => {
