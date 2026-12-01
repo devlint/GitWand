@@ -256,6 +256,43 @@ describe("WorkspaceShell — new task", () => {
     expect(current.closest(".ws-group")!.getAttribute("data-repo")).toBe("/r1");
   });
 
+  it("a task is found and selected when another listing of its repository starts while the creation's own listing runs", async () => {
+    let compete = false;
+    let slow = false;
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => {
+      const answer = listings[cwd] ?? [];
+      if (slow) {
+        // The competing listing answers after the creation's own one.
+        slow = false;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      if (compete && cwd === "/r1") {
+        // The terminal's output, the refs watcher or a focus lists it again meanwhile.
+        compete = false;
+        slow = true;
+        void useTasks().refresh("/r1");
+      }
+      return answer;
+    });
+    vi.mocked(worktreeCreate).mockImplementation(async () => {
+      listings["/r1"] = [...listings["/r1"], entry(NEW, "task/x", false)];
+      compete = true;
+      return created();
+    });
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    pressKey(nameInput(), "Enter");
+    await vi.waitFor(() => expect(worktreeRunHook).toHaveBeenCalled(), { timeout: 5000 });
+    await settle();
+    expect(selectedPath()).toBe(NEW);
+    expect(useTasks().selected.value?.path).toBe(NEW);
+    expect(selectedAtSetup).toBe(NEW);
+    expect(useTerminalSessions().tabsFor(NEW)).toHaveLength(1);
+    expect(errorLines()).not.toContain(tw("newTaskUnlisted", NEW));
+    expect(errorLine()).toBeNull();
+  });
+
   it("the setup starts in the repository, under the new task's scope, after the task is selected", async () => {
     await mountShell();
     await openDialog();

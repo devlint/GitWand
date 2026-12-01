@@ -271,6 +271,101 @@ describe("createTasks", () => {
     expect(paths(tasks.groups.value[0])).toEqual(["/r", "/new"]);
   });
 
+  describe("refresh resolves on the latest listing", () => {
+    /** Each list call waits for the test: `calls[i].resolve(...)` / `.reject(...)`. */
+    function held(repos = [{ path: "/r", name: "r" }]) {
+      const calls: Array<{ resolve: (v: WorktreeEntry[]) => void; reject: (e: Error) => void }> = [];
+      const list = vi.fn(
+        (_p: string) => new Promise<WorktreeEntry[]>((resolve, reject) => calls.push({ resolve, reject })),
+      );
+      const reposRef = ref(repos);
+      const tasks = createTasks({
+        repos: reposRef,
+        list,
+        disposeScope: async () => {},
+        hasSessions: () => false,
+        storage: memoryStorage(),
+        emptyMessage: () => "EMPTY",
+      });
+      return { tasks, calls, repos: reposRef };
+    }
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    const track = (p: Promise<void>) => {
+      const state = { done: false };
+      void p.then(() => (state.done = true));
+      return state;
+    };
+
+    it("a refresh superseded while pending resolves only once the newer listing is applied", async () => {
+      const { tasks, calls } = held();
+      const first = track(tasks.refresh("/r"));
+      const second = tasks.refresh("/r");
+      calls[0].resolve([entry("/r", { is_main: true })]);
+      await flush();
+      expect(first.done).toBe(false);
+      calls[1].resolve([entry("/r", { is_main: true }), entry("/new")]);
+      await second;
+      await flush();
+      expect(first.done).toBe(true);
+      expect(paths(tasks.groups.value[0])).toEqual(["/r", "/new"]);
+    });
+
+    it("a superseded refresh whose listing returns after the newer one was applied resolves at once", async () => {
+      const { tasks, calls } = held();
+      const first = track(tasks.refresh("/r"));
+      const second = tasks.refresh("/r");
+      calls[1].resolve([entry("/r", { is_main: true }), entry("/new")]);
+      await second;
+      calls[0].resolve([entry("/r", { is_main: true })]);
+      await flush();
+      expect(first.done).toBe(true);
+      expect(paths(tasks.groups.value[0])).toEqual(["/r", "/new"]);
+    });
+
+    it("a superseded refresh resolves when its successor fails", async () => {
+      const { tasks, calls } = held();
+      const first = track(tasks.refresh("/r"));
+      const second = tasks.refresh("/r");
+      calls[0].resolve([entry("/r", { is_main: true })]);
+      calls[1].reject(new Error("boom"));
+      await second;
+      await flush();
+      expect(first.done).toBe(true);
+    });
+
+    it("a chain of supersessions all resolve when the last listing lands", async () => {
+      const { tasks, calls } = held();
+      const a = track(tasks.refresh("/r"));
+      const b = track(tasks.refresh("/r"));
+      const c = tasks.refresh("/r");
+      calls[0].resolve([entry("/r", { is_main: true })]);
+      calls[1].resolve([entry("/r", { is_main: true })]);
+      await flush();
+      expect(a.done || b.done).toBe(false);
+      calls[2].resolve([entry("/r", { is_main: true }), entry("/c")]);
+      await c;
+      await flush();
+      expect(a.done && b.done).toBe(true);
+    });
+
+    it("a refresh pending when its repository is closed still resolves", async () => {
+      const { tasks, calls, repos } = held();
+      const first = track(tasks.refresh("/r"));
+      const second = track(tasks.refresh("/r"));
+      calls[0].resolve([entry("/r", { is_main: true })]);
+      await flush();
+      repos.value = [];
+      await flush();
+      expect(first.done).toBe(true);
+      calls[1].resolve([entry("/r", { is_main: true })]);
+      await flush();
+      expect(second.done).toBe(true);
+      expect(tasks.groups.value).toEqual([]);
+    });
+  });
+
   it("a listing that fails after a successful one keeps the tasks, marks the main task with the error and disposes nothing", async () => {
     const { tasks, listing, disposeScope } = setup(
       [{ path: "/r", name: "r" }],

@@ -97,6 +97,12 @@ export function createTasks(deps: {
    * worktree two open repositories list (default: the first that lists it).
    */
   select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void;
+  /**
+   * Lists `repoPath` again. Resolves once the repository's latest listing has
+   * been applied (or has failed): a refresh superseded by a later one waits
+   * for it, so the groups read after `await refresh(r)` hold that listing.
+   * Resolves at once for a repository that is not open, or closed meanwhile.
+   */
   refresh(repoPath: string): Promise<void>;
   refreshAll(): Promise<void>;
   /** Stops following `deps.repos` (tests, teardown). */
@@ -112,7 +118,29 @@ export function createTasks(deps: {
   const wantedRepo = ref<string | null>(null);
   /** Latest refresh number per repository: an older answer is dropped. */
   const latest = new Map<string, number>();
+  /** The refresh number whose listing was last applied (or failed), per repository. */
+  const applied = new Map<string, number>();
+  /** Superseded refreshes, waiting for the repository's latest listing to be applied. */
+  const waiting = new Map<string, Array<() => void>>();
   let counter = 0;
+
+  /** The latest listing of `repoPath` has been applied (or failed): release the superseded refreshes. */
+  function settled(repoPath: string) {
+    const n = latest.get(repoPath);
+    if (n !== undefined) applied.set(repoPath, n);
+    const done = waiting.get(repoPath) ?? [];
+    waiting.delete(repoPath);
+    for (const resolve of done) resolve();
+  }
+
+  /** `repoPath` was closed: whatever waits for it is released. */
+  function forget(repoPath: string) {
+    latest.delete(repoPath);
+    applied.delete(repoPath);
+    const done = waiting.get(repoPath) ?? [];
+    waiting.delete(repoPath);
+    for (const resolve of done) resolve();
+  }
 
   function readStored(): string | null {
     try {
@@ -191,8 +219,19 @@ export function createTasks(deps: {
       tasks = [];
       failure = e instanceof Error ? e.message : String(e);
     }
-    // Superseded by a later refresh, or the repository was closed meanwhile.
-    if (latest.get(repoPath) !== mine || !repos.value.some((r) => r.path === repoPath)) return;
+    // The repository was closed meanwhile: nothing to apply.
+    if (!repos.value.some((r) => r.path === repoPath)) return;
+    // Superseded by a later refresh: resolve with it, once the latest listing
+    // is applied (at once if it already is), so whoever awaits this refresh
+    // reads the groups with that listing in them.
+    if (latest.get(repoPath) !== mine) {
+      if (applied.get(repoPath) === latest.get(repoPath)) return;
+      return new Promise<void>((resolve) => {
+        const list = waiting.get(repoPath) ?? [];
+        list.push(resolve);
+        waiting.set(repoPath, list);
+      });
+    }
 
     if (failure !== undefined) {
       // A failed listing never closes sessions: keep what an earlier listing
@@ -208,6 +247,7 @@ export function createTasks(deps: {
       const byRepo = new Map(groups.value.map((g) => [g.repoPath, g]));
       byRepo.set(repoPath, { repoPath, name: "", tasks });
       setGroups(byRepo);
+      settled(repoPath);
       return;
     }
 
@@ -225,6 +265,7 @@ export function createTasks(deps: {
     byRepo.set(repoPath, { repoPath, name: "", tasks });
     setGroups(byRepo);
     commitSelection();
+    settled(repoPath);
     await disposeAll(goneTasks(before, groups.value));
   }
 
@@ -259,7 +300,7 @@ export function createTasks(deps: {
         const removed = [...known].filter((p) => !now.has(p));
         const added = [...now].filter((p) => !known.has(p));
         known = now;
-        for (const p of removed) latest.delete(p);
+        for (const p of removed) forget(p);
         setGroups(new Map(before.map((g) => [g.repoPath, g])));
         commitSelection();
         void disposeAll(goneTasks(before, groups.value));
