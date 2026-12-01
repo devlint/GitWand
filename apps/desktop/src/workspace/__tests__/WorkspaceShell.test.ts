@@ -46,6 +46,9 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     clipboardReadText: vi.fn(async () => ""),
     clipboardWriteText: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
+    checkForUpdates: vi.fn(async () => null),
+    fetchBetaUpdate: vi.fn(async () => null),
+    installUpdate: vi.fn(async () => {}),
   };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
@@ -66,7 +69,7 @@ vi.mock("../../components/SettingsPanel.vue", async () => {
     __esModule: true,
     default: defineComponent({
       props: { cwd: String, errorLog: Array },
-      emits: ["close"],
+      emits: ["close", "openUpdateModal"],
       setup(props, { emit }) {
         const ask = inject<(o: { title: string; message: string }) => Promise<boolean>>("askConfirm");
         return () =>
@@ -76,6 +79,10 @@ vi.mock("../../components/SettingsPanel.vue", async () => {
               onClick: () => ask?.({ title: "Install hook?", message: "It edits .git/hooks" }).then((ok) => (h.order.push(`asked:${ok}`))),
             }),
             el("button", { class: "settings-stub__close", onClick: () => emit("close") }),
+            el("button", {
+              class: "settings-stub__update",
+              onClick: () => emit("openUpdateModal", { version: "9.9.9", body: "", installMethod: "auto" }),
+            }),
           ]);
       },
     }),
@@ -89,6 +96,7 @@ import { MAX_TABS, useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
 import {
+  checkForUpdates,
   gitWorktreeList,
   pickFolder,
   registerBrowserFolderPicker,
@@ -604,6 +612,39 @@ describe("WorkspaceShell", () => {
     expect(r2[0].querySelector(".ws-row__warn")).not.toBeNull();
     r2[0].dispatchEvent(new MouseEvent("mouseenter"));
     expect(document.querySelector(".gw-tooltip")?.textContent).toContain("not a git repository");
+  });
+});
+
+describe("WorkspaceShell — update check", () => {
+  const updateModal = () => document.querySelector(`[aria-label="${t("update.title", "9.9.9")}"]`);
+
+  afterEach(() => vi.useRealTimers());
+
+  it("checks for updates 5 s after it starts and shows the update modal when one is found", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(checkForUpdates).mockResolvedValueOnce({ version: "9.9.9", body: "", installMethod: "auto" });
+    await mountShell();
+    expect(checkForUpdates).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(checkForUpdates).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(updateModal()).not.toBeNull(), { timeout: 5000 });
+  });
+
+  it("no update found shows nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mountShell();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".um-hero")).toBeNull();
+  });
+
+  it("Settings' update button opens the update modal", async () => {
+    await mountShell();
+    container.querySelector<HTMLElement>(".ws-sidebar__settings")!.click();
+    await vi.waitFor(() => expect(container.querySelector(".settings-stub")).not.toBeNull(), { timeout: 5000 });
+    container.querySelector<HTMLElement>(".settings-stub__update")!.click();
+    await vi.waitFor(() => expect(updateModal()).not.toBeNull(), { timeout: 5000 });
   });
 });
 

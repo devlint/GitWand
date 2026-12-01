@@ -10,6 +10,7 @@ import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
+import { useUpdateCheck } from "../composables/useUpdateCheck";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -40,6 +41,7 @@ const emit = defineEmits<{ ready: [] }>();
 const SettingsPanel = defineAsyncComponent(() => import("../components/SettingsPanel.vue"));
 const FolderPicker = defineAsyncComponent(() => import("../components/FolderPicker.vue"));
 const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
+const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 
 const { t } = useI18n();
@@ -336,11 +338,23 @@ async function onSettingsClose() {
   }
 }
 
+// ─── Updates: as the classic interface, a check 5 s after start ──────
+const { pendingUpdate, updateModalRef, runUpdateCheck, onInstallUpdate } = useUpdateCheck(
+  () => settings.value.updateChannel,
+);
+let updateTimer: ReturnType<typeof setTimeout> | undefined;
+onMounted(() => {
+  // After a short delay, so the shell renders first.
+  updateTimer = setTimeout(() => void runUpdateCheck(), 5_000);
+});
+onBeforeUnmount(() => clearTimeout(updateTimer));
+
 // The native menu (macOS, Tauri): without it Tauri's default one closes the window on Cmd+W.
 useWorkspaceMenu({
   openSettings: () => (showSettings.value = true),
   openRepository: () => void openRepo(),
   closeTab: closeTab.fromMenu,
+  checkForUpdates: () => void runUpdateCheck(),
 });
 
 async function backToClassic() {
@@ -430,7 +444,20 @@ async function backToClassic() {
     </main>
 
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
-    <SettingsPanel v-if="showSettings" :error-log="NO_LOG" :cwd="selected?.repoPath" @close="onSettingsClose" />
+    <SettingsPanel
+      v-if="showSettings"
+      :error-log="NO_LOG"
+      :cwd="selected?.repoPath"
+      @close="onSettingsClose"
+      @open-update-modal="(info) => (pendingUpdate = info)"
+    />
+    <UpdateModal
+      v-if="pendingUpdate"
+      ref="updateModalRef"
+      :update="pendingUpdate"
+      @close="pendingUpdate = null"
+      @install="onInstallUpdate"
+    />
     <NewTaskDialog
       v-if="newTask.repoPath.value !== null"
       :key="newTask.repoPath.value"

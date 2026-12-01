@@ -16,9 +16,7 @@ import BaseModal from "./components/BaseModal.vue";
 
 // ─── Type-only imports ───────────────────────────────────────────────────────
 // SearchPalette exports a named type used in computed paletteActions.
-// UpdateModal type is used to type the template ref for setProgress/setError.
 import type { PaletteAction } from "./components/header/SearchPalette.vue";
-import type UpdateModalType from "./components/UpdateModal.vue";
 
 // ─── Lazy-loaded panels & modals (P2.4) ──────────────────────────────────────
 // Each of these is gated by a v-if (or its parent is) and only mounted on
@@ -151,6 +149,7 @@ import { osNotify } from "./composables/useOsNotification";
 import { getTemplateLang } from "./composables/useAiTemplates";
 import { useFolderHistory } from "./composables/useFolderHistory";
 import { useAppMenu } from "./composables/useAppMenu";
+import { useUpdateCheck } from "./composables/useUpdateCheck";
 import { useLogs } from "./composables/useLogs";
 import { useTerminalSessions, resolveTerminalShortcut, dispatchTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
 import { openSession, runHookTab } from "./composables/terminalOutput";
@@ -213,17 +212,17 @@ let pendingCommitReviewTrailers = "";
 const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
-import { isTauri, registerBrowserFolderPicker, pickFolder, checkForUpdates, fetchBetaUpdate, installUpdate, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
+import { isTauri, registerBrowserFolderPicker, pickFolder, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
 import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutLabel } from "./composables/useCreateIssue";
 import { githubProvider } from "./composables/forge/useForge";
-import type { UpdateInfo, RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
+import type { RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
 import type { ForgeName } from "./composables/forge/types";
 import { clearCombinedCache } from "./utils/combinedCache";
 import { resolveDirtySwitchAction, type DirtyFile } from "./utils/branchSwitchDecision";
 import { resolveDirtyPullAction } from "./utils/pullDirtyDecision";
 import { planDiscard, selectDiscardEntries, summarizeDiscard } from "./utils/discardPlan";
 import { requireOnline } from "./utils/networkGuard";
-// UpdateModal moved above (lazy-loaded) — type imported as UpdateModalType for the template ref
+// UpdateModal moved above (lazy-loaded); its state lives in useUpdateCheck.
 
 const { theme, toggle: toggleTheme } = useTheme();
 
@@ -4635,45 +4634,9 @@ async function setupGlobalShortcutListener() {
 }
 
 // ─── In-app updater ────────────────────────────────────────────────────────
-const pendingUpdate = ref<UpdateInfo | null>(null);
-const updateModalRef = ref<InstanceType<typeof UpdateModalType> | null>(null);
-
-async function runUpdateCheck() {
-  // Stable channel uses the Tauri plugin's auto-install path; beta channel
-  // fetches a separate manifest and points the user at the GitHub release
-  // for manual install (Tauri's plugin can't be retargeted at runtime).
-  const channel = settings.value?.updateChannel ?? "stable";
-  const info = channel === "beta"
-    ? await fetchBetaUpdate(__APP_VERSION__)
-    : await checkForUpdates();
-  if (info) pendingUpdate.value = info;
-}
-
-async function onInstallUpdate() {
-  // Manual install path (beta channel): just open the GitHub release page.
-  // The user downloads + installs themselves; we close our modal.
-  if (pendingUpdate.value?.installMethod === "manual") {
-    if (pendingUpdate.value.downloadUrl) {
-      void openExternalUrl(pendingUpdate.value.downloadUrl);
-    }
-    pendingUpdate.value = null;
-    return;
-  }
-  // Auto-install path (stable channel): Tauri downloads + replaces in place.
-  try {
-    await installUpdate((fraction) => {
-      updateModalRef.value?.setProgress(fraction);
-    });
-  } catch (err) {
-    // relaunch() failed after a successful download (e.g. macOS Gatekeeper delay).
-    // Reset the modal so the user isn't stuck on an infinite spinner, and surface
-    // a dismissible message explaining they need to reopen manually.
-    updateModalRef.value?.setRelaunchError(String(err));
-  }
-  // installUpdate either relaunches (normal) or throws (caught above).
-  // Either way, clear the pending update so the modal can be closed.
-  pendingUpdate.value = null;
-}
+const { pendingUpdate, updateModalRef, runUpdateCheck, onInstallUpdate } = useUpdateCheck(
+  () => settings.value?.updateChannel,
+);
 
 // ─── Native macOS menu bar ─────────────────────────────────────────────────
 // Builds the File / Edit / Repository / View / Window / Help menus. macOS

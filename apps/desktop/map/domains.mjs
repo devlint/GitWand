@@ -677,6 +677,8 @@ export const DOMAINS = {
       // Bridges between the native menu and the popovers it opens.
       "composables/branchPickerBridge.ts",
       "composables/useAppMenu.ts",
+      // The in-app updater (check + install), shared by App.vue and the workspace.
+      "composables/useUpdateCheck.ts",
       "composables/useCollapseOnOverflow.ts",
       // Offline detection: the frame's online state, read through
       // utils/networkGuard.ts by the domains that go to the network.

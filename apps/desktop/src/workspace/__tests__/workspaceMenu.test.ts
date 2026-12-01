@@ -41,7 +41,12 @@ vi.mock("@tauri-apps/api/menu", () => {
 import { workspaceMenuSpec, useWorkspaceMenu, type MenuEntry, type WorkspaceMenuActions } from "../workspaceMenu";
 import { t, useI18n } from "../../composables/useI18n";
 
-const actions = (): WorkspaceMenuActions => ({ openSettings: vi.fn(), openRepository: vi.fn(), closeTab: vi.fn() });
+const actions = (): WorkspaceMenuActions => ({
+  openSettings: vi.fn(),
+  openRepository: vi.fn(),
+  closeTab: vi.fn(),
+  checkForUpdates: vi.fn(),
+});
 const entries = (a: WorkspaceMenuActions) => workspaceMenuSpec(t, a).flatMap((s) => s.items);
 const custom = (a: WorkspaceMenuActions) =>
   entries(a).filter((e): e is Extract<MenuEntry, { id: string }> => "id" in e);
@@ -72,10 +77,19 @@ describe("workspaceMenuSpec", () => {
     expect(a.closeTab).not.toHaveBeenCalled();
   });
 
+  it("has the classic menu's Check for Updates, wired to its handler", () => {
+    const a = actions();
+    const item = custom(a).find((e) => e.id === "app-check-updates")!;
+    expect(item.text).toBe(t("menu.checkForUpdates"));
+    expect(item.accelerator).toBeUndefined();
+    item.action();
+    expect(a.checkForUpdates).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the standard edit items and Quit, and only the workspace's own entries", () => {
     const a = actions();
     expect(predefined(a)).toEqual(expect.arrayContaining(["Cut", "Copy", "Paste", "SelectAll", "Quit", "Hide"]));
-    expect(custom(a).map((e) => e.id).sort()).toEqual(["app-settings", "close-tab", "open-repository"]);
+    expect(custom(a).map((e) => e.id).sort()).toEqual(["app-check-updates", "app-settings", "close-tab", "open-repository"]);
   });
 });
 

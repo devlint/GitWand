@@ -11,7 +11,8 @@ import { IS_MAC } from "../utils/platform";
  *
  * Not `useAppMenu`: the classic menu's Repository / View / Help entries have
  * no meaning here, and teaching it to leave them out would add code to the
- * main chunk. This menu holds only what the workspace does: Settings, open a
+ * main chunk. This menu holds only what the workspace does: Settings, Check
+ * for Updates (no Help menu here, so it sits under GitWand), open a
  * repository, close the selected task's active terminal tab (Cmd+W), the
  * standard Edit items (copy / paste / select all in the webview and the
  * terminal) and the Window items. Labels are the classic menu's keys.
@@ -22,6 +23,8 @@ export interface WorkspaceMenuActions {
   openRepository(): void;
   /** Cmd+W: closes the selected task's active tab when a terminal has focus. */
   closeTab(): void;
+  /** The updater's check, as the classic menu's Help › Check for Updates. */
+  checkForUpdates(): void;
 }
 
 export type MenuEntry =
@@ -47,6 +50,7 @@ export function workspaceMenuSpec(t: typeof translate, a: WorkspaceMenuActions):
         { predefined: { About: { name: "GitWand" } } },
         SEP,
         { id: "app-settings", text: t("menu.preferences"), accelerator: "CmdOrCtrl+,", action: () => a.openSettings() },
+        { id: "app-check-updates", text: t("menu.checkForUpdates"), action: () => a.checkForUpdates() },
         SEP,
         { predefined: "Services" },
         SEP,
