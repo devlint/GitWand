@@ -2416,7 +2416,7 @@ registerRemovalHost({
   // (spec §8 step 4), and the file explorer's watcher on it.
   disposeTabs: async (path) => {
     fileExplorer.disposeRepo(path);
-    await termSessions.disposeRepo(path).catch(() => {});
+    await termSessions.disposeScope(path).catch(() => {});
     await termSessions.disposeCwd(path).catch(() => {});
   },
   closeRepoTabs: (path) => forgetCheckout(path),
@@ -2766,7 +2766,7 @@ function confirmCloseProject() {
   const found = repoTabs.value.find((t) => t.id === target.tabId);
   if (found) {
     // Fire-and-forget: PTY cleanup is best-effort; don't block UI on it.
-    termSessions.disposeRepo(found.path).catch(() => {});
+    termSessions.disposeScope(found.path).catch(() => {});
     fileExplorer.disposeRepo(found.path);
   }
   closeTab(target.tabId);
@@ -3021,7 +3021,7 @@ registerMergeBackHost({
   },
   disposeTabs: async (path) => {
     fileExplorer.disposeRepo(path);
-    await termSessions.disposeRepo(path).catch(() => {});
+    await termSessions.disposeScope(path).catch(() => {});
     await termSessions.disposeCwd(path).catch(() => {});
   },
 });

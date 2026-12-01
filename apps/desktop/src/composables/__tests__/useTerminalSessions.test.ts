@@ -7,7 +7,7 @@ vi.mock("../../utils/backend", () => ({
   terminalClose: vi.fn(async () => {}),
 }));
 
-import { useTerminalSessions, __resetForTests, simulateChunkForTab } from "../useTerminalSessions";
+import { useTerminalSessions, __resetForTests, simulateChunkForTab, onTabRemoved } from "../useTerminalSessions";
 import { terminalClose, terminalOpen } from "../../utils/backend";
 
 describe("useTerminalSessions", () => {
@@ -135,16 +135,16 @@ describe("useTerminalSessions", () => {
     vi.useRealTimers();
   });
 
-  it("disposeRepo ferme toutes les sessions du repo", async () => {
+  it("disposeScope ferme toutes les sessions du repo", async () => {
     const s = useTerminalSessions();
     await s.openTab("/repo/b", "/repo/b", () => {});
     await s.openTab("/repo/b", "/repo/b", () => {});
-    await s.disposeRepo("/repo/b");
+    await s.disposeScope("/repo/b");
     expect(s.tabsFor("/repo/b")).toHaveLength(0);
     expect(terminalClose).toHaveBeenCalled();
   });
 
-  it("disposeRepo attend et ferme un onglet dont le PTY s'ouvre encore", async () => {
+  it("disposeScope attend et ferme un onglet dont le PTY s'ouvre encore", async () => {
     const s = useTerminalSessions();
     let spawned!: (id: number) => void;
     vi.mocked(terminalOpen).mockImplementationOnce(
@@ -152,7 +152,7 @@ describe("useTerminalSessions", () => {
     );
     const opening = s.openTab("/repo/a", "/repo/a", () => {});
     let disposed = false;
-    const disposing = s.disposeRepo("/repo/a").then(() => { disposed = true; });
+    const disposing = s.disposeScope("/repo/a").then(() => { disposed = true; });
     await Promise.resolve();
     expect(disposed).toBe(false); // still waiting for the spawn
     spawned(7);
@@ -190,5 +190,40 @@ describe("useTerminalSessions", () => {
     expect(tabA.hasUnread).toBe(true);
     s.markRead("/repo/a", tabA.id);
     expect(tabA.hasUnread).toBe(false);
+  });
+
+  it("hors écran : la sortie de l'onglet actif d'un scope non affiché le marque non lu", async () => {
+    const s = useTerminalSessions();
+    const tab = await s.openTab("/wt/a", "/wt/a", () => {});
+    s.setShownScope("/wt/b");
+    simulateChunkForTab("/wt/a", tab.id);
+    expect(tab.hasUnread).toBe(true);
+  });
+  it("scope affiché non suivi (classique) : l'onglet actif ne devient jamais non lu", async () => {
+    const s = useTerminalSessions();
+    const tab = await s.openTab("/repo/a", "/repo/a", () => {});
+    simulateChunkForTab("/repo/a", tab.id);
+    expect(tab.hasUnread).toBe(false);
+  });
+  it("liveCount compte les onglets vivants de tous les scopes ; disposeAll les ferme tous", async () => {
+    const s = useTerminalSessions();
+    await s.openTab("/wt/a", "/wt/a", () => {});
+    await s.openTab("/wt/b", "/wt/b", () => {});
+    expect(s.liveCount()).toBe(2);
+    await s.disposeAll();
+    expect(s.liveCount()).toBe(0);
+    expect(terminalClose).toHaveBeenCalledTimes(2);
+  });
+  it("onTabRemoved est appelé pour closeTab, disposeScope et disposeCwd", async () => {
+    const s = useTerminalSessions();
+    const gone: number[] = [];
+    onTabRemoved((id) => gone.push(id));
+    const a = await s.openTab("/wt/a", "/wt/a", () => {});
+    const b = await s.openTab("/wt/b", "/wt/b", () => {});
+    const c = await s.openTab("/wt/c", "/wt/c/sub", () => {});
+    await s.closeTab("/wt/a", a.id);
+    await s.disposeScope("/wt/b");
+    await s.disposeCwd("/wt/c");
+    expect(gone).toEqual([a.id, b.id, c.id]);
   });
 });
