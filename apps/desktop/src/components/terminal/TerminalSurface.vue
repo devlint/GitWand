@@ -240,82 +240,82 @@ async function mountTab(tab: TerminalTab) {
     const el = hostRefs.value[tab.id];
     if (!el || terms.has(tab.id)) return;
 
-  // Built-in renderer (utils/vt): DOM rows patched per frame, no WebGL.
-  const term = new DomTerminal({
-    fontSize: settings.value.terminalFontSize ?? 13,
-    // AI CLIs take Shift+Enter as "newline in the prompt"; shells get a plain CR.
-    shiftEnterNewline: tab.type !== "shell",
-    // App-level terminal shortcuts (new / close / switch tab, search) never
-    // reach the PTY — Ctrl+F would otherwise also send ^F (page down in vim/less).
-    customKeyHandler: (e) => resolveTerminalShortcut(e, true) === null && !isSearchChord(e),
-    readClipboard: clipboardReadText,
-    writeClipboard: clipboardWriteText,
-    onLinkOpen: (url) => { openExternalUrl(url); },
-  });
-  term.open(el);
+    // Built-in renderer (utils/vt): DOM rows patched per frame, no WebGL.
+    const term = new DomTerminal({
+      fontSize: settings.value.terminalFontSize ?? 13,
+      // AI CLIs take Shift+Enter as "newline in the prompt"; shells get a plain CR.
+      shiftEnterNewline: tab.type !== "shell",
+      // App-level terminal shortcuts (new / close / switch tab, search) never
+      // reach the PTY — Ctrl+F would otherwise also send ^F (page down in vim/less).
+      customKeyHandler: (e) => resolveTerminalShortcut(e, true) === null && !isSearchChord(e),
+      readClipboard: clipboardReadText,
+      writeClipboard: clipboardWriteText,
+      onLinkOpen: (url) => { openExternalUrl(url); },
+    });
+    term.open(el);
 
-  // Fix 6 — Buffer keystrokes when the PTY is not yet ready (sessionId is -1).
-  // Keystrokes typed while awaiting terminalOpen would otherwise call
-  // terminalWrite(-1) which returns "session not found" and silently drops input.
-  term.onData((data: string) => {
-    // Setup / teardown tabs only show what the hook prints.
-    if (tab.readOnly) return;
-    if (tab.sessionId >= 0) {
-      sessions.write(tab.sessionId, data);
-    } else {
-      // PTY not ready yet — buffer until sessionId is assigned.
-      let buf = pendingInput.get(tab.id);
-      if (!buf) pendingInput.set(tab.id, (buf = []));
-      buf.push(data);
-    }
-  });
-  term.onTitleChange((title: string) =>
-    sessions.setTitleFromShell(props.scope, tab.id, title),
-  );
+    // Fix 6 — Buffer keystrokes when the PTY is not yet ready (sessionId is -1).
+    // Keystrokes typed while awaiting terminalOpen would otherwise call
+    // terminalWrite(-1) which returns "session not found" and silently drops input.
+    term.onData((data: string) => {
+      // Setup / teardown tabs only show what the hook prints.
+      if (tab.readOnly) return;
+      if (tab.sessionId >= 0) {
+        sessions.write(tab.sessionId, data);
+      } else {
+        // PTY not ready yet — buffer until sessionId is assigned.
+        let buf = pendingInput.get(tab.id);
+        if (!buf) pendingInput.set(tab.id, (buf = []));
+        buf.push(data);
+      }
+    });
+    term.onTitleChange((title: string) =>
+      sessions.setTitleFromShell(props.scope, tab.id, title),
+    );
 
-  // Copy-on-select — mirror the selection to the clipboard as soon as it is
-  // made (opt-in via settings). Empty selections (a plain click clears it) are
-  // ignored so the clipboard isn't wiped.
-  term.onSelectionChange(() => {
-    if (!settings.value.terminalCopyOnSelect) return;
-    const sel = term.getSelection();
-    if (sel) clipboardWriteText(sel);
-  });
+    // Copy-on-select — mirror the selection to the clipboard as soon as it is
+    // made (opt-in via settings). Empty selections (a plain click clears it) are
+    // ignored so the clipboard isn't wiped.
+    term.onSelectionChange(() => {
+      if (!settings.value.terminalCopyOnSelect) return;
+      const sel = term.getSelection();
+      if (sel) clipboardWriteText(sel);
+    });
 
-  const ro = new ResizeObserver(() => {
-    // A host with no size (not laid out, or its surface hidden) keeps the
-    // PTY at its last real size.
-    if (!term.fit()) return;
-    // Only sync the PTY once it actually exists. During the window before
-    // terminalOpen resolves (sessionId === -1) a resize would call resize(-1),
-    // which the backend rejects as "session not found" and the early layout is
-    // lost. The post-open mount/refit path (refitWhenSized + the sessionId
-    // watcher) syncs the real size once the PTY is ready.
-    if (tab.sessionId >= 0) sessions.resize(tab.sessionId, term.cols, term.rows);
-  });
-  ro.observe(el);
+    const ro = new ResizeObserver(() => {
+      // A host with no size (not laid out, or its surface hidden) keeps the
+      // PTY at its last real size.
+      if (!term.fit()) return;
+      // Only sync the PTY once it actually exists. During the window before
+      // terminalOpen resolves (sessionId === -1) a resize would call resize(-1),
+      // which the backend rejects as "session not found" and the early layout is
+      // lost. The post-open mount/refit path (refitWhenSized + the sessionId
+      // watcher) syncs the real size once the PTY is ready.
+      if (tab.sessionId >= 0) sessions.resize(tab.sessionId, term.cols, term.rows);
+    });
+    ro.observe(el);
 
-  const entry: TermEntry = { term, ro, sessionId: tab.sessionId, detach: () => {} };
-  terms.set(tab.id, entry);
-  // Output reaches the terminal through the router, which first flushes what
-  // it buffered while no terminal showed this tab. The first output from the
-  // child means it has booted: kick the PTY size so a TUI that latched 80×24
-  // at boot snaps to full — counted only once a kick really resized.
-  entry.detach = attachTerminal(tab.id, (chunk) => {
-    term.write(chunk);
-    if (!kicked.has(tab.id) && kickResize(tab)) kicked.add(tab.id);
-  });
+    const entry: TermEntry = { term, ro, sessionId: tab.sessionId, detach: () => {} };
+    terms.set(tab.id, entry);
+    // Output reaches the terminal through the router, which first flushes what
+    // it buffered while no terminal showed this tab. The first output from the
+    // child means it has booted: kick the PTY size so a TUI that latched 80×24
+    // at boot snaps to full — counted only once a kick really resized.
+    entry.detach = attachTerminal(tab.id, (chunk) => {
+      term.write(chunk);
+      if (!kicked.has(tab.id) && kickResize(tab)) kicked.add(tab.id);
+    });
 
-  // The fit() above can measure 0×0 when the host is not laid out yet — this
-  // happens on every remount (the panel uses v-if, so toggling it off then on
-  // re-runs mountTab). A new tab is rescued by the output-driven kickResize in
-  // the output sink, but an already-running session emits no new output on
-  // re-show, so without an explicit refit the terminal stays blank until a
-  // manual resize fires the ResizeObserver. Layout settles at an unpredictable
-  // moment (async component, backdrop-filter, font load) so a single rAF is
-  // flaky — retry until the host has a real size, then refit and kick the PTY
-  // so a running child (TUI) redraws.
-  refitWhenSized(tab.id, el);
+    // The fit() above can measure 0×0 when the host is not laid out yet — this
+    // happens on every remount (the panel uses v-if, so toggling it off then on
+    // re-runs mountTab). A new tab is rescued by the output-driven kickResize in
+    // the output sink, but an already-running session emits no new output on
+    // re-show, so without an explicit refit the terminal stays blank until a
+    // manual resize fires the ResizeObserver. Layout settles at an unpredictable
+    // moment (async component, backdrop-filter, font load) so a single rAF is
+    // flaky — retry until the host has a real size, then refit and kick the PTY
+    // so a running child (TUI) redraws.
+    refitWhenSized(tab.id, el);
   } finally {
     mounting.delete(tab.id);
   }
@@ -327,6 +327,7 @@ function disposeEntry(id: number) {
   entry?.ro.disconnect();
   entry?.term.dispose();
   terms.delete(id);
+  delete hostRefs.value[id];
 }
 
 // Font-size changes from Settings apply live to every open tab.
@@ -335,6 +336,8 @@ watch(
   (px) => {
     for (const [id, entry] of terms) {
       entry.term.setFontSize(px ?? 13);
+      // Hidden: the host has no size to fit to; the refit on show resizes the PTY.
+      if (!props.shown) continue;
       const tab = tabs.value.find((t) => t.id === id);
       if (tab && tab.sessionId >= 0) sessions.resize(tab.sessionId, entry.term.cols, entry.term.rows);
     }
@@ -372,6 +375,10 @@ watch(
         kicked.delete(id);
         pendingInput.delete(id); // Fix 6 — purge input buffer for closed tabs
       }
+    }
+    // Host elements of tabs closed before their terminal mounted.
+    for (const id of Object.keys(hostRefs.value).map(Number)) {
+      if (!tabs.value.some((t) => t.id === id)) delete hostRefs.value[id];
     }
     // Fix 6 — Purge input buffer for tabs that closed before their PTY was ready.
     for (const id of pendingInput.keys()) {
@@ -477,6 +484,9 @@ function selectTab(tab: TerminalTab) {
 
 onBeforeUnmount(() => {
   for (const id of [...terms.keys()]) disposeEntry(id);
+  // Removing a focused node does not reliably fire focusout (WebKit): a
+  // surface unmounted while it holds focus gives the flag up itself.
+  if (holdsFocus && props.shown) sessions.terminalFocused.value = false;
   // No manual removeEventListener for the dropdown — watchEffect cleans it up
   // automatically when the component unmounts.
 });

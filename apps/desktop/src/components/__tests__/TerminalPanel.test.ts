@@ -38,6 +38,7 @@ import TerminalSurface from "../terminal/TerminalSurface.vue";
 import { vTooltip } from "../../directives/tooltip";
 import { useTerminalSessions, simulateChunkForTab, __resetForTests } from "../../composables/useTerminalSessions";
 import { routeOutput, openSession, __resetOutputForTests } from "../../composables/terminalOutput";
+import { useSettings } from "../../composables/useSettings";
 import { terminalClose, terminalOpen, terminalResize } from "../../utils/backend";
 
 const REPO = "/repo";
@@ -253,12 +254,12 @@ describe("TerminalSurface — two at once", () => {
 
   /** Two surfaces side by side, as the workspace shell keeps one per task. */
   function mountTwo(shownA = true, shownB = false) {
-    const state = reactive({ shownA, shownB });
+    const state = reactive({ shownA, shownB, mountedA: true, mountedB: true });
     const Wrapper = defineComponent({
       setup: () => () =>
         h("div", [
-          h("div", { class: "slot-a" }, [h(TerminalSurface, { scope: A, cwd: A, shown: state.shownA })]),
-          h("div", { class: "slot-b" }, [h(TerminalSurface, { scope: B, cwd: B, shown: state.shownB })]),
+          h("div", { class: "slot-a" }, state.mountedA ? [h(TerminalSurface, { scope: A, cwd: A, shown: state.shownA })] : []),
+          h("div", { class: "slot-b" }, state.mountedB ? [h(TerminalSurface, { scope: B, cwd: B, shown: state.shownB })] : []),
         ]),
     });
     container = document.createElement("div");
@@ -292,6 +293,59 @@ describe("TerminalSurface — two at once", () => {
     state.shownA = false;
     await settle();
     expect(s.terminalFocused.value).toBe(false);
+  });
+
+  it("unmounting the focused surface releases terminalFocused", async () => {
+    const { state, a } = mountTwo(true, false);
+    await settle();
+    const s = useTerminalSessions();
+    a().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    state.mountedA = false;
+    await settle();
+    expect(s.terminalFocused.value).toBe(false);
+  });
+
+  it("unmounting a surface without focus leaves terminalFocused to the one holding it", async () => {
+    const { state, a, b } = mountTwo(true, true);
+    await settle();
+    const s = useTerminalSessions();
+    b().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    b().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    a().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    state.mountedB = false;
+    await settle();
+    expect(s.terminalFocused.value).toBe(true);
+  });
+
+  it("showing a surface refits its terminals to the PTY", async () => {
+    const { state } = mountTwo(true, false);
+    const tab = await openSession(B, B);
+    await settle();
+    vi.mocked(terminalResize).mockClear();
+    // Laid out once shown: 40×3 cells.
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(48);
+    state.shownB = true;
+    await settle();
+    expect(tab.sessionId).toBe(42);
+    expect(vi.mocked(terminalResize)).toHaveBeenCalledWith(42, 40, 3);
+  });
+
+  it("a font-size change does not resize the PTY of a hidden surface", async () => {
+    mountTwo(true, false);
+    await openSession(B, B);
+    await settle();
+    vi.mocked(terminalResize).mockClear();
+    const { settings } = useSettings();
+    const before = settings.value.terminalFontSize;
+    try {
+      settings.value.terminalFontSize = (before ?? 13) + 1;
+      await settle();
+      expect(vi.mocked(terminalResize)).not.toHaveBeenCalled();
+    } finally {
+      settings.value.terminalFontSize = before;
+      await settle();
+    }
   });
 
   it("search opens in the surface that asked for it", async () => {
