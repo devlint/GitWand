@@ -48,7 +48,7 @@ function fail(message) {
 }
 
 const repoRoot = resolvePath(desktopRoot, "../..");
-const git = (args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+const git = (args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 let commit;
 try {
