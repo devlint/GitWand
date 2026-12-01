@@ -11,19 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Workspace preview (GitWand 4), off by default.** Settings › General › Preview › *Start in the workspace* opens GitWand in the v4 workspace instead of the classic interface; turning it on or off closes the terminal sessions (asking first, with their count, when there are any) and reloads the window.
   - **Task sidebar.** One task per worktree of every open repository, grouped by repository, the main worktree first. A row shows the branch (or the short commit when detached), an agent logo when one of its sessions is an agent, the number of live sessions and a dot when one has unread output. The sidebar is resizable and keeps its width.
-  - **Session mode.** The selected task's terminals fill the centre: the same tab strip, "+" menu and search as the classic terminal panel, new sessions starting in the task's worktree. A task with no session shows a launcher (a shell, or one of the agents GitWand knows). A task is always selected; with no repository open, the centre is the "open a repository" action.
+  - **Session mode.** The selected task's terminals fill the centre: the same tab strip and search as the classic terminal panel, and its "+" menu's shell and agents, new sessions starting in the task's worktree. A task with no session shows a launcher (a shell, or one of the agents GitWand knows). A task is always selected; with no repository open, the centre is the "open a repository" action.
   - **Sessions keep running when another task is selected**, and coming back shows the terminal as it was, scrollback included.
-  - **Keyboard.** Next / previous task with `Cmd+Alt+↓` / `↑` on macOS, `Ctrl+Shift+↓` / `↑` on Windows and Linux, also while a terminal has focus; the terminal shortcuts (new tab, close tab, tab 1–9, search) work inside a task.
+  - **Keyboard.** Next / previous task with `Cmd+Alt+↓` / `↑` on macOS, `Ctrl+Shift+↓` / `↑` on Windows and Linux, also while a terminal has focus; the terminal shortcuts (new tab, close tab, tab 1–9, search) work inside a task. `Cmd/Ctrl+W` closes the selected task's active terminal tab when a terminal has focus, and does nothing otherwise: it never closes the window.
+  - **Its own macOS menu.** GitWand › Settings… (`Cmd+,`) and Quit, File › Open Repository… (`Cmd+O`) and Close tab (`Cmd+W`, as above), Edit › Cut, Copy, Paste, Select All, and Window › Minimize, Zoom, Full Screen. There is no Close Window item.
   - **Around it:** open and close a repository (closing one with live sessions asks first), create a task from a repository's "+" (a new worktree through the worktree service, with its trust prompt and its setup hook shown in a read-only tab of the new task), Settings, and back to the classic interface. If the workspace fails to start, it shows the error and a button back to the classic interface instead of a blank window.
-  - **Not there yet:** the workspace does not check for updates and does not poll for PR notifications; removing a worktree is still done from the classic interface. Sessions do not survive a reload.
+  - **Not there yet:** the workspace does not check for updates, does not poll for PR notifications and has no `Cmd+Shift+G` global shortcut; its macOS menu has none of the classic menu's other entries (Open Recent, Clone, Fork, Find in Log, the Repository, View and Help menus, and their shortcuts). Removing a worktree is still done from the classic interface. Sessions do not survive a reload.
 
 ### Changed
 
 - **A terminal tab keeps what it received while its repository is not shown.** Output that arrived while you were in another repository tab is shown when you come back (the last 4 Mi characters of each tab), instead of being lost.
-- **The terminal tab strip's unread dot, and a session that ended, update at once.** They waited for an unrelated re-render.
+- **The terminal tab strip's unread dot updates at once.** It waited for an unrelated re-render.
 - **A shell that fails to start from the terminal's "+" menu shows an error** instead of nothing.
 - **The configured git binary (Settings) applies from the app's first git call**: it was sent to the backend after the restored repository had started loading, so its first status calls could use the system `git`.
-- **The desktop main-bundle budget is raised to 1,014 KB** (measured at 1,038,041 bytes): the workspace is a lazy chunk, but every main-chunk module it reuses adds an entry to the main chunk's export list.
+- **The desktop main-bundle budget is raised to 1,014 KB** (measured at 1,038,077 bytes): the workspace is a lazy chunk, but every main-chunk module it reuses adds an entry to the main chunk's export list.
 - Internal: the terminal panel's surface (tab strip, emulator, search) is one component shared by the classic panel and the workspace, the output of a tab with no surface mounted is buffered outside it, and the startup work both interfaces need (git binary, link handler, tooltip directive) runs before either is mounted.
 
 ## [3.15.1] - 2026-12-01
