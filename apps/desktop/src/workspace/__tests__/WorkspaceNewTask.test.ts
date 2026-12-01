@@ -231,6 +231,31 @@ describe("WorkspaceShell — new task", () => {
     expect(errorLine()).toBeNull();
   });
 
+  it("a task created while a linked worktree of the same repository is open as a repository is selected in its own group", async () => {
+    const FEAT = "/wt/r1-feat";
+    listings["/r1"] = [entry("/r1", "main", true), entry(FEAT, "feat", false)];
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => listings[cwd === FEAT ? "/r1" : cwd] ?? []);
+    const repoTabs = useRepoTabs();
+    for (const tab of [...repoTabs.tabs.value]) repoTabs.closeTab(tab.id);
+    repoTabs.openTab(FEAT); // listed first: its group also lists every new worktree
+    repoTabs.openTab("/r1");
+    vi.mocked(worktreeCreate).mockImplementation(async () => {
+      listings["/r1"] = [...listings["/r1"], entry(NEW, "task/x", false)];
+      // The other group sees the new worktree first (its watcher, a focus).
+      await useTasks().refresh(FEAT);
+      return created();
+    });
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    pressKey(nameInput(), "Enter");
+    await vi.waitFor(() => expect(selectedPath()).toBe(NEW), { timeout: 5000 });
+    await settle();
+    expect(useTasks().selected.value?.repoPath).toBe("/r1");
+    const current = container.querySelector<HTMLElement>('.ws-row[aria-current="true"]')!;
+    expect(current.closest(".ws-group")!.getAttribute("data-repo")).toBe("/r1");
+  });
+
   it("the setup starts in the repository, under the new task's scope, after the task is selected", async () => {
     await mountShell();
     await openDialog();

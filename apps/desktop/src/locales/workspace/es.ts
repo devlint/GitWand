@@ -32,6 +32,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskCreate: "Crear tarea",
   newTaskCreating: "Creando…",
   newTaskUnlisted: "Tarea creada en {0}, pero todavía no aparece en la lista.",
+  tooManyRepos: "Hay {0} repositorios abiertos. Cierra uno antes de abrir otro.",
 };
 
 export default dict;

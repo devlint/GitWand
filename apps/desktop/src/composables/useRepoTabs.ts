@@ -18,7 +18,7 @@ export interface RepoTab {
 }
 
 const STORAGE_KEY = "gitwand-open-tabs";
-const MAX_TABS = 10;
+export const MAX_TABS = 10;
 
 /**
  * Persisted shape. We keep paths + the active path (not id — ids are

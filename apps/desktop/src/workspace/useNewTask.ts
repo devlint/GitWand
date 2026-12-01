@@ -19,7 +19,7 @@ export function useNewTask(deps: {
   /** Whether a repository is still open in the sidebar. */
   isOpen(repoPath: string): boolean;
   refresh(repoPath: string): Promise<void>;
-  select(path: string, opts?: { refresh?: boolean }): void;
+  select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void;
   /** Adds a message to the shell's error lines. */
   report(text: string): void;
 }) {
@@ -115,7 +115,8 @@ export function useNewTask(deps: {
         .find((g) => g.repoPath === repo)
         ?.tasks.find((t) => samePath(t.path, created.path));
     }
-    if (task) deps.select(task.path, { refresh: false });
+    // In this repository's group: another open repository may list the new worktree too.
+    if (task) deps.select(task.path, { refresh: false, repoPath: repo });
     else deps.report(tw("newTaskUnlisted", created.path));
     // Not awaited: a long setup runs in its tab, under the listed task's path
     // so it shows in that task's surface (the worktree exists either way). A

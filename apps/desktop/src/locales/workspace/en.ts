@@ -39,6 +39,7 @@ const en = {
   newTaskCreate: "Create task",
   newTaskCreating: "Creating…",
   newTaskUnlisted: "Task created at {0}, but it is not listed yet.",
+  tooManyRepos: "{0} repositories are open. Close one before opening another.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

@@ -8,7 +8,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, re
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
-import { useRepoTabs } from "../composables/useRepoTabs";
+import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
@@ -231,7 +231,7 @@ const selectWhenListed = ref<string | null>(null);
 /** `fresh`: the group has just been listed, so selecting need not list it again. */
 function selectMainTask(group: TaskGroup, fresh = false) {
   const main = group.tasks.find((t) => t.isMain) ?? group.tasks[0];
-  if (main) tasks.select(main.path, { refresh: !fresh });
+  if (main) tasks.select(main.path, { refresh: !fresh, repoPath: group.repoPath });
 }
 
 watch(
@@ -256,6 +256,12 @@ async function openRepo() {
   // a drive letter's case): reuse that tab rather than open a second one.
   const existing = repoTabs.tabs.value.find((t) => samePath(t.path, path!));
   const wasOpen = existing !== undefined;
+  // At the cap, `openTab` would close another repository (and its sessions)
+  // without asking: the workspace never evicts, it says so instead.
+  if (!wasOpen && repoTabs.tabs.value.length >= MAX_TABS) {
+    reportError(tw("tooManyRepos", MAX_TABS));
+    return;
+  }
   // A new repository is listed by `useTasks` as it opens: no second listing here.
   const tab = repoTabs.openTab(existing?.path ?? path);
   const group = groups.value.find((g) => g.repoPath === tab.path);

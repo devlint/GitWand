@@ -32,6 +32,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskCreate: "创建任务",
   newTaskCreating: "正在创建…",
   newTaskUnlisted: "任务已创建于 {0}，但尚未列出。",
+  tooManyRepos: "已打开 {0} 个仓库。请先关闭一个，再打开另一个。",
 };
 
 export default dict;

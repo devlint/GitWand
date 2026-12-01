@@ -85,7 +85,7 @@ vi.mock("../../components/SettingsPanel.vue", async () => {
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
 import { __resetTasksForTests } from "../useTasks";
-import { useRepoTabs } from "../../composables/useRepoTabs";
+import { MAX_TABS, useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
 import {
@@ -593,6 +593,53 @@ describe("WorkspaceShell — review follow-ups", () => {
     await settle();
     expect(rows(group("/r3")).map(rowLabel)).toEqual(["trunk", "x"]);
     expect(listCalls("/r3")).toBe(1);
+  });
+
+  describe("the repository cap", () => {
+    const TEN = ["/r1", "/r2", ...Array.from({ length: 8 }, (_, i) => `/c${i}`)];
+    const errorTexts = () => [...container.querySelectorAll(".ws-error__text")].map((e) => e.textContent!.trim());
+
+    it("picking an eleventh repository opens nothing, closes nothing, and says why", async () => {
+      openRepos(TEN);
+      await mountShell();
+      await launchShell(); // a live session in /r1, the first (evictable) tab
+      const before = useRepoTabs().tabs.value.map((t) => t.path);
+      expect(before).toHaveLength(MAX_TABS);
+      vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+      container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+      await settle();
+      expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(before);
+      expect(group("/r3")).toBeNull();
+      expect(useTerminalSessions().tabsFor("/r1")).toHaveLength(1);
+      expect(terminalClose).not.toHaveBeenCalled();
+      expect(errorTexts()).toEqual([tw("tooManyRepos", MAX_TABS)]);
+    });
+
+    it("picking a repository already open among the ten still selects it", async () => {
+      openRepos(TEN);
+      await mountShell();
+      await select(FEAT);
+      vi.mocked(pickFolder).mockResolvedValueOnce("/r2/");
+      container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+      await settle();
+      expect(useRepoTabs().tabs.value).toHaveLength(MAX_TABS);
+      expect(selectedPath()).toBe("/r2");
+      expect(errorTexts()).toEqual([]);
+    });
+  });
+
+  it("opening a repository whose main worktree another open repository also lists selects it in its own group", async () => {
+    // A linked worktree opened as a repository lists the main one too.
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => (cwd === FEAT ? LISTINGS["/r1"] : LISTINGS[cwd] ?? []));
+    openRepos([FEAT]);
+    await mountShell();
+    vi.mocked(pickFolder).mockResolvedValueOnce("/r1");
+    container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+    await vi.waitFor(() => expect(group("/r1")).not.toBeNull());
+    await settle();
+    const current = container.querySelector<HTMLElement>('.ws-row[aria-current="true"]')!;
+    expect(current.dataset.path).toBe("/r1");
+    expect(current.closest(".ws-group")!.getAttribute("data-repo")).toBe("/r1");
   });
 
   it("opening a repository already open keeps the selection when it is one of its tasks", async () => {
