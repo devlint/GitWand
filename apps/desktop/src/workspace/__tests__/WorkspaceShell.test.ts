@@ -18,6 +18,11 @@ const h = vi.hoisted(() => ({
   watch: null as null | ((ev: { kinds: string[]; paths: string[]; truncated: boolean }) => void),
   /** What happened, in order, when Settings closes. */
   order: [] as string[],
+  /** isTauri() as the shell sees it (false: the browser, as dev:web). */
+  tauri: false,
+  /** Backend events listened to (`@tauri-apps/api/event`), by name. */
+  listeners: new Map<string, () => void>(),
+  unlisten: vi.fn(),
   /** useLaunchpadPrs().refresh, as the PR-activity poll calls it. */
   prRefresh: vi.fn(async (_repos: unknown) => {}),
 }));
@@ -26,7 +31,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../utils/backend")>();
   return {
     ...real,
-    isTauri: () => false,
+    isTauri: () => h.tauri,
     setGitConfig: vi.fn(async () => {
       h.order.push("setGitConfig");
     }),
@@ -54,6 +59,12 @@ vi.mock("../../utils/backend", async (importOriginal) => {
   };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, cb: () => void) => {
+    h.listeners.set(name, cb);
+    return h.unlisten;
+  }),
+}));
 /** The forge layer of the PR-activity poll: records which repositories it is asked about. */
 vi.mock("../../composables/useLaunchpadPrs", async () => {
   const { ref } = await import("vue");
@@ -166,6 +177,8 @@ beforeEach(() => {
   h.exits.clear();
   h.watch = null;
   h.order = [];
+  h.tauri = false;
+  h.listeners.clear();
   vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => LISTINGS[cwd] ?? []);
   vi.mocked(terminalOpen).mockImplementation(async (_cwd, opts, onOutput) => {
     const id = h.nextSession++;
@@ -619,6 +632,46 @@ describe("WorkspaceShell", () => {
     expect(r2[0].querySelector(".ws-row__warn")).not.toBeNull();
     r2[0].dispatchEvent(new MouseEvent("mouseenter"));
     expect(document.querySelector(".gw-tooltip")?.textContent).toContain("not a git repository");
+  });
+});
+
+describe("WorkspaceShell — Cmd+Shift+G", () => {
+  const activate = () => h.listeners.get("global-shortcut-activate")!();
+
+  it("with no repository open, the global shortcut runs the workspace's open-a-repository flow", async () => {
+    h.tauri = true;
+    openRepos([]);
+    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    await mountShell();
+    await vi.waitFor(() => expect(h.listeners.has("global-shortcut-activate")).toBe(true));
+    activate();
+    await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
+    await settle();
+    expect(pickFolder).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(selectedPath()).toBe("/r3"));
+  });
+
+  it("with a repository open, it only brings the window forward (the backend does): nothing is picked", async () => {
+    h.tauri = true;
+    await mountShell();
+    await vi.waitFor(() => expect(h.listeners.has("global-shortcut-activate")).toBe(true));
+    activate();
+    await settle();
+    expect(pickFolder).not.toHaveBeenCalled();
+  });
+
+  it("stops listening on unmount", async () => {
+    h.tauri = true;
+    await mountShell();
+    await vi.waitFor(() => expect(h.listeners.has("global-shortcut-activate")).toBe(true));
+    app!.unmount();
+    app = null;
+    expect(h.unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not listen in the browser", async () => {
+    await mountShell();
+    expect(h.listeners.size).toBe(0);
   });
 });
 

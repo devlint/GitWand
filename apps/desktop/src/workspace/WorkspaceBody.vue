@@ -305,6 +305,29 @@ async function closeRepo(repoPath: string) {
   if (tab) repoTabs.closeTab(tab.id);
 }
 
+// ─── Cmd+Shift+G from anywhere (Tauri) ───────────────────────────────
+// The backend brings the window forward; with no repository open, it opens
+// one, as the classic interface opens its folder picker.
+let unlistenGlobalShortcut: (() => void) | null = null;
+let unmounted = false;
+onMounted(async () => {
+  if (!isTauri()) return;
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    const off = await listen("global-shortcut-activate", () => {
+      if (noRepo.value) void openRepo();
+    });
+    if (unmounted) off();
+    else unlistenGlobalShortcut = off;
+  } catch {
+    // The global shortcut's event is not available.
+  }
+});
+onBeforeUnmount(() => {
+  unmounted = true;
+  unlistenGlobalShortcut?.();
+});
+
 // ─── New task ────────────────────────────────────────────────────────
 const newTask = useNewTask({
   groups,
