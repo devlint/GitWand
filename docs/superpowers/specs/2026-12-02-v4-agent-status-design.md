@@ -4,7 +4,7 @@ _2026-12-02. Follows the first slice (PR #330, task sidebar + Session mode). Roa
 
 ## Intent
 
-GitWand v4 supervises CLI agents running in its terminals. With several agents on several tasks, the maintainer must not have to visit each terminal to learn which one needs him. This slice gives every terminal session a status — **working**, **waiting** (for the user), **idle**, **exited** — shows it on the terminal tab and the task row, puts the tasks that wait on top of the sidebar, and sends an OS notification when an agent in the background starts waiting.
+GitWand v4 supervises CLI agents running in its terminals. With several agents on several tasks, the maintainer must not have to visit each terminal to learn which one needs him. This slice gives every terminal session a status — **working**, **blocked** (needs an answer), **your turn** (finished), **idle**, **exited** — shows it on the terminal tab and the task row, puts the tasks that wait on top of the sidebar, and sends an OS notification when an agent in the background starts waiting.
 
 Why now: it is what turns the first slice's sidebar from a list of terminals into a supervision surface. It is also the channel the next slice (permission requests with Allow / Deny in the app) builds on.
 
@@ -137,7 +137,7 @@ For `agent: "claude"` spawns, the backend adds `--settings <json>` with the hook
 
 ### Workspace UI
 
-- **Terminal tab**: a small status mark before the title — spinner-ish dot for working, accent dot + "waiting" for waiting, nothing for idle / unknown, existing dead style for exited. Tooltip: status + since when + source ("from Claude Code hooks" / "from the terminal title").
+- **Terminal tab**: a small status mark before the title — spinner-ish dot for working, a strong accent mark for blocked, a softer one for your turn, nothing for idle / unknown, existing dead style for exited. Tooltip: status + since when + source ("from Claude Code hooks" / "from the terminal title").
 - **Task row**: the row aggregates its tabs: `blocked` beats `yourTurn` beats `working` beats `idle`. Blocked and your-turn rows show distinct marks (not the unread dot) and their time waiting; assistive text says it ("needs an answer" / "your turn").
 - **Order**: a sidebar toggle "Waiting first" (off by default, stable order kept otherwise — Agentastic's lesson); when on, blocked tasks go to the top of their repository group, then your-turn tasks, oldest first within each. Builder's call whether it is a toggle in the sidebar header or a setting; persisted.
 - **Notifications** (global `notifications` setting on): on `blocked` from a hook when the task is not shown or the window is not focused — "‹task label› — Claude Code needs an answer", hook `message` as body; on `yourTurn` only when the window is not focused — "‹task label› — Claude Code finished". At most one per session per waiting episode. No click-through (see the tray).
@@ -158,7 +158,7 @@ The model lives in `useTerminalSessions`, so the classic panel's tabs receive st
 - Unit: `statusFromTitle`, the event→status table (both `Notification` kinds, `Stop` → yourTurn, `SessionEnd` release, idle title clearing a hook state but never setting one), dedupe, tray list building, aggregation per task, "waiting first" ordering, notification gating (one per episode, not when shown and focused).
 - Rust: settings merge (absent file, empty, other hooks present, GitWand entries present/outdated, invalid JSON untouched, `CLAUDE_CONFIG_DIR`), endpoint (bad token 401, non-loopback refused, oversized body, good event emitted), env injection on every spawn, `--settings` only for Claude and only when global hooks are absent.
 - Parity: dev-server routes vs Tauri commands, as for other commands.
-- `dev:web` QA: a real `claude` in an agent tab (working → waiting on a question → idle), a hand-typed `claude` in a shell tab (banner, install, tracked), remove from Settings restores the file, Codex tab shows title-based status and never notifies.
+- `dev:web` QA: a real `claude` in an agent tab (working → blocked on a question → working → your turn), a hand-typed `claude` in a shell tab (banner, install, tracked), remove from Settings restores the file, Codex tab shows title-based status and never notifies.
 - Owed on real machines: packaged macOS app (notifications, tray menu → task), Windows (tray too), (Git Bash hook + `curl`), Linux.
 
 ## Left to the builder
