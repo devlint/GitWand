@@ -20,7 +20,7 @@ import { scan } from "../map/scan.mjs";
 import { resolve } from "../map/resolve.mjs";
 import { DOMAINS, FATES } from "../map/domains.mjs";
 import { buildMap, renderMarkdown } from "../map/render.mjs";
-import { foldWeights } from "../map/weights.mjs";
+import { foldWeights, orphanChunks } from "../map/weights.mjs";
 import { COMMAND_REGISTRY } from "../src/utils/commandRegistry.ts";
 import {
   findRegisteredCommands,
@@ -39,7 +39,7 @@ const resolved = resolve({ DOMAINS, FATES }, s);
 if (resolved.errors.length > 0) {
   console.error(resolved.errors.join("\n"));
   console.error(
-    `\n${resolved.errors.length} error(s): add what is missing to apps/desktop/map/domains.mjs, then run pnpm app-map. Nothing written.`,
+    `\n${resolved.errors.length} error(s): add what is missing to apps/desktop/map/domains.mjs. Nothing written.`,
   );
   process.exit(1);
 }
@@ -56,15 +56,15 @@ const git = (args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8
 let commit;
 try {
   commit = git(["rev-parse", "--short", "HEAD"]);
-  // The generated files are expected to differ from HEAD; anything else makes the snapshot "dirty".
+  // Only the map's inputs count: an untracked draft elsewhere in the repo does not make the snapshot "dirty".
   const dirty = git([
     "status",
     "--porcelain",
     "--",
-    ".",
-    ":(exclude)docs/v4/app-map.json",
-    ":(exclude)docs/v4/app-map.md",
-    ":(exclude)docs/v4/app-map.weights.json",
+    "apps/desktop/src",
+    "apps/desktop/src-tauri/src",
+    "apps/desktop/map",
+    "apps/desktop/scripts/app-map.mjs",
   ]);
   if (dirty) commit += "-dirty";
 } catch (e) {
@@ -80,7 +80,15 @@ if (process.argv.includes("--weights")) {
   if (!existsSync(statsPath)) {
     fail("no dist/.vite/modules.json; run `GITWAND_BUNDLE_STATS=1 pnpm build` first.");
   }
-  const chunks = JSON.parse(readFileSync(statsPath, "utf8"));
+  let chunks;
+  try {
+    chunks = JSON.parse(readFileSync(statsPath, "utf8"));
+  } catch {
+    chunks = null;
+  }
+  if (!Array.isArray(chunks)) {
+    fail("dist/.vite/modules.json is not a valid stats file; rebuild with `GITWAND_BUNDLE_STATS=1 pnpm build`.");
+  }
   const emittedBytes = {};
   for (const chunk of chunks) {
     const file = resolvePath(dist, chunk.file);
@@ -90,11 +98,8 @@ if (process.argv.includes("--weights")) {
   // The reverse case: an emitted .js with no stats cannot be attributed to a domain. Warn, keep going.
   const assetsDir = resolvePath(dist, "assets");
   if (existsSync(assetsDir)) {
-    const known = new Set(chunks.map((c) => c.file));
-    for (const name of readdirSync(assetsDir).sort()) {
-      if (name.endsWith(".js") && !known.has(`assets/${name}`)) {
-        console.error(`app-map: warning: assets/${name} is in dist but not in modules.json; its weight is not counted.`);
-      }
+    for (const file of orphanChunks(chunks, readdirSync(assetsDir).map((name) => `assets/${name}`))) {
+      console.error(`app-map: warning: ${file} is in dist but not in modules.json; its weight is not counted.`);
     }
   }
   const weights = foldWeights(

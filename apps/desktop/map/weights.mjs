@@ -99,6 +99,18 @@ export function foldWeights(chunks, emittedBytes, fileDomain, roots, meta) {
   };
 }
 
+/**
+ * Emitted `.js` files that have no entry in the stats: their weight cannot be
+ * attributed to a domain.
+ * @param {Array<{ file: string }>} chunks
+ * @param {string[]} emittedFiles emitted files, as paths relative to `dist` (`assets/x.js`)
+ * @returns {string[]} sorted
+ */
+export function orphanChunks(chunks, emittedFiles) {
+  const known = new Set(chunks.map((c) => c.file));
+  return emittedFiles.filter((f) => f.endsWith(".js") && !known.has(f)).sort();
+}
+
 /** Keys in domain order, then core, advent, vendor, other, then anything else by name. */
 function ordered(obj, map) {
   const rank = (k) => {

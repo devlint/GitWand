@@ -156,7 +156,8 @@ function orderedLines(obj) {
   return Object.entries(obj).sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
-const importers = (f) => f.eager.length + f.lazy.length;
+/** A file that imports another both eagerly and lazily is still one importer. */
+const importers = (f) => new Set([...f.eager, ...f.lazy]).size;
 const yesNo = (b) => (b ? "yes" : "—");
 
 /** "KB (raw, minified JS)" -> "KB": column titles carry the short unit, the full one is stated once. */
@@ -174,7 +175,7 @@ export function renderMarkdown(map, weights) {
   out.push("# GitWand — app map, by domain");
   out.push("");
   out.push(
-    `_Generated from commit \`${map.generatedFrom}\` by \`pnpm app-map\` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with \`cd apps/desktop && pnpm app-map\`; the declaration is \`apps/desktop/map/domains.mjs\`._`,
+    `_Generated from commit \`${map.generatedFrom}\` by \`pnpm app-map\` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's \`__tests__\`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with \`cd apps/desktop && pnpm app-map\`; the declaration is \`apps/desktop/map/domains.mjs\`._`,
   );
   out.push("");
 
@@ -211,6 +212,18 @@ export function renderMarkdown(map, weights) {
     "_Commands without route: no dev-server route yet (`GAP`) or absent from the registry; desktop-only commands are not counted. Files without test: views and composables with no test file._",
   );
   out.push("");
+  if (weights) {
+    out.push(
+      `_Weight: main chunk + lazy chunks, in ${shortUnit(weights.unit)}, measured at commit \`${weights.measuredAt}\`._`,
+    );
+    out.push("");
+    if (weights.measuredAt !== map.generatedFrom) {
+      out.push(
+        `_Weights were measured at \`${weights.measuredAt}\`; the map was generated from \`${map.generatedFrom}\` — a file re-filed since then still counts under its old domain._`,
+      );
+      out.push("");
+    }
+  }
 
   for (const id of ids) {
     const d = map.domains[id];
@@ -319,7 +332,7 @@ export function renderMarkdown(map, weights) {
   out.push("## `shared` files that break the rule");
   out.push("");
   out.push(
-    "_A file belongs in `shared` only when at least two domains other than `shell` import it. This list is a report, not a failure. Files loaded through one loader or read only by tests (the locale dictionaries, the command registry) are expected here; each carries its reason as a comment in `map/domains.mjs`._",
+    "_A file belongs in `shared` only when at least two domains other than `shell` import it. This list is a report, not a failure. Expected here: files loaded through one loader or read only by tests (the locale dictionaries, the command registry), files that are part of `BaseModal` or `useSafeHtml`, and files registered globally, like the `v-tooltip` directive; each carries its reason as a comment in `map/domains.mjs`._",
   );
   out.push("");
   if (map.sharedRuleBreaks.length) {

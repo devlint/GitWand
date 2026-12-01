@@ -52,7 +52,7 @@ function declare(
 }
 
 const keep: Fate = { fate: "keep", reviewed: true };
-const ADD = "add it to apps/desktop/map/domains.mjs, then run `pnpm app-map`";
+const ADD = "add it to apps/desktop/map/domains.mjs";
 
 describe("resolve: constants", () => {
   it("exposes the eleven domain ids and the eight rehome targets", () => {
@@ -278,7 +278,9 @@ describe("resolve: fates", () => {
   });
 
   it("reports a .vue file with no fate", () => {
-    expect(withFate(undefined)).toEqual(["components/X.vue has no fate"]);
+    expect(withFate(undefined)).toEqual([
+      "components/X.vue has no fate — add it to FATES in apps/desktop/map/domains.mjs (keep / rehome + to / replace + by / remove + note, reviewed: false)",
+    ]);
   });
 
   it("does not require a fate for a non-component", () => {
@@ -325,10 +327,18 @@ describe("resolve: determinism", () => {
     const commands = [command("git_b"), command("git_a", "commands/other.rs"), command("git_c", "commands/z.rs")];
     const over = {
       merge: { files: ["z/Gone.vue", "a/*.ts"], commands: ["git_b", "git_gone"] },
-      diff: { files: ["a/x.ts", "components/*.vue"], commands: ["git_b"], rustModules: ["commands/other.rs"] },
+      diff: {
+        files: ["a/x.ts", "components/*.vue"],
+        commands: ["git_b"],
+        rustModules: ["commands/other.rs", "commands/z.rs"],
+      },
     };
     const reversedOver = {
-      diff: { files: [...over.diff.files].reverse(), commands: over.diff.commands, rustModules: over.diff.rustModules },
+      diff: {
+        files: [...over.diff.files].reverse(),
+        commands: over.diff.commands,
+        rustModules: [...over.diff.rustModules].reverse(),
+      },
       merge: { files: [...over.merge.files].reverse(), commands: [...over.merge.commands].reverse() },
     };
     const a = declare(over);

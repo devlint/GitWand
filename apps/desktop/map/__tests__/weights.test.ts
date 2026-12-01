@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 
-import { foldWeights } from "../weights.mjs";
+import { foldWeights, orphanChunks } from "../weights.mjs";
 
 const SRC = "/repo/apps/desktop/src";
 const roots = { desktopSrc: SRC, core: "/repo/packages/core/src", advent: "/repo/packages/cli/src/advent" };
@@ -146,5 +146,23 @@ describe("foldWeights", () => {
       { commit: "c" },
     );
     expect(w.chunks.map((c) => c.file)).toEqual(["big.js", "a.js", "b.js", "small.js"]);
+  });
+});
+
+describe("orphanChunks", () => {
+  const chunk = (file: string) => ({ file, isEntry: false, modules: {} });
+
+  it("lists the emitted .js files that have no stats, sorted", () => {
+    expect(
+      orphanChunks(
+        [chunk("assets/a.js")],
+        ["assets/z.js", "assets/a.js", "assets/m.js", "assets/style.css", "assets/logo.svg"],
+      ),
+    ).toEqual(["assets/m.js", "assets/z.js"]);
+  });
+
+  it("is empty when every emitted .js file has stats, or nothing was emitted", () => {
+    expect(orphanChunks([chunk("assets/a.js")], ["assets/a.js"])).toEqual([]);
+    expect(orphanChunks([chunk("assets/a.js")], [])).toEqual([]);
   });
 });

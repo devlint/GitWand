@@ -32,7 +32,9 @@ export const REHOME_TARGETS = [
   "settings",
 ];
 
-const ADD_HINT = "add it to apps/desktop/map/domains.mjs, then run `pnpm app-map`";
+const ADD_HINT = "add it to apps/desktop/map/domains.mjs";
+const FATE_HINT =
+  "add it to FATES in apps/desktop/map/domains.mjs (keep / rehome + to / replace + by / remove + note, reviewed: false)";
 
 /** `*` matches any run of characters except `/`; nothing else is special. */
 function globToRegExp(glob) {
@@ -153,7 +155,7 @@ export function resolve(declaration, scan) {
   // Fates: required for every component, and only for those.
   const components = new Set(sources.filter((s) => s.kind === "component").map((s) => s.path));
   for (const path of components) {
-    if (!Object.hasOwn(FATES, path)) errors.push(`${path} has no fate`);
+    if (!Object.hasOwn(FATES, path)) errors.push(`${path} has no fate — ${FATE_HINT}`);
   }
   for (const [path, entry] of Object.entries(FATES)) {
     if (!components.has(path)) {

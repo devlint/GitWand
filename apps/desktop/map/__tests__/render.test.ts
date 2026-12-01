@@ -200,8 +200,51 @@ describe("renderMarkdown", () => {
     expect(out).toContain("1 command (1 without route)");
   });
 
-  it("explains the shared rule report", () => {
+  it("explains the shared rule report, with every kind of expected exception", () => {
     expect(md).toContain("loaded through one loader or read only by tests");
+    expect(md).toContain("part of `BaseModal` or `useSafeHtml`");
+    expect(md).toContain("registered globally, like the `v-tooltip` directive");
+  });
+
+  it("states in the header when a file counts as tested", () => {
+    expect(md).toContain(
+      "a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`",
+    );
+  });
+
+  it("counts an importer once when it imports the file both eagerly and lazily", () => {
+    const dup = [
+      source("utils/dup.ts", { eager: ["a.ts", "b.ts"], lazy: ["b.ts", "c.ts"] }),
+    ];
+    const resolvedDup: Resolution = { ...resolved, fileDomain: new Map([["utils/dup.ts", "shared"]]) };
+    const out = renderMarkdown(
+      buildMap({ sources: dup, commands: [], unregistered: [] }, resolvedDup, declaration, { commit: "x" }),
+      null,
+    );
+    expect(out).toContain("| `utils/dup.ts` | 10 | 3 | yes |");
+  });
+
+  const weightsAt = (measuredAt: string): Weights => ({
+    measuredAt,
+    unit: "KB (raw, minified JS)",
+    domains: { merge: { main: 1, lazy: 2 } },
+    chunks: [],
+    vendor: {},
+  });
+
+  it("explains the Weight column under the summary", () => {
+    const out = renderMarkdown(map, weightsAt("abc1234"));
+    expect(out).toContain("Weight: main chunk + lazy chunks, in KB, measured at commit `abc1234`");
+  });
+
+  it("warns when the weights were measured at another commit than the map", () => {
+    const stale = renderMarkdown(map, weightsAt("def5678"));
+    expect(stale).toContain(
+      "Weights were measured at `def5678`; the map was generated from `abc1234` — a file re-filed since then still counts under its old domain.",
+    );
+    const same = renderMarkdown(map, weightsAt("abc1234"));
+    expect(same).not.toContain("Weights were measured at");
+    expect(md).not.toContain("Weights were measured at");
   });
 
   it("orders the weight section: domains, then other lines, chunks by size then name", () => {

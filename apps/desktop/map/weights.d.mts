@@ -13,3 +13,5 @@ export function foldWeights(
   roots: { desktopSrc: string; core: string; advent: string },
   meta: { commit: string },
 ): Weights;
+
+export function orphanChunks(chunks: Array<{ file: string }>, emittedFiles: string[]): string[];

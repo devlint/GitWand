@@ -159,6 +159,20 @@ describe("scan: sources", () => {
     });
   });
 
+  it("takes <stem>-<topic>.test.ts for a test of <stem>, but never a longer stem", () => {
+    const s = run({
+      "src/composables/useGitWand.ts": "",
+      "src/composables/useStack.ts": "",
+      "src/composables/__tests__/useGitWand-bulk.test.ts": "",
+      "src/composables/__tests__/useStacksFlow.test.ts": "",
+    });
+    const t = Object.fromEntries(s.sources.map((f) => [f.path, f.test]));
+    expect(t).toEqual({
+      "composables/useGitWand.ts": true,
+      "composables/useStack.ts": false,
+    });
+  });
+
   it("does not take a test in another directory for the file's own", () => {
     const s = run({
       "src/utils/foo.ts": "",
@@ -180,14 +194,16 @@ describe("scan: sources", () => {
       "src/utils/x.ts": "",
       "src/workers/w.ts": "",
       "src/assets/a.svg": "",
+      "src/utils/u.ts": "",
       "src/utils/raw.txt": "",
       "src/utils/user.ts":
-        'import { x } from "./x.js";\nimport W from "../workers/w.ts?worker";\nimport r from "./raw.txt?raw";',
+        'import { x } from "./x.js";\nimport W from "../workers/w.ts?worker";\nimport r from "./raw.txt?raw";\nimport u from "./u.ts?url";',
     });
     const get = (p: string) => s.sources.find((f) => f.path === p)!;
     expect(get("utils/x.ts").eager).toEqual(["utils/user.ts"]);
     expect(get("workers/w.ts").eager).toEqual(["utils/user.ts"]);
     expect(get("utils/raw.txt").eager).toEqual(["utils/user.ts"]);
+    expect(get("utils/u.ts").eager).toEqual(["utils/user.ts"]);
   });
 
   it("finds an import after a regex literal containing a quote, and ignores a later comment", () => {

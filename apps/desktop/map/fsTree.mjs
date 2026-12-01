@@ -1,7 +1,9 @@
 /**
  * Reads the real desktop tree into the `Tree` shape `scan` consumes.
  *
- * @typedef {{ files: string[]; read(path: string): string }} Tree
+ * Types: see `fsTree.d.mts`.
+ *
+ * @typedef {import("./fsTree.mjs").Tree} Tree
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

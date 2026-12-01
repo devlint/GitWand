@@ -4,27 +4,14 @@
  * where. No filesystem access: it works on a `Tree`, so tests feed it an
  * object literal and `fsTree.mjs` feeds it the real thing.
  *
- * @typedef {{ files: string[]; read(path: string): string }} Tree
- * @typedef {{ route?: string; desktopOnly?: string }} RegistryEntry
- * @typedef {{
- *   findRegisteredCommands(libRs: string): string[];
- *   stripRustCommentsAndStrings(src: string): string;
- * }} Parse
- * @typedef {{
- *   path: string;
- *   kind: "component" | "composable" | "other";
- *   loc: number;
- *   test: boolean;
- *   eager: string[];
- *   lazy: string[];
- * }} SourceFile
- * @typedef {{
- *   name: string;
- *   module: string;
- *   registry: "route" | "gap" | "desktopOnly" | null;
- *   callers: string[];
- * }} Command
- * @typedef {{ sources: SourceFile[]; commands: Command[]; unregistered: string[] }} Scan
+ * Types: see `scan.d.mts`.
+ *
+ * @typedef {import("./scan.mjs").Tree} Tree
+ * @typedef {import("./scan.mjs").RegistryEntry} RegistryEntry
+ * @typedef {import("./scan.mjs").Parse} Parse
+ * @typedef {import("./scan.mjs").SourceFile} SourceFile
+ * @typedef {import("./scan.mjs").Command} Command
+ * @typedef {import("./scan.mjs").Scan} Scan
  */
 
 const FRONT = "src/";
@@ -260,7 +247,10 @@ export function scan(tree, registry, parse) {
       loc,
       test: [dir, dir ? `${dir}/__tests__` : "__tests__"].some((d) =>
         (testsByDir.get(d) ?? []).some(
-          (b) => b === `${stem}.test.ts` || (b.startsWith(`${stem}.`) && b.endsWith(".test.ts")),
+          // `<stem>.test.ts`, `<stem>.<x>.test.ts` or `<stem>-<topic>.test.ts`; the delimiter
+          // keeps `useStack` from matching `useStacksFlow.test.ts`.
+          (b) =>
+            b.endsWith(".test.ts") && (b.startsWith(`${stem}.`) || b.startsWith(`${stem}-`)),
         ),
       ),
       eager: [...(imp?.eager ?? [])].sort(),
