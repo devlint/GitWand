@@ -173,6 +173,27 @@ describe("scan: sources", () => {
     });
   });
 
+  it("does not credit <stem> with the test of a sibling source named <stem>-<topic>", () => {
+    const s = run({
+      "src/utils/backend.ts": "",
+      "src/utils/backend-gitea.ts": "",
+      "src/utils/__tests__/backend-gitea.test.ts": "",
+      "src/utils/__tests__/backend-merge.test.ts": "",
+    });
+    const t = Object.fromEntries(s.sources.map((f) => [f.path, f.test]));
+    // backend-merge has no source of its own, so its test counts for backend.ts.
+    expect(t).toEqual({ "utils/backend-gitea.ts": true, "utils/backend.ts": true });
+    const only = run({
+      "src/utils/backend.ts": "",
+      "src/utils/backend-gitea.ts": "",
+      "src/utils/__tests__/backend-gitea.test.ts": "",
+    });
+    expect(Object.fromEntries(only.sources.map((f) => [f.path, f.test]))).toEqual({
+      "utils/backend-gitea.ts": true,
+      "utils/backend.ts": false,
+    });
+  });
+
   it("does not take a test in another directory for the file's own", () => {
     const s = run({
       "src/utils/foo.ts": "",

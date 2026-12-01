@@ -231,12 +231,23 @@ export function scan(tree, registry, parse) {
     }
   }
 
+  /** directory of a source -> the stems of its sources */
+  const stemsByDir = new Map();
+  for (const p of sourcePaths) {
+    const slash = p.lastIndexOf("/");
+    const d = slash === -1 ? "" : p.slice(0, slash);
+    (stemsByDir.get(d) ?? stemsByDir.set(d, []).get(d)).push(p.slice(slash + 1).replace(/\.[^.]+$/, ""));
+  }
+
   const sources = sourcePaths.map((path) => {
     const text = read(FRONT + path);
     const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
     const stem = path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$/, "");
     const loc = text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
     const imp = importers.get(path);
+    // Sibling sources whose name extends this stem (`backend-gitea` for `backend`): a test named
+    // after one of them is that source's, not this one's.
+    const longer = (stemsByDir.get(dir) ?? []).filter((s) => s.startsWith(`${stem}-`));
     return /** @type {SourceFile} */ ({
       path,
       kind: path.endsWith(".vue")
@@ -250,7 +261,9 @@ export function scan(tree, registry, parse) {
           // `<stem>.test.ts`, `<stem>.<x>.test.ts` or `<stem>-<topic>.test.ts`; the delimiter
           // keeps `useStack` from matching `useStacksFlow.test.ts`.
           (b) =>
-            b.endsWith(".test.ts") && (b.startsWith(`${stem}.`) || b.startsWith(`${stem}-`)),
+            b.endsWith(".test.ts") &&
+            (b.startsWith(`${stem}.`) || b.startsWith(`${stem}-`)) &&
+            !longer.some((s) => b.startsWith(`${s}.`) || b.startsWith(`${s}-`)),
         ),
       ),
       eager: [...(imp?.eager ?? [])].sort(),
