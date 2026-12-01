@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `f1d8b575` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `5d0c0f52` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -205,7 +205,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 - Parity: git-log, git-show, git-blame, git-file-diff, git-bisect-status, git-rebase-onto, git-cherry-pick-wip.
 - `dev:web` proves: The Git Tree, file history, blame, interactive rebase, split commit, tags and a guided bisect (bisect.devserver.test.ts) on a real repository.
 - `dev:web` cannot prove: AI release notes, squash suggestions and blame context go through the dev-server's spawnSync provider call, which blocks its thread: responsiveness during a call is not representative.
-- Packaged app only: none
+- Packaged app only: None.
 
 ### Views
 
@@ -863,12 +863,12 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 ## Terminal (`terminal`)
 
-2 views, 1 composables, 6 other modules, 4 commands (0 without route), 4023 lines.
+2 views, 1 composable, 6 other modules, 4 commands (0 without route), 4023 lines.
 
 **Tests**
 
 - Unit: DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalEvents, terminalShortcuts, AgentIcon, paths.
-- Parity: none
+- Parity: None.
 - `dev:web` proves: A real PTY session through the dev-server's terminal routes: rendering, input, resize.
 - `dev:web` cannot prove: The Rust PTY and its exit events; long sessions and recovery after a freeze, v4.0's largest risk.
 - Packaged app only: ConPTY exit events on Windows (Real-machine checklist); an all-day session in the packaged app.
@@ -958,12 +958,12 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 ## Shell (`shell`)
 
-12 views, 9 composables, 1 other modules, 1 commands (0 without route), 14434 lines.
+12 views, 9 composables, 1 other module, 1 command (0 without route), 14434 lines.
 
 **Tests**
 
 - Unit: RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src.
-- Parity: none
+- Parity: None.
 - `dev:web` proves: The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.
 - `dev:web` cannot prove: The native macOS menu (useAppMenu), the native folder dialog, OS notifications, the updater.
 - Packaged app only: The updater and its manifest, the native menu, the folder dialog (#314), OS notifications.
@@ -1013,7 +1013,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 ## Shared (`shared`)
 
-4 views, 9 composables, 25 other modules, 1 commands (0 without route), 27244 lines.
+4 views, 9 composables, 25 other modules, 1 command (0 without route), 27244 lines.
 
 **Tests**
 
@@ -1111,7 +1111,7 @@ _Declared with `#[tauri::command]` but not in `generate_handler!`._
 
 ## `shared` files that break the rule
 
-_A file belongs in `shared` only when at least two domains other than `shell` import it. A report, not a CI failure._
+_A file belongs in `shared` only when at least two domains other than `shell` import it. This list is a report, not a failure. Files loaded through one loader or read only by tests (the locale dictionaries, the command registry) are expected here; each carries its reason as a comment in `map/domains.mjs`._
 
 - `components/ModalCloseButton.vue`
 - `directives/tooltip.ts`
