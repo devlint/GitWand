@@ -252,6 +252,8 @@ export const DOMAINS = {
       "git_unpushed_tags",
       // commands/read.rs
       "git_blame",
+      // A file's diff between two of its commits: only the file history
+      // viewer calls it, so it follows that viewer rather than the diff domain.
       "git_file_diff",
       "git_file_log",
       "git_file_log_pickaxe",
@@ -261,7 +263,7 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "CommitGraph.* (multi-select, bisect and stack menus, remote dedup), dagLayout, graphLayoutPin, useCommitSelection, useBisectStart, BisectBanner, useFileCompare, useFileHistoryLists, useFileHistoryCombine, useInteractiveRebase-pending-split; real-repo rebaseContinue.git.",
-      parity: "git-log, git-show, git-blame, git-bisect-status, git-rebase-onto, git-cherry-pick-wip.",
+      parity: "git-log, git-show, git-blame, git-file-diff, git-bisect-status, git-rebase-onto, git-cherry-pick-wip.",
       devWeb: "The Git Tree, file history, blame, interactive rebase, split commit, tags and a guided bisect (bisect.devserver.test.ts) on a real repository.",
       devWebCannot: "AI release notes, squash suggestions and blame context go through the dev-server's spawnSync provider call, which blocks its thread: responsiveness during a call is not representative.",
       packagedOnly: "none",
@@ -320,6 +322,8 @@ export const DOMAINS = {
     rustModules: ["commands/combined.rs"],
     commands: [
       // commands/ops.rs
+      // Opening a file outside GitWand: called from the diff viewer (and App)
+      // and the File Explorer, the two halves of the Files mode.
       "open_in_editor",
       "reveal_in_file_manager",
       // commands/read.rs
@@ -335,7 +339,7 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "DiffViewer-*, CommitDiffViewer.*, CombinedDiffBody*, FileExplorerPanel, FileTreePane, useLazyRepoTree, useFilePreview, useDiffEdit, useCodeMirror, useCombinedDiff, combined* utils, unifiedDiff, diffRange.",
-      parity: "git-diff, git-file-diff, git-combined-diff, git-file-lineage, diff-edit-roundtrip, read-file, list-repo-dir, write-failure, write-file-symlink.",
+      parity: "git-diff, git-combined-diff, git-file-lineage, diff-edit-roundtrip, read-file, list-repo-dir, write-failure, write-file-symlink.",
       devWeb: "Working-tree and commit diffs, combined diffs, the File Explorer tree, editing and saving a file.",
       devWebCannot: "The dev-server keeps CRLF in diff line content where Rust strips it, and combined @@@ header numbers differ (ROADMAP, 'One diff parser'); open_in_editor has no route (desktop only).",
       packagedOnly: "Reveal in Finder/Explorer and open in the external editor; read_file/write_file path checks against the real filesystem permissions.",
@@ -647,8 +651,6 @@ export const DOMAINS = {
     title: "Shell",
     files: [
       "App.vue",
-      // The frontend's agent notes: documentation of the frame.
-      "CLAUDE.md",
       "components/AppDock.vue",
       "components/AppHeader.vue",
       // The welcome screen with no repository open.
@@ -763,7 +765,7 @@ export const FATES = {
   "App.vue": { fate: "replace", by: "the workspace shell", reviewed: false },
   "components/AdventCard.vue": {
     fate: "remove",
-    note: "Lives only on the Dashboard, which goes. Re-home it (palette) only if the calendar is wanted next December.",
+    note: "Loss of function, maintainer's decision: the Git advent calendar card shipped in v3.13.3 lives only on the Dashboard and goes with it. Alternative: re-home it to the palette if the calendar is wanted next December.",
     reviewed: false,
   },
   "components/AgentIcon.vue": { fate: "keep", note: "Follows the terminal into the Session mode and the task rows.", reviewed: false },
@@ -815,20 +817,31 @@ export const FATES = {
   "components/CommitDiffViewer.vue": { fate: "keep", note: "Follows the graph instrument.", reviewed: false },
   "components/CommitGraph.vue": { fate: "rehome", to: "instrument", note: "The graph instrument: every task's branch against the target.", reviewed: false },
   "components/CommitLog.vue": { fate: "remove", note: "Nothing imports it (the Git Tree replaced it).", reviewed: false },
-  "components/CommitReviewDecisionModal.vue": { fate: "keep", note: "Commit Review is a gate at the Git boundary.", reviewed: false },
-  "components/CommitReviewModal.vue": { fate: "keep", note: "Commit Review is a gate at the Git boundary.", reviewed: false },
+  "components/CommitReviewDecisionModal.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "Commit Review is a gate at the Git boundary; its findings are shown with the guardrails instrument.",
+    reviewed: false,
+  },
+  "components/CommitReviewModal.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "Commit Review is a gate at the Git boundary; its findings are shown with the guardrails instrument.",
+    reviewed: false,
+  },
   "components/ConflictAlert.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
   "components/CreateIssueModal.vue": { fate: "rehome", to: "palette", note: "New issue is a palette action.", reviewed: false },
   "components/DashboardView.vue": {
     fate: "remove",
-    note: "Guess: the repository view is no longer a destination and the centre always shows a task; its log, contributors and README are not re-homed.",
+    note: "Loss of function, maintainer's decision: the repository view is no longer a destination and the centre always shows a task, so the dashboard's log, contributors and README panels have no v4 home in this proposal. Alternative: rehome to instrument as a repository overview.",
     reviewed: false,
   },
   "components/DiffViewer.vue": { fate: "rehome", to: "files", reviewed: false },
   "components/EditCommitOverlay.vue": { fate: "keep", note: "Follows the graph and the rebase editor.", reviewed: false },
   "components/EmptyState.vue": {
-    fate: "remove",
-    note: "The centre is never empty: there is always a selected task, no \"select something\" screen.",
+    fate: "replace",
+    by: "the workspace's no-repository screen",
+    note: "The no-repository welcome survives in v4: open folder / path and clone move to the task sidebar (with FolderPicker and CloneModal), recent folders with them, fork to the palette (ForkModal).",
     reviewed: false,
   },
   "components/FileExplorerPanel.vue": { fate: "rehome", to: "files", reviewed: false },
@@ -920,7 +933,12 @@ export const FATES = {
     note: "Guess: the monorepo scope narrows the Files tree.",
     reviewed: false,
   },
-  "components/SecretsFindingsModal.vue": { fate: "keep", note: "The secrets scan is a gate at commit.", reviewed: false },
+  "components/SecretsFindingsModal.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "The secrets scan is a gate at the Git boundary; its findings are shown with the guardrails instrument.",
+    reviewed: false,
+  },
   "components/SettingsAccountsTab.vue": { fate: "rehome", to: "settings", reviewed: false },
   "components/SettingsMcpTab.vue": { fate: "rehome", to: "settings", reviewed: false },
   "components/SettingsPanel.vue": {
@@ -950,7 +968,12 @@ export const FATES = {
   "components/UndoToast.vue": { fate: "keep", reviewed: false },
   "components/UpdateModal.vue": { fate: "keep", reviewed: false },
   "components/WorkspacePanel.vue": { fate: "remove", note: "Nothing imports it.", reviewed: false },
-  "components/WorktreeHookTrustModal.vue": { fate: "keep", reviewed: false },
+  "components/WorktreeHookTrustModal.vue": {
+    fate: "rehome",
+    to: "instrument",
+    note: "Trusting a repository's worktree commands is a guardrail; asked and revisited from the guardrails instrument.",
+    reviewed: false,
+  },
   "components/WorktreeManager.vue": { fate: "replace", by: "the worktrees view", reviewed: false },
   "components/WorktreeRemoveDialog.vue": { fate: "keep", reviewed: false },
   "components/header/BranchDeleteModal.vue": { fate: "keep", reviewed: false },

@@ -240,6 +240,15 @@ describe("scan: sources", () => {
     ]);
   });
 
+  it("leaves out Markdown files: notes are not sources", () => {
+    const s = run({
+      "src/CLAUDE.md": "# notes",
+      "src/components/README.md": "# readme",
+      "src/components/A.vue": "",
+    });
+    expect(s.sources.map((f) => f.path)).toEqual(["components/A.vue"]);
+  });
+
   it("normalises backslash paths", () => {
     const s = run({ "src\\components\\A.vue": "" });
     expect(s.sources[0]!.path).toBe("components/A.vue");

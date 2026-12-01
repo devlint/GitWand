@@ -41,13 +41,14 @@ function isTestFile(rel) {
 }
 
 /**
- * Not a source: tests, declarations, test scaffolding, assets and locale JSON
- * (locale `.ts` files stay).
+ * Not a source: tests, declarations, test scaffolding, assets, locale JSON
+ * (locale `.ts` files stay) and Markdown notes (`src/CLAUDE.md`).
  * @param {string} rel path relative to src
  */
 function isSource(rel) {
   if (isTestFile(rel)) return false;
   if (rel.endsWith(".d.ts")) return false;
+  if (rel.endsWith(".md")) return false;
   if (rel === "test-setup.ts" || rel.startsWith("test-utils/")) return false;
   if (rel.startsWith("assets/")) return false;
   if (rel.startsWith("locales/") && rel.endsWith(".json")) return false;
