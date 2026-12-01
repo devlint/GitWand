@@ -1,0 +1,150 @@
+<script setup lang="ts">
+/**
+ * The task sidebar: one group per open repository, one row per worktree, and
+ * the footer actions. Presentational: every action goes up as an event.
+ */
+import TaskRow from "./TaskRow.vue";
+import { tw } from "../utils/workspaceStrings";
+import type { SessionSummary } from "./taskSummary";
+import type { TaskGroup } from "./useTasks";
+
+defineProps<{
+  groups: TaskGroup[];
+  selected: string | null;
+  /** Keyed by task path (a path listed in two groups has one summary). */
+  summaries: Record<string, SessionSummary>;
+}>();
+
+const emit = defineEmits<{
+  select: [path: string];
+  "new-task": [repoPath: string];
+  "close-repo": [repoPath: string];
+  "open-repo": [];
+  settings: [];
+  classic: [];
+}>();
+
+const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
+</script>
+
+<template>
+  <nav class="ws-sidebar" :aria-label="tw('tasks')">
+    <div class="ws-sidebar__groups">
+      <section v-for="group in groups" :key="group.repoPath" class="ws-group" :data-repo="group.repoPath">
+        <header class="ws-group__head">
+          <span class="ws-group__name">{{ group.name }}</span>
+          <button
+            type="button"
+            class="btn btn--icon ws-group__action"
+            v-tooltip="tw('newTask')"
+            @click="emit('new-task', group.repoPath)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="btn btn--icon ws-group__action"
+            v-tooltip="tw('closeRepo')"
+            @click="emit('close-repo', group.repoPath)"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </header>
+        <ul class="ws-group__tasks">
+          <li v-for="task in group.tasks" :key="group.repoPath + '\n' + task.path">
+            <TaskRow
+              :task="task"
+              :selected="task.path === selected"
+              :summary="summaries[task.path] ?? NO_SESSION"
+              @click="emit('select', task.path)"
+            />
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <footer class="ws-sidebar__footer">
+      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action" @click="emit('open-repo')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        </svg>
+        {{ tw("openRepo") }}
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action" @click="emit('settings')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+        </svg>
+        {{ tw("settings") }}
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action ws-sidebar__classic" @click="emit('classic')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+        {{ tw("backToClassic") }}
+      </button>
+    </footer>
+  </nav>
+</template>
+
+<style scoped>
+.ws-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--color-bg-secondary);
+}
+.ws-sidebar__groups {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.ws-group__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1) var(--space-2) var(--space-4);
+}
+.ws-group__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+.ws-group__action {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+}
+.ws-group__tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.ws-sidebar__footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+.ws-sidebar__action {
+  justify-content: flex-start;
+  width: 100%;
+}
+</style>

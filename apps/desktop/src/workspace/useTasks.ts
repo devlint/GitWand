@@ -265,3 +265,9 @@ export function useTasks(): ReturnType<typeof createTasks> {
   }
   return singleton;
 }
+
+/** Drops the singleton (it stops following the open repositories). Tests only. */
+export function __resetTasksForTests(): void {
+  singleton?.stop();
+  singleton = null;
+}

@@ -1,5 +1,5 @@
 import { onBeforeUnmount, onMounted } from "vue";
-import { IS_MAC } from "../utils/vt/DomTerminal";
+import { IS_MAC } from "../utils/platform";
 import { resolveTerminalShortcut, useTerminalSessions, type TerminalShortcut } from "../composables/useTerminalSessions";
 import type { TaskGroup } from "./useTasks";
 

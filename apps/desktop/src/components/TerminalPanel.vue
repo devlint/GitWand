@@ -1,3 +1,11 @@
+<script lang="ts">
+// Re-exported for the workspace shell, which loads them from this chunk
+// (workspace/terminalChunk.ts): a second static importer would split them into
+// a chunk of their own, and the main chunk would grow by its name.
+export { default as TerminalSurface } from "./terminal/TerminalSurface.vue";
+export { default as AgentIcon } from "./AgentIcon.vue";
+</script>
+
 <script setup lang="ts">
 /**
  * The classic terminal overlay: floating / bottom / fullscreen chrome around

@@ -1,0 +1,353 @@
+// @vitest-environment jsdom
+/**
+ * The workspace shell (sidebar + Session mode), mounted the way `main.ts`
+ * mounts it: `createGitWandApp(WorkspaceShell)`. `utils/backend` is mocked
+ * (no git behaviour is under test, only the shell's wiring): `/r1` lists two
+ * worktrees, `/r2` one; `terminalOpen` hands out increasing session ids and
+ * keeps each session's output and exit callbacks so a test can drive them.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { nextTick, type App } from "vue";
+
+const h = vi.hoisted(() => ({
+  nextSession: 100,
+  outputs: new Map<number, (chunk: string) => void>(),
+  exits: new Map<number, (code: number | null) => void>(),
+}));
+
+vi.mock("../../utils/backend", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../utils/backend")>();
+  return {
+    ...real,
+    isTauri: () => false,
+    setGitConfig: vi.fn(async () => {}),
+    gitWorktreeList: vi.fn(),
+    terminalOpen: vi.fn(),
+    terminalWrite: vi.fn(async () => {}),
+    terminalResize: vi.fn(async () => {}),
+    terminalClose: vi.fn(async () => {}),
+    watchRepoStart: vi.fn(async () => 1),
+    watchRepoStop: vi.fn(async () => {}),
+    clipboardReadText: vi.fn(async () => ""),
+    clipboardWriteText: vi.fn(async () => {}),
+    openExternalUrl: vi.fn(async () => {}),
+  };
+});
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+
+import WorkspaceShell from "../WorkspaceShell.vue";
+import { createGitWandApp } from "../../bootstrap";
+import { __resetTasksForTests } from "../useTasks";
+import { useRepoTabs } from "../../composables/useRepoTabs";
+import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
+import { __resetOutputForTests } from "../../composables/terminalOutput";
+import { gitWorktreeList, terminalClose, terminalOpen, type WorktreeEntry } from "../../utils/backend";
+import { switchInterface } from "../../utils/interfaceSwitchAction";
+import { IS_MAC } from "../../utils/platform";
+import { tw } from "../../utils/workspaceStrings";
+
+const FEAT = "/wt/r1-feat";
+
+function entry(path: string, branch: string, isMain: boolean): WorktreeEntry {
+  return {
+    path,
+    branch,
+    head: `${branch}0123456789`,
+    is_main: isMain,
+    is_locked: false,
+    lock_reason: null,
+    is_bare: false,
+    is_prunable: false,
+    prunable_reason: null,
+  };
+}
+
+/** The linked worktree is listed first: the sidebar still puts main first. */
+const LISTINGS: Record<string, WorktreeEntry[]> = {
+  "/r1": [entry(FEAT, "feat", false), entry("/r1", "main", true)],
+  "/r2": [entry("/r2", "dev", true)],
+};
+
+let frames: FrameRequestCallback[] = [];
+function paint() {
+  const run = frames;
+  frames = [];
+  for (const f of run) f(0);
+}
+
+let app: App | null = null;
+let container: HTMLElement;
+
+function openRepos(paths: string[]) {
+  const repoTabs = useRepoTabs();
+  for (const t of [...repoTabs.tabs.value]) repoTabs.closeTab(t.id);
+  for (const p of paths) repoTabs.openTab(p);
+}
+
+beforeEach(() => {
+  __resetTasksForTests();
+  __resetForTests();
+  __resetOutputForTests();
+  vi.clearAllMocks();
+  localStorage.clear();
+  h.outputs.clear();
+  h.exits.clear();
+  vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => LISTINGS[cwd] ?? []);
+  vi.mocked(terminalOpen).mockImplementation(async (_cwd, opts, onOutput) => {
+    const id = h.nextSession++;
+    h.outputs.set(id, onOutput);
+    if (opts.onExit) h.exits.set(id, opts.onExit);
+    return id;
+  });
+  openRepos(["/r1", "/r2"]);
+  frames = [];
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(48);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    width: 8 * 64, height: 16, left: 0, top: 0, right: 8 * 64, bottom: 16, x: 0, y: 0, toJSON() {},
+  } as DOMRect);
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  container?.remove();
+  document.body.innerHTML = "";
+  __resetTasksForTests();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function settle() {
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+  }
+  paint();
+}
+
+async function mountShell() {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  app = createGitWandApp(WorkspaceShell);
+  app.mount(container);
+  // The body is a lazy chunk of the shell, as are the terminal surfaces.
+  await vi.waitFor(() => expect(container.querySelector(".ws-body")).not.toBeNull(), { timeout: 5000 });
+  await settle();
+}
+
+const groups = () => [...container.querySelectorAll<HTMLElement>(".ws-group")];
+const group = (repo: string) => container.querySelector<HTMLElement>(`.ws-group[data-repo="${repo}"]`)!;
+const rows = (el: ParentNode = container) => [...el.querySelectorAll<HTMLElement>(".ws-row")];
+const row = (path: string) => container.querySelector<HTMLElement>(`.ws-row[data-path="${path}"]`)!;
+const rowLabel = (el: HTMLElement) => el.querySelector(".ws-row__label")!.textContent!.trim();
+const surface = (path: string) => container.querySelector<HTMLElement>(`.tp-surface[data-scope="${path}"]`);
+const selectedPath = () => container.querySelector<HTMLElement>('.ws-row[aria-current="true"]')?.dataset.path;
+const centre = () => container.querySelector<HTMLElement>(".ws-centre")!;
+
+async function select(path: string) {
+  row(path).click();
+  await settle();
+}
+
+async function launchShell() {
+  const path = selectedPath()!;
+  container.querySelector<HTMLElement>('.ws-launcher [data-launch="shell"]')!.click();
+  await vi.waitFor(() => expect(surface(path)?.querySelector(".tp__host")).toBeTruthy(), { timeout: 5000 });
+  await settle();
+}
+
+const taskKey = (): KeyboardEventInit =>
+  IS_MAC
+    ? { key: "ArrowDown", metaKey: true, altKey: true, bubbles: true, cancelable: true }
+    : { key: "ArrowDown", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true };
+const termKey = (): KeyboardEventInit => ({ key: "t", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true });
+
+describe("WorkspaceShell", () => {
+  it("lists a row per worktree under its repository, main first", async () => {
+    await mountShell();
+    expect(groups().map((g) => g.querySelector(".ws-group__name")!.textContent!.trim())).toEqual(["r1", "r2"]);
+    expect(rows(group("/r1")).map(rowLabel)).toEqual(["main", "feat"]);
+    expect(rows(group("/r2")).map(rowLabel)).toEqual(["dev"]);
+    expect(selectedPath()).toBe("/r1");
+  });
+
+  it("with no repository open, the centre holds only the open-repository action and no sidebar row", async () => {
+    openRepos([]);
+    await mountShell();
+    expect(rows()).toHaveLength(0);
+    const buttons = [...centre().querySelectorAll("button")];
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].textContent!.trim()).toBe(tw("openRepo"));
+    expect(centre().querySelector(".ws-launcher")).toBeNull();
+  });
+
+  it("a task with no session shows the launcher and opens no terminal", async () => {
+    await mountShell();
+    await select(FEAT);
+    expect(selectedPath()).toBe(FEAT);
+    expect(centre().querySelector(".ws-launcher")).not.toBeNull();
+    expect(container.querySelector(".tp-surface")).toBeNull();
+    expect(terminalOpen).not.toHaveBeenCalled();
+  });
+
+  it("the launcher's shell button opens a session in the task's worktree", async () => {
+    await mountShell();
+    await select(FEAT);
+    await launchShell();
+    expect(terminalOpen).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(terminalOpen).mock.calls[0][0]).toBe(FEAT);
+    expect(vi.mocked(terminalOpen).mock.calls[0][1].agent).toBeUndefined();
+    expect(useTerminalSessions().tabsFor(FEAT)).toHaveLength(1);
+    expect(surface(FEAT)).not.toBeNull();
+    expect(centre().querySelector(".ws-launcher")).toBeNull();
+  });
+
+  it("sessions keep running across a task switch and the first task's surface stays mounted, hidden", async () => {
+    await mountShell();
+    await launchShell();
+    const a = surface("/r1")!;
+    expect(a).not.toBeNull();
+    await select(FEAT);
+    expect(surface("/r1")).toBe(a);
+    expect(a.style.display).toBe("none");
+    expect(centre().querySelector(".ws-launcher")).not.toBeNull();
+    await select("/r1");
+    expect(surface("/r1")).toBe(a);
+    expect(a.style.display).toBe("");
+    expect(terminalClose).not.toHaveBeenCalled();
+    expect(useTerminalSessions().tabsFor("/r1")[0].alive).toBe(true);
+  });
+
+  it("output to a task that is not selected lights its unread dot; selecting it clears the dot", async () => {
+    await mountShell();
+    await launchShell();
+    const sessionId = useTerminalSessions().tabsFor("/r1")[0].sessionId;
+    await select(FEAT);
+    expect(row("/r1").querySelector(".ws-row__unread")).toBeNull();
+    h.outputs.get(sessionId)!("build done\r\n");
+    await settle();
+    expect(row("/r1").querySelector(".ws-row__unread")).not.toBeNull();
+    await select("/r1");
+    expect(row("/r1").querySelector(".ws-row__unread")).toBeNull();
+    expect(useTerminalSessions().tabsFor("/r1")[0].hasUnread).toBe(false);
+  });
+
+  it("the live count on a row follows the task's alive tabs", async () => {
+    await mountShell();
+    await launchShell();
+    container.querySelector<HTMLElement>(".tp__new")!.click();
+    await settle();
+    container.querySelector<HTMLElement>(".tp__menu-item")!.click();
+    await settle();
+    const live = () => row("/r1").querySelector(".ws-row__live")?.textContent?.trim();
+    expect(live()).toBe("2");
+    const [first, second] = useTerminalSessions().tabsFor("/r1");
+    h.exits.get(first.sessionId)!(0);
+    await settle();
+    expect(live()).toBe("1");
+    h.exits.get(second.sessionId)!(0);
+    await settle();
+    expect(live()).toBeUndefined();
+  });
+
+  it("Cmd+Alt+ArrowDown (mac) selects the next task even when a terminal has focus", async () => {
+    await mountShell();
+    await launchShell();
+    const host = surface("/r1")!.querySelector<HTMLElement>(".tp__host")!;
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(useTerminalSessions().terminalFocused.value).toBe(true);
+    const ev = new KeyboardEvent("keydown", taskKey());
+    host.dispatchEvent(ev);
+    await settle();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(selectedPath()).toBe(FEAT);
+  });
+
+  it("Cmd+T with the terminal focused opens a tab in the selected task, not in another", async () => {
+    await mountShell();
+    await launchShell();
+    await select(FEAT);
+    await launchShell();
+    const host = surface(FEAT)!.querySelector<HTMLElement>(".tp__host")!;
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    host.dispatchEvent(new KeyboardEvent("keydown", termKey()));
+    await settle();
+    const s = useTerminalSessions();
+    expect(s.tabsFor(FEAT)).toHaveLength(2);
+    expect(s.tabsFor("/r1")).toHaveLength(1);
+    const calls = vi.mocked(terminalOpen).mock.calls;
+    expect(calls[calls.length - 1][0]).toBe(FEAT);
+  });
+
+  it("closing a repository with live sessions asks first; confirming closes them and removes the group", async () => {
+    await mountShell();
+    await select("/r2");
+    await launchShell();
+    const sessionId = useTerminalSessions().tabsFor("/r2")[0].sessionId;
+    group("/r2").querySelector<HTMLElement>(`[aria-label="${tw("closeRepo")}"]`)!.click();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>("[role=alertdialog]");
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain(tw("preview.sessionsWarningOne"));
+    expect(group("/r2")).not.toBeNull();
+    expect(terminalClose).not.toHaveBeenCalled();
+    dialog!.querySelector<HTMLElement>(".bm-btn--danger")!.click();
+    await settle();
+    expect(document.querySelector("[role=alertdialog]")).toBeNull();
+    expect(group("/r2")).toBeNull();
+    expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["/r1"]);
+    expect(terminalClose).toHaveBeenCalledWith(sessionId);
+    expect(useTerminalSessions().tabsFor("/r2")).toHaveLength(0);
+  });
+
+  it("back to classic with live sessions asks first; cancelling leaves the setting and the sessions untouched", async () => {
+    await mountShell();
+    await launchShell();
+    const storedBefore = localStorage.getItem("gitwand-settings");
+    container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>("[role=alertdialog]");
+    expect(dialog).not.toBeNull();
+    expect(dialog!.querySelector(".bm-btn--danger")!.textContent!.trim()).toBe(tw("preview.reload"));
+    dialog!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+    await settle();
+    expect(document.querySelector("[role=alertdialog]")).toBeNull();
+    expect(switchInterface).not.toHaveBeenCalled();
+    expect(localStorage.getItem("gitwand-settings")).toBe(storedBefore);
+    expect(useTerminalSessions().liveCount()).toBe(1);
+    expect(terminalClose).not.toHaveBeenCalled();
+  });
+
+  it("back to classic with no live session switches at once", async () => {
+    await mountShell();
+    container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click();
+    await settle();
+    expect(document.querySelector("[role=alertdialog]")).toBeNull();
+    expect(switchInterface).toHaveBeenCalledWith(false);
+  });
+
+  it("a failing worktree listing shows the repository with one row carrying the error", async () => {
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => {
+      if (cwd === "/r2") throw new Error("not a git repository");
+      return LISTINGS[cwd] ?? [];
+    });
+    await mountShell();
+    const r2 = rows(group("/r2"));
+    expect(r2).toHaveLength(1);
+    expect(r2[0].querySelector(".ws-row__warn")).not.toBeNull();
+    r2[0].dispatchEvent(new MouseEvent("mouseenter"));
+    expect(document.querySelector(".gw-tooltip")?.textContent).toContain("not a git repository");
+  });
+});
