@@ -17,6 +17,49 @@ describe("useTerminalSessions", () => {
     vi.clearAllMocks();
   });
 
+  // The workspace's `tabsOf` (WorkspaceBody.vue) relies on it: a task whose
+  // scope broke it would have running tabs and no surface.
+  it("a scope has an active tab exactly when it has tabs, after every operation", async () => {
+    const s = useTerminalSessions();
+    const scopes = ["/repo/a", "/repo/b"];
+    const check = (step: string) => {
+      for (const scope of scopes) {
+        expect(s.activeTabId(scope) === null, `${step} — ${scope}`).toBe(s.tabsFor(scope).length === 0);
+      }
+    };
+    check("start");
+    const a1 = await s.openTab("/repo/a", "/repo/a", () => {});
+    check("open a1");
+    const a2 = await s.openTab("/repo/a", "/wt/x", () => {});
+    check("open a2");
+    await s.openTab("/repo/b", "/wt/x/sub", () => {});
+    check("open b1");
+    await expect(
+      s.openTab("/repo/a", "/repo/a", () => {}, { spawn: async () => Promise.reject(new Error("spawn failed")) }),
+    ).rejects.toThrow("spawn failed");
+    check("failed spawn next to tabs");
+    await expect(
+      s.openTab("/repo/c", "/repo/c", () => {}, { spawn: async () => Promise.reject(new Error("spawn failed")) }),
+    ).rejects.toThrow("spawn failed");
+    scopes.push("/repo/c");
+    check("failed spawn in an empty scope");
+    await s.closeTab("/repo/a", a1.id);
+    check("close a background tab");
+    s.setActive("/repo/a", a2.id);
+    await s.closeTab("/repo/a", a2.id);
+    check("close the last tab");
+    await s.openTab("/repo/a", "/repo/a", () => {});
+    await s.openTab("/repo/a", "/wt/x", () => {});
+    check("reopen");
+    await s.disposeCwd("/wt/x");
+    check("disposeCwd across scopes");
+    await s.disposeScope("/repo/a");
+    check("disposeScope");
+    await s.openTab("/repo/b", "/repo/b", () => {});
+    await s.disposeAll();
+    check("disposeAll");
+  });
+
   it("scope les onglets par repoPath", async () => {
     const s = useTerminalSessions();
     await s.openTab("/repo/a", "/repo/a", () => {});

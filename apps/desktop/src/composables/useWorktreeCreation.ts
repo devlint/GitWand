@@ -142,7 +142,11 @@ export function createWorktreeCreation(deps: WorktreeCreationDeps): WorktreeCrea
 
 let runner: SetupRunner | null = null;
 
-/** App.vue registers how a setup tab is opened (it owns the terminal panel). */
+/**
+ * The mounted interface registers how a setup tab is opened: App.vue (the
+ * classic terminal panel) or the workspace body (the task's surface). Only
+ * one of them is mounted at a time.
+ */
 export function registerSetupRunner(r: SetupRunner): void {
   runner = r;
 }

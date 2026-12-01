@@ -23,7 +23,6 @@ import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import { isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { switchInterface } from "../utils/interfaceSwitchAction";
 import { tw } from "../utils/workspaceStrings";
-import NewTaskDialog from "./NewTaskDialog.vue";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskLabel } from "./taskLabel";
@@ -41,6 +40,7 @@ const emit = defineEmits<{ ready: [] }>();
 const SettingsPanel = defineAsyncComponent(() => import("../components/SettingsPanel.vue"));
 const FolderPicker = defineAsyncComponent(() => import("../components/FolderPicker.vue"));
 const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
+const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 
 const { t } = useI18n();
 const { settings } = useSettings();
@@ -287,6 +287,8 @@ async function closeRepo(repoPath: string) {
     });
     if (!ok) return;
   }
+  // A request to select it once listed ends with it.
+  if (selectWhenListed.value === repoPath) selectWhenListed.value = null;
   const tab = repoTabs.tabs.value.find((t) => t.path === repoPath);
   if (tab) repoTabs.closeTab(tab.id);
 }
@@ -359,7 +361,7 @@ async function backToClassic() {
       :selected-repo="selected?.repoPath ?? null"
       :loading="loadingRepos"
       :summaries="summaries"
-      @select="tasks.select"
+      @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
       @close-repo="closeRepo"
       @open-repo="openRepo"

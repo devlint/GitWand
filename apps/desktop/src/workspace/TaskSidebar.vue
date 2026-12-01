@@ -21,7 +21,8 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
-  select: [path: string];
+  /** `repoPath`: the group the row is in (a worktree two repositories list has a row in each). */
+  select: [path: string, repoPath: string];
   "new-task": [repoPath: string];
   "close-repo": [repoPath: string];
   "open-repo": [];
@@ -66,7 +67,7 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
               :task="task"
               :selected="task.path === selected && group.repoPath === selectedRepo"
               :summary="summaries[task.path] ?? NO_SESSION"
-              @click="emit('select', task.path)"
+              @click="emit('select', task.path, group.repoPath)"
             />
           </li>
         </ul>

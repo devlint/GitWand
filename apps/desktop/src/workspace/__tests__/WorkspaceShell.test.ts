@@ -495,6 +495,30 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(group("/r2")).toBeNull();
   });
 
+  it("a repository closed before its listing returned does not take the selection when it is open again later", async () => {
+    await mountShell();
+    // /r3's listings wait for the test.
+    const held: Array<() => void> = [];
+    vi.mocked(gitWorktreeList).mockImplementation((cwd: string) =>
+      cwd === "/r3"
+        ? new Promise((resolve) => held.push(() => resolve(LISTINGS["/r3"])))
+        : Promise.resolve(LISTINGS[cwd] ?? []),
+    );
+    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+    await settle();
+    group("/r3").querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r3")}"]`)!.click();
+    await settle();
+    await select(FEAT);
+    // Opened again by something other than "Open repository" (no new request to select it).
+    useRepoTabs().openTab("/r3");
+    await settle();
+    for (const release of held) release();
+    await settle();
+    expect(rows(group("/r3")).map(rowLabel)).toEqual(["trunk", "x"]);
+    expect(selectedPath()).toBe(FEAT);
+  });
+
   it("a worktree listed under two repositories is shown selected in one row only", async () => {
     vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) =>
       cwd === "/r2" ? [entry("/r2", "dev", true), entry(FEAT, "feat", false)] : LISTINGS[cwd] ?? [],
@@ -506,6 +530,22 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(current).toHaveLength(1);
     expect(current[0].closest(".ws-group")!.getAttribute("data-repo")).toBe("/r1");
     expect(container.querySelectorAll(".ws-row--selected")).toHaveLength(1);
+  });
+
+  it("a worktree listed under two repositories, clicked in the second group, is highlighted there", async () => {
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) =>
+      cwd === "/r2" ? [entry("/r2", "dev", true), entry(FEAT, "feat", false)] : LISTINGS[cwd] ?? [],
+    );
+    await mountShell();
+    group("/r2").querySelector<HTMLElement>(`.ws-row[data-path="${FEAT}"]`)!.click();
+    await settle();
+    const current = container.querySelectorAll('.ws-row[aria-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0].closest(".ws-group")!.getAttribute("data-repo")).toBe("/r2");
+    // And back to the first group's row.
+    group("/r1").querySelector<HTMLElement>(`.ws-row[data-path="${FEAT}"]`)!.click();
+    await settle();
+    expect(container.querySelector('.ws-row[aria-current="true"]')!.closest(".ws-group")!.getAttribute("data-repo")).toBe("/r1");
   });
 
   it("opening a new repository lists it once and selects its main task", async () => {

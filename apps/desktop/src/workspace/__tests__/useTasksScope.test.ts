@@ -30,6 +30,7 @@ describe("createTasks built inside a component", () => {
           repos,
           list: async (p) => [main(p)],
           disposeScope,
+          hasSessions: () => false,
           storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
           emptyMessage: () => "EMPTY",
         });

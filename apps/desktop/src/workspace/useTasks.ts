@@ -1,7 +1,7 @@
 import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from "vue";
 import { gitWorktreeList, type WorktreeEntry } from "../utils/backend";
-import { useRepoTabs } from "../composables/useRepoTabs";
 import { tw } from "../utils/workspaceStrings";
+import { useRepoTabs } from "../composables/useRepoTabs";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { samePath } from "./paths";
 
@@ -83,20 +83,26 @@ export function createTasks(deps: {
   repos: Ref<readonly { path: string; name: string }[]>;
   list: (repoPath: string) => Promise<WorktreeEntry[]>;
   disposeScope: (path: string) => Promise<void>;
+  /** Whether terminal tabs are listed under `path` (their sessions must not be closed by a re-spelling). */
+  hasSessions: (path: string) => boolean;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** Shown as the main task's error when a listing has no usable entry (translated by the caller). */
   emptyMessage: () => string;
 }): {
   groups: Ref<TaskGroup[]>;
   selected: ComputedRef<Task | null>;
-  /** `refresh: false` when the task's repository has just been listed (default: list it again). */
-  select(path: string, opts?: { refresh?: boolean }): void;
+  /**
+   * `refresh: false` when the task's repository has just been listed (default:
+   * list it again). `repoPath`: the group the path was picked in, for a
+   * worktree two open repositories list (default: the first that lists it).
+   */
+  select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void;
   refresh(repoPath: string): Promise<void>;
   refreshAll(): Promise<void>;
   /** Stops following `deps.repos` (tests, teardown). */
   stop(): void;
 } {
-  const { repos, list, disposeScope, storage, emptyMessage } = deps;
+  const { repos, list, disposeScope, hasSessions, storage, emptyMessage } = deps;
   // Detached: the singleton outlives the component that happens to build it first.
   const scope = effectScope(true);
 
@@ -125,10 +131,17 @@ export function createTasks(deps: {
     }
   }
 
+  /** The group listing `path`: `repo` when it does (a worktree two repositories list), else the first. */
+  function groupOf(path: string, repo: string | null | undefined): TaskGroup | undefined {
+    const lists = (g: TaskGroup) => g.tasks.some((t) => t.path === path);
+    return groups.value.find((g) => g.repoPath === repo && lists(g)) ?? groups.value.find(lists);
+  }
+
   const selected = scope.run(() =>
     computed<Task | null>(() => {
       const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
-      return groups.value.flatMap((g) => g.tasks).find((t) => t.path === path) ?? null;
+      if (path === null) return null;
+      return groupOf(path, wantedRepo.value)?.tasks.find((t) => t.path === path) ?? null;
     }),
   )!;
 
@@ -143,7 +156,7 @@ export function createTasks(deps: {
     if (wanted.value !== null && !wantedListed && gs.some((g) => g.tasks.every(isFallback))) return;
     const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
     if (path === null) return;
-    const repo = groups.value.find((g) => g.tasks.some((t) => t.path === path))?.repoPath ?? null;
+    const repo = groupOf(path, wantedRepo.value)?.repoPath ?? null;
     wanted.value = path;
     wantedRepo.value = repo;
     persist(path);
@@ -198,7 +211,16 @@ export function createTasks(deps: {
       return;
     }
 
+    // The main worktree listed under another spelling than the task that has
+    // sessions (a symlinked folder: the tab, or a fallback task, is on the
+    // link, git prints the real path): keep the spelling that has sessions,
+    // or they would be closed as a task that is gone.
     const before = groups.value;
+    const was = before.find((g) => g.repoPath === repoPath)?.tasks.find((t) => t.isMain);
+    const main = tasks.find((t) => t.isMain);
+    if (was && main && main.path !== was.path && !tasks.some((t) => t.path === was.path) && hasSessions(was.path)) {
+      tasks = tasks.map((t) => (t === main ? { ...t, path: was.path } : t));
+    }
     const byRepo = new Map(before.map((g) => [g.repoPath, g]));
     byRepo.set(repoPath, { repoPath, name: "", tasks });
     setGroups(byRepo);
@@ -215,8 +237,8 @@ export function createTasks(deps: {
     await Promise.all(repos.value.map((r) => refresh(r.path)));
   }
 
-  function select(path: string, opts?: { refresh?: boolean }): void {
-    const group = groups.value.find((g) => g.tasks.some((t) => t.path === path));
+  function select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void {
+    const group = groupOf(path, opts?.repoPath);
     if (!group) return; // not a task we know: nothing changes, nothing is stored
     wanted.value = path;
     wantedRepo.value = group.repoPath;
@@ -230,20 +252,20 @@ export function createTasks(deps: {
   let known = new Set(repos.value.map((r) => r.path));
   scope.run(() =>
     watch(
-    () => key(repos.value),
-    () => {
-      const now = new Set(repos.value.map((r) => r.path));
-      const before = groups.value;
-      const removed = [...known].filter((p) => !now.has(p));
-      const added = [...now].filter((p) => !known.has(p));
-      known = now;
-      for (const p of removed) latest.delete(p);
-      setGroups(new Map(before.map((g) => [g.repoPath, g])));
-      commitSelection();
-      void disposeAll(goneTasks(before, groups.value));
-      for (const p of added) void refresh(p);
-    },
-    { flush: "sync" },
+      () => key(repos.value),
+      () => {
+        const now = new Set(repos.value.map((r) => r.path));
+        const before = groups.value;
+        const removed = [...known].filter((p) => !now.has(p));
+        const added = [...now].filter((p) => !known.has(p));
+        known = now;
+        for (const p of removed) latest.delete(p);
+        setGroups(new Map(before.map((g) => [g.repoPath, g])));
+        commitSelection();
+        void disposeAll(goneTasks(before, groups.value));
+        for (const p of added) void refresh(p);
+      },
+      { flush: "sync" },
     ),
   );
   const stop = () => scope.stop();
@@ -261,6 +283,9 @@ export function useTasks(): ReturnType<typeof createTasks> {
       list: gitWorktreeList,
       emptyMessage: () => tw("task.listEmpty"),
       disposeScope: (path) => useTerminalSessions().disposeScope(path),
+      // A scope has an active tab exactly when it has tabs (and this does not
+      // create an entry, as `tabsFor` does).
+      hasSessions: (path) => useTerminalSessions().activeTabId(path) !== null,
       storage: localStorage,
     });
   }

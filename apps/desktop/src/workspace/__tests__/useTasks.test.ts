@@ -41,6 +41,7 @@ function setup(
   repos: { path: string; name: string }[],
   listing: Record<string, WorktreeEntry[] | Error>,
   stored?: string,
+  withSessions: string[] = [],
 ) {
   const storage = memoryStorage();
   if (stored) storage.map.set(SELECTED_TASK_KEY, stored);
@@ -51,8 +52,10 @@ function setup(
     return r ?? [];
   });
   const disposeScope = vi.fn(async (_p: string) => {});
-  const tasks = createTasks({ repos: reposRef, list, disposeScope, storage, emptyMessage: () => "EMPTY" });
-  return { tasks, repos: reposRef, list, disposeScope, storage, listing };
+  const sessions = new Set(withSessions);
+  const hasSessions = (p: string) => sessions.has(p);
+  const tasks = createTasks({ repos: reposRef, list, disposeScope, hasSessions, storage, emptyMessage: () => "EMPTY" });
+  return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions };
 }
 
 const paths = (g: TaskGroup) => g.tasks.map((t) => t.path);
@@ -257,6 +260,7 @@ describe("createTasks", () => {
       repos: ref([{ path: "/r", name: "r" }]),
       list,
       disposeScope: async () => {},
+      hasSessions: () => false,
       storage,
       emptyMessage: () => "EMPTY",
     });
@@ -325,6 +329,41 @@ describe("createTasks", () => {
     expect(disposeScope).not.toHaveBeenCalled();
   });
 
+  it("a fallback task with sessions keeps its path when the first successful listing spells the main worktree otherwise", async () => {
+    // A symlinked folder: the tab is on the link, git prints the real path.
+    const { tasks, listing, disposeScope } = setup([{ path: "/link", name: "r" }], { "/link": new Error("boom") }, undefined, [
+      "/link",
+    ]);
+    await tasks.refreshAll();
+    listing["/link"] = [entry("/real", { is_main: true, branch: "main" }), entry("/wt")];
+    await tasks.refresh("/link");
+    expect(paths(tasks.groups.value[0])).toEqual(["/link", "/wt"]);
+    expect(tasks.groups.value[0].tasks[0]).toMatchObject({ branch: "main", error: null });
+    expect(tasks.selected.value?.path).toBe("/link");
+    expect(disposeScope).not.toHaveBeenCalled();
+    // And on every later listing.
+    await tasks.refresh("/link");
+    expect(paths(tasks.groups.value[0])).toEqual(["/link", "/wt"]);
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("a main task with sessions keeps its spelling when a later listing re-spells it", async () => {
+    const { tasks, listing, disposeScope } = setup([{ path: "/r", name: "r" }], { "/r": [entry("/r", { is_main: true, branch: "main" })] }, undefined, ["/r"]);
+    await tasks.refreshAll();
+    listing["/r"] = [entry("/private/r", { is_main: true, branch: "main" })];
+    await tasks.refresh("/r");
+    expect(paths(tasks.groups.value[0])).toEqual(["/r"]);
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("without sessions, the main task takes the listing's spelling", async () => {
+    const { tasks, listing } = setup([{ path: "/link", name: "r" }], { "/link": new Error("boom") });
+    await tasks.refreshAll();
+    listing["/link"] = [entry("/real", { is_main: true, branch: "main" })];
+    await tasks.refresh("/link");
+    expect(paths(tasks.groups.value[0])).toEqual(["/real"]);
+  });
+
   it("a Windows repository whose listing spells the main path differently is one task, not two", async () => {
     const repo = "C:\\Users\\x\\r";
     const { tasks, listing, disposeScope } = setup([{ path: repo, name: "r" }], { [repo]: new Error("boom") });
@@ -347,6 +386,37 @@ describe("createTasks", () => {
     expect(tasks.selected.value?.path).toBe("/wt");
     expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/wt");
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it("a worktree two repositories list is selected in the group it was picked in, which survives a refresh", async () => {
+    const { tasks } = setup(
+      [
+        { path: "/a", name: "a" },
+        { path: "/b", name: "b" },
+      ],
+      { "/a": [entry("/a", { is_main: true }), entry("/wt")], "/b": [entry("/b", { is_main: true }), entry("/wt")] },
+    );
+    await tasks.refreshAll();
+    tasks.select("/wt", { repoPath: "/b" });
+    expect(tasks.selected.value).toMatchObject({ path: "/wt", repoPath: "/b" });
+    await tasks.refreshAll();
+    expect(tasks.selected.value).toMatchObject({ path: "/wt", repoPath: "/b" });
+    // A repository that does not list the path is ignored: the first group that does.
+    tasks.select("/wt", { repoPath: "/nowhere" });
+    expect(tasks.selected.value).toMatchObject({ path: "/wt", repoPath: "/a" });
+  });
+
+  it("a stored worktree two repositories list (no repository stored) resolves to the first group", async () => {
+    const { tasks } = setup(
+      [
+        { path: "/a", name: "a" },
+        { path: "/b", name: "b" },
+      ],
+      { "/a": [entry("/a", { is_main: true }), entry("/wt")], "/b": [entry("/b", { is_main: true }), entry("/wt")] },
+      "/wt",
+    );
+    await tasks.refreshAll();
+    expect(tasks.selected.value).toMatchObject({ path: "/wt", repoPath: "/a" });
   });
 
   it("a listing that fails at startup does not overwrite the stored selection", async () => {
@@ -396,6 +466,7 @@ describe("createTasks", () => {
       repos: ref([{ path: "/r", name: "r" }]),
       list,
       disposeScope: async () => {},
+      hasSessions: () => false,
       storage,
       emptyMessage: () => "EMPTY",
     });

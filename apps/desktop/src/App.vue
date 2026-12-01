@@ -2410,8 +2410,8 @@ function onOpenSetupLog(payload: { repoPath: string; tabId: number }) {
 }
 
 async function openTerminalTab(cwd?: string, type?: TerminalTabType) {
-  // The tab is listed under the repo shown now: its output refreshes that
-  // repo, whichever one is shown when the output arrives.
+  // Listed under the repository shown now: its output notifies that
+  // repository, which refreshes if it is still the one shown.
   const repoPath = repoFolderPath.value;
   if (!repoPath) return;
   showTerminal.value = true;

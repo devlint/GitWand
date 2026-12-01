@@ -249,7 +249,7 @@ export function useTerminalSessions() {
       if (activeByScope.get(scope) === tab.id) {
         activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
       }
-      throw err; // re-throw so the caller (App.vue) can surface the error
+      throw err; // re-throw: openSession / runHookTab's callers (App.vue, TerminalSurface, WorkspaceBody) surface it
     }
   }
 
