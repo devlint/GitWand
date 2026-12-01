@@ -45,4 +45,16 @@ describe("summarizeSessions", () => {
   it("is unread as soon as one tab is", () => {
     expect(summarizeSessions([tab({}), tab({ hasUnread: true })]).unread).toBe(true);
   });
+
+  it("still counts unread output of a dead tab", () => {
+    expect(summarizeSessions([tab({ alive: false, hasUnread: true })])).toEqual({
+      live: 0,
+      unread: true,
+      agent: null,
+    });
+  });
+
+  it("skips a dead agent tab for the hint", () => {
+    expect(summarizeSessions([tab({ type: "claude", alive: false }), tab({ type: "codex" })]).agent).toBe("codex");
+  });
 });
