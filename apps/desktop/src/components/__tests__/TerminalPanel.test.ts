@@ -430,3 +430,42 @@ describe("TerminalSurface — input reaches the session in the order typed", () 
     expect(writes()).toEqual(["a", "b"]);
   });
 });
+
+describe("TerminalPanel — the classic panel does not move the keyboard focus", () => {
+  async function twoTabs() {
+    mountPanel();
+    await openSession(REPO, REPO);
+    await openSession(REPO, REPO);
+    await settle();
+    const inputs = () => [...container.querySelectorAll<HTMLElement>(".gw-vt-input")];
+    inputs()[1].focus();
+    return { s: useTerminalSessions(), inputs };
+  }
+
+  it("a change of active tab leaves the focus where it was", async () => {
+    const { s, inputs } = await twoTabs();
+    s.setActive(REPO, s.tabsFor(REPO)[0].id);
+    await settle();
+    expect(document.activeElement).toBe(inputs()[1]);
+  });
+
+  it("closing the active tab does not focus the one that becomes active", async () => {
+    const { s, inputs } = await twoTabs();
+    await s.closeTab(REPO, s.tabsFor(REPO)[1].id);
+    await settle();
+    expect(s.tabsFor(REPO)).toHaveLength(1);
+    expect(document.activeElement).not.toBe(inputs()[0]);
+  });
+
+  it("closing the search bar does not focus the terminal", async () => {
+    await twoTabs();
+    container.querySelector<HTMLElement>(".tp__search-fab")!.click();
+    await settle();
+    const field = container.querySelector<HTMLInputElement>(".tp__search-input")!;
+    field.focus();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect(container.querySelector(".tp__search-input")).toBeNull();
+    expect(document.activeElement?.classList.contains("gw-vt-input")).toBe(false);
+  });
+});

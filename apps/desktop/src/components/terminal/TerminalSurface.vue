@@ -29,13 +29,15 @@ const props = withDefaults(
     /** The classic panel's menu: adds "Sessions" and "New AI task". */
     classicMenu?: boolean;
     /**
-     * Workspace: a new tab's terminal takes the keyboard focus when it mounts
-     * on screen as the active tab. The classic panel leaves it off (a new tab
-     * there is not focused).
+     * Workspace: this surface keeps the keyboard focus on its active terminal.
+     * A new tab, a tab made active (Cmd/Ctrl+1–9, a click, the tab after a
+     * closed one) and the search bar closing put the focus in the active
+     * terminal, while the surface is shown. The classic panel leaves it off:
+     * it never moves the focus on its own.
      */
-    focusNewTabs?: boolean;
+    keepFocus?: boolean;
   }>(),
-  { shown: true, classicMenu: false, focusNewTabs: false },
+  { shown: true, classicMenu: false, keepFocus: false },
 );
 const emit = defineEmits<{
   "launch-error": [type: TerminalTabType, err: unknown];
@@ -348,7 +350,7 @@ async function mountTab(tab: TerminalTab) {
     // so a running child (TUI) redraws.
     refitWhenSized(tab.id, el);
     // A tab the user just started (launcher, "+", Cmd/Ctrl+T) is typed to next.
-    if (props.focusNewTabs && props.shown && !tab.readOnly && activeId.value === tab.id && mayTakeFocus()) {
+    if (props.keepFocus && props.shown && !tab.readOnly && activeId.value === tab.id && mayTakeFocus()) {
       term.focus();
     }
   } finally {
@@ -442,14 +444,30 @@ function onFocusOut() {
 
 /**
  * Whether the surface may move the keyboard focus to a terminal: not over a
- * modal, and not away from a text field outside the terminals.
+ * modal, and not away from a text field in use (anywhere: a field of the
+ * shell, or this surface's rename and search fields). A terminal's own input
+ * is not such a field.
  */
 function mayTakeFocus(): boolean {
   if (document.querySelector("[role=dialog], [role=alertdialog]")) return false;
   const el = document.activeElement as HTMLElement | null;
-  if (!el || el.closest(".tp-surface")) return true;
+  if (!el || el.classList.contains("gw-vt-input")) return true;
   return !(el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
 }
+
+/** keepFocus: the active terminal takes the focus, after the DOM update. */
+function focusActive() {
+  if (!props.keepFocus) return;
+  void nextTick(() => {
+    if (!props.shown || !mayTakeFocus()) return;
+    const id = activeId.value;
+    if (id !== null) terms.get(id)?.term.focus();
+  });
+}
+
+// keepFocus: a tab made active (Cmd/Ctrl+1–9, a click, the next one after a
+// close) is typed to next. A tab not mounted yet is focused by mountTab.
+watch(activeId, focusActive);
 
 // `shown` only ever changes in the workspace (the classic panel always shows
 // its surface): a surface hidden with the focus gives it up, so no keystroke
@@ -493,6 +511,12 @@ function openSearch() {
 function closeSearch() {
   searchVisible.value = false;
   searchQuery.value = "";
+  // keepFocus: back to the terminal the search was in. The field goes away
+  // with the bar; blur it first so it does not count as a field in use.
+  if (props.keepFocus) {
+    searchInputRef.value?.blur();
+    focusActive();
+  }
 }
 
 function doSearch(direction: "next" | "prev") {

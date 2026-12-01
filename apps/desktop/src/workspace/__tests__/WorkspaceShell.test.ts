@@ -449,6 +449,72 @@ describe("WorkspaceShell", () => {
       expect(useTerminalSessions().terminalFocused.value).toBe(true);
     });
 
+    /** /r1 with two shell tabs, the second active and focused. */
+    async function twoTabs() {
+      await mountShell();
+      await launchShell();
+      const host = surface("/r1")!.querySelector<HTMLElement>(".tp__host")!;
+      host.dispatchEvent(new KeyboardEvent("keydown", termKey()));
+      await settle();
+      const s = useTerminalSessions();
+      expect(s.tabsFor("/r1")).toHaveLength(2);
+      const inputs = () => [...surface("/r1")!.querySelectorAll<HTMLElement>(".gw-vt-input")];
+      expect(document.activeElement).toBe(inputs()[1]);
+      return { s, inputs };
+    }
+    const key = (k: string): KeyboardEventInit => ({ key: k, metaKey: true, ctrlKey: true, bubbles: true, cancelable: true });
+
+    it("switching tab with Cmd/Ctrl+1–9 focuses the tab that becomes active", async () => {
+      const { inputs } = await twoTabs();
+      (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", key("1")));
+      await settle();
+      expect(document.activeElement).toBe(inputs()[0]);
+    });
+
+    it("clicking a tab focuses its terminal", async () => {
+      const { inputs } = await twoTabs();
+      surface("/r1")!.querySelectorAll<HTMLElement>(".tp__tab")[0].click();
+      await settle();
+      expect(document.activeElement).toBe(inputs()[0]);
+    });
+
+    it("closing the active tab with Cmd/Ctrl+W focuses the tab that becomes active", async () => {
+      const { s, inputs } = await twoTabs();
+      (document.activeElement as HTMLElement).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true }),
+      );
+      await settle();
+      expect(s.tabsFor("/r1")).toHaveLength(1);
+      expect(document.activeElement).toBe(inputs()[0]);
+      expect(s.terminalFocused.value).toBe(true);
+    });
+
+    it("closing the search bar with Escape gives the focus back to the active terminal", async () => {
+      const { inputs } = await twoTabs();
+      (document.activeElement as HTMLElement).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "f", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await settle();
+      const field = surface("/r1")!.querySelector<HTMLInputElement>(".tp__search-input")!;
+      expect(document.activeElement).toBe(field);
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await settle();
+      expect(surface("/r1")!.querySelector(".tp__search-input")).toBeNull();
+      expect(document.activeElement).toBe(inputs()[1]);
+    });
+
+    it("the rename field keeps its focus while the active tab changes", async () => {
+      const { s } = await twoTabs();
+      const tabEl = surface("/r1")!.querySelectorAll<HTMLElement>(".tp__tab")[1];
+      tabEl.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await settle();
+      const rename = surface("/r1")!.querySelector<HTMLInputElement>(".tp__rename")!;
+      rename.focus();
+      s.setActive("/r1", s.tabsFor("/r1")[0].id);
+      await settle();
+      expect(document.activeElement).toBe(rename);
+    });
+
     it("a switch while a dialog is open leaves the focus where it is", async () => {
       await mountShell();
       await launchShell();
