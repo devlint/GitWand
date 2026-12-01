@@ -34,6 +34,9 @@ const en = {
   unread: "New output",
   resizeSidebar: "Resize the sidebar",
   crashed: "The workspace preview could not start.",
+  closeRepoNamed: "Close {0}",
+  newTaskIn: "New task in {0}",
+  loadingTasks: "Listing worktrees…",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

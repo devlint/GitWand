@@ -160,6 +160,20 @@ describe("createTasks", () => {
     expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/r");
   });
 
+  it("select refreshes the task's repository, unless told its listing is fresh", async () => {
+    const { tasks, list } = setup([{ path: "/r", name: "r" }], {
+      "/r": [entry("/r", { is_main: true }), entry("/wt")],
+    });
+    await tasks.refreshAll();
+    list.mockClear();
+    tasks.select("/wt", { refresh: false });
+    expect(tasks.selected.value?.path).toBe("/wt");
+    expect(list).not.toHaveBeenCalled();
+    tasks.select("/r");
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith("/r");
+  });
+
   it("a task that merely moves is not disposed", async () => {
     const { tasks, listing, disposeScope } = setup([{ path: "/r", name: "r" }], {
       "/r": [entry("/r", { is_main: true }), entry("/a"), entry("/b")],

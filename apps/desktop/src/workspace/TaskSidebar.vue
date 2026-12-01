@@ -9,8 +9,13 @@ import type { SessionSummary } from "./taskSummary";
 import type { TaskGroup } from "./useTasks";
 
 defineProps<{
+  /** One per open repository; a repository not listed yet has no tasks and is in `loading`. */
   groups: TaskGroup[];
   selected: string | null;
+  /** The group the selection belongs to: a path listed under two repositories is selected in one row. */
+  selectedRepo: string | null;
+  /** Repositories whose first listing has not returned. */
+  loading: string[];
   /** Keyed by task path (a path listed in two groups has one summary). */
   summaries: Record<string, SessionSummary>;
 }>();
@@ -36,7 +41,7 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
           <button
             type="button"
             class="btn btn--icon ws-group__action"
-            v-tooltip="tw('newTask')"
+            v-tooltip="tw('newTaskIn', group.name)"
             @click="emit('new-task', group.repoPath)"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -46,7 +51,7 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
           <button
             type="button"
             class="btn btn--icon ws-group__action"
-            v-tooltip="tw('closeRepo')"
+            v-tooltip="tw('closeRepoNamed', group.name)"
             @click="emit('close-repo', group.repoPath)"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -54,11 +59,12 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
             </svg>
           </button>
         </header>
-        <ul class="ws-group__tasks">
+        <p v-if="loading.includes(group.repoPath)" class="ws-group__loading">{{ tw("loadingTasks") }}</p>
+        <ul v-else class="ws-group__tasks">
           <li v-for="task in group.tasks" :key="group.repoPath + '\n' + task.path">
             <TaskRow
               :task="task"
-              :selected="task.path === selected"
+              :selected="task.path === selected && group.repoPath === selectedRepo"
               :summary="summaries[task.path] ?? NO_SESSION"
               @click="emit('select', task.path)"
             />
@@ -68,13 +74,13 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
     </div>
 
     <footer class="ws-sidebar__footer">
-      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action" @click="emit('open-repo')">
+      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action ws-sidebar__open" @click="emit('open-repo')">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
         </svg>
         {{ tw("openRepo") }}
       </button>
-      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action" @click="emit('settings')">
+      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action ws-sidebar__settings" @click="emit('settings')">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
         </svg>
@@ -127,6 +133,12 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
   width: 22px;
   height: 22px;
   border-radius: var(--radius-sm);
+}
+.ws-group__loading {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-subtle);
 }
 .ws-group__tasks {
   list-style: none;

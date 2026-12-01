@@ -11,7 +11,12 @@ import { useI18n } from "../composables/useI18n";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { refreshSettings, useSettings } from "../composables/useSettings";
-import { dispatchTerminalShortcut, useTerminalSessions, type TerminalTabType } from "../composables/useTerminalSessions";
+import {
+  dispatchTerminalShortcut,
+  useTerminalSessions,
+  type TerminalTab,
+  type TerminalTabType,
+} from "../composables/useTerminalSessions";
 import { openSession } from "../composables/terminalOutput";
 import { isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { switchInterface } from "../utils/interfaceSwitchAction";
@@ -22,7 +27,7 @@ import { taskLabel } from "./taskLabel";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
-import { useTasks } from "./useTasks";
+import { useTasks, type TaskGroup } from "./useTasks";
 import { adjacentTask, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 
 const emit = defineEmits<{ ready: [] }>();
@@ -51,14 +56,40 @@ const selected = tasks.selected;
 const selectedPath = computed(() => selected.value?.path ?? null);
 const noRepo = computed(() => repoTabs.tabs.value.length === 0);
 
+/**
+ * One group per open repository, in tab order. A repository whose first
+ * listing has not returned shows its name and a loading line, and can be
+ * closed meanwhile.
+ */
+const sidebarGroups = computed<TaskGroup[]>(() =>
+  repoTabs.tabs.value.map(
+    (r) => groups.value.find((g) => g.repoPath === r.path) ?? { repoPath: r.path, name: r.name, tasks: [] },
+  ),
+);
+const loadingRepos = computed(() =>
+  repoTabs.tabs.value.filter((r) => !groups.value.some((g) => g.repoPath === r.path)).map((r) => r.path),
+);
+
+const NO_TABS: readonly TerminalTab[] = [];
+/**
+ * The tabs listed under `path`, read without creating an entry in the
+ * session store (`tabsFor` adds an empty list for a scope it has not seen,
+ * which a computed must not do). A scope has an active tab exactly when it
+ * has tabs: opening one sets it, and every removal moves it to a remaining
+ * tab or to null.
+ */
+function tabsOf(path: string): readonly TerminalTab[] {
+  return sessions.activeTabId(path) === null ? NO_TABS : sessions.tabsFor(path);
+}
+
 /** Every task path once, in sidebar order: a worktree listed under two repositories is one scope. */
 const taskPaths = computed(() => [...new Set(groups.value.flatMap((g) => g.tasks.map((t) => t.path)))]);
 const summaries = computed<Record<string, SessionSummary>>(() =>
-  Object.fromEntries(taskPaths.value.map((p) => [p, summarizeSessions(sessions.tabsFor(p))])),
+  Object.fromEntries(taskPaths.value.map((p) => [p, summarizeSessions(tabsOf(p))])),
 );
 /** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
-const surfacePaths = computed(() => taskPaths.value.filter((p) => sessions.tabsFor(p).length > 0));
-const selectedHasTabs = computed(() => selectedPath.value !== null && sessions.tabsFor(selectedPath.value).length > 0);
+const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
+const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
 // ─── Errors: one dismissible line at the top of the centre ───────────
 const errorLine = ref<string | null>(null);
@@ -91,7 +122,12 @@ async function launch(type?: TerminalTabType) {
 
 // ─── Selection: what is on screen, what is watched ───────────────────
 const repoWatcher = useRepoWatcher();
-const offWatcher = repoWatcher.on(["refs", "worktree"], () => {
+// Only what can add, remove or re-point a worktree or its branch: refs (a
+// branch created, deleted or moved) and the main worktree's HEAD. Plain file
+// changes ("worktree") are not: an agent at work would list on every batch.
+// No kind covers `.git/worktrees/`; output in a task's terminal (below) and
+// window focus catch the rest.
+const offWatcher = repoWatcher.on(["refs", "head"], () => {
   const task = selected.value;
   if (task) void tasks.refresh(task.repoPath);
 });
@@ -143,6 +179,9 @@ onBeforeUnmount(() => {
   sessions.setMutationHandler(() => {});
   sessions.setShownScope(undefined);
   settleConfirm(false);
+  // `backend.ts` has no way to unregister the browser picker; at least a pick
+  // still open is answered.
+  onFolderPicked(null);
 });
 
 // ─── Repositories ────────────────────────────────────────────────────
@@ -166,6 +205,24 @@ function onFolderPicked(path: string | null) {
   folderPickerResolve = null;
 }
 
+/** A repository just opened whose main task is selected once its listing is in. */
+const selectWhenListed = ref<string | null>(null);
+
+/** `fresh`: the group has just been listed, so selecting need not list it again. */
+function selectMainTask(group: TaskGroup, fresh = false) {
+  const main = group.tasks.find((t) => t.isMain) ?? group.tasks[0];
+  if (main) tasks.select(main.path, { refresh: !fresh });
+}
+
+watch(
+  () => (selectWhenListed.value === null ? null : groups.value.find((g) => g.repoPath === selectWhenListed.value)),
+  (group) => {
+    if (!group) return;
+    selectWhenListed.value = null;
+    selectMainTask(group, true);
+  },
+);
+
 async function openRepo() {
   let path: string | null;
   try {
@@ -175,12 +232,18 @@ async function openRepo() {
     return;
   }
   if (!path) return;
+  const wasOpen = repoTabs.tabs.value.some((t) => t.path === (path!.replace(/\/+$/, "") || path));
+  // A new repository is listed by `useTasks` as it opens: no second listing here.
   const tab = repoTabs.openTab(path);
-  // This repository only: `refreshAll` would wait on every other listing too.
-  await tasks.refresh(tab.path);
   const group = groups.value.find((g) => g.repoPath === tab.path);
-  const main = group?.tasks.find((t) => t.isMain) ?? group?.tasks[0];
-  if (main) tasks.select(main.path);
+  if (wasOpen && group) {
+    // Already there: keep the selection when it is one of its tasks.
+    if (!group.tasks.some((t) => t.path === selectedPath.value)) {
+      selectMainTask(group);
+    }
+    return;
+  }
+  selectWhenListed.value = tab.path;
 }
 
 async function closeRepo(repoPath: string) {
@@ -242,8 +305,10 @@ async function backToClassic() {
   <div class="ws-body" :style="{ '--ws-sidebar-width': `${sidebarWidth}px` }">
     <TaskSidebar
       class="ws-body__sidebar"
-      :groups="groups"
+      :groups="sidebarGroups"
       :selected="selectedPath"
+      :selected-repo="selected?.repoPath ?? null"
+      :loading="loadingRepos"
       :summaries="summaries"
       @select="tasks.select"
       @new-task="onNewTask"
@@ -278,16 +343,18 @@ async function backToClassic() {
       <div v-if="noRepo" class="ws-centre__empty">
         <button type="button" class="btn btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
       </div>
+      <div v-else-if="!selected" class="ws-centre__empty ws-centre__loading" role="status">
+        {{ tw("loadingTasks") }}
+      </div>
       <template v-else>
-        <header v-if="selected" class="ws-centre__head">
+        <header class="ws-centre__head">
           <span class="ws-centre__branch">{{ taskLabel(selected) }}</span>
-          <div class="ws-modes" role="tablist" :aria-label="tw('modes')">
-            <button type="button" role="tab" aria-selected="true" class="btn btn--secondary btn--sm">
-              {{ tw("modeSession") }}
-            </button>
+          <!-- One mode for now: shown as the current one, nothing to switch to. -->
+          <div class="ws-modes" :aria-label="tw('modes')" role="group">
+            <span class="ws-mode ws-mode--current" aria-current="true">{{ tw("modeSession") }}</span>
           </div>
         </header>
-        <TaskLauncher v-if="selected && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
+        <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
         <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">
           <TerminalSurface
             v-for="path in surfacePaths"
@@ -397,6 +464,21 @@ async function backToClassic() {
 .ws-modes {
   display: flex;
   gap: var(--space-2);
+}
+.ws-mode {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+}
+.ws-mode--current {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+}
+.ws-centre__loading {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-md);
 }
 .ws-centre__main {
   flex: 1;

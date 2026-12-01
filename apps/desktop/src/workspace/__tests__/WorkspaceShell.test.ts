@@ -14,6 +14,10 @@ const h = vi.hoisted(() => ({
   nextSession: 100,
   outputs: new Map<number, (chunk: string) => void>(),
   exits: new Map<number, (code: number | null) => void>(),
+  /** The live watcher's change callback, once started. */
+  watch: null as null | ((ev: { kinds: string[]; paths: string[]; truncated: boolean }) => void),
+  /** What happened, in order, when Settings closes. */
+  order: [] as string[],
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) => {
@@ -21,13 +25,23 @@ vi.mock("../../utils/backend", async (importOriginal) => {
   return {
     ...real,
     isTauri: () => false,
-    setGitConfig: vi.fn(async () => {}),
+    setGitConfig: vi.fn(async () => {
+      h.order.push("setGitConfig");
+    }),
+    pickFolder: vi.fn(async () => null),
+    registerBrowserFolderPicker: vi.fn(),
+    listDir: vi.fn(async () => {
+      throw new Error("no listing in tests");
+    }),
     gitWorktreeList: vi.fn(),
     terminalOpen: vi.fn(),
     terminalWrite: vi.fn(async () => {}),
     terminalResize: vi.fn(async () => {}),
     terminalClose: vi.fn(async () => {}),
-    watchRepoStart: vi.fn(async () => 1),
+    watchRepoStart: vi.fn(async (_cwd: string, onChange: NonNullable<typeof h.watch>) => {
+      h.watch = onChange;
+      return 1;
+    }),
     watchRepoStop: vi.fn(async () => {}),
     clipboardReadText: vi.fn(async () => ""),
     clipboardWriteText: vi.fn(async () => {}),
@@ -35,6 +49,38 @@ vi.mock("../../utils/backend", async (importOriginal) => {
   };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("../../composables/useSettings", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../composables/useSettings")>();
+  return {
+    ...real,
+    refreshSettings: vi.fn(() => {
+      h.order.push("refreshSettings");
+      real.refreshSettings();
+    }),
+  };
+});
+/** Stands for the Settings panel: shows its `cwd`, asks through the injected "askConfirm" (as Hooks does), closes. */
+vi.mock("../../components/SettingsPanel.vue", async () => {
+  const { defineComponent, h: el, inject } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: { cwd: String, errorLog: Array },
+      emits: ["close"],
+      setup(props, { emit }) {
+        const ask = inject<(o: { title: string; message: string }) => Promise<boolean>>("askConfirm");
+        return () =>
+          el("div", { class: "settings-stub", "data-cwd": props.cwd }, [
+            el("button", {
+              class: "settings-stub__ask",
+              onClick: () => ask?.({ title: "Install hook?", message: "It edits .git/hooks" }).then((ok) => (h.order.push(`asked:${ok}`))),
+            }),
+            el("button", { class: "settings-stub__close", onClick: () => emit("close") }),
+          ]);
+      },
+    }),
+  };
+});
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
@@ -42,7 +88,16 @@ import { __resetTasksForTests } from "../useTasks";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
-import { gitWorktreeList, terminalClose, terminalOpen, type WorktreeEntry } from "../../utils/backend";
+import {
+  gitWorktreeList,
+  pickFolder,
+  registerBrowserFolderPicker,
+  terminalClose,
+  terminalOpen,
+  watchRepoStop,
+  type WorktreeEntry,
+} from "../../utils/backend";
+import { t } from "../../composables/useI18n";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
 import { IS_MAC } from "../../utils/platform";
 import { tw } from "../../utils/workspaceStrings";
@@ -67,6 +122,7 @@ function entry(path: string, branch: string, isMain: boolean): WorktreeEntry {
 const LISTINGS: Record<string, WorktreeEntry[]> = {
   "/r1": [entry(FEAT, "feat", false), entry("/r1", "main", true)],
   "/r2": [entry("/r2", "dev", true)],
+  "/r3": [entry("/r3", "trunk", true), entry("/wt/r3-x", "x", false)],
 };
 
 let frames: FrameRequestCallback[] = [];
@@ -93,6 +149,8 @@ beforeEach(() => {
   localStorage.clear();
   h.outputs.clear();
   h.exits.clear();
+  h.watch = null;
+  h.order = [];
   vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => LISTINGS[cwd] ?? []);
   vi.mocked(terminalOpen).mockImplementation(async (_cwd, opts, onOutput) => {
     const id = h.nextSession++;
@@ -296,7 +354,7 @@ describe("WorkspaceShell", () => {
     await select("/r2");
     await launchShell();
     const sessionId = useTerminalSessions().tabsFor("/r2")[0].sessionId;
-    group("/r2").querySelector<HTMLElement>(`[aria-label="${tw("closeRepo")}"]`)!.click();
+    group("/r2").querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r2")}"]`)!.click();
     await settle();
     const dialog = document.querySelector<HTMLElement>("[role=alertdialog]");
     expect(dialog).not.toBeNull();
@@ -349,5 +407,222 @@ describe("WorkspaceShell", () => {
     expect(r2[0].querySelector(".ws-row__warn")).not.toBeNull();
     r2[0].dispatchEvent(new MouseEvent("mouseenter"));
     expect(document.querySelector(".gw-tooltip")?.textContent).toContain("not a git repository");
+  });
+});
+
+describe("WorkspaceShell — review follow-ups", () => {
+  /** A listing that answers when the test says so. */
+  function heldListings() {
+    const release = new Map<string, () => void>();
+    vi.mocked(gitWorktreeList).mockImplementation(
+      (cwd: string) =>
+        new Promise((resolve) => {
+          release.set(cwd, () => resolve(LISTINGS[cwd] ?? []));
+        }),
+    );
+    return release;
+  }
+
+  async function mountHeld() {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    app = createGitWandApp(WorkspaceShell);
+    app.mount(container);
+    await vi.waitFor(() => expect(container.querySelector(".ws-body")).not.toBeNull(), { timeout: 5000 });
+    await settle();
+  }
+
+  const listCalls = (cwd: string) => vi.mocked(gitWorktreeList).mock.calls.filter((c) => c[0] === cwd).length;
+
+  it("before the first listings return, each open repository shows a loading group and the centre a loading state", async () => {
+    const release = heldListings();
+    await mountHeld();
+    expect(groups().map((g) => g.dataset.repo)).toEqual(["/r1", "/r2"]);
+    expect(group("/r1").querySelector(".ws-group__loading")?.textContent?.trim()).toBe(tw("loadingTasks"));
+    expect(rows()).toHaveLength(0);
+    const loading = centre().querySelector(".ws-centre__loading");
+    expect(loading?.textContent?.trim()).toBe(tw("loadingTasks"));
+    expect(centre().querySelectorAll("button")).toHaveLength(0);
+    release.get("/r1")!();
+    await settle();
+    expect(rows(group("/r1")).map(rowLabel)).toEqual(["main", "feat"]);
+    expect(group("/r1").querySelector(".ws-group__loading")).toBeNull();
+    expect(group("/r2").querySelector(".ws-group__loading")).not.toBeNull();
+    expect(centre().querySelector(".ws-centre__loading")).toBeNull();
+    expect(centre().querySelector(".ws-launcher")).not.toBeNull();
+  });
+
+  it("a repository still loading can be closed from its group", async () => {
+    heldListings();
+    await mountHeld();
+    group("/r2").querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r2")}"]`)!.click();
+    await settle();
+    expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["/r1"]);
+    expect(group("/r2")).toBeNull();
+  });
+
+  it("a worktree listed under two repositories is shown selected in one row only", async () => {
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) =>
+      cwd === "/r2" ? [entry("/r2", "dev", true), entry(FEAT, "feat", false)] : LISTINGS[cwd] ?? [],
+    );
+    await mountShell();
+    expect(container.querySelectorAll(`.ws-row[data-path="${FEAT}"]`)).toHaveLength(2);
+    await select(FEAT);
+    const current = container.querySelectorAll('.ws-row[aria-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0].closest(".ws-group")!.getAttribute("data-repo")).toBe("/r1");
+    expect(container.querySelectorAll(".ws-row--selected")).toHaveLength(1);
+  });
+
+  it("opening a new repository lists it once and selects its main task", async () => {
+    await mountShell();
+    vi.mocked(pickFolder).mockResolvedValueOnce("/r3/");
+    container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+    await vi.waitFor(() => expect(selectedPath()).toBe("/r3"));
+    await settle();
+    expect(rows(group("/r3")).map(rowLabel)).toEqual(["trunk", "x"]);
+    expect(listCalls("/r3")).toBe(1);
+  });
+
+  it("opening a repository already open keeps the selection when it is one of its tasks", async () => {
+    await mountShell();
+    await select(FEAT);
+    vi.mocked(pickFolder).mockResolvedValueOnce("/r1");
+    container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+    await settle();
+    expect(selectedPath()).toBe(FEAT);
+    await select("/r2");
+    vi.mocked(pickFolder).mockResolvedValueOnce("/r1");
+    container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+    await settle();
+    expect(selectedPath()).toBe("/r1");
+    expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["/r1", "/r2"]);
+  });
+
+  it("cancelling the folder choice changes nothing", async () => {
+    await mountShell();
+    const calls = vi.mocked(gitWorktreeList).mock.calls.length;
+    vi.mocked(pickFolder).mockResolvedValueOnce(null);
+    container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+    await settle();
+    expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["/r1", "/r2"]);
+    expect(selectedPath()).toBe("/r1");
+    expect(vi.mocked(gitWorktreeList).mock.calls.length).toBe(calls);
+  });
+
+  it("in the browser, the registered folder picker shows the FolderPicker and resolves null when it is cancelled", async () => {
+    await mountShell();
+    const registered = vi.mocked(registerBrowserFolderPicker).mock.calls;
+    const picker = registered[registered.length - 1][0];
+    const picked = picker();
+    await vi.waitFor(() => expect(document.querySelector(".folder-picker")).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLElement>(".fp-close")!.click();
+    await expect(picked).resolves.toBeNull();
+    await settle();
+    expect(document.querySelector(".folder-picker")).toBeNull();
+  });
+
+  it("the watcher refreshes the tasks on refs and head changes, not on working-tree file changes", async () => {
+    await mountShell();
+    await vi.waitFor(() => expect(h.watch).not.toBeNull());
+    const before = listCalls("/r1");
+    h.watch!({ kinds: ["worktree"], paths: ["src/a.ts"], truncated: false });
+    h.watch!({ kinds: ["index"], paths: [], truncated: false });
+    await settle();
+    expect(listCalls("/r1")).toBe(before);
+    h.watch!({ kinds: ["refs"], paths: [".git/refs/heads/x"], truncated: false });
+    await settle();
+    expect(listCalls("/r1")).toBe(before + 1);
+    h.watch!({ kinds: ["head"], paths: [".git/HEAD"], truncated: false });
+    await settle();
+    expect(listCalls("/r1")).toBe(before + 2);
+  });
+
+  it("window focus refreshes every repository", async () => {
+    await mountShell();
+    const r1 = listCalls("/r1");
+    const r2 = listCalls("/r2");
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(listCalls("/r1")).toBe(r1 + 1);
+    expect(listCalls("/r2")).toBe(r2 + 1);
+  });
+
+  it("an agent that cannot start shows one error line, which can be dismissed", async () => {
+    await mountShell();
+    vi.mocked(terminalOpen).mockRejectedValue(new Error("spawn failed"));
+    const claude = () => container.querySelector<HTMLElement>('.ws-launcher [data-launch="claude"]')!;
+    claude().click();
+    await settle();
+    claude().click();
+    await settle();
+    const lines = centre().querySelectorAll(".ws-error");
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toContain(t("terminal.agentOpenFailed", t("terminal.menuClaude")));
+    lines[0].querySelector<HTMLElement>("button")!.click();
+    await settle();
+    expect(centre().querySelector(".ws-error")).toBeNull();
+  });
+
+  it("cancelling the close-repository confirmation keeps the repository and its sessions", async () => {
+    await mountShell();
+    await select("/r2");
+    await launchShell();
+    group("/r2").querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r2")}"]`)!.click();
+    await settle();
+    document.querySelector<HTMLElement>("[role=alertdialog] .bm-btn--ghost")!.click();
+    await settle();
+    expect(document.querySelector("[role=alertdialog]")).toBeNull();
+    expect(group("/r2")).not.toBeNull();
+    expect(useTerminalSessions().tabsFor("/r2")[0].alive).toBe(true);
+    expect(terminalClose).not.toHaveBeenCalled();
+  });
+
+  it("Settings gets the selected repository, asks through the shell's confirm, and on close refreshes the settings then re-sends the git path", async () => {
+    await mountShell();
+    h.order = []; // the bootstrap sends the git path once at start-up
+    container.querySelector<HTMLElement>(".ws-sidebar__settings")!.click();
+    await vi.waitFor(() => expect(container.querySelector(".settings-stub")).not.toBeNull(), { timeout: 5000 });
+    expect(container.querySelector<HTMLElement>(".settings-stub")!.dataset.cwd).toBe("/r1");
+    container.querySelector<HTMLElement>(".settings-stub__ask")!.click();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>("[role=alertdialog]")!;
+    expect(dialog.textContent).toContain("Install hook?");
+    dialog.querySelector<HTMLElement>(".bm-btn--primary")!.click();
+    await settle();
+    expect(h.order).toEqual(["asked:true"]);
+    h.order = [];
+    container.querySelector<HTMLElement>(".settings-stub__close")!.click();
+    await settle();
+    expect(container.querySelector(".settings-stub")).toBeNull();
+    expect(h.order).toEqual(["refreshSettings", "setGitConfig"]);
+  });
+
+  it("unmounting stops the watcher, the focus refresh and the on-screen tracking", async () => {
+    await mountShell();
+    await launchShell();
+    const tab = useTerminalSessions().tabsFor("/r1")[0];
+    await select(FEAT);
+    app!.unmount();
+    app = null;
+    await settle();
+    expect(watchRepoStop).toHaveBeenCalled();
+    const calls = vi.mocked(gitWorktreeList).mock.calls.length;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(vi.mocked(gitWorktreeList).mock.calls.length).toBe(calls);
+    // No scope is tracked as shown any more: output to the active tab is seen as on screen.
+    h.outputs.get(tab.sessionId)!("late");
+    expect(useTerminalSessions().tabsFor("/r1")[0].hasUnread).toBe(false);
+  });
+
+  it("names say which repository a group button acts on, and the live count is part of the row's name", async () => {
+    await mountShell();
+    expect(group("/r2").querySelector(`[aria-label="${tw("newTaskIn", "r2")}"]`)).not.toBeNull();
+    expect(group("/r2").querySelector(`[aria-label="${tw("closeRepoNamed", "r2")}"]`)).not.toBeNull();
+    await launchShell();
+    expect(row("/r1").textContent).toContain(tw("liveOne"));
+    expect(container.querySelector("[role=tablist]")).toBeNull();
+    expect(container.querySelector(".ws-modes")!.textContent).toContain(tw("modeSession"));
   });
 });

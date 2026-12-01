@@ -89,7 +89,8 @@ export function createTasks(deps: {
 }): {
   groups: Ref<TaskGroup[]>;
   selected: ComputedRef<Task | null>;
-  select(path: string): void;
+  /** `refresh: false` when the task's repository has just been listed (default: list it again). */
+  select(path: string, opts?: { refresh?: boolean }): void;
   refresh(repoPath: string): Promise<void>;
   refreshAll(): Promise<void>;
   /** Stops following `deps.repos` (tests, teardown). */
@@ -214,13 +215,13 @@ export function createTasks(deps: {
     await Promise.all(repos.value.map((r) => refresh(r.path)));
   }
 
-  function select(path: string): void {
+  function select(path: string, opts?: { refresh?: boolean }): void {
     const group = groups.value.find((g) => g.tasks.some((t) => t.path === path));
     if (!group) return; // not a task we know: nothing changes, nothing is stored
     wanted.value = path;
     wantedRepo.value = group.repoPath;
     persist(path);
-    void refresh(group.repoPath);
+    if (opts?.refresh !== false) void refresh(group.repoPath);
   }
 
   // Groups follow `repos`.

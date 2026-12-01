@@ -27,6 +27,9 @@ const dict: Record<WorkspaceKey, string> = {
   unread: "有新输出",
   resizeSidebar: "调整侧边栏宽度",
   crashed: "工作区预览无法启动。",
+  closeRepoNamed: "关闭 {0}",
+  newTaskIn: "在 {0} 中新建任务",
+  loadingTasks: "正在列出工作树…",
 };
 
 export default dict;

@@ -35,13 +35,17 @@ const liveText = computed(() =>
     </span>
     <span class="ws-row__label">{{ label }}</span>
     <AgentIcon v-if="summary.agent" class="ws-row__agent" :agent="summary.agent" :size="12" />
-    <span v-if="summary.live > 0" class="ws-row__live" v-tooltip="liveText" :aria-label="liveText">{{ summary.live }}</span>
+    <template v-if="summary.live > 0">
+      <span class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
+      <span class="ws-row__sr">{{ liveText }}</span>
+    </template>
     <span v-if="summary.unread && !selected" class="ws-row__unread" role="img" :aria-label="tw('unread')" />
   </button>
 </template>
 
 <style scoped>
 .ws-row {
+  position: relative;
   width: 100%;
   justify-content: flex-start;
   gap: var(--space-3);
@@ -80,6 +84,18 @@ const liveText = computed(() =>
   font-variant-numeric: tabular-nums;
   text-align: center;
   line-height: 16px;
+}
+/* Read by assistive tech as part of the row's name, not shown. */
+.ws-row__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 .ws-row__unread {
   flex-shrink: 0;

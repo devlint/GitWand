@@ -24,9 +24,12 @@ const dict: Record<WorkspaceKey, string> = {
   launchShell: "Lancer un shell",
   liveOne: "1 session active",
   liveOther: "{0} sessions actives",
-  unread: "Nouvelle sortie",
+  unread: "Nouvelle activité",
   resizeSidebar: "Redimensionner la barre latérale",
   crashed: "L'aperçu de l'espace de travail n'a pas pu démarrer.",
+  closeRepoNamed: "Fermer {0}",
+  newTaskIn: "Nouvelle tâche dans {0}",
+  loadingTasks: "Liste des worktrees…",
 };
 
 export default dict;
