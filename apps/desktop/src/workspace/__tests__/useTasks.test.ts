@@ -130,10 +130,24 @@ describe("createTasks", () => {
     expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", isMain: true, error: "boom" }]);
   });
 
-  it("a listing that returns nothing keeps the group with the repository itself", async () => {
-    const { tasks } = setup([{ path: "/r", name: "r" }], { "/r": [] });
+  it("a first listing with no usable entry keeps the group with the repository itself, saying so", async () => {
+    // A bare repository, for instance: its only entry is left out.
+    const { tasks } = setup([{ path: "/r", name: "r" }], { "/r": [entry("/r", { is_main: true, is_bare: true })] });
     await tasks.refreshAll();
-    expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", isMain: true, branch: "", error: null }]);
+    expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", isMain: true, branch: "", error: "EMPTY" }]);
+  });
+
+  it("an empty first listing's message is cleared by a listing with usable entries", async () => {
+    const { tasks, listing, disposeScope } = setup([{ path: "/r", name: "r" }], { "/r": [] });
+    await tasks.refreshAll();
+    expect(tasks.groups.value[0].tasks[0].error).toBe("EMPTY");
+    listing["/r"] = [entry("/r", { is_main: true, branch: "main" }), entry("/wt")];
+    await tasks.refresh("/r");
+    expect(tasks.groups.value[0].tasks).toMatchObject([
+      { path: "/r", branch: "main", error: null },
+      { path: "/wt", error: null },
+    ]);
+    expect(disposeScope).not.toHaveBeenCalled();
   });
 
   it("selection: the stored path when it still exists", async () => {

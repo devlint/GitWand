@@ -238,7 +238,9 @@ export function createTasks(deps: {
       // gave, flag its main task, dispose nothing, leave the selection alone.
       const existing = groups.value.find((g) => g.repoPath === repoPath)?.tasks ?? [];
       if (!existing.some((t) => !isFallback(t))) {
-        tasks = [fallbackTask(repoPath, failure)];
+        // A failure carries its message; an empty listing says so (a bare
+        // repository, for instance), as it does after a successful one.
+        tasks = [fallbackTask(repoPath, failure ?? emptyMessage())];
       } else {
         const message = failure ?? emptyMessage();
         const flagged = existing.find((t) => t.isMain) ?? existing[0];
