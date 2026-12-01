@@ -90,7 +90,7 @@ pnpm test:parity
 
 ## Architecture IPC
 
-Toutes les commandes Rust sont déclarées via `#[tauri::command]` dans `src-tauri/src/commands/` (349 commandes réparties sur 30 modules, `src-tauri/src/lib.rs` fait 1 977 lignes — chiffres mesurés le 2026-12-01, à jour dans `docs/v4/app-map.md` ; `lib.rs` ne fait que le bootstrap et le `generate_handler!` final — détail dans `src-tauri/CLAUDE.md`). Leurs wrappers TypeScript typés sont dans `src/utils/backend.ts`.
+Toutes les commandes Rust sont déclarées via `#[tauri::command]` dans `src-tauri/src/commands/` (349 commandes réparties sur 30 modules, compte à jour dans `docs/v4/app-map.md` ; `src-tauri/src/lib.rs`, 1 977 lignes mesurées le 2026-12-01, ne fait que le bootstrap et le `generate_handler!` final — détail dans `src-tauri/CLAUDE.md`). Leurs wrappers TypeScript typés sont dans `src/utils/backend.ts`.
 
 Quand on ajoute une commande Rust, le wrapper TS correspondant doit être ajouté dans la **même PR**.
 

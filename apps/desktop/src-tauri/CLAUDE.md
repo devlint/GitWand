@@ -2,7 +2,7 @@
 
 # src-tauri — Backend Rust (Tauri)
 
-Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 977 lignes, mesuré 2026-12-01 ; chiffres à jour dans `docs/v4/app-map.md`) est le bootstrap : structs de données partagées, `git_binary()`, `safe_repo_path()` et le `generate_handler!` final. La logique applicative elle-même vit dans `src/commands/` : 349 `#[tauri::command]` répartis sur 30 modules (compte à jour dans `docs/v4/app-map.md` ; 22 102 lignes au total ; `mod.rs` et `curl_util.rs` n'en déclarent aucune) — voir le détail plus bas. `src/git/` (2 840 lignes) porte l'exécution git bas niveau, `src/types.rs` (1 062 lignes) les types partagés. `src/main.rs` est un entry point minimal.
+Ce répertoire est le backend Rust de l'application Tauri. `src/lib.rs` (1 977 lignes, mesuré le 2026-12-01) est le bootstrap : structs de données partagées, `git_binary()`, `safe_repo_path()` et le `generate_handler!` final. La logique applicative elle-même vit dans `src/commands/` : 349 `#[tauri::command]` répartis sur 30 modules (compte à jour dans `docs/v4/app-map.md` ; 35 fichiers, 51 141 lignes au total, mesuré le 2026-12-01 ; `curl_util.rs`, `image_proxy.rs`, `mod.rs`, `ops_fast_forward_tests.rs` et `pr_edit.rs` n'en déclarent aucune) — voir le détail plus bas. `src/git/` (5 953 lignes, mesuré le 2026-12-01) porte l'exécution git bas niveau, `src/types.rs` (1 347 lignes, mesuré le 2026-12-01) les types partagés. `src/main.rs` est un entry point minimal.
 
 ---
 
@@ -79,31 +79,15 @@ Command::new("sh")
 1. Imports et structs de données partagées (`GitStatus`, `ConflictFile`, `CommitInfo`, etc.)
 2. `git_binary()` — résolution du chemin git configurable
 3. `safe_repo_path()` — validation des chemins
-4. `run()` (L~389) — `tauri::generate_handler![...]` qui enregistre les 349 commandes (compte à jour dans `docs/v4/app-map.md`)
+4. `run()` — `tauri::generate_handler![...]` qui enregistre les 349 commandes (compte à jour dans `docs/v4/app-map.md`)
 
 Les commandes elles-mêmes vivent dans `src/commands/`, un fichier par domaine
-(mesuré 2026-08-18, `#[tauri::command]` par fichier) :
+(le nombre de `#[tauri::command]` par module est dans `docs/v4/app-map.md`).
 
-| Fichier | Commandes |
-|---|---|
-| `ops.rs` | 85 |
-| `gitlab.rs` | 32 |
-| `gh.rs` | 27 |
-| `azure.rs` | 24 |
-| `bitbucket.rs` | 21 |
-| `read.rs` | 16 |
-| `ai.rs` | 12 |
-| `workspace.rs` | 9 |
-| `files.rs` | 7 |
-| `terminal.rs`, `mcp_catalog.rs` | 4 chacun |
-| `scratch.rs`, `credentials.rs`, `github_api.rs` | 3 chacun |
-| `secrets.rs`, `network.rs` | 1 chacun |
-| `mod.rs`, `curl_util.rs` | 0 (helpers uniquement) |
-
-`src/git/` (2 840 lignes) porte l'exécution git bas niveau, sans aucune commande
+`src/git/` (5 953 lignes, mesuré le 2026-12-01) porte l'exécution git bas niveau, sans aucune commande
 Tauri directe (`git/repo_lock.rs` documente le pattern `#[tauri::command]` en
 commentaire, mais n'en déclare aucune — le lock est utilisé par les commandes de
-`commands/`). `src/types.rs` (1 062 lignes) porte les types partagés.
+`commands/`). `src/types.rs` (1 347 lignes, mesuré le 2026-12-01) porte les types partagés.
 
 ---
 
