@@ -84,7 +84,7 @@ vi.mock("../../components/SettingsPanel.vue", async () => {
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
-import { __resetTasksForTests } from "../useTasks";
+import { __resetTasksForTests, useTasks } from "../useTasks";
 import { MAX_TABS, useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
@@ -418,6 +418,66 @@ describe("WorkspaceShell", () => {
     expect(ev.defaultPrevented).toBe(true);
     expect(useTerminalSessions().tabsFor("/r1")).toHaveLength(1);
     expect(terminalClose).not.toHaveBeenCalled();
+  });
+
+  describe("keyboard focus follows the shown task", () => {
+    const input = (path: string) => surface(path)?.querySelector<HTMLElement>(".gw-vt-input") ?? null;
+    const inSurface = (path: string) => !!surface(path)?.contains(document.activeElement);
+
+    it("starting a session from the launcher focuses its terminal", async () => {
+      await mountShell();
+      await launchShell();
+      expect(input("/r1")).not.toBeNull();
+      expect(document.activeElement).toBe(input("/r1"));
+      expect(useTerminalSessions().terminalFocused.value).toBe(true);
+    });
+
+    it("a keyboard task switch takes focus out of the hidden terminal and into the shown one", async () => {
+      await mountShell();
+      await launchShell();
+      await select(FEAT);
+      await launchShell();
+      await select("/r1");
+      expect(inSurface("/r1")).toBe(true);
+      input("/r1")!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      // /r1 → FEAT with the chord, from /r1's focused terminal.
+      input("/r1")!.dispatchEvent(new KeyboardEvent("keydown", taskKey()));
+      await settle();
+      expect(selectedPath()).toBe(FEAT);
+      expect(inSurface("/r1")).toBe(false);
+      expect(document.activeElement).toBe(input(FEAT));
+      expect(useTerminalSessions().terminalFocused.value).toBe(true);
+    });
+
+    it("a switch while a dialog is open leaves the focus where it is", async () => {
+      await mountShell();
+      await launchShell();
+      await select(FEAT);
+      await launchShell();
+      const dlg = document.createElement("div");
+      dlg.setAttribute("role", "dialog");
+      const field = document.createElement("input");
+      dlg.appendChild(field);
+      document.body.appendChild(dlg);
+      field.focus();
+      useTasks().select("/r1");
+      await settle();
+      expect(selectedPath()).toBe("/r1");
+      expect(document.activeElement).toBe(field);
+    });
+
+    it("a switch while a text field outside the terminals has focus does not take it", async () => {
+      await mountShell();
+      await launchShell();
+      await select(FEAT);
+      await launchShell();
+      const field = document.createElement("input");
+      document.body.appendChild(field);
+      field.focus();
+      useTasks().select("/r1");
+      await settle();
+      expect(document.activeElement).toBe(field);
+    });
   });
 
   it("closing a repository with live sessions asks first; confirming closes them and removes the group", async () => {

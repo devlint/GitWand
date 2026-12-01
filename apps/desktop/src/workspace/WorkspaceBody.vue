@@ -422,6 +422,7 @@ async function backToClassic() {
             :scope="path"
             :cwd="path"
             :shown="path === selectedPath"
+            focus-new-tabs
             @launch-error="reportLaunchError"
           />
         </div>

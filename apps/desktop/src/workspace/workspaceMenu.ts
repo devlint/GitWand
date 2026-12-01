@@ -77,30 +77,47 @@ export function workspaceMenuSpec(t: typeof translate, a: WorkspaceMenuActions):
   ];
 }
 
-async function build(spec: SubmenuSpec[]): Promise<void> {
+/** Builds the menu; `current()` false once a newer build has started (the older one is not installed). */
+async function build(spec: SubmenuSpec[], current: () => boolean): Promise<void> {
   const submenus = await Promise.all(
     spec.map(async (s) => {
       const items = await Promise.all(
         s.items.map((e) => ("predefined" in e ? PredefinedMenuItem.new({ item: e.predefined }) : MenuItem.new(e))),
       );
       const sub = await Submenu.new({ text: s.text, items });
-      if (s.windowsMenu) await sub.setAsWindowsMenuForNSApp();
+      if (s.windowsMenu && current()) await sub.setAsWindowsMenuForNSApp();
       return sub;
     }),
   );
-  await (await Menu.new({ items: submenus })).setAsAppMenu();
+  const menu = await Menu.new({ items: submenus });
+  if (current()) await menu.setAsAppMenu();
 }
 
-/** Installs the menu (macOS under Tauri only) and rebuilds it on a language change. */
+/** The labels the menu shows: what it is rebuilt on. */
+function labels(spec: SubmenuSpec[]): string {
+  return spec.map((s) => [s.text, ...s.items.map((e) => ("text" in e ? e.text : ""))].join("\n")).join("\0");
+}
+
+/**
+ * Installs the menu (macOS under Tauri only) and rebuilds it when its labels
+ * change. Watching the labels rather than the language code: a language not
+ * loaded yet arrives after the switch (and a non-English start begins in
+ * English), and the menu must follow the strings that actually landed.
+ */
 export function useWorkspaceMenu(actions: WorkspaceMenuActions): void {
   if (!isTauri() || !IS_MAC) return;
-  const { t, locale } = useI18n();
-  const install = () =>
-    build(workspaceMenuSpec(t, actions)).catch((err) => console.error("[workspace] menu:", err));
+  const { t } = useI18n();
+  let generation = 0;
+  const install = () => {
+    const mine = ++generation;
+    return build(workspaceMenuSpec(t, actions), () => mine === generation).catch((err) =>
+      console.error("[workspace] menu:", err),
+    );
+  };
   let stop: (() => void) | null = null;
   onMounted(() => {
     void install();
-    stop = watch(locale, () => void install());
+    stop = watch(() => labels(workspaceMenuSpec(t, actions)), () => void install());
   });
   onBeforeUnmount(() => stop?.());
 }

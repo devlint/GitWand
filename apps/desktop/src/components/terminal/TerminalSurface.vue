@@ -28,8 +28,14 @@ const props = withDefaults(
     shown?: boolean;
     /** The classic panel's menu: adds "Sessions" and "New AI task". */
     classicMenu?: boolean;
+    /**
+     * Workspace: a new tab's terminal takes the keyboard focus when it mounts
+     * on screen as the active tab. The classic panel leaves it off (a new tab
+     * there is not focused).
+     */
+    focusNewTabs?: boolean;
   }>(),
-  { shown: true, classicMenu: false },
+  { shown: true, classicMenu: false, focusNewTabs: false },
 );
 const emit = defineEmits<{
   "launch-error": [type: TerminalTabType, err: unknown];
@@ -43,6 +49,7 @@ const { settings } = useSettings();
 const sessions = useTerminalSessions();
 const tabs = computed(() => sessions.tabsFor(props.scope));
 const activeId = computed(() => sessions.activeTabId(props.scope));
+const rootRef = ref<HTMLElement | null>(null);
 
 // ─── "+" dropdown ────────────────────────────────────────
 const showDropdown = ref(false);
@@ -316,6 +323,10 @@ async function mountTab(tab: TerminalTab) {
     // flaky — retry until the host has a real size, then refit and kick the PTY
     // so a running child (TUI) redraws.
     refitWhenSized(tab.id, el);
+    // A tab the user just started (launcher, "+", Cmd/Ctrl+T) is typed to next.
+    if (props.focusNewTabs && props.shown && !tab.readOnly && activeId.value === tab.id && mayTakeFocus()) {
+      term.focus();
+    }
   } finally {
     mounting.delete(tab.id);
   }
@@ -407,11 +418,38 @@ function onFocusOut() {
   if (props.shown) sessions.terminalFocused.value = false;
 }
 
+/**
+ * Whether the surface may move the keyboard focus to a terminal: not over a
+ * modal, and not away from a text field outside the terminals.
+ */
+function mayTakeFocus(): boolean {
+  if (document.querySelector("[role=dialog], [role=alertdialog]")) return false;
+  const el = document.activeElement as HTMLElement | null;
+  if (!el || el.closest(".tp-surface")) return true;
+  return !(el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+}
+
+// `shown` only ever changes in the workspace (the classic panel always shows
+// its surface): a surface hidden with the focus gives it up, so no keystroke
+// reaches a hidden terminal; a surface shown takes it for its active tab.
 watch(
   () => props.shown,
   (shown) => {
-    if (shown) refitAll();
-    else if (holdsFocus) sessions.terminalFocused.value = false;
+    if (shown) {
+      refitAll();
+      // After the DOM update: a host under `display: none` cannot be focused.
+      void nextTick(() => {
+        if (!props.shown || !mayTakeFocus()) return;
+        const id = activeId.value;
+        if (id !== null) terms.get(id)?.term.focus();
+      });
+      return;
+    }
+    if (holdsFocus) {
+      sessions.terminalFocused.value = false;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && rootRef.value?.contains(el)) el.blur();
+    }
   },
 );
 
@@ -493,7 +531,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="tp-surface" @focusin="onFocusIn" @focusout="onFocusOut" @keydown="onKeyDown">
+  <div ref="rootRef" class="tp-surface" @focusin="onFocusIn" @focusout="onFocusOut" @keydown="onKeyDown">
     <!-- Tab bar — the classic panel moves on a drag of its empty space -->
     <div class="tp__tabs" @mousedown="emit('tabs-mousedown', $event)">
       <button

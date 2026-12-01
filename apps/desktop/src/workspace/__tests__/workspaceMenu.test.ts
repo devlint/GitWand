@@ -108,6 +108,21 @@ describe("useWorkspaceMenu", () => {
     await vi.waitFor(() => expect(h.installed).toHaveLength(2));
   });
 
+  it("is rebuilt with the new language's labels once its strings have loaded", async () => {
+    // A language no other test here has loaded: its strings arrive after the switch.
+    const es = (await import("../../locales/es")).default;
+    mount();
+    await vi.waitFor(() => expect(h.installed).toHaveLength(1));
+    const fileMenu = () => {
+      const last = h.installed[h.installed.length - 1] as { items: Array<{ opts: { text: string } }> };
+      return last.items[1].opts.text;
+    };
+    expect(fileMenu()).toBe(t("menu.file"));
+    useI18n().setLocale("es");
+    await vi.waitFor(() => expect(fileMenu()).toBe(es.menu.file));
+    expect(es.menu.file).not.toBe("File");
+  });
+
   it.each([
     ["in the browser", false, true],
     ["off macOS", true, false],
