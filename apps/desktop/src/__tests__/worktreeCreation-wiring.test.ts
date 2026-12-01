@@ -10,12 +10,15 @@ import { resolve } from "node:path";
 const read = (p: string) => readFileSync(resolve(__dirname, p), "utf-8");
 const appVue = read("../App.vue");
 const manager = read("../components/WorktreeManager.vue");
+const terminalOutput = read("../composables/terminalOutput.ts");
 
 describe("worktree creation wiring", () => {
   it("App.vue creates AI tasks through useWorktreeCreation and registers the setup runner", () => {
     expect(appVue).toMatch(/useWorktreeCreation\(\)/);
     expect(appVue).toMatch(/registerSetupRunner\(/);
-    expect(appVue).toMatch(/worktreeRunHook\(/);
+    // The runner it registers runs the hook through the output router.
+    expect(appVue).toMatch(/runHookTab\("setup"/);
+    expect(terminalOutput).toMatch(/worktreeRunHook\(/);
     expect(appVue).not.toMatch(/scratchWorktreeCreate\(/);
   });
 

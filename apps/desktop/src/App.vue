@@ -153,6 +153,7 @@ import { useFolderHistory } from "./composables/useFolderHistory";
 import { useAppMenu } from "./composables/useAppMenu";
 import { useLogs } from "./composables/useLogs";
 import { useTerminalSessions, resolveTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
+import { openSession, runHookTab } from "./composables/terminalOutput";
 import { useFileExplorer } from "./composables/useFileExplorer";
 import {
   BRANCH_CREATE_REQUEST_KEY,
@@ -165,7 +166,7 @@ import {
   COMMIT_MESSAGE_SINK_KEY,
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
-import { gitStash, gitStashPop, gitStashList, openInEditor, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeRunHook, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
+import { gitStash, gitStashPop, gitStashList, openInEditor, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
 import { useWorktreeCreation, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
@@ -2355,63 +2356,21 @@ async function ensureTerminalPanel(): Promise<boolean> {
 // it ends on a ✓/✗ line. Registered once: useWorktreeCreation calls it.
 const worktreeCreation = useWorktreeCreation();
 
-/**
- * Runs a worktree hook (`setup` or `teardown`) in a read-only terminal tab
- * and resolves with its exit code once it ends.
- */
-async function runHookTab(
-  hook: "setup" | "teardown",
-  repoPath: string,
-  cwd: string,
-  path: string,
-  name: string,
-  hash: string,
-): Promise<{ code: number | null; tabId: number }> {
-  if (!(await ensureTerminalPanel())) throw new Error("TerminalPanel mount timeout");
-  let resolveExit!: (code: number | null) => void;
-  const exited = new Promise<number | null>((r) => (resolveExit = r));
-  let tabId = -1;
-  let pendingLine: string | null = null;
-  const write = (id: number, text: string) => terminalPanelRef.value?.writeChunk(id, text);
-  const setup = hook === "setup";
+registerSetupRunner(async (repoPath, cwd, path, name, hash) => {
+  await ensureTerminalPanel();
   try {
-    const tab = await termSessions.openTab(
-      repoPath,
-      path,
-      (id, chunk) => {
-        write(id, chunk);
-        termSessions.notifyOutput(repoPath);
-      },
-      {
-        type: "setup",
-        title: setup ? t("worktree.setupTabTitle", name) : t("worktree.teardownTabTitle", name),
-        readOnly: true,
-        spawn: (onChunk, onExit) => worktreeRunHook(cwd, path, hook, hash, { cols: 80, rows: 24, onExit }, onChunk),
-        onExit: (code) => {
-          const line = code === 0
-            ? `\r\n\x1b[32m✓ ${setup ? t("worktree.setupDone") : t("worktree.teardownDone")}\x1b[0m\r\n`
-            : code === null
-              ? `\r\n\x1b[31m✗ ${setup ? t("worktree.setupStopped") : t("worktree.teardownStopped")}\x1b[0m\r\n`
-              : `\r\n\x1b[31m✗ ${setup ? t("worktree.setupFailedCode", code) : t("worktree.teardownFailedCode", code)}\x1b[0m\r\n`;
-          if (tabId >= 0) write(tabId, line);
-          else pendingLine = line;
-          resolveExit(code);
-        },
-      },
-    );
-    tabId = tab.id;
-    if (pendingLine) write(tabId, pendingLine);
+    return await runHookTab("setup", repoPath, cwd, path, name, hash);
   } catch (err) {
-    if (setup) repoError.value = t("worktree.setupStartFailed", String((err as { message?: string })?.message ?? err));
+    repoError.value = t("worktree.setupStartFailed", String((err as { message?: string })?.message ?? err));
     throw err;
   }
-  return { code: await exited, tabId };
-}
-
-registerSetupRunner((repoPath, cwd, path, name, hash) => runHookTab("setup", repoPath, cwd, path, name, hash));
+});
 
 registerRemovalHost({
-  runTeardown: (repoPath, cwd, path, name, hash) => runHookTab("teardown", repoPath, cwd, path, name, hash),
+  runTeardown: async (repoPath, cwd, path, name, hash) => {
+    await ensureTerminalPanel();
+    return runHookTab("teardown", repoPath, cwd, path, name, hash);
+  },
   // Every tab open in the worktree, whichever repo key it is listed under
   // (spec §8 step 4), and the file explorer's watcher on it.
   disposeTabs: async (path) => {
@@ -2485,22 +2444,7 @@ async function openTerminalTab(cwd?: string, type?: TerminalTabType) {
   // would refresh the wrong (or a closed/null) repo.
   const repoPath = repoFolderPath.value;
   if (!(await ensureTerminalPanel())) return;
-  const shell = settings.value.terminalShell || undefined;
-  // `type` carries the agent identity ("claude"/"codex"); `shell` is always the
-  // user's configured shell. openTab maps the type to a first-class agent spawn.
-  const opts: { shell?: string; type?: TerminalTabType } = {};
-  if (type) opts.type = type;
-  if (shell !== undefined) opts.shell = shell;
-  const tab = await termSessions.openTab(
-    repoPath,
-    cwd ?? repoPath,
-    (tabId, chunk) => {
-      terminalPanelRef.value?.writeChunk(tabId, chunk);
-      termSessions.notifyOutput(repoPath);
-    },
-    Object.keys(opts).length > 0 ? opts : undefined,
-  );
-  return tab;
+  return openSession(repoPath, cwd ?? repoPath, type);
 }
 
 // Header terminal button: toggle the panel only. Hide if open; if showing

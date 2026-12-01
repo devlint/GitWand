@@ -3,6 +3,7 @@ import { ref, onBeforeUnmount, watch, nextTick, computed, onMounted, onActivated
 import { useTerminalSessions, resolveTerminalShortcut, type TerminalTab } from "../composables/useTerminalSessions";
 import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
+import { attachTerminal } from "../composables/terminalOutput";
 import { useDraggableResizable } from "../composables/useDraggableResizable";
 import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../utils/backend";
 import { DomTerminal, IS_MAC } from "../utils/vt/DomTerminal";
@@ -123,6 +124,8 @@ type TermEntry = {
   term: DomTerminal;
   ro: ResizeObserver;
   sessionId: number;
+  /** Stops the output router streaming to this terminal. */
+  detach: () => void;
 };
 const terms = new Map<number, TermEntry>(); // key = tab.id (local)
 
@@ -324,7 +327,11 @@ async function mountTab(tab: TerminalTab) {
   });
   ro.observe(el);
 
-  terms.set(tab.id, { term, ro, sessionId: tab.sessionId });
+  const entry: TermEntry = { term, ro, sessionId: tab.sessionId, detach: () => {} };
+  terms.set(tab.id, entry);
+  // Output reaches the terminal through the router, which flushes what it
+  // buffered while no terminal showed this tab (set first: writeChunk needs it).
+  entry.detach = attachTerminal(tab.id, (c) => writeChunk(tab.id, c));
 
   // Flush any output that arrived before the terminal was mounted.
   const buffered = pendingChunks.get(tab.id);
@@ -408,6 +415,7 @@ watch(
     for (const id of [...terms.keys()]) {
       if (!tabs.value.some((t) => t.id === id)) {
         const entry = terms.get(id);
+        entry?.detach();
         entry?.ro.disconnect();
         entry?.term.dispose();
         terms.delete(id);
@@ -513,6 +521,7 @@ function commitRename(tab: TerminalTab) {
 
 onBeforeUnmount(() => {
   for (const [, entry] of terms) {
+    entry.detach();
     entry.ro.disconnect();
     entry.term.dispose();
   }
