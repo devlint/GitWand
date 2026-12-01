@@ -2,8 +2,9 @@
 /** One task (a worktree) in the sidebar. Presentational: the parent selects. */
 import { computed } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
+import { useI18n } from "../composables/useI18n";
 import { tw } from "../utils/workspaceStrings";
-import type { SessionSummary } from "./taskSummary";
+import type { AgentType, SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
 import { taskLabel } from "./taskLabel";
 
@@ -12,6 +13,15 @@ const props = defineProps<{
   selected: boolean;
   summary: SessionSummary;
 }>();
+
+const { t } = useI18n();
+/** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
+const AGENT_NAMES: Record<AgentType, () => string> = {
+  claude: () => t("terminal.menuClaude"),
+  codex: () => t("terminal.menuCodex"),
+  opencode: () => t("terminal.menuOpenCode"),
+  antigravity: () => t("terminal.menuAntigravity"),
+};
 
 const label = computed(() => taskLabel(props.task));
 const liveText = computed(() =>
@@ -34,7 +44,10 @@ const liveText = computed(() =>
       </svg>
     </span>
     <span class="ws-row__label">{{ label }}</span>
-    <AgentIcon v-if="summary.agent" class="ws-row__agent" :agent="summary.agent" :size="12" />
+    <template v-for="agent in summary.agents" :key="agent">
+      <AgentIcon class="ws-row__agent" :agent="agent" :size="12" />
+      <span class="ws-row__sr">{{ AGENT_NAMES[agent]() }}</span>
+    </template>
     <template v-if="summary.live > 0">
       <span class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
       <span class="ws-row__sr">{{ liveText }}</span>

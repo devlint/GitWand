@@ -30,7 +30,7 @@ const emit = defineEmits<{
   classic: [];
 }>();
 
-const NO_SESSION: SessionSummary = { live: 0, unread: false, agent: null };
+const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [] };
 </script>
 
 <template>

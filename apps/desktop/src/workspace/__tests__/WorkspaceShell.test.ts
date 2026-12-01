@@ -914,6 +914,28 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(useTerminalSessions().tabsFor("/r1")[0].hasUnread).toBe(false);
   });
 
+  it("a task row shows one icon per agent running in it, and names them", async () => {
+    await mountShell();
+    const launch = async (agent: string) => {
+      container.querySelector<HTMLElement>(`.ws-launcher [data-launch="${agent}"]`)!.click();
+      await vi.waitFor(() => expect(surface("/r1")?.querySelector(".tp__host")).toBeTruthy(), { timeout: 5000 });
+      await settle();
+    };
+    await launch("claude");
+    // The second agent from the surface's "+" menu.
+    const { openSession } = await import("../../composables/terminalOutput");
+    await openSession("/r1", "/r1", "codex");
+    await openSession("/r1", "/r1", "claude");
+    await settle();
+    const icons = row("/r1").querySelectorAll(".ws-row__agent");
+    expect(icons).toHaveLength(2);
+    const text = row("/r1").textContent!;
+    expect(text).toContain(t("terminal.menuClaude"));
+    expect(text).toContain(t("terminal.menuCodex"));
+    expect(text.indexOf(t("terminal.menuClaude"))).toBeLessThan(text.indexOf(t("terminal.menuCodex")));
+    expect(text).toContain(tw("liveOther", 3));
+  });
+
   it("names say which repository a group button acts on, and the live count is part of the row's name", async () => {
     await mountShell();
     expect(group("/r2").querySelector(`[aria-label="${tw("newTaskIn", "r2")}"]`)).not.toBeNull();

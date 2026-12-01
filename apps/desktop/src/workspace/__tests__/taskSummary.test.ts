@@ -21,25 +21,39 @@ function tab(partial: Partial<TerminalTab>): TerminalTab {
 
 describe("summarizeSessions", () => {
   it("is empty for a task without tabs", () => {
-    expect(summarizeSessions([])).toEqual({ live: 0, unread: false, agent: null });
+    expect(summarizeSessions([])).toEqual({ live: 0, unread: false, agents: [] });
   });
 
-  it("reports the first alive agent tab", () => {
+  it("lists each running agent once, in tab order", () => {
+    expect(summarizeSessions([tab({ type: "claude" }), tab({ type: "codex" })]).agents).toEqual(["claude", "codex"]);
     expect(
-      summarizeSessions([tab({ type: "shell" }), tab({ type: "codex" }), tab({ type: "claude" })]).agent,
-    ).toBe("codex");
+      summarizeSessions([tab({ type: "shell" }), tab({ type: "codex" }), tab({ type: "claude" })]).agents,
+    ).toEqual(["codex", "claude"]);
   });
 
-  it("ignores dead tabs for the live count and the agent", () => {
-    expect(summarizeSessions([tab({ type: "claude", alive: false }), tab({ type: "shell" })])).toEqual({
+  it("two tabs of the same agent are one entry", () => {
+    expect(summarizeSessions([tab({ type: "claude" }), tab({ type: "claude" })]).agents).toEqual(["claude"]);
+    expect(
+      summarizeSessions([tab({ type: "claude" }), tab({ type: "opencode" }), tab({ type: "claude" })]).agents,
+    ).toEqual(["claude", "opencode"]);
+  });
+
+  it("leaves out a dead agent tab, and counts only live tabs", () => {
+    expect(summarizeSessions([tab({ type: "claude" }), tab({ type: "codex", alive: false })])).toEqual({
       live: 1,
       unread: false,
-      agent: null,
+      agents: ["claude"],
     });
+    expect(summarizeSessions([tab({ type: "claude", alive: false }), tab({ type: "codex" })]).agents).toEqual(["codex"]);
   });
 
-  it("does not take a setup tab for an agent", () => {
-    expect(summarizeSessions([tab({ type: "setup" })]).agent).toBeNull();
+  it("never lists a shell or a setup tab", () => {
+    expect(summarizeSessions([tab({ type: "shell" }), tab({ type: "setup" })]).agents).toEqual([]);
+  });
+
+  it("lists all four agents", () => {
+    const types = ["antigravity", "opencode", "codex", "claude"] as const;
+    expect(summarizeSessions(types.map((type) => tab({ type }))).agents).toEqual([...types]);
   });
 
   it("is unread as soon as one tab is", () => {
@@ -50,11 +64,7 @@ describe("summarizeSessions", () => {
     expect(summarizeSessions([tab({ alive: false, hasUnread: true })])).toEqual({
       live: 0,
       unread: true,
-      agent: null,
+      agents: [],
     });
-  });
-
-  it("skips a dead agent tab for the hint", () => {
-    expect(summarizeSessions([tab({ type: "claude", alive: false }), tab({ type: "codex" })]).agent).toBe("codex");
   });
 });
