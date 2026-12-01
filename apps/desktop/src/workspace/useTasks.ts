@@ -1,6 +1,7 @@
-import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
+import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from "vue";
 import { gitWorktreeList, type WorktreeEntry } from "../utils/backend";
 import { useRepoTabs } from "../composables/useRepoTabs";
+import { tw } from "../utils/workspaceStrings";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 
 export interface Task {
@@ -83,6 +84,8 @@ export function createTasks(deps: {
   list: (repoPath: string) => Promise<WorktreeEntry[]>;
   disposeScope: (path: string) => Promise<void>;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** Shown as the main task's error when a listing has no usable entry (translated by the caller). */
+  emptyMessage: () => string;
 }): {
   groups: Ref<TaskGroup[]>;
   selected: ComputedRef<Task | null>;
@@ -92,7 +95,9 @@ export function createTasks(deps: {
   /** Stops following `deps.repos` (tests, teardown). */
   stop(): void;
 } {
-  const { repos, list, disposeScope, storage } = deps;
+  const { repos, list, disposeScope, storage, emptyMessage } = deps;
+  // Detached: the singleton outlives the component that happens to build it first.
+  const scope = effectScope(true);
 
   const groups = ref<TaskGroup[]>([]);
   /** What the user chose (or the last resolved choice); survives until its repository is listed. */
@@ -119,15 +124,22 @@ export function createTasks(deps: {
     }
   }
 
-  const selected = computed<Task | null>(() => {
-    const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
-    return groups.value.flatMap((g) => g.tasks).find((t) => t.path === path) ?? null;
-  });
+  const selected = scope.run(() =>
+    computed<Task | null>(() => {
+      const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
+      return groups.value.flatMap((g) => g.tasks).find((t) => t.path === path) ?? null;
+    }),
+  )!;
 
   /** Settles the choice once every open repository has been listed, so a half-loaded list never overwrites it. */
   function commitSelection() {
     const open = repos.value;
     if (open.length === 0 || !open.every((r) => groups.value.some((g) => g.repoPath === r.path))) return;
+    // A stored choice that is not listed (yet) while a repository has only a
+    // fallback task (its listing failed): keep the stored path, it may come back.
+    const gs = groups.value;
+    const wantedListed = wanted.value !== null && gs.some((g) => g.tasks.some((t) => t.path === wanted.value));
+    if (wanted.value !== null && !wantedListed && gs.some((g) => g.tasks.every(isFallback))) return;
     const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
     if (path === null) return;
     const repo = groups.value.find((g) => g.tasks.some((t) => t.path === path))?.repoPath ?? null;
@@ -145,7 +157,10 @@ export function createTasks(deps: {
   }
 
   async function disposeAll(paths: string[]) {
-    await Promise.allSettled(paths.map((p) => disposeScope(p)));
+    const results = await Promise.allSettled(paths.map((p) => disposeScope(p)));
+    results.forEach((r, i) => {
+      if (r.status === "rejected") console.warn(`workspace: could not close the sessions of ${paths[i]}`);
+    });
   }
 
   async function refresh(repoPath: string): Promise<void> {
@@ -172,7 +187,7 @@ export function createTasks(deps: {
       if (!existing.some((t) => !isFallback(t))) {
         tasks = [fallbackTask(repoPath, failure)];
       } else {
-        const message = failure ?? "No worktree listed";
+        const message = failure ?? emptyMessage();
         const flagged = existing.find((t) => t.isMain) ?? existing[0];
         tasks = existing.map((t) => (t === flagged ? { ...t, error: message } : t));
       }
@@ -190,23 +205,30 @@ export function createTasks(deps: {
     await disposeAll(goneTasks(before, groups.value));
   }
 
+  /**
+   * Resolves when every refresh has settled. A listing that never returns
+   * leaves this promise pending (the others still apply as they arrive); the
+   * backend wrappers own the timeout, so do not await it on a critical path.
+   */
   async function refreshAll(): Promise<void> {
     await Promise.all(repos.value.map((r) => refresh(r.path)));
   }
 
   function select(path: string): void {
-    wanted.value = path;
     const group = groups.value.find((g) => g.tasks.some((t) => t.path === path));
-    wantedRepo.value = group?.repoPath ?? null;
+    if (!group) return; // not a task we know: nothing changes, nothing is stored
+    wanted.value = path;
+    wantedRepo.value = group.repoPath;
     persist(path);
-    if (group) void refresh(group.repoPath);
+    void refresh(group.repoPath);
   }
 
   // Groups follow `repos`.
   const key = (list: readonly { path: string; name: string }[]) =>
     list.map((r) => `${r.path}\n${r.name}`).join("\0");
   let known = new Set(repos.value.map((r) => r.path));
-  const stop = watch(
+  scope.run(() =>
+    watch(
     () => key(repos.value),
     () => {
       const now = new Set(repos.value.map((r) => r.path));
@@ -221,7 +243,9 @@ export function createTasks(deps: {
       for (const p of added) void refresh(p);
     },
     { flush: "sync" },
+    ),
   );
+  const stop = () => scope.stop();
 
   return { groups, selected, select, refresh, refreshAll, stop };
 }
@@ -234,6 +258,7 @@ export function useTasks(): ReturnType<typeof createTasks> {
     singleton = createTasks({
       repos: useRepoTabs().tabs,
       list: gitWorktreeList,
+      emptyMessage: () => tw("task.listEmpty"),
       disposeScope: (path) => useTerminalSessions().disposeScope(path),
       storage: localStorage,
     });

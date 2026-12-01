@@ -8,6 +8,7 @@ const dict: Record<WorkspaceKey, string> = {
   "preview.sessionsWarningOne": "将关闭 1 个终端会话。",
   "preview.sessionsWarningOther": "将关闭 {0} 个终端会话。",
   "preview.reload": "关闭并重新加载",
+  "task.listEmpty": "未列出任何工作树",
 };
 
 export default dict;

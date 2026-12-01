@@ -8,6 +8,7 @@ const dict: Record<WorkspaceKey, string> = {
   "preview.sessionsWarningOne": "Se cerrará 1 sesión de terminal.",
   "preview.sessionsWarningOther": "Se cerrarán {0} sesiones de terminal.",
   "preview.reload": "Cerrarlas y recargar",
+  "task.listEmpty": "Ningún worktree listado",
 };
 
 export default dict;

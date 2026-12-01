@@ -15,6 +15,7 @@ const en = {
   "preview.sessionsWarningOne": "1 terminal session will be closed.",
   "preview.sessionsWarningOther": "{0} terminal sessions will be closed.",
   "preview.reload": "Close them and reload",
+  "task.listEmpty": "No worktree listed",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

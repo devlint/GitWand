@@ -51,7 +51,7 @@ function setup(
     return r ?? [];
   });
   const disposeScope = vi.fn(async (_p: string) => {});
-  const tasks = createTasks({ repos: reposRef, list, disposeScope, storage });
+  const tasks = createTasks({ repos: reposRef, list, disposeScope, storage, emptyMessage: () => "EMPTY" });
   return { tasks, repos: reposRef, list, disposeScope, storage, listing };
 }
 
@@ -236,6 +236,7 @@ describe("createTasks", () => {
       list,
       disposeScope: async () => {},
       storage,
+      emptyMessage: () => "EMPTY",
     });
     const first = tasks.refresh("/r");
     await tasks.refresh("/r");
@@ -259,6 +260,7 @@ describe("createTasks", () => {
     expect(tasks.selected.value?.path).toBe("/wt");
     listing["/r"] = [];
     await tasks.refresh("/r");
+    expect(tasks.groups.value[0].tasks[0].error).toBe("EMPTY");
     expect(paths(tasks.groups.value[0])).toEqual(["/r", "/wt"]);
     expect(disposeScope).not.toHaveBeenCalled();
   });
@@ -299,6 +301,88 @@ describe("createTasks", () => {
     await tasks.refresh("/r");
     expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", branch: "main", error: null }]);
     expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("select ignores a path that is in no group", async () => {
+    const { tasks, storage, list } = setup([{ path: "/a", name: "a" }], {
+      "/a": [entry("/a", { is_main: true }), entry("/wt")],
+    });
+    await tasks.refreshAll();
+    tasks.select("/wt");
+    list.mockClear();
+    tasks.select("/nowhere");
+    expect(tasks.selected.value?.path).toBe("/wt");
+    expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/wt");
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("a listing that fails at startup does not overwrite the stored selection", async () => {
+    const { tasks, storage, listing } = setup(
+      [
+        { path: "/a", name: "a" },
+        { path: "/b", name: "b" },
+      ],
+      { "/a": [entry("/a", { is_main: true })], "/b": new Error("boom") },
+      "/b-wt",
+    );
+    await tasks.refreshAll();
+    await tasks.refresh("/a");
+    expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/b-wt");
+    listing["/b"] = [entry("/b", { is_main: true }), entry("/b-wt")];
+    await tasks.refresh("/b");
+    expect(tasks.selected.value?.path).toBe("/b-wt");
+    expect(storage.map.get(SELECTED_TASK_KEY)).toBe("/b-wt");
+  });
+
+  it("a hanging listing does not stop the others from applying", async () => {
+    const { tasks, list } = setup(
+      [
+        { path: "/a", name: "a" },
+        { path: "/b", name: "b" },
+      ],
+      { "/b": [entry("/b", { is_main: true })] },
+    );
+    list.mockImplementation((p: string) =>
+      p === "/a" ? new Promise<WorktreeEntry[]>(() => {}) : Promise.resolve([entry("/b", { is_main: true })]),
+    );
+    void tasks.refreshAll();
+    await vi.waitFor(() => expect(tasks.groups.value.map((g) => g.repoPath)).toEqual(["/b"]));
+    expect(tasks.selected.value?.path).toBe("/b");
+  });
+
+  it("an earlier refresh that fails last does not overwrite a later success", async () => {
+    const storage = memoryStorage();
+    const slow = { reject: (_: Error) => {} };
+    let call = 0;
+    const list = vi.fn((_p: string) => {
+      call++;
+      if (call === 1) return new Promise<WorktreeEntry[]>((_, rej) => (slow.reject = rej));
+      return Promise.resolve([entry("/r", { is_main: true }), entry("/new")]);
+    });
+    const tasks = createTasks({
+      repos: ref([{ path: "/r", name: "r" }]),
+      list,
+      disposeScope: async () => {},
+      storage,
+      emptyMessage: () => "EMPTY",
+    });
+    const first = tasks.refresh("/r");
+    await tasks.refresh("/r");
+    slow.reject(new Error("late"));
+    await first;
+    expect(paths(tasks.groups.value[0])).toEqual(["/r", "/new"]);
+    expect(tasks.groups.value[0].tasks.every((t) => t.error === null)).toBe(true);
+  });
+
+  it("a refresh that resolves after its repository was closed is dropped", async () => {
+    const { tasks, repos, list } = setup([{ path: "/a", name: "a" }], {});
+    let done: (e: WorktreeEntry[]) => void = () => {};
+    list.mockImplementation(() => new Promise<WorktreeEntry[]>((r) => (done = r)));
+    const p = tasks.refresh("/a");
+    repos.value = [];
+    done([entry("/a", { is_main: true })]);
+    await p;
+    expect(tasks.groups.value).toEqual([]);
   });
 
   it("does not write gitwand-open-tabs", async () => {
