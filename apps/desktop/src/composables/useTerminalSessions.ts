@@ -259,6 +259,11 @@ export function useTerminalSessions() {
     if (idx === -1) return;
     const [tab] = list.splice(idx, 1);
     tab.alive = false;
+    // Before the await: a second close meanwhile (a quick second Cmd+W) must
+    // find the next tab active, not this one.
+    if (activeByScope.get(scope) === tabId) {
+      activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+    }
     emitRemoved(tab.id);
     if (tab.sessionId >= 0) {
       await terminalClose(tab.sessionId);
@@ -267,9 +272,6 @@ export function useTerminalSessions() {
     // guard inside openTab detects that the tab is gone from the list and calls
     // terminalClose once the sessionId arrives. No extra bookkeeping needed here —
     // `tab` is still referenced by openTab's closure even after being spliced.
-    if (activeByScope.get(scope) === tabId) {
-      activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
-    }
   }
 
   function setActive(scope: string, tabId: number): void {

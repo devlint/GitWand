@@ -368,6 +368,43 @@ describe("WorkspaceShell", () => {
     expect(s.tabsFor("/r1")).toHaveLength(1);
   });
 
+  it("two Cmd+W presses in quick succession in a focused terminal close two tabs", async () => {
+    await mountShell();
+    await launchShell();
+    const host = surface("/r1")!.querySelector<HTMLElement>(".tp__host")!;
+    host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    host.dispatchEvent(new KeyboardEvent("keydown", termKey()));
+    await settle();
+    host.dispatchEvent(new KeyboardEvent("keydown", termKey()));
+    await settle();
+    const s = useTerminalSessions();
+    expect(s.tabsFor("/r1")).toHaveLength(3);
+    const w = () => new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true });
+    host.dispatchEvent(w());
+    host.dispatchEvent(w());
+    await settle();
+    expect(s.tabsFor("/r1")).toHaveLength(1);
+  });
+
+  it("next task from a worktree listed under two repositories reaches every row", async () => {
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) =>
+      cwd === "/r2" ? [entry("/r2", "dev", true), entry(FEAT, "feat", false)] : LISTINGS[cwd] ?? [],
+    );
+    await mountShell();
+    const current = () => {
+      const r = container.querySelector<HTMLElement>('.ws-row[aria-current="true"]')!;
+      return `${r.closest(".ws-group")!.getAttribute("data-repo")}:${r.dataset.path}`;
+    };
+    expect(current()).toBe("/r1:/r1");
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      window.dispatchEvent(new KeyboardEvent("keydown", taskKey()));
+      await settle();
+      seen.push(current());
+    }
+    expect(seen).toEqual([`/r1:${FEAT}`, "/r2:/r2", `/r2:${FEAT}`, "/r1:/r1"]);
+  });
+
   it("Cmd+W with the focus on a task row closes nothing, and the key does not reach the native menu", async () => {
     await mountShell();
     await launchShell();

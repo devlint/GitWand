@@ -177,11 +177,11 @@ const closeTab = createCloseTab(
 
 useWorkspaceKeymap({
   task(dir) {
-    const path = adjacentTask(groups.value, selectedPath.value, dir);
-    if (path !== null) tasks.select(path);
+    const row = adjacentTask(groups.value, selected.value, dir);
+    if (row !== null) tasks.select(row.path, { repoPath: row.repoPath });
   },
   terminal(action) {
-    if (action === "close") closeTab();
+    if (action === "close") closeTab.fromKey();
     else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
   },
 });
@@ -334,7 +334,7 @@ async function onSettingsClose() {
 useWorkspaceMenu({
   openSettings: () => (showSettings.value = true),
   openRepository: () => void openRepo(),
-  closeTab,
+  closeTab: closeTab.fromMenu,
 });
 
 async function backToClassic() {

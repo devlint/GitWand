@@ -28,21 +28,46 @@ describe("resolveTaskShortcut", () => {
 });
 
 describe("adjacentTask", () => {
-  it("walks the flattened order and wraps", () => {
-    expect(adjacentTask(groups, "b", "next")).toBe("c");
-    expect(adjacentTask(groups, "c", "next")).toBe("a");
-    expect(adjacentTask(groups, "a", "prev")).toBe("c");
+  const at = (repoPath: string, path: string) => ({ repoPath, path });
+  it("walks the rows in sidebar order and wraps", () => {
+    expect(adjacentTask(groups, at("/r1", "b"), "next")).toEqual(at("/r2", "c"));
+    expect(adjacentTask(groups, at("/r2", "c"), "next")).toEqual(at("/r1", "a"));
+    expect(adjacentTask(groups, at("/r1", "a"), "prev")).toEqual(at("/r2", "c"));
+    expect(adjacentTask(groups, at("/r2", "c"), "prev")).toEqual(at("/r1", "b"));
   });
   it("starts at the ends when nothing is selected", () => {
-    expect(adjacentTask(groups, null, "next")).toBe("a");
-    expect(adjacentTask(groups, null, "prev")).toBe("c");
+    expect(adjacentTask(groups, null, "next")).toEqual(at("/r1", "a"));
+    expect(adjacentTask(groups, null, "prev")).toEqual(at("/r2", "c"));
   });
   it("treats an unknown selection like no selection", () => {
-    expect(adjacentTask(groups, "zzz", "next")).toBe("a");
-    expect(adjacentTask(groups, "zzz", "prev")).toBe("c");
+    expect(adjacentTask(groups, at("/r1", "zzz"), "next")).toEqual(at("/r1", "a"));
+    expect(adjacentTask(groups, at("/r1", "zzz"), "prev")).toEqual(at("/r2", "c"));
+    // A known path under a repository that does not list it.
+    expect(adjacentTask(groups, at("/r9", "a"), "next")).toEqual(at("/r1", "a"));
   });
   it("is null without tasks", () => {
     expect(adjacentTask([], null, "next")).toBeNull();
+  });
+
+  // A worktree two open repositories list has a row in each: every row is reached.
+  const shared: TaskGroup[] = [
+    { repoPath: "/r1", name: "r1", tasks: [task("/r1"), task("F")] },
+    { repoPath: "/r2", name: "r2", tasks: [task("/r2"), task("F")] },
+  ];
+  const walk = (dir: "next" | "prev") => {
+    const seen = [];
+    let cur: { repoPath: string; path: string } | null = at("/r1", "/r1");
+    for (let i = 0; i < 4; i++) {
+      cur = adjacentTask(shared, cur, dir);
+      seen.push(`${cur!.repoPath}:${cur!.path}`);
+    }
+    return seen;
+  };
+  it("next visits every row of groups that share a worktree, and wraps", () => {
+    expect(walk("next")).toEqual(["/r1:F", "/r2:/r2", "/r2:F", "/r1:/r1"]);
+  });
+  it("prev walks the same rows backwards", () => {
+    expect(walk("prev")).toEqual(["/r2:F", "/r2:/r2", "/r1:F", "/r1:/r1"]);
   });
 });
 
@@ -52,25 +77,49 @@ describe("createCloseTab", () => {
     const close = vi.fn();
     let clock = 0;
     const closeTab = createCloseTab(() => focused, close, () => clock);
-    closeTab();
+    closeTab.fromKey();
+    closeTab.fromMenu();
     expect(close).not.toHaveBeenCalled();
     focused = true;
     clock = 1000;
-    closeTab();
+    closeTab.fromKey();
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("one press reaching both the keymap and the menu closes one tab; a later press closes another", () => {
+  it("two key presses 50 ms apart close two tabs", () => {
     const close = vi.fn();
     let clock = 1000;
     const closeTab = createCloseTab(() => true, close, () => clock);
-    closeTab();
-    clock += 5;
-    closeTab();
-    expect(close).toHaveBeenCalledTimes(1);
-    clock += CLOSE_TAB_DEDUPE_MS;
-    closeTab();
+    closeTab.fromKey();
+    clock += 50;
+    closeTab.fromKey();
     expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it("the menu's close 20 ms after the key handler ran is the same press: one tab", () => {
+    const close = vi.fn();
+    let clock = 1000;
+    const closeTab = createCloseTab(() => true, close, () => clock);
+    closeTab.fromKey();
+    clock += 20;
+    closeTab.fromMenu();
+    expect(close).toHaveBeenCalledTimes(1);
+    // Absorbed once: a later menu click closes again.
+    clock += 20;
+    closeTab.fromMenu();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it("the menu's close alone closes one tab, and one after the window closes another", () => {
+    const close = vi.fn();
+    let clock = 1000;
+    const closeTab = createCloseTab(() => true, close, () => clock);
+    closeTab.fromMenu();
+    expect(close).toHaveBeenCalledTimes(1);
+    closeTab.fromKey();
+    clock += CLOSE_TAB_DEDUPE_MS;
+    closeTab.fromMenu();
+    expect(close).toHaveBeenCalledTimes(3);
   });
 });
 

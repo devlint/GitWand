@@ -60,6 +60,20 @@ describe("useTerminalSessions", () => {
     check("disposeAll");
   });
 
+  it("closeTab moves the active tab before the backend answers: a second close meanwhile closes the next tab", async () => {
+    const s = useTerminalSessions();
+    vi.mocked(terminalOpen).mockResolvedValueOnce(1).mockResolvedValueOnce(2).mockResolvedValueOnce(3);
+    await s.openTab("/repo/a", "/repo/a", () => {});
+    await s.openTab("/repo/a", "/repo/a", () => {});
+    const last = await s.openTab("/repo/a", "/repo/a", () => {});
+    const first = s.closeTab("/repo/a", last.id);
+    expect(s.activeTabId("/repo/a")).toBe(s.tabsFor("/repo/a")[1].id);
+    const second = s.closeTab("/repo/a", s.activeTabId("/repo/a")!);
+    await Promise.all([first, second]);
+    expect(s.tabsFor("/repo/a")).toHaveLength(1);
+    expect(s.activeTabId("/repo/a")).toBe(s.tabsFor("/repo/a")[0].id);
+  });
+
   it("scope les onglets par repoPath", async () => {
     const s = useTerminalSessions();
     await s.openTab("/repo/a", "/repo/a", () => {});
