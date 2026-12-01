@@ -694,6 +694,8 @@ export const DOMAINS = {
       // switch is shown in Settings > General > Preview).
       "utils/interfaceSwitch.ts",
       "utils/interfaceSwitchAction.ts",
+      // Settings > General > Preview, the row that switches (lazy: SettingsPanel only).
+      "composables/useWorkspacePreviewRow.ts",
       "utils/workspaceStrings.ts",
       // The workspace shell (v4 preview, behind the workspacePreview setting):
       // its own lazy chunk, imported only by main.ts.
@@ -715,7 +717,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, taskSummary, paths.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, taskSummary, paths.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",

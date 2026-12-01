@@ -6,8 +6,7 @@ import { useI18n } from "../composables/useI18n";
 import type { LocaleKey } from "../locales/en";
 import { useTierStats } from "../composables/useTierStats";
 import { useTheme } from "../composables/useTheme";
-import { useTerminalSessions } from "../composables/useTerminalSessions";
-import { switchInterface } from "../utils/interfaceSwitchAction";
+import { useWorkspacePreviewRow } from "../composables/useWorkspacePreviewRow";
 import { tw } from "../utils/workspaceStrings";
 import BaseModal from "./BaseModal.vue";
 import HooksPanel from "./HooksPanel.vue";
@@ -449,41 +448,8 @@ function updateClampedSetting<K extends keyof Settings>(
   updateSetting(key, clamped as Settings[K]);
 }
 
-// GitWand 4 preview. Not an updateSetting: switching interface reloads the
-// window, which closes every terminal session — with some open, the checkbox
-// springs back and the row asks first.
-const { liveCount } = useTerminalSessions();
-/** The interface asked for while the sessions warning is shown, else null. */
-const previewRequested = ref<boolean | null>(null);
-/**
- * Live while the warning is shown (the sessions are reactive). At 0 the
- * warning stays, with both buttons: the switch happens only on a click.
- */
-const previewSessionsText = computed(() => {
-  const n = liveCount();
-  return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
-});
-
-function switchWorkspacePreview(workspace: boolean) {
-  // Kept in step: a save from this panel before the reload must not write
-  // the old value back.
-  settings.value.workspacePreview = workspace;
-  void switchInterface(workspace);
-}
-
-function onWorkspacePreviewChange(e: Event) {
-  const input = e.target as HTMLInputElement;
-  if (liveCount() === 0) {
-    switchWorkspacePreview(input.checked);
-    return;
-  }
-  previewRequested.value = input.checked;
-  input.checked = settings.value.workspacePreview;
-}
-
-function confirmWorkspacePreview() {
-  if (previewRequested.value !== null) switchWorkspacePreview(previewRequested.value);
-}
+// GitWand 4 preview: not an updateSetting (switching interface reloads the window).
+const previewRow = useWorkspacePreviewRow(settings);
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settings.value[key] = value;
@@ -2021,17 +1987,17 @@ function openAiTemplateKind(kind: AiTemplateKind) {
           <div class="sp-row sp-row--checkbox">
             <label class="sp-checkbox-label" for="setting-workspace-preview">
               <input id="setting-workspace-preview" type="checkbox" class="sp-checkbox"
-                :checked="settings.workspacePreview" @change="onWorkspacePreviewChange" />
+                :checked="previewRow.checked.value" @change="previewRow.onChange" />
               <span>{{ tw('preview.workspace') }}</span>
             </label>
             <span class="sp-hint">{{ tw('preview.workspaceHint') }}</span>
-            <template v-if="previewRequested !== null">
-              <span class="sp-hint sp-hint--warning" role="alert">{{ previewSessionsText }}</span>
+            <template v-if="previewRow.requested.value !== null">
+              <span class="sp-hint sp-hint--warning" role="alert">{{ previewRow.sessionsText.value }}</span>
               <div class="sp-preview-actions">
-                <button type="button" class="btn btn--ghost sp-btn--sm" @click="previewRequested = null">
+                <button type="button" class="btn btn--ghost sp-btn--sm" @click="previewRow.cancel">
                   {{ t('common.cancel') }}
                 </button>
-                <button type="button" class="btn btn--danger sp-btn--sm" @click="confirmWorkspacePreview">
+                <button type="button" class="btn btn--danger sp-btn--sm" @click="previewRow.confirm">
                   {{ tw('preview.reload') }}
                 </button>
               </div>
