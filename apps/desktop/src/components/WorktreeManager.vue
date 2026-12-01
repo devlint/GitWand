@@ -14,7 +14,8 @@ import {
 } from "../utils/backend";
 import { useWorktreeCreation } from "../composables/useWorktreeCreation";
 import type { HookTrustDecision } from "../composables/useWorktreeHookTrust";
-import { describeBase, slugifyWorktreeName } from "../utils/worktreeBase";
+import { slugifyWorktreeName } from "../utils/worktreeBase";
+import { worktreeBaseLine } from "../utils/worktreeBaseLine";
 import type { GitBranch } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
 import BaseModal from "./BaseModal.vue";
@@ -57,11 +58,7 @@ async function loadBaseInfo() {
     baseLoading = false;
   }
 }
-const baseLine = computed(() => {
-  if (!baseInfo.value) return t("worktree.baseResolving");
-  const line = describeBase(baseInfo.value.base);
-  return t(line.key, ...line.args);
-});
+const baseLine = computed(() => worktreeBaseLine(baseInfo.value));
 
 function setupStateFor(path: string) {
   return flow.states.value[path];

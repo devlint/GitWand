@@ -1,0 +1,647 @@
+<script setup lang="ts">
+/**
+ * The workspace shell (GitWand 4 preview): the task sidebar on the left, the
+ * selected task's Session mode in the centre, and the dialogs around them.
+ * Mounted by `WorkspaceShell.vue`, which only guards its start.
+ */
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import BaseModal from "../components/BaseModal.vue";
+import TerminalSurface from "../components/terminal/TerminalSurface.vue";
+import { useI18n } from "../composables/useI18n";
+import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
+import { useRepoWatcher } from "../composables/useRepoWatcher";
+import { useUpdateCheck } from "../composables/useUpdateCheck";
+import { usePrActivityNotifications } from "../composables/usePrActivityNotifications";
+import { useLogs } from "../composables/useLogs";
+import { useNetworkStatus } from "../composables/useNetworkStatus";
+import { refreshSettings, useSettings } from "../composables/useSettings";
+import {
+  dispatchTerminalShortcut,
+  useTerminalSessions,
+  type TerminalTab,
+  type TerminalTabType,
+} from "../composables/useTerminalSessions";
+import { openSession, runHookTab } from "../composables/terminalOutput";
+import { registerSetupRunner } from "../composables/useWorktreeCreation";
+import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
+import { isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
+import { switchInterface } from "../utils/interfaceSwitchAction";
+import { tw } from "../utils/workspaceStrings";
+import TaskLauncher from "./TaskLauncher.vue";
+import TaskSidebar from "./TaskSidebar.vue";
+import { taskLabel } from "./taskLabel";
+import { summarizeSessions, type SessionSummary } from "./taskSummary";
+import { useConfirmDialog } from "./useConfirmDialog";
+import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
+import { useNewTask } from "./useNewTask";
+import { samePath } from "./paths";
+import { useTasks, type TaskGroup } from "./useTasks";
+import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { useWorkspaceMenu } from "./workspaceMenu";
+
+const emit = defineEmits<{ ready: [] }>();
+
+const SettingsPanel = defineAsyncComponent(() => import("../components/SettingsPanel.vue"));
+const FolderPicker = defineAsyncComponent(() => import("../components/FolderPicker.vue"));
+const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
+const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
+const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
+
+const { t } = useI18n();
+const { settings } = useSettings();
+const sessions = useTerminalSessions();
+const repoTabs = useRepoTabs();
+const tasks = useTasks();
+const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSidebarWidth();
+
+// ─── Confirmation (also what Settings → Hooks asks through) ──────────
+const { pending: pendingConfirm, confirm, settle: settleConfirm } = useConfirmDialog();
+provide("askConfirm", confirm);
+
+function sessionsWarning(n: number): string {
+  return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
+}
+
+// ─── Tasks, sessions and what the sidebar shows ──────────────────────
+const groups = tasks.groups;
+const selected = tasks.selected;
+const selectedPath = computed(() => selected.value?.path ?? null);
+const noRepo = computed(() => repoTabs.tabs.value.length === 0);
+
+/**
+ * One group per open repository, in tab order. A repository whose first
+ * listing has not returned shows its name and a loading line, and can be
+ * closed meanwhile.
+ */
+const sidebarGroups = computed<TaskGroup[]>(() =>
+  repoTabs.tabs.value.map(
+    (r) => groups.value.find((g) => g.repoPath === r.path) ?? { repoPath: r.path, name: r.name, tasks: [] },
+  ),
+);
+const loadingRepos = computed(() =>
+  repoTabs.tabs.value.filter((r) => !groups.value.some((g) => g.repoPath === r.path)).map((r) => r.path),
+);
+
+const NO_TABS: readonly TerminalTab[] = [];
+/**
+ * The tabs listed under `path`, read without creating an entry in the
+ * session store (`tabsFor` adds an empty list for a scope it has not seen,
+ * which a computed must not do). A scope has an active tab exactly when it
+ * has tabs: opening one sets it, and every removal moves it to a remaining
+ * tab or to null.
+ */
+function tabsOf(path: string): readonly TerminalTab[] {
+  return sessions.activeTabId(path) === null ? NO_TABS : sessions.tabsFor(path);
+}
+
+/** Every task path once, in sidebar order: a worktree listed under two repositories is one scope. */
+const taskPaths = computed(() => [...new Set(groups.value.flatMap((g) => g.tasks.map((t) => t.path)))]);
+const summaries = computed<Record<string, SessionSummary>>(() =>
+  Object.fromEntries(taskPaths.value.map((p) => [p, summarizeSessions(tabsOf(p))])),
+);
+/** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
+const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
+const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
+
+// ─── Errors: dismissible lines at the top of the centre ──────────────
+/** Each message once, oldest first. */
+const errorLines = ref<string[]>([]);
+function reportError(text: string) {
+  if (!errorLines.value.includes(text)) errorLines.value = [...errorLines.value, text];
+}
+function dismissError(text: string) {
+  errorLines.value = errorLines.value.filter((e) => e !== text);
+}
+const errorText = (err: unknown) => (err as { message?: string })?.message ?? String(err);
+const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
+  claude: () => t("terminal.menuClaude"),
+  codex: () => t("terminal.menuCodex"),
+  opencode: () => t("terminal.menuOpenCode"),
+  antigravity: () => t("terminal.menuAntigravity"),
+};
+
+/** As the classic `reportAgentLaunchError`: a missing agent CLI gets a clear sentence. */
+function reportLaunchError(type: TerminalTabType, err: unknown) {
+  console.error("Launch failed:", err);
+  const name = AGENT_NAMES[type];
+  reportError(name ? t("terminal.agentOpenFailed", name()) : errorText(err));
+}
+
+/** Opens a session in the selected task's worktree (launcher, Cmd+T). */
+async function launch(type?: TerminalTabType) {
+  const task = selected.value;
+  if (!task) return;
+  try {
+    await openSession(task.path, task.path, type);
+  } catch (err) {
+    reportLaunchError(type ?? "shell", err);
+  }
+}
+
+// ─── Selection: what is on screen, what is watched ───────────────────
+const repoWatcher = useRepoWatcher();
+// Only what can add, remove or re-point a worktree or its branch: refs (a
+// branch created, deleted or moved) and the main worktree's HEAD. Plain file
+// changes ("worktree") are not: an agent at work would list on every batch.
+// No kind covers `.git/worktrees/`; output in a task's terminal (below) and
+// window focus catch the rest.
+const offWatcher = repoWatcher.on(["refs", "head"], () => {
+  const task = selected.value;
+  if (task) void tasks.refresh(task.repoPath);
+});
+
+watch(
+  [selectedPath, () => selected.value?.repoPath ?? null, () => settings.value.liveRepoWatcher],
+  ([path, repoPath, live], old) => {
+    sessions.setShownScope(path);
+    if (path !== null && path !== old?.[0]) {
+      const active = sessions.activeTabId(path);
+      if (active !== null) sessions.markRead(path, active);
+    }
+    // The classic setting that turns the live watcher off applies here too.
+    repoWatcher.setFolderPath(live ? repoPath : null);
+  },
+  { immediate: true },
+);
+
+// Output in a task's terminal may have changed its worktree list (a branch
+// switch, a worktree added): refresh the repositories that list it.
+sessions.setMutationHandler((scope) => {
+  for (const g of groups.value) {
+    if (g.tasks.some((t) => t.path === scope)) void tasks.refresh(g.repoPath);
+  }
+});
+
+const onWindowFocus = () => void tasks.refreshAll();
+
+/** Cmd+W (keymap and native menu): the selected task's active tab, only while a terminal has focus. */
+const closeTab = createCloseTab(
+  () => sessions.terminalFocused.value,
+  () => dispatchTerminalShortcut("close", selectedPath.value, () => {}),
+);
+
+useWorkspaceKeymap({
+  task(dir) {
+    const row = adjacentTask(groups.value, selected.value, dir);
+    if (row !== null) tasks.select(row.path, { repoPath: row.repoPath });
+  },
+  terminal(action) {
+    if (action === "close") closeTab.fromKey();
+    else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
+  },
+});
+
+onMounted(() => {
+  window.addEventListener("focus", onWindowFocus);
+  void tasks.refreshAll();
+  emit("ready");
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("focus", onWindowFocus);
+  offWatcher();
+  repoWatcher.setFolderPath(null);
+  sessions.setMutationHandler(() => {});
+  sessions.setShownScope(undefined);
+  settleConfirm(false);
+  // `backend.ts` has no way to unregister the browser picker; at least a pick
+  // still open is answered.
+  onFolderPicked(null);
+});
+
+// ─── Repositories ────────────────────────────────────────────────────
+const showFolderPicker = ref(false);
+let folderPickerResolve: ((path: string | null) => void) | null = null;
+
+if (!isTauri()) {
+  registerBrowserFolderPicker(
+    () =>
+      new Promise<string | null>((resolve) => {
+        folderPickerResolve?.(null);
+        folderPickerResolve = resolve;
+        showFolderPicker.value = true;
+      }),
+  );
+}
+
+function onFolderPicked(path: string | null) {
+  showFolderPicker.value = false;
+  folderPickerResolve?.(path);
+  folderPickerResolve = null;
+}
+
+/** A repository just opened whose main task is selected once its listing is in. */
+const selectWhenListed = ref<string | null>(null);
+
+/** `fresh`: the group has just been listed, so selecting need not list it again. */
+function selectMainTask(group: TaskGroup, fresh = false) {
+  const main = group.tasks.find((t) => t.isMain) ?? group.tasks[0];
+  if (main) tasks.select(main.path, { refresh: !fresh, repoPath: group.repoPath });
+}
+
+watch(
+  () => (selectWhenListed.value === null ? null : groups.value.find((g) => g.repoPath === selectWhenListed.value)),
+  (group) => {
+    if (!group) return;
+    selectWhenListed.value = null;
+    selectMainTask(group, true);
+  },
+);
+
+/** A folder picker is open: a second request (button, Cmd+O, Cmd+Shift+G) starts none. */
+let picking = false;
+
+async function openRepo() {
+  if (picking) return;
+  let path: string | null;
+  picking = true;
+  try {
+    path = await pickFolder();
+  } catch (err) {
+    reportError(errorText(err));
+    return;
+  } finally {
+    picking = false;
+  }
+  if (!path) return;
+  // Already open under another spelling (a trailing separator, `\` for `/`,
+  // a drive letter's case): reuse that tab rather than open a second one.
+  const existing = repoTabs.tabs.value.find((t) => samePath(t.path, path!));
+  const wasOpen = existing !== undefined;
+  // At the cap, `openTab` would close another repository (and its sessions)
+  // without asking: the workspace never evicts, it says so instead.
+  if (!wasOpen && repoTabs.tabs.value.length >= MAX_TABS) {
+    reportError(tw("tooManyRepos", MAX_TABS));
+    return;
+  }
+  // A new repository is listed by `useTasks` as it opens: no second listing here.
+  const tab = repoTabs.openTab(existing?.path ?? path);
+  const group = groups.value.find((g) => g.repoPath === tab.path);
+  if (wasOpen && group) {
+    // Already there: keep the selection when it is one of its tasks.
+    if (!group.tasks.some((t) => t.path === selectedPath.value)) {
+      selectMainTask(group);
+    }
+    return;
+  }
+  selectWhenListed.value = tab.path;
+}
+
+async function closeRepo(repoPath: string) {
+  const group = groups.value.find((g) => g.repoPath === repoPath);
+  // Sessions of a worktree another open repository also lists are kept (useTasks).
+  const elsewhere = new Set(
+    groups.value.filter((g) => g.repoPath !== repoPath).flatMap((g) => g.tasks.map((t) => t.path)),
+  );
+  const live = (group?.tasks ?? [])
+    .filter((t) => !elsewhere.has(t.path))
+    .reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
+  if (live > 0) {
+    const ok = await confirm({
+      title: tw("closeRepoConfirm", group?.name ?? repoPath),
+      message: sessionsWarning(live),
+      confirmLabel: tw("closeRepo"),
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  // A request to select it once listed ends with it.
+  if (selectWhenListed.value === repoPath) selectWhenListed.value = null;
+  const tab = repoTabs.tabs.value.find((t) => t.path === repoPath);
+  if (tab) repoTabs.closeTab(tab.id);
+}
+
+// ─── Cmd+Shift+G from anywhere (Tauri) ───────────────────────────────
+// The backend brings the window forward; with no repository open, it opens
+// one, as the classic interface opens its folder picker.
+let unlistenGlobalShortcut: (() => void) | null = null;
+let unmounted = false;
+onMounted(async () => {
+  if (!isTauri()) return;
+  try {
+    const { listen } = await import("@tauri-apps/api/event");
+    const off = await listen("global-shortcut-activate", () => {
+      if (noRepo.value) void openRepo();
+    });
+    if (unmounted) off();
+    else unlistenGlobalShortcut = off;
+  } catch {
+    // The global shortcut's event is not available.
+  }
+});
+onBeforeUnmount(() => {
+  unmounted = true;
+  unlistenGlobalShortcut?.();
+});
+
+// ─── New task ────────────────────────────────────────────────────────
+const newTask = useNewTask({
+  groups,
+  isOpen: (repoPath) => repoTabs.tabs.value.some((t) => t.path === repoPath),
+  refresh: tasks.refresh,
+  select: tasks.select,
+  report: reportError,
+});
+// The trust question of the worktree service (module state), above the dialog.
+const hookTrust = useWorktreeHookTrust();
+
+// A new task's setup runs in a read-only tab of its own surface. Only one
+// shell is mounted at a time: this replaces the classic interface's runner.
+registerSetupRunner(async (scope, cwd, path, name, hash) => {
+  try {
+    return await runHookTab("setup", scope, cwd, path, name, hash);
+  } catch (err) {
+    reportError(t("worktree.setupStartFailed", errorText(err)));
+    throw err;
+  }
+});
+
+// ─── Settings, back to classic ───────────────────────────────────────
+const showSettings = ref(false);
+
+async function onSettingsClose() {
+  showSettings.value = false;
+  refreshSettings();
+  try {
+    // A git path changed in Settings applies now, as in the classic interface.
+    await setGitConfig(settings.value.gitPath);
+  } catch {
+    // Non-fatal: falls back to the system "git".
+  }
+}
+
+// ─── Updates: as the classic interface, a check 5 s after start ──────
+const { pendingUpdate, updateModalRef, runUpdateCheck, onInstallUpdate } = useUpdateCheck(
+  () => settings.value.updateChannel,
+);
+let updateTimer: ReturnType<typeof setTimeout> | undefined;
+onMounted(() => {
+  // After a short delay, so the shell renders first.
+  updateTimer = setTimeout(() => void runUpdateCheck(), 5_000);
+});
+onBeforeUnmount(() => clearTimeout(updateTimer));
+
+// ─── PR activity notifications: as the classic interface ─────────────
+// The open repositories' PRs, polled in the background; each event goes to the
+// app log (Settings › Logs) and, with the window hidden, to an OS notification.
+// Offline as useNetworkStatus says. Classic also ORs useConnectivity's probe,
+// but only its repository poller runs that probe: here it would stay "online".
+const { isOffline } = useNetworkStatus();
+usePrActivityNotifications({
+  repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
+  isOffline: () => isOffline.value,
+});
+const { entries: logEntries } = useLogs();
+
+// The native menu (macOS, Tauri): without it Tauri's default one closes the window on Cmd+W.
+useWorkspaceMenu({
+  openSettings: () => (showSettings.value = true),
+  openRepository: () => void openRepo(),
+  closeTab: closeTab.fromMenu,
+  checkForUpdates: () => void runUpdateCheck(),
+});
+
+async function backToClassic() {
+  const live = sessions.liveCount();
+  if (live > 0) {
+    const ok = await confirm({
+      title: tw("backToClassicConfirm"),
+      message: sessionsWarning(live),
+      confirmLabel: tw("preview.reload"),
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  await switchInterface(false);
+}
+</script>
+
+<template>
+  <div class="ws-body" :style="{ '--ws-sidebar-width': `${sidebarWidth}px` }">
+    <TaskSidebar
+      class="ws-body__sidebar"
+      :groups="sidebarGroups"
+      :selected="selectedPath"
+      :selected-repo="selected?.repoPath ?? null"
+      :loading="loadingRepos"
+      :summaries="summaries"
+      @select="(path, repoPath) => tasks.select(path, { repoPath })"
+      @new-task="newTask.open"
+      @close-repo="closeRepo"
+      @open-repo="openRepo"
+      @settings="showSettings = true"
+      @classic="backToClassic"
+    />
+    <div
+      class="ws-resizer"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      :aria-label="tw('resizeSidebar')"
+      :aria-valuenow="sidebarWidth"
+      :aria-valuemin="SIDEBAR_MIN"
+      :aria-valuemax="SIDEBAR_MAX"
+      @pointerdown="startDrag"
+      @keydown="onResizerKeydown"
+    />
+
+    <main class="ws-centre">
+      <div v-for="line in errorLines" :key="line" class="ws-error" role="alert">
+        <span class="ws-error__text">{{ line }}</span>
+        <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissError(line)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div v-if="noRepo" class="ws-centre__empty">
+        <button type="button" class="btn btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
+      </div>
+      <div v-else-if="!selected" class="ws-centre__empty ws-centre__loading" role="status">
+        {{ tw("loadingTasks") }}
+      </div>
+      <template v-else>
+        <header class="ws-centre__head">
+          <span class="ws-centre__branch">{{ taskLabel(selected) }}</span>
+          <!-- One mode for now: shown as the current one, nothing to switch to. -->
+          <div class="ws-modes" :aria-label="tw('modes')" role="group">
+            <span class="ws-mode ws-mode--current" aria-current="true">{{ tw("modeSession") }}</span>
+          </div>
+        </header>
+        <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
+        <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">
+          <TerminalSurface
+            v-for="path in surfacePaths"
+            v-show="path === selectedPath"
+            :key="path"
+            class="ws-surface"
+            :data-scope="path"
+            :scope="path"
+            :cwd="path"
+            :shown="path === selectedPath"
+            keep-focus
+            @launch-error="reportLaunchError"
+          />
+        </div>
+      </template>
+    </main>
+
+    <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
+    <SettingsPanel
+      v-if="showSettings"
+      :error-log="logEntries"
+      :cwd="selected?.repoPath"
+      @close="onSettingsClose"
+      @open-update-modal="(info) => (pendingUpdate = info)"
+    />
+    <UpdateModal
+      v-if="pendingUpdate"
+      ref="updateModalRef"
+      :update="pendingUpdate"
+      @close="pendingUpdate = null"
+      @install="onInstallUpdate"
+    />
+    <NewTaskDialog
+      v-if="newTask.repoPath.value !== null"
+      :key="newTask.repoPath.value"
+      :repo-name="newTask.repoName.value"
+      :base-line="newTask.baseLine.value"
+      :busy="newTask.busy.value"
+      :error="newTask.error.value"
+      @create="newTask.create"
+      @cancel="newTask.cancel"
+    />
+    <WorktreeHookTrustModal
+      v-if="hookTrust.pending.value"
+      :status="hookTrust.pending.value"
+      :error="hookTrust.error.value"
+      :busy="hookTrust.busy.value"
+      @answer="hookTrust.answer"
+    />
+    <BaseModal v-if="pendingConfirm" :title="pendingConfirm.title" size="sm" role="alertdialog" @close="settleConfirm(false)">
+      <p class="ws-confirm__message">{{ pendingConfirm.message }}</p>
+      <template #footer>
+        <button type="button" class="bm-btn bm-btn--ghost" @click="settleConfirm(false)">{{ pendingConfirm.cancelLabel }}</button>
+        <button
+          type="button"
+          class="bm-btn"
+          :class="pendingConfirm.danger ? 'bm-btn--danger' : 'bm-btn--primary'"
+          @click="settleConfirm(true)"
+        >
+          {{ pendingConfirm.confirmLabel }}
+        </button>
+      </template>
+    </BaseModal>
+  </div>
+</template>
+
+<style scoped>
+.ws-body {
+  display: grid;
+  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr);
+  height: 100vh;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+.ws-body__sidebar {
+  border-right: 1px solid var(--color-border);
+}
+.ws-resizer {
+  cursor: col-resize;
+  margin-left: -2px;
+  width: 6px;
+  z-index: 1;
+  background: transparent;
+  transition: background var(--transition-base);
+}
+.ws-resizer:hover,
+.ws-resizer:focus-visible {
+  background: var(--color-accent-soft);
+}
+.ws-centre {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.ws-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  background: var(--color-danger-soft);
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+  border-bottom: 1px solid var(--color-border);
+}
+.ws-error__text {
+  flex: 1;
+  min-width: 0;
+}
+.ws-error__close {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+}
+.ws-centre__empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ws-centre__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+.ws-centre__branch {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-modes {
+  display: flex;
+  gap: var(--space-2);
+}
+.ws-mode {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+}
+.ws-mode--current {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+}
+.ws-centre__loading {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-md);
+}
+.ws-centre__main {
+  flex: 1;
+  min-height: 0;
+}
+.ws-surfaces {
+  display: flex;
+  flex-direction: column;
+}
+.ws-surface {
+  flex: 1;
+  min-height: 0;
+}
+.ws-confirm__message {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+}
+</style>

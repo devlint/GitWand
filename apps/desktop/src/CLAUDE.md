@@ -79,6 +79,7 @@ Quand on ajoute un nouveau champ de settings, il DOIT être ajouté dans les **d
   se traduit dans `src/locales/explain/<code>.ts` (fr, es, pt-BR, zh-CN ; l'anglais est
   l'`explanation` de core), chargés à la demande par `utils/hunkExplanation.ts`. Ne pas
   les importer statiquement depuis le chunk principal (voir AGENTS.md, section i18n).
+- Exception : les strings de l'aperçu workspace (GitWand 4) vont dans `src/locales/workspace/<code>.ts`, lues par `tw()` de `utils/workspaceStrings.ts` (chargement à la demande) ; jamais importé statiquement depuis le chunk principal (voir AGENTS.md, section i18n).
 - Ne jamais hardcoder du texte directement dans les templates
 - Utiliser le composable `useI18n.ts` :
 

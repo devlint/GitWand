@@ -157,7 +157,12 @@ const BUDGETS = {
   // quote and comment handling (`@gitwand/core` is in the main chunk).
   // Lot E (#326): 1,012 KB — insertions placed by gap, the diff2 positional
   // union, the Dockerfile stage order, the tier-stats counting.
-  main_max_kb: 1013,
+  // v4 workspace preview: 1,014 KB — the workspace is a lazy chunk, but a
+  // lazy chunk that reuses main-chunk modules adds about 9 bytes per binding
+  // to main's export list (useRepoTabs, useRepoWatcher, setGitConfig, …),
+  // plus its chunk names in main's preload map. Raised by 1 KB on the
+  // maintainer's decision of 2026-12-01; measured at 1,038,318 bytes.
+  main_max_kb: 1014,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked

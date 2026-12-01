@@ -6,8 +6,11 @@
  * Trust is asked **before** anything is created, so Cancel leaves nothing
  * behind. The setup state of each worktree is module-level, keyed by its
  * path, so the AI-task flow (App.vue) and the worktree manager share it.
- * Opening the setup tab needs the terminal panel, which App.vue owns: it
- * registers the runner with `registerSetupRunner`.
+ * How the setup tab is opened belongs to the interface that is mounted:
+ * App.vue (the classic terminal panel) or the workspace body (the new task's
+ * surface) registers its runner with `registerSetupRunner`. The tab's output
+ * is kept by the terminal output router until a surface shows it, so the
+ * runner does not wait for one to be mounted.
  */
 import { ref, readonly, type Ref } from "vue";
 import {
@@ -142,7 +145,11 @@ export function createWorktreeCreation(deps: WorktreeCreationDeps): WorktreeCrea
 
 let runner: SetupRunner | null = null;
 
-/** App.vue registers how a setup tab is opened (it owns the terminal panel). */
+/**
+ * The mounted interface registers how a setup tab is opened: App.vue (the
+ * classic terminal panel) or the workspace body (the task's surface). Only
+ * one of them is mounted at a time.
+ */
 export function registerSetupRunner(r: SetupRunner): void {
   runner = r;
 }

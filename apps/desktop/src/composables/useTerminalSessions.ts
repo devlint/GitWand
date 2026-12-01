@@ -20,6 +20,27 @@ export function resolveTerminalShortcut(e: KeyboardEvent, focused: boolean): Ter
   return null;
 }
 
+/** Applique une action résolue : « new » via openNew, le reste sur les onglets du scope. */
+export function dispatchTerminalShortcut(
+  action: Exclude<TerminalShortcut, null>,
+  scope: string | null,
+  openNew: () => void,
+): void {
+  if (action === "new") return openNew();
+  if (!scope) return;
+  const s = useTerminalSessions();
+  if (action === "close") {
+    const id = s.activeTabId(scope);
+    if (id != null) void s.closeTab(scope, id);
+    return;
+  }
+  const t = s.tabsFor(scope)[action.switch];
+  if (t) {
+    s.setActive(scope, t.id);
+    s.markRead(scope, t.id); // un onglet vu au clavier doit perdre sa pastille
+  }
+}
+
 export type TerminalTabType = "shell" | "claude" | "codex" | "opencode" | "antigravity" | "setup";
 
 /**
@@ -58,20 +79,20 @@ export interface TerminalTab {
 }
 
 // État module (pattern store-composable, pas de Pinia).
-const tabsByRepo = reactive(new Map<string, TerminalTab[]>());
-const activeByRepo = reactive(new Map<string, number | null>());
+const tabsByScope = reactive(new Map<string, TerminalTab[]>());
+const activeByScope = reactive(new Map<string, number | null>());
 let nextLocalId = 1;
-// openTab calls still awaiting their PTY, by tab id: disposeRepo waits for
-// them, so no session spawned meanwhile outlives the repo's disposal.
+// openTab calls still awaiting their PTY, by tab id: disposeScope waits for
+// them, so no session spawned meanwhile outlives the scope's disposal.
 const opening = new Map<number, Promise<unknown>>();
 
-// Debounce refresh par repo.
+// Debounce refresh par scope.
 const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
-// Timestamp of the first un-fired notifyOutput in the current burst, per repo.
+// Timestamp of the first un-fired notifyOutput in the current burst, per scope.
 // Used to cap how long a continuous output stream can keep resetting the
 // debounce (see MAX_WAIT_MS).
 const firstPendingAt = new Map<string, number>();
-let mutationHandler: ((repoPath: string) => void) | null = null;
+let mutationHandler: ((scope: string) => void) | null = null;
 const DEBOUNCE_MS = 800;
 // A process that emits output continuously (tail -f, a dev server, an agent
 // streaming) would reset the 800ms debounce on every chunk, so a `git commit`
@@ -82,15 +103,37 @@ const MAX_WAIT_MS = 4000;
 
 const terminalFocused = ref(false);
 
-function listFor(repoPath: string): TerminalTab[] {
-  if (!tabsByRepo.has(repoPath)) tabsByRepo.set(repoPath, []);
-  return tabsByRepo.get(repoPath)!;
+// The scope whose terminal is on screen. `undefined` = not tracked (classic
+// interface: only the active-tab rule applies); `null` = tracked, none shown.
+let shownScope: string | null | undefined;
+const removedListeners: Array<(tabId: number) => void> = [];
+
+/** Called for each tab that leaves a list (closed, disposed, failed to spawn). */
+export function onTabRemoved(cb: (tabId: number) => void): void {
+  removedListeners.push(cb);
+}
+
+function emitRemoved(tabId: number): void {
+  for (const cb of removedListeners) {
+    try { cb(tabId); } catch (err) { console.error(err); }
+  }
+}
+
+/** Output to this tab is not seen: background tab, or its scope is off screen. */
+function isOffScreen(scope: string, tabId: number): boolean {
+  if (activeByScope.get(scope) !== tabId) return true;
+  return shownScope !== undefined && shownScope !== scope;
+}
+
+function listFor(scope: string): TerminalTab[] {
+  if (!tabsByScope.has(scope)) tabsByScope.set(scope, []);
+  return tabsByScope.get(scope)!;
 }
 
 /** Reset all module-level state. Used in tests only. */
 export function __resetForTests(): void {
-  tabsByRepo.clear();
-  activeByRepo.clear();
+  tabsByScope.clear();
+  activeByScope.clear();
   nextLocalId = 1;
   opening.clear();
   for (const timer of debounceTimers.values()) clearTimeout(timer);
@@ -98,25 +141,29 @@ export function __resetForTests(): void {
   firstPendingAt.clear();
   mutationHandler = null;
   terminalFocused.value = false;
+  shownScope = undefined;
+  removedListeners.length = 0;
 }
 
 export function useTerminalSessions() {
-  function tabsFor(repoPath: string): TerminalTab[] {
-    return listFor(repoPath);
+  function tabsFor(scope: string): TerminalTab[] {
+    return listFor(scope);
   }
 
-  function activeTabId(repoPath: string): number | null {
-    return activeByRepo.get(repoPath) ?? null;
+  function activeTabId(scope: string): number | null {
+    return activeByScope.get(scope) ?? null;
   }
 
   async function openTab(
-    repoPath: string,
+    scope: string,
     cwd: string,
     onChunk: (tabId: number, chunk: string) => void,
     opts?: OpenTabOptions,
   ): Promise<TerminalTab> {
     const tabType = opts?.type ?? "shell";
-    const tab: TerminalTab = {
+    // Reactive: the PTY callbacks below change hasUnread, alive and sessionId
+    // through this very object, and what shows them must update.
+    const tab: TerminalTab = reactive({
       id: nextLocalId++,
       sessionId: -1,
       title: opts?.title ?? (tabType === "claude" ? "Claude Code" : tabType === "codex" ? "Codex" : tabType === "opencode" ? "OpenCode" : tabType === "antigravity" ? "Antigravity" : tabType === "setup" ? "setup" : "shell"),
@@ -126,14 +173,14 @@ export function useTerminalSessions() {
       hasUnread: false,
       cwd,
       readOnly: opts?.readOnly ?? false,
-    };
-    const list = listFor(repoPath);
+    });
+    const list = listFor(scope);
     list.push(tab);
-    activeByRepo.set(repoPath, tab.id);
+    activeByScope.set(scope, tab.id);
     // Taille initiale standard ; le panel re-fit au mount.
     // Route output by stable tab.id so chunks arriving before terminalOpen
     // resolves (and before sessionId is assigned) are never dropped.
-    const done = spawnInto(tab, list, repoPath, cwd, onChunk, opts);
+    const done = spawnInto(tab, list, scope, cwd, onChunk, opts);
     opening.set(tab.id, done);
     try {
       await done;
@@ -146,16 +193,14 @@ export function useTerminalSessions() {
   async function spawnInto(
     tab: TerminalTab,
     list: TerminalTab[],
-    repoPath: string,
+    scope: string,
     cwd: string,
     onChunk: (tabId: number, chunk: string) => void,
     opts?: OpenTabOptions,
   ): Promise<void> {
     const tabType = tab.type;
     const onOutput = (chunk: string) => {
-      if (activeByRepo.get(repoPath) !== tab.id) {
-        tab.hasUnread = true;
-      }
+      if (isOffScreen(scope, tab.id)) tab.hasUnread = true;
       onChunk(tab.id, chunk);
     };
     const onExit = (code: number | null) => {
@@ -195,22 +240,31 @@ export function useTerminalSessions() {
       // Remove the ghost tab that was pushed before the await, so the UI doesn't
       // render a non-functional tab.
       const idx = list.indexOf(tab);
-      if (idx !== -1) list.splice(idx, 1);
+      if (idx !== -1) {
+        list.splice(idx, 1);
+        emitRemoved(tab.id); // once: a tab already removed was announced then
+      }
       tab.alive = false;
       // Restore focus to the previous active tab if we displaced it.
-      if (activeByRepo.get(repoPath) === tab.id) {
-        activeByRepo.set(repoPath, list.length ? list[list.length - 1].id : null);
+      if (activeByScope.get(scope) === tab.id) {
+        activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
       }
-      throw err; // re-throw so the caller (App.vue) can surface the error
+      throw err; // re-throw: openSession / runHookTab's callers (App.vue, TerminalSurface, WorkspaceBody) surface it
     }
   }
 
-  async function closeTab(repoPath: string, tabId: number): Promise<void> {
-    const list = listFor(repoPath);
+  async function closeTab(scope: string, tabId: number): Promise<void> {
+    const list = listFor(scope);
     const idx = list.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const [tab] = list.splice(idx, 1);
     tab.alive = false;
+    // Before the await: a second close meanwhile (a quick second Cmd+W) must
+    // find the next tab active, not this one.
+    if (activeByScope.get(scope) === tabId) {
+      activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
+    }
+    emitRemoved(tab.id);
     if (tab.sessionId >= 0) {
       await terminalClose(tab.sessionId);
     }
@@ -218,37 +272,35 @@ export function useTerminalSessions() {
     // guard inside openTab detects that the tab is gone from the list and calls
     // terminalClose once the sessionId arrives. No extra bookkeeping needed here —
     // `tab` is still referenced by openTab's closure even after being spliced.
-    if (activeByRepo.get(repoPath) === tabId) {
-      activeByRepo.set(repoPath, list.length ? list[list.length - 1].id : null);
-    }
   }
 
-  function setActive(repoPath: string, tabId: number): void {
-    activeByRepo.set(repoPath, tabId);
+  function setActive(scope: string, tabId: number): void {
+    activeByScope.set(scope, tabId);
   }
 
-  function renameTab(repoPath: string, tabId: number, title: string): void {
-    const tab = listFor(repoPath).find((t) => t.id === tabId);
+  function renameTab(scope: string, tabId: number, title: string): void {
+    const tab = listFor(scope).find((t) => t.id === tabId);
     if (tab) {
       tab.title = title;
       tab.titleManual = true;
     }
   }
 
-  function setTitleFromShell(repoPath: string, tabId: number, title: string): void {
-    const tab = listFor(repoPath).find((t) => t.id === tabId);
+  function setTitleFromShell(scope: string, tabId: number, title: string): void {
+    const tab = listFor(scope).find((t) => t.id === tabId);
     if (tab && !tab.titleManual && title.trim()) tab.title = title;
   }
 
-  async function disposeRepo(repoPath: string): Promise<void> {
-    const t = debounceTimers.get(repoPath);
-    if (t) { clearTimeout(t); debounceTimers.delete(repoPath); }
-    firstPendingAt.delete(repoPath);
-    const list = listFor(repoPath);
+  async function disposeScope(scope: string): Promise<void> {
+    const t = debounceTimers.get(scope);
+    if (t) { clearTimeout(t); debounceTimers.delete(scope); }
+    firstPendingAt.delete(scope);
+    const list = listFor(scope);
     // Emptied in place: a tab still spawning checks this very array once its
     // PTY is up, and closes it when gone (openTab's Fix 3) — we wait for that.
     const tabs = list.splice(0);
-    activeByRepo.set(repoPath, null);
+    activeByScope.set(scope, null);
+    for (const tab of tabs) emitRemoved(tab.id);
     // Independent IPC calls — close all sessions concurrently.
     await Promise.all([
       ...tabs.filter((tab) => tab.sessionId >= 0).map((tab) => terminalClose(tab.sessionId)),
@@ -258,22 +310,23 @@ export function useTerminalSessions() {
 
   /**
    * Close every tab opened in `root` or under it (a worktree's path), in any
-   * repo, waiting for tabs still opening — like `disposeRepo`, but by the
-   * tabs' own directory rather than the repo they are listed under.
+   * scope, waiting for tabs still opening — like `disposeScope`, but by the
+   * tabs' own directory rather than the scope they are listed under.
    */
   async function disposeCwd(root: string): Promise<void> {
     const closing: Promise<unknown>[] = [];
-    for (const [repoPath, list] of tabsByRepo) {
+    for (const [scope, list] of tabsByScope) {
       // Removed in place: a tab still spawning checks this very array once
       // its PTY is up, and closes it when gone (openTab's Fix 3).
       const gone = list.filter((tab) => isUnderPath(tab.cwd, root));
       if (gone.length === 0) continue;
       for (const tab of gone) list.splice(list.indexOf(tab), 1);
-      const active = activeByRepo.get(repoPath);
+      const active = activeByScope.get(scope);
       if (gone.some((tab) => tab.id === active)) {
-        activeByRepo.set(repoPath, list.length ? list[list.length - 1].id : null);
+        activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
       }
       for (const tab of gone) {
+        emitRemoved(tab.id);
         if (tab.sessionId >= 0) closing.push(terminalClose(tab.sessionId));
         const pending = opening.get(tab.id);
         if (pending) closing.push(pending.catch(() => {}));
@@ -282,39 +335,58 @@ export function useTerminalSessions() {
     await Promise.all(closing);
   }
 
-  function notifyOutput(repoPath: string): void {
+  /** Tabs with a live session, across all scopes. */
+  function liveCount(): number {
+    let n = 0;
+    for (const list of tabsByScope.values()) {
+      for (const tab of list) if (tab.alive) n++;
+    }
+    return n;
+  }
+
+  /** `disposeScope` on every scope that has tabs. */
+  async function disposeAll(): Promise<void> {
+    const scopes = [...tabsByScope].filter(([, list]) => list.length > 0).map(([scope]) => scope);
+    await Promise.all(scopes.map((scope) => disposeScope(scope)));
+  }
+
+  function setShownScope(scope: string | null | undefined): void {
+    shownScope = scope;
+  }
+
+  function notifyOutput(scope: string): void {
     const now = Date.now();
-    const pendingSince = firstPendingAt.get(repoPath);
+    const pendingSince = firstPendingAt.get(scope);
     if (pendingSince === undefined) {
-      firstPendingAt.set(repoPath, now);
+      firstPendingAt.set(scope, now);
     } else if (now - pendingSince >= MAX_WAIT_MS) {
       // Output has been flowing past the max wait — fire now instead of
       // rescheduling, so a continuous stream can't starve the refresh forever.
-      const prev = debounceTimers.get(repoPath);
+      const prev = debounceTimers.get(scope);
       if (prev) clearTimeout(prev);
-      debounceTimers.delete(repoPath);
-      firstPendingAt.delete(repoPath);
-      mutationHandler?.(repoPath);
+      debounceTimers.delete(scope);
+      firstPendingAt.delete(scope);
+      mutationHandler?.(scope);
       return;
     }
-    const prev = debounceTimers.get(repoPath);
+    const prev = debounceTimers.get(scope);
     if (prev) clearTimeout(prev);
     debounceTimers.set(
-      repoPath,
+      scope,
       setTimeout(() => {
-        debounceTimers.delete(repoPath);
-        firstPendingAt.delete(repoPath);
-        mutationHandler?.(repoPath);
+        debounceTimers.delete(scope);
+        firstPendingAt.delete(scope);
+        mutationHandler?.(scope);
       }, DEBOUNCE_MS),
     );
   }
 
-  function setMutationHandler(cb: (repoPath: string) => void): void {
+  function setMutationHandler(cb: (scope: string) => void): void {
     mutationHandler = cb;
   }
 
-  function markRead(repoPath: string, tabId: number): void {
-    const tab = listFor(repoPath).find((t) => t.id === tabId);
+  function markRead(scope: string, tabId: number): void {
+    const tab = listFor(scope).find((t) => t.id === tabId);
     if (tab) tab.hasUnread = false;
   }
 
@@ -334,8 +406,11 @@ export function useTerminalSessions() {
     setActive,
     renameTab,
     setTitleFromShell,
-    disposeRepo,
+    disposeScope,
     disposeCwd,
+    disposeAll,
+    liveCount,
+    setShownScope,
     notifyOutput,
     setMutationHandler,
     write,
@@ -348,9 +423,9 @@ export function useTerminalSessions() {
 /** Test-only helper: simulates a PTY chunk arriving for a tab.
  * Used in tests to trigger the hasUnread path without a real PTY.
  */
-export function simulateChunkForTab(repoPath: string, tabId: number): void {
-  if (activeByRepo.get(repoPath) !== tabId) {
-    const tab = listFor(repoPath).find((t) => t.id === tabId);
+export function simulateChunkForTab(scope: string, tabId: number): void {
+  if (isOffScreen(scope, tabId)) {
+    const tab = listFor(scope).find((t) => t.id === tabId);
     if (tab) tab.hasUnread = true;
   }
 }

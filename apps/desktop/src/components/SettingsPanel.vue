@@ -6,6 +6,8 @@ import { useI18n } from "../composables/useI18n";
 import type { LocaleKey } from "../locales/en";
 import { useTierStats } from "../composables/useTierStats";
 import { useTheme } from "../composables/useTheme";
+import { useWorkspacePreviewRow } from "../composables/useWorkspacePreviewRow";
+import { tw } from "../utils/workspaceStrings";
 import BaseModal from "./BaseModal.vue";
 import HooksPanel from "./HooksPanel.vue";
 import AutomationsPanel from "./AutomationsPanel.vue";
@@ -290,6 +292,8 @@ interface Settings {
   remoteImagesByRepo: Record<string, boolean>;
   /** Look up commit authors on Gravatar (off: leaks author emails). */
   gravatarEnabled: boolean;
+  /** GitWand 4 preview: start in the workspace (changed via switchInterface, which reloads). */
+  workspacePreview: boolean;
 }
 
 const defaultSettings: Settings = {
@@ -395,6 +399,7 @@ const defaultSettings: Settings = {
   allowRemoteImages: false,
   remoteImagesByRepo: {},
   gravatarEnabled: false,
+  workspacePreview: false,
 };
 
 function loadSettings(): Settings {
@@ -442,6 +447,9 @@ function updateClampedSetting<K extends keyof Settings>(
   const clamped = Math.min(max, Math.max(min, Math.round(parsed)));
   updateSetting(key, clamped as Settings[K]);
 }
+
+// GitWand 4 preview: not an updateSetting (switching interface reloads the window).
+const previewRow = useWorkspacePreviewRow(settings);
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settings.value[key] = value;
@@ -1972,6 +1980,28 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <span>{{ t('settings.softwareRendering') }}</span>
             </label>
             <span class="sp-hint">{{ softwareRenderingAuto ? t('settings.softwareRenderingAuto') : t('settings.softwareRenderingHint') }}</span>
+          </div>
+
+          <!-- GitWand 4 preview: the workspace interface (switching reloads) -->
+          <h3 class="sp-section-label">{{ tw('preview.title') }}</h3>
+          <div class="sp-row sp-row--checkbox">
+            <label class="sp-checkbox-label" for="setting-workspace-preview">
+              <input id="setting-workspace-preview" type="checkbox" class="sp-checkbox"
+                :checked="previewRow.checked.value" @change="previewRow.onChange" />
+              <span>{{ tw('preview.workspace') }}</span>
+            </label>
+            <span class="sp-hint">{{ tw('preview.workspaceHint') }}</span>
+            <template v-if="previewRow.requested.value !== null">
+              <span class="sp-hint sp-hint--warning" role="alert">{{ previewRow.sessionsText.value }}</span>
+              <div class="sp-preview-actions">
+                <button type="button" class="btn btn--ghost sp-btn--sm" @click="previewRow.cancel">
+                  {{ t('common.cancel') }}
+                </button>
+                <button type="button" class="btn btn--danger sp-btn--sm" @click="previewRow.confirm">
+                  {{ tw('preview.reload') }}
+                </button>
+              </div>
+            </template>
           </div>
         </template>
 
@@ -4284,6 +4314,16 @@ function openAiTemplateKind(kind: AiTemplateKind) {
 
 .sp-hint--ok {
   color: var(--color-success);
+}
+
+.sp-hint--warning {
+  color: var(--color-warning);
+}
+
+.sp-preview-actions {
+  display: flex;
+  gap: var(--space-2);
+  padding-left: var(--space-8);
 }
 
 .sp-link {

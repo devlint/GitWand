@@ -1,0 +1,71 @@
+/**
+ * The workspace preview's strings (`locales/workspace/<code>.ts`), in the UI
+ * language.
+ *
+ * They are not in the main locale files: `locales/en.ts` is in the main chunk
+ * and these strings are only shown by lazy code (the workspace shell, the
+ * Settings panel). English is imported here; the UI language's dictionary is
+ * loaded on demand, by the first string asked for in that language. Until it
+ * has arrived, or if its import fails, the English string is shown; the cache
+ * is reactive, so what was rendered from it updates once the dictionary lands.
+ * A failure is not remembered: the next string asked for tries again (one
+ * import at a time per language).
+ *
+ * Never import this module statically from code in the main chunk: it would
+ * pull the English dictionary in with it.
+ */
+import { shallowReactive } from "vue";
+import { useI18n } from "../composables/useI18n";
+import en, { type WorkspaceKey } from "../locales/workspace/en";
+
+type Dictionary = Record<WorkspaceKey, string>;
+
+const LOADERS: Record<string, () => Promise<{ default: Dictionary }>> = {
+  fr: () => import("../locales/workspace/fr"),
+  es: () => import("../locales/workspace/es"),
+  "pt-BR": () => import("../locales/workspace/pt-BR"),
+  "zh-CN": () => import("../locales/workspace/zh-CN"),
+};
+
+const dictionaries = shallowReactive<Record<string, Dictionary>>({});
+const pending = new Map<string, Promise<void>>();
+
+/**
+ * Loads the dictionary of `code` (once); resolves when it is there, at once
+ * for English. Never rejects: a failed import leaves English in place, and the
+ * next call tries again.
+ */
+export function loadWorkspaceStrings(code: string): Promise<void> {
+  const load = LOADERS[code];
+  if (!load || dictionaries[code]) return Promise.resolve();
+  let p = pending.get(code);
+  if (!p) {
+    p = load()
+      .then((m) => {
+        dictionaries[code] = m.default;
+      })
+      .catch(() => {})
+      .finally(() => pending.delete(code));
+    pending.set(code, p);
+  }
+  return p;
+}
+
+const { locale } = useI18n();
+
+/**
+ * A workspace string in the UI language, with `{0}`, `{1}`… replaced by
+ * `args` as `t()` does: in one pass, canonical indexes only.
+ */
+export function tw(key: WorkspaceKey, ...args: Array<string | number>): string {
+  // Reading `locale` makes a render depend on it: after a language change the
+  // next render asks again, and that call starts the new dictionary's load.
+  const dict = dictionaries[locale.value];
+  // English has no loader (it is imported above): nothing to start for it.
+  if (!dict && LOADERS[locale.value]) void loadWorkspaceStrings(locale.value);
+  const template = dict?.[key] ?? en[key];
+  return template.replace(/\{(0|[1-9]\d*)\}/g, (placeholder, index: string) => {
+    const i = Number(index);
+    return i < args.length ? String(args[i]) : placeholder;
+  });
+}

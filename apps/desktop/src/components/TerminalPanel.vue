@@ -1,150 +1,24 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount, watch, nextTick, computed, onMounted, onActivated, watchEffect } from "vue";
-import { useTerminalSessions, resolveTerminalShortcut, type TerminalTab } from "../composables/useTerminalSessions";
+/**
+ * The classic terminal overlay: floating / bottom / fullscreen chrome around
+ * one `TerminalSurface` (tabs, terminals, search) listed under `repoPath`.
+ */
+import { ref, computed, onMounted } from "vue";
+import type { TerminalTabType } from "../composables/useTerminalSessions";
 import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
 import { useDraggableResizable } from "../composables/useDraggableResizable";
-import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../utils/backend";
-import { DomTerminal, IS_MAC } from "../utils/vt/DomTerminal";
-import AiSparkle from "./AiSparkle.vue";
-import AgentIcon from "./AgentIcon.vue";
+import TerminalSurface from "./terminal/TerminalSurface.vue";
 
-const props = defineProps<{ repoPath: string }>();
+defineProps<{ repoPath: string }>();
 const emit = defineEmits<{
   (e: "close"): void;
-  (e: "new"): void;
-  (e: "new-agent", tool: string): void;
   (e: "open-sessions"): void;
   (e: "new-ai-task"): void;
+  (e: "launch-error", type: TerminalTabType, err: unknown): void;
 }>();
 const { t } = useI18n();
 const { settings, saveSettings } = useSettings();
-
-const sessions = useTerminalSessions();
-const tabs = computed(() => sessions.tabsFor(props.repoPath));
-const activeId = computed(() => sessions.activeTabId(props.repoPath));
-
-// ─── "+" dropdown ────────────────────────────────────────
-const showDropdown = ref(false);
-
-// Single source of truth for the outside-click listener. watchEffect adds the
-// listener when showDropdown is true and removes it when false — no manual
-// add/remove scattered across openDropdown and selectDropdownItem.
-watchEffect((onCleanup) => {
-  if (!showDropdown.value) return;
-  function close() { showDropdown.value = false; }
-  document.addEventListener("click", close);
-  onCleanup(() => document.removeEventListener("click", close));
-});
-
-const menuRef = ref<HTMLElement | null>(null);
-/** The panel is docked at the bottom: when it is short, open the menu upward. */
-const menuUp = ref(false);
-
-async function openDropdown(e: MouseEvent) {
-  e.stopPropagation();
-  showDropdown.value = !showDropdown.value;
-  if (!showDropdown.value) return;
-  menuUp.value = false;
-  await nextTick();
-  const menu = menuRef.value;
-  if (menu && menu.getBoundingClientRect().bottom > window.innerHeight - 8) menuUp.value = true;
-}
-
-function selectDropdownItem(action: () => void) {
-  showDropdown.value = false;
-  action();
-}
-
-// ─── Right-click context menu ────────────────────────────
-// Position is viewport-relative (clientX/clientY) — the menu is position:fixed.
-const ctxMenu = ref<{ visible: boolean; x: number; y: number; tabId: number | null }>({
-  visible: false, x: 0, y: 0, tabId: null,
-});
-
-// Close the context menu on any outside click (same single-listener pattern as
-// the "+" dropdown). watchEffect adds the listener while open, removes when shut.
-watchEffect((onCleanup) => {
-  if (!ctxMenu.value.visible) return;
-  function close() { ctxMenu.value.visible = false; }
-  document.addEventListener("click", close);
-  onCleanup(() => document.removeEventListener("click", close));
-});
-
-// Paste the clipboard into a tab through its terminal, so bracketed paste is
-// honoured and the text then flows through onData → sessions.write like typing.
-async function pasteInto(tabId: number) {
-  const tab = tabs.value.find((t) => t.id === tabId);
-  if (!tab || tab.sessionId < 0) return;
-  const text = await clipboardReadText();
-  if (!text) return;
-  const entry = terms.get(tabId);
-  if (entry) entry.term.paste(text);
-  else sessions.write(tab.sessionId, text);
-}
-
-function onContextMenu(e: MouseEvent, tab: TerminalTab) {
-  // Paste-on-right-click wins: paste straight into the PTY, no menu.
-  if (settings.value.terminalPasteOnRightClick) {
-    e.preventDefault();
-    pasteInto(tab.id);
-    return;
-  }
-  // Otherwise show the context menu (when enabled). If both are off, fall
-  // through to the browser default.
-  if (!settings.value.terminalContextMenu) return;
-  e.preventDefault();
-  ctxMenu.value = { visible: true, x: e.clientX, y: e.clientY, tabId: tab.id };
-}
-
-function closeCtxMenu() { ctxMenu.value.visible = false; }
-
-function ctxEntry() {
-  const id = ctxMenu.value.tabId;
-  return id == null ? undefined : terms.get(id);
-}
-
-function ctxCopy() {
-  const sel = ctxEntry()?.term.getSelection();
-  if (sel) clipboardWriteText(sel);
-  closeCtxMenu();
-}
-function ctxPaste() {
-  const id = ctxMenu.value.tabId;
-  if (id != null) pasteInto(id);
-  closeCtxMenu();
-}
-function ctxClear() { ctxEntry()?.term.clear(); closeCtxMenu(); }
-function ctxSelectAll() { ctxEntry()?.term.selectAll(); closeCtxMenu(); }
-function ctxSearch() { openSearch(); closeCtxMenu(); }
-
-// Terminal instances kept OUTSIDE Vue reactivity — plain Map only.
-type TermEntry = {
-  term: DomTerminal;
-  ro: ResizeObserver;
-  sessionId: number;
-};
-const terms = new Map<number, TermEntry>(); // key = tab.id (local)
-
-// Pending buffer for output chunks that arrive before the terminal is mounted.
-// Keyed by tab.id (same key space as terms). Not reactive — plain Map.
-const pendingChunks = new Map<number, string[]>();
-
-// Keystroke input buffer for keystrokes typed before the PTY is ready
-// (i.e. while tab.sessionId is still -1). Flushed to the PTY once sessionId
-// transitions from -1 to a positive value. Keyed by tab.id. Not reactive.
-const pendingInput = new Map<number, string[]>();
-
-/** Get the buffer array for `id`, creating it if absent. Single source of
- *  truth for the get-or-create pattern shared by pendingChunks and
- *  pendingInput — a future max-buffer-size guard only needs to live here. */
-function getOrCreateBuf(map: Map<number, string[]>, id: number): string[] {
-  let buf = map.get(id);
-  if (!buf) { buf = []; map.set(id, buf); }
-  return buf;
-}
-
-const hostRefs = ref<Record<number, HTMLElement | undefined>>({});
 
 const tpRef = ref<HTMLElement | null>(null);
 
@@ -209,317 +83,6 @@ const panelStyle = computed(() => {
     width:  width.value  ? width.value + "px" : "50%",
   };
 });
-
-// Tabs whose PTY has already received the post-boot resize kick (see below).
-const kicked = new Set<number>();
-
-// Force the child to redraw at the real terminal size.
-//
-// On spawn the PTY is 80×24 (terminalOpen placeholder). A plain same-size
-// resize emits no SIGWINCH, and an early fit() can measure 80×24 before the
-// host element is laid out — so syncPtySize alone isn't enough for a TUI like
-// claude that latches its size at boot. We trigger this once the child has
-// produced its first output (it has booted and the host is laid out by then):
-// re-fit, then jiggle the rows by 1 so the kernel always emits a SIGWINCH the
-// child cannot miss, then snap back to the real size.
-//
-// The off-size must be HELD with a real timeout gap (not a rAF). On re-show the
-// panel size usually equals the pre-hide size, so the two resizes are the only
-// SIGWINCH the child gets. With a rAF the kernel coalesces shrink+restore into a
-// net-zero change within one frame and the child (claude) ignores it — the
-// terminal stays blank until a manual resize. A held delay guarantees two
-// distinct SIGWINCH the child must act on.
-function kickResize(tab: TerminalTab) {
-  const entry = terms.get(tab.id);
-  if (!entry || tab.sessionId < 0) return;
-  entry.term.fit();
-  const { cols, rows } = entry.term;
-  if (!cols || !rows) return;
-  sessions.resize(tab.sessionId, cols, Math.max(1, rows - 1));
-  setTimeout(() => {
-    if (tab.sessionId >= 0) sessions.resize(tab.sessionId, cols, rows);
-  }, 200);
-}
-
-// Retry a fit until the host element actually has a size, then sync the PTY and
-// kick a running child to redraw. Bounded retry — layout settles at an
-// unpredictable frame after a remount (v-if toggle, async component, fonts), so
-// a single rAF is unreliable. Stops as soon as one fit lands on a sized host.
-function refitWhenSized(tabId: number, el: HTMLElement, attempt = 0) {
-  const entry = terms.get(tabId);
-  if (!entry) return; // tab closed mid-retry
-  if (el.offsetWidth === 0 || el.offsetHeight === 0) {
-    if (attempt < 20) setTimeout(() => refitWhenSized(tabId, el, attempt + 1), 100);
-    return;
-  }
-  entry.term.fit();
-  const tab = tabs.value.find((t) => t.id === tabId);
-  if (tab && tab.sessionId >= 0) {
-    sessions.resize(tab.sessionId, entry.term.cols, entry.term.rows);
-    kickResize(tab);
-  }
-}
-
-// Guards against concurrent mountTab() invocations for the same tab. Two watch
-// runs can overlap (the first awaits nextTick) and would otherwise both pass
-// the `terms.has` check and mount two terminals.
-const mounting = new Set<number>();
-
-async function mountTab(tab: TerminalTab) {
-  if (terms.has(tab.id) || mounting.has(tab.id)) return;
-  mounting.add(tab.id);
-  try {
-    await nextTick();
-    const el = hostRefs.value[tab.id];
-    if (!el || terms.has(tab.id)) return;
-
-  // Built-in renderer (utils/vt): DOM rows patched per frame, no WebGL.
-  const term = new DomTerminal({
-    fontSize: settings.value.terminalFontSize ?? 13,
-    // AI CLIs take Shift+Enter as "newline in the prompt"; shells get a plain CR.
-    shiftEnterNewline: tab.type !== "shell",
-    // App-level terminal shortcuts (new / close / switch tab, search) never
-    // reach the PTY — Ctrl+F would otherwise also send ^F (page down in vim/less).
-    customKeyHandler: (e) => resolveTerminalShortcut(e, true) === null && !isSearchChord(e),
-    readClipboard: clipboardReadText,
-    writeClipboard: clipboardWriteText,
-    onLinkOpen: (url) => { openExternalUrl(url); },
-  });
-  term.open(el);
-
-  // Fix 6 — Buffer keystrokes when the PTY is not yet ready (sessionId is -1).
-  // Keystrokes typed while awaiting terminalOpen would otherwise call
-  // terminalWrite(-1) which returns "session not found" and silently drops input.
-  term.onData((data: string) => {
-    // Setup / teardown tabs only show what the hook prints.
-    if (tab.readOnly) return;
-    if (tab.sessionId >= 0) {
-      sessions.write(tab.sessionId, data);
-    } else {
-      // PTY not ready yet — buffer until sessionId is assigned.
-      getOrCreateBuf(pendingInput, tab.id).push(data);
-    }
-  });
-  term.onTitleChange((title: string) =>
-    sessions.setTitleFromShell(props.repoPath, tab.id, title),
-  );
-
-  // Copy-on-select — mirror the selection to the clipboard as soon as it is
-  // made (opt-in via settings). Empty selections (a plain click clears it) are
-  // ignored so the clipboard isn't wiped.
-  term.onSelectionChange(() => {
-    if (!settings.value.terminalCopyOnSelect) return;
-    const sel = term.getSelection();
-    if (sel) clipboardWriteText(sel);
-  });
-
-  const ro = new ResizeObserver(() => {
-    term.fit();
-    // Only sync the PTY once it actually exists. During the window before
-    // terminalOpen resolves (sessionId === -1) a resize would call resize(-1),
-    // which the backend rejects as "session not found" and the early layout is
-    // lost. The post-open mount/refit path (refitWhenSized + the sessionId
-    // watcher) syncs the real size once the PTY is ready.
-    if (tab.sessionId >= 0) sessions.resize(tab.sessionId, term.cols, term.rows);
-  });
-  ro.observe(el);
-
-  terms.set(tab.id, { term, ro, sessionId: tab.sessionId });
-
-  // Flush any output that arrived before the terminal was mounted.
-  const buffered = pendingChunks.get(tab.id);
-  if (buffered) {
-    for (const chunk of buffered) term.write(chunk);
-    pendingChunks.delete(tab.id);
-  }
-
-  // The fit() above can measure 0×0 when the host is not laid out yet — this
-  // happens on every remount (the panel uses v-if, so toggling it off then on
-  // re-runs mountTab). A new tab is rescued by the output-driven kickResize in
-  // writeChunk, but an already-running session emits no new output on re-show,
-  // so without an explicit refit the terminal stays blank until a manual resize
-  // fires the ResizeObserver. Layout settles at an unpredictable moment (async
-  // component, backdrop-filter, font load) so a single rAF is flaky — retry
-  // until the host has a real size, then refit and kick the PTY so a running
-  // child (TUI) redraws.
-  refitWhenSized(tab.id, el);
-  } finally {
-    mounting.delete(tab.id);
-  }
-}
-
-// Font-size changes from Settings apply live to every open tab.
-watch(
-  () => settings.value.terminalFontSize,
-  (px) => {
-    for (const [id, entry] of terms) {
-      entry.term.setFontSize(px ?? 13);
-      const tab = tabs.value.find((t) => t.id === id);
-      if (tab && tab.sessionId >= 0) sessions.resize(tab.sessionId, entry.term.cols, entry.term.rows);
-    }
-  },
-);
-
-// Exposed so App.vue can route PTY chunks to the correct terminal instance.
-// Routes by stable tab.id (the Map key). If the terminal is not yet mounted,
-// buffers the chunk so it is flushed when mountTab completes.
-function writeChunk(tabId: number, chunk: string) {
-  const entry = terms.get(tabId);
-  if (entry) {
-    entry.term.write(chunk);
-    // First output from the child → it has booted and the host is laid out.
-    // Kick the PTY size now so a TUI that latched 80×24 at boot snaps to full.
-    if (!kicked.has(tabId)) {
-      kicked.add(tabId);
-      const tab = tabs.value.find((t) => t.id === tabId);
-      if (tab) kickResize(tab);
-    }
-  } else {
-    getOrCreateBuf(pendingChunks, tabId).push(chunk);
-  }
-}
-defineExpose({ writeChunk });
-
-watch(
-  () => tabs.value.map((t) => `${t.id}:${t.sessionId}`).join("|"),
-  async () => {
-    // Mount new tabs and refresh sessionId on existing ones.
-    for (const tab of tabs.value) {
-      await mountTab(tab);
-      const entry = terms.get(tab.id);
-      if (entry && entry.sessionId !== tab.sessionId && tab.sessionId >= 0) {
-        entry.sessionId = tab.sessionId;
-        // Flush any keystrokes buffered while sessionId was -1.
-        const queued = pendingInput.get(tab.id);
-        if (queued?.length) {
-          queued.forEach(d => sessions.write(tab.sessionId, d));
-          pendingInput.delete(tab.id);
-        }
-        // Re-run refitWhenSized now that the PTY is ready. refitWhenSized guards
-        // on tab.sessionId >= 0, so it skips the resize call while the PTY is
-        // pending; its 20-retry window (640ms) can exhaust on a slow spawn before
-        // this transition fires. Calling it here ensures the PTY always gets the
-        // real terminal size, regardless of spawn latency.
-        const el = hostRefs.value[tab.id];
-        if (el) refitWhenSized(tab.id, el);
-      }
-    }
-    // Dispose terminals for closed tabs.
-    for (const id of [...terms.keys()]) {
-      if (!tabs.value.some((t) => t.id === id)) {
-        const entry = terms.get(id);
-        entry?.ro.disconnect();
-        entry?.term.dispose();
-        terms.delete(id);
-        kicked.delete(id);
-        pendingChunks.delete(id);
-        pendingInput.delete(id); // Fix 6 — purge input buffer for closed tabs
-      }
-    }
-    // Purge buffered chunks for tabs that closed before their terminal mounted.
-    for (const id of pendingChunks.keys()) {
-      if (!tabs.value.some((t) => t.id === id)) pendingChunks.delete(id);
-    }
-    // Fix 6 — Purge input buffer for tabs that closed before their PTY was ready.
-    for (const id of pendingInput.keys()) {
-      if (!tabs.value.some((t) => t.id === id)) pendingInput.delete(id);
-    }
-  },
-  { immediate: true },
-);
-
-// KeepAlive: the panel is deactivated (not unmounted) when hidden, so terminal
-// instances and their buffers survive a hide/show cycle. On re-show the host
-// elements are re-attached at a possibly different size and need a repaint, so
-// refit every mounted tab once its host is sized again.
-onActivated(() => {
-  for (const id of terms.keys()) {
-    const el = hostRefs.value[id];
-    if (el) refitWhenSized(id, el);
-  }
-});
-
-function onFocusIn() {
-  sessions.terminalFocused.value = true;
-}
-function onFocusOut() {
-  sessions.terminalFocused.value = false;
-}
-
-// Inline search bar state — one shared bar, operates on the active tab's SearchAddon.
-const searchVisible = ref(false);
-const searchQuery = ref("");
-const searchHasResult = ref(true);
-
-/** Shortcut shown in the search button's tooltip (see onKeyDown). */
-const searchShortcut = IS_MAC ? "⌘F" : "Ctrl+F";
-/** The same shortcut for assistive tech (aria-keyshortcuts syntax). */
-const searchKeyShortcuts = IS_MAC ? "Meta+F" : "Control+F";
-
-function openSearch() {
-  searchVisible.value = true;
-  nextTick(() => {
-    const input = document.querySelector<HTMLInputElement>(".tp__search-input");
-    input?.focus();
-  });
-}
-
-function closeSearch() {
-  searchVisible.value = false;
-  searchQuery.value = "";
-}
-
-function doSearch(direction: "next" | "prev") {
-  const active = tabs.value.find(t => t.id === activeId.value);
-  if (!active) return;
-  const entry = terms.get(active.id);
-  if (!entry || !searchQuery.value) return;
-  const opts = { regex: false, caseSensitive: false };
-  const found =
-    direction === "next"
-      ? entry.term.findNext(searchQuery.value, opts)
-      : entry.term.findPrevious(searchQuery.value, opts);
-  searchHasResult.value = found !== false;
-}
-
-/** ⌘F / Ctrl+F — opens the terminal search (see onKeyDown). */
-function isSearchChord(e: KeyboardEvent): boolean {
-  return (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f";
-}
-
-function onKeyDown(e: KeyboardEvent) {
-  if (isSearchChord(e)) {
-    e.preventDefault();
-    openSearch();
-  }
-  if (e.key === "Escape" && searchVisible.value) {
-    closeSearch();
-  }
-}
-
-// Inline rename.
-const editingId = ref<number | null>(null);
-const editValue = ref("");
-function startRename(tab: TerminalTab) {
-  editingId.value = tab.id;
-  editValue.value = tab.title;
-}
-function commitRename(tab: TerminalTab) {
-  if (editValue.value.trim()) {
-    sessions.renameTab(props.repoPath, tab.id, editValue.value.trim());
-  }
-  editingId.value = null;
-}
-
-onBeforeUnmount(() => {
-  for (const [, entry] of terms) {
-    entry.ro.disconnect();
-    entry.term.dispose();
-  }
-  terms.clear();
-  // No manual removeEventListener for the dropdown — watchEffect cleans it up
-  // automatically when the component unmounts.
-});
 </script>
 
 <template>
@@ -528,125 +91,43 @@ onBeforeUnmount(() => {
     class="tp"
     :class="{ 'tp--full': fullscreen, 'tp--bottom': bottom, 'tp--floating': !fullscreen && !bottom }"
     :style="panelStyle"
-    @focusin="onFocusIn"
-    @focusout="onFocusOut"
-    @keydown="onKeyDown"
   >
     <!-- Drag handle — drag upward to grow the panel (height-resizable modes) -->
     <div v-if="!fullscreen" class="tp__drag" :class="{ 'tp__drag--active': isDragging }" @mousedown="onDragStart" />
 
-    <!-- Tab bar — drag on empty space to move the panel -->
-    <div class="tp__tabs" @mousedown="onMoveStart">
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        class="tp__tab"
-        :class="{ 'tp__tab--active': tab.id === activeId }"
-        @click="() => { sessions.setActive(props.repoPath, tab.id); sessions.markRead(props.repoPath, tab.id); }"
-        @dblclick="startRename(tab)"
-      >
-        <input
-          v-if="editingId === tab.id"
-          v-model="editValue"
-          class="tp__rename"
-          @keyup.enter="commitRename(tab)"
-          @blur="commitRename(tab)"
-        />
-        <span v-else class="tp__tab-label">
-          <svg v-if="tab.type === 'shell' || tab.type === 'setup'" class="tp__tab-icon tp__tab-icon--shell" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
-          </svg>
-          <AgentIcon v-else class="tp__tab-icon" :agent="tab.type" />
-          {{ tab.title }}
-          <span v-if="tab.hasUnread && tab.id !== activeId" class="tp__unread" />
-        </span>
-        <span
-          class="tp__close"
-          role="button"
-          :aria-label="t('terminal.closeTab')"
-          @click.stop="sessions.closeTab(props.repoPath, tab.id)"
-        >×</span>
-      </button>
-
-      <div class="tp__new-wrap">
+    <!-- Tab bar + terminals — drag on the tab bar's empty space to move the panel -->
+    <TerminalSurface
+      :scope="repoPath"
+      :cwd="repoPath"
+      classic-menu
+      @tabs-mousedown="onMoveStart"
+      @open-sessions="emit('open-sessions')"
+      @new-ai-task="emit('new-ai-task')"
+      @launch-error="(type, err) => emit('launch-error', type, err)"
+    >
+      <template #tabs-end>
         <button
-          class="tp__new"
-          v-tooltip="t('terminal.newTab')"
-          :aria-label="t('terminal.newTab')"
-          aria-haspopup="menu"
-          :aria-expanded="showDropdown"
-          @click="openDropdown"
+          class="tp__full"
+          v-tooltip="fullscreen ? t('terminal.exitFullscreen') : t('terminal.fullscreen')"
+          :aria-label="fullscreen ? t('terminal.exitFullscreen') : t('terminal.fullscreen')"
+          @click="toggleFullscreen"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          <svg v-if="!fullscreen" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+            <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+          </svg>
+          <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/>
+            <line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>
           </svg>
         </button>
-        <div
-          v-if="showDropdown"
-          ref="menuRef"
-          class="gw-menu tp__menu"
-          :class="{ 'tp__menu--up': menuUp }"
-          role="menu"
-          @click.stop
-        >
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new'))">
-            <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
-            </svg>
-            {{ t('terminal.menuShell') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-agent', 'claude'))">
-            <AgentIcon class="tp__menu-icon" agent="claude" />
-            {{ t('terminal.menuClaude') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-agent', 'codex'))">
-            <AgentIcon class="tp__menu-icon" agent="codex" />
-            {{ t('terminal.menuCodex') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-agent', 'opencode'))">
-            <AgentIcon class="tp__menu-icon" agent="opencode" />
-            {{ t('terminal.menuOpenCode') }}
-          </button>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-agent', 'antigravity'))">
-            <AgentIcon class="tp__menu-icon" agent="antigravity" />
-            {{ t('terminal.menuAntigravity') }}
-          </button>
-          <div class="gw-menu__separator" role="separator"></div>
-          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('open-sessions'))">
-            <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/>
-              <circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>
-            </svg>
-            {{ t('terminal.menuSessions') }}
-          </button>
-          <div class="gw-menu__separator" role="separator"></div>
-          <button class="gw-menu__item tp__menu-item tp__menu-item--ai" role="menuitem" @click="selectDropdownItem(() => emit('new-ai-task'))">
-            <AiSparkle class="tp__menu-icon" :size="14" :animated="false" />
-            {{ t('terminal.menuNewAiTask') }}
-          </button>
-        </div>
-      </div>
-      <button
-        class="tp__full"
-        v-tooltip="fullscreen ? t('terminal.exitFullscreen') : t('terminal.fullscreen')"
-        :aria-label="fullscreen ? t('terminal.exitFullscreen') : t('terminal.fullscreen')"
-        @click="toggleFullscreen"
-      >
-        <svg v-if="!fullscreen" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
-          <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
-        </svg>
-        <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/>
-          <line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>
-        </svg>
-      </button>
-      <button class="tp__hide" v-tooltip="t('terminal.hide')" :aria-label="t('terminal.hide')" @click="emit('close')">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-      </button>
-    </div>
+        <button class="tp__hide" v-tooltip="t('terminal.hide')" :aria-label="t('terminal.hide')" @click="emit('close')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </template>
+    </TerminalSurface>
 
     <!-- Width / corner resize handles — floating mode only (fullscreen and
          bottom modes are width-locked). -->
@@ -694,73 +175,6 @@ onBeforeUnmount(() => {
         @mousedown="onResizeCornerStart('br', $event)"
       />
     </template>
-
-    <!-- Terminal host elements — one per tab, visibility toggled via v-show -->
-    <div class="tp__body">
-      <!-- Search bar — shown when searchVisible is true -->
-      <div v-if="searchVisible" class="tp__search">
-        <input
-          class="tp__search-input"
-          :placeholder="t('terminal.searchPlaceholder')"
-          v-model="searchQuery"
-          @input="doSearch('next')"
-          @keyup.enter="doSearch('next')"
-          @keyup.shift.enter="doSearch('prev')"
-        />
-        <button class="tp__search-btn" @click="doSearch('prev')" v-tooltip="t('terminal.searchPrev')" :aria-label="t('terminal.searchPrev')">↑</button>
-        <button class="tp__search-btn" @click="doSearch('next')" v-tooltip="t('terminal.searchNext')" :aria-label="t('terminal.searchNext')">↓</button>
-        <span v-if="!searchHasResult" class="tp__search-noresult">{{ t('terminal.searchNoResult') }}</span>
-        <button class="tp__search-close" @click="closeSearch" v-tooltip="t('terminal.searchClose')" :aria-label="t('terminal.searchClose')">×</button>
-      </div>
-      <div class="tp__hosts">
-        <div
-          v-for="tab in tabs"
-          :key="tab.id"
-          class="tp__host"
-          :ref="(el) => { if (el) hostRefs[tab.id] = el as HTMLElement; }"
-          v-show="tab.id === activeId"
-          @contextmenu="onContextMenu($event, tab)"
-        />
-        <!-- No open tabs → keep the dark terminal surface with a hint. -->
-        <div v-if="!tabs.length" class="tp__empty">
-          {{ t('terminal.emptyHint') }}
-        </div>
-
-        <!-- Floating search affordance — bottom-right, semi-transparent until
-             hovered. Hidden while the search bar is already open. -->
-        <button
-          v-if="tabs.length && !searchVisible"
-          class="tp__search-fab"
-          v-tooltip="t('terminal.searchOpen', searchShortcut)"
-          :aria-label="t('terminal.ctxSearch')"
-          :aria-keyshortcuts="searchKeyShortcuts"
-          @click="openSearch"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="10" cy="10" r="7"/><line x1="20" y1="20" x2="14.95" y2="14.95"/>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <!-- Right-click context menu — teleported to <body> because .tp uses
-         backdrop-filter, which establishes a containing block that would trap
-         position:fixed (clientX/clientY are viewport-relative). -->
-    <Teleport to="body">
-      <div
-        v-if="ctxMenu.visible"
-        class="tp__ctx"
-        :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
-        @click.stop
-        @contextmenu.prevent
-      >
-        <button class="tp__ctx-item" @click="ctxCopy">{{ t('terminal.ctxCopy') }}</button>
-        <button class="tp__ctx-item" @click="ctxPaste">{{ t('terminal.ctxPaste') }}</button>
-        <button class="tp__ctx-item" @click="ctxClear">{{ t('terminal.ctxClear') }}</button>
-        <button class="tp__ctx-item" @click="ctxSelectAll">{{ t('terminal.ctxSelectAll') }}</button>
-        <button class="tp__ctx-item" @click="ctxSearch">{{ t('terminal.ctxSearch') }}</button>
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -870,69 +284,13 @@ onBeforeUnmount(() => {
   cursor: nwse-resize;
 }
 
-.tp__tabs {
-  display: flex;
-  gap: 2px;
-  /* Stretch, not center: the + button takes the tabs' full height so it sits
-     flush on the terminal surface like a tab does. */
-  align-items: stretch;
-  padding: 1px 6px 0px;
-  margin-bottom: 0px;
-  flex-shrink: 0;
+/* The surface's tab bar is this panel's move handle (see onMoveStart). */
+.tp :deep(.tp__tabs) {
   cursor: grab;
 }
 
-.tp__tabs:active {
+.tp :deep(.tp__tabs:active) {
   cursor: grabbing;
-}
-
-.tp__tab {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  background: var(--bg-base, var(--color-bg));
-  opacity: 0.7;
-  border: none;
-  cursor: pointer;
-  color: inherit;
-  font-size: var(--font-size-sm);
-}
-
-.tp__tab--active {
-  background: var(--bg-base, var(--color-bg));
-  opacity: 1 !important;
-}
-
-.tp__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  opacity: 0.5;
-  flex-shrink: 0;
-}
-
-.tp__close:hover {
-  opacity: 1;
-  background: var(--color-bg-hover);
-}
-
-.tp__new {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  cursor: pointer;
-  padding: 0 16px;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  color: inherit;
-  background: var(--bg-base, var(--color-bg));
-  opacity: 0.7;
 }
 
 /* Fullscreen + hide: identical square buttons, centred in the tab bar and
@@ -960,10 +318,8 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 
-.tp__new:hover,
 .tp__full:hover,
-.tp__hide:hover,
-.tp__tab:hover {
+.tp__hide:hover {
   background: var(--bg-base, var(--color-bg));
   opacity: 0.8;
 }
@@ -990,8 +346,8 @@ onBeforeUnmount(() => {
 }
 
 /* Bottom mode is docked — the tab bar isn't a move handle. */
-.tp--bottom .tp__tabs,
-.tp--bottom .tp__tabs:active {
+.tp--bottom :deep(.tp__tabs),
+.tp--bottom :deep(.tp__tabs:active) {
   cursor: default;
 }
 
@@ -1008,249 +364,11 @@ onBeforeUnmount(() => {
   border-radius: 0;
 }
 
-.tp--full .tp__tabs {
+.tp--full :deep(.tp__tabs) {
   padding-top: 6px;
 }
 
 .tp--full .tp__drag {
   border-radius: 0;
-}
-
-.tp__body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.tp__hosts {
-  flex: 1;
-  position: relative;
-  overflow: hidden;
-  min-height: 0;
-
-}
-
-.tp__host {
-  position: absolute;
-  inset: 0px 6px 7px;
-  /* Small top gap so the first line doesn't touch the tab bar. The terminal
-     fits its rows to the remaining height (DomTerminal.fit). */
-  padding: 6px 7px 0;
-  /* Same surface as the active tab, so tab and terminal read as one sheet. */
-  background-color: var(--bg-base, var(--color-bg));
-  border-radius: 0px var(--radius-sm) var(--radius-sm) var(--radius-sm);
-}
-
-/* Floating search affordance — bottom-right of the terminal surface. Semi-
-   transparent at rest, fully opaque on hover. */
-.tp__search-fab {
-  position: absolute;
-  right: 16px;
-  top: 10px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  color: var(--color-text);
-  cursor: pointer;
-  opacity: 0.45;
-  transition: opacity 0.15s, background 0.15s;
-}
-
-.tp__search-fab:hover {
-  opacity: 1;
-  background: var(--color-bg-tertiary);
-}
-
-.tp__empty {
-  position: absolute;
-  inset: 0px 6px 7px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* Same surface as a terminal tab (.tp__host), in both themes. */
-  background-color: var(--bg-base, var(--color-bg));
-  border-radius: 0px var(--radius-sm) var(--radius-sm) var(--radius-sm);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xl);
-  user-select: none;
-}
-
-.terminal {
-  padding: 5px;
-}
-
-.tp__rename {
-  width: 90px;
-  background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font-size: inherit;
-  padding: 0 4px;
-}
-
-.tp__new-wrap {
-  position: relative;
-  display: flex;
-}
-
-/* "+" menu — look from the shared .gw-menu / .gw-menu__item (main.css),
-   the same as the tab bar's "+" menu (RepoTabStrip). */
-.tp__menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 100;
-  min-width: 200px;
-}
-
-.tp__menu--up {
-  top: auto;
-  bottom: calc(100% + 4px);
-}
-
-/* Left icon slot — one 14px column for every item. */
-.tp__menu-icon {
-  flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  color: var(--color-text-muted);
-}
-
-.tp__menu-item:hover svg.tp__menu-icon {
-  color: var(--color-accent);
-}
-
-/* AI entry: the AI colour, like every other AI action (see AiSparkle). */
-.tp__menu-item--ai,
-.tp__menu-item--ai .tp__menu-icon {
-  color: var(--color-ai);
-}
-
-.tp__menu-item--ai:hover {
-  background: var(--color-ai-soft);
-}
-
-.tp__menu-item--ai:hover,
-.tp__menu-item--ai:hover .tp__menu-icon {
-  color: var(--color-ai-hover);
-}
-
-/* Right-click context menu — teleported to <body>, positioned at the cursor. */
-.tp__ctx {
-  position: fixed;
-  background: var(--bg-elevated, var(--color-bg-secondary));
-  border: 1px solid var(--border, var(--color-border));
-  border-radius: var(--radius-sm);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  z-index: 1000;
-  min-width: 140px;
-  padding: 2px 0;
-}
-
-.tp__ctx-item {
-  display: block;
-  width: 100%;
-  padding: 6px 12px;
-  text-align: left;
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-size: 14px;
-  color: var(--text, var(--color-text));
-  white-space: nowrap;
-}
-
-.tp__ctx-item:hover {
-  background: var(--hover, var(--color-hover));
-}
-
-.tp__search {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--border, var(--color-border));
-  flex-shrink: 0;
-  background: var(--bg-elevated, var(--color-bg-secondary));
-}
-
-.tp__search-input {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-base, var(--color-bg));
-  color: inherit;
-  font-size: var(--font-size-sm);
-  padding: 2px 6px;
-}
-
-.tp__search-btn {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font-size: var(--font-size-sm);
-}
-
-.tp__search-btn:hover {
-  background: var(--color-bg-hover);
-}
-
-.tp__search-noresult {
-  font-size: var(--font-size-xs, 11px);
-  color: var(--color-danger, #e05c5c);
-}
-
-.tp__search-close {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font-size: 14px;
-  opacity: 0.5;
-}
-
-.tp__search-close:hover {
-  opacity: 1;
-  background: var(--color-bg-hover);
-}
-
-.tp__tab-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tp__tab-icon {
-  flex-shrink: 0;
-}
-
-.tp__tab-icon--shell {
-  opacity: 0.6;
-}
-
-.tp__unread {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-accent);
-  flex-shrink: 0;
 }
 </style>

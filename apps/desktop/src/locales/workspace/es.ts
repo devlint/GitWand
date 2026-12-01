@@ -1,0 +1,38 @@
+import type { WorkspaceKey } from "./en";
+
+const dict: Record<WorkspaceKey, string> = {
+  "preview.title": "Vista previa",
+  "preview.workspace": "Iniciar en el espacio de trabajo",
+  "preview.workspaceHint": "La barra lateral de tareas y el modo Sesión de GitWand 4. Cambiar esta opción recarga la ventana.",
+  "preview.sessionsWarningOne": "Se cerrará 1 sesión de terminal.",
+  "preview.sessionsWarningOther": "Se cerrarán {0} sesiones de terminal.",
+  "preview.reload": "Cerrar las sesiones y recargar",
+  "task.listEmpty": "Ningún worktree listado",
+  tasks: "Tareas",
+  modes: "Modos",
+  modeSession: "Sesión",
+  closeRepo: "Cerrar repositorio",
+  closeRepoConfirm: "¿Cerrar {0}?",
+  openRepo: "Abrir repositorio",
+  settings: "Ajustes",
+  backToClassic: "Volver a la interfaz clásica",
+  backToClassicConfirm: "¿Volver a la interfaz clásica?",
+  launcherTitle: "Nada se está ejecutando en esta tarea",
+  launcherHint: "Las sesiones se inician en {0}",
+  launchShell: "Iniciar un shell",
+  liveOne: "1 sesión activa",
+  liveOther: "{0} sesiones activas",
+  unread: "Nueva actividad",
+  resizeSidebar: "Cambiar el tamaño de la barra lateral",
+  crashed: "No se pudo iniciar la vista previa del espacio de trabajo.",
+  closeRepoNamed: "Cerrar {0}",
+  newTaskIn: "Nueva tarea en {0}",
+  loadingTasks: "Listando worktrees…",
+  newTaskName: "Nombre de la tarea",
+  newTaskCreate: "Crear tarea",
+  newTaskCreating: "Creando…",
+  newTaskUnlisted: "Tarea creada en {0}, pero todavía no aparece en la lista.",
+  tooManyRepos: "Hay {0} repositorios abiertos. Cierra uno antes de abrir otro.",
+};
+
+export default dict;

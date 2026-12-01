@@ -304,6 +304,15 @@ one per language, so they stay out of the main bundle; never import them
 statically from code in the main chunk. A key core adds does not compile until
 each dictionary has it.
 
+A third exception: the strings of the workspace preview (GitWand 4) live in
+`locales/workspace/<code>.ts`, flat keys read through `tw(key, …args)` from
+`utils/workspaceStrings.ts`, which loads the UI language's dictionary on demand
+(English is `locales/workspace/en.ts`). They are not in the main locale files
+because `locales/en.ts` is in the main chunk. Never import
+`utils/workspaceStrings.ts` or those dictionaries statically from code in the
+main chunk. Each non-English dictionary is typed `Record<WorkspaceKey, string>`:
+a key missing from a language does not compile.
+
 | Code  | Language        |
 |-------|-----------------|
 | `en`  | English (default) |

@@ -16,9 +16,7 @@ import BaseModal from "./components/BaseModal.vue";
 
 // ─── Type-only imports ───────────────────────────────────────────────────────
 // SearchPalette exports a named type used in computed paletteActions.
-// UpdateModal type is used to type the template ref for setProgress/setError.
 import type { PaletteAction } from "./components/header/SearchPalette.vue";
-import type UpdateModalType from "./components/UpdateModal.vue";
 
 // ─── Lazy-loaded panels & modals (P2.4) ──────────────────────────────────────
 // Each of these is gated by a v-if (or its parent is) and only mounted on
@@ -132,7 +130,6 @@ import { useAutoFastForward } from "./composables/useAutoFastForward";
 import { useRepoWatcher } from "./composables/useRepoWatcher";
 import { useTrackedIgnored, shouldRecheckTrackedIgnored } from "./composables/useTrackedIgnored";
 import { useWatcherRefreshQueue } from "./composables/useWatcherRefreshQueue";
-import { useLaunchpadPoller } from "./composables/useLaunchpadPoller";
 import { useSecretsScanner } from "./composables/useSecretsScanner";
 import { useCommitReview } from "./composables/useCommitReview";
 import { useCommitReviewNav } from "./composables/useCommitReviewNav";
@@ -145,14 +142,14 @@ import {
   type ReviewDecision,
 } from "./composables/commitReviewState";
 import { resolveCommitReviewShortcut } from "./composables/commitReviewKeymap";
-import { useLaunchpadPrs } from "./composables/useLaunchpadPrs";
-import { diffLaunchpad, isBotAuthor, type LaunchpadEvent } from "./composables/useLaunchpadNotifications";
-import { osNotify } from "./composables/useOsNotification";
+import { usePrActivityNotifications } from "./composables/usePrActivityNotifications";
 import { getTemplateLang } from "./composables/useAiTemplates";
 import { useFolderHistory } from "./composables/useFolderHistory";
 import { useAppMenu } from "./composables/useAppMenu";
+import { useUpdateCheck } from "./composables/useUpdateCheck";
 import { useLogs } from "./composables/useLogs";
-import { useTerminalSessions, resolveTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
+import { useTerminalSessions, resolveTerminalShortcut, dispatchTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
+import { openSession, runHookTab } from "./composables/terminalOutput";
 import { useFileExplorer } from "./composables/useFileExplorer";
 import {
   BRANCH_CREATE_REQUEST_KEY,
@@ -165,7 +162,7 @@ import {
   COMMIT_MESSAGE_SINK_KEY,
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
-import { gitStash, gitStashPop, gitStashList, openInEditor, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeRunHook, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
+import { gitStash, gitStashPop, gitStashList, openInEditor, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
 import { useWorktreeCreation, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
@@ -212,18 +209,17 @@ let pendingCommitReviewTrailers = "";
 const { isOffline: navIsOffline } = useNetworkStatus();
 const { isOnline: probedOnline, probeConnectivity } = useConnectivity();
 const isOffline = computed(() => navIsOffline.value || !probedOnline.value);
-import { isTauri, registerBrowserFolderPicker, pickFolder, checkForUpdates, fetchBetaUpdate, installUpdate, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
+import { isTauri, registerBrowserFolderPicker, pickFolder, gitRepoState, openExternalUrl, ghIssueAddComment, type GitLogEntry as IssueCommitEntry } from "./utils/backend";
 import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutLabel } from "./composables/useCreateIssue";
 import { githubProvider } from "./composables/forge/useForge";
-import type { UpdateInfo, RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
+import type { RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
 import type { ForgeName } from "./composables/forge/types";
-import { onMarkdownLinkClick } from "./composables/useSafeHtml";
 import { clearCombinedCache } from "./utils/combinedCache";
 import { resolveDirtySwitchAction, type DirtyFile } from "./utils/branchSwitchDecision";
 import { resolveDirtyPullAction } from "./utils/pullDirtyDecision";
 import { planDiscard, selectDiscardEntries, summarizeDiscard } from "./utils/discardPlan";
 import { requireOnline } from "./utils/networkGuard";
-// UpdateModal moved above (lazy-loaded) — type imported as UpdateModalType for the template ref
+// UpdateModal moved above (lazy-loaded); its state lives in useUpdateCheck.
 
 const { theme, toggle: toggleTheme } = useTheme();
 
@@ -2322,101 +2318,34 @@ const showHelp = ref(false);
 // Mounted as a docked panel below the main content when toggled on.
 const showTerminal = ref(false);
 const termSessions = useTerminalSessions();
-const terminalPanelRef = ref<any>(null);
-
-/** Shows the terminal panel and waits for it to mount; false if it never does. */
-async function ensureTerminalPanel(): Promise<boolean> {
-  showTerminal.value = true;
-  // defineAsyncComponent needs multiple ticks to load; wait until ref is set.
-  if (terminalPanelRef.value) return true;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      // Guard against a chunk-load failure or JS error in the TerminalPanel
-      // dynamic import: if the component never mounts, the watch fires on
-      // nothing and the Promise hangs forever, leaving the UI frozen with
-      // showTerminal=true but nothing rendered.
-      const timer = setTimeout(() => {
-        stop();
-        reject(new Error("TerminalPanel mount timeout"));
-      }, 10_000);
-      const stop = watch(terminalPanelRef, val => {
-        if (val) { clearTimeout(timer); stop(); resolve(); }
-      });
-    });
-    return true;
-  } catch {
-    showTerminal.value = false;
-    return false;
-  }
-}
 
 // ─── v3.13 worktree setup tabs ───────────────────────────
 // A new worktree's `setup` runs in a read-only tab listed under `repoPath`;
 // it ends on a ✓/✗ line. Registered once: useWorktreeCreation calls it.
 const worktreeCreation = useWorktreeCreation();
 
-/**
- * Runs a worktree hook (`setup` or `teardown`) in a read-only terminal tab
- * and resolves with its exit code once it ends.
- */
-async function runHookTab(
-  hook: "setup" | "teardown",
-  repoPath: string,
-  cwd: string,
-  path: string,
-  name: string,
-  hash: string,
-): Promise<{ code: number | null; tabId: number }> {
-  if (!(await ensureTerminalPanel())) throw new Error("TerminalPanel mount timeout");
-  let resolveExit!: (code: number | null) => void;
-  const exited = new Promise<number | null>((r) => (resolveExit = r));
-  let tabId = -1;
-  let pendingLine: string | null = null;
-  const write = (id: number, text: string) => terminalPanelRef.value?.writeChunk(id, text);
-  const setup = hook === "setup";
+// The hook runners show the panel; output is buffered by the router
+// (terminalOutput.ts) even if the panel never mounts.
+registerSetupRunner(async (repoPath, cwd, path, name, hash) => {
+  showTerminal.value = true;
   try {
-    const tab = await termSessions.openTab(
-      repoPath,
-      path,
-      (id, chunk) => {
-        write(id, chunk);
-        termSessions.notifyOutput(repoPath);
-      },
-      {
-        type: "setup",
-        title: setup ? t("worktree.setupTabTitle", name) : t("worktree.teardownTabTitle", name),
-        readOnly: true,
-        spawn: (onChunk, onExit) => worktreeRunHook(cwd, path, hook, hash, { cols: 80, rows: 24, onExit }, onChunk),
-        onExit: (code) => {
-          const line = code === 0
-            ? `\r\n\x1b[32m✓ ${setup ? t("worktree.setupDone") : t("worktree.teardownDone")}\x1b[0m\r\n`
-            : code === null
-              ? `\r\n\x1b[31m✗ ${setup ? t("worktree.setupStopped") : t("worktree.teardownStopped")}\x1b[0m\r\n`
-              : `\r\n\x1b[31m✗ ${setup ? t("worktree.setupFailedCode", code) : t("worktree.teardownFailedCode", code)}\x1b[0m\r\n`;
-          if (tabId >= 0) write(tabId, line);
-          else pendingLine = line;
-          resolveExit(code);
-        },
-      },
-    );
-    tabId = tab.id;
-    if (pendingLine) write(tabId, pendingLine);
+    return await runHookTab("setup", repoPath, cwd, path, name, hash);
   } catch (err) {
-    if (setup) repoError.value = t("worktree.setupStartFailed", String((err as { message?: string })?.message ?? err));
+    repoError.value = t("worktree.setupStartFailed", String((err as { message?: string })?.message ?? err));
     throw err;
   }
-  return { code: await exited, tabId };
-}
-
-registerSetupRunner((repoPath, cwd, path, name, hash) => runHookTab("setup", repoPath, cwd, path, name, hash));
+});
 
 registerRemovalHost({
-  runTeardown: (repoPath, cwd, path, name, hash) => runHookTab("teardown", repoPath, cwd, path, name, hash),
+  runTeardown: (repoPath, cwd, path, name, hash) => {
+    showTerminal.value = true;
+    return runHookTab("teardown", repoPath, cwd, path, name, hash);
+  },
   // Every tab open in the worktree, whichever repo key it is listed under
   // (spec §8 step 4), and the file explorer's watcher on it.
   disposeTabs: async (path) => {
     fileExplorer.disposeRepo(path);
-    await termSessions.disposeRepo(path).catch(() => {});
+    await termSessions.disposeScope(path).catch(() => {});
     await termSessions.disposeCwd(path).catch(() => {});
   },
   closeRepoTabs: (path) => forgetCheckout(path),
@@ -2471,36 +2400,18 @@ async function onRestoreWorktree(snapshot: SnapshotMeta) {
 }
 
 /** "Open the log" on a worktree card: focus its setup tab. */
-async function onOpenSetupLog(payload: { repoPath: string; tabId: number }) {
-  if (!(await ensureTerminalPanel())) return;
+function onOpenSetupLog(payload: { repoPath: string; tabId: number }) {
+  showTerminal.value = true;
   termSessions.setActive(payload.repoPath, payload.tabId);
 }
 
 async function openTerminalTab(cwd?: string, type?: TerminalTabType) {
-  if (!repoFolderPath.value) return;
-  // Capture the repo this tab belongs to at open time. The output callback
-  // below must notify THIS repo, not whatever repo happens to be active when a
-  // chunk arrives — a long-running command keeps emitting after the user
-  // switches/closes the repo, and reading repoFolderPath.value at fire time
-  // would refresh the wrong (or a closed/null) repo.
+  // Listed under the repository shown now: its output notifies that
+  // repository, which refreshes if it is still the one shown.
   const repoPath = repoFolderPath.value;
-  if (!(await ensureTerminalPanel())) return;
-  const shell = settings.value.terminalShell || undefined;
-  // `type` carries the agent identity ("claude"/"codex"); `shell` is always the
-  // user's configured shell. openTab maps the type to a first-class agent spawn.
-  const opts: { shell?: string; type?: TerminalTabType } = {};
-  if (type) opts.type = type;
-  if (shell !== undefined) opts.shell = shell;
-  const tab = await termSessions.openTab(
-    repoPath,
-    cwd ?? repoPath,
-    (tabId, chunk) => {
-      terminalPanelRef.value?.writeChunk(tabId, chunk);
-      termSessions.notifyOutput(repoPath);
-    },
-    Object.keys(opts).length > 0 ? opts : undefined,
-  );
-  return tab;
+  if (!repoPath) return;
+  showTerminal.value = true;
+  return openSession(repoPath, cwd ?? repoPath, type);
 }
 
 // Header terminal button: toggle the panel only. Hide if open; if showing
@@ -2766,7 +2677,7 @@ function confirmCloseProject() {
   const found = repoTabs.value.find((t) => t.id === target.tabId);
   if (found) {
     // Fire-and-forget: PTY cleanup is best-effort; don't block UI on it.
-    termSessions.disposeRepo(found.path).catch(() => {});
+    termSessions.disposeScope(found.path).catch(() => {});
     fileExplorer.disposeRepo(found.path);
   }
   closeTab(target.tabId);
@@ -3021,7 +2932,7 @@ registerMergeBackHost({
   },
   disposeTabs: async (path) => {
     fileExplorer.disposeRepo(path);
-    await termSessions.disposeRepo(path).catch(() => {});
+    await termSessions.disposeScope(path).catch(() => {});
     await termSessions.disposeCwd(path).catch(() => {});
   },
 });
@@ -3663,73 +3574,9 @@ watch(launchpadOpenRequest, () => {
 });
 
 // ─── PR Activity Notifications (v2.16) ───────────────────
-// Background poll → snapshot diff → native OS notification. A dedicated
-// poller (not useRepoPoller, which pauses when hidden) keeps running in the
-// background so the user is notified about PR activity without GitWand in the
-// foreground. Notifications are emitted only when the window is hidden; in the
-// foreground the Launchpad updates visually and we just advance the snapshot.
-const { allPrs: notifyPrs, refresh: refreshNotifyPrs } = useLaunchpadPrs();
-
-/** Repos for the background PR-activity poll — the open repo tabs. */
-async function resolveNotifyRepos(): Promise<WorkspaceRepo[]> {
-  return launchpadRepos.value;
-}
-
-/** Granularity + "by people" gate for a single event. */
-function notifyEventAllowed(ev: LaunchpadEvent): boolean {
-  const level = settings.value.notificationLevel;
-  if (level === "none") return false;
-  if (settings.value.notificationsByPeople && isBotAuthor(ev.author)) return false;
-  if (level === "all") return true;
-  if (level === "reviews") {
-    return ev.kind === "review-requested" || ev.kind === "review-decided" || ev.kind === "new-comment";
-  }
-  if (level === "ci") {
-    return ev.kind === "ci-flip" && ev.detail === "FAILURE";
-  }
-  return false;
-}
-
-/** Localised one-line body for an event. */
-function notifyBody(ev: LaunchpadEvent): string {
-  switch (ev.kind) {
-    case "new-pr": return t("notify.newPr", ev.prNumber, ev.prTitle);
-    case "closed": return t("notify.closed", ev.prNumber, ev.prTitle);
-    case "ci-flip": return t("notify.ciFlip", ev.detail ?? "", ev.prNumber, ev.prTitle);
-    case "review-requested": return t("notify.reviewRequested", ev.prNumber, ev.prTitle);
-    case "review-decided": return t("notify.reviewDecided", ev.detail ?? "", ev.prNumber, ev.prTitle);
-    case "new-comment": return t("notify.newComment", ev.prNumber, ev.prTitle);
-  }
-  return ev.prTitle;
-}
-
-const launchpadPoller = useLaunchpadPoller({
-  isEnabled: () =>
-    // Skip work when the Launchpad has been removed from the dock — the user
-    // opted out of that surface, so there's no reason to spend a cross-repo PR
-    // poll (and GitHub quota) on its notifications.
-    !settings.value.dockHideLaunchpad &&
-    settings.value.notifications &&
-    settings.value.notificationLevel !== "none" &&
-    !isOffline.value,
-  onTick: async () => {
-    const repos = await resolveNotifyRepos();
-    if (repos.length === 0) return;
-    await refreshNotifyPrs(repos);
-    const events = diffLaunchpad(notifyPrs.value);
-    if (events.length === 0) return;
-    // Emit OS notifications only when the window is in the background.
-    const hidden = typeof document !== "undefined" && document.hidden;
-    for (const ev of events) {
-      if (!notifyEventAllowed(ev)) continue;
-      const body = notifyBody(ev);
-      pushLogEntry("info", `${ev.repoName}: ${body}`, "notifications");
-      if (hidden) void osNotify(ev.repoName, body);
-    }
-  },
-});
-
-onMounted(() => launchpadPoller.start());
+// Background poll of the open repo tabs' PRs → app log + OS notification when
+// hidden (usePrActivityNotifications, shared with the workspace preview).
+usePrActivityNotifications({ repos: () => launchpadRepos.value, isOffline: () => isOffline.value });
 
 // ─── Worktree manager panel ──────────────────────────────
 const showWorktrees = ref(false);
@@ -4169,21 +4016,6 @@ function onGlobalKeydown(e: KeyboardEvent) {
 onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
 
-// The Tauri webview ignores `target="_blank"`/`window.open`, so a bare external
-// `<a href="http…">` opens nothing. Delegate every such click to the OS opener.
-// One document-level handler covers all current anchors and any added later, so
-// links can't silently die in the desktop build. Reuses `onMarkdownLinkClick`
-// (the same href→`openExternalUrl` hand-off already used for v-html content) for
-// the actual open, adding only a guard for modified / non-primary clicks.
-function onExternalLinkClick(e: MouseEvent) {
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  onMarkdownLinkClick(e);
-}
-onMounted(() => {
-  if (isTauri()) document.addEventListener("click", onExternalLinkClick);
-});
-onUnmounted(() => document.removeEventListener("click", onExternalLinkClick));
-
 function handleRebaseDone() {
   showRebase.value = false;
   repoRefresh();
@@ -4294,25 +4126,9 @@ function onKeyDown(e: KeyboardEvent) {
   const termAction = resolveTerminalShortcut(e, termSessions.terminalFocused.value);
   if (termAction) {
     e.preventDefault();
-    if (termAction === "new") {
-      openTerminalTab();
-    } else if (termAction === "close") {
-      if (repoFolderPath.value) {
-        const active = termSessions.activeTabId(repoFolderPath.value);
-        if (active != null) termSessions.closeTab(repoFolderPath.value, active);
-      }
-    } else {
-      if (repoFolderPath.value) {
-        const tabs = termSessions.tabsFor(repoFolderPath.value);
-        const target = tabs[termAction.switch];
-        if (target) {
-          termSessions.setActive(repoFolderPath.value, target.id);
-          // Mirror the mouse-click handler (TerminalPanel) — viewing a tab via
-          // the keyboard must clear its unread dot too, else it stays lit forever.
-          termSessions.markRead(repoFolderPath.value, target.id);
-        }
-      }
-    }
+    dispatchTerminalShortcut(termAction, repoFolderPath.value, () => {
+      void openTerminalTab();
+    });
     return;
   }
   // Task 2 (v3.7.0) — n/p/x cycle/dismiss commit-review findings in the
@@ -4392,7 +4208,7 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-// Push git path to Tauri backend on startup and when settings change
+// Push git path to Tauri backend when settings change (at startup: bootstrap.ts)
 async function applyGitConfig() {
   try {
     await setGitConfig(settings.value.gitPath);
@@ -4751,45 +4567,9 @@ async function setupGlobalShortcutListener() {
 }
 
 // ─── In-app updater ────────────────────────────────────────────────────────
-const pendingUpdate = ref<UpdateInfo | null>(null);
-const updateModalRef = ref<InstanceType<typeof UpdateModalType> | null>(null);
-
-async function runUpdateCheck() {
-  // Stable channel uses the Tauri plugin's auto-install path; beta channel
-  // fetches a separate manifest and points the user at the GitHub release
-  // for manual install (Tauri's plugin can't be retargeted at runtime).
-  const channel = settings.value?.updateChannel ?? "stable";
-  const info = channel === "beta"
-    ? await fetchBetaUpdate(__APP_VERSION__)
-    : await checkForUpdates();
-  if (info) pendingUpdate.value = info;
-}
-
-async function onInstallUpdate() {
-  // Manual install path (beta channel): just open the GitHub release page.
-  // The user downloads + installs themselves; we close our modal.
-  if (pendingUpdate.value?.installMethod === "manual") {
-    if (pendingUpdate.value.downloadUrl) {
-      void openExternalUrl(pendingUpdate.value.downloadUrl);
-    }
-    pendingUpdate.value = null;
-    return;
-  }
-  // Auto-install path (stable channel): Tauri downloads + replaces in place.
-  try {
-    await installUpdate((fraction) => {
-      updateModalRef.value?.setProgress(fraction);
-    });
-  } catch (err) {
-    // relaunch() failed after a successful download (e.g. macOS Gatekeeper delay).
-    // Reset the modal so the user isn't stuck on an infinite spinner, and surface
-    // a dismissible message explaining they need to reopen manually.
-    updateModalRef.value?.setRelaunchError(String(err));
-  }
-  // installUpdate either relaunches (normal) or throws (caught above).
-  // Either way, clear the pending update so the modal can be closed.
-  pendingUpdate.value = null;
-}
+const { pendingUpdate, updateModalRef, runUpdateCheck, onInstallUpdate } = useUpdateCheck(
+  () => settings.value?.updateChannel,
+);
 
 // ─── Native macOS menu bar ─────────────────────────────────────────────────
 // Builds the File / Edit / Repository / View / Window / Help menus. macOS
@@ -5064,7 +4844,6 @@ watch(viewMode, (mode) => { if (mode !== "changes") wipDiffOpen.value = false; }
 
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
-  applyGitConfig();
   setupGlobalShortcutListener();
   // Check for updates after a short delay so the app renders first.
   setTimeout(() => runUpdateCheck(), 5_000);
@@ -5390,11 +5169,9 @@ onUnmounted(() => {
       <KeepAlive>
         <TerminalPanel
           v-if="showTerminal && repoFolderPath"
-          ref="terminalPanelRef"
           :repo-path="repoFolderPath"
           @close="showTerminal = false"
-          @new="openTerminalTab()"
-          @new-agent="(tool: string) => repoFolderPath && onLaunchAgent({ path: repoFolderPath, tool })"
+          @launch-error="reportAgentLaunchError"
           @open-sessions="showAgents = true"
           @new-ai-task="onNewAiTask"
         />
