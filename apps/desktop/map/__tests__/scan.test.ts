@@ -1,0 +1,155 @@
+/**
+ * `scan` on in-memory trees: the tree is an object literal, so each case states
+ * exactly the files it needs. The parsers are the real ones the registry guard
+ * uses.
+ */
+import { describe, it, expect } from "vitest";
+
+import { scan } from "../scan.mjs";
+import {
+  findRegisteredCommands,
+  stripRustCommentsAndStrings,
+} from "../../src/utils/commandRegistryParse";
+
+const parse = { findRegisteredCommands, stripRustCommentsAndStrings };
+
+type Registry = Record<string, { route?: string; desktopOnly?: string }>;
+
+function run(tree: Record<string, string>, registry: Registry = {}) {
+  return scan(
+    { files: Object.keys(tree), read: (p: string) => tree[p] ?? "" },
+    registry,
+    parse,
+  );
+}
+
+const lib = (names: string[]) =>
+  `tauri::generate_handler![${names.map((n) => `commands::x::${n}`).join(", ")}]`;
+
+describe("scan: commands", () => {
+  it("counts a caller only when the literal equals the command name", () => {
+    const s = run({
+      "src-tauri/src/lib.rs": lib(["git_log", "git_log_file"]),
+      "src-tauri/src/x.rs":
+        "#[tauri::command]\nfn git_log() {}\n#[tauri::command]\nfn git_log_file() {}",
+      "src/utils/a.ts": 'invoke("git_log_file");',
+    });
+    const cmd = (n: string) => s.commands.find((c) => c.name === n)!;
+    expect(cmd("git_log").callers).toEqual([]);
+    expect(cmd("git_log_file").callers).toEqual(["utils/a.ts"]);
+  });
+
+  it("lists registered commands only and reports unregistered attributes apart", () => {
+    const s = run({
+      "src-tauri/src/lib.rs": lib(["gl_merge_mr"]),
+      "src-tauri/src/gitlab.rs":
+        "#[tauri::command]\nfn gl_merge_mr() {}\n#[tauri::command]\nfn gl_merge_mr_inner() {}",
+    });
+    expect(s.commands.map((c) => c.name)).toEqual(["gl_merge_mr"]);
+    expect(s.unregistered).toEqual(["gl_merge_mr_inner"]);
+  });
+
+  it("finds the module of a command declared over several lines and with pub(crate) async fn", () => {
+    const s = run({
+      "src-tauri/src/lib.rs": lib(["a_cmd", "b_cmd"]),
+      "src-tauri/src/commands/one.rs":
+        "#[tauri::command]\n#[allow(dead_code)]\npub(crate) async fn a_cmd(\n  x: u8,\n) {}",
+      "src-tauri/src/two.rs": "#[tauri::command(rename_all = \"snake_case\")]\npub fn b_cmd() {}",
+    });
+    expect(s.commands.map((c) => [c.name, c.module])).toEqual([
+      ["a_cmd", "commands/one.rs"],
+      ["b_cmd", "two.rs"],
+    ]);
+  });
+
+  it("ignores a command name that appears only in a comment or in a test file", () => {
+    const s = run({
+      "src-tauri/src/lib.rs": lib(["git_log"]),
+      "src-tauri/src/x.rs": "#[tauri::command]\nfn git_log() {}",
+      "src/utils/a.ts": '// invoke("git_log")\n/* "git_log" */\nconst x = 1;',
+      "src/utils/__tests__/a.test.ts": 'invoke("git_log");',
+    });
+    expect(s.commands[0]!.callers).toEqual([]);
+  });
+
+  it("classifies each command against the registry", () => {
+    const s = run(
+      {
+        "src-tauri/src/lib.rs": lib(["a", "b", "c", "d"]),
+        "src-tauri/src/x.rs": ["a", "b", "c", "d"]
+          .map((n) => `#[tauri::command]\nfn ${n}() {}`)
+          .join("\n"),
+      },
+      {
+        a: { route: "/api/a" },
+        b: { desktopOnly: "GAP: could have one" },
+        c: { desktopOnly: "native dialog" },
+      },
+    );
+    expect(s.commands.map((c) => c.registry)).toEqual(["route", "gap", "desktopOnly", null]);
+  });
+});
+
+describe("scan: sources", () => {
+  it("separates static importers from import() importers, resolving relative paths with and without extension", () => {
+    const s = run({
+      "src/components/Lazy.vue": "<script setup>\nconst x = 1;\n</script>",
+      "src/composables/useA.ts": "export const a = 1;",
+      "src/composables/index.ts": "export {};",
+      "src/components/Host.vue":
+        '<script setup lang="ts">\nimport { a } from "../composables/useA";\nimport Lazy from "./Lazy.vue";\n</script>',
+      "src/utils/loader.ts":
+        'const m = () => import("../components/Lazy.vue");\nimport "../composables";\nexport { a } from "@/composables/useA.ts";',
+    });
+    const get = (p: string) => s.sources.find((f) => f.path === p)!;
+    expect(get("components/Lazy.vue").eager).toEqual(["components/Host.vue"]);
+    expect(get("components/Lazy.vue").lazy).toEqual(["utils/loader.ts"]);
+    expect(get("composables/useA.ts").eager).toEqual(["components/Host.vue", "utils/loader.ts"]);
+    expect(get("composables/index.ts").eager).toEqual(["utils/loader.ts"]);
+  });
+
+  it("marks test: true for Foo.vue when __tests__/Foo.test.ts or __tests__/Foo.bar.test.ts exists", () => {
+    const s = run({
+      "src/components/Foo.vue": "",
+      "src/components/Bar.vue": "",
+      "src/components/Baz.vue": "",
+      "src/components/__tests__/Foo.test.ts": "",
+      "src/__tests__/Bar.bar.test.ts": "",
+      "src/__tests__/Bazooka.test.ts": "",
+    });
+    const t = Object.fromEntries(s.sources.map((f) => [f.path, f.test]));
+    expect(t).toEqual({
+      "components/Bar.vue": true,
+      "components/Baz.vue": false,
+      "components/Foo.vue": true,
+    });
+  });
+
+  it("types files and leaves out tests, declarations, scaffolding, assets and locale JSON", () => {
+    const s = run({
+      "src/App.vue": "a\nb\n",
+      "src/components/A.vue": "",
+      "src/composables/sub/useZ.ts": "x",
+      "src/utils/u.ts": "x",
+      "src/locales/fr.ts": "x",
+      "src/locales/explain/fr.json": "{}",
+      "src/vite-env.d.ts": "",
+      "src/test-setup.ts": "",
+      "src/test-utils/h.ts": "",
+      "src/assets/main.css": "",
+      "src/utils/__tests__/u.test.ts": "",
+    });
+    expect(s.sources.map((f) => [f.path, f.kind, f.loc])).toEqual([
+      ["App.vue", "component", 2],
+      ["components/A.vue", "component", 0],
+      ["composables/sub/useZ.ts", "composable", 1],
+      ["locales/fr.ts", "other", 1],
+      ["utils/u.ts", "other", 1],
+    ]);
+  });
+
+  it("normalises backslash paths", () => {
+    const s = run({ "src\\components\\A.vue": "" });
+    expect(s.sources[0]!.path).toBe("components/A.vue");
+  });
+});

@@ -95,7 +95,7 @@ export default defineConfig({
     // so that files relying on localStorage/sessionStorage keep working
     // under the "node" environment without needing jsdom.
     setupFiles: ["src/test-setup.ts"],
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "map/**/*.test.ts"],
     globals: false,
     // Reset mock call counts/instances between each test so that
     // toHaveBeenCalledTimes() assertions are scoped to a single test.
