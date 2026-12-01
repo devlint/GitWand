@@ -13,6 +13,7 @@
     "build": "node scripts/copy-grammars.mjs && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "app-map": "node --experimental-strip-types scripts/app-map.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:parity": "vitest run --config vitest.config.parity.ts",

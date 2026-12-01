@@ -1,6 +1,7 @@
 /// <reference types="vitest" />
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { bundleStats } from "./map/bundleStatsPlugin.mjs";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +17,8 @@ const pkg = JSON.parse(
 );
 
 export default defineConfig({
-  plugins: [vue()],
+  // `bundleStats()` is `false` (a no-op) unless GITWAND_BUNDLE_STATS=1; see map/bundleStatsPlugin.mjs.
+  plugins: [vue(), bundleStats()],
   resolve: {
     alias: {
       // Mirrors the "@/*" -> "./src/*" mapping in tsconfig.json so runtime
@@ -74,6 +76,7 @@ export default defineConfig({
   },
   worker: {
     format: "es",
+    plugins: () => [bundleStats()],
     // Vite bundles `new Worker(new URL(...))` targets (coreEngine.worker.ts)
     // with a separate Rollup pass that doesn't inherit `build.rollupOptions`.
     // Same rationale as above: @gitwand/core's node adapter is analysed but
@@ -95,7 +98,7 @@ export default defineConfig({
     // so that files relying on localStorage/sessionStorage keep working
     // under the "node" environment without needing jsdom.
     setupFiles: ["src/test-setup.ts"],
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "map/**/*.test.ts"],
     globals: false,
     // Reset mock call counts/instances between each test so that
     // toHaveBeenCalledTimes() assertions are scoped to a single test.

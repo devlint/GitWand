@@ -7,7 +7,7 @@
 ```
 src/
 ├── components/         # 30+ composants Vue (MergeEditor, DiffViewer, PrDetailView, etc.)
-├── composables/        # 31 composables (useGitWand, useMergePreview, useAIProvider, etc.)
+├── composables/        # 157 composables, compte à jour dans docs/v4/app-map.md (useGitWand, useMergePreview, useAIProvider, etc.)
 ├── utils/              # Utilitaires (backend.ts, diffMode, highlight, patchBuilder, dagLayout…)
 ├── locales/            # i18n (en.ts, fr.ts, es.ts, pt-br.ts, zh-cn.ts)
 ├── assets/             # Images, styles globaux
