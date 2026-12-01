@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A terminal tab keeps what it received while its repository is not shown.** Output that arrived while you were in another repository tab is shown when you come back (the last 4 Mi characters of each tab), instead of being lost.
 - **The terminal tab strip's unread dot updates at once.** It waited for an unrelated re-render.
 - **A shell that fails to start from the terminal's "+" menu shows an error** instead of nothing.
+- **What you type in a terminal tab reaches it in order.** Keys typed while a tab was still opening were sent one request each once it was up, and could arrive shuffled (`ech oesocnd-tab`); they now go in one write, ahead of anything typed after, and each write waits for the one before it.
 - **The configured git binary (Settings) applies from the app's first git call**: it was sent to the backend after the restored repository had started loading, so its first status calls could use the system `git`.
 - **The desktop main-bundle budget is raised to 1,014 KB** (measured at 1,038,086 bytes): the workspace is a lazy chunk, but every main-chunk module it reuses adds an entry to the main chunk's export list.
 - Internal: the terminal panel's surface (tab strip, emulator, search) is one component shared by the classic panel and the workspace, the output of a tab with no surface mounted is buffered outside it, and the startup work both interfaces need (git binary, link handler, tooltip directive) runs before either is mounted.

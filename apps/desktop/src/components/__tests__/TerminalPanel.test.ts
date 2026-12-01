@@ -39,7 +39,7 @@ import { vTooltip } from "../../directives/tooltip";
 import { useTerminalSessions, simulateChunkForTab, __resetForTests } from "../../composables/useTerminalSessions";
 import { routeOutput, openSession, __resetOutputForTests } from "../../composables/terminalOutput";
 import { useSettings } from "../../composables/useSettings";
-import { terminalClose, terminalOpen, terminalResize } from "../../utils/backend";
+import { terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
 
 const REPO = "/repo";
 
@@ -375,5 +375,58 @@ describe("TerminalSurface — two at once", () => {
     routeOutput(tab.id, "unseen");
     paint();
     expect(b().querySelector(".tp__host")!.textContent).toContain("unseen");
+  });
+});
+
+describe("TerminalSurface — input reaches the session in the order typed", () => {
+  /** Types `text` into the tab's terminal, one character per input event. */
+  function type(host: HTMLElement, text: string) {
+    const input = host.querySelector<HTMLTextAreaElement>(".gw-vt-input")!;
+    for (const ch of text) {
+      input.value = ch;
+      input.dispatchEvent(new Event("input"));
+    }
+  }
+  const writes = () => vi.mocked(terminalWrite).mock.calls.map((c) => c[1]);
+  const flush = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await settle();
+  };
+
+  it("keys typed while the tab opens are sent as one write, before anything typed after", async () => {
+    let open!: (id: number) => void;
+    vi.mocked(terminalOpen).mockImplementationOnce(() => new Promise<number>((r) => (open = r)));
+    mountPanel();
+    const opening = openSession(REPO, REPO);
+    await settle();
+    type(hosts()[0], "echo second-tab");
+    expect(terminalWrite).not.toHaveBeenCalled();
+    open(42);
+    // The session is up; a key typed before the surface has flushed its buffer.
+    await Promise.resolve();
+    await Promise.resolve();
+    type(hosts()[0], "!");
+    await opening;
+    await flush();
+    expect(writes().join("")).toBe("echo second-tab!");
+    expect(writes()[0].startsWith("echo second-tab")).toBe(true);
+    expect(vi.mocked(terminalWrite).mock.calls.every((c) => c[0] === 42)).toBe(true);
+    type(hosts()[0], "x");
+    await flush();
+    expect(writes().join("")).toBe("echo second-tab!x");
+  });
+
+  it("on a running session, a write waits for the one before it", async () => {
+    mountPanel();
+    await openSession(REPO, REPO);
+    await settle();
+    let first!: () => void;
+    vi.mocked(terminalWrite).mockImplementationOnce(() => new Promise<void>((r) => (first = r)));
+    type(hosts()[0], "ab");
+    await flush();
+    expect(writes()).toEqual(["a"]);
+    first();
+    await flush();
+    expect(writes()).toEqual(["a", "b"]);
   });
 });

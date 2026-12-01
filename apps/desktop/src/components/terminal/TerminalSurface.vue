@@ -116,7 +116,7 @@ async function pasteInto(tabId: number) {
   if (!text) return;
   const entry = terms.get(tabId);
   if (entry) entry.term.paste(text);
-  else sessions.write(tab.sessionId, text);
+  else sendInput(tab, text);
 }
 
 function onContextMenu(e: MouseEvent, tab: TerminalTab) {
@@ -168,6 +168,37 @@ const terms = new Map<number, TermEntry>(); // key = tab.id (local)
 // (i.e. while tab.sessionId is still -1). Flushed to the PTY once sessionId
 // transitions from -1 to a positive value. Keyed by tab.id. Not reactive.
 const pendingInput = new Map<number, string[]>();
+/**
+ * Per tab, the last write sent: each write waits for the one before it, so
+ * input reaches the PTY in the order it was typed (under `dev:web` every write
+ * is its own HTTP request, and two in flight can arrive swapped).
+ */
+const writeChain = new Map<number, Promise<unknown>>();
+
+/**
+ * Sends input typed into `tab`, in order. Before the PTY is up it is buffered;
+ * the first send once it is up carries the whole buffer first, in one write,
+ * so a key typed meanwhile can never overtake it.
+ */
+function sendInput(tab: TerminalTab, data: string) {
+  if (tab.sessionId < 0) {
+    let buf = pendingInput.get(tab.id);
+    if (!buf) pendingInput.set(tab.id, (buf = []));
+    buf.push(data);
+    return;
+  }
+  const queued = pendingInput.get(tab.id);
+  if (queued) {
+    pendingInput.delete(tab.id);
+    data = queued.join("") + data;
+  }
+  if (!data) return;
+  const sessionId = tab.sessionId;
+  const next = (writeChain.get(tab.id) ?? Promise.resolve())
+    .then(() => sessions.write(sessionId, data))
+    .catch((err) => console.error("[terminal] write failed:", err));
+  writeChain.set(tab.id, next);
+}
 
 const hostRefs = ref<Record<number, HTMLElement | undefined>>({});
 const searchInputRef = ref<HTMLInputElement | null>(null);
@@ -267,14 +298,7 @@ async function mountTab(tab: TerminalTab) {
     term.onData((data: string) => {
       // Setup / teardown tabs only show what the hook prints.
       if (tab.readOnly) return;
-      if (tab.sessionId >= 0) {
-        sessions.write(tab.sessionId, data);
-      } else {
-        // PTY not ready yet — buffer until sessionId is assigned.
-        let buf = pendingInput.get(tab.id);
-        if (!buf) pendingInput.set(tab.id, (buf = []));
-        buf.push(data);
-      }
+      sendInput(tab, data);
     });
     term.onTitleChange((title: string) =>
       sessions.setTitleFromShell(props.scope, tab.id, title),
@@ -364,12 +388,9 @@ watch(
       const entry = terms.get(tab.id);
       if (entry && entry.sessionId !== tab.sessionId && tab.sessionId >= 0) {
         entry.sessionId = tab.sessionId;
-        // Flush any keystrokes buffered while sessionId was -1.
-        const queued = pendingInput.get(tab.id);
-        if (queued?.length) {
-          queued.forEach(d => sessions.write(tab.sessionId, d));
-          pendingInput.delete(tab.id);
-        }
+        // Flush the keystrokes buffered while sessionId was -1, in one write
+        // (unless a key typed since has already carried them).
+        sendInput(tab, "");
         // Re-run refitWhenSized now that the PTY is ready. refitWhenSized guards
         // on tab.sessionId >= 0, so it skips the resize call while the PTY is
         // pending; its 20-retry window (640ms) can exhaust on a slow spawn before
@@ -385,6 +406,7 @@ watch(
         disposeEntry(id);
         kicked.delete(id);
         pendingInput.delete(id); // Fix 6 — purge input buffer for closed tabs
+        writeChain.delete(id);
       }
     }
     // Host elements of tabs closed before their terminal mounted.
