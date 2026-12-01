@@ -1,6 +1,4 @@
-import { createApp } from "vue";
 import App from "./App.vue";
-import "./assets/main.css";
-import { vTooltip } from "./directives/tooltip";
+import { createGitWandApp } from "./bootstrap";
 
-createApp(App).directive("tooltip", vTooltip).mount("#app");
+createGitWandApp(App).mount("#app");

@@ -218,7 +218,6 @@ import { useCreateIssue, CREATE_ISSUE_KEY, isNewIssueShortcut, newIssueShortcutL
 import { githubProvider } from "./composables/forge/useForge";
 import type { UpdateInfo, RepoOperationState, WorkspaceRepo, PullRequest } from "./utils/backend";
 import type { ForgeName } from "./composables/forge/types";
-import { onMarkdownLinkClick } from "./composables/useSafeHtml";
 import { clearCombinedCache } from "./utils/combinedCache";
 import { resolveDirtySwitchAction, type DirtyFile } from "./utils/branchSwitchDecision";
 import { resolveDirtyPullAction } from "./utils/pullDirtyDecision";
@@ -4085,21 +4084,6 @@ function onGlobalKeydown(e: KeyboardEvent) {
 onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onGlobalKeydown));
 
-// The Tauri webview ignores `target="_blank"`/`window.open`, so a bare external
-// `<a href="http…">` opens nothing. Delegate every such click to the OS opener.
-// One document-level handler covers all current anchors and any added later, so
-// links can't silently die in the desktop build. Reuses `onMarkdownLinkClick`
-// (the same href→`openExternalUrl` hand-off already used for v-html content) for
-// the actual open, adding only a guard for modified / non-primary clicks.
-function onExternalLinkClick(e: MouseEvent) {
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  onMarkdownLinkClick(e);
-}
-onMounted(() => {
-  if (isTauri()) document.addEventListener("click", onExternalLinkClick);
-});
-onUnmounted(() => document.removeEventListener("click", onExternalLinkClick));
-
 function handleRebaseDone() {
   showRebase.value = false;
   repoRefresh();
@@ -4292,7 +4276,7 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-// Push git path to Tauri backend on startup and when settings change
+// Push git path to Tauri backend when settings change (at startup: bootstrap.ts)
 async function applyGitConfig() {
   try {
     await setGitConfig(settings.value.gitPath);
@@ -4964,7 +4948,6 @@ watch(viewMode, (mode) => { if (mode !== "changes") wipDiffOpen.value = false; }
 
 onMounted(() => {
   window.addEventListener("keydown", onKeyDown);
-  applyGitConfig();
   setupGlobalShortcutListener();
   // Check for updates after a short delay so the app renders first.
   setTimeout(() => runUpdateCheck(), 5_000);

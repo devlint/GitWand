@@ -302,15 +302,35 @@ Already established while writing this plan (verify, then extend):
 
 | Item | Where today | Finding |
 |---|---|---|
-| `main.css`, `v-tooltip` | `main.ts` | both |
-| Theme (`data-theme`) | `useTheme()` called in `App.vue` setup | both — the workspace must call `useTheme()` or bootstrap must |
-| Locale | `useI18n` module load | nothing to do |
-| `--code-font-size` / `--code-tab-size` | `applyCodeStyles()` in `App.vue` ~4235 | classic only in this slice (no editor) |
-| Open repositories | `useRepoTabs` hydrates at module load | nothing to do |
-| Browser folder picker | `registerBrowserFolderPicker` in `App.vue` ~4266 | each shell registers its own `FolderPicker` host |
-| `FolderPicker`, `SettingsPanel`, `WorktreeHookTrustModal`, `AgentIcon` | — | no `inject()` in these files; `SettingsPanel` takes `errorLog`, `initialTab`, `initialSection`, `cwd` as props |
-| Confirm dialog | `askConfirm` + markup in `App.vue` ~3770, 5888 | workspace has its own (Task 10) |
-| Error toast (`repoError`) | `App.vue` | workspace has its own line (Task 10) |
+| `main.css`, `v-tooltip` | `main.ts` (before Task 5) | both — moved to `bootstrap.ts`, imported by `main.ts` after `App.vue` so CSS order and module evaluation order are unchanged |
+| Theme (`data-theme`) | `useTheme()` in `App.vue:228` (the `watchEffect` is in the composable, `useTheme.ts:32`) | both — **workspace provides**: it calls `useTheme()` in its setup. Left in `App.vue`, which needs `theme` / `toggle`; a call in `bootstrap.ts` would add a second app-lifetime watcher for nothing |
+| Locale | `useI18n.ts:41` module load | nothing to do |
+| `--code-font-size` / `--code-tab-size` | `applyCodeStyles()` `App.vue:4134` | classic only in this slice (no editor; `TerminalSurface` / `utils/vt` do not read them; `main.css:81` defaults apply) |
+| Open repositories | `useRepoTabs.ts:102` hydrates at module load; `App.vue:716` `watch(activeRepoPath, …, { immediate })` opens the restored repo | hydration: nothing to do; opening it with `useGitRepo`: classic only |
+| Browser folder picker | `registerBrowserFolderPicker` `App.vue:4166`, `<FolderPicker>` `App.vue:5317` | workspace provides — registers its own `FolderPicker` host |
+| `FolderPicker`, `SettingsPanel`, `WorktreeHookTrustModal`, `AgentIcon`, `BaseModal`, `TerminalSurface`, `AutomationsPanel`, `SettingsAccountsTab`, `SettingsMcpTab` | — | no `inject()` in these files nor in their import closure (72 files, script-walked), except `HooksPanel` below. `SettingsPanel` takes `errorLog`, `initialTab`, `initialSection`, `cwd` as props (`App.vue:5593`) |
+| `HooksPanel` (child of `SettingsPanel`, `SettingsPanel.vue:3796`, only when `cwd` is set) | `inject("askConfirm")` with no default, `HooksPanel.vue:26`; provided at `App.vue:631` | **workspace provides** `provide("askConfirm", …)` from its confirm dialog (Task 10). Without it: Vue dev warning, and `if (askConfirm)` at `HooksPanel.vue:189/212/234/257` skips the confirmation — the GitWand pre-commit hook sections are installed / removed without asking. Not a blocker, but not a graceful default |
+| Confirm dialog | `askConfirm` `App.vue:3685` + `<BaseModal v-if="genericConfirm">` `App.vue:5767` | workspace has its own (Task 10), and provides it as `"askConfirm"` (row above) |
+| Error toast (`repoError`) | `App.vue:792` | workspace has its own line (Task 10) |
+| Other `provide`s: `PR_PANEL_KEY`, `CREATE_ISSUE_KEY`, `ISSUE_PANEL_KEY`, the 5 `branchPickerBridge` counters, `TOGGLE_GIT_TREE_KEY`, `OPEN_SETTINGS_KEY`, `COMMIT_MESSAGE_SINK_KEY` | `App.vue:532–626` | classic only — injected only by classic components (`RepoSidebar`, `AppDock`, `CommitLog`, `CommitGraph`, `PrCreateView`, `MergeEditor`, …), none reused |
+| External links in Tauri (document `click` → `openExternalUrl`) | `onMounted` `App.vue:4098` (before Task 5) | **both — moved to `bootstrap.ts`**. `SettingsPanel.vue:2871` has a bare `<a href target="_blank">` that opens nothing in the Tauri webview without it. Registered before mount instead of at `App` mount: no document-level non-capture `click` listener calls `preventDefault`, so firing first changes nothing |
+| Git binary path (`setGitConfig(settings.gitPath)`) | `applyGitConfig()` in `onMounted` `App.vue:4949` (before Task 5); again on Settings close `App.vue:4280`/`onSettingsClose` | startup call **both — moved to `bootstrap.ts`**: `useWorktreeCreation` / `gitWorktreeList` / the watcher run git, which must be the configured binary. Now sent before `App`'s setup instead of after its first status calls (the restored repo was opened by the immediate watcher at `App.vue:716` before `onMounted`). Re-apply on Settings close stays in `App.vue`; **workspace provides** the same on its own Settings close |
+| Worktree setup runner | `registerSetupRunner` `App.vue:2333` | workspace provides (its own read-only setup tab) |
+| `WorktreeHookTrustModal` mount | `App.vue:5370` with `useWorktreeHookTrust()` `App.vue:652` | workspace provides — mounts the modal on `hookTrust.pending` |
+| Removal / merge-back / restack hosts | `registerRemovalHost` `App.vue:2343`, `registerMergeBackHost` `App.vue:2899`, `registerRestackHost` `App.vue:2950` | classic only (the slice removes, merges back and restacks nothing) |
+| Terminal mutation → git refresh | `termSessions.setMutationHandler` `App.vue:2476` | classic only (refreshes `useGitRepo`'s status; the workspace shows none) |
+| Error log ring buffer | `useLogs()` `App.vue:2301` (module singleton) | nothing to do — workspace passes `useLogs().entries` as `SettingsPanel`'s `errorLog` prop |
+| Global error handler | none (`app.config.errorHandler`, `window.onerror`, `unhandledrejection`: no occurrence in `src/`) | nothing to do |
+| Connectivity (`online` / `offline` listeners) | `useConnectivity.ts:206` wired at module load; `App.vue:213–214` reads it | nothing to do |
+| Worktree counts on boot | `onMounted` `App.vue:740` | classic only (tab carets) |
+| Startup view (`settings.startupView`) | `onMounted` `App.vue:747` | classic only |
+| Launchpad poller + OS notifications | `useLaunchpadPoller` `App.vue:3621`, `onMounted` `App.vue:3647` | classic only for this slice (to confirm) |
+| Global keydown (palette, shortcuts) | `onMounted` `App.vue:4084` and `App.vue:4949` | classic only (workspace has its own keymap, Task 9) |
+| Global shortcut `global-shortcut-activate` (Cmd+Shift+G) | `setupGlobalShortcutListener` `App.vue:4622`, called from `onMounted` `App.vue:4949` | classic only for this slice (to confirm) |
+| Update check (5 s after mount) and `UpdateModal` | `runUpdateCheck` `App.vue:4641`, `setTimeout` `App.vue:4953` | classic only for this slice (to confirm) — `SettingsPanel` emits `open-update-modal`, which the workspace may ignore |
+| Native macOS menu | `useAppMenu(…)` `App.vue:4682` | classic only for this slice (to confirm) — the workspace keeps whatever menu Tauri shows without it |
+| Deep links, window-state listeners | none in `App.vue` | nothing to do |
+| Scheduler, repo poller, repo watcher, rebase-state interval, sidebar resize drag | `App.vue:4302`, `4359`, `4396`, `3289`, `3091` | classic only — the workspace creates its own `useRepoWatcher` where it needs one |
 
 - [ ] **Step 1:** Complete the inventory: read `App.vue` setup top to bottom for module-level calls, `onMounted` blocks (lines ~740, 747, 3732, 4169, 4182, 5065) and `window`/`document` listeners; check `inject(` in the children `SettingsPanel` imports (`HooksPanel`, `AutomationsPanel`, `SettingsAccountsTab`, `SettingsMcpTab`) and in `WorktreeHookTrustModal`'s imports. Add one row per finding with "both / classic only / workspace provides". **Stop and report to the maintainer** if a reused component cannot stand outside `App.vue` without a rewrite (spec, "Startup").
 - [ ] **Step 2:** Write `bootstrap.ts` with the "both" rows; `main.ts` becomes `createGitWandApp(App).mount("#app")`; remove from `App.vue` only what moved.
