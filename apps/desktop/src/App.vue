@@ -152,7 +152,7 @@ import { getTemplateLang } from "./composables/useAiTemplates";
 import { useFolderHistory } from "./composables/useFolderHistory";
 import { useAppMenu } from "./composables/useAppMenu";
 import { useLogs } from "./composables/useLogs";
-import { useTerminalSessions, resolveTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
+import { useTerminalSessions, resolveTerminalShortcut, dispatchTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
 import { openSession, runHookTab } from "./composables/terminalOutput";
 import { useFileExplorer } from "./composables/useFileExplorer";
 import {
@@ -4211,25 +4211,9 @@ function onKeyDown(e: KeyboardEvent) {
   const termAction = resolveTerminalShortcut(e, termSessions.terminalFocused.value);
   if (termAction) {
     e.preventDefault();
-    if (termAction === "new") {
-      openTerminalTab();
-    } else if (termAction === "close") {
-      if (repoFolderPath.value) {
-        const active = termSessions.activeTabId(repoFolderPath.value);
-        if (active != null) termSessions.closeTab(repoFolderPath.value, active);
-      }
-    } else {
-      if (repoFolderPath.value) {
-        const tabs = termSessions.tabsFor(repoFolderPath.value);
-        const target = tabs[termAction.switch];
-        if (target) {
-          termSessions.setActive(repoFolderPath.value, target.id);
-          // Mirror the mouse-click handler (TerminalPanel) — viewing a tab via
-          // the keyboard must clear its unread dot too, else it stays lit forever.
-          termSessions.markRead(repoFolderPath.value, target.id);
-        }
-      }
-    }
+    dispatchTerminalShortcut(termAction, repoFolderPath.value, () => {
+      void openTerminalTab();
+    });
     return;
   }
   // Task 2 (v3.7.0) — n/p/x cycle/dismiss commit-review findings in the

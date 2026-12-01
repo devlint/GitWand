@@ -20,6 +20,27 @@ export function resolveTerminalShortcut(e: KeyboardEvent, focused: boolean): Ter
   return null;
 }
 
+/** Applique une action résolue : « new » via openNew, le reste sur les onglets du scope. */
+export function dispatchTerminalShortcut(
+  action: Exclude<TerminalShortcut, null>,
+  scope: string | null,
+  openNew: () => void,
+): void {
+  if (action === "new") return openNew();
+  if (!scope) return;
+  const s = useTerminalSessions();
+  if (action === "close") {
+    const id = s.activeTabId(scope);
+    if (id != null) void s.closeTab(scope, id);
+    return;
+  }
+  const t = s.tabsFor(scope)[action.switch];
+  if (t) {
+    s.setActive(scope, t.id);
+    s.markRead(scope, t.id); // un onglet vu au clavier doit perdre sa pastille
+  }
+}
+
 export type TerminalTabType = "shell" | "claude" | "codex" | "opencode" | "antigravity" | "setup";
 
 /**
