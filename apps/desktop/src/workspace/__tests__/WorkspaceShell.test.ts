@@ -928,6 +928,24 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(selectedPath()).toBe("C:/w.worktrees/x");
   });
 
+  it("one folder picker at a time: a second request while the first is open starts none", async () => {
+    await mountShell();
+    let answer!: (p: string | null) => void;
+    vi.mocked(pickFolder).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    const open = container.querySelector<HTMLElement>(".ws-sidebar__open")!;
+    open.click();
+    open.click();
+    await settle();
+    expect(pickFolder).toHaveBeenCalledTimes(1);
+    answer("/r3");
+    await vi.waitFor(() => expect(group("/r3")).not.toBeNull());
+    // Free again once it has answered.
+    vi.mocked(pickFolder).mockResolvedValueOnce(null);
+    open.click();
+    await settle();
+    expect(pickFolder).toHaveBeenCalledTimes(2);
+  });
+
   it("cancelling the folder choice changes nothing", async () => {
     await mountShell();
     const calls = vi.mocked(gitWorktreeList).mock.calls.length;

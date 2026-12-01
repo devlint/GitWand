@@ -161,7 +161,7 @@ const BUDGETS = {
   // lazy chunk that reuses main-chunk modules adds about 9 bytes per binding
   // to main's export list (useRepoTabs, useRepoWatcher, setGitConfig, …),
   // plus its chunk names in main's preload map. Raised by 1 KB on the
-  // maintainer's decision of 2026-12-01; measured at 1,038,327 bytes.
+  // maintainer's decision of 2026-12-01; measured at 1,038,318 bytes.
   main_max_kb: 1014,
 
   // Largest chunk other than main — usually a panel or vendor chunk.

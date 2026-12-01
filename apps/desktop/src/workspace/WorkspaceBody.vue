@@ -14,7 +14,6 @@ import { useUpdateCheck } from "../composables/useUpdateCheck";
 import { usePrActivityNotifications } from "../composables/usePrActivityNotifications";
 import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
-import { useConnectivity } from "../composables/useConnectivity";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -249,13 +248,20 @@ watch(
   },
 );
 
+/** A folder picker is open: a second request (button, Cmd+O, Cmd+Shift+G) starts none. */
+let picking = false;
+
 async function openRepo() {
+  if (picking) return;
   let path: string | null;
+  picking = true;
   try {
     path = await pickFolder();
   } catch (err) {
     reportError(errorText(err));
     return;
+  } finally {
+    picking = false;
   }
   if (!path) return;
   // Already open under another spelling (a trailing separator, `\` for `/`,
@@ -378,11 +384,12 @@ onBeforeUnmount(() => clearTimeout(updateTimer));
 // ─── PR activity notifications: as the classic interface ─────────────
 // The open repositories' PRs, polled in the background; each event goes to the
 // app log (Settings › Logs) and, with the window hidden, to an OS notification.
-const { isOffline: navIsOffline } = useNetworkStatus();
-const { isOnline: probedOnline } = useConnectivity();
+// Offline as useNetworkStatus says. Classic also ORs useConnectivity's probe,
+// but only its repository poller runs that probe: here it would stay "online".
+const { isOffline } = useNetworkStatus();
 usePrActivityNotifications({
   repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
-  isOffline: () => navIsOffline.value || !probedOnline.value,
+  isOffline: () => isOffline.value,
 });
 const { entries: logEntries } = useLogs();
 
