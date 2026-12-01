@@ -1,5 +1,7 @@
 /**
- * Writes `docs/v4/app-map.json` and `docs/v4/app-map.md`.
+ * Writes `docs/v4/app-map.json` and `docs/v4/app-map.md`. With `--weights`, writes
+ * `docs/v4/app-map.weights.json` instead, from a build made with
+ * `GITWAND_BUNDLE_STATS=1 pnpm build`.
  *
  *   cd apps/desktop && pnpm app-map
  *
@@ -9,7 +11,7 @@
  * Only this script touches the disk and git; `map/render.mjs` is pure.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +20,7 @@ import { scan } from "../map/scan.mjs";
 import { resolve } from "../map/resolve.mjs";
 import { DOMAINS, FATES } from "../map/domains.mjs";
 import { buildMap, renderMarkdown } from "../map/render.mjs";
+import { foldWeights } from "../map/weights.mjs";
 import { COMMAND_REGISTRY } from "../src/utils/commandRegistry.ts";
 import {
   findRegisteredCommands,
@@ -69,6 +72,38 @@ try {
 }
 
 const weightsPath = resolvePath(outDir, "app-map.weights.json");
+
+if (process.argv.includes("--weights")) {
+  // Folds the stats of a build made with GITWAND_BUNDLE_STATS=1 into the weights file.
+  const dist = resolvePath(desktopRoot, "dist");
+  const statsPath = resolvePath(dist, ".vite", "modules.json");
+  if (!existsSync(statsPath)) {
+    fail("no dist/.vite/modules.json; run `GITWAND_BUNDLE_STATS=1 pnpm build` first.");
+  }
+  const chunks = JSON.parse(readFileSync(statsPath, "utf8"));
+  const emittedBytes = {};
+  for (const chunk of chunks) {
+    const file = resolvePath(dist, chunk.file);
+    if (!existsSync(file)) fail(`${chunk.file} is in modules.json but not in dist; rebuild with GITWAND_BUNDLE_STATS=1 pnpm build.`);
+    emittedBytes[chunk.file] = statSync(file).size;
+  }
+  const weights = foldWeights(
+    chunks,
+    emittedBytes,
+    resolved.fileDomain,
+    {
+      desktopSrc: resolvePath(desktopRoot, "src"),
+      core: resolvePath(repoRoot, "packages/core/src"),
+      advent: resolvePath(repoRoot, "packages/cli/src/advent"),
+    },
+    { commit },
+  );
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(weightsPath, JSON.stringify(weights, null, 1) + "\n");
+  console.log(`weights written to ${weightsPath} (commit ${commit}, ${chunks.length} chunks)`);
+  process.exit(0);
+}
+
 let weights = null;
 if (existsSync(weightsPath)) {
   try {
