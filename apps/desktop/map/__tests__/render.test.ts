@@ -106,7 +106,7 @@ describe("buildMap", () => {
     expect(map.domains.shared.totals.others).toBe(2);
   });
 
-  it("counts gap and unregistered commands as without route, not desktopOnly", () => {
+  it("counts gap and null-registry commands as without route, not desktopOnly", () => {
     expect(map.domains.merge.totals.commandsWithoutRoute).toBe(1); // a_cmd (gap) only
     expect(map.domains.repository.totals.commandsWithoutRoute).toBe(1); // repo_cmd (null)
   });
@@ -133,10 +133,17 @@ describe("buildMap", () => {
     expect(map.sharedRuleBreaks).toEqual(["utils/format.ts"]);
   });
 
-  it("does not depend on the order in which files arrive", () => {
-    const reversed = buildMap(scan([...sources].reverse()), resolved, declaration, {
-      commit: "abc1234",
-    });
+  it("does not depend on the order of files, commands or declared domains", () => {
+    const reversedDeclaration: Declaration = {
+      ...declaration,
+      DOMAINS: Object.fromEntries(Object.entries(declaration.DOMAINS).reverse()),
+    };
+    const reversed = buildMap(
+      { ...scan([...sources].reverse()), commands: [...commands].reverse() },
+      resolved,
+      reversedDeclaration,
+      { commit: "abc1234" },
+    );
     expect(JSON.stringify(reversed)).toBe(JSON.stringify(map));
   });
 });
@@ -166,6 +173,62 @@ describe("renderMarkdown", () => {
     expect(out).toContain("| merge | 2 | 1 | 3 | 1 | 1 | 12.5 + 3 KB |");
     expect(out).toContain("Bundle weight");
     expect(out).toContain("index.js");
+  });
+
+  it("pluralises the counts line and writes None. for an empty test level", () => {
+    expect(md).toContain("2 views, 1 composable, 0 other modules, 3 commands");
+    const one = buildMap(
+      scan(),
+      resolved,
+      {
+        ...declaration,
+        DOMAINS: {
+          ...declaration.DOMAINS,
+          shared: { ...declaration.DOMAINS.shared, tests: { ...TESTS, packagedOnly: "none", parity: "" } },
+        },
+      },
+      { commit: "x" },
+    );
+    const out = renderMarkdown(one, null);
+    expect(out).toContain("- Packaged app only: None.");
+    expect(out).toContain("- Parity: None.");
+    expect(out).toContain("1 command (1 without route)");
+  });
+
+  it("explains the shared rule report", () => {
+    expect(md).toContain("loaded through one loader or read only by tests");
+  });
+
+  it("orders the weight section: domains, then other lines, chunks by size then name", () => {
+    const weights: Weights = {
+      measuredAt: "x",
+      unit: "KB",
+      domains: {
+        vendor: { main: 1, lazy: 1 },
+        shared: { main: 2, lazy: 2 },
+        core: { main: 3, lazy: 3 },
+        merge: { main: 4, lazy: 4 },
+        advent: { main: 5, lazy: 5 },
+        repository: { main: 6, lazy: 6 },
+        other: { main: 7, lazy: 7 },
+      },
+      chunks: [
+        { file: "b.js", kb: 10, entry: false, domains: {} },
+        { file: "a.js", kb: 10, entry: false, domains: {} },
+        { file: "big.js", kb: 50, entry: true, domains: {} },
+      ],
+      vendor: {},
+    };
+    const out = renderMarkdown(map, weights);
+    const section = out.slice(out.indexOf("## Bundle weight"));
+    const at = (needle: string) => section.indexOf(needle);
+    const order = ["| repository |", "| merge |", "| shared |", "| core |", "| advent |", "| vendor |", "| other |"];
+    expect(order.map(at)).toEqual([...order.map(at)].sort((a, b) => a - b));
+    expect(order.every((o) => at(o) > 0)).toBe(true);
+    expect([at("`big.js`"), at("`a.js`"), at("`b.js`")]).toEqual(
+      [at("`big.js`"), at("`a.js`"), at("`b.js`")].sort((a, b) => a - b),
+    );
+    expect(at("`b.js`")).toBeGreaterThan(0);
   });
 
   it("is deterministic", () => {

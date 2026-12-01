@@ -126,6 +126,8 @@ export function buildMap(scan, resolved, declaration, meta) {
 const cell = (v) => String(v).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
 const row = (cells) => `| ${cells.map(cell).join(" | ")} |`;
 const table = (head, rows) => [row(head), row(head.map(() => "---")), ...rows.map(row)];
+const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const level = (text) => (/^\s*(none\.?)?\s*$/i.test(text) ? "None." : text);
 const num = (n) => String(Number(n.toFixed(1)));
 
 const REGISTRY_LABEL = {
@@ -142,6 +144,16 @@ function fateLabel(f) {
   else label = f.fate;
   if (!f.reviewed) label += " (proposed)";
   return label;
+}
+
+const LINE_ORDER = [...DOMAIN_IDS, "core", "advent", "vendor", "other"];
+/** Weight lines: domains in DOMAIN_IDS order, then core, advent, vendor, other, then anything else by name. */
+function orderedLines(obj) {
+  const rank = (k) => {
+    const i = LINE_ORDER.indexOf(k);
+    return i === -1 ? LINE_ORDER.length : i;
+  };
+  return Object.entries(obj).sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
 const importers = (f) => f.eager.length + f.lazy.length;
@@ -203,16 +215,16 @@ export function renderMarkdown(map, weights) {
     out.push(`## ${d.title} (\`${id}\`)`);
     out.push("");
     out.push(
-      `${t.components} views, ${t.composables} composables, ${t.others} other modules, ${t.commands} commands (${t.commandsWithoutRoute} without route), ${t.loc} lines.`,
+      `${count(t.components, "view")}, ${count(t.composables, "composable")}, ${count(t.others, "other module")}, ${count(t.commands, "command")} (${t.commandsWithoutRoute} without route), ${count(t.loc, "line")}.`,
     );
     out.push("");
     out.push("**Tests**");
     out.push("");
-    out.push(`- Unit: ${d.tests.unit}`);
-    out.push(`- Parity: ${d.tests.parity}`);
-    out.push(`- \`dev:web\` proves: ${d.tests.devWeb}`);
-    out.push(`- \`dev:web\` cannot prove: ${d.tests.devWebCannot}`);
-    out.push(`- Packaged app only: ${d.tests.packagedOnly}`);
+    out.push(`- Unit: ${level(d.tests.unit)}`);
+    out.push(`- Parity: ${level(d.tests.parity)}`);
+    out.push(`- \`dev:web\` proves: ${level(d.tests.devWeb)}`);
+    out.push(`- \`dev:web\` cannot prove: ${level(d.tests.devWebCannot)}`);
+    out.push(`- Packaged app only: ${level(d.tests.packagedOnly)}`);
     out.push("");
 
     if (d.components.length) {
@@ -304,7 +316,7 @@ export function renderMarkdown(map, weights) {
   out.push("## `shared` files that break the rule");
   out.push("");
   out.push(
-    "_A file belongs in `shared` only when at least two domains other than `shell` import it. A report, not a CI failure._",
+    "_A file belongs in `shared` only when at least two domains other than `shell` import it. This list is a report, not a failure. Files loaded through one loader or read only by tests (the locale dictionaries, the command registry) are expected here; each carries its reason as a comment in `map/domains.mjs`._",
   );
   out.push("");
   if (map.sharedRuleBreaks.length) {
@@ -324,7 +336,7 @@ export function renderMarkdown(map, weights) {
     out.push(
       ...table(
         ["Domain", `Main (${weights.unit})`, `Lazy (${weights.unit})`],
-        Object.entries(weights.domains).map(([id, w]) => [id, num(w.main), num(w.lazy)]),
+        orderedLines(weights.domains).map(([id, w]) => [id, num(w.main), num(w.lazy)]),
       ),
     );
     out.push("");
@@ -333,14 +345,16 @@ export function renderMarkdown(map, weights) {
     out.push(
       ...table(
         ["Chunk", weights.unit, "Entry", "Domains inside"],
-        weights.chunks.map((c) => [
-          `\`${c.file}\``,
-          num(c.kb),
-          yesNo(c.entry),
-          Object.entries(c.domains)
-            .map(([k, v]) => `${k} ${num(v)}`)
-            .join(", "),
-        ]),
+        [...weights.chunks]
+          .sort((a, b) => b.kb - a.kb || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
+          .map((c) => [
+            `\`${c.file}\``,
+            num(c.kb),
+            yesNo(c.entry),
+            orderedLines(c.domains)
+              .map(([k, v]) => `${k} ${num(v)}`)
+              .join(", "),
+          ]),
       ),
     );
     out.push("");

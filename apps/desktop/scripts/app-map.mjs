@@ -41,13 +41,42 @@ if (resolved.errors.length > 0) {
   process.exit(1);
 }
 
-const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
-  cwd: desktopRoot,
-  encoding: "utf8",
-}).trim();
+/** One-line message, exit 1, nothing written. */
+function fail(message) {
+  console.error(`app-map: ${message}`);
+  process.exit(1);
+}
+
+const repoRoot = resolvePath(desktopRoot, "../..");
+const git = (args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+
+let commit;
+try {
+  commit = git(["rev-parse", "--short", "HEAD"]);
+  // The generated files are expected to differ from HEAD; anything else makes the snapshot "dirty".
+  const dirty = git([
+    "status",
+    "--porcelain",
+    "--",
+    ".",
+    ":(exclude)docs/v4/app-map.json",
+    ":(exclude)docs/v4/app-map.md",
+    ":(exclude)docs/v4/app-map.weights.json",
+  ]);
+  if (dirty) commit += "-dirty";
+} catch (e) {
+  fail(`git could not give the current commit (${e instanceof Error ? e.message.split("\n")[0] : e}).`);
+}
 
 const weightsPath = resolvePath(outDir, "app-map.weights.json");
-const weights = existsSync(weightsPath) ? JSON.parse(readFileSync(weightsPath, "utf8")) : null;
+let weights = null;
+if (existsSync(weightsPath)) {
+  try {
+    weights = JSON.parse(readFileSync(weightsPath, "utf8"));
+  } catch (e) {
+    fail(`${weightsPath} is not valid JSON (${e instanceof Error ? e.message : e}); fix it or delete it.`);
+  }
+}
 
 const map = buildMap(s, resolved, { DOMAINS, FATES }, { commit });
 
