@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { watch } from "vue";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 42),
@@ -253,5 +254,66 @@ describe("useTerminalSessions", () => {
     s.setShownScope("/wt/a");
     simulateChunkForTab("/wt/a", tab.id);
     expect(tab.hasUnread).toBe(false);
+  });
+});
+
+describe("useTerminalSessions — tab state changes are reactive", () => {
+  beforeEach(() => {
+    __resetForTests();
+    vi.clearAllMocks();
+  });
+
+  /** terminalOpen that hands back the session's output and exit callbacks once it resolves. */
+  function capturingOpen() {
+    const cb: { output?: (chunk: string) => void; exit?: (code: number | null) => void } = {};
+    let resolve!: (id: number) => void;
+    vi.mocked(terminalOpen).mockImplementationOnce((_cwd, opts, onOutput) => {
+      cb.output = onOutput;
+      cb.exit = opts.onExit;
+      return new Promise<number>((r) => (resolve = r));
+    });
+    return { cb, resolve: (id: number) => resolve(id) };
+  }
+
+  it("a watcher on hasUnread fires when real output reaches a background tab", async () => {
+    const s = useTerminalSessions();
+    const open = capturingOpen();
+    const opening = s.openTab("/repo/a", "/repo/a", () => {});
+    open.resolve(7);
+    await opening;
+    await s.openTab("/repo/a", "/repo/a", () => {}); // the first tab is now in the background
+    const seen: boolean[] = [];
+    const stop = watch(() => s.tabsFor("/repo/a")[0].hasUnread, (v) => seen.push(v), { flush: "sync" });
+    open.cb.output!("hello");
+    stop();
+    expect(seen).toEqual([true]);
+  });
+
+  it("a watcher on alive fires when the session exits", async () => {
+    const s = useTerminalSessions();
+    const open = capturingOpen();
+    const opening = s.openTab("/repo/a", "/repo/a", () => {});
+    open.resolve(7);
+    await opening;
+    const seen: boolean[] = [];
+    const stop = watch(() => s.tabsFor("/repo/a")[0].alive, (v) => seen.push(v), { flush: "sync" });
+    open.cb.exit!(0);
+    stop();
+    expect(seen).toEqual([false]);
+  });
+
+  it("a watcher on sessionId fires when the spawn resolves", async () => {
+    const s = useTerminalSessions();
+    const open = capturingOpen();
+    const opening = s.openTab("/repo/a", "/repo/a", () => {});
+    const seen: number[] = [];
+    const stop = watch(() => s.tabsFor("/repo/a")[0].sessionId, (v) => seen.push(v), { flush: "sync" });
+    open.resolve(7);
+    const tab = await opening;
+    stop();
+    expect(seen).toEqual([7]);
+    // The tab openTab returns is the one listed.
+    expect(s.tabsFor("/repo/a").includes(tab)).toBe(true);
+    expect(s.tabsFor("/repo/a").indexOf(tab)).toBe(0);
   });
 });

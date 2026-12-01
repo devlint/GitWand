@@ -161,7 +161,9 @@ export function useTerminalSessions() {
     opts?: OpenTabOptions,
   ): Promise<TerminalTab> {
     const tabType = opts?.type ?? "shell";
-    const tab: TerminalTab = {
+    // Reactive: the PTY callbacks below change hasUnread, alive and sessionId
+    // through this very object, and what shows them must update.
+    const tab: TerminalTab = reactive({
       id: nextLocalId++,
       sessionId: -1,
       title: opts?.title ?? (tabType === "claude" ? "Claude Code" : tabType === "codex" ? "Codex" : tabType === "opencode" ? "OpenCode" : tabType === "antigravity" ? "Antigravity" : tabType === "setup" ? "setup" : "shell"),
@@ -171,7 +173,7 @@ export function useTerminalSessions() {
       hasUnread: false,
       cwd,
       readOnly: opts?.readOnly ?? false,
-    };
+    });
     const list = listFor(scope);
     list.push(tab);
     activeByScope.set(scope, tab.id);
