@@ -242,6 +242,15 @@ exactly that reason.
 Invoke with a string literal — `tauriInvoke("git_status", …)`. A name built at
 runtime is invisible to the registry, and the guard refuses it.
 
+A new source file under `apps/desktop/src` or a new Tauri command is added to
+its domain in `apps/desktop/map/domains.mjs` (a new `.vue` file also gets its
+`FATES` entry there); `appMap.test.ts` fails when the declaration no longer
+covers the tree. A feature PR does not regenerate `docs/v4/app-map.md`: the
+maintainer does, at release or in a dedicated commit (declaration committed
+first, then `pnpm app-map` from `apps/desktop`, then `docs/v4/` committed), so
+the snapshot header carries a clean commit id. A feature that fits no domain is
+raised as a decision with the maintainer, not added to `shared`.
+
 ---
 
 ## Testing
