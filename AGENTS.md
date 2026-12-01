@@ -242,6 +242,12 @@ exactly that reason.
 Invoke with a string literal — `tauriInvoke("git_status", …)`. A name built at
 runtime is invisible to the registry, and the guard refuses it.
 
+A new source file under `apps/desktop/src` or a new Tauri command is added to
+its domain in `apps/desktop/map/domains.mjs`, and `pnpm app-map` is run from
+`apps/desktop` to regenerate `docs/v4/app-map.md`; `appMap.test.ts` fails when
+the declaration no longer covers the tree. A feature that fits no domain is
+raised as a decision with the maintainer, not added to `shared`.
+
 ---
 
 ## Testing

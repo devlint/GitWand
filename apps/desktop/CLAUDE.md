@@ -35,6 +35,12 @@ pnpm test           # Vitest (node by default; jsdom opt-in per-file), src/**/*.
 pnpm test:parity    # Test parité Rust↔JS via parity-probe (vitest.config.parity.ts)
 ```
 
+**Carte de l'application :**
+```bash
+pnpm app-map            # Regénère docs/v4/app-map.md et app-map.json depuis map/domains.mjs (sans build) ; échoue si un fichier ou une commande n'a pas de domaine
+pnpm app-map --weights  # Poids du bundle par domaine → docs/v4/app-map.weights.json ; exige un build fait avec GITWAND_BUNDLE_STATS=1 pnpm build
+```
+
 ## Règle CRITIQUE — Binaires Tauri
 
 `tauri-bundler` bundle automatiquement **tous** les `[[bin]]` dans l'installeur. Les binaires secondaires **doivent** être déclarés sous `[[example]]` dans `src-tauri/Cargo.toml`.
