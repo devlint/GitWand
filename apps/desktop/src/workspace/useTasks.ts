@@ -3,6 +3,7 @@ import { gitWorktreeList, type WorktreeEntry } from "../utils/backend";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { tw } from "../utils/workspaceStrings";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
+import { samePath } from "./paths";
 
 export interface Task {
   repoPath: string;
@@ -26,16 +27,15 @@ export const SELECTED_TASK_KEY = "gitwand-workspace-selected-task";
 /** What both backends put in `branch` for a detached HEAD. */
 const DETACHED_BRANCH = "(detached HEAD)";
 
-const stripSlashes = (p: string) => p.replace(/\/+$/, "");
-
 /** Pure. Bare and prunable entries are left out; main first, then the listing's order. */
 export function tasksFromWorktrees(repoPath: string, entries: WorktreeEntry[]): Task[] {
   const tasks: Task[] = entries
     .filter((e) => !e.is_bare && !e.is_prunable)
     .map((e) => ({
       repoPath,
-      // The tab's path has no trailing slash; keep the main task on that spelling.
-      path: e.is_main && stripSlashes(e.path) === repoPath ? repoPath : e.path,
+      // Keep the main task on the tab's spelling (git may add a trailing
+      // slash, or print forward slashes on Windows).
+      path: e.is_main && samePath(e.path, repoPath) ? repoPath : e.path,
       branch: e.branch === DETACHED_BRANCH ? "" : e.branch,
       head: e.head,
       isMain: e.is_main,
@@ -51,7 +51,7 @@ export function fallbackTask(repoPath: string, error: string | null): Task {
 }
 
 function isFallback(t: Task): boolean {
-  return t.path === t.repoPath && t.isMain && t.branch === "" && t.head === "";
+  return samePath(t.path, t.repoPath) && t.isMain && t.branch === "" && t.head === "";
 }
 
 /**

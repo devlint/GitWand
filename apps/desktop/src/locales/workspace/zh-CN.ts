@@ -33,6 +33,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskName: "任务名称",
   newTaskCreate: "创建任务",
   newTaskCreating: "正在创建…",
+  newTaskUnlisted: "任务已创建于 {0}，但尚未列出。",
 };
 
 export default dict;

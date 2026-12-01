@@ -40,6 +40,7 @@ const en = {
   newTaskName: "Task name",
   newTaskCreate: "Create task",
   newTaskCreating: "Creating…",
+  newTaskUnlisted: "Task created at {0}, but it is not listed yet.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

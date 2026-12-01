@@ -31,6 +31,7 @@ import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
+import { samePath } from "./paths";
 import { useTasks, type TaskGroup } from "./useTasks";
 import { adjacentTask, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 
@@ -96,8 +97,16 @@ const summaries = computed<Record<string, SessionSummary>>(() =>
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
-// ─── Errors: one dismissible line at the top of the centre ───────────
-const errorLine = ref<string | null>(null);
+// ─── Errors: dismissible lines at the top of the centre ──────────────
+/** Each message once, oldest first. */
+const errorLines = ref<string[]>([]);
+function reportError(text: string) {
+  if (!errorLines.value.includes(text)) errorLines.value = [...errorLines.value, text];
+}
+function dismissError(text: string) {
+  errorLines.value = errorLines.value.filter((e) => e !== text);
+}
+const errorText = (err: unknown) => (err as { message?: string })?.message ?? String(err);
 const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   claude: () => t("terminal.menuClaude"),
   codex: () => t("terminal.menuCodex"),
@@ -109,9 +118,7 @@ const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
 function reportLaunchError(type: TerminalTabType, err: unknown) {
   console.error("Launch failed:", err);
   const name = AGENT_NAMES[type];
-  errorLine.value = name
-    ? t("terminal.agentOpenFailed", name())
-    : (err as { message?: string })?.message ?? String(err);
+  reportError(name ? t("terminal.agentOpenFailed", name()) : errorText(err));
 }
 
 /** Opens a session in the selected task's worktree (launcher, Cmd+T). */
@@ -233,13 +240,16 @@ async function openRepo() {
   try {
     path = await pickFolder();
   } catch (err) {
-    errorLine.value = (err as { message?: string })?.message ?? String(err);
+    reportError(errorText(err));
     return;
   }
   if (!path) return;
-  const wasOpen = repoTabs.tabs.value.some((t) => t.path === (path!.replace(/\/+$/, "") || path));
+  // Already open under another spelling (a trailing separator, `\` for `/`,
+  // a drive letter's case): reuse that tab rather than open a second one.
+  const existing = repoTabs.tabs.value.find((t) => samePath(t.path, path!));
+  const wasOpen = existing !== undefined;
   // A new repository is listed by `useTasks` as it opens: no second listing here.
-  const tab = repoTabs.openTab(path);
+  const tab = repoTabs.openTab(existing?.path ?? path);
   const group = groups.value.find((g) => g.repoPath === tab.path);
   if (wasOpen && group) {
     // Already there: keep the selection when it is one of its tasks.
@@ -276,9 +286,10 @@ async function closeRepo(repoPath: string) {
 // ─── New task ────────────────────────────────────────────────────────
 const newTask = useNewTask({
   groups,
+  isOpen: (repoPath) => repoTabs.tabs.value.some((t) => t.path === repoPath),
   refresh: tasks.refresh,
   select: tasks.select,
-  report: (text) => (errorLine.value = text),
+  report: reportError,
 });
 // The trust question of the worktree service (module state), above the dialog.
 const hookTrust = useWorktreeHookTrust();
@@ -289,7 +300,7 @@ registerSetupRunner(async (scope, cwd, path, name, hash) => {
   try {
     return await runHookTab("setup", scope, cwd, path, name, hash);
   } catch (err) {
-    errorLine.value = t("worktree.setupStartFailed", (err as { message?: string })?.message ?? String(err));
+    reportError(t("worktree.setupStartFailed", errorText(err)));
     throw err;
   }
 });
@@ -354,9 +365,9 @@ async function backToClassic() {
     />
 
     <main class="ws-centre">
-      <div v-if="errorLine" class="ws-error" role="alert">
-        <span class="ws-error__text">{{ errorLine }}</span>
-        <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="errorLine = null">
+      <div v-for="line in errorLines" :key="line" class="ws-error" role="alert">
+        <span class="ws-error__text">{{ line }}</span>
+        <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissError(line)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
           </svg>

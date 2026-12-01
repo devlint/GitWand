@@ -187,6 +187,8 @@ const nameInput = () => dialog()!.querySelector<HTMLInputElement>("input")!;
 const createButton = () => dialog()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!;
 const trustModal = () => document.querySelector<HTMLElement>(`[role=alertdialog][aria-label="${t("worktreeHooks.title")}"]`);
 const errorLine = () => container.querySelector<HTMLElement>(".ws-error");
+const errorLines = () =>
+  [...container.querySelectorAll<HTMLElement>(".ws-error__text")].map((e) => e.textContent!.trim());
 
 async function openDialog() {
   container.querySelector<HTMLElement>(`.ws-group[data-repo="/r1"] [aria-label="${tw("newTaskIn", "r1")}"]`)!.click();
@@ -366,6 +368,130 @@ describe("WorkspaceShell — new task", () => {
     await vi.waitFor(() => expect(errorLine()).not.toBeNull(), { timeout: 5000 });
     expect(errorLine()!.textContent).toContain(t("worktree.setupStartFailed", "spawn failed"));
     expect(selectedPath()).toBe(NEW);
+  });
+
+  it("a Windows path returned with backslashes selects the task listed with forward slashes, and its setup tab is under the listed path", async () => {
+    const repo = "C:/w";
+    const listed = "C:/w.worktrees/x";
+    listings[repo] = [entry(repo, "main", true)];
+    useRepoTabs().openTab(repo);
+    vi.mocked(worktreeCreate).mockImplementation(async () => {
+      listings[repo] = [...listings[repo], entry(listed, "task/x", false)];
+      return created({ path: "C:\\w.worktrees\\x" });
+    });
+    await mountShell();
+    container.querySelector<HTMLElement>(`.ws-group[data-repo="${repo}"] [aria-label="${tw("newTaskIn", "w")}"]`)!.click();
+    const panel = () => document.querySelector<HTMLElement>(`.base-modal[aria-label="${tw("newTaskIn", "w")}"]`);
+    await vi.waitFor(() => expect(panel()).not.toBeNull(), { timeout: 5000 });
+    await settle();
+    const input = panel()!.querySelector<HTMLInputElement>("input")!;
+    input.value = "x";
+    input.dispatchEvent(new Event("input"));
+    await nextTick();
+    panel()!.querySelector<HTMLElement>(".bm-btn--primary")!.click();
+    await vi.waitFor(() => expect(selectedPath()).toBe(listed), { timeout: 5000 });
+    await vi.waitFor(() => expect(useTerminalSessions().tabsFor(listed)).toHaveLength(1));
+    expect(useTerminalSessions().activeTabId("C:\\w.worktrees\\x")).toBeNull();
+    expect(selectedAtSetup).toBe(listed);
+    expect(errorLines()).toEqual([]);
+  });
+
+  it("a created task that is not listed leaves the selection alone, still runs its setup and says so", async () => {
+    vi.mocked(worktreeCreate).mockResolvedValue(created());
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    createButton().click();
+    await vi.waitFor(() => expect(worktreeRunHook).toHaveBeenCalled(), { timeout: 5000 });
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(selectedPath()).toBe("/r1");
+    expect(vi.mocked(worktreeRunHook).mock.calls[0][1]).toBe(NEW);
+    expect(useTerminalSessions().tabsFor(NEW)).toHaveLength(1);
+    expect(errorLines()).toEqual([tw("newTaskUnlisted", NEW)]);
+  });
+
+  it("Enter while an input method is composing does not submit", async () => {
+    await mountShell();
+    await openDialog();
+    await typeName("修复");
+    nameInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(worktreeHooksTrust).not.toHaveBeenCalled();
+    expect(dialog()).not.toBeNull();
+  });
+
+  it("the base line and the error are linked to the field", async () => {
+    vi.mocked(worktreeCreate).mockRejectedValue(new Error("bad name"));
+    await mountShell();
+    await openDialog();
+    const described = () => (nameInput().getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+    const base = dialog()!.querySelector<HTMLElement>(".ws-newtask__base")!;
+    expect(described()).toEqual([base.id]);
+    await typeName("x");
+    createButton().click();
+    await vi.waitFor(() => expect(dialog()!.querySelector("[role=alert]")).not.toBeNull(), { timeout: 5000 });
+    const error = dialog()!.querySelector<HTMLElement>("[role=alert]")!;
+    expect(described()).toEqual([base.id, error.id]);
+    expect(nameInput().getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("closing the repository while the dialog is open closes the dialog", async () => {
+    await mountShell();
+    await openDialog();
+    const tabs = useRepoTabs();
+    tabs.closeTab(tabs.tabs.value.find((t) => t.path === "/r1")!.id);
+    await settle();
+    expect(dialog()).toBeNull();
+  });
+
+  it("a repository closed during the creation: nothing is selected, the setup still runs, and the user is told", async () => {
+    listings["/r2"] = [entry("/r2", "dev", true)];
+    useRepoTabs().openTab("/r2");
+    let finish!: () => void;
+    vi.mocked(worktreeCreate).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(created());
+        }),
+    );
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    createButton().click();
+    await settle();
+    const tabs = useRepoTabs();
+    tabs.closeTab(tabs.tabs.value.find((t) => t.path === "/r1")!.id);
+    await settle();
+    const before = useTasks().selected.value?.path;
+    expect(before).toBe("/r2");
+    finish();
+    await vi.waitFor(() => expect(worktreeRunHook).toHaveBeenCalled(), { timeout: 5000 });
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(useTasks().selected.value?.path).toBe(before);
+    expect(vi.mocked(worktreeRunHook).mock.calls[0][1]).toBe(NEW);
+    expect(errorLines()).toEqual([tw("newTaskUnlisted", NEW)]);
+  });
+
+  it("include warnings and a setup that cannot start are both shown, each dismissible", async () => {
+    vi.mocked(worktreeCreate).mockImplementation(async () => {
+      listings["/r1"] = [...listings["/r1"], entry(NEW, "task/x", false)];
+      return created({ warnings: [{ path: ".env", reason: "tracked", detail: null }] });
+    });
+    vi.mocked(worktreeRunHook).mockRejectedValue(new Error("spawn failed"));
+    await mountShell();
+    await openDialog();
+    await typeName("x");
+    createButton().click();
+    await vi.waitFor(() => expect(errorLines()).toHaveLength(2), { timeout: 5000 });
+    expect(errorLines()).toEqual([
+      t("worktree.includeWarnings", ".env (tracked)"),
+      t("worktree.setupStartFailed", "spawn failed"),
+    ]);
+    container.querySelector<HTMLElement>(".ws-error button")!.click();
+    await settle();
+    expect(errorLines()).toEqual([t("worktree.setupStartFailed", "spawn failed")]);
   });
 
   it("Escape closes the dialog and creates nothing", async () => {

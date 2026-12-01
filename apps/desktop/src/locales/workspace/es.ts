@@ -33,6 +33,7 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskName: "Nombre de la tarea",
   newTaskCreate: "Crear tarea",
   newTaskCreating: "Creando…",
+  newTaskUnlisted: "Tarea creada en {0}, pero todavía no aparece en la lista.",
 };
 
 export default dict;

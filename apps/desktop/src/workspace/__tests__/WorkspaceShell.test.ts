@@ -499,6 +499,20 @@ describe("WorkspaceShell — review follow-ups", () => {
     expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["/r1", "/r2"]);
   });
 
+  it("opening a Windows repository already open under another spelling opens no second tab", async () => {
+    openRepos(["C:/w"]);
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) =>
+      cwd === "C:/w" ? [entry("C:/w", "main", true), entry("C:/w.worktrees/x", "x", false)] : [],
+    );
+    await mountShell();
+    await select("C:/w.worktrees/x");
+    vi.mocked(pickFolder).mockResolvedValueOnce("c:\\w\\");
+    container.querySelector<HTMLElement>(".ws-sidebar__open")!.click();
+    await settle();
+    expect(useRepoTabs().tabs.value.map((t) => t.path)).toEqual(["C:/w"]);
+    expect(selectedPath()).toBe("C:/w.worktrees/x");
+  });
+
   it("cancelling the folder choice changes nothing", async () => {
     await mountShell();
     const calls = vi.mocked(gitWorktreeList).mock.calls.length;

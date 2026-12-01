@@ -69,6 +69,14 @@ describe("pure helpers", () => {
     expect(t.path).toBe("/r");
   });
 
+  it("tasksFromWorktrees keeps the tab's spelling for a Windows main path listed with forward slashes", () => {
+    const tasks = tasksFromWorktrees("C:\\Users\\x\\r", [
+      entry("C:/Users/x/r", { is_main: true }),
+      entry("C:/Users/x/r.worktrees/t"),
+    ]);
+    expect(tasks.map((t) => t.path)).toEqual(["C:\\Users\\x\\r", "C:/Users/x/r.worktrees/t"]);
+  });
+
   it("resolveSelection and goneTasks", () => {
     const g: TaskGroup[] = [
       { repoPath: "/a", name: "a", tasks: [fallbackTask("/a", null)] },
@@ -314,6 +322,17 @@ describe("createTasks", () => {
     listing["/r"] = [entry("/r/", { is_main: true, branch: "main" })];
     await tasks.refresh("/r");
     expect(tasks.groups.value[0].tasks).toMatchObject([{ path: "/r", branch: "main", error: null }]);
+    expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("a Windows repository whose listing spells the main path differently is one task, not two", async () => {
+    const repo = "C:\\Users\\x\\r";
+    const { tasks, listing, disposeScope } = setup([{ path: repo, name: "r" }], { [repo]: new Error("boom") });
+    await tasks.refreshAll();
+    listing[repo] = [entry("c:/users/x/r/", { is_main: true, branch: "main" })];
+    await tasks.refresh(repo);
+    expect(tasks.groups.value[0].tasks).toMatchObject([{ path: repo, branch: "main", error: null }]);
+    expect(tasks.selected.value?.path).toBe(repo);
     expect(disposeScope).not.toHaveBeenCalled();
   });
 

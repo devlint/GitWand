@@ -26,12 +26,28 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const inputId = useId();
+const baseId = `${inputId}-base`;
+const errorId = `${inputId}-error`;
+/** The base line and the error, when shown, describe the field. */
+const describedBy = computed(
+  () => [props.baseLine ? baseId : null, props.error ? errorId : null].filter(Boolean).join(" ") || undefined,
+);
 const name = ref("");
 const input = ref<HTMLInputElement | null>(null);
 const canCreate = computed(() => !props.busy && name.value.trim() !== "");
 
 function submit() {
   if (canCreate.value) emit("create", name.value.trim());
+}
+
+/**
+ * Enter submits, except while an input method is composing (it confirms the
+ * composition). WebKit reports the confirming Enter with keyCode 229.
+ */
+function onEnter(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  submit();
 }
 
 onMounted(() => {
@@ -55,10 +71,11 @@ onMounted(() => {
         spellcheck="false"
         :readonly="busy"
         :aria-invalid="error ? 'true' : undefined"
-        @keydown.enter.prevent="submit"
+        :aria-describedby="describedBy"
+        @keydown.enter="onEnter"
       />
-      <p v-if="baseLine" class="ws-newtask__base">{{ baseLine }}</p>
-      <p v-if="error" class="ws-newtask__error" role="alert">{{ error }}</p>
+      <p v-if="baseLine" :id="baseId" class="ws-newtask__base">{{ baseLine }}</p>
+      <p v-if="error" :id="errorId" class="ws-newtask__error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
       <button type="button" class="bm-btn bm-btn--ghost" :disabled="busy" @click="emit('cancel')">
