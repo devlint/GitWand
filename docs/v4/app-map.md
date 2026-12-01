@@ -1,22 +1,22 @@
 # GitWand — app map, by domain
 
-_Generated from commit `a2367f56` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `0bccdc14` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
 | Domain | Views | Composables | Commands | Commands without route | Files without test | Weight |
 | --- | --- | --- | --- | --- | --- | --- |
-| repository | 28 | 32 | 72 | 1 | 32 | — |
-| history | 10 | 18 | 25 | 0 | 19 | — |
-| diff | 9 | 12 | 12 | 0 | 5 | — |
-| merge | 11 | 13 | 12 | 1 | 10 | — |
-| forges | 15 | 38 | 160 | 97 | 24 | — |
-| ai | 6 | 17 | 24 | 4 | 7 | — |
-| worktrees | 7 | 6 | 27 | 2 | 7 | — |
-| terminal | 2 | 1 | 4 | 0 | 1 | — |
-| settings | 3 | 2 | 11 | 1 | 5 | — |
-| shell | 12 | 9 | 1 | 0 | 18 | — |
-| shared | 4 | 9 | 1 | 0 | 8 | — |
+| repository | 28 | 32 | 72 | 1 | 32 | 185.8 + 85.7 KB (raw, minified JS) |
+| history | 10 | 18 | 25 | 0 | 19 | 14.5 + 141.2 KB (raw, minified JS) |
+| diff | 9 | 12 | 12 | 0 | 5 | 6.1 + 105.7 KB (raw, minified JS) |
+| merge | 11 | 13 | 12 | 1 | 10 | 30.8 + 84.2 KB (raw, minified JS) |
+| forges | 15 | 38 | 160 | 97 | 24 | 101.8 + 211.6 KB (raw, minified JS) |
+| ai | 6 | 17 | 24 | 4 | 7 | 42.9 + 24.9 KB (raw, minified JS) |
+| worktrees | 7 | 6 | 27 | 2 | 7 | 9.1 + 38.7 KB (raw, minified JS) |
+| terminal | 2 | 1 | 4 | 0 | 1 | 3.5 + 58.6 KB (raw, minified JS) |
+| settings | 3 | 2 | 11 | 1 | 5 | 5.1 + 131.3 KB (raw, minified JS) |
+| shell | 12 | 9 | 1 | 0 | 18 | 181 + 25 KB (raw, minified JS) |
+| shared | 4 | 9 | 1 | 0 | 8 | 151.5 + 539 KB (raw, minified JS) |
 
 _Commands without route: no dev-server route yet (`GAP`) or absent from the registry; desktop-only commands are not counted. Files without test: views and composables with no test file._
 
@@ -1125,4 +1125,356 @@ _A file belongs in `shared` only when at least two domains other than `shell` im
 - `utils/imageProxy.ts`
 - `utils/markdown.ts`
 - `utils/urlSafety.ts`
+
+## Bundle weight
+
+_Measured at `0bccdc14`, in KB (raw, minified JS) of emitted, minified JS. Per-domain figures are estimates: each module's share is scaled to the emitted size of its chunk._
+
+| Domain | Main (KB (raw, minified JS)) | Lazy (KB (raw, minified JS)) |
+| --- | --- | --- |
+| repository | 185.8 | 85.7 |
+| history | 14.5 | 141.2 |
+| diff | 6.1 | 105.7 |
+| merge | 30.8 | 84.2 |
+| forges | 101.8 | 211.6 |
+| ai | 42.9 | 24.9 |
+| worktrees | 9.1 | 38.7 |
+| terminal | 3.5 | 58.6 |
+| settings | 5.1 | 131.3 |
+| shell | 181 | 25 |
+| shared | 151.5 | 539 |
+| core | 29.5 | 278.4 |
+| advent | 0 | 12.9 |
+| vendor | 249.2 | 2147.7 |
+| other | 1.8 | 0.2 |
+
+### Chunks
+
+| Chunk | KB (raw, minified JS) | Entry | Domains inside |
+| --- | --- | --- | --- |
+| `assets/index-DhvmkVnf.js` | 1013 | yes | repository 185.8, history 14.5, diff 6.1, merge 30.8, forges 101.8, ai 42.9, worktrees 9.1, terminal 3.5, settings 5.1, shell 181, shared 151.5, core 29.5, vendor 249.2, other 1.8 |
+| `assets/coreEngine.worker-BrNCZTK8.js` | 273 | — | merge 0.7, core 136.6, vendor 135.8 |
+| `assets/index-B99McQxF.js` | 197 | — | vendor 197.1 |
+| `assets/SettingsPanel-DNvR8iIC.js` | 160 | — | forges 12, ai 16.8, settings 131.3 |
+| `assets/index-DBLbjlAN.js` | 160 | — | core 137.5, vendor 22.4 |
+| `assets/fr-jueDWZKz.js` | 141 | — | shared 140.5 |
+| `assets/es-CLUxoX73.js` | 135 | — | shared 134.9 |
+| `assets/pt-BR-AkTBJ2T2.js` | 134 | — | shared 134.3 |
+| `assets/zh-CN-BzrFZXPv.js` | 121 | — | shared 121.2 |
+| `assets/PrDetailView-Cq1ugGzJ.js` | 109 | — | forges 109.2 |
+| `assets/index-BwBuvcZG.js` | 102 | — | vendor 101.5 |
+| `assets/index-v-_lqnr6.js` | 96 | — | vendor 96 |
+| `assets/index-BWRfwd21.js` | 85 | — | vendor 85 |
+| `assets/web-tree-sitter-Cm3fTo94.js` | 73 | — | vendor 72.6 |
+| `assets/web-tree-sitter-RvYutkCo.js` | 73 | — | vendor 72.7 |
+| `assets/index-Dky3hfr9.js` | 71 | — | vendor 71.4 |
+| `assets/index-B3-2NlNd.js` | 69 | — | vendor 69.2 |
+| `assets/CommitGraph--J2sKs3O.js` | 65 | — | history 64.9 |
+| `assets/TerminalPanel-N5u0_D-U.js` | 59 | — | terminal 58.6, other 0.1 |
+| `assets/highlight-kqz6MqnQ.js` | 57 | — | diff 1.7, vendor 55.4, other 0.1 |
+| `assets/index-B5xqOMJf.js` | 55 | — | vendor 54.8 |
+| `assets/index-3rrqBiBw.js` | 48 | — | vendor 48.4 |
+| `assets/MergeEditor-ByIKP62T.js` | 47 | — | merge 46.6 |
+| `assets/index-DZzZ3u9L.js` | 44 | — | vendor 44.1 |
+| `assets/index-BjF87zwJ.js` | 43 | — | vendor 43.4 |
+| `assets/index-B87q3W0k.js` | 40 | — | vendor 39.8 |
+| `assets/sql-D0XecflT.js` | 36 | — | vendor 36.2 |
+| `assets/index-C37z3oPL.js` | 35 | — | vendor 34.7 |
+| `assets/index-BGRzFw1O.js` | 32 | — | vendor 31.6 |
+| `assets/index-CkeaN9l7.js` | 31 | — | vendor 31.4 |
+| `assets/index-DBHq0zvD.js` | 30 | — | vendor 30.2 |
+| `assets/index-CSXJNMZo.js` | 29 | — | vendor 28.6 |
+| `assets/DashboardView-CL8TnznS.js` | 28 | — | repository 28.5 |
+| `assets/FileExplorerPanel-D0Ce3y2x.js` | 28 | — | diff 27.9 |
+| `assets/index-293WUdkn.js` | 28 | — | vendor 27.6 |
+| `assets/index-DitqColl.js` | 28 | — | vendor 28.2 |
+| `assets/LaunchpadView-CJs1j1nx.js` | 27 | — | forges 27.5 |
+| `assets/css-BnMrqG3P.js` | 26 | — | vendor 26.5 |
+| `assets/index-Da_A6hPq.js` | 26 | — | vendor 25.9 |
+| `assets/stylus-B533Al4x.js` | 25 | — | vendor 25.2 |
+| `assets/index-DFF0OM1Y.js` | 23 | — | vendor 22.6 |
+| `assets/useVirtualRows-CDVKXLrr.js` | 23 | — | shared 0.5, vendor 22.4 |
+| `assets/clike-B9uivgTg.js` | 22 | — | vendor 21.8 |
+| `assets/DiffViewer-0Kz-p8A1.js` | 21 | — | diff 20.7 |
+| `assets/FileHistoryViewer-Bo0IgF0-.js` | 21 | — | history 20.8 |
+| `assets/PrCreateView-Cn0rNzI8.js` | 21 | — | forges 20.7 |
+| `assets/index-4DVaBJA-.js` | 21 | — | vendor 20.8 |
+| `assets/index-B4hxHV8_.js` | 21 | — | vendor 20.5 |
+| `assets/RebaseEditor-BbGOKcBx.js` | 20 | — | history 20.3 |
+| `assets/index-CNfb6Or8.js` | 19 | — | vendor 19.1 |
+| `assets/AdventCard-DgGi8FYE.js` | 17 | — | repository 3.8, advent 12.9 |
+| `assets/javascript-iXu5QeM3.js` | 17 | — | vendor 16.7 |
+| `assets/index-khGO5Y5I.js` | 16 | — | vendor 16 |
+| `assets/CommitDiffViewer-Bwubyn1H.js` | 15 | — | diff 14.9 |
+| `assets/MergePreviewPanel-DmJq-_Qj.js` | 15 | — | merge 15 |
+| `assets/CombinedDiffView-BTin2rAn.js` | 14 | — | diff 14.2 |
+| `assets/WorktreeManager-Cr7FyTru.js` | 14 | — | worktrees 13.6 |
+| `assets/index-S3vwkaC5.js` | 14 | — | vendor 14.4 |
+| `assets/scss-UZl0Ag-9.js` | 14 | — | vendor 14.2 |
+| `assets/CreateIssueModal-KgVhfbpR.js` | 13 | — | forges 13.3 |
+| `assets/index-EiDdAPYX.js` | 12 | — | vendor 12.5 |
+| `assets/clojure-BMjYHr_A.js` | 11 | — | vendor 10.6 |
+| `assets/idl-BEugSyMb.js` | 11 | — | vendor 11.4 |
+| `assets/gherkin-heZmZLOM.js` | 10 | — | vendor 9.9 |
+| `assets/perl-CdXCOZ3F.js` | 10 | — | vendor 9.5 |
+| `assets/HelpView-B6HMRy6s.js` | 9 | — | shell 8.9 |
+| `assets/TagsPanel-sfZaJf_P.js` | 9 | — | history 8.7 |
+| `assets/sas-B4kiWyti.js` | 9 | — | vendor 9.1 |
+| `assets/useFilePreview-DF2_aZ0t.js` | 9 | — | diff 8.5 |
+| `assets/ImageDiffViewer-C4S0JUfa.js` | 8 | — | diff 8.1 |
+| `assets/erlang-BNw1qcRV.js` | 8 | — | vendor 7.9 |
+| `assets/haxe-H-WmDvRZ.js` | 8 | — | vendor 7.7 |
+| `assets/powershell-CFHJl5sT.js` | 8 | — | vendor 7.6 |
+| `assets/swift-jkyvy0ac.js` | 8 | — | vendor 8 |
+| `assets/usePrDescription-B33fdO0k.js` | 8 | — | forges 8.4 |
+| `assets/verilog-C6RDOZhf.js` | 8 | — | vendor 8.1 |
+| `assets/MergeBackDialog-Cdt-trfk.js` | 7 | — | worktrees 6.9 |
+| `assets/SearchPalette-DahlE4nh.js` | 7 | — | shell 6.8 |
+| `assets/SplitCommitModal-rxHORT26.js` | 7 | — | history 7 |
+| `assets/nginx-DdIZxoE0.js` | 7 | — | vendor 7.2 |
+| `assets/nsis-LY0VT_u5.js` | 7 | — | vendor 6.9 |
+| `assets/pug-DeIclll2.js` | 7 | — | vendor 6.5 |
+| `assets/textile-CnDTJFAw.js` | 7 | — | vendor 6.6 |
+| `assets/AgentSessionsPanel-CvbR5zjF.js` | 6 | — | worktrees 6 |
+| `assets/BisectBanner-D-SnpLaH.js` | 6 | — | history 5.8 |
+| `assets/FolderPicker-D8ywqPhL.js` | 6 | — | shell 6.2 |
+| `assets/ReleaseNotesModal-BJcVvy3F.js` | 6 | — | history 5.9 |
+| `assets/StashManager-zCsE5Eav.js` | 6 | — | repository 5.6 |
+| `assets/SubmodulePanel-CBzxeObg.js` | 6 | — | repository 6.2 |
+| `assets/TimeMachinePanel-DWC2ckbn.js` | 6 | — | repository 6.4 |
+| `assets/WorktreeRemoveDialog-DGwn-CCG.js` | 6 | — | worktrees 6.2 |
+| `assets/cobol-CWcv1MsR.js` | 6 | — | vendor 6.1 |
+| `assets/cpp-BFCWVspj.js` | 6 | — | vendor 5.9 |
+| `assets/mirc-CjQqDB4T.js` | 6 | — | vendor 5.8 |
+| `assets/php-kjAv1gW4.js` | 6 | — | vendor 6.3 |
+| `assets/python-BuPzkPfP.js` | 6 | — | vendor 6.3 |
+| `assets/scheme-C41bIUwD.js` | 6 | — | vendor 6.2 |
+| `assets/sql-BC88IN-V.js` | 6 | — | vendor 6.3 |
+| `assets/vbscript-BuJXcnF6.js` | 6 | — | vendor 5.7 |
+| `assets/xquery-DzFWVndE.js` | 6 | — | vendor 6.5 |
+| `assets/c-D87IyN5J.js` | 5 | — | vendor 4.6 |
+| `assets/crystal-SjHAIU92.js` | 5 | — | vendor 5 |
+| `assets/ecl-Cabwm37j.js` | 5 | — | vendor 5 |
+| `assets/fortran-DYz_wnZ1.js` | 5 | — | vendor 4.5 |
+| `assets/index-COuwtXTA.js` | 5 | — | vendor 5 |
+| `assets/julia-DuME0IfC.js` | 5 | — | vendor 5.3 |
+| `assets/mllike-CXdrOF99.js` | 5 | — | vendor 4.7 |
+| `assets/ruby-BK5aLJev.js` | 5 | — | vendor 5.1 |
+| `assets/ttcn-CfJYG6tj.js` | 5 | — | vendor 4.7 |
+| `assets/useDraggableResizable-D2UumYqd.js` | 5 | — | shared 5.5 |
+| `assets/CloneModal-BopDTqAf.js` | 4 | — | repository 4.4 |
+| `assets/GitLabProvider-D0NfFIy9.js` | 4 | — | forges 3.6 |
+| `assets/IssueDetailView-7pxPXrr_.js` | 4 | — | forges 4.3 |
+| `assets/RebaseProgressBanner-BQe3SwxT.js` | 4 | — | merge 3.8 |
+| `assets/RestackDialog-BoqOuNR6.js` | 4 | — | repository 3.9 |
+| `assets/StackBanner-B3KNsze5.js` | 4 | — | repository 4.1 |
+| `assets/asn1-EdZsLKOL.js` | 4 | — | vendor 3.9 |
+| `assets/asterisk-B-8jnY81.js` | 4 | — | vendor 4.4 |
+| `assets/coffeescript-S37ZYGWr.js` | 4 | — | vendor 3.8 |
+| `assets/csharp-D-6syieo.js` | 4 | — | vendor 4 |
+| `assets/d-pRatUO7H.js` | 4 | — | vendor 3.6 |
+| `assets/dylan-DwRh75JA.js` | 4 | — | vendor 4 |
+| `assets/gas-Bneqetm1.js` | 4 | — | vendor 4.5 |
+| `assets/groovy-D9Dt4D0W.js` | 4 | — | vendor 4 |
+| `assets/haskell-Cw1EW3IL.js` | 4 | — | vendor 4.1 |
+| `assets/livescript-BwQOo05w.js` | 4 | — | vendor 4 |
+| `assets/q-pXgVlZs6.js` | 4 | — | vendor 3.9 |
+| `assets/ruby-CcVTKuP4.js` | 4 | — | vendor 3.8 |
+| `assets/swift-BzpIVaGY.js` | 4 | — | vendor 3.9 |
+| `assets/ttcn-cfg-B9xdYoR4.js` | 4 | — | vendor 4 |
+| `assets/useCodeMirror-Dj8pkHls.js` | 4 | — | diff 3.6 |
+| `assets/useReleaseNotes-DJ71fO_z.js` | 4 | — | history 4.1 |
+| `assets/useStacksFlow-CxEjasMM.js` | 4 | — | repository 4.4 |
+| `assets/vb-CmGdzxic.js` | 4 | — | vendor 3.8 |
+| `assets/AiContextButton-DaIWvrjC.js` | 3 | — | ai 2.7 |
+| `assets/CommandLogPanel-DXE1OEt6.js` | 3 | — | repository 3 |
+| `assets/CommitReviewModal-D9u9aYLg.js` | 3 | — | ai 3.4 |
+| `assets/ForkModal-7Dmw6q_d.js` | 3 | — | forges 3.5 |
+| `assets/MergeSuccessModal-DGvi7bba.js` | 3 | — | merge 2.8 |
+| `assets/StackOnHost-DuICj_VZ.js` | 3 | — | repository 3 |
+| `assets/UpdateModal-BnGkyCSl.js` | 3 | — | shell 3.1 |
+| `assets/bash-I8pq0VWm.js` | 3 | — | vendor 3.1 |
+| `assets/cypher-C_CwsFkJ.js` | 3 | — | vendor 3.5 |
+| `assets/es-eZrhNwzr.js` | 3 | — | merge 3.3 |
+| `assets/fr-eu5Q1rWt.js` | 3 | — | merge 3.4 |
+| `assets/index-8NByAhcJ.js` | 3 | — | vendor 2.7 |
+| `assets/index-B3Y9iXgK.js` | 3 | — | vendor 2.6 |
+| `assets/index-DkeaNoF5.js` | 3 | — | vendor 3.4 |
+| `assets/java-DUnkFH8J.js` | 3 | — | vendor 2.6 |
+| `assets/kotlin-Za0-TyUR.js` | 3 | — | vendor 3.2 |
+| `assets/lua-VAEuO923.js` | 3 | — | vendor 3.3 |
+| `assets/modelica-Dc1JOy9r.js` | 3 | — | vendor 2.7 |
+| `assets/mscgen-BA5vi2Kp.js` | 3 | — | vendor 3.4 |
+| `assets/oz-BzwKVEFT.js` | 3 | — | vendor 2.8 |
+| `assets/pt-BR-BTnuxP_-.js` | 3 | — | merge 3.3 |
+| `assets/python-CXf-_D6G.js` | 3 | — | vendor 3.5 |
+| `assets/r-B6wPVr8A.js` | 3 | — | vendor 2.9 |
+| `assets/rust-DsMvwcVK.js` | 3 | — | vendor 2.9 |
+| `assets/shell-CjFT_Tl9.js` | 3 | — | vendor 2.5 |
+| `assets/sparql-DkYu6x3z.js` | 3 | — | vendor 3.5 |
+| `assets/stex-C3f8Ysf7.js` | 3 | — | vendor 3.1 |
+| `assets/tiddlywiki-DO-Gjzrf.js` | 3 | — | vendor 2.7 |
+| `assets/tiki-DGYXhP31.js` | 3 | — | vendor 3.2 |
+| `assets/velocity-D8B20fx6.js` | 3 | — | vendor 2.6 |
+| `assets/vhdl-lSbBsy5d.js` | 3 | — | vendor 3.3 |
+| `assets/zh-CN-CPtVnzyO.js` | 3 | — | merge 3 |
+| `assets/AiTaskCloseModal-CYGxBsAo.js` | 2 | — | worktrees 2.4 |
+| `assets/AiTaskNameModal-BNbQDWqE.js` | 2 | — | worktrees 1.9 |
+| `assets/AzureProvider-BsvNcaiO.js` | 2 | — | forges 1.6 |
+| `assets/BitbucketProvider-hmKbE_NM.js` | 2 | — | forges 2.2 |
+| `assets/BranchDeleteModal-B0BFIEZd.js` | 2 | — | repository 1.9 |
+| `assets/BranchRenameModal-BqfW-yll.js` | 2 | — | repository 1.9 |
+| `assets/CommitReviewDecisionModal-Bw61tdgF.js` | 2 | — | ai 2.1 |
+| `assets/CursorProvider-B0iJB5fK.js` | 2 | — | forges 1.5 |
+| `assets/EditCommitOverlay-agNttI4k.js` | 2 | — | history 2.5 |
+| `assets/GiteaProvider-CaCDHF1S.js` | 2 | — | forges 1.6 |
+| `assets/IssueSuggestList-B_6z70Bt.js` | 2 | — | forges 1.5 |
+| `assets/SecretsFindingsModal-C92Kq1r5.js` | 2 | — | repository 2 |
+| `assets/StackBadge-70orIBMD.js` | 2 | — | repository 1.5 |
+| `assets/StackBranchMenu-BoPovV3R.js` | 2 | — | repository 2.2 |
+| `assets/WorktreeHookTrustModal-CGh_JdXO.js` | 2 | — | worktrees 1.6 |
+| `assets/apl-B4CMkyY2.js` | 2 | — | vendor 2.2 |
+| `assets/commonlisp-DBKNyK5s.js` | 2 | — | vendor 2.3 |
+| `assets/dockerfile-BKs6k2Af.js` | 2 | — | vendor 1.9 |
+| `assets/dtd-DF_7sFjM.js` | 2 | — | vendor 2 |
+| `assets/ebnf-CDyGwa7X.js` | 2 | — | vendor 1.9 |
+| `assets/eiffel-CnydiIhH.js` | 2 | — | vendor 1.8 |
+| `assets/elm-vLlmbW-K.js` | 2 | — | vendor 1.8 |
+| `assets/factor-kuTfRLto.js` | 2 | — | vendor 1.6 |
+| `assets/fcl-Kvtd6kyn.js` | 2 | — | vendor 2 |
+| `assets/forth-Ffai-XNe.js` | 2 | — | vendor 2.5 |
+| `assets/index-qJhmNr5e.js` | 2 | — | vendor 2.4 |
+| `assets/mathematica-DTrFuWx2.js` | 2 | — | vendor 1.9 |
+| `assets/mumps-BT43cFF4.js` | 2 | — | vendor 2 |
+| `assets/ntriples-BfvgReVJ.js` | 2 | — | vendor 2.1 |
+| `assets/octave-Ck1zUtKM.js` | 2 | — | vendor 2.3 |
+| `assets/pascal--L3eBynH.js` | 2 | — | vendor 2.2 |
+| `assets/pig-CevX1Tat.js` | 2 | — | vendor 2.5 |
+| `assets/puppet-DMA9R1ak.js` | 2 | — | vendor 2.5 |
+| `assets/rpm-CTu-6PCP.js` | 2 | — | vendor 1.6 |
+| `assets/sieve-C3Gn_uJK.js` | 2 | — | vendor 1.6 |
+| `assets/simple-mode-GW_nhZxv.js` | 2 | — | vendor 2.2 |
+| `assets/smalltalk-CnHTOXQT.js` | 2 | — | vendor 2 |
+| `assets/strict-node-C4UTtirG.js` | 2 | — | core 1.5 |
+| `assets/tcl-DVfN8rqt.js` | 2 | — | vendor 2.3 |
+| `assets/turtle-B1tBg_DP.js` | 2 | — | vendor 1.9 |
+| `assets/webidl-ZXfAyPTL.js` | 2 | — | vendor 2.5 |
+| `assets/wordDiff-D-3P0zeF.js` | 2 | — | diff 1.6 |
+| `assets/yacas-BJ4BC0dw.js` | 2 | — | vendor 2.1 |
+| `assets/z80-Hz9HOZM7.js` | 2 | — | vendor 1.7 |
+| `assets/BranchDirtySwitchModal-B4imRhbE.js` | 1 | — | repository 1.5 |
+| `assets/BranchNameField-Dj-ku6cx.js` | 1 | — | repository 1.4 |
+| `assets/CodeEditor-8Y5oFjMJ.js` | 1 | — | diff 1.3 |
+| `assets/RemoteImagesNotice-POGKU7fM.js` | 1 | — | shared 0.9 |
+| `assets/asciiarmor-Df11BRmG.js` | 1 | — | vendor 0.8 |
+| `assets/brainfuck-C4LP7Hcl.js` | 1 | — | vendor 0.6 |
+| `assets/cmake-BQqOBYOt.js` | 1 | — | vendor 0.8 |
+| `assets/combinedError-CdV9Jrfy.js` | 1 | — | diff 0.8 |
+| `assets/createdIssueToast-BmM6jSZn.js` | 1 | — | forges 0.7 |
+| `assets/diffRange-CQjTaflU.js` | 1 | — | diff 1.3 |
+| `assets/event-CU9H2WDg.js` | 1 | — | vendor 1.4 |
+| `assets/go-4VmnRw3R.js` | 1 | — | vendor 1.4 |
+| `assets/http-DBlCnlav.js` | 1 | — | vendor 0.8 |
+| `assets/hunkExplanation-Bn_bGExg.js` | 1 | — | merge 1 |
+| `assets/index-BuN6ZRfT.js` | 1 | — | vendor 1.1 |
+| `assets/index-CGSGInxB.js` | 1 | — | vendor 0.6 |
+| `assets/ini-B3BVgEsG.js` | 1 | — | vendor 0.9 |
+| `assets/mbox-CNhZ1qSd.js` | 1 | — | vendor 1.4 |
+| `assets/node-C5Bd_BeM.js` | 1 | — | core 0.5 |
+| `assets/properties-C78fOPTZ.js` | 1 | — | vendor 0.7 |
+| `assets/protobuf-ChK-085T.js` | 1 | — | vendor 0.8 |
+| `assets/solr-DehyRSwq.js` | 1 | — | vendor 0.8 |
+| `assets/spreadsheet-BCZA_wO0.js` | 1 | — | vendor 1.1 |
+| `assets/strict-node-CZrOoeFW.js` | 1 | — | core 1.4 |
+| `assets/tauri-D45tX4dt.js` | 1 | — | core 0.5 |
+| `assets/toml-Bm5Em-hy.js` | 1 | — | vendor 1.1 |
+| `assets/troff-wAsdV37c.js` | 1 | — | vendor 0.9 |
+| `assets/useCommitSelection-DvEjtVwl.js` | 1 | — | history 1.3 |
+| `assets/useCustomAutomations-gW_yTiaF.js` | 1 | — | merge 1.3 |
+| `assets/useLineRange-Dw5AwK2n.js` | 1 | — | diff 1.1 |
+| `assets/useRemoteImages-CtkbyBXF.js` | 1 | — | shared 0.8 |
+| `assets/__vite-browser-external-9wXp6ZBx.js` | 0 | — | other 0 |
+| `assets/__vite-browser-external-BIHI7g3E.js` | 0 | — | other 0 |
+| `assets/browser-DbbYO1Su.js` | 0 | — | core 0.3 |
+| `assets/contextMenu--l-2eJ2Z.js` | 0 | — | shared 0.1 |
+| `assets/diff-DbItnlRl.js` | 0 | — | vendor 0.3 |
+| `assets/diffLineKey-CwmdNLMM.js` | 0 | — | diff 0.1 |
+| `assets/dockerfile-Co-AyC30.js` | 0 | — | vendor 0.4 |
+| `assets/index-CdZHs6ik.js` | 0 | — | vendor 0.2 |
+| `assets/shell-DYhVHYSm.js` | 0 | — | vendor 0.2 |
+| `assets/useResizeObserver-3mzPvC0N.js` | 0 | — | shared 0.2 |
+
+### Vendor
+
+| Package | KB (raw, minified JS) |
+| --- | --- |
+| `@codemirror/legacy-modes` | 460.8 |
+| `yaml` | 219 |
+| `@codemirror/view` | 193 |
+| `web-tree-sitter` | 145.3 |
+| `highlight.js` | 126.8 |
+| `@lezer/cpp` | 100.1 |
+| `@lezer/php` | 93.7 |
+| `@vue/runtime-core` | 77.1 |
+| `@lezer/javascript` | 68 |
+| `@lezer/rust` | 68 |
+| `@codemirror/state` | 47 |
+| `smol-toml` | 42.5 |
+| `dompurify` | 41.3 |
+| `@lezer/java` | 38.3 |
+| `@lezer/markdown` | 35 |
+| `@codemirror/autocomplete` | 34.7 |
+| `@lezer/python` | 34.1 |
+| `@codemirror/language` | 33.9 |
+| `@codemirror/lang-sql` | 31.6 |
+| `@tauri-apps/api` | 28.7 |
+| `@codemirror/commands` | 28.6 |
+| `@lezer/common` | 27.9 |
+| `@lezer/lr` | 25.9 |
+| `@lezer/go` | 23.7 |
+| `@vue/reactivity` | 22.3 |
+| `@tanstack/virtual-core` | 21.9 |
+| `@lezer/sass` | 21.3 |
+| `@codemirror/lang-liquid` | 20.8 |
+| `@codemirror/lang-jinja` | 20.5 |
+| `@codemirror/search` | 19.7 |
+| `@codemirror/language-data` | 19.1 |
+| `@vue/runtime-dom` | 17.1 |
+| `@codemirror/lang-javascript` | 17 |
+| `@codemirror/lang-less` | 16 |
+| `@codemirror/lang-html` | 15.6 |
+| `@lezer/css` | 15.4 |
+| `@lezer/html` | 12.6 |
+| `@codemirror/lang-css` | 12.3 |
+| `comlink` | 11.4 |
+| `@lezer/yaml` | 10.2 |
+| `@codemirror/lint` | 10.1 |
+| `@codemirror/lang-python` | 10 |
+| `@lezer/highlight` | 9.7 |
+| `@codemirror/lang-markdown` | 8.5 |
+| `@codemirror/lang-xml` | 8 |
+| `@codemirror/lang-go` | 6.5 |
+| `@lezer/xml` | 6.4 |
+| `@codemirror/lang-angular` | 5 |
+| `@vue/shared` | 4.2 |
+| `@codemirror/lang-vue` | 3.4 |
+| `@codemirror/theme-one-dark` | 2.7 |
+| `style-mod` | 2.7 |
+| `@codemirror/lang-wast` | 2.6 |
+| `@codemirror/lang-php` | 2.4 |
+| `@codemirror/lang-yaml` | 2.3 |
+| `@codemirror/lang-java` | 1.6 |
+| `codemirror` | 1.6 |
+| `@codemirror/lang-cpp` | 1.4 |
+| `@codemirror/lang-sass` | 1.3 |
+| `@lezer/json` | 1.3 |
+| `@marijn/find-cluster-break` | 1.3 |
+| `@codemirror/lang-rust` | 1.2 |
+| `@codemirror/lang-json` | 1.1 |
+| `@tauri-apps/plugin-updater` | 1.1 |
+| `w3c-keyname` | 1 |
+| `@tauri-apps/plugin-clipboard-manager` | 0.6 |
+| `@tanstack/vue-virtual` | 0.5 |
+| `crelt` | 0.4 |
+| `@tauri-apps/plugin-process` | 0.2 |
 
