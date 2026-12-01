@@ -110,10 +110,10 @@ describe("resolve: files", () => {
 
   it("does not flag an exact entry and a glob of the same domain on one file", () => {
     const r = resolve(
-      declare({ diff: { files: ["components/X.vue", "components/*.vue"] } }),
+      declare({ diff: { files: ["components/X.vue", "components/*.vue"] } }, { "components/X.vue": keep }),
       scanOf([source("components/X.vue")]),
     );
-    expect(r.errors.filter((e) => e.includes("X.vue") && !e.includes("fate"))).toEqual([]);
+    expect(r.errors).toEqual([]);
     expect(r.fileDomain.get("components/X.vue")).toBe("diff");
   });
 
@@ -127,10 +127,60 @@ describe("resolve: files", () => {
     expect(r.errors).toContain('merge.files: "gone/*.ts" matches no file');
   });
 
-  it("never requires a test file", () => {
-    const r = resolve(declare(), scanOf([source("composables/useX.test.ts", { test: true })]));
+  it("files a source that has a test (test: true means it has one)", () => {
+    const r = resolve(
+      declare({ diff: { files: ["composables/useX.ts"] } }),
+      scanOf([source("composables/useX.ts", { test: true })]),
+    );
     expect(r.errors).toEqual([]);
-    expect(r.fileDomain.size).toBe(0);
+    expect(r.fileDomain.get("composables/useX.ts")).toBe("diff");
+  });
+
+  it("never requires a test file: the scan does not list them, so a glob on them matches no file", () => {
+    const r = resolve(
+      declare({ diff: { files: ["composables/*.test.ts"] } }),
+      scanOf([source("composables/useX.ts", { test: true })]),
+    );
+    expect(r.errors).toEqual([
+      "composables/useX.ts has no domain — " + ADD,
+      'diff.files: "composables/*.test.ts" matches no file',
+    ].sort());
+  });
+
+  it("escapes regex characters such as [ in a file name", () => {
+    const r = resolve(
+      declare({ diff: { files: ["components/[id].vue"] } }, { "components/[id].vue": keep, "components/i.vue": keep }),
+      scanOf([source("components/[id].vue"), source("components/i.vue")]),
+    );
+    expect(r.fileDomain.get("components/[id].vue")).toBe("diff");
+    expect(r.fileDomain.has("components/i.vue")).toBe(false);
+  });
+});
+
+describe("resolve: malformed declaration", () => {
+  it("reports files that is not an array", () => {
+    const d = declare();
+    (d.DOMAINS.diff as unknown as { files: unknown }).files = "components/*.vue";
+    expect(resolve(d, scanOf()).errors).toEqual(['diff: "files" must be an array']);
+  });
+
+  it("reports tests that is missing a key", () => {
+    const d = declare();
+    (d.DOMAINS.diff as unknown as { tests: unknown }).tests = { unit: "a" };
+    expect(resolve(d, scanOf()).errors).toEqual([
+      'diff: "tests" needs unit, parity, devWeb, devWebCannot, packagedOnly',
+    ]);
+    delete (d.DOMAINS.diff as unknown as { tests?: unknown }).tests;
+    expect(resolve(d, scanOf()).errors).toEqual([
+      'diff: "tests" needs unit, parity, devWeb, devWebCannot, packagedOnly',
+    ]);
+  });
+
+  it("reports a fate that is not an object", () => {
+    const d = declare({ diff: { files: ["components/X.vue"] } }, { "components/X.vue": "keep" as unknown as Fate });
+    expect(resolve(d, scanOf([source("components/X.vue")])).errors).toEqual([
+      'FATES: "components/X.vue" must be an object',
+    ]);
   });
 });
 
@@ -270,12 +320,26 @@ describe("resolve: fates", () => {
 });
 
 describe("resolve: determinism", () => {
-  it("sorts errors", () => {
-    const r = resolve(
-      declare({ merge: { files: ["z/Gone.vue", "a/Gone.vue"] } }),
-      scanOf([source("components/B.vue"), source("components/A.vue")]),
-    );
-    expect(r.errors).toEqual([...r.errors].sort());
-    expect(r.errors.length).toBeGreaterThan(3);
+  it("gives the same result whatever the order of sources, commands, domains and entries", () => {
+    const sources = [source("components/B.vue"), source("components/A.vue"), source("a/x.ts"), source("a/y.ts")];
+    const commands = [command("git_b"), command("git_a", "commands/other.rs"), command("git_c", "commands/z.rs")];
+    const over = {
+      merge: { files: ["z/Gone.vue", "a/*.ts"], commands: ["git_b", "git_gone"] },
+      diff: { files: ["a/x.ts", "components/*.vue"], commands: ["git_b"], rustModules: ["commands/other.rs"] },
+    };
+    const reversedOver = {
+      diff: { files: [...over.diff.files].reverse(), commands: over.diff.commands, rustModules: over.diff.rustModules },
+      merge: { files: [...over.merge.files].reverse(), commands: [...over.merge.commands].reverse() },
+    };
+    const a = declare(over);
+    const b = declare(reversedOver);
+    b.DOMAINS = Object.fromEntries(Object.entries(b.DOMAINS).reverse());
+    const r1 = resolve(a, scanOf(sources, commands));
+    const r2 = resolve(b, scanOf([...sources].reverse(), [...commands].reverse()));
+    const entries = (m: Map<string, string>) => [...m.entries()].sort();
+    expect(r1.errors.length).toBeGreaterThan(3);
+    expect(r2.errors).toEqual(r1.errors);
+    expect(entries(r2.fileDomain)).toEqual(entries(r1.fileDomain));
+    expect(entries(r2.commandDomain)).toEqual(entries(r1.commandDomain));
   });
 });

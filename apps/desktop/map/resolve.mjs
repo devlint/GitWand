@@ -84,12 +84,24 @@ export function resolve(declaration, scan) {
     if (!(id in DOMAINS)) errors.push(`domain "${id}" is missing`);
   }
 
-  // Test files are never required, whatever the scan hands over.
-  const sources = scan.sources.filter((s) => !s.test);
+  // `test: true` on a source means it HAS a test, not that it is one: it is
+  // filed like any other source. Test files themselves are not sources (the
+  // scan never lists them), so they are never required, and a `files` entry
+  // that matches only test files reports "matches no file".
+  const sources = scan.sources;
 
   // Files: every source must match the `files` of exactly one domain.
   const fileOwners = new Map();
+  const TESTS_KEYS = ["unit", "parity", "devWeb", "devWebCannot", "packagedOnly"];
   for (const [id, domain] of Object.entries(DOMAINS)) {
+    const t = domain.tests;
+    if (!t || typeof t !== "object" || TESTS_KEYS.some((k) => typeof t[k] !== "string")) {
+      errors.push(`${id}: "tests" needs ${TESTS_KEYS.join(", ")}`);
+    }
+    if (!Array.isArray(domain.files)) {
+      errors.push(`${id}: "files" must be an array`);
+      continue;
+    }
     for (const entry of domain.files) {
       const re = globToRegExp(entry);
       let matched = false;
@@ -146,6 +158,10 @@ export function resolve(declaration, scan) {
   for (const [path, entry] of Object.entries(FATES)) {
     if (!components.has(path)) {
       errors.push(`FATES: "${path}" matches no component`);
+      continue;
+    }
+    if (!entry || typeof entry !== "object") {
+      errors.push(`FATES: "${path}" must be an object`);
       continue;
     }
     const message = fateError(path, entry);
