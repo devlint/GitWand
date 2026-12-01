@@ -12,7 +12,8 @@ const en = {
   "preview.title": "Preview",
   "preview.workspace": "Start in the workspace",
   "preview.workspaceHint": "The task sidebar and Session mode of GitWand 4. Changing this reloads the window.",
-  "preview.sessionsWarning": "{0} terminal sessions will be closed.",
+  "preview.sessionsWarningOne": "1 terminal session will be closed.",
+  "preview.sessionsWarningOther": "{0} terminal sessions will be closed.",
   "preview.reload": "Close them and reload",
 } as const;
 

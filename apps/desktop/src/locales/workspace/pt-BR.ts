@@ -5,8 +5,9 @@ const dict: Record<WorkspaceKey, string> = {
   "preview.title": "Prévia",
   "preview.workspace": "Iniciar no espaço de trabalho",
   "preview.workspaceHint": "A barra lateral de tarefas e o modo Sessão do GitWand 4. Alterar esta opção recarrega a janela.",
-  "preview.sessionsWarning": "{0} sessão(ões) de terminal serão fechadas.",
-  "preview.reload": "Fechá-las e recarregar",
+  "preview.sessionsWarningOne": "1 sessão de terminal será fechada.",
+  "preview.sessionsWarningOther": "{0} sessões de terminal serão fechadas.",
+  "preview.reload": "Fechar e recarregar",
 };
 
 export default dict;

@@ -455,22 +455,34 @@ function updateClampedSetting<K extends keyof Settings>(
 const { liveCount } = useTerminalSessions();
 /** The interface asked for while the sessions warning is shown, else null. */
 const previewRequested = ref<boolean | null>(null);
-const previewSessionCount = ref(0);
+/**
+ * Live while the warning is shown (the sessions are reactive). At 0 the
+ * warning stays, with both buttons: the switch happens only on a click.
+ */
+const previewSessionsText = computed(() => {
+  const n = liveCount();
+  return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
+});
+
+function switchWorkspacePreview(workspace: boolean) {
+  // Kept in step: a save from this panel before the reload must not write
+  // the old value back.
+  settings.value.workspacePreview = workspace;
+  void switchInterface(workspace);
+}
 
 function onWorkspacePreviewChange(e: Event) {
   const input = e.target as HTMLInputElement;
-  const n = liveCount();
-  if (n === 0) {
-    void switchInterface(input.checked);
+  if (liveCount() === 0) {
+    switchWorkspacePreview(input.checked);
     return;
   }
   previewRequested.value = input.checked;
-  previewSessionCount.value = n;
   input.checked = settings.value.workspacePreview;
 }
 
 function confirmWorkspacePreview() {
-  if (previewRequested.value !== null) void switchInterface(previewRequested.value);
+  if (previewRequested.value !== null) switchWorkspacePreview(previewRequested.value);
 }
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -2014,7 +2026,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
             </label>
             <span class="sp-hint">{{ tw('preview.workspaceHint') }}</span>
             <template v-if="previewRequested !== null">
-              <span class="sp-hint sp-hint--warning" role="alert">{{ tw('preview.sessionsWarning', previewSessionCount) }}</span>
+              <span class="sp-hint sp-hint--warning" role="alert">{{ previewSessionsText }}</span>
               <div class="sp-preview-actions">
                 <button type="button" class="btn btn--ghost sp-btn--sm" @click="previewRequested = null">
                   {{ t('common.cancel') }}
@@ -4339,7 +4351,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
 }
 
 .sp-hint--warning {
-  color: var(--color-warning, #d39e3a);
+  color: var(--color-warning);
 }
 
 .sp-preview-actions {
