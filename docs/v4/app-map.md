@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `70220bdb` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `84919083` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -20,9 +20,7 @@ _Generated from commit `70220bdb` by `pnpm app-map` (string and import matching,
 
 _Commands without route: no dev-server route yet (`GAP`) or absent from the registry; desktop-only commands are not counted. Files without test: views and composables with no test file._
 
-_Weight: main chunk + lazy chunks, in KB, measured at commit `2d8177ed`._
-
-_Weights were measured at `2d8177ed`; the map was generated from `70220bdb` — a file re-filed since then still counts under its old domain._
+_Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 ## Repository & status (`repository`)
 
@@ -1132,7 +1130,7 @@ _A file belongs in `shared` only when at least two domains other than `shell` im
 
 ## Bundle weight
 
-_Measured at `2d8177ed`. Sizes are in KB (raw, minified JS), as emitted by the build. Per-domain figures are estimates: each module's share is scaled to the emitted size of its chunk._
+_Measured at `84919083`. Sizes are in KB (raw, minified JS), as emitted by the build. Per-domain figures are estimates: each module's share is scaled to the emitted size of its chunk._
 
 | Domain | Main (KB) | Lazy (KB) |
 | --- | --- | --- |
