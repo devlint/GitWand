@@ -46,14 +46,14 @@ describe("dispatchTerminalShortcut", () => {
     const s = useTerminalSessions();
     const a = await s.openTab("/wt/a", "/wt/a", () => {});
     dispatchTerminalShortcut("close", "/wt/a", () => {});
-    await Promise.resolve();
-    expect(s.tabsFor("/wt/a").find((t) => t.id === a.id)).toBeUndefined();
+    await vi.waitFor(() => expect(s.tabsFor("/wt/a").find((t) => t.id === a.id)).toBeUndefined());
   });
   it("switch active l'onglet n et le marque lu ; hors bornes ne fait rien", async () => {
     const s = useTerminalSessions();
     const a = await s.openTab("/wt/a", "/wt/a", () => {});
     const b = await s.openTab("/wt/a", "/wt/a", () => {});
     simulateChunkForTab("/wt/a", a.id);
+    expect(a.hasUnread).toBe(true);
     dispatchTerminalShortcut({ switch: 0 }, "/wt/a", () => {});
     expect(s.activeTabId("/wt/a")).toBe(a.id);
     expect(a.hasUnread).toBe(false);
@@ -65,5 +65,19 @@ describe("dispatchTerminalShortcut", () => {
     const open = vi.fn();
     dispatchTerminalShortcut("new", null, open);
     expect(open).toHaveBeenCalledOnce();
+  });
+  it("close et switch sans scope ne font rien", async () => {
+    const s = useTerminalSessions();
+    const a = await s.openTab("/wt/a", "/wt/a", () => {});
+    const b = await s.openTab("/wt/a", "/wt/a", () => {});
+    expect(s.activeTabId("/wt/a")).toBe(b.id);
+    const open = vi.fn();
+    expect(() => dispatchTerminalShortcut("close", null, open)).not.toThrow();
+    expect(() => dispatchTerminalShortcut({ switch: 0 }, null, open)).not.toThrow();
+    await Promise.resolve();
+    expect(open).not.toHaveBeenCalled();
+    expect(s.tabsFor("/wt/a")).toHaveLength(2);
+    expect(s.activeTabId("/wt/a")).toBe(b.id);
+    expect(a.alive).toBe(true);
   });
 });
