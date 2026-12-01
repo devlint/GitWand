@@ -1,24 +1,28 @@
 # GitWand — app map, by domain
 
-_Generated from commit `2d8177ed` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `70220bdb` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
 | Domain | Views | Composables | Commands | Commands without route | Files without test | Weight |
 | --- | --- | --- | --- | --- | --- | --- |
-| repository | 28 | 32 | 72 | 1 | 32 | 185.8 + 85.7 KB |
-| history | 10 | 18 | 25 | 0 | 19 | 14.5 + 141.2 KB |
-| diff | 9 | 12 | 12 | 0 | 5 | 6.1 + 105.7 KB |
-| merge | 11 | 13 | 12 | 1 | 10 | 30.8 + 84.2 KB |
-| forges | 15 | 38 | 160 | 97 | 24 | 101.8 + 211.6 KB |
-| ai | 6 | 17 | 24 | 4 | 7 | 42.9 + 24.9 KB |
+| repository | 28 | 32 | 72 | 1 | 28 | 185.8 + 85.7 KB |
+| history | 10 | 18 | 25 | 0 | 17 | 14.5 + 141.2 KB |
+| diff | 9 | 12 | 12 | 0 | 4 | 6.1 + 105.7 KB |
+| merge | 11 | 13 | 12 | 1 | 7 | 30.8 + 84.2 KB |
+| forges | 15 | 38 | 160 | 97 | 20 | 101.8 + 211.6 KB |
+| ai | 6 | 17 | 24 | 4 | 6 | 42.9 + 24.9 KB |
 | worktrees | 7 | 6 | 27 | 2 | 7 | 9.1 + 38.7 KB |
 | terminal | 2 | 1 | 4 | 0 | 1 | 3.5 + 58.6 KB |
-| settings | 3 | 2 | 11 | 1 | 5 | 5.1 + 131.3 KB |
+| settings | 3 | 2 | 11 | 1 | 4 | 5.1 + 131.3 KB |
 | shell | 12 | 9 | 1 | 0 | 18 | 181 + 25 KB |
 | shared | 4 | 9 | 1 | 0 | 8 | 151.5 + 539 KB |
 
 _Commands without route: no dev-server route yet (`GAP`) or absent from the registry; desktop-only commands are not counted. Files without test: views and composables with no test file._
+
+_Weight: main chunk + lazy chunks, in KB, measured at commit `2d8177ed`._
+
+_Weights were measured at `2d8177ed`; the map was generated from `70220bdb` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
@@ -41,7 +45,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `components/BranchNameField.vue` | 130 | 2 | — | keep (proposed) |  |
 | `components/CloneModal.vue` | 418 | 1 | yes | rehome → sidebar (proposed) | Guess: adding a repository happens from the task sidebar. |
 | `components/CommandLogPanel.vue` | 246 | 1 | — | rehome → instrument (proposed) | Guess: seeing every git command run is control and visibility; could also be a palette entry. |
-| `components/DashboardView.vue` | 2614 | 1 | — | remove (proposed) | Loss of function, maintainer's decision: the repository view is no longer a destination and the centre always shows a task, so the dashboard's log, contributors and README panels have no v4 home in this proposal. Alternative: rehome to instrument as a repository overview. |
+| `components/DashboardView.vue` | 2614 | 1 | yes | remove (proposed) | Loss of function, maintainer's decision: the repository view is no longer a destination and the centre always shows a task, so the dashboard's log, contributors and README panels have no v4 home in this proposal. Alternative: rehome to instrument as a repository overview. |
 | `components/MonorepoPanel.vue` | 178 | 0 | — | remove (proposed) | Nothing imports it (ScopePicker took over). |
 | `components/RepoSidebar.vue` | 3669 | 1 | — | replace → the Files mode's changed-files list and commit form (proposed) | Guess: the sidebar slot goes to the task list; the changes and the commit form move into the task's Files mode. |
 | `components/RestackDialog.vue` | 149 | 1 | yes | keep (proposed) | Guess: stacks are a v4.4 topic; the dialog may join the merge surface since it embeds the merge preview. |
@@ -52,7 +56,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `components/StackBranchMenu.vue` | 116 | 1 | — | keep (proposed) |  |
 | `components/StackOnDialog.vue` | 99 | 1 | yes | keep (proposed) |  |
 | `components/StackOnHost.vue` | 32 | 1 | yes | keep (proposed) |  |
-| `components/StashManager.vue` | 553 | 1 | — | rehome → palette (proposed) |  |
+| `components/StashManager.vue` | 553 | 1 | yes | rehome → palette (proposed) |  |
 | `components/SubmodulePanel.vue` | 486 | 1 | — | rehome → palette (proposed) |  |
 | `components/TimeMachinePanel.vue` | 279 | 1 | — | rehome → instrument (proposed) | The restore points instrument. |
 | `components/TrackedIgnoredNotice.vue` | 228 | 1 | — | keep (proposed) | Follows the changed-files list. |
@@ -69,7 +73,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 
 | Composable | Lines | Importers | Test |
 | --- | --- | --- | --- |
-| `composables/useAbsorb.ts` | 507 | 1 | — |
+| `composables/useAbsorb.ts` | 507 | 1 | yes |
 | `composables/useAdventCard.ts` | 79 | 1 | yes |
 | `composables/useAiPromptPresets.ts` | 113 | 1 | — |
 | `composables/useArchivedBranches.ts` | 89 | 2 | — |
@@ -81,7 +85,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `composables/useCommitTemplates.ts` | 134 | 2 | yes |
 | `composables/useFileTree.ts` | 121 | 1 | yes |
 | `composables/useForcePush.ts` | 150 | 1 | yes |
-| `composables/useGitRepo.ts` | 2096 | 8 | — |
+| `composables/useGitRepo.ts` | 2096 | 8 | yes |
 | `composables/useIdentity.ts` | 175 | 4 | — |
 | `composables/usePinnedBranches.ts` | 91 | 3 | — |
 | `composables/useRepoPoller.ts` | 233 | 1 | yes |
@@ -92,7 +96,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `composables/useSnapshots.ts` | 102 | 4 | yes |
 | `composables/useStackActions.ts` | 148 | 7 | yes |
 | `composables/useStacks.ts` | 693 | 12 | yes |
-| `composables/useStacksFlow.ts` | 295 | 2 | — |
+| `composables/useStacksFlow.ts` | 295 | 1 | — |
 | `composables/useStashMessage.ts` | 136 | 2 | — |
 | `composables/useSyncAction.ts` | 154 | 1 | yes |
 | `composables/useTimeMachine.ts` | 238 | 4 | yes |
@@ -232,13 +236,13 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `composables/useBisectStatus.ts` | 174 | 1 | — |
 | `composables/useBlameContext.ts` | 167 | 1 | — |
 | `composables/useBranchPrSearch.ts` | 104 | 2 | yes |
-| `composables/useCommitActions.ts` | 462 | 1 | — |
+| `composables/useCommitActions.ts` | 462 | 1 | yes |
 | `composables/useCommitSearch.ts` | 216 | 2 | — |
 | `composables/useCommitSelection.ts` | 129 | 5 | yes |
 | `composables/useFileCompare.ts` | 103 | 1 | yes |
 | `composables/useFileHistoryCombine.ts` | 79 | 1 | yes |
 | `composables/useFileHistoryLists.ts` | 114 | 1 | yes |
-| `composables/useInteractiveRebase.ts` | 404 | 3 | — |
+| `composables/useInteractiveRebase.ts` | 404 | 3 | yes |
 | `composables/useReleaseNotes.ts` | 238 | 2 | — |
 | `composables/useSplitCommit.ts` | 241 | 3 | — |
 | `composables/useSquashSuggestion.ts` | 261 | 1 | — |
@@ -305,7 +309,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `components/CombinedDiffBody.vue` | 332 | 1 | yes | keep (proposed) |  |
 | `components/CombinedDiffView.vue` | 70 | 1 | — | keep (proposed) | Opened from the graph instrument, as today from the Git Tree. |
 | `components/CommitDiffViewer.vue` | 1239 | 2 | yes | keep (proposed) | Follows the graph instrument. |
-| `components/DiffViewer.vue` | 1808 | 3 | — | rehome → files (proposed) |  |
+| `components/DiffViewer.vue` | 1808 | 3 | yes | rehome → files (proposed) |  |
 | `components/FileExplorerPanel.vue` | 1150 | 1 | yes | rehome → files (proposed) |  |
 | `components/FileTreePane.vue` | 451 | 1 | yes | keep (proposed) | Follows the File Explorer into the Files mode. |
 | `components/FolderDiffTree.vue` | 513 | 0 | — | remove (proposed) | Nothing imports it; folder_diff has no other caller. |
@@ -388,7 +392,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `components/LlmTracePanel.vue` | 510 | 1 | yes | keep (proposed) | Guess: lodged inside the merge surface (v4.1) with the merge editor. |
 | `components/MergeApplyReport.vue` | 105 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
 | `components/MergeEditor.vue` | 2419 | 1 | yes | replace → the merge surface (v4.1) (proposed) |  |
-| `components/MergePreviewPanel.vue` | 845 | 3 | — | replace → the merge surface (v4.1) (proposed) |  |
+| `components/MergePreviewPanel.vue` | 845 | 3 | yes | replace → the merge surface (v4.1) (proposed) |  |
 | `components/MergeSuccessModal.vue` | 178 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
 | `components/RebaseProgressBanner.vue` | 383 | 1 | yes | rehome → integration (proposed) | Guess: an operation in progress is shown where the task is integrated. |
 | `components/ResolutionPreviewPanel.vue` | 140 | 1 | yes | replace → the merge surface (v4.1) (proposed) |  |
@@ -405,9 +409,9 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `composables/useConflictEditorSelection.ts` | 58 | 1 | yes |
 | `composables/useConflictHistory.ts` | 104 | 2 | yes |
 | `composables/useCustomAutomations.ts` | 174 | 2 | — |
-| `composables/useGitWand.ts` | 1330 | 4 | — |
+| `composables/useGitWand.ts` | 1330 | 4 | yes |
 | `composables/useHunkExplanation.ts` | 156 | 1 | yes |
-| `composables/useMergePreview.ts` | 450 | 7 | — |
+| `composables/useMergePreview.ts` | 450 | 7 | yes |
 | `composables/useMergeRisk.ts` | 157 | 1 | — |
 | `composables/useResolutionMemory.ts` | 240 | 3 | — |
 | `composables/useResolutionSelection.ts` | 207 | 3 | yes |
@@ -472,7 +476,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `components/PrDetailView.vue` | 3599 | 1 | — | rehome → instrument (proposed) | PR & CI instrument. |
 | `components/PrInlineDiff.vue` | 1617 | 2 | yes | keep (proposed) | Follows the PR view. |
 | `components/PrIntelligencePanel.vue` | 1182 | 2 | — | keep (proposed) | Follows the PR view. |
-| `components/PrListSidebar.vue` | 877 | 1 | — | rehome → instrument (proposed) | Guess: the PR state of a task shows in its sidebar row; the list of the repository's other PRs stays in the PR & CI instrument. |
+| `components/PrListSidebar.vue` | 877 | 1 | yes | rehome → instrument (proposed) | Guess: the PR state of a task shows in its sidebar row; the list of the repository's other PRs stays in the PR & CI instrument. |
 | `components/PrReactions.vue` | 269 | 2 | — | keep (proposed) |  |
 | `components/PrReviewModal.vue` | 320 | 2 | — | keep (proposed) |  |
 | `components/PullRequestPanel.vue` | 1402 | 0 | — | remove (proposed) | Nothing imports it (PrDetailView took over). |
@@ -491,9 +495,9 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `composables/forge/GiteaProvider.ts` | 237 | 2 | yes |
 | `composables/forge/index.ts` | 10 | 0 | — |
 | `composables/forge/types.ts` | 337 | 19 | — |
-| `composables/forge/useForge.ts` | 157 | 9 | — |
+| `composables/forge/useForge.ts` | 157 | 9 | yes |
 | `composables/issueLister.ts` | 21 | 1 | yes |
-| `composables/useAccounts.ts` | 258 | 4 | — |
+| `composables/useAccounts.ts` | 258 | 4 | yes |
 | `composables/useAzureAuth.ts` | 30 | 1 | — |
 | `composables/useCreateIssue.ts` | 1149 | 6 | yes |
 | `composables/useCredentials.ts` | 184 | 1 | — |
@@ -512,7 +516,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `composables/useLaunchpadWip.ts` | 34 | 1 | yes |
 | `composables/usePrAttachments.ts` | 328 | 2 | yes |
 | `composables/usePrCache.ts` | 371 | 2 | yes |
-| `composables/usePrDescription.ts` | 457 | 2 | — |
+| `composables/usePrDescription.ts` | 457 | 2 | yes |
 | `composables/usePrHunkCritique.ts` | 154 | 1 | — |
 | `composables/usePrPanel.ts` | 2155 | 7 | yes |
 | `composables/usePrReviewKeymap.ts` | 69 | 2 | yes |
@@ -737,7 +741,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `composables/commitReviewState.ts` | 377 | 2 | yes |
 | `composables/prAiLocale.ts` | 26 | 8 | yes |
 | `composables/prAnnotations.ts` | 124 | 4 | yes |
-| `composables/useAIProvider.ts` | 936 | 39 | — |
+| `composables/useAIProvider.ts` | 936 | 39 | yes |
 | `composables/useAiApiKey.ts` | 332 | 3 | yes |
 | `composables/useAiExtraContext.ts` | 39 | 4 | yes |
 | `composables/useAiTemplates.ts` | 224 | 10 | yes |
@@ -931,7 +935,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | Composable | Lines | Importers | Test |
 | --- | --- | --- | --- |
 | `composables/useScheduler.ts` | 196 | 1 | — |
-| `composables/useSettings.ts` | 770 | 43 | — |
+| `composables/useSettings.ts` | 770 | 43 | yes |
 
 ### Other modules
 
@@ -979,10 +983,10 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `components/FolderPicker.vue` | 586 | 1 | yes | rehome → sidebar (proposed) | Guess: opening a repository adds it to the task sidebar. |
 | `components/HelpView.vue` | 585 | 1 | — | rehome → palette (proposed) | Guess: help opens from the palette rather than the dock. |
 | `components/RepoTabBar.vue` | 194 | 0 | — | replace → the task sidebar (proposed) | Nothing imports it today. |
-| `components/UpdateModal.vue` | 357 | 2 | — | keep (proposed) |  |
+| `components/UpdateModal.vue` | 357 | 1 | — | keep (proposed) |  |
 | `components/header/HeaderLogo.vue` | 49 | 1 | — | remove (proposed) | Guess: the header it sits in goes; the task sidebar carries no logo. |
 | `components/header/RepoTabStrip.vue` | 1203 | 1 | — | replace → the task sidebar (proposed) |  |
-| `components/header/SearchPalette.vue` | 436 | 2 | — | rehome → palette (proposed) | It is the palette; it gains stash, tags, submodules, bisect, release notes, new issue. |
+| `components/header/SearchPalette.vue` | 436 | 1 | — | rehome → palette (proposed) | It is the palette; it gains stash, tags, submodules, bisect, release notes, new issue. |
 | `components/header/SearchTrigger.vue` | 110 | 1 | — | rehome → sidebar (proposed) | Guess: the palette's visible entry point moves to the sidebar. |
 
 ### Composables
@@ -1058,7 +1062,7 @@ _Commands without route: no dev-server route yet (`GAP`) or absent from the regi
 | `locales/pt-BR.ts` | 3305 | 1 | — |
 | `locales/zh-CN.ts` | 3314 | 1 | — |
 | `utils/backend-core.ts` | 327 | 8 | — |
-| `utils/backend.ts` | 5334 | 177 | — |
+| `utils/backend.ts` | 5334 | 175 | yes |
 | `utils/commandRegistry.ts` | 873 | 0 | yes |
 | `utils/commandRegistryParse.ts` | 261 | 0 | — |
 | `utils/concurrentMap.ts` | 63 | 2 | yes |
@@ -1111,7 +1115,7 @@ _Declared with `#[tauri::command]` but not in `generate_handler!`._
 
 ## `shared` files that break the rule
 
-_A file belongs in `shared` only when at least two domains other than `shell` import it. This list is a report, not a failure. Files loaded through one loader or read only by tests (the locale dictionaries, the command registry) are expected here; each carries its reason as a comment in `map/domains.mjs`._
+_A file belongs in `shared` only when at least two domains other than `shell` import it. This list is a report, not a failure. Expected here: files loaded through one loader or read only by tests (the locale dictionaries, the command registry), files that are part of `BaseModal` or `useSafeHtml`, and files registered globally, like the `v-tooltip` directive; each carries its reason as a comment in `map/domains.mjs`._
 
 - `components/ModalCloseButton.vue`
 - `directives/tooltip.ts`

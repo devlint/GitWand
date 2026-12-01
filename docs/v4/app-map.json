@@ -1,5 +1,5 @@
 {
- "generatedFrom": "2d8177ed",
+ "generatedFrom": "70220bdb",
  "domains": {
   "repository": {
    "title": "Repository & status",
@@ -91,7 +91,7 @@
      "path": "components/DashboardView.vue",
      "kind": "component",
      "loc": 2614,
-     "test": false,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue"
@@ -255,7 +255,7 @@
      "path": "components/StashManager.vue",
      "kind": "component",
      "loc": 553,
-     "test": false,
+     "test": true,
      "eager": [],
      "lazy": [
       "App.vue"
@@ -435,7 +435,7 @@
      "path": "composables/useAbsorb.ts",
      "kind": "composable",
      "loc": 507,
-     "test": false,
+     "test": true,
      "eager": [
       "components/RepoSidebar.vue"
      ],
@@ -562,7 +562,7 @@
      "path": "composables/useGitRepo.ts",
      "kind": "composable",
      "loc": 2096,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue",
       "components/AppDock.vue",
@@ -1513,7 +1513,7 @@
     "others": 11,
     "commands": 72,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 32,
+    "filesWithoutTest": 28,
     "loc": 22408
    },
    "importsFrom": {
@@ -1759,7 +1759,7 @@
      "path": "composables/useCommitActions.ts",
      "kind": "composable",
      "loc": 462,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue"
      ],
@@ -1824,7 +1824,7 @@
      "path": "composables/useInteractiveRebase.ts",
      "kind": "composable",
      "loc": 404,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue",
       "components/RebaseEditor.vue",
@@ -2149,7 +2149,7 @@
     "others": 5,
     "commands": 25,
     "commandsWithoutRoute": 0,
-    "filesWithoutTest": 19,
+    "filesWithoutTest": 17,
     "loc": 13763
    },
    "importsFrom": {
@@ -2238,7 +2238,7 @@
      "path": "components/DiffViewer.vue",
      "kind": "component",
      "loc": 1808,
-     "test": false,
+     "test": true,
      "eager": [
       "components/FileExplorerPanel.vue",
       "components/SplitCommitModal.vue"
@@ -2760,7 +2760,7 @@
     "others": 17,
     "commands": 12,
     "commandsWithoutRoute": 0,
-    "filesWithoutTest": 5,
+    "filesWithoutTest": 4,
     "loc": 9670
    },
    "importsFrom": {
@@ -2858,7 +2858,7 @@
      "path": "components/MergePreviewPanel.vue",
      "kind": "component",
      "loc": 845,
-     "test": false,
+     "test": true,
      "eager": [
       "components/MergeBackDialog.vue",
       "components/RestackDialog.vue"
@@ -3024,7 +3024,7 @@
      "path": "composables/useGitWand.ts",
      "kind": "composable",
      "loc": 1330,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue",
       "components/FileList.vue",
@@ -3047,7 +3047,7 @@
      "path": "composables/useMergePreview.ts",
      "kind": "composable",
      "loc": 450,
-     "test": false,
+     "test": true,
      "eager": [
       "components/MergeBackDialog.vue",
       "components/MergePreviewPanel.vue",
@@ -3328,7 +3328,7 @@
     "others": 11,
     "commands": 12,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 10,
+    "filesWithoutTest": 7,
     "loc": 10107
    },
    "importsFrom": {
@@ -3513,7 +3513,7 @@
      "path": "components/PrListSidebar.vue",
      "kind": "component",
      "loc": 877,
-     "test": false,
+     "test": true,
      "eager": [
       "components/RepoSidebar.vue"
      ],
@@ -3704,7 +3704,7 @@
      "path": "composables/forge/useForge.ts",
      "kind": "composable",
      "loc": 157,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue",
       "components/DashboardView.vue",
@@ -3732,7 +3732,7 @@
      "path": "composables/useAccounts.ts",
      "kind": "composable",
      "loc": 258,
-     "test": false,
+     "test": true,
      "eager": [
       "components/SettingsAccountsTab.vue",
       "composables/forge/types.ts",
@@ -3942,7 +3942,7 @@
      "path": "composables/usePrDescription.ts",
      "kind": "composable",
      "loc": 457,
-     "test": false,
+     "test": true,
      "eager": [
       "components/PrCreateView.vue",
       "components/PrDetailView.vue"
@@ -5477,7 +5477,7 @@
     "others": 14,
     "commands": 160,
     "commandsWithoutRoute": 97,
-    "filesWithoutTest": 24,
+    "filesWithoutTest": 20,
     "loc": 29343
    },
    "importsFrom": {
@@ -5687,7 +5687,7 @@
      "path": "composables/useAIProvider.ts",
      "kind": "composable",
      "loc": 936,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue",
       "components/AppHeader.vue",
@@ -6105,7 +6105,7 @@
     "others": 3,
     "commands": 24,
     "commandsWithoutRoute": 4,
-    "filesWithoutTest": 7,
+    "filesWithoutTest": 6,
     "loc": 6833
    },
    "importsFrom": {
@@ -6797,7 +6797,7 @@
      "path": "composables/useSettings.ts",
      "kind": "composable",
      "loc": 770,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue",
       "components/AppDock.vue",
@@ -6964,7 +6964,7 @@
     "others": 2,
     "commands": 11,
     "commandsWithoutRoute": 1,
-    "filesWithoutTest": 5,
+    "filesWithoutTest": 4,
     "loc": 7718
    },
    "importsFrom": {
@@ -7816,7 +7816,7 @@
      "path": "utils/backend.ts",
      "kind": "other",
      "loc": 5334,
-     "test": false,
+     "test": true,
      "eager": [
       "App.vue",
       "components/AgentSessionsPanel.vue",
