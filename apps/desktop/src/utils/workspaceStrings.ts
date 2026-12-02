@@ -75,6 +75,20 @@ export function tw(key: WorkspaceKey, ...args: Array<string | number>): string {
   });
 }
 
+/**
+ * A count in the UI language's plural form: `one` where its plural rules say
+ * so (English 1; French 0 and 1), `other` otherwise. Both take the count as `{0}`.
+ */
+export function twCount(n: number, one: WorkspaceKey, other: WorkspaceKey): string {
+  let form: Intl.LDMLPluralRule = n === 1 ? "one" : "other";
+  try {
+    form = new Intl.PluralRules(locale.value).select(n);
+  } catch {
+    // An unknown locale tag: the English rule above.
+  }
+  return tw(form === "one" ? one : other, n);
+}
+
 /** Non-empty parts joined with the language's own separator (", " or "，"). */
 export function twJoin(parts: readonly string[]): string {
   return parts.filter(Boolean).join(tw("status.sep"));

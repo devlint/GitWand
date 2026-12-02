@@ -47,6 +47,10 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   // same branch through helpers (`gh_list_prs_inner` and friends), and finding
   // them means following call chains this audit did not undertake. Treat an
   // absent `cliPathOnly` on a forge command as "not checked", not as "agrees".
+  agent_permission_answer: { route: "/api/agent-permission-answer" },
+  agent_permissions_attach: { route: "/api/agent-permissions-attach" },
+  agent_permissions_detach: { route: "/api/agent-permissions-detach" },
+  agent_permissions_pending: { route: "/api/agent-permissions-pending" },
   ai_allowed_endpoints: { route: "/api/ai-allowed-endpoints" },
   ai_api_key_hint: { route: "/api/ai-api-key" },
   ai_api_key_set: { route: "/api/ai-api-key" },

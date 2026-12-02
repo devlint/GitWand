@@ -20,7 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
-import { MAX_HOOK_BODY, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
+import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
@@ -643,7 +643,6 @@ const AGENT_HOOK_TOKEN = randomBytes(32).toString("hex");
 const AGENT_HOOK_INSTANCE = randomBytes(8).toString("hex");
 const AGENT_HOOK_MAX_CONNECTIONS = 32;
 const AGENT_HOOK_DEADLINE_MS = 2000;
-let agentHookConnections = 0;
 /** Open `GET /api/agent-hook-events` streams. */
 const agentHookStreams = new Set();
 
@@ -669,59 +668,49 @@ function emitAgentHook(event) {
   }
 }
 
-/** POST /hook: answer first (a slow stream must not hold the hook's curl), then emit. */
-function handleAgentHook(req, res, url) {
-  if (agentHookConnections >= AGENT_HOOK_MAX_CONNECTIONS) {
-    req.socket.destroy();
-    return;
+/** A permission request event (`agent-permission` in Tauri): a named frame on the same stream. */
+function emitPermission(event) {
+  const frame = `event: permission\ndata: ${JSON.stringify(event)}\n\n`;
+  for (const res of agentHookStreams) {
+    if (!res.writableEnded) res.write(frame);
   }
-  agentHookConnections++;
-  res.on("close", () => { agentHookConnections--; });
-  const base = {
-    method: req.method,
-    // The raw request target, as Rust compares it: `/hook?x` is a 404.
-    path: req.url,
-    headers: req.headers,
-    token: AGENT_HOOK_TOKEN,
-    remoteAddress: req.socket.remoteAddress,
-  };
-  const answer = (outcome) => {
-    res.writeHead(outcome.status, { "Content-Length": "0", Connection: "close" });
-    res.end();
-    if (outcome.event) emitAgentHook(outcome.event);
-  };
-  // Method, path, token and headers first (a stand-in body that always parses).
-  const pre = devHookOutcome({ ...base, body: "{}" });
-  if (pre.status !== 204) return answer(pre);
-  const declared = req.headers["content-length"];
-  if (declared === undefined) return answer({ status: 411 });
-  if (!/^\+?\d+$/.test(declared)) return answer({ status: 400 });
-  const len = Number(declared);
-  // Authenticated, so the transition is real; the body is never read.
-  if (len > MAX_HOOK_BODY) return answer(devHookOutcome({ ...base, contentLength: len }));
-  const chunks = [];
-  let got = 0;
-  let done = false;
-  const timer = setTimeout(() => {
-    if (done) return;
-    done = true;
-    answer({ status: 408 });
-  }, AGENT_HOOK_DEADLINE_MS);
-  req.on("data", (c) => {
-    got += c.length;
-    if (got <= len) chunks.push(c);
-  });
-  req.on("end", () => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    answer(devHookOutcome({ ...base, body: Buffer.concat(chunks).subarray(0, len) }));
-  });
-  req.on("error", () => {
-    done = true;
-    clearTimeout(timer);
+}
+
+// Held PermissionRequest hooks (agent_permissions.rs), with lib.rs's 1 s ticker.
+// Nothing survives a dev-server restart: the front's instance check reloads.
+const permissionHub = createDevPermissionHub(emitPermission);
+startDevPermissionTicker(permissionHub);
+
+/** The answer route's body limit: a request id, a decision and a 500-char reason fit easily. */
+const AGENT_PERMISSION_ANSWER_MAX_BODY = 64 * 1024;
+
+/**
+ * The body as one Buffer, or `{ tooLarge: true }` past `max` bytes (the rest
+ * is drained, not kept). Decoded once by the caller, never per chunk.
+ */
+function readCappedBody(req, max) {
+  return new Promise((resolvePromise) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size <= max) chunks.push(c);
+    });
+    req.on("end", () => resolvePromise(size > max ? { tooLarge: true } : { bytes: Buffer.concat(chunks) }));
+    // A broken upload reads as empty: the route then answers 400 (no requestId).
+    req.on("error", () => resolvePromise({ bytes: Buffer.alloc(0) }));
   });
 }
+
+/** POST /hook: the logic lives in dev-agent-hooks.mjs (`createDevHookHandler`). */
+const handleAgentHook = createDevHookHandler({
+  token: AGENT_HOOK_TOKEN,
+  hub: permissionHub,
+  emit: emitAgentHook,
+  configDir: () => devClaudeConfigDir(),
+  maxConnections: AGENT_HOOK_MAX_CONNECTIONS,
+  deadlineMs: AGENT_HOOK_DEADLINE_MS,
+});
 
 /**
  * Environment passed when spawning the `claude` CLI. We strip API-key env
@@ -11811,6 +11800,46 @@ async function handleRequest(req, res) {
       req.on("close", () => agentHookStreams.delete(res));
       return;
     }
+    // Permission requests (agent_permissions.rs commands).
+    if (url.pathname === "/api/agent-permissions-attach" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      req.resume();
+      permissionHub.attach();
+      return jsonResponse(req, res, null);
+    }
+    // Also the `pagehide` beacon (`navigator.sendBeacon`, no body): a beacon
+    // POST carries the page's Origin, so the check below passes for the app
+    // and refuses any other page. The body, if any, is ignored.
+    if (url.pathname === "/api/agent-permissions-detach" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      req.resume();
+      permissionHub.detach(Date.now());
+      return jsonResponse(req, res, null);
+    }
+    if (url.pathname === "/api/agent-permissions-pending" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
+      return jsonResponse(req, res, permissionHub.pending());
+    }
+    if (url.pathname === "/api/agent-permission-answer" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      const read = await readCappedBody(req, AGENT_PERMISSION_ANSWER_MAX_BODY);
+      if (read.tooLarge) return jsonResponse(req, res, { error: "Body too large" }, 413);
+      let body;
+      try {
+        body = read.bytes.length ? JSON.parse(read.bytes.toString("utf8")) : {};
+      } catch {
+        return jsonResponse(req, res, { error: "Invalid JSON body" }, 400);
+      }
+      const { requestId, decision, reason } = body ?? {};
+      if (typeof requestId !== "string" || (reason != null && typeof reason !== "string")) {
+        return jsonResponse(req, res, { error: "requestId (string) and an optional reason (string) are required" }, 400);
+      }
+      try {
+        return jsonResponse(req, res, permissionHub.answerCommand(requestId, decision, reason ?? undefined));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, 400);
+      }
+    }
     if (url.pathname === "/api/claude-hooks-status" && req.method === "GET") {
       return jsonResponse(req, res, devClaudeHooksStatus(devClaudeConfigDir()));
     }
@@ -11879,6 +11908,8 @@ async function handleRequest(req, res) {
       proc.onExit(({ exitCode }) => {
         if (!res.writableEnded) res.write(`data: ${JSON.stringify({ eof: true, code: exitCode ?? null })}\n\n`);
         devPtys.delete(id);
+        // Its permission requests can no longer be answered in its terminal.
+        permissionHub.sessionExited(id);
       });
       let ptyCwd = null;
       try { ptyCwd = realpathSync.native(cwd); } catch (_) {}
@@ -11929,6 +11960,8 @@ async function handleRequest(req, res) {
       proc.onExit(({ exitCode }) => {
         if (!res.writableEnded) res.write(`data: ${JSON.stringify({ eof: true, code: exitCode ?? null })}\n\n`);
         devPtys.delete(id);
+        // Its permission requests can no longer be answered in its terminal.
+        permissionHub.sessionExited(id);
       });
       devPtys.set(id, { proc, cwd: spec.cwd });
       req.on("close", () => { try { proc.kill(); } catch (_) {} devPtys.delete(id); });

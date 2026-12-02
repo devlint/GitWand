@@ -35,6 +35,10 @@ import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
+import PermissionCard from "./PermissionCard.vue";
+import RequestsPanel from "./RequestsPanel.vue";
+import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
+import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
@@ -180,6 +184,43 @@ function reportLaunchError(type: TerminalTabType, err: unknown) {
   const name = AGENT_NAMES[type];
   reportError(name ? t("terminal.agentOpenFailed", name()) : errorText(err));
 }
+
+// ─── Permission requests: a card in the tab that asked, the Requests panel ──
+const permissions = startPermissionRequests({
+  locate(sessionId) {
+    const at = sessions.tabBySession(sessionId);
+    return at ? { scope: at.scope, tabId: at.tab.id } : null;
+  },
+});
+/** The agent a card names: what the tab has seen run, else Claude Code (the only agent with this hook). */
+function agentNameOf(r: PendingRequest): string {
+  const tab = r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId);
+  const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
+  return name ? name() : tw("perm.agent");
+}
+const perm = usePermissionUi({
+  store: permissions,
+  groups: () => groups.value,
+  selectedRepo: () => selected.value?.repoPath ?? null,
+  shownTab: () => (hooksTab.value ? { path: hooksTab.value.path, tabId: hooksTab.value.tab.id } : null),
+  agentName: agentNameOf,
+  select: (path, repoPath) => tasks.select(path, { repoPath }),
+  activate(scope, tabId) {
+    if (!tabsOf(scope).some((x) => x.id === tabId)) return;
+    sessions.setActive(scope, tabId);
+    sessions.markRead(scope, tabId);
+  },
+  defaultReason: () => tw("perm.defaultReason"),
+  onError: () => reportError(tw("perm.failed")),
+});
+const permAnswers = perm.answers;
+const tabRequests = perm.tabRequests;
+const panelRequests = perm.panelRequests;
+const showRequests = perm.open;
+onBeforeUnmount(() => {
+  permissions.stop();
+  perm.stop();
+});
 
 /** Opens a session in the selected task's worktree (launcher, Cmd+T). */
 async function launch(type?: TerminalTabType) {
@@ -521,7 +562,10 @@ async function backToClassic() {
       :summaries="summaries"
       :waiting-first="waitingFirst.on.value"
       :now="waitingNow"
+      :request-count="perm.requestCount.value"
+      :requests-open="showRequests"
       @toggle-waiting-first="waitingFirst.toggle"
+      @requests="perm.toggle"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
       @close-repo="closeRepo"
@@ -577,6 +621,18 @@ async function backToClassic() {
           @not-now="afterHooksChoice(hooksConsent.notNow)"
           @never="afterHooksChoice(hooksConsent.never)"
         />
+        <div v-if="tabRequests.length > 0" class="ws-perms">
+          <PermissionCard
+            v-for="(r, i) in tabRequests"
+            :key="r.requestId"
+            :request="r"
+            :position="i"
+            :agent-name="agentNameOf(r)"
+            :busy="permAnswers.busy.value.has(r.requestId)"
+            :stale="permAnswers.stale.value.has(r.requestId)"
+            @answer="(decision, reason) => void perm.send(r, decision, reason)"
+          />
+        </div>
         <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
         <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">
           <TerminalSurface
@@ -593,6 +649,17 @@ async function backToClassic() {
           />
         </div>
       </template>
+      <RequestsPanel
+        v-if="showRequests && panelRequests.length > 0"
+        :requests="panelRequests"
+        :label-of="perm.labelOf"
+        :now="waitingNow"
+        :busy="permAnswers.busy.value"
+        :stale="permAnswers.stale.value"
+        @answer="perm.answerById"
+        @go="perm.goTo"
+        @close="perm.open.value = false"
+      />
     </main>
 
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
@@ -669,10 +736,17 @@ async function backToClassic() {
   background: var(--color-accent-soft);
 }
 .ws-centre {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+/* The terminal keeps at least half the height under a stack of cards. */
+.ws-perms {
+  flex: none;
+  max-height: 50%;
+  overflow-y: auto;
 }
 .ws-error {
   display: flex;

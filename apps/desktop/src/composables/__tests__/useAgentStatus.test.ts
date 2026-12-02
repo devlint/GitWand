@@ -20,6 +20,7 @@ import {
   applyTitleToTab,
   onStatusChange,
   startAgentStatus,
+  noteAnswered,
   __resetAgentStatusForTests,
   type StatusChange,
 } from "../useAgentStatus";
@@ -57,6 +58,19 @@ describe("useAgentStatus", () => {
     handleHookEvent({ sessionId: 50, event: "SessionStart" }, 1000);
     expect(shell.agentSeen).toBe("claude");
     expect(shell.status).toBe("idle");
+  });
+
+  it("noteAnswered turns a blocked tab to working without an event", () => {
+    handleHookEvent({ sessionId: 42, event: "PermissionRequest", toolName: "Bash" });
+    expect(tab.status).toBe("blocked");
+    changes.length = 0;
+    noteAnswered(42);
+    expect(tab.status).toBe("working");
+    expect(tab.statusSource).toBe("hook");
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ prev: "blocked", event: null });
+    noteAnswered(42);
+    expect(changes).toHaveLength(1);
   });
 
   it("applies an event that arrived before the tab had its session id", async () => {

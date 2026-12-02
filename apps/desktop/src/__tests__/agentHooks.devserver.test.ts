@@ -7,6 +7,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -16,8 +17,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { normalizeAgentHook, onAgentHook } from "../utils/backend-agent";
+import { createServer, type Server } from "node:http";
+import { createConnection, type AddressInfo } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { agentPermissionsDetachOnUnload, normalizeAgentHook, onAgentHook, onAgentPermission } from "../utils/backend-agent";
 // @ts-expect-error plain .mjs module shared with dev-server.mjs
 import * as hooks from "../../dev-agent-hooks.mjs";
 
@@ -58,6 +61,11 @@ describe("hook command", () => {
     expect(Object.keys(h)).toEqual(HOOK_EVENTS);
     expect(h.PreToolUse[0].matcher).toBe("*");
     expect(h.PostToolUse[0].matcher).toBe("*");
+    // A failed tool: fire-and-forget, as PostToolUse.
+    expect(h.PostToolUseFailure).toEqual([
+      { matcher: "*", hooks: [{ type: "command", command: devHookCommand("PostToolUseFailure"), timeout: 5 }] },
+    ]);
+    expect(devHookCommand("PostToolUseFailure")).toContain("curl -s -m 2 -o /dev/null");
     expect(h.Stop[0].matcher).toBeUndefined();
     expect(h.Stop[0].hooks[0].timeout).toBe(5);
   });
@@ -207,6 +215,16 @@ describe("Claude hooks install (temp dirs)", () => {
     expect(devClaudeHooksStatus(d).state).toBe("outdated");
     devClaudeHooksRemove(d);
     expect(JSON.parse(read(d))).toEqual({ hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } });
+  });
+
+  it("an install from before PostToolUseFailure is outdated, install adds it", () => {
+    const d = tmp();
+    const h = devGitwandHooks();
+    delete h.PostToolUseFailure;
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ hooks: h }));
+    expect(devClaudeHooksStatus(d).state).toBe("outdated");
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    expect(JSON.parse(read(d)).hooks).toEqual(devGitwandHooks());
   });
 
   it("a changed timeout or matcher is outdated, install repairs it", () => {
@@ -369,11 +387,13 @@ describe("event shape", () => {
 describe("dev event stream after a dev-server restart", () => {
   class FakeSource {
     static last: FakeSource;
+    static opened = 0;
     onmessage: ((m: { data: string }) => void) | null = null;
     listeners: Record<string, (m: { data: string }) => void> = {};
     closed = false;
     constructor(public url: string) {
       FakeSource.last = this;
+      FakeSource.opened++;
     }
     addEventListener(name: string, cb: (m: { data: string }) => void) {
       this.listeners[name] = cb;
@@ -387,7 +407,20 @@ describe("dev event stream after a dev-server restart", () => {
     hook(ev: object) {
       this.onmessage?.({ data: JSON.stringify(ev) });
     }
+    permission(ev: object) {
+      this.listeners.permission?.({ data: JSON.stringify(ev) });
+    }
   }
+  const added = (id: string) => ({
+    kind: "added",
+    request: {
+      requestId: id,
+      sessionId: 3,
+      toolName: "Bash",
+      summary: { text: "ls", detail: null, lineCount: null, truncated: false },
+      receivedAt: 1,
+    },
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -415,6 +448,90 @@ describe("dev event stream after a dev-server restart", () => {
     off();
     expect(src.closed).toBe(true);
     warn.mockRestore();
+  });
+
+  it("hook events and permission events share one stream, closed when both left", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("EventSource", FakeSource);
+    const before = FakeSource.opened;
+    const hooks: unknown[] = [];
+    const perms: unknown[] = [];
+    const offHook = await onAgentHook((ev) => hooks.push(ev));
+    const offPerm = await onAgentPermission((e) => perms.push(e));
+    expect(FakeSource.opened - before).toBe(1);
+    const src = FakeSource.last;
+    expect(src.url).toMatch(/\/api\/agent-hook-events$/);
+    src.instance("a1");
+    src.hook({ sessionId: 3, event: "Stop" });
+    src.permission(added("r1"));
+    src.permission({ kind: "resolved", requestId: "r1", by: "terminal" });
+    expect(hooks).toEqual([{ sessionId: 3, event: "Stop" }]);
+    expect(perms).toEqual([added("r1"), { kind: "resolved", requestId: "r1", by: "terminal" }]);
+    // A malformed frame is dropped, for each kind.
+    src.onmessage?.({ data: "{ nope" });
+    src.listeners.permission?.({ data: "{ nope" });
+    expect([hooks.length, perms.length]).toEqual([1, 2]);
+    offHook();
+    offHook(); // twice: no effect on the other subscriber
+    expect(src.closed).toBe(false);
+    src.permission(added("r2"));
+    expect(perms).toHaveLength(3);
+    offPerm();
+    expect(src.closed).toBe(true);
+    // A new subscriber opens a new stream.
+    const offAgain = await onAgentPermission(() => {});
+    expect(FakeSource.opened - before).toBe(2);
+    expect(FakeSource.last).not.toBe(src);
+    offAgain();
+  });
+
+  it("the staleness rule holds for permission events on the shared stream", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("EventSource", FakeSource);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const perms: unknown[] = [];
+    const hooks: unknown[] = [];
+    const offPerm = await onAgentPermission((e) => perms.push(e));
+    const offHook = await onAgentHook((e) => hooks.push(e));
+    const src = FakeSource.last;
+    src.instance("a1");
+    src.permission(added("r1"));
+    src.instance("b2");
+    src.permission(added("r2"));
+    src.hook({ sessionId: 3, event: "Stop" });
+    expect(perms).toEqual([added("r1")]);
+    expect(hooks).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    offPerm();
+    offHook();
+    warn.mockRestore();
+  });
+
+  it("a subscriber that throws does not keep the frame from the other", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("EventSource", FakeSource);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const got: unknown[] = [];
+    const offA = await onAgentHook(() => {
+      throw new Error("boom");
+    });
+    const offB = await onAgentHook((ev) => got.push(ev));
+    FakeSource.last.hook({ sessionId: 1, event: "Stop" });
+    expect(got).toEqual([{ sessionId: 1, event: "Stop" }]);
+    expect(error).toHaveBeenCalledTimes(1);
+    offA();
+    offB();
+    error.mockRestore();
+  });
+
+  it("the detach beacon goes to the detach route in dev:web", () => {
+    vi.stubGlobal("window", {});
+    const sendBeacon = vi.fn(() => true);
+    vi.stubGlobal("navigator", { sendBeacon });
+    expect(agentPermissionsDetachOnUnload()).toBe(true);
+    expect(sendBeacon).toHaveBeenCalledWith("http://localhost:3001/api/agent-permissions-detach");
+    vi.stubGlobal("navigator", {});
+    expect(agentPermissionsDetachOnUnload()).toBe(false);
   });
 });
 
@@ -450,6 +567,670 @@ describe("launch settings file", () => {
     const d = tmp();
     writeFileSync(join(d, "f"), "x");
     expect(devLaunchSettingsPath(join(d, "f", "sub"))).toBeNull();
+  });
+});
+
+// ── Permission requests (mirror of agent_permissions.rs / agent_hooks.rs) ────
+
+const {
+  devSummarize,
+  devDecisionJson,
+  devCanonical,
+  devParseJson,
+  devHasForeignPermissionHook,
+  devHasForeignPermissionHookCached,
+  createDevPermissionHub,
+  createDevHookHandler,
+  startDevPermissionTicker,
+  PERMISSION_MAX_BODY,
+} = hooks;
+
+const ALLOW = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
+
+describe("PermissionRequest hook", () => {
+  it("is the global constraints command, matcher *, timeout 3610, between PreToolUse and PostToolUse", () => {
+    expect(devHookCommand("PermissionRequest")).toBe(
+      `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -f -m 3600 -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: PermissionRequest" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`,
+    );
+    expect(HOOK_EVENTS).toEqual([
+      "SessionStart",
+      "UserPromptSubmit",
+      "PreToolUse",
+      "PermissionRequest",
+      "PostToolUse",
+      "PostToolUseFailure",
+      "Notification",
+      "Stop",
+      "SessionEnd",
+    ]);
+    const g = devGitwandHooks().PermissionRequest;
+    expect(g).toEqual([
+      { matcher: "*", hooks: [{ type: "command", command: devHookCommand("PermissionRequest"), timeout: 3610 }] },
+    ]);
+  });
+});
+
+describe("permission summary", () => {
+  it("summarizes Bash, file tools, web tools, MCP and the rest like Rust", () => {
+    expect(devSummarize("Bash", { command: "npm i", description: "Install" }, null)).toEqual({
+      text: "npm i",
+      detail: "Install",
+      truncated: false,
+      lineCount: null,
+    });
+    for (const tool of ["Edit", "MultiEdit", "Write", "NotebookEdit"]) {
+      expect(devSummarize(tool, { file_path: "/r/src/a.ts" }, "/r").text).toBe("src/a.ts");
+      expect(devSummarize(tool, { file_path: "/other/a.ts" }, "/r").text).toBe("/other/a.ts");
+    }
+    expect(devSummarize("NotebookEdit", { notebook_path: "/r/n.ipynb" }, "/r").text).toBe("n.ipynb");
+    expect(devSummarize("Write", { file_path: "/r/a", content: "l\n".repeat(12) }, "/r")).toEqual({
+      text: "a",
+      detail: null,
+      truncated: false,
+      lineCount: 12,
+    });
+    expect(devSummarize("WebFetch", { url: "https://x.dev" }, null).text).toBe("https://x.dev");
+    expect(devSummarize("WebSearch", { query: "rust" }, null).text).toBe("rust");
+    expect(devSummarize("mcp__srv__do", { b: 1, a: 2 }, null)).toEqual({
+      text: "srv · do",
+      detail: '{"a":2,"b":1}',
+      truncated: false,
+      lineCount: null,
+    });
+    expect(devSummarize("Glob", { pattern: "*.rs", path: "/x" }, null).text).toBe('{"path":"/x","pattern":"*.rs"}');
+  });
+
+  it("caps in chars, not UTF-16 units, and flags the cut", () => {
+    const s = devSummarize("Bash", { command: "é".repeat(16_385) }, null);
+    expect(Array.from(s.text)).toHaveLength(16_384);
+    expect(s.truncated).toBe(true);
+    const emoji = devSummarize("Bash", { command: "😀".repeat(16_384) }, null);
+    expect(emoji.truncated).toBe(false);
+    const d = devSummarize("Bash", { command: "ls", description: "d".repeat(5_000) }, null);
+    expect(d.detail).toHaveLength(4_096);
+    expect(d.truncated).toBe(true);
+    const j = devSummarize("Glob", { pattern: "x".repeat(5_000) }, null);
+    expect(j.text).toHaveLength(4_096);
+    expect(j.truncated).toBe(true);
+  });
+
+  it("counts lines as Rust's str::lines", () => {
+    const lc = (content: string) => devSummarize("Write", { file_path: "/a", content }, null).lineCount;
+    expect(lc("")).toBe(0);
+    expect(lc("a")).toBe(1);
+    expect(lc("a\n")).toBe(1);
+    expect(lc("\n")).toBe(1);
+    expect(lc("a\r\nb")).toBe(2);
+    expect(lc("a\n\nb\n")).toBe(3);
+  });
+});
+
+describe("canonical form and numbers", () => {
+  it("sorts keys recursively by code point, compact", () => {
+    expect(devCanonical({ b: 1, a: { d: 2, c: 3 } })).toBe('{"a":{"c":3,"d":2},"b":1}');
+    expect(devCanonical({ "\u{1F600}": 1, "￿": 2 })).toBe('{"￿":2,"\u{1F600}":1}');
+  });
+
+  it("writes numbers the way serde_json does once parsed by devParseJson", () => {
+    const v = devParseJson('{"a":1.0,"b":1e2,"c":-0,"d":12345678901234567890,"e":0.1,"f":1e21,"g":1.5e-7,"h":-3}');
+    expect(devCanonical(v)).toBe(
+      '{"a":1.0,"b":100.0,"c":-0.0,"d":12345678901234567890,"e":0.1,"f":1e+21,"g":1.5e-7,"h":-3}',
+    );
+  });
+
+  it("refuses what serde_json refuses", () => {
+    expect(() => devParseJson('{"a":1e400}')).toThrow();
+    expect(() => devParseJson('{"a":"\\ud800"}')).toThrow();
+  });
+});
+
+describe("decision JSON", () => {
+  it("is exact for allow, escapes, trims, caps and defaults a deny", () => {
+    expect(devDecisionJson("allow")).toBe(ALLOW);
+    expect(devDecisionJson("allow", "ignored")).toBe(ALLOW);
+    const msg = (r: string) => JSON.parse(devDecisionJson("deny", r)).hookSpecificOutput.decision.message;
+    expect(devDecisionJson("deny", 'a"b\nc')).toBe(
+      '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"a\\"b\\nc"}}}',
+    );
+    expect(Array.from(msg("x".repeat(2_000)))).toHaveLength(500);
+    expect(Array.from(msg("😀".repeat(600)))).toHaveLength(500);
+    expect(msg("  ")).toBe("Denied from GitWand.");
+    expect(msg("  no  ")).toBe("no");
+  });
+});
+
+const permSettings = (command: string) =>
+  JSON.stringify({ hooks: { PermissionRequest: [{ matcher: "*", hooks: [{ type: "command", command }] }] } });
+
+describe("foreign PermissionRequest hook", () => {
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+
+  it("is found in the config dir, the cwd and its git root, never for our own", () => {
+    const cfg = tmp();
+    const proj = tmp();
+    const cwd = join(proj, "pkg/sub");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(join(proj, ".git"));
+    expect(devHasForeignPermissionHook(cfg, cwd)).toBe(false);
+    put(join(cfg, "settings.json"), permSettings(`curl x ${MARK}`));
+    expect(devHasForeignPermissionHook(cfg, cwd)).toBe(false);
+    put(join(cfg, "settings.local.json"), permSettings("my-hook.sh"));
+    expect(devHasForeignPermissionHook(cfg, cwd)).toBe(true);
+    rmSync(join(cfg, "settings.local.json"));
+    put(join(cwd, ".claude/settings.json"), permSettings("my-hook.sh"));
+    expect(devHasForeignPermissionHook(cfg, cwd)).toBe(true);
+    rmSync(join(cwd, ".claude/settings.json"));
+    put(join(proj, ".claude/settings.local.json"), permSettings("my-hook.sh"));
+    expect(devHasForeignPermissionHook(cfg, cwd)).toBe(true);
+    put(join(proj, ".claude/settings.local.json"), "{ not json");
+    expect(devHasForeignPermissionHook(cfg, cwd)).toBe(false);
+    expect(devHasForeignPermissionHook(null, null)).toBe(false);
+  });
+
+  it("remembers the answer for 5 s", () => {
+    const cfg = tmp();
+    const proj = tmp();
+    expect(devHasForeignPermissionHookCached(cfg, proj, 1_000)).toBe(false);
+    put(join(cfg, "settings.json"), permSettings("my-hook.sh"));
+    expect(devHasForeignPermissionHookCached(cfg, proj, 5_000)).toBe(false);
+    expect(devHasForeignPermissionHookCached(cfg, proj, 7_000)).toBe(true);
+  });
+});
+
+type PermEvent = { kind: string; requestId?: string; by?: string; request?: { requestId: string } };
+
+function permHub() {
+  const events: PermEvent[] = [];
+  const hub = createDevPermissionHub((e: PermEvent) => events.push(e));
+  const resolved = () => events.filter((e) => e.kind === "resolved").map((e) => [e.requestId, e.by]);
+  return { hub, events, resolved };
+}
+const summ = { text: "x", detail: null, truncated: false, lineCount: null };
+
+describe("permission hub", () => {
+  it("holds only when attached, lists, answers once", async () => {
+    const { hub, events, resolved } = permHub();
+    expect(hub.hold(1, "Bash", {}, summ, 0)).toBeNull();
+    expect(events).toEqual([]);
+    hub.attach();
+    const h = hub.hold(7, "Bash", { command: "ls" }, summ, 0);
+    expect(h.requestId).toMatch(/^[0-9a-f]{32}$/);
+    const p = hub.pending();
+    expect(p).toHaveLength(1);
+    expect(p[0]).toMatchObject({ requestId: h.requestId, sessionId: 7, toolName: "Bash", summary: summ });
+    expect(p[0].receivedAt).toBeGreaterThan(1_700_000_000_000);
+    expect(Object.keys(p[0])).toEqual(["requestId", "sessionId", "toolName", "summary", "receivedAt"]);
+    expect(hub.hasPending(7)).toBe(true);
+    expect(hub.answer(h.requestId, "deny", "no")).toBe(true);
+    expect(hub.answer(h.requestId, "allow")).toBe(false);
+    expect(await h.outcome).toEqual({ kind: "decision", json: devDecisionJson("deny", "no") });
+    expect(events[0]).toEqual({ kind: "added", request: p[0] });
+    expect(resolved()).toEqual([[h.requestId, "gitwand"]]);
+  });
+
+  it("a PostToolUse closes only the identical call, the oldest first", async () => {
+    const { hub, resolved } = permHub();
+    hub.attach();
+    const a = hub.hold(1, "Bash", { command: "rm x" }, summ, 0);
+    const b = hub.hold(1, "Bash", { command: "ls", z: 1, a: 2 }, summ, 0);
+    const c = hub.hold(1, "Bash", { command: "ls", z: 1, a: 2 }, summ, 0);
+    hub.onEvent(1, "PostToolUse", { toolName: "Bash", toolInput: { command: "echo" } });
+    hub.onEvent(1, "PostToolUse", { toolName: "Read", toolInput: { command: "ls", a: 2, z: 1 } });
+    hub.onEvent(1, "PostToolUse", null);
+    hub.onEvent(1, "Notification", null);
+    expect(resolved()).toEqual([]);
+    hub.onEvent(1, "PostToolUse", { toolName: "Bash", toolInput: { a: 2, z: 1, command: "ls" } });
+    expect(resolved()).toEqual([[b.requestId, "terminal"]]);
+    expect(await b.outcome).toEqual({ kind: "none" });
+    expect(hub.pending().map((r: { requestId: string }) => r.requestId)).toEqual([a.requestId, c.requestId]);
+  });
+
+  it("a PostToolUseFailure closes the identical call too", async () => {
+    const { hub, resolved } = permHub();
+    hub.attach();
+    const a = hub.hold(1, "Bash", { command: "rm x" }, summ, 0);
+    const b = hub.hold(1, "Bash", { command: "ls" }, summ, 0);
+    hub.onEvent(1, "PostToolUseFailure", null);
+    hub.onEvent(1, "PostToolUseFailure", { toolName: "Read", toolInput: { command: "ls" } });
+    hub.onEvent(2, "PostToolUseFailure", { toolName: "Bash", toolInput: { command: "ls" } });
+    expect(resolved()).toEqual([]);
+    hub.onEvent(1, "PostToolUseFailure", { toolName: "Bash", toolInput: { command: "ls" } });
+    expect(resolved()).toEqual([[b.requestId, "terminal"]]);
+    expect(await b.outcome).toEqual({ kind: "none" });
+    expect(hub.pending().map((r: { requestId: string }) => r.requestId)).toEqual([a.requestId]);
+  });
+
+  it("UserPromptSubmit, Stop and SessionEnd close the session's requests only", () => {
+    for (const ev of ["UserPromptSubmit", "Stop", "SessionEnd"]) {
+      const { hub, resolved } = permHub();
+      hub.attach();
+      const a = hub.hold(1, "Bash", { c: 1 }, summ, 0);
+      const b = hub.hold(1, "Edit", { c: 2 }, summ, 0);
+      const c = hub.hold(2, "Bash", { c: 1 }, summ, 0);
+      hub.onEvent(1, ev, null);
+      expect(resolved()).toEqual([
+        [a.requestId, "terminal"],
+        [b.requestId, "terminal"],
+      ]);
+      expect(hub.pending().map((r: { requestId: string }) => r.requestId)).toEqual([c.requestId]);
+    }
+  });
+
+  it("client gone, session exited, timeout", async () => {
+    const { hub, resolved } = permHub();
+    hub.attach();
+    const a = hub.hold(1, "Bash", {}, summ, 0);
+    hub.clientGone(a.requestId);
+    expect(await a.outcome).toEqual({ kind: "released" });
+    expect(hub.answer(a.requestId, "allow")).toBe(false);
+    const b = hub.hold(1, "Bash", {}, summ, 0);
+    const c = hub.hold(2, "Bash", {}, summ, 0);
+    hub.sessionExited(1);
+    expect(await b.outcome).toEqual({ kind: "none" });
+    hub.tick(3_599_000);
+    expect(hub.pending()).toHaveLength(1);
+    hub.tick(3_600_000);
+    expect(await c.outcome).toEqual({ kind: "none" });
+    expect(resolved()).toEqual([
+      [a.requestId, "terminal"],
+      [b.requestId, "exited"],
+      [c.requestId, "timeout"],
+    ]);
+  });
+
+  it("caps at 16 held requests", () => {
+    const { hub } = permHub();
+    hub.attach();
+    const kept = Array.from({ length: 16 }, (_, i) => hub.hold(1, "Bash", { i }, summ, 0));
+    expect(hub.hold(1, "Bash", {}, summ, 0)).toBeNull();
+    hub.answer(kept[0].requestId, "allow");
+    expect(hub.hold(1, "Bash", {}, summ, 0)).not.toBeNull();
+  });
+
+  it("keeps the mutation order when the sink answers from inside", async () => {
+    const events: PermEvent[] = [];
+    // eslint-disable-next-line prefer-const
+    let hub: ReturnType<typeof createDevPermissionHub>;
+    hub = createDevPermissionHub((e: PermEvent) => {
+      events.push(e);
+      if (e.kind === "added") expect(hub.answer(e.request!.requestId, "allow")).toBe(true);
+    });
+    hub.attach();
+    const h = hub.hold(1, "Bash", {}, summ, 0);
+    expect(await h.outcome).toEqual({ kind: "decision", json: ALLOW });
+    expect(events.map((e) => e.kind)).toEqual(["added", "resolved"]);
+  });
+
+  it("answers the command like answer_on", () => {
+    const { hub } = permHub();
+    hub.attach();
+    const h = hub.hold(1, "Bash", {}, summ, 0);
+    expect(() => hub.answerCommand(h.requestId, "maybe")).toThrow(/unknown decision/);
+    expect(hub.answerCommand(h.requestId, "deny")).toBe("answered");
+    expect(hub.answerCommand(h.requestId, "allow")).toBe("notPending");
+  });
+
+  it("detach grace: a reattach within 30 s keeps the request, else it is released (fake timers)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const { hub, resolved } = permHub();
+      const stop = startDevPermissionTicker(hub);
+      hub.attach();
+      hub.hold(1, "Bash", {}, summ, Date.now());
+      hub.detach(Date.now());
+      vi.advanceTimersByTime(29_000);
+      expect(resolved()).toEqual([]);
+      hub.attach();
+      vi.advanceTimersByTime(60_000);
+      expect(hub.pending()).toHaveLength(1);
+
+      const id = hub.pending()[0].requestId;
+      hub.detach(Date.now());
+      hub.detach(Date.now() + 20_000); // a second detach keeps the first time
+      vi.advanceTimersByTime(29_000);
+      expect(resolved()).toEqual([]);
+      vi.advanceTimersByTime(1_000);
+      expect(resolved()).toEqual([[id, "detached"]]);
+      expect(hub.isAttached()).toBe(false);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// ── The /hook endpoint with permission requests, over a real socket ──────────
+
+const BASH_NPM = '{"tool_name":"Bash","tool_input":{"command":"npm i"}}';
+
+async function permEndpoint({ deadlineMs = 2000 } = {}) {
+  const cfg = tmp();
+  const status: Record<string, unknown>[] = [];
+  const perm: PermEvent[] = [];
+  const waiters: Array<() => void> = [];
+  const hub = createDevPermissionHub((e: PermEvent) => {
+    perm.push(e);
+    waiters.splice(0).forEach((w) => w());
+  });
+  const handler = createDevHookHandler({
+    token: "t",
+    hub,
+    emit: (e: Record<string, unknown>) => status.push(e),
+    configDir: () => cfg,
+    deadlineMs,
+  });
+  const server = createServer(handler);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as AddressInfo).port;
+  servers.push(server);
+  const rawReq = (event: string, session: number, body: string, length = Buffer.byteLength(body)) =>
+    `POST /hook HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer t\r\nX-GitWand-Session: ${session}\r\n` +
+    `X-GitWand-Event: ${event}\r\nContent-Length: ${length}\r\n\r\n${body}`;
+  /** Sends a request; `response` settles with what the server wrote once it closes. */
+  const send = (raw: string) => {
+    const sock = createConnection({ port, host: "127.0.0.1" });
+    sock.write(raw);
+    let out = "";
+    sock.on("data", (d) => (out += d.toString()));
+    const response = new Promise<string>((r) => {
+      sock.on("close", () => r(out));
+      sock.on("error", () => r(out));
+    });
+    return { sock, response };
+  };
+  /** Resolves on the next permission event (or at once if `n` are already there). */
+  const permCount = (n: number) =>
+    new Promise<void>((r) => {
+      const check = () => (perm.length >= n ? r() : waiters.push(check));
+      check();
+    });
+  return { cfg, hub, status, perm, send, rawReq, permCount, handler };
+}
+
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const s of servers.splice(0)) {
+    s.closeAllConnections();
+    await new Promise((r) => s.close(r));
+  }
+});
+
+/**
+ * Waits for a condition, checking after each turn of the event loop (no fixed
+ * delay); throws after `ms`, naming `what`, well inside the test's timeout.
+ */
+async function until(what: string, cond: () => boolean, ms = 3_000) {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
+/**
+ * A full request/response on another session after the ones under test: the
+ * server has handled everything sent before it (one process, requests in
+ * order of arrival), so what did not happen by then is not pending behind it.
+ */
+async function roundTrip(p: { send(raw: string): { response: Promise<string> }; rawReq(e: string, s: number, b: string): string }) {
+  expect(await p.send(p.rawReq("Notification", 999_999, "{}")).response).toMatch(/^HTTP\/1.1 204/);
+}
+
+const bodyOf = (res: string) => res.split("\r\n\r\n")[1];
+
+describe("hook endpoint: PermissionRequest", () => {
+  it("without a front: 204 at once, status event still emitted", async () => {
+    const p = await permEndpoint();
+    const res = await p.send(p.rawReq("PermissionRequest", 2, BASH_NPM)).response;
+    expect(res).toMatch(/^HTTP\/1.1 204/);
+    expect(p.status).toEqual([{ sessionId: 2, event: "PermissionRequest", toolName: "Bash", message: "Bash: npm i" }]);
+    expect(p.perm).toEqual([]);
+  });
+
+  it("held, then allowed: 200, application/json, the allow JSON", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const { response } = p.send(p.rawReq("PermissionRequest", 5, BASH_NPM));
+    await p.permCount(1);
+    const added = p.perm[0];
+    expect(added.kind).toBe("added");
+    let done = false;
+    response.then(() => (done = true));
+    await roundTrip(p);
+    expect(done).toBe(false);
+    expect(p.hub.answer(added.request!.requestId, "allow")).toBe(true);
+    const res = await response;
+    expect(res).toMatch(/^HTTP\/1.1 200/);
+    expect(res).toMatch(/\r\nContent-Type: application\/json\r\n/i);
+    expect(bodyOf(res)).toBe(ALLOW);
+  });
+
+  it("held, then denied: the deny JSON with the reason escaped", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const { response } = p.send(p.rawReq("PermissionRequest", 5, BASH_NPM));
+    await p.permCount(1);
+    p.hub.answer(p.perm[0].request!.requestId, "deny", 'not "now"');
+    expect(bodyOf(await response)).toBe(devDecisionJson("deny", 'not "now"'));
+  });
+
+  it("the client closing resolves terminal, nothing written", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const { sock } = p.send(p.rawReq("PermissionRequest", 6, BASH_NPM));
+    await p.permCount(1);
+    const id = p.perm[0].request!.requestId;
+    sock.destroy();
+    await p.permCount(2);
+    expect(p.perm[1]).toEqual({ kind: "resolved", requestId: id, by: "terminal" });
+    expect(p.hub.pending()).toEqual([]);
+  });
+
+  it("a PostToolUse of the same call (over 64 KiB) releases it with 204", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const held = p.send(p.rawReq("PermissionRequest", 8, '{"tool_name":"Bash","tool_input":{"command":"ls"}}'));
+    await p.permCount(1);
+    const big = "x".repeat(200 * 1024);
+    const post = await p.send(
+      p.rawReq("PostToolUse", 8, `{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":"${big}"}`),
+    ).response;
+    expect(post).toMatch(/^HTTP\/1.1 204/);
+    expect(await held.response).toMatch(/^HTTP\/1.1 204/);
+    expect(p.perm[1]).toEqual({ kind: "resolved", requestId: p.perm[0].request!.requestId, by: "terminal" });
+  });
+
+  it("a PostToolUse over 64 KiB with nothing pending is 413, headers only", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const res = await p.send(p.rawReq("PostToolUse", 4, "", 65_537)).response;
+    expect(res).toMatch(/^HTTP\/1.1 413/);
+    expect(p.status).toEqual([{ sessionId: 4, event: "PostToolUse" }]);
+  });
+
+  it("Stop releases the session's requests", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const held = p.send(p.rawReq("PermissionRequest", 9, BASH_NPM));
+    await p.permCount(1);
+    expect(await p.send(p.rawReq("Stop", 9, "{}")).response).toMatch(/^HTTP\/1.1 204/);
+    expect(await held.response).toMatch(/^HTTP\/1.1 204/);
+  });
+
+  it("AskUserQuestion, ExitPlanMode and a missing tool name are not held", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    for (const body of [
+      '{"tool_name":"AskUserQuestion","tool_input":{}}',
+      '{"tool_name":"ExitPlanMode","tool_input":{}}',
+      '{"tool_input":{"command":"ls"}}',
+      '{"tool_name":"","tool_input":{"command":"ls"}}',
+    ]) {
+      expect(await p.send(p.rawReq("PermissionRequest", 1, body)).response).toMatch(/^HTTP\/1.1 204/);
+    }
+    expect(p.status.map((e) => e.event)).toEqual(Array(4).fill("PermissionRequest"));
+    expect(p.status[2]).toEqual({ sessionId: 1, event: "PermissionRequest", message: '{"command":"ls"}' });
+    await roundTrip(p);
+    expect(p.perm).toEqual([]);
+  });
+
+  it("a foreign PermissionRequest hook (config dir or project) is not held, and emits no status", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    writeFileSync(join(p.cfg, "settings.json"), permSettings("my-hook.sh"));
+    expect(await p.send(p.rawReq("PermissionRequest", 1, BASH_NPM)).response).toMatch(/^HTTP\/1.1 204/);
+
+    const q = await permEndpoint();
+    q.hub.attach();
+    const proj = tmp();
+    mkdirSync(join(proj, ".claude"));
+    writeFileSync(join(proj, ".claude/settings.local.json"), permSettings("my-hook.sh"));
+    const body = JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" }, cwd: proj });
+    expect(await q.send(q.rawReq("PermissionRequest", 1, body)).response).toMatch(/^HTTP\/1.1 204/);
+    await roundTrip(p);
+    await roundTrip(q);
+    expect([...p.perm, ...q.perm]).toEqual([]);
+    // The user's hook may have answered at once: no blocked status for it.
+    expect(p.status.filter((e) => e.event === "PermissionRequest")).toEqual([]);
+    expect(q.status.filter((e) => e.event === "PermissionRequest")).toEqual([]);
+  });
+
+  it("a foreign hook keeps the status when the request is not held for another reason", async () => {
+    const p = await permEndpoint();
+    writeFileSync(join(p.cfg, "settings.json"), permSettings("my-hook.sh"));
+    // No front attached.
+    expect(await p.send(p.rawReq("PermissionRequest", 1, BASH_NPM)).response).toMatch(/^HTTP\/1.1 204/);
+    // Attached, a tool Allow / Deny does not fit.
+    p.hub.attach();
+    const ask = '{"tool_name":"AskUserQuestion","tool_input":{}}';
+    expect(await p.send(p.rawReq("PermissionRequest", 1, ask)).response).toMatch(/^HTTP\/1.1 204/);
+    expect(p.status.map((e) => [e.event, e.toolName])).toEqual([
+      ["PermissionRequest", "Bash"],
+      ["PermissionRequest", "AskUserQuestion"],
+    ]);
+    expect(p.perm).toEqual([]);
+  });
+
+  it("a PostToolUseFailure of the same call (over 64 KiB) releases it with 204", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const held = p.send(p.rawReq("PermissionRequest", 8, '{"tool_name":"Bash","tool_input":{"command":"ls"}}'));
+    await p.permCount(1);
+    const big = "x".repeat(200 * 1024);
+    const fail = await p.send(
+      p.rawReq(
+        "PostToolUseFailure",
+        8,
+        `{"tool_name":"Bash","tool_input":{"command":"ls"},"error":"${big}","is_interrupt":false}`,
+      ),
+    ).response;
+    expect(fail).toMatch(/^HTTP\/1.1 204/);
+    expect(await held.response).toMatch(/^HTTP\/1.1 204/);
+    expect(p.perm[1]).toEqual({ kind: "resolved", requestId: p.perm[0].request!.requestId, by: "terminal" });
+    expect(p.status[p.status.length - 1]).toEqual({ sessionId: 8, event: "PostToolUseFailure", toolName: "Bash" });
+  });
+
+  it("a PostToolUseFailure over 64 KiB with nothing pending is 413, headers only", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const res = await p.send(p.rawReq("PostToolUseFailure", 4, "", 65_537)).response;
+    expect(res).toMatch(/^HTTP\/1.1 413/);
+    expect(p.status).toEqual([{ sessionId: 4, event: "PostToolUseFailure" }]);
+  });
+
+  it("a body over 1 MiB is 204, not held, status headers only; exactly 1 MiB is held", async () => {
+    // A long read deadline: 1 MiB through a loaded machine must not race the 2 s default.
+    const p = await permEndpoint({ deadlineMs: 60_000 });
+    p.hub.attach();
+    const res = await p.send(p.rawReq("PermissionRequest", 3, "", PERMISSION_MAX_BODY + 1)).response;
+    expect(res).toMatch(/^HTTP\/1.1 204/);
+    expect(p.status).toEqual([{ sessionId: 3, event: "PermissionRequest" }]);
+    const pad = "a".repeat(PERMISSION_MAX_BODY - BASH_NPM.length - ',"p":""'.length);
+    const body = `${BASH_NPM.slice(0, -1)},"p":"${pad}"}`;
+    expect(body.length).toBe(PERMISSION_MAX_BODY);
+    const held = p.send(p.rawReq("PermissionRequest", 3, body));
+    await p.permCount(1);
+    p.hub.answer(p.perm[0].request!.requestId, "allow");
+    expect(await held.response).toMatch(/^HTTP\/1.1 200/);
+  });
+
+  it("a double answer is notPending and writes nothing more", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const held = p.send(p.rawReq("PermissionRequest", 5, BASH_NPM));
+    await p.permCount(1);
+    const id = p.perm[0].request!.requestId;
+    expect(p.hub.answerCommand(id, "allow")).toBe("answered");
+    expect(p.hub.answerCommand(id, "deny")).toBe("notPending");
+    expect(bodyOf(await held.response)).toBe(ALLOW);
+  });
+
+  it("detach past the grace releases a held hook with 204", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const held = p.send(p.rawReq("PermissionRequest", 5, BASH_NPM));
+    await p.permCount(1);
+    const t = Date.now();
+    p.hub.detach(t);
+    p.hub.tick(t + 29_999);
+    expect(p.hub.pending()).toHaveLength(1);
+    p.hub.tick(t + 30_000);
+    expect(await held.response).toMatch(/^HTTP\/1.1 204/);
+    expect(p.perm[1]).toMatchObject({ kind: "resolved", by: "detached" });
+  });
+
+  it("held hooks do not count against the 32-connection cap", async () => {
+    // Waiting requests (headers sent, body never) hold their slot for the
+    // whole deadline; a long one keeps them open for the test.
+    const p = await permEndpoint({ deadlineMs: 60_000 });
+    p.hub.attach();
+    const held = Array.from({ length: 16 }, (_, i) =>
+      p.send(p.rawReq("PermissionRequest", 1, JSON.stringify({ tool_name: "Bash", tool_input: { i } }))),
+    );
+    await until("16 requests held", () => p.hub.pending().length === 16);
+    expect(p.handler.connections()).toBe(0);
+    // 32 waiting requests fill every slot while the 16 are held…
+    const headersOnly = p.rawReq("Notification", 1, "", 10);
+    const waiting = Array.from({ length: 32 }, () => p.send(headersOnly));
+    let closed = 0;
+    for (const w of waiting) w.response.then(() => closed++);
+    await until("32 waiting connections counted", () => p.handler.connections() === 32);
+    expect(closed).toBe(0);
+    // …and the 33rd is dropped: closed with no reply.
+    expect(await p.send(headersOnly).response).toBe("");
+    expect(closed).toBe(0);
+    expect(p.hub.pending()).toHaveLength(16);
+    for (const w of [...waiting, ...held]) w.sock.destroy();
+  });
+
+  it("refuses what serde_json refuses with 400 and no event", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    for (const event of ["Stop", "PermissionRequest"]) {
+      for (const body of ['{"a":"\\ud800"}', '{"\\udc00":1}', '{"a":1e400}']) {
+        expect(await p.send(p.rawReq(event, 1, body)).response).toMatch(/^HTTP\/1.1 400/);
+      }
+    }
+    expect(p.status).toEqual([]);
+    expect(p.perm).toEqual([]);
+  });
+});
+
+describe("hook endpoint pre-check", () => {
+  it("validates headers without reading, parsing or summarizing a body", () => {
+    const headers = { authorization: "Bearer t", "x-gitwand-session": "4", "x-gitwand-event": "PermissionRequest" };
+    const base = { method: "POST", path: "/hook", token: "t", remoteAddress: "127.0.0.1", headers };
+    expect(devHookOutcome({ ...base, headersOnly: true })).toEqual({
+      status: 204,
+      event: { sessionId: 4, event: "PermissionRequest" },
+    });
+    expect(devHookOutcome({ ...base, headersOnly: true, headers: { ...headers, authorization: "Bearer x" } })).toEqual({
+      status: 401,
+    });
   });
 });
 

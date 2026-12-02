@@ -129,6 +129,18 @@ export function applyTitleToTab(scope: string, tabId: number, title: string): vo
   if (next !== cur) commit(scope, tab, next, null);
 }
 
+/**
+ * A permission was answered from GitWand: the agent goes on, and a hook event
+ * may take a moment. A blocked tab of that session turns to working, with no
+ * event so that nothing is notified.
+ */
+export function noteAnswered(sessionId: number): void {
+  const found = useTerminalSessions().tabBySession(sessionId);
+  if (!found || found.tab.status !== "blocked") return;
+  const next = applyHook(stateOf(found.tab), { sessionId, event: "PostToolUse" }, Date.now());
+  commit(found.scope, found.tab, next, null);
+}
+
 /** Subscribes to hook events once. Never throws: without hooks the title still works. */
 export function startAgentStatus(): Promise<void> {
   if (!started) {

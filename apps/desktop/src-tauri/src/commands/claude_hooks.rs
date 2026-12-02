@@ -20,25 +20,48 @@ const SETTINGS: &str = "settings.json";
 const BACKUP: &str = "settings.json.gitwand-bak";
 const TMP_SUFFIX: &str = ".gitwand-tmp";
 
-/// The one command string used for the per-launch injection and the global
-/// install. It exits 0 always, prints nothing, and outside a GitWand terminal
-/// (no `GITWAND_HOOK_URL`) only drains stdin, so Claude never gets an EPIPE.
+/// The command string used for the per-launch injection and the global
+/// install. It exits 0 always and outside a GitWand terminal (no
+/// `GITWAND_HOOK_URL`) only drains stdin, so Claude never gets an EPIPE.
 /// `Expect:` (empty) stops curl from waiting for a `100 Continue` before
 /// sending a large body.
+///
+/// Every event but `PermissionRequest` is fire-and-forget: 2 s at most, the
+/// response discarded, nothing printed. `PermissionRequest` waits up to an
+/// hour (the endpoint holds it until the user answers) and prints the
+/// response body, the decision JSON, to Claude; `-f` makes an HTTP error print
+/// nothing (no decision).
 pub(crate) fn hook_command(event: &str) -> String {
+    let curl = if event == "PermissionRequest" {
+        "curl -s -f -m 3600"
+    } else {
+        "curl -s -m 2 -o /dev/null"
+    };
     format!(
-        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
+        r#"if [ -n "$GITWAND_HOOK_URL" ]; then {curl} -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
     )
 }
 
+/// Claude's timeout for the `PermissionRequest` hook: a little above curl's
+/// `-m 3600`, so curl ends first and the hook exits 0 with no output.
+const PERMISSION_HOOK_TIMEOUT: u64 = 3610;
+
 fn gitwand_group(event: &str) -> Value {
     let mut group = Map::new();
-    if event == "PreToolUse" || event == "PostToolUse" {
+    if matches!(
+        event,
+        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest"
+    ) {
         group.insert("matcher".into(), json!("*"));
     }
+    let timeout = if event == "PermissionRequest" {
+        PERMISSION_HOOK_TIMEOUT
+    } else {
+        5
+    };
     group.insert(
         "hooks".into(),
-        json!([{ "type": "command", "command": hook_command(event), "timeout": 5 }]),
+        json!([{ "type": "command", "command": hook_command(event), "timeout": timeout }]),
     );
     Value::Object(group)
 }
@@ -69,7 +92,7 @@ pub(crate) fn config_dir(
 
 /// The home as Claude Code resolves it (Node's `os.homedir()`): on Windows the
 /// profile folder, not a `HOME` that Git Bash or a user may have set.
-fn real_config_dir() -> Result<PathBuf, String> {
+pub(crate) fn real_config_dir() -> Result<PathBuf, String> {
     config_dir(|k| std::env::var(k).ok(), dirs::home_dir())
         .ok_or_else(|| "cannot locate the Claude config directory".to_string())
 }
@@ -632,10 +655,67 @@ mod tests {
     }
 
     #[test]
+    fn permission_hook_command_is_exact() {
+        assert_eq!(
+            hook_command("PermissionRequest"),
+            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -f -m 3600 -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: PermissionRequest" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
+        );
+    }
+
+    #[test]
+    fn gitwand_hooks_has_permission_request_with_timeout_3610() {
+        let h = gitwand_hooks();
+        assert_eq!(HOOK_EVENTS.len(), 9);
+        assert_eq!(h["PermissionRequest"][0]["matcher"], "*");
+        assert_eq!(h["PermissionRequest"][0]["hooks"][0]["timeout"], 3610);
+        assert_eq!(
+            h["PermissionRequest"][0]["hooks"][0]["command"],
+            hook_command("PermissionRequest")
+        );
+        assert_eq!(h["PermissionRequest"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            launch_settings()["hooks"]["PermissionRequest"],
+            h["PermissionRequest"]
+        );
+    }
+
+    #[test]
+    fn an_install_without_permission_request_is_outdated() {
+        let d = temp_dir();
+        let mut hooks = gitwand_hooks();
+        hooks
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("PermissionRequest");
+        write(&d, &json!({ "hooks": hooks }).to_string());
+        assert_eq!(status_in(&d).state, HooksState::Outdated);
+        assert!(!global_hooks_current_in(&d));
+        assert_eq!(install_in(&d).unwrap().state, HooksState::Installed);
+        assert_eq!(read_json(&d)["hooks"], gitwand_hooks());
+    }
+
+    #[test]
+    fn an_install_without_post_tool_use_failure_is_outdated_and_refreshed() {
+        let d = temp_dir();
+        let mut hooks = gitwand_hooks();
+        hooks
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("PostToolUseFailure");
+        write(&d, &json!({ "hooks": hooks }).to_string());
+        assert_eq!(status_in(&d).state, HooksState::Outdated);
+        assert!(!global_hooks_current_in(&d));
+        assert_eq!(install_in(&d).unwrap().state, HooksState::Installed);
+        assert_eq!(read_json(&d)["hooks"], gitwand_hooks());
+        assert!(global_hooks_current_in(&d));
+    }
+
+    #[test]
     fn hook_command_reads_the_secret_from_a_name_claude_code_keeps() {
         let cmd = hook_command("Stop");
         assert!(cmd.contains("$GITWAND_HOOK_NONCE"));
         assert!(forbidden_var_names(&cmd).is_empty());
+        assert!(forbidden_var_names(&hook_command("PermissionRequest")).is_empty());
         assert_eq!(
             forbidden_var_names("x ${GITWAND_HOOK_TOKEN} y"),
             ["GITWAND_HOOK_TOKEN"]
@@ -670,6 +750,18 @@ mod tests {
         assert_eq!(h["PreToolUse"][0]["matcher"], "*");
         assert_eq!(h["PostToolUse"][0]["matcher"], "*");
         assert!(h["Stop"][0].get("matcher").is_none());
+        // A failed tool: fire-and-forget, as PostToolUse.
+        assert_eq!(
+            h["PostToolUseFailure"],
+            json!([{ "matcher": "*", "hooks": [{
+                "type": "command",
+                "command": hook_command("PostToolUseFailure"),
+                "timeout": 5,
+            }] }])
+        );
+        assert!(hook_command("PostToolUseFailure").contains("curl -s -m 2 -o /dev/null"));
+        assert!(hook_command("PostToolUseFailure")
+            .contains(r#"-H "X-GitWand-Event: PostToolUseFailure""#));
         assert_eq!(h["Stop"][0]["hooks"][0]["timeout"], 5);
         assert_eq!(launch_settings()["hooks"], h);
     }
@@ -979,7 +1071,9 @@ mod tests {
                 format!("http://127.0.0.1:{}/hook", server.port),
             )
             .env("GITWAND_HOOK_NONCE", &server.token)
-            .env("GITWAND_SESSION", "3")
+            // Far above any PTY session id a test spawns: this `Stop` reaches
+            // the global permission hub too.
+            .env("GITWAND_SESSION", "900003")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -994,46 +1088,50 @@ mod tests {
         assert!(out.status.success());
         assert!(out.stdout.is_empty());
         let ev = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!((ev.session_id, ev.event.as_str()), (3, "Stop"));
+        assert_eq!((ev.session_id, ev.event.as_str()), (900003, "Stop"));
     }
 
     #[cfg(unix)]
     #[test]
     fn the_hook_command_is_inert_outside_gitwand() {
-        let t = Instant::now();
-        let out = Command::new("sh")
-            .arg("-c")
-            .arg(hook_command("Stop"))
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        assert!(out.stdout.is_empty());
-        assert!(t.elapsed() < Duration::from_millis(500));
+        for event in ["Stop", "PermissionRequest"] {
+            let t = Instant::now();
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(hook_command(event))
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{event}");
+            assert!(out.stdout.is_empty(), "{event}");
+            assert!(t.elapsed() < Duration::from_millis(500), "{event}");
+        }
     }
 
     #[cfg(unix)]
     #[test]
     fn the_hook_command_drains_stdin_outside_gitwand() {
         use std::io::Write;
-        let mut child = Command::new("sh")
-            .arg("-c")
-            .arg(hook_command("PostToolUse"))
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        let payload = vec![b'x'; 200 * 1024];
-        stdin.write_all(&payload).expect("no EPIPE while writing");
-        drop(stdin);
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        assert!(out.stdout.is_empty());
+        for event in ["PostToolUse", "PermissionRequest"] {
+            let mut child = Command::new("sh")
+                .arg("-c")
+                .arg(hook_command(event))
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            let payload = vec![b'x'; 200 * 1024];
+            stdin.write_all(&payload).expect("no EPIPE while writing");
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{event}");
+            assert!(out.stdout.is_empty(), "{event}");
+        }
     }
 
     #[cfg(unix)]
@@ -1047,26 +1145,28 @@ mod tests {
             .find(|p| Path::new(p).exists())
             .expect("a cat binary");
         std::os::unix::fs::symlink(cat, bin.join("cat")).unwrap();
-        let mut child = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(hook_command("PostToolUse"))
-            .env_clear()
-            .env("PATH", &*bin)
-            .env("GITWAND_HOOK_URL", "http://127.0.0.1:9/hook")
-            .env("GITWAND_HOOK_NONCE", "x")
-            .env("GITWAND_SESSION", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin
-            .write_all(&vec![b'x'; 200 * 1024])
-            .expect("no EPIPE while writing");
-        drop(stdin);
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        assert!(out.stdout.is_empty());
+        for event in ["PostToolUse", "PermissionRequest"] {
+            let mut child = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(hook_command(event))
+                .env_clear()
+                .env("PATH", &*bin)
+                .env("GITWAND_HOOK_URL", "http://127.0.0.1:9/hook")
+                .env("GITWAND_HOOK_NONCE", "x")
+                .env("GITWAND_SESSION", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin
+                .write_all(&vec![b'x'; 200 * 1024])
+                .expect("no EPIPE while writing");
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{event}");
+            assert!(out.stdout.is_empty(), "{event}");
+        }
     }
 
     #[cfg(unix)]
@@ -1079,18 +1179,109 @@ mod tests {
             let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             l.local_addr().unwrap().port()
         };
-        let t = Instant::now();
-        let out = Command::new("sh")
+        for event in ["Stop", "PermissionRequest"] {
+            let t = Instant::now();
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(hook_command(event))
+                .env("GITWAND_HOOK_URL", format!("http://127.0.0.1:{port}/hook"))
+                .env("GITWAND_HOOK_NONCE", "x")
+                .env("GITWAND_SESSION", "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{event}");
+            assert!(out.stdout.is_empty(), "{event}");
+            assert!(t.elapsed() < Duration::from_secs(3), "{event}");
+        }
+    }
+
+    /// Runs the `PermissionRequest` hook against a one-shot server answering
+    /// `status` with `body`; returns (what the server read, the hook's stdout).
+    #[cfg(unix)]
+    fn run_permission_hook(status: &str, body: &str) -> (String, Vec<u8>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut got = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = s.read(&mut chunk).unwrap();
+                got.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&got).into_owned();
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let len: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())?
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= len {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            s.write_all(response.as_bytes()).unwrap();
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        let mut child = Command::new("sh")
             .arg("-c")
-            .arg(hook_command("Stop"))
+            .arg(hook_command("PermissionRequest"))
             .env("GITWAND_HOOK_URL", format!("http://127.0.0.1:{port}/hook"))
-            .env("GITWAND_HOOK_NONCE", "x")
-            .env("GITWAND_SESSION", "1")
-            .stdin(Stdio::null())
-            .output()
+            .env("GITWAND_HOOK_NONCE", "n0nce")
+            .env("GITWAND_SESSION", "4")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
             .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(br#"{"tool_name":"Bash"}"#)
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
-        assert!(out.stdout.is_empty());
-        assert!(t.elapsed() < Duration::from_secs(3));
+        (server.join().unwrap(), out.stdout)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_permission_hook_prints_the_body_through_curl() {
+        if !have_curl() {
+            return;
+        }
+        let body = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
+        let (request, stdout) = run_permission_hook("200 OK", body);
+        assert_eq!(String::from_utf8(stdout).unwrap(), body);
+        assert!(request.contains("X-GitWand-Event: PermissionRequest\r\n"));
+        assert!(request.contains("X-GitWand-Session: 4\r\n"));
+        assert!(request.contains("Authorization: Bearer n0nce\r\n"));
+        assert!(request.ends_with(r#"{"tool_name":"Bash"}"#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_permission_hook_prints_nothing_on_204() {
+        if !have_curl() {
+            return;
+        }
+        let (_, stdout) = run_permission_hook("204 No Content", "");
+        assert!(stdout.is_empty());
+        // `-f`: an HTTP error prints nothing either.
+        let (_, stdout) = run_permission_hook("401 Unauthorized", "nope");
+        assert!(stdout.is_empty());
     }
 }

@@ -149,3 +149,14 @@ describe("FolderPicker, select the typed path without requiring Enter (finding #
     expect(input.value).toBe("/navigated/path");
   });
 });
+
+describe("FolderPicker is modal", () => {
+  it("its dialog is aria-modal, so an Esc is left to it by the workspace's Requests panel", async () => {
+    mount();
+    await flush();
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog?.getAttribute("aria-modal")).toBe("true");
+    // The selector RequestsPanel checks before closing on Esc.
+    expect(document.querySelector('[aria-modal="true"], dialog[open]')).toBe(dialog);
+  });
+});

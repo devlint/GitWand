@@ -95,7 +95,7 @@ onUnmounted(() => {
 
 <template>
   <div class="folder-picker-overlay" @click.self="$emit('cancel')">
-    <div class="folder-picker" role="dialog" :aria-label="t('folderPicker.title')">
+    <div class="folder-picker" role="dialog" aria-modal="true" :aria-label="t('folderPicker.title')">
       <!-- Header -->
       <div class="fp-header">
         <h2 class="fp-title">{{ t('folderPicker.title') }}</h2>

@@ -22,6 +22,10 @@ const props = defineProps<{
   waitingFirst: boolean;
   /** The clock the waiting minutes are read against. */
   now: number;
+  /** Pending permission requests of every task: the Requests button shows while above 0. */
+  requestCount: number;
+  /** The Requests panel (`#ws-requests-panel`) is open. */
+  requestsOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -33,6 +37,8 @@ const emit = defineEmits<{
   settings: [];
   classic: [];
   "toggle-waiting-first": [];
+  /** The Requests button: opens (or closes) the Requests panel. */
+  requests: [];
 }>();
 
 const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [], status: null, since: null, tabId: null };
@@ -59,6 +65,21 @@ function ordered(tasks: TaskGroup["tasks"]) {
           <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
         </svg>
         {{ tw("waitingFirst") }}
+      </button>
+      <button
+        v-if="requestCount > 0"
+        type="button"
+        class="btn btn--ghost btn--sm ws-sidebar__requests"
+        data-requests-toggle
+        aria-controls="ws-requests-panel"
+        :aria-expanded="requestsOpen === true"
+        @click="emit('requests')"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" />
+        </svg>
+        <span class="ws-sidebar__requests-label">{{ tw("perm.requests") }}</span>
+        <span class="ws-sidebar__badge">{{ requestCount }}</span>
       </button>
     </div>
     <div class="ws-sidebar__groups">
@@ -133,7 +154,30 @@ function ordered(tasks: TaskGroup["tasks"]) {
   background: var(--color-bg-secondary);
 }
 .ws-sidebar__tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-3) var(--space-3) 0;
+}
+.ws-sidebar__requests {
+  width: 100%;
+  justify-content: flex-start;
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-sidebar__requests-label {
+  flex: 1;
+  text-align: left;
+}
+.ws-sidebar__badge {
+  min-width: 18px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-warning);
+  color: var(--color-bg);
+  font-size: var(--font-size-sm);
+  line-height: 18px;
+  text-align: center;
 }
 .ws-sidebar__waiting {
   width: 100%;

@@ -1,4 +1,5 @@
 pub(crate) mod agent_hooks;
+pub(crate) mod agent_permissions;
 pub(crate) mod agent_tray;
 pub(crate) mod ai;
 pub(crate) mod ai_http;

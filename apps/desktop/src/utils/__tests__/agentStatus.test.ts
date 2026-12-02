@@ -23,6 +23,9 @@ describe("agentStatus", () => {
     expect(applyHook(S0, ev("PreToolUse", { toolName: "AskUserQuestion" }), 1).status).toBe("blocked");
     expect(applyHook(S0, ev("PreToolUse", { toolName: "ExitPlanMode" }), 1).status).toBe("blocked");
     expect(applyHook(S0, ev("PostToolUse"), 1).status).toBe("working");
+    expect(applyHook(S0, ev("PostToolUseFailure"), 1).status).toBe("working");
+    expect(applyHook({ ...S0, status: "blocked" }, ev("PostToolUseFailure"), 1).status).toBe("working");
+    expect(applyHook(S0, ev("PermissionRequest", { toolName: "Bash" }), 1)).toMatchObject({ status: "blocked", statusSource: "hook", hooked: true });
     expect(applyHook(S0, ev("Stop"), 1).status).toBe("yourTurn");
     expect(applyHook(S0, ev("Stop"), 7)).toMatchObject({ statusSource: "hook", statusSince: 7, hooked: true });
   });

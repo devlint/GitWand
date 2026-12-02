@@ -6,6 +6,7 @@ import { effect, stop as stopEffect } from "vue";
 import { onStatusChange } from "../composables/useAgentStatus";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import { onTrayEvent, traySetTasks, type TrayEvent, type TrayLabels, type TrayTask } from "../utils/backend-agent";
+import { firstLine } from "../utils/agentPermissions";
 import { tw } from "../utils/workspaceStrings";
 import { notificationFor } from "./agentAttention";
 
@@ -55,7 +56,10 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     const label = deps.label(c.scope);
     if (label === null) return;
     notified.set(c.tab, true);
-    const body = kind === "blocked" ? c.event?.message || tw("notify.blockedBody") : tw("notify.yourTurnBody");
+    // A PermissionRequest's message is "<tool>: <summary>", maybe 500 chars
+    // over several lines: a notification shows its first line.
+    const message = c.event?.event === "PermissionRequest" && c.event.message ? firstLine(c.event.message) : c.event?.message;
+    const body = kind === "blocked" ? message || tw("notify.blockedBody") : tw("notify.yourTurnBody");
     deps.notify(tw(kind === "blocked" ? "notify.blocked" : "notify.yourTurn", label), body);
   });
 
