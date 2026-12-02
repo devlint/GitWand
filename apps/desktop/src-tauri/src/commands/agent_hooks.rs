@@ -1253,13 +1253,50 @@ mod tests {
             .is_ok_and(|s| s.success())
     }
 
+    /// A running hook (sh + curl) in its own process group. Dropped while it
+    /// still runs (a test failed before answering or killing it), its group is
+    /// killed and reaped: no `curl -m 3600` outlives the test.
+    #[cfg(unix)]
+    struct HookChild(std::process::Child);
+
+    #[cfg(unix)]
+    impl HookChild {
+        /// SIGKILL to the whole group (sh and curl), then reap sh. Only while
+        /// sh has not been reaped, so the group id cannot have been reused.
+        fn kill_group(&mut self) {
+            if matches!(self.0.try_wait(), Ok(None)) {
+                // SAFETY: signals the group of a child we spawned with
+                // `process_group(0)` and have not reaped.
+                unsafe { libc::killpg(self.0.id() as libc::pid_t, libc::SIGKILL) };
+            }
+            let _ = self.0.wait();
+        }
+
+        /// Waits for the hook to end; (exit success, stdout).
+        fn output(&mut self) -> (bool, Vec<u8>) {
+            let mut out = Vec::new();
+            if let Some(mut stdout) = self.0.stdout.take() {
+                stdout.read_to_end(&mut out).unwrap();
+            }
+            let ok = self.0.wait().unwrap().success();
+            (ok, out)
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for HookChild {
+        fn drop(&mut self) {
+            self.kill_group();
+        }
+    }
+
     /// The real `PermissionRequest` hook command (sh + curl), in its own
     /// process group, posting a Bash `npm i` call to `p`.
     #[cfg(unix)]
-    fn spawn_permission_hook(p: &PermServer) -> std::process::Child {
+    fn spawn_permission_hook(p: &PermServer) -> HookChild {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
-        let mut child = Command::new("sh")
+        let child = Command::new("sh")
             .arg("-c")
             .arg(super::super::claude_hooks::hook_command(
                 "PermissionRequest",
@@ -1275,7 +1312,9 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut child = HookChild(child);
         child
+            .0
             .stdin
             .take()
             .unwrap()
@@ -1292,16 +1331,16 @@ mod tests {
         }
         let p = perm_server();
         p.hub.attach();
-        let child = spawn_permission_hook(&p);
+        let mut child = spawn_permission_hook(&p);
         let id = added_id(&p.perm);
         // Past at least one EOF probe: a live curl must not read as gone.
         std::thread::sleep(Duration::from_millis(1200));
         assert_eq!(p.hub.pending().len(), 1);
         assert!(p.hub.answer(&id, Decision::Allow));
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
+        let (ok, stdout) = child.output();
+        assert!(ok);
         assert_eq!(
-            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(stdout).unwrap(),
             decision_json(&Decision::Allow)
         );
     }
@@ -1317,11 +1356,8 @@ mod tests {
         let mut child = spawn_permission_hook(&p);
         let id = added_id(&p.perm);
         std::thread::sleep(Duration::from_millis(600));
-        let pgid = child.id() as libc::pid_t;
         let t = Instant::now();
-        // SAFETY: signals the group of the child we spawned (process_group(0)).
-        unsafe { libc::killpg(pgid, libc::SIGKILL) };
-        let _ = child.wait();
+        child.kill_group();
         match p.perm.recv_timeout(Duration::from_millis(1500)) {
             Ok(PermissionEvent::Resolved { request_id, by }) => {
                 assert_eq!(request_id, id);
