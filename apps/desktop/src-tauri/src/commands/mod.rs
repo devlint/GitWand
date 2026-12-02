@@ -4,6 +4,7 @@ pub(crate) mod ai_http;
 pub(crate) mod azure;
 pub(crate) mod bisect;
 pub(crate) mod bitbucket;
+pub(crate) mod claude_hooks;
 pub(crate) mod combined;
 pub(crate) mod credentials;
 pub(crate) mod curl_util;

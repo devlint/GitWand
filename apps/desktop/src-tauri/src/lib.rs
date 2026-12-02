@@ -303,6 +303,23 @@ pub fn read_commit_template_parity(cwd: String) -> Result<serde_json::Value, Str
     serde_json::to_value(found).map_err(|e| e.to_string())
 }
 
+/// Parity entry point for the Claude Code hooks commands, on an explicit
+/// config directory (never the real one). `action` is `install`, `remove` or
+/// `status`; the answer is the command's JSON.
+pub fn claude_hooks_parity(
+    action: String,
+    config_dir: String,
+) -> Result<serde_json::Value, String> {
+    let dir = std::path::Path::new(&config_dir);
+    let status = match action.as_str() {
+        "install" => commands::claude_hooks::install_in(dir)?,
+        "remove" => commands::claude_hooks::remove_in(dir)?,
+        "status" => commands::claude_hooks::status_in(dir),
+        other => return Err(format!("unknown action: {other}")),
+    };
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
 /// Parity entry point for `ai_http_request`. Its open-endpoint gate, whose
 /// native question the dev-server cannot mirror (and says so), is replaced by
 /// a loopback-only one: the gate lets loopback through without asking, and
@@ -1346,6 +1363,10 @@ pub fn run() {
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_close,
+            // ── v4 agent status: Claude Code hooks ──
+            commands::claude_hooks::claude_hooks_status,
+            commands::claude_hooks::claude_hooks_install,
+            commands::claude_hooks::claude_hooks_remove,
             // ── v3.10.0 Live Repo FS watcher ──
             commands::watcher::watch_repo_start,
             commands::watcher::watch_repo_stop,

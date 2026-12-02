@@ -567,6 +567,7 @@ export const DOMAINS = {
       "utils/worktreeParser.ts",
     ],
     rustModules: [
+      "commands/claude_hooks.rs",
       "commands/scratch.rs",
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
