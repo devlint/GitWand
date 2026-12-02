@@ -4202,7 +4202,7 @@ export interface WorktreeBaseInfo {
 
 export interface IncludeWarning {
   path: string;
-  reason: "tracked" | "not-ignored" | "outside" | "exists" | "symlink-fallback" | "link-skipped" | "error";
+  reason: "tracked" | "not-ignored" | "outside" | "exists" | "symlink-fallback" | "link-skipped" | "error" | "registry";
   detail: string | null;
 }
 

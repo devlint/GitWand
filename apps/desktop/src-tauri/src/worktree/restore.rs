@@ -136,6 +136,9 @@ pub(crate) fn restore_as_worktree(
         let _ = git(&main, &["worktree", "prune"]);
         let _ = git(&main, &["branch", "-D", &branch]);
         let _ = record::remove(&common, &path);
+        // The entry `create_worktree` added; the archived one that holds the
+        // snapshot stays, so the user can retry.
+        let _ = tasks::forget_active_at(&common, &path);
         return Err(format!("The snapshot could not be restored: {e}"));
     }
     // The task comes back under the name it had; the archived entry that held
@@ -147,7 +150,7 @@ pub(crate) fn restore_as_worktree(
     if let Err(e) = registry {
         created.warnings.push(IncludeWarning {
             path: "tasks.json".into(),
-            reason: "error".into(),
+            reason: "registry".into(),
             detail: Some(format!("task registry not updated: {e}")),
         });
     }
@@ -333,5 +336,30 @@ mod tests {
         assert!(restore_as_worktree(&repo.path, &snap.id, None, T).is_err());
         assert!(restore_as_worktree(&repo.path, "123-nope", None, T).is_err());
         assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 1);
+    }
+
+    #[test]
+    fn a_failed_restore_leaves_no_active_task_and_keeps_the_archived_one() {
+        use crate::worktree::tasks::{self, TaskState};
+        let repo = TempRepo::new();
+        let wt = task(&repo, "fix");
+        let id = remove(&repo, &wt);
+        // Break the snapshot after the worktree is created: its index
+        // info blob is gone, so applying the state fails.
+        let snap_ref = format!("refs/gitwand/snapshots/{id}");
+        let blob = repo.git(&["rev-parse", &format!("{snap_ref}^2:index-info")]);
+        let obj = repo
+            .path
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]);
+        std::fs::remove_file(&obj).unwrap();
+        let err = restore_as_worktree(&repo.path, &id, None, T).unwrap_err();
+        assert!(err.contains("could not be restored"), "{err}");
+        let common = record::common_dir(&repo.path).unwrap();
+        let all = tasks::load(&common).unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].state, TaskState::Archived);
+        assert_eq!(all[0].snapshot_id.as_deref(), Some(id.as_str()));
     }
 }

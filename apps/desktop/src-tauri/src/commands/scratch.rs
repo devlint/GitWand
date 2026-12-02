@@ -692,6 +692,14 @@ fn remove_scratch(
     if recorded.is_some() {
         if let Ok(common) = record::common_dir(repo_root) {
             let _ = record::remove(&common, scratch);
+            // Keep the task as archived (its worktree is gone). Not worth
+            // failing a removal that happened: the registry catches up on
+            // the next sync.
+            if removed.is_ok() {
+                if let Err(e) = crate::worktree::tasks::archive(&common, scratch, true, None) {
+                    eprintln!("task registry not updated: {e}");
+                }
+            }
         }
     }
     removed
@@ -1923,5 +1931,33 @@ mod tests {
                 .status
                 .success()
         );
+    }
+
+    #[test]
+    fn removing_a_recorded_scratch_archives_its_task() {
+        use crate::worktree::create::{create_worktree, CreateRequest};
+        use crate::worktree::tasks::{self, TaskState};
+        let repo = TempRepo::new();
+        repo.write("file.txt", "original\n");
+        repo.commit_all("base");
+        let c = create_worktree(
+            &repo.path,
+            CreateRequest {
+                name: "Agent Job".into(),
+                base: None,
+                branch: None,
+                path: None,
+                kind: Kind::Task,
+            },
+            std::time::Duration::from_secs(20),
+        )
+        .unwrap();
+        remove_scratch(&repo.path, Path::new(&c.path), Some(&c.branch), false).unwrap();
+        let common = record::common_dir(&repo.path).unwrap();
+        let all = tasks::load(&common).unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].state, TaskState::Archived);
+        assert!(all[0].removed);
+        assert_eq!(all[0].name.as_deref(), Some("Agent Job"));
     }
 }

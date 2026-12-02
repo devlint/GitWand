@@ -337,6 +337,18 @@ pub(crate) fn forget(common: &Path, id: &str) -> Result<(), String> {
     })
 }
 
+/// Drops the active entry at `path`: a worktree that was created and then
+/// rolled back. An archived entry at that path stays.
+pub(crate) fn forget_active_at(common: &Path, path: &Path) -> Result<(), String> {
+    let shown = crate::worktree::hooks::display_path(&resolve(path));
+    let k = key(&shown);
+    mutate(common, |tasks| {
+        let before = tasks.len();
+        tasks.retain(|e| !(e.state == TaskState::Active && key(&e.path) == k));
+        Ok((tasks.len() != before, ()))
+    })
+}
+
 /// Drops the archived entries that hold `snapshot_id`: the snapshot was
 /// restored as a new worktree, which has its own entry.
 pub(crate) fn forget_snapshot(common: &Path, snapshot_id: &str) -> Result<(), String> {

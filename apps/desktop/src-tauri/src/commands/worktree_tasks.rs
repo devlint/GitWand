@@ -179,6 +179,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_registry_failure_does_not_fail_the_removal() {
+        // A root user writes through a read-only directory: the failure
+        // this test provokes cannot happen, so there is nothing to check.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
         use std::os::unix::fs::PermissionsExt;
         let repo = TempRepo::new();
         let wt = make(&repo, "fix");

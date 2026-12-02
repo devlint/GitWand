@@ -251,7 +251,7 @@ pub(crate) fn create_worktree(
     if let Err(e) = tasks::upsert_created(&common, &path, Some(req.name.trim().to_string())) {
         warnings.push(IncludeWarning {
             path: "tasks.json".into(),
-            reason: "error".into(),
+            reason: "registry".into(),
             detail: Some(format!("task registry not updated: {e}")),
         });
     }
