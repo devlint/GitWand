@@ -5,6 +5,7 @@ import {
   agentPermissionAnswer,
   agentPermissionsAttach,
   agentPermissionsDetach,
+  agentPermissionsDetachOnUnload,
   agentPermissionsPending,
   onAgentPermission,
 } from "../utils/backend-agent";
@@ -110,6 +111,22 @@ export function startPermissionRequests(deps: {
     }
   })();
 
+  // A page that goes away without unmounting the workspace (a closed browser
+  // tab in dev:web) still detaches: `stop` never runs there. A page brought
+  // back from the back/forward cache attaches again and re-syncs.
+  const onPageHide = () => {
+    agentPermissionsDetachOnUnload();
+  };
+  const onPageShow = (e: Event) => {
+    if (stopped || !(e as PageTransitionEvent).persisted) return;
+    void agentPermissionsAttach()
+      .then(() => (stopped ? undefined : resync()))
+      .catch((err) => console.error("[agent-permissions] re-attach failed", err));
+  };
+  const page = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null;
+  page?.addEventListener("pagehide", onPageHide);
+  page?.addEventListener("pageshow", onPageShow);
+
   const list = computed<PendingRequest[]>(() =>
     raw.value.map((r) => {
       const at = deps.locate(r.sessionId);
@@ -144,6 +161,8 @@ export function startPermissionRequests(deps: {
     stop() {
       if (stopped) return;
       stopped = true;
+      page?.removeEventListener("pagehide", onPageHide);
+      page?.removeEventListener("pageshow", onPageShow);
       off?.();
       off = null;
       void agentPermissionsDetach().catch((err) => console.error("[agent-permissions] detach failed", err));

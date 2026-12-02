@@ -11807,6 +11807,9 @@ async function handleRequest(req, res) {
       permissionHub.attach();
       return jsonResponse(req, res, null);
     }
+    // Also the `pagehide` beacon (`navigator.sendBeacon`, no body): a beacon
+    // POST carries the page's Origin, so the check below passes for the app
+    // and refuses any other page. The body, if any, is ignored.
     if (url.pathname === "/api/agent-permissions-detach" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       req.resume();

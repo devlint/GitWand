@@ -119,6 +119,22 @@ describe("permission routes over HTTP", () => {
     expect((await post("/api/agent-permissions-detach")).status).toBe(200);
   });
 
+  it("takes the detach beacon a closing dev:web tab sends (the app's Origin, no or a text body)", async () => {
+    // `navigator.sendBeacon` from the Vite page: a no-cors POST with the
+    // page's Origin and Sec-Fetch-Site; text/plain when it carries data.
+    const beacon = { Origin: "http://localhost:1420", "Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors" };
+    expect((await dev.fetch("/api/agent-permissions-detach", { method: "POST", headers: beacon })).status).toBe(200);
+    const withText = await dev.fetch("/api/agent-permissions-detach", {
+      method: "POST",
+      headers: { ...beacon, "Content-Type": "text/plain;charset=UTF-8" },
+      body: "",
+    });
+    expect(withText.status).toBe(200);
+    // The same beacon from another page is refused.
+    const foreign = { ...beacon, Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" };
+    expect((await dev.fetch("/api/agent-permissions-detach", { method: "POST", headers: foreign })).status).toBe(403);
+  });
+
   it("refuses a foreign origin", async () => {
     for (const [route, method] of [
       ["/api/agent-permissions-attach", "POST"],
@@ -148,10 +164,9 @@ async function waitFor(what, cond, ms = WAIT_MS) {
 
 /**
  * Reads an SSE response as it comes: `next(what, pred)` resolves with the
- * first frame (`{ event, raw, data }`: `raw` the data text, `data` it parsed
- * as JSON when it can be)
- * matching `pred` that this reader has not handed out yet, and rejects after
- * `WAIT_MS`.
+ * first frame matching `pred` that this reader has not handed out yet
+ * (`{ event, raw, data }`: `raw` the data text, `data` it parsed as JSON when
+ * it can be), and rejects after `WAIT_MS`.
  */
 function sse(res) {
   const reader = res.body.getReader();
@@ -235,7 +250,9 @@ describe("a permission request end to end (dev PTY, real hook command, routes, e
       await body({ id, events, run, output });
     } finally {
       // Each step on its own: a failed one must not skip the next.
-      await post("/api/agent-permissions-detach").catch(() => {});
+      await post("/api/agent-permissions-detach").catch((err) =>
+        console.warn("[agent-hook-http] detach in cleanup failed; the next test may see this one attached", err),
+      );
       await term?.close().catch(() => {});
       await events?.close().catch(() => {});
       rmSync(cwd, { recursive: true, force: true });

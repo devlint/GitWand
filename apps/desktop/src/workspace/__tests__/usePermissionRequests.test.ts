@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { reactive } from "vue";
 import type { PermissionEvent, PermissionRequestInfo } from "../../utils/agentPermissions";
 
@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   pending: [] as unknown[],
   attach: vi.fn(async () => {}),
   detach: vi.fn(async () => {}),
+  beacon: vi.fn(() => true),
   off: vi.fn(),
   answer: vi.fn(async (..._args: unknown[]): Promise<string> => "answered"),
   noteAnswered: vi.fn(),
@@ -21,6 +22,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../../utils/backend-agent", () => ({
   agentPermissionsAttach: h.attach,
   agentPermissionsDetach: h.detach,
+  agentPermissionsDetachOnUnload: h.beacon,
   agentPermissionsPending: h.pendingFn,
   agentPermissionAnswer: h.answer,
   onAgentPermission: vi.fn(async (cb: (e: unknown) => void) => {
@@ -260,6 +262,46 @@ describe("usePermissionRequests", () => {
     expect(h.off).toHaveBeenCalled();
     expect(h.detach).toHaveBeenCalled();
     h.subscribeGate = null;
+  });
+
+  describe("page lifecycle", () => {
+    const page = new EventTarget();
+    const pageEvent = (type: string, persisted = false) => Object.assign(new Event(type), { persisted });
+    beforeEach(() => {
+      vi.stubGlobal("window", page);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("a page going away (tab closed, reload) detaches with a beacon", async () => {
+      const api = startPermissionRequests({ locate });
+      await flush();
+      page.dispatchEvent(pageEvent("pagehide"));
+      expect(h.beacon).toHaveBeenCalledTimes(1);
+      api.stop();
+      page.dispatchEvent(pageEvent("pagehide"));
+      expect(h.beacon).toHaveBeenCalledTimes(1);
+    });
+
+    it("a page back from the back/forward cache attaches again and re-syncs", async () => {
+      const api = startPermissionRequests({ locate });
+      await flush();
+      expect(h.attach).toHaveBeenCalledTimes(1);
+      page.dispatchEvent(pageEvent("pageshow", false));
+      await flush();
+      expect(h.attach).toHaveBeenCalledTimes(1);
+      h.pending = [req("a", 3, 10)];
+      page.dispatchEvent(pageEvent("pagehide", true));
+      page.dispatchEvent(pageEvent("pageshow", true));
+      await flush();
+      expect(h.attach).toHaveBeenCalledTimes(2);
+      expect(api.list.value.map((r) => r.requestId)).toEqual(["a"]);
+      api.stop();
+      page.dispatchEvent(pageEvent("pageshow", true));
+      await flush();
+      expect(h.attach).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("stop unsubscribes and detaches", async () => {

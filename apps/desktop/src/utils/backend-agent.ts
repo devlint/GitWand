@@ -102,35 +102,87 @@ export async function onTrayEvent(cb: (e: TrayEvent) => void): Promise<() => voi
   };
 }
 
+// ─── dev:web event stream ────────────────────────────────────────────
+
+/**
+ * `dev:web`: ONE `EventSource` on `/api/agent-hook-events` for both kinds of
+ * frame (hook events, `event: permission`), opened by the first subscriber
+ * and closed when the last one leaves.
+ */
+interface DevStream {
+  source: EventSource;
+  /** Data of the unnamed frames (hook events). */
+  hook: Set<{ cb: (data: string) => void }>;
+  /** Data of the `permission` frames. */
+  permission: Set<{ cb: (data: string) => void }>;
+  instance: string | null;
+  stale: boolean;
+}
+let devStream: DevStream | null = null;
+
+function devStreamSubscribe(kind: "hook" | "permission", cb: (data: string) => void): () => void {
+  if (devStream === null) {
+    const s: DevStream = {
+      source: new EventSource(`${DEV_SERVER}/api/agent-hook-events`),
+      hook: new Set(),
+      permission: new Set(),
+      instance: null,
+      stale: false,
+    };
+    // The stream starts with the dev-server's instance id. EventSource
+    // reconnects on its own after a dev-server restart, but the new server
+    // numbers its PTY sessions afresh: its events would land on the wrong
+    // tabs until a reload, so every frame is ignored from then on.
+    s.source.addEventListener("instance", (m) => {
+      const id = (m as MessageEvent<string>).data;
+      if (s.instance === null) s.instance = id;
+      else if (id !== s.instance && !s.stale) {
+        s.stale = true;
+        console.warn("[agent-status] the dev server restarted: reload the page to get agent status again");
+      }
+    });
+    const fanOut = (subs: DevStream["hook"], data: string) => {
+      if (s.stale) return;
+      for (const sub of [...subs]) {
+        // One subscriber's error must not keep the frame from the others.
+        try {
+          sub.cb(data);
+        } catch (err) {
+          console.error("[agent-status] event handler failed", err);
+        }
+      }
+    };
+    s.source.onmessage = (m) => fanOut(s.hook, m.data);
+    s.source.addEventListener("permission", (m) => fanOut(s.permission, (m as MessageEvent<string>).data));
+    devStream = s;
+  }
+  const s = devStream;
+  const sub = { cb };
+  s[kind].add(sub);
+  return () => {
+    if (!s[kind].delete(sub)) return;
+    if (s.hook.size === 0 && s.permission.size === 0) {
+      s.source.close();
+      if (devStream === s) devStream = null;
+    }
+  };
+}
+
 /** Subscribes to hook events; resolves to the unsubscribe function. */
 export async function onAgentHook(cb: (ev: AgentHookEvent) => void): Promise<() => void> {
   if (isTauri()) {
     const { listen } = await import("@tauri-apps/api/event");
     return listen<AgentHookEvent>("agent-hook", (e) => cb(normalizeAgentHook(e.payload)));
   }
-  const source = new EventSource(`${DEV_SERVER}/api/agent-hook-events`);
-  // The stream starts with the dev-server's instance id. EventSource reconnects
-  // on its own after a dev-server restart, but the new server numbers its PTY
-  // sessions afresh: its events would land on the wrong tabs until a reload.
-  let instance: string | null = null;
-  let stale = false;
-  source.addEventListener("instance", (m) => {
-    const id = (m as MessageEvent<string>).data;
-    if (instance === null) instance = id;
-    else if (id !== instance && !stale) {
-      stale = true;
-      console.warn("[agent-status] the dev server restarted: reload the page to get agent status again");
-    }
-  });
-  source.onmessage = (m) => {
-    if (stale) return;
+  return devStreamSubscribe("hook", (data) => {
+    let ev: AgentHookEvent;
     try {
-      cb(normalizeAgentHook(JSON.parse(m.data) as AgentHookEvent));
+      ev = normalizeAgentHook(JSON.parse(data) as AgentHookEvent);
     } catch {
-      // A malformed frame is dropped.
+      return; // A malformed frame is dropped.
     }
-  };
-  return () => source.close();
+    cb(ev);
+  });
 }
 
 // ─── Permission requests ─────────────────────────────────────────────
@@ -158,6 +210,22 @@ export async function agentPermissionsDetach(): Promise<void> {
   await devPermissionCall("/api/agent-permissions-detach", "POST", "permissions detach");
 }
 
+/**
+ * The page is going away (`pagehide`): `dev:web` detaches with a beacon, the
+ * one request a closing tab still sends. No body, so no preflight; the
+ * browser sends the page's `Origin` with a beacon `POST`, which the route's
+ * origin check lets through as for any call of the app. Tauri detaches on
+ * page load already: nothing to do there. `false` when nothing was queued.
+ */
+export function agentPermissionsDetachOnUnload(): boolean {
+  if (isTauri() || typeof navigator === "undefined" || typeof navigator.sendBeacon !== "function") return false;
+  try {
+    return navigator.sendBeacon(`${DEV_SERVER}/api/agent-permissions-detach`);
+  } catch {
+    return false;
+  }
+}
+
 /** Held requests, oldest first. */
 export async function agentPermissionsPending(): Promise<PermissionRequestInfo[]> {
   const raw = isTauri()
@@ -183,28 +251,21 @@ export async function agentPermissionAnswer(
 
 /** Subscribes to permission events; resolves to the unsubscribe function. */
 export async function onAgentPermission(cb: (e: PermissionEvent) => void): Promise<() => void> {
-  const deliver = (e: PermissionEvent) =>
-    cb(e.kind === "added" ? { kind: "added", request: normalizePermission(e.request) } : e);
+  const normalize = (e: PermissionEvent): PermissionEvent =>
+    e.kind === "added" ? { kind: "added", request: normalizePermission(e.request) } : e;
+  const deliver = (e: PermissionEvent) => cb(normalize(e));
   if (isTauri()) {
     const { listen } = await import("@tauri-apps/api/event");
     return listen<PermissionEvent>("agent-permission", (e) => deliver(e.payload));
   }
-  const source = new EventSource(`${DEV_SERVER}/api/agent-hook-events`);
-  // Same staleness rule as onAgentHook: a restarted dev-server numbers its sessions afresh.
-  let instance: string | null = null;
-  let stale = false;
-  source.addEventListener("instance", (m) => {
-    const id = (m as MessageEvent<string>).data;
-    if (instance === null) instance = id;
-    else if (id !== instance && !stale) stale = true;
-  });
-  source.addEventListener("permission", (m) => {
-    if (stale) return;
+  // The stream onAgentHook reads, with its staleness rule.
+  return devStreamSubscribe("permission", (data) => {
+    let e: PermissionEvent;
     try {
-      deliver(JSON.parse((m as MessageEvent<string>).data) as PermissionEvent);
+      e = normalize(JSON.parse(data) as PermissionEvent);
     } catch {
-      // A malformed frame is dropped.
+      return; // A malformed frame is dropped.
     }
+    cb(e);
   });
-  return () => source.close();
 }

@@ -20,7 +20,7 @@ import { homedir, tmpdir } from "node:os";
 import { createServer, type Server } from "node:http";
 import { createConnection, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { normalizeAgentHook, onAgentHook } from "../utils/backend-agent";
+import { agentPermissionsDetachOnUnload, normalizeAgentHook, onAgentHook, onAgentPermission } from "../utils/backend-agent";
 // @ts-expect-error plain .mjs module shared with dev-server.mjs
 import * as hooks from "../../dev-agent-hooks.mjs";
 
@@ -61,6 +61,11 @@ describe("hook command", () => {
     expect(Object.keys(h)).toEqual(HOOK_EVENTS);
     expect(h.PreToolUse[0].matcher).toBe("*");
     expect(h.PostToolUse[0].matcher).toBe("*");
+    // A failed tool: fire-and-forget, as PostToolUse.
+    expect(h.PostToolUseFailure).toEqual([
+      { matcher: "*", hooks: [{ type: "command", command: devHookCommand("PostToolUseFailure"), timeout: 5 }] },
+    ]);
+    expect(devHookCommand("PostToolUseFailure")).toContain("curl -s -m 2 -o /dev/null");
     expect(h.Stop[0].matcher).toBeUndefined();
     expect(h.Stop[0].hooks[0].timeout).toBe(5);
   });
@@ -210,6 +215,16 @@ describe("Claude hooks install (temp dirs)", () => {
     expect(devClaudeHooksStatus(d).state).toBe("outdated");
     devClaudeHooksRemove(d);
     expect(JSON.parse(read(d))).toEqual({ hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } });
+  });
+
+  it("an install from before PostToolUseFailure is outdated, install adds it", () => {
+    const d = tmp();
+    const h = devGitwandHooks();
+    delete h.PostToolUseFailure;
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ hooks: h }));
+    expect(devClaudeHooksStatus(d).state).toBe("outdated");
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    expect(JSON.parse(read(d)).hooks).toEqual(devGitwandHooks());
   });
 
   it("a changed timeout or matcher is outdated, install repairs it", () => {
@@ -372,11 +387,13 @@ describe("event shape", () => {
 describe("dev event stream after a dev-server restart", () => {
   class FakeSource {
     static last: FakeSource;
+    static opened = 0;
     onmessage: ((m: { data: string }) => void) | null = null;
     listeners: Record<string, (m: { data: string }) => void> = {};
     closed = false;
     constructor(public url: string) {
       FakeSource.last = this;
+      FakeSource.opened++;
     }
     addEventListener(name: string, cb: (m: { data: string }) => void) {
       this.listeners[name] = cb;
@@ -390,7 +407,20 @@ describe("dev event stream after a dev-server restart", () => {
     hook(ev: object) {
       this.onmessage?.({ data: JSON.stringify(ev) });
     }
+    permission(ev: object) {
+      this.listeners.permission?.({ data: JSON.stringify(ev) });
+    }
   }
+  const added = (id: string) => ({
+    kind: "added",
+    request: {
+      requestId: id,
+      sessionId: 3,
+      toolName: "Bash",
+      summary: { text: "ls", detail: null, lineCount: null, truncated: false },
+      receivedAt: 1,
+    },
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -418,6 +448,90 @@ describe("dev event stream after a dev-server restart", () => {
     off();
     expect(src.closed).toBe(true);
     warn.mockRestore();
+  });
+
+  it("hook events and permission events share one stream, closed when both left", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("EventSource", FakeSource);
+    const before = FakeSource.opened;
+    const hooks: unknown[] = [];
+    const perms: unknown[] = [];
+    const offHook = await onAgentHook((ev) => hooks.push(ev));
+    const offPerm = await onAgentPermission((e) => perms.push(e));
+    expect(FakeSource.opened - before).toBe(1);
+    const src = FakeSource.last;
+    expect(src.url).toMatch(/\/api\/agent-hook-events$/);
+    src.instance("a1");
+    src.hook({ sessionId: 3, event: "Stop" });
+    src.permission(added("r1"));
+    src.permission({ kind: "resolved", requestId: "r1", by: "terminal" });
+    expect(hooks).toEqual([{ sessionId: 3, event: "Stop" }]);
+    expect(perms).toEqual([added("r1"), { kind: "resolved", requestId: "r1", by: "terminal" }]);
+    // A malformed frame is dropped, for each kind.
+    src.onmessage?.({ data: "{ nope" });
+    src.listeners.permission?.({ data: "{ nope" });
+    expect([hooks.length, perms.length]).toEqual([1, 2]);
+    offHook();
+    offHook(); // twice: no effect on the other subscriber
+    expect(src.closed).toBe(false);
+    src.permission(added("r2"));
+    expect(perms).toHaveLength(3);
+    offPerm();
+    expect(src.closed).toBe(true);
+    // A new subscriber opens a new stream.
+    const offAgain = await onAgentPermission(() => {});
+    expect(FakeSource.opened - before).toBe(2);
+    expect(FakeSource.last).not.toBe(src);
+    offAgain();
+  });
+
+  it("the staleness rule holds for permission events on the shared stream", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("EventSource", FakeSource);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const perms: unknown[] = [];
+    const hooks: unknown[] = [];
+    const offPerm = await onAgentPermission((e) => perms.push(e));
+    const offHook = await onAgentHook((e) => hooks.push(e));
+    const src = FakeSource.last;
+    src.instance("a1");
+    src.permission(added("r1"));
+    src.instance("b2");
+    src.permission(added("r2"));
+    src.hook({ sessionId: 3, event: "Stop" });
+    expect(perms).toEqual([added("r1")]);
+    expect(hooks).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    offPerm();
+    offHook();
+    warn.mockRestore();
+  });
+
+  it("a subscriber that throws does not keep the frame from the other", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("EventSource", FakeSource);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const got: unknown[] = [];
+    const offA = await onAgentHook(() => {
+      throw new Error("boom");
+    });
+    const offB = await onAgentHook((ev) => got.push(ev));
+    FakeSource.last.hook({ sessionId: 1, event: "Stop" });
+    expect(got).toEqual([{ sessionId: 1, event: "Stop" }]);
+    expect(error).toHaveBeenCalledTimes(1);
+    offA();
+    offB();
+    error.mockRestore();
+  });
+
+  it("the detach beacon goes to the detach route in dev:web", () => {
+    vi.stubGlobal("window", {});
+    const sendBeacon = vi.fn(() => true);
+    vi.stubGlobal("navigator", { sendBeacon });
+    expect(agentPermissionsDetachOnUnload()).toBe(true);
+    expect(sendBeacon).toHaveBeenCalledWith("http://localhost:3001/api/agent-permissions-detach");
+    vi.stubGlobal("navigator", {});
+    expect(agentPermissionsDetachOnUnload()).toBe(false);
   });
 });
 
@@ -484,6 +598,7 @@ describe("PermissionRequest hook", () => {
       "PreToolUse",
       "PermissionRequest",
       "PostToolUse",
+      "PostToolUseFailure",
       "Notification",
       "Stop",
       "SessionEnd",
@@ -673,6 +788,21 @@ describe("permission hub", () => {
     expect(hub.pending().map((r: { requestId: string }) => r.requestId)).toEqual([a.requestId, c.requestId]);
   });
 
+  it("a PostToolUseFailure closes the identical call too", async () => {
+    const { hub, resolved } = permHub();
+    hub.attach();
+    const a = hub.hold(1, "Bash", { command: "rm x" }, summ, 0);
+    const b = hub.hold(1, "Bash", { command: "ls" }, summ, 0);
+    hub.onEvent(1, "PostToolUseFailure", null);
+    hub.onEvent(1, "PostToolUseFailure", { toolName: "Read", toolInput: { command: "ls" } });
+    hub.onEvent(2, "PostToolUseFailure", { toolName: "Bash", toolInput: { command: "ls" } });
+    expect(resolved()).toEqual([]);
+    hub.onEvent(1, "PostToolUseFailure", { toolName: "Bash", toolInput: { command: "ls" } });
+    expect(resolved()).toEqual([[b.requestId, "terminal"]]);
+    expect(await b.outcome).toEqual({ kind: "none" });
+    expect(hub.pending().map((r: { requestId: string }) => r.requestId)).toEqual([a.requestId]);
+  });
+
   it("UserPromptSubmit, Stop and SessionEnd close the session's requests only", () => {
     for (const ev of ["UserPromptSubmit", "Stop", "SessionEnd"]) {
       const { hub, resolved } = permHub();
@@ -829,12 +959,27 @@ afterEach(async () => {
   }
 });
 
-/** Waits for a condition, checking after each turn of the event loop (no fixed delay). */
-async function until(cond: () => boolean) {
-  while (!cond()) await new Promise((r) => setImmediate(r));
+/**
+ * Waits for a condition, checking after each turn of the event loop (no fixed
+ * delay); throws after `ms`, naming `what`, well inside the test's timeout.
+ */
+async function until(what: string, cond: () => boolean, ms = 3_000) {
+  const deadline = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+    await new Promise((r) => setImmediate(r));
+  }
 }
 
-const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+/**
+ * A full request/response on another session after the ones under test: the
+ * server has handled everything sent before it (one process, requests in
+ * order of arrival), so what did not happen by then is not pending behind it.
+ */
+async function roundTrip(p: { send(raw: string): { response: Promise<string> }; rawReq(e: string, s: number, b: string): string }) {
+  expect(await p.send(p.rawReq("Notification", 999_999, "{}")).response).toMatch(/^HTTP\/1.1 204/);
+}
+
 const bodyOf = (res: string) => res.split("\r\n\r\n")[1];
 
 describe("hook endpoint: PermissionRequest", () => {
@@ -855,7 +1000,7 @@ describe("hook endpoint: PermissionRequest", () => {
     expect(added.kind).toBe("added");
     let done = false;
     response.then(() => (done = true));
-    await settle();
+    await roundTrip(p);
     expect(done).toBe(false);
     expect(p.hub.answer(added.request!.requestId, "allow")).toBe(true);
     const res = await response;
@@ -929,11 +1074,11 @@ describe("hook endpoint: PermissionRequest", () => {
     }
     expect(p.status.map((e) => e.event)).toEqual(Array(4).fill("PermissionRequest"));
     expect(p.status[2]).toEqual({ sessionId: 1, event: "PermissionRequest", message: '{"command":"ls"}' });
-    await settle();
+    await roundTrip(p);
     expect(p.perm).toEqual([]);
   });
 
-  it("a foreign PermissionRequest hook (config dir or project) is not held", async () => {
+  it("a foreign PermissionRequest hook (config dir or project) is not held, and emits no status", async () => {
     const p = await permEndpoint();
     p.hub.attach();
     writeFileSync(join(p.cfg, "settings.json"), permSettings("my-hook.sh"));
@@ -946,12 +1091,60 @@ describe("hook endpoint: PermissionRequest", () => {
     writeFileSync(join(proj, ".claude/settings.local.json"), permSettings("my-hook.sh"));
     const body = JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" }, cwd: proj });
     expect(await q.send(q.rawReq("PermissionRequest", 1, body)).response).toMatch(/^HTTP\/1.1 204/);
-    await settle();
+    await roundTrip(p);
+    await roundTrip(q);
     expect([...p.perm, ...q.perm]).toEqual([]);
+    // The user's hook may have answered at once: no blocked status for it.
+    expect(p.status.filter((e) => e.event === "PermissionRequest")).toEqual([]);
+    expect(q.status.filter((e) => e.event === "PermissionRequest")).toEqual([]);
+  });
+
+  it("a foreign hook keeps the status when the request is not held for another reason", async () => {
+    const p = await permEndpoint();
+    writeFileSync(join(p.cfg, "settings.json"), permSettings("my-hook.sh"));
+    // No front attached.
+    expect(await p.send(p.rawReq("PermissionRequest", 1, BASH_NPM)).response).toMatch(/^HTTP\/1.1 204/);
+    // Attached, a tool Allow / Deny does not fit.
+    p.hub.attach();
+    const ask = '{"tool_name":"AskUserQuestion","tool_input":{}}';
+    expect(await p.send(p.rawReq("PermissionRequest", 1, ask)).response).toMatch(/^HTTP\/1.1 204/);
+    expect(p.status.map((e) => [e.event, e.toolName])).toEqual([
+      ["PermissionRequest", "Bash"],
+      ["PermissionRequest", "AskUserQuestion"],
+    ]);
+    expect(p.perm).toEqual([]);
+  });
+
+  it("a PostToolUseFailure of the same call (over 64 KiB) releases it with 204", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const held = p.send(p.rawReq("PermissionRequest", 8, '{"tool_name":"Bash","tool_input":{"command":"ls"}}'));
+    await p.permCount(1);
+    const big = "x".repeat(200 * 1024);
+    const fail = await p.send(
+      p.rawReq(
+        "PostToolUseFailure",
+        8,
+        `{"tool_name":"Bash","tool_input":{"command":"ls"},"error":"${big}","is_interrupt":false}`,
+      ),
+    ).response;
+    expect(fail).toMatch(/^HTTP\/1.1 204/);
+    expect(await held.response).toMatch(/^HTTP\/1.1 204/);
+    expect(p.perm[1]).toEqual({ kind: "resolved", requestId: p.perm[0].request!.requestId, by: "terminal" });
+    expect(p.status[p.status.length - 1]).toEqual({ sessionId: 8, event: "PostToolUseFailure", toolName: "Bash" });
+  });
+
+  it("a PostToolUseFailure over 64 KiB with nothing pending is 413, headers only", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    const res = await p.send(p.rawReq("PostToolUseFailure", 4, "", 65_537)).response;
+    expect(res).toMatch(/^HTTP\/1.1 413/);
+    expect(p.status).toEqual([{ sessionId: 4, event: "PostToolUseFailure" }]);
   });
 
   it("a body over 1 MiB is 204, not held, status headers only; exactly 1 MiB is held", async () => {
-    const p = await permEndpoint();
+    // A long read deadline: 1 MiB through a loaded machine must not race the 2 s default.
+    const p = await permEndpoint({ deadlineMs: 60_000 });
     p.hub.attach();
     const res = await p.send(p.rawReq("PermissionRequest", 3, "", PERMISSION_MAX_BODY + 1)).response;
     expect(res).toMatch(/^HTTP\/1.1 204/);
@@ -998,14 +1191,14 @@ describe("hook endpoint: PermissionRequest", () => {
     const held = Array.from({ length: 16 }, (_, i) =>
       p.send(p.rawReq("PermissionRequest", 1, JSON.stringify({ tool_name: "Bash", tool_input: { i } }))),
     );
-    await until(() => p.hub.pending().length === 16);
+    await until("16 requests held", () => p.hub.pending().length === 16);
     expect(p.handler.connections()).toBe(0);
     // 32 waiting requests fill every slot while the 16 are held…
     const headersOnly = p.rawReq("Notification", 1, "", 10);
     const waiting = Array.from({ length: 32 }, () => p.send(headersOnly));
     let closed = 0;
     for (const w of waiting) w.response.then(() => closed++);
-    await until(() => p.handler.connections() === 32);
+    await until("32 waiting connections counted", () => p.handler.connections() === 32);
     expect(closed).toBe(0);
     // …and the 33rd is dropped: closed with no reply.
     expect(await p.send(headersOnly).response).toBe("");
