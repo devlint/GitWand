@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
-import { summarizeSessions } from "../taskSummary";
+import type { Task } from "../useTasks";
+import { orderWaitingFirst, summarizeSessions, waitingMinutes, type SessionSummary } from "../taskSummary";
 
 let nextId = 1;
 function tab(partial: Partial<TerminalTab>): TerminalTab {
@@ -26,7 +27,7 @@ function tab(partial: Partial<TerminalTab>): TerminalTab {
 
 describe("summarizeSessions", () => {
   it("is empty for a task without tabs", () => {
-    expect(summarizeSessions([])).toEqual({ live: 0, unread: false, agents: [] });
+    expect(summarizeSessions([])).toMatchObject({ live: 0, unread: false, agents: [] });
   });
 
   it("lists each running agent once, in tab order", () => {
@@ -44,7 +45,7 @@ describe("summarizeSessions", () => {
   });
 
   it("leaves out a dead agent tab, and counts only live tabs", () => {
-    expect(summarizeSessions([tab({ type: "claude" }), tab({ type: "codex", alive: false })])).toEqual({
+    expect(summarizeSessions([tab({ type: "claude" }), tab({ type: "codex", alive: false })])).toMatchObject({
       live: 1,
       unread: false,
       agents: ["claude"],
@@ -66,10 +67,45 @@ describe("summarizeSessions", () => {
   });
 
   it("still counts unread output of a dead tab", () => {
-    expect(summarizeSessions([tab({ alive: false, hasUnread: true })])).toEqual({
+    expect(summarizeSessions([tab({ alive: false, hasUnread: true })])).toMatchObject({
       live: 0,
       unread: true,
       agents: [],
     });
+  });
+});
+
+describe("status of a row", () => {
+  it("takes its most urgent tab, oldest first", () => {
+    const sum = summarizeSessions([
+      tab({ status: "working", statusSince: 1 }),
+      tab({ status: "yourTurn", statusSince: 2 }),
+      tab({ id: 30, status: "blocked", statusSince: 30 }),
+      tab({ id: 10, status: "blocked", statusSince: 10 }),
+    ]);
+    expect(sum).toMatchObject({ status: "blocked", since: 10, tabId: 10 });
+    expect(summarizeSessions([tab({ status: "working" }), tab({ status: "idle" })]).status).toBe("working");
+    expect(summarizeSessions([tab({ status: "exited", alive: false }), tab({ status: "unknown" })]).status).toBeNull();
+  });
+  it("ignores a dead tab even when it says blocked", () => {
+    expect(summarizeSessions([tab({ status: "blocked", alive: false })]).status).toBeNull();
+  });
+});
+
+describe("orderWaitingFirst", () => {
+  const mk = (path: string): Task => ({ repoPath: "/r", path, branch: path, head: "", isMain: false, isLocked: false, error: null });
+  const tasks = ["a", "b", "c", "d", "e"].map(mk);
+  const sum = (status: SessionSummary["status"], since: number | null): SessionSummary => ({
+    live: 1, unread: false, agents: [], status, since, tabId: 1,
+  });
+  const sums = { a: sum("idle", 0), b: sum("yourTurn", 5), c: sum("blocked", 9), d: sum("blocked", 3), e: sum("yourTurn", 1) };
+  const p = (t: Task) => t.path;
+  it("orders waiting first only when on", () => {
+    expect(orderWaitingFirst(tasks, sums, false).map(p)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(orderWaitingFirst(tasks, sums, true).map(p)).toEqual(["d", "c", "e", "b", "a"]);
+  });
+  it("waitingMinutes floors", () => {
+    expect(waitingMinutes(0, 179_999)).toBe(2);
+    expect(waitingMinutes(10, 5)).toBe(0);
   });
 });

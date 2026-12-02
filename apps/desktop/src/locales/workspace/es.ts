@@ -33,6 +33,18 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskCreating: "Creando…",
   newTaskUnlisted: "Tarea creada en {0}, pero todavía no aparece en la lista.",
   tooManyRepos: "Hay {0} repositorios abiertos. Cierra uno antes de abrir otro.",
+  "status.working": "En curso",
+  "status.blocked": "Necesita una respuesta",
+  "status.yourTurn": "Tu turno",
+  "status.exited": "Finalizado",
+  "status.since": "desde {0}",
+  "status.fromHooks": "por los hooks de Claude Code",
+  "status.fromTitle": "por el título del terminal",
+  "status.fromProcess": "el proceso terminó",
+  "row.needsAnswer": "necesita una respuesta",
+  "row.yourTurn": "tu turno",
+  "row.waitedMinutes": "{0} min",
+  waitingFirst: "Los que esperan primero",
 };
 
 export default dict;

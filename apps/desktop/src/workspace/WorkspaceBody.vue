@@ -34,6 +34,8 @@ import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
+import { useWaitingClock } from "./useWaitingClock";
+import { useWaitingFirst } from "./useWaitingFirst";
 import { samePath } from "./paths";
 import { useTasks, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
@@ -98,6 +100,10 @@ function tabsOf(path: string): readonly TerminalTab[] {
 const taskPaths = computed(() => [...new Set(groups.value.flatMap((g) => g.tasks.map((t) => t.path)))]);
 const summaries = computed<Record<string, SessionSummary>>(() =>
   Object.fromEntries(taskPaths.value.map((p) => [p, summarizeSessions(tabsOf(p))])),
+);
+const waitingFirst = useWaitingFirst();
+const waitingNow = useWaitingClock(() =>
+  Object.values(summaries.value).some((s) => s.status === "blocked" || s.status === "yourTurn"),
 );
 /** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
@@ -425,6 +431,9 @@ async function backToClassic() {
       :selected-repo="selected?.repoPath ?? null"
       :loading="loadingRepos"
       :summaries="summaries"
+      :waiting-first="waitingFirst.on.value"
+      :now="waitingNow"
+      @toggle-waiting-first="waitingFirst.toggle"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
       @close-repo="closeRepo"

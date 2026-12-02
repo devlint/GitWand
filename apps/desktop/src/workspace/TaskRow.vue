@@ -4,7 +4,7 @@ import { computed } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import { tw } from "../utils/workspaceStrings";
-import type { AgentType, SessionSummary } from "./taskSummary";
+import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
 import { taskLabel } from "./taskLabel";
 
@@ -12,6 +12,8 @@ const props = defineProps<{
   task: Task;
   selected: boolean;
   summary: SessionSummary;
+  /** The clock the waiting minutes are read against. */
+  now: number;
 }>();
 
 const { t, locale } = useI18n();
@@ -27,6 +29,16 @@ const label = computed(() => taskLabel(props.task));
 const liveText = computed(() =>
   props.summary.live === 1 ? tw("liveOne") : tw("liveOther", props.summary.live),
 );
+/** Blocked and your-turn rows say so and for how long. */
+const waiting = computed(() => {
+  const { status, since } = props.summary;
+  if (status !== "blocked" && status !== "yourTurn") return null;
+  return {
+    status,
+    text: status === "blocked" ? tw("row.needsAnswer") : tw("row.yourTurn"),
+    minutes: since === null ? "" : tw("row.waitedMinutes", waitingMinutes(since, props.now)),
+  };
+});
 /**
  * What assistive tech reads after the label: the agents' names, then the live
  * count, as a list in the UI language ("Claude Code, Codex, 2 live sessions"),
@@ -34,6 +46,7 @@ const liveText = computed(() =>
  */
 const spokenSessions = computed(() => {
   const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
+  if (waiting.value) items.push([waiting.value.text, waiting.value.minutes].filter(Boolean).join(", "));
   if (props.summary.live > 0) items.push(liveText.value);
   if (items.length === 0) return "";
   // An old webview without Intl.ListFormat still gets distinct words.
@@ -57,6 +70,17 @@ const spokenSessions = computed(() => {
       </svg>
     </span>
     <span class="ws-row__label">{{ label }}</span>
+    <span
+      v-if="waiting"
+      class="ws-row__wait"
+      :class="'ws-row__wait--' + waiting.status"
+      aria-hidden="true"
+      v-tooltip="waiting.text"
+    >
+      <svg v-if="waiting.status === 'blocked'" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 22 12 12 22 2 12z" /></svg>
+      <svg v-else width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="8" /></svg>
+      {{ waiting.minutes }}
+    </span>
     <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="12" />
     <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
     <!-- The leading space keeps it a separate word from the label. -->
@@ -94,6 +118,21 @@ const spokenSessions = computed(() => {
 }
 .ws-row__agent {
   flex-shrink: 0;
+}
+.ws-row__wait {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ws-row__wait--blocked {
+  color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-row__wait--yourTurn {
+  color: var(--color-text-muted);
 }
 .ws-row__live {
   flex-shrink: 0;

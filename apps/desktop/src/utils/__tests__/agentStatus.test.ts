@@ -4,6 +4,7 @@ import {
   applyTitle,
   createDeduper,
   readTitle,
+  tabMark,
   type AgentHookEvent,
   type AgentStatus,
   type HookEventName,
@@ -95,5 +96,16 @@ describe("agentStatus", () => {
     const keep = createDeduper();
     for (let i = 0; i < 50; i++) keep({ ...ev("Stop"), sessionId: i }, i * 300);
     expect(keep.size()).toBe(1);
+  });
+});
+
+describe("tabMark", () => {
+  it("marks only the states that need one", () => {
+    expect(tabMark("idle")).toBeNull();
+    expect(tabMark("unknown")).toBeNull();
+    expect(tabMark("blocked")).toBe("blocked");
+    expect(tabMark("yourTurn")).toBe("yourTurn");
+    expect(tabMark("working")).toBe("working");
+    expect(tabMark("exited")).toBe("exited");
   });
 });

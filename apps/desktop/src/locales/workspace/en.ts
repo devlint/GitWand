@@ -40,6 +40,18 @@ const en = {
   newTaskCreating: "Creating…",
   newTaskUnlisted: "Task created at {0}, but it is not listed yet.",
   tooManyRepos: "{0} repositories are open. Close one before opening another.",
+  "status.working": "Working",
+  "status.blocked": "Needs an answer",
+  "status.yourTurn": "Your turn",
+  "status.exited": "Exited",
+  "status.since": "since {0}",
+  "status.fromHooks": "from Claude Code hooks",
+  "status.fromTitle": "from the terminal title",
+  "status.fromProcess": "the process ended",
+  "row.needsAnswer": "needs an answer",
+  "row.yourTurn": "your turn",
+  "row.waitedMinutes": "{0} min",
+  waitingFirst: "Waiting first",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

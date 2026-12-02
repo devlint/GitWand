@@ -39,6 +39,11 @@ export function isWaiting(s: AgentStatus): boolean {
   return s === "blocked" || s === "yourTurn";
 }
 
+/** The mark a tab shows before its title; null for idle and unknown. */
+export function tabMark(status: AgentStatus): "working" | "blocked" | "yourTurn" | "exited" | null {
+  return status === "working" || status === "blocked" || status === "yourTurn" || status === "exited" ? status : null;
+}
+
 function set(s: StatusState, status: AgentStatus, source: StatusSource, now: number, hooked: boolean): StatusState {
   if (s.status === status && s.statusSource === source && s.hooked === hooked) return s;
   return { status, statusSource: source, statusSince: now, hooked };

@@ -33,6 +33,18 @@ const dict: Record<WorkspaceKey, string> = {
   newTaskCreating: "正在创建…",
   newTaskUnlisted: "任务已创建于 {0}，但尚未列出。",
   tooManyRepos: "已打开 {0} 个仓库。请先关闭一个，再打开另一个。",
+  "status.working": "进行中",
+  "status.blocked": "需要回答",
+  "status.yourTurn": "轮到你了",
+  "status.exited": "已退出",
+  "status.since": "自 {0}",
+  "status.fromHooks": "来自 Claude Code 钩子",
+  "status.fromTitle": "来自终端标题",
+  "status.fromProcess": "进程已结束",
+  "row.needsAnswer": "需要回答",
+  "row.yourTurn": "轮到你了",
+  "row.waitedMinutes": "{0} 分钟",
+  waitingFirst: "等待中的优先",
 };
 
 export default dict;
