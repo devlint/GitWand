@@ -96,4 +96,22 @@ describe("createClaudeHooksConsent", () => {
     await consent.refreshOnStart();
     expect(consent.offerFor(tab())).toBe(false);
   });
+
+  it("a double Install call installs once", async () => {
+    const { install, consent } = make("absent");
+    await consent.refreshOnStart();
+    await Promise.all([consent.install(), consent.install()]);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(consent.busy.value).toBe(false);
+  });
+
+  it("warns when the silent update fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { install, consent } = make("outdated");
+    install.mockRejectedValueOnce(new Error("locked"));
+    await consent.refreshOnStart();
+    expect(warn).toHaveBeenCalled();
+    expect(consent.status.value?.state).toBe("outdated");
+    warn.mockRestore();
+  });
 });

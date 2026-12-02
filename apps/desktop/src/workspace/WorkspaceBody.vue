@@ -4,7 +4,7 @@
  * selected task's Session mode in the centre, and the dialogs around them.
  * Mounted by `WorkspaceShell.vue`, which only guards its start.
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
@@ -123,6 +123,18 @@ const showHooksBanner = computed(() => {
   return !!tab && hooksConsent.offerFor(tab);
 });
 onMounted(() => void hooksConsent.refreshOnStart());
+/** The banner closing leaves the focus nowhere: the selected task's terminal takes it back. */
+async function afterHooksChoice(choose: () => void | Promise<void>) {
+  const path = selectedPath.value;
+  await choose();
+  await nextTick();
+  if (path === null || showHooksBanner.value || hooksConsent.error.value) return;
+  const surface = document.querySelector(`.ws-surface[data-scope="${CSS.escape(path)}"]`);
+  for (const input of surface?.querySelectorAll<HTMLElement>(".gw-vt-input") ?? []) {
+    input.focus();
+    if (document.activeElement === input) break;
+  }
+}
 
 // ─── Errors: dismissible lines at the top of the centre ──────────────
 /** Each message once, oldest first. */
@@ -513,9 +525,10 @@ async function backToClassic() {
           v-if="showHooksBanner && hooksConsent.status.value"
           :status="hooksConsent.status.value"
           :error="hooksConsent.error.value"
-          @install="hooksConsent.install"
-          @not-now="hooksConsent.notNow"
-          @never="hooksConsent.never"
+          :busy="hooksConsent.busy.value"
+          @install="afterHooksChoice(hooksConsent.install)"
+          @not-now="afterHooksChoice(hooksConsent.notNow)"
+          @never="afterHooksChoice(hooksConsent.never)"
         />
         <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
         <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">

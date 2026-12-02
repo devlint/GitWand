@@ -57,7 +57,7 @@ const dict: Record<WorkspaceKey, string> = {
   "hooks.disclosure": "O que será adicionado",
   "hooks.setting": "Acompanhar sessões do Claude Code iniciadas manualmente",
   "hooks.installed": "Instalados",
-  "hooks.outdated": "Instalados, a atualizar",
+  "hooks.outdated": "Instalados, com atualização pendente",
   "hooks.absent": "Não instalados",
   "hooks.unreadable": "Não foi possível ler o arquivo de configurações do Claude Code; o GitWand o deixou intacto.",
   "hooks.remove": "Remover",

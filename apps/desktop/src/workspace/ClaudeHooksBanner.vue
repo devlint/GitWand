@@ -8,7 +8,7 @@ import { computed } from "vue";
 import type { ClaudeHooksStatus } from "../utils/backend-agent";
 import { tw } from "../utils/workspaceStrings";
 
-const props = defineProps<{ status: ClaudeHooksStatus; error?: string | null }>();
+const props = defineProps<{ status: ClaudeHooksStatus; error?: string | null; busy?: boolean }>();
 defineEmits<{ install: []; "not-now": []; never: [] }>();
 
 const planned = computed(() => JSON.stringify(props.status.planned, null, 2));
@@ -24,7 +24,7 @@ const planned = computed(() => JSON.stringify(props.status.planned, null, 2));
     </details>
     <p v-if="error" class="ws-hooks__error" role="alert">{{ error }}</p>
     <div class="ws-hooks__actions">
-      <button type="button" class="btn btn--primary" @click="$emit('install')">{{ tw("hooks.install") }}</button>
+      <button type="button" class="btn btn--primary" :disabled="busy" @click="$emit('install')">{{ tw("hooks.install") }}</button>
       <button type="button" class="btn btn--ghost" @click="$emit('not-now')">{{ tw("hooks.notNow") }}</button>
       <button type="button" class="btn btn--ghost" @click="$emit('never')">{{ tw("hooks.never") }}</button>
     </div>

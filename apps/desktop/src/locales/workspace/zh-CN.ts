@@ -52,7 +52,7 @@ const dict: Record<WorkspaceKey, string> = {
   "notify.yourTurnBody": "它已完成本轮操作，正在等待你。",
   "hooks.banner": "在此跟踪你手动启动的 Claude Code 会话：GitWand 会把它的钩子添加到你的 Claude Code 设置中。这些钩子在 GitWand 终端之外不会产生任何作用。",
   "hooks.install": "安装",
-  "hooks.notNow": "暂不",
+  "hooks.notNow": "以后再说",
   "hooks.never": "不再提示",
   "hooks.disclosure": "将要添加的内容",
   "hooks.setting": "跟踪手动启动的 Claude Code 会话",

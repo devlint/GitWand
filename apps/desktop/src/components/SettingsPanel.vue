@@ -2659,15 +2659,16 @@ function openAiTemplateKind(kind: AiTemplateKind) {
 
           <!-- Claude Code hooks (consent: installed only on a click) -->
           <div class="sp-row">
-            <span class="sp-label">{{ tw('hooks.setting') }}</span>
+            <span id="setting-claude-hooks-label" class="sp-label">{{ tw('hooks.setting') }}</span>
             <span class="sp-hint" role="status">{{ hooksRow.stateText.value }}</span>
             <span v-if="hooksRow.status.value?.state === 'unreadable'" class="sp-hint sp-hint--warning">{{ tw('hooks.unreadable') }}</span>
             <details v-if="hooksRow.status.value && hooksRow.status.value.state !== 'installed' && hooksRow.status.value.state !== 'unreadable'" class="sp-hooks-disclosure">
               <summary>{{ tw('hooks.disclosure') }}</summary>
+              <p class="sp-hint mono">{{ hooksRow.status.value.path }}</p>
               <pre class="sp-hooks-json mono" tabindex="0">{{ JSON.stringify(hooksRow.status.value.planned, null, 2) }}</pre>
             </details>
             <span v-if="hooksRow.error.value" class="sp-hint sp-hint--warning" role="alert">{{ hooksRow.error.value }}</span>
-            <div v-if="hooksRow.status.value" class="sp-preview-actions">
+            <div v-if="hooksRow.status.value" class="sp-preview-actions" role="group" aria-labelledby="setting-claude-hooks-label">
               <button v-if="hooksRow.status.value.state === 'absent' || hooksRow.status.value.state === 'outdated'"
                 type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksRow.install">
                 {{ tw('hooks.install') }}

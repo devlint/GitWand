@@ -1,5 +1,6 @@
 import { computed, ref } from "vue";
 import { claudeHooksInstall, claudeHooksRemove, claudeHooksStatus, type ClaudeHooksStatus } from "../utils/backend-agent";
+import { useClaudeHooksConsent } from "../workspace/useClaudeHooksConsent";
 import { tw } from "../utils/workspaceStrings";
 
 /**
@@ -25,12 +26,17 @@ export function useClaudeHooksRow() {
     },
   );
 
-  async function run(call: () => Promise<ClaudeHooksStatus>) {
+  async function run(call: () => Promise<ClaudeHooksStatus>, removing: boolean) {
     if (busy.value) return;
     busy.value = true;
     error.value = null;
     try {
       status.value = await call();
+      // The workspace banner shares this state; an explicit Remove is also a
+      // "Never" (it must not re-offer what was just removed), an Install lifts it.
+      const consent = useClaudeHooksConsent();
+      consent.status.value = status.value;
+      consent.setNever(removing);
     } catch (err) {
       error.value = (err as { message?: string })?.message ?? String(err);
     } finally {
@@ -41,11 +47,11 @@ export function useClaudeHooksRow() {
   async function install() {
     // An unreadable file is never overwritten.
     if (status.value?.state === "unreadable") return;
-    await run(claudeHooksInstall);
+    await run(claudeHooksInstall, false);
   }
 
   async function remove() {
-    await run(claudeHooksRemove);
+    await run(claudeHooksRemove, true);
   }
 
   return { status, busy, error, stateText, install, remove };

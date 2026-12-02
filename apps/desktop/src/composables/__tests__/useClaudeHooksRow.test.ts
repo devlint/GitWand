@@ -12,6 +12,8 @@ vi.mock("../../utils/backend-agent", () => ({
 
 import { claudeHooksInstall, claudeHooksRemove, claudeHooksStatus } from "../../utils/backend-agent";
 import { useClaudeHooksRow } from "../useClaudeHooksRow";
+import { NEVER_KEY, useClaudeHooksConsent } from "../../workspace/useClaudeHooksConsent";
+import type { TerminalTab } from "../useTerminalSessions";
 import { tw } from "../../utils/workspaceStrings";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -62,5 +64,31 @@ describe("useClaudeHooksRow", () => {
     expect(row.error.value).toMatch(/while GitWand was writing/);
     expect(row.status.value?.state).toBe("installed");
     expect(row.busy.value).toBe(false);
+  });
+
+  it("keeps the workspace banner in step, Remove declines it and Install lifts that", async () => {
+    const shellTab = { type: "shell", agentSeen: "claude" } as TerminalTab;
+    const consent = useClaudeHooksConsent();
+    localStorage.removeItem(NEVER_KEY);
+    consent.setNever(false);
+    consent.status.value = st("absent");
+    expect(consent.offerFor(shellTab)).toBe(true);
+
+    vi.mocked(claudeHooksStatus).mockResolvedValue(st("absent"));
+    const row = useClaudeHooksRow();
+    await flush();
+    await row.install();
+    expect(consent.status.value?.state).toBe("installed");
+    expect(consent.offerFor(shellTab)).toBe(false);
+
+    await row.remove();
+    expect(consent.status.value?.state).toBe("absent");
+    expect(localStorage.getItem(NEVER_KEY)).toBe("1");
+    expect(consent.offerFor(shellTab)).toBe(false);
+
+    await row.install();
+    expect(localStorage.getItem(NEVER_KEY)).toBe("0");
+    consent.status.value = st("absent");
+    expect(consent.offerFor(shellTab)).toBe(true);
   });
 });
