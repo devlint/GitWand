@@ -17,6 +17,7 @@ pub(crate) mod remove;
 pub(crate) mod restore;
 pub(crate) mod settings;
 pub(crate) mod slug;
+pub(crate) mod tasks;
 
 #[cfg(test)]
 pub(crate) mod test_support;
