@@ -6,6 +6,7 @@
 //! Nothing here does I/O except `has_foreign_permission_hook`, which only
 //! reads settings files.
 
+// Tasks 2 and 3 consume these items; Task 3 removes this allow.
 #![allow(dead_code)]
 
 use super::claude_hooks::MARKER;
@@ -29,6 +30,7 @@ pub(crate) struct PermissionSummary {
     pub text: String,
     pub detail: Option<String>,
     pub truncated: bool,
+    pub line_count: Option<u32>,
 }
 
 pub(crate) enum Decision {
@@ -87,6 +89,7 @@ fn plain(text: &str, detail: Option<String>) -> PermissionSummary {
         text,
         detail,
         truncated,
+        line_count: None,
     }
 }
 
@@ -103,6 +106,7 @@ fn json_summary(text: String, detail: Option<String>) -> PermissionSummary {
         text,
         detail,
         truncated: t1 || t2,
+        line_count: None,
     }
 }
 
@@ -110,22 +114,27 @@ pub(crate) fn summarize(tool_name: &str, input: &Value, cwd: Option<&Path>) -> P
     match tool_name {
         "Bash" => {
             if let Some(cmd) = str_field(input, "command") {
-                let detail = str_field(input, "description").map(str::to_string);
-                return plain(cmd, detail);
+                let (detail, cut) = match str_field(input, "description") {
+                    Some(d) => {
+                        let (d, cut) = cap(d, JSON_CAP);
+                        (Some(d), cut)
+                    }
+                    None => (None, false),
+                };
+                let mut s = plain(cmd, detail);
+                s.truncated |= cut;
+                return s;
             }
         }
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
             let path = str_field(input, "file_path").or_else(|| str_field(input, "notebook_path"));
             if let Some(path) = path {
-                let detail = if tool_name == "Write" {
-                    str_field(input, "content").map(|c| {
-                        let n = c.lines().count();
-                        format!("{n} lines")
-                    })
-                } else {
-                    None
-                };
-                return plain(&display_path(path, cwd), detail);
+                let mut s = plain(&display_path(path, cwd), None);
+                if tool_name == "Write" {
+                    s.line_count = str_field(input, "content")
+                        .map(|c| u32::try_from(c.lines().count()).unwrap_or(u32::MAX));
+                }
+                return s;
             }
         }
         "WebFetch" => {
@@ -225,18 +234,21 @@ fn cache() -> &'static Mutex<HashMap<CacheKey, (Instant, bool)>> {
 
 /// `has_foreign_permission_hook`, remembered for 5 s per `(config_dir, cwd)`.
 pub(crate) fn has_foreign_permission_hook_cached(config_dir: &Path, cwd: &Path) -> bool {
+    has_foreign_permission_hook_cached_at(config_dir, cwd, Instant::now())
+}
+
+fn has_foreign_permission_hook_cached_at(config_dir: &Path, cwd: &Path, now: Instant) -> bool {
     let key = (config_dir.to_path_buf(), cwd.to_path_buf());
-    let now = Instant::now();
     if let Ok(map) = cache().lock() {
         if let Some((at, v)) = map.get(&key) {
-            if now.duration_since(*at) < CACHE_TTL {
+            if now.saturating_duration_since(*at) < CACHE_TTL {
                 return *v;
             }
         }
     }
     let v = has_foreign_permission_hook(config_dir, cwd);
     if let Ok(mut map) = cache().lock() {
-        map.retain(|_, (at, _)| now.duration_since(*at) < CACHE_TTL);
+        map.retain(|_, (at, _)| now.saturating_duration_since(*at) < CACHE_TTL);
         map.insert(key, (now, v));
     }
     v
@@ -281,6 +293,18 @@ mod tests {
         assert_eq!(s.text, "npm i");
         assert_eq!(s.detail.as_deref(), Some("Install"));
         assert!(!s.truncated);
+        assert_eq!(s.line_count, None);
+    }
+
+    #[test]
+    fn long_description_is_truncated() {
+        let s = summarize(
+            "Bash",
+            &json!({"command":"ls","description":"d".repeat(5_000)}),
+            None,
+        );
+        assert_eq!(s.detail.unwrap().chars().count(), 4_096);
+        assert!(s.truncated);
     }
 
     #[test]
@@ -289,6 +313,7 @@ mod tests {
         for tool in ["Edit", "MultiEdit", "Write", "NotebookEdit"] {
             let s = summarize(tool, &json!({"file_path":"/r/src/a.ts"}), Some(cwd));
             assert_eq!(s.text, "src/a.ts", "{tool}");
+            assert_eq!(s.line_count, None, "{tool}");
             let s = summarize(tool, &json!({"file_path":"/other/a.ts"}), Some(cwd));
             assert_eq!(s.text, "/other/a.ts", "{tool}");
         }
@@ -298,7 +323,8 @@ mod tests {
             &json!({"file_path":"/r/a","content":content}),
             Some(cwd),
         );
-        assert_eq!(s.detail.as_deref(), Some("12 lines"));
+        assert_eq!(s.detail, None);
+        assert_eq!(s.line_count, Some(12));
     }
 
     #[test]
@@ -315,6 +341,7 @@ mod tests {
         let s = summarize("mcp__srv__do", &input, None);
         assert_eq!(s.text, "srv · do");
         assert_eq!(s.detail, Some(canonical(&input)));
+        assert_eq!(s.line_count, None);
     }
 
     #[test]
@@ -355,6 +382,12 @@ mod tests {
         assert_eq!(v["hookSpecificOutput"]["decision"]["message"], "a\"b\nc");
         let v: Value =
             serde_json::from_str(&decision_json(&Decision::Deny("x".repeat(2_000)))).unwrap();
+        let m = v["hookSpecificOutput"]["decision"]["message"]
+            .as_str()
+            .unwrap();
+        assert_eq!(m.chars().count(), 500);
+        let v: Value =
+            serde_json::from_str(&decision_json(&Decision::Deny("é".repeat(600)))).unwrap();
         let m = v["hookSpecificOutput"]["decision"]["message"]
             .as_str()
             .unwrap();
@@ -420,5 +453,31 @@ mod tests {
         std::fs::create_dir_all(wt.join("a")).unwrap();
         put(&wt.join(".claude/settings.json"), &foreign);
         assert!(has_foreign_permission_hook(&cfg, &wt.join("a")));
+    }
+
+    #[test]
+    fn cwd_equal_to_git_root_still_detects() {
+        let cfg = temp_dir();
+        let proj = temp_dir();
+        std::fs::create_dir_all(proj.join(".git")).unwrap();
+        assert!(!has_foreign_permission_hook(&cfg, &proj));
+        put(
+            &proj.join(".claude/settings.json"),
+            &perm_settings("my-hook.sh"),
+        );
+        assert!(has_foreign_permission_hook(&cfg, &proj));
+    }
+
+    #[test]
+    fn cached_answer_holds_for_the_ttl() {
+        let cfg = temp_dir();
+        let proj = temp_dir();
+        let t0 = Instant::now();
+        assert!(!has_foreign_permission_hook_cached_at(&cfg, &proj, t0));
+        put(&cfg.join("settings.json"), &perm_settings("my-hook.sh"));
+        let t1 = t0 + Duration::from_secs(4);
+        assert!(!has_foreign_permission_hook_cached_at(&cfg, &proj, t1));
+        let t2 = t0 + Duration::from_secs(6);
+        assert!(has_foreign_permission_hook_cached_at(&cfg, &proj, t2));
     }
 }
