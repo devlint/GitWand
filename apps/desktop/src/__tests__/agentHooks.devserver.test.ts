@@ -1,0 +1,269 @@
+/**
+ * The dev-server's mirror of the hook endpoint and of the Claude hooks
+ * install. Temp directories only: the real ~/.claude is never touched.
+ */
+import { describe, it, expect, afterEach } from "vitest";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+// @ts-expect-error plain .mjs module shared with dev-server.mjs
+import * as hooks from "../../dev-agent-hooks.mjs";
+
+const {
+  HOOK_EVENTS,
+  devHookCommand,
+  devGitwandHooks,
+  devClaudeConfigDir,
+  devClaudeHooksStatus,
+  devClaudeHooksInstall,
+  devClaudeHooksRemove,
+  devLaunchSettingsPath,
+  devHookOutcome,
+} = hooks;
+
+const dirs: string[] = [];
+function tmp(): string {
+  const d = mkdtempSync(join(tmpdir(), "gw-agent-hooks-"));
+  dirs.push(d);
+  return d;
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const read = (d: string) => readFileSync(join(d, "settings.json"), "utf-8");
+const MARK = "# gitwand-managed-hook";
+
+describe("hook command", () => {
+  it("builds the same command as Rust", () => {
+    expect(devHookCommand("Stop")).toBe(
+      `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`,
+    );
+  });
+
+  it("owns one group per event, a matcher only on the tool events", () => {
+    const h = devGitwandHooks();
+    expect(Object.keys(h)).toEqual(HOOK_EVENTS);
+    expect(h.PreToolUse[0].matcher).toBe("*");
+    expect(h.PostToolUse[0].matcher).toBe("*");
+    expect(h.Stop[0].matcher).toBeUndefined();
+    expect(h.Stop[0].hooks[0].timeout).toBe(5);
+  });
+
+  it("follows CLAUDE_CONFIG_DIR, else <home>/.claude", () => {
+    expect(devClaudeConfigDir({ CLAUDE_CONFIG_DIR: "/x/cfg" }, "/h")).toBe("/x/cfg");
+    expect(devClaudeConfigDir({}, "/h")).toBe(join("/h", ".claude"));
+    expect(devClaudeConfigDir({ CLAUDE_CONFIG_DIR: "" }, "/h")).toBe(join("/h", ".claude"));
+  });
+});
+
+describe("hook endpoint rules", () => {
+  const h = {
+    authorization: "Bearer t",
+    "x-gitwand-session": "7",
+    "x-gitwand-event": "Stop",
+  };
+  const base = { method: "POST", path: "/hook", token: "t", remoteAddress: "127.0.0.1", headers: h, body: "{}" };
+
+  it("answers the hook like Rust", () => {
+    const ok = devHookOutcome({ ...base, body: '{"transcript_path":"/x"}' });
+    expect(ok).toEqual({ status: 204, event: { sessionId: 7, event: "Stop" } });
+    expect(devHookOutcome({ ...base, headers: { ...h, authorization: "Bearer nope" } }).status).toBe(401);
+    expect(devHookOutcome({ ...base, headers: { ...h, authorization: undefined } }).status).toBe(401);
+    expect(devHookOutcome({ ...base, body: "x".repeat(65537) }).status).toBe(413);
+    expect(devHookOutcome({ ...base, method: "GET" }).status).toBe(405);
+    expect(devHookOutcome({ ...base, path: "/nope" }).status).toBe(404);
+    expect(devHookOutcome({ ...base, remoteAddress: "192.168.1.2" }).status).toBe(403);
+    expect(devHookOutcome({ ...base, body: "not json" }).status).toBe(400);
+    expect(devHookOutcome({ ...base, body: "[]" }).status).toBe(400);
+    expect(devHookOutcome({ ...base, headers: { ...h, "x-gitwand-session": "abc" } }).status).toBe(400);
+    expect(devHookOutcome({ ...base, headers: { ...h, "x-gitwand-event": "Nope" } }).status).toBe(400);
+    expect(devHookOutcome({ ...base, body: undefined }).status).toBe(411);
+  });
+
+  it("emits a headers-only event for an authenticated oversized request", () => {
+    const out = devHookOutcome({ ...base, body: undefined, contentLength: 65537 });
+    expect(out).toEqual({ status: 413, event: { sessionId: 7, event: "Stop" } });
+    // Unauthenticated: nothing is emitted.
+    const bad = devHookOutcome({ ...base, headers: { ...h, authorization: "Bearer x" }, contentLength: 65537 });
+    expect(bad).toEqual({ status: 401 });
+  });
+
+  it("cuts tool_name and notification_type to 200 chars, message to 500", () => {
+    const body = JSON.stringify({
+      tool_name: "t".repeat(300),
+      notification_type: "n".repeat(300),
+      message: "m".repeat(600),
+    });
+    const ev = devHookOutcome({ ...base, body }).event;
+    expect(ev.toolName).toHaveLength(200);
+    expect(ev.notificationType).toHaveLength(200);
+    expect(ev.message).toHaveLength(500);
+  });
+});
+
+describe("Claude hooks install (temp dirs)", () => {
+  it("never rewrites an unreadable file", () => {
+    for (const bad of ["{ not json", "[]", '{"hooks":[]}', '{"hooks":{"Stop":{}}}']) {
+      const d = tmp();
+      writeFileSync(join(d, "settings.json"), bad);
+      expect(devClaudeHooksStatus(d).state).toBe("unreadable");
+      expect(devClaudeHooksInstall(d).state).toBe("unreadable");
+      expect(devClaudeHooksRemove(d).state).toBe("unreadable");
+      expect(read(d)).toBe(bad);
+      expect(existsSync(join(d, "settings.json.gitwand-bak"))).toBe(false);
+    }
+    const d = tmp();
+    writeFileSync(join(d, "settings.json"), Buffer.from([0x7b, 0xff, 0x7d]));
+    expect(devClaudeHooksInstall(d).state).toBe("unreadable");
+  });
+
+  it("installs, keeps order and other hooks, backs up, is idempotent, removes", () => {
+    const d = tmp();
+    const fixture = '{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]},"zz":1}';
+    writeFileSync(join(d, "settings.json"), fixture);
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    const text = read(d);
+    expect(text.indexOf('"model"')).toBeLessThan(text.indexOf('"hooks"'));
+    expect(text.indexOf('"hooks"')).toBeLessThan(text.indexOf('"zz"'));
+    expect(readFileSync(join(d, "settings.json.gitwand-bak"), "utf-8")).toBe(fixture);
+    expect(JSON.parse(text).hooks.Stop).toHaveLength(2);
+    devClaudeHooksInstall(d);
+    expect(read(d)).toBe(text);
+    expect(devClaudeHooksRemove(d).state).toBe("absent");
+    expect(JSON.parse(read(d))).toEqual({
+      model: "opus",
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] },
+      zz: 1,
+    });
+  });
+
+  it("keeps a user's hook that shares a group with a marked one, and is outdated for it", () => {
+    const d = tmp();
+    const mixed = {
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }, { type: "command", command: `old ${MARK}` }] }] },
+    };
+    writeFileSync(join(d, "settings.json"), JSON.stringify(mixed));
+    expect(devClaudeHooksStatus(d).state).toBe("outdated");
+    devClaudeHooksRemove(d);
+    expect(JSON.parse(read(d))).toEqual({ hooks: { Stop: [{ hooks: [{ type: "command", command: "say done" }] }] } });
+  });
+
+  it("a changed timeout or matcher is outdated, install repairs it", () => {
+    const d = tmp();
+    const h = devGitwandHooks();
+    h.Stop[0].hooks[0].timeout = 30;
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ hooks: h }));
+    expect(devClaudeHooksStatus(d).state).toBe("outdated");
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    expect(JSON.parse(read(d)).hooks).toEqual(devGitwandHooks());
+  });
+
+  it("remove drops only the containers it emptied", () => {
+    const d = tmp();
+    const h: Record<string, unknown> = devGitwandHooks();
+    (h.SessionEnd as unknown[]).unshift({ hooks: [] });
+    h.Custom = [];
+    writeFileSync(join(d, "settings.json"), JSON.stringify({ hooks: h }));
+    expect(devClaudeHooksRemove(d).state).toBe("absent");
+    const v = JSON.parse(read(d));
+    expect(v.hooks.SessionEnd).toEqual([{ hooks: [] }]);
+    expect(v.hooks.Custom).toEqual([]);
+    expect(Object.keys(v.hooks)).toHaveLength(2);
+  });
+
+  it("strips a BOM to read and restores it on write", () => {
+    const d = tmp();
+    writeFileSync(join(d, "settings.json"), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"model":"opus"}')]));
+    expect(devClaudeHooksStatus(d).state).toBe("absent");
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    const bytes = readFileSync(join(d, "settings.json"));
+    expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(JSON.parse(bytes.subarray(3).toString("utf-8")).model).toBe("opus");
+  });
+
+  it("creates a missing file, no backup, no leftover temp", () => {
+    const d = join(tmp(), "fresh");
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    expect(existsSync(join(d, "settings.json.gitwand-bak"))).toBe(false);
+    expect(readdirSync(d).filter((n) => n.endsWith(".gitwand-tmp"))).toEqual([]);
+    expect(read(d).endsWith("}\n")).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps a symlinked settings.json, never writes the backup through a link", () => {
+    const d = tmp();
+    const other = tmp();
+    writeFileSync(join(other, "real.json"), '{"model":"opus"}');
+    symlinkSync(join(other, "real.json"), join(d, "settings.json"));
+    writeFileSync(join(other, "victim"), "keep");
+    symlinkSync(join(other, "victim"), join(d, "settings.json.gitwand-bak"));
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    expect(lstatSync(join(d, "settings.json")).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(join(other, "real.json"), "utf-8")).hooks).toEqual(devGitwandHooks());
+    expect(readFileSync(join(other, "victim"), "utf-8")).toBe("keep");
+    expect(readFileSync(join(d, "settings.json.gitwand-bak"), "utf-8")).toBe('{"model":"opus"}');
+  });
+
+  it.skipIf(process.platform === "win32")("the backup and the file take the source's mode", () => {
+    const d = tmp();
+    writeFileSync(join(d, "settings.json"), '{"env":{"K":"secret"}}');
+    chmodSync(join(d, "settings.json"), 0o600);
+    devClaudeHooksInstall(d);
+    const mode = (n: string) => statSync(join(d, n)).mode & 0o777;
+    expect(mode("settings.json.gitwand-bak")).toBe(0o600);
+    expect(mode("settings.json")).toBe(0o600);
+  });
+});
+
+describe("launch settings file", () => {
+  it("holds the launch settings and is rewritten when stale", () => {
+    const d = join(tmp(), "gw");
+    const p = devLaunchSettingsPath(d) as string;
+    expect(JSON.parse(readFileSync(p, "utf-8"))).toEqual({ hooks: devGitwandHooks() });
+    writeFileSync(p, '{"stale":1}');
+    devLaunchSettingsPath(d);
+    expect(JSON.parse(readFileSync(p, "utf-8"))).toEqual({ hooks: devGitwandHooks() });
+    expect(readdirSync(d).filter((n) => n.endsWith(".gitwand-tmp"))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("is private, 0700 dir when created, never written through a link", () => {
+    const d = join(tmp(), "gw");
+    const p = devLaunchSettingsPath(d) as string;
+    expect(statSync(d).mode & 0o777).toBe(0o700);
+    expect(statSync(p).mode & 0o077).toBe(0);
+    chmodSync(p, 0o666);
+    devLaunchSettingsPath(d);
+    expect(statSync(p).mode & 0o077).toBe(0);
+    const victim = join(d, "victim");
+    writeFileSync(victim, "mine");
+    rmSync(p);
+    symlinkSync(victim, p);
+    devLaunchSettingsPath(d);
+    expect(readFileSync(victim, "utf-8")).toBe("mine");
+    expect(lstatSync(p).isFile()).toBe(true);
+  });
+
+  it("is null when the directory cannot be made", () => {
+    const d = tmp();
+    writeFileSync(join(d, "f"), "x");
+    expect(devLaunchSettingsPath(join(d, "f", "sub"))).toBeNull();
+  });
+});
+
+describe("module boundaries", () => {
+  it("keeps backend-agent out of the main chunk", () => {
+    const backend = readFileSync(resolve(__dirname, "../utils/backend.ts"), "utf-8");
+    expect(backend).not.toMatch(/backend-agent/);
+  });
+});

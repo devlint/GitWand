@@ -33,7 +33,7 @@
 // proc-macro de Tauri génère une aide `__cmd__<name>` qui entre en conflit si
 // la fn elle-même est `pub`. Voir le bloc "Parity probe re-exports" dans lib.rs.
 use gitwand_desktop_lib::{
-    ai_http_request_parity, command_parity, gh_disable_auto_merge_parity,
+    ai_http_request_parity, claude_hooks_parity, command_parity, gh_disable_auto_merge_parity,
     gh_enable_auto_merge_parity, git_bisect_status_parity, git_blame_parity, git_branches_parity,
     git_combined_diff_parity, git_commit_submodule_changes_parity, git_diff_parity,
     git_file_lineage_parity, git_log_parity, git_operation_action_parity, git_rebase_onto_parity,
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: parity-probe <command>");
-        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge");
+        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks");
         return ExitCode::from(2);
     }
 
@@ -298,6 +298,17 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(read_file_parity(cwd, path))
+        }
+        "claude-hooks" => {
+            let action = match must_str("action") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let config_dir = match must_str("configDir") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(claude_hooks_parity(action, config_dir))
         }
         "read-commit-template" => {
             let cwd = match must_str("cwd") {

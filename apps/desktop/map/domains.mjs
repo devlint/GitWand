@@ -560,6 +560,8 @@ export const DOMAINS = {
       "composables/useAiTasks.ts",
       "composables/useScratchWorktree.ts",
       "composables/useWorktree*.ts",
+      // Agent status (v4): Claude hooks wrappers and the hook event stream.
+      "utils/backend-agent.ts",
       "utils/worktreeBase.ts",
       // The base line of a creation form, shared by the worktree manager and the
       // workspace's new-task dialog.
