@@ -183,24 +183,61 @@ jobs:
   # backend's dependency graph, against apps/desktop/src-tauri/deny.toml.
   # It reads Cargo.lock only (nothing is compiled), so it takes seconds.
   #
-  # The advisory database grows daily: this job can turn red on a PR that
-  # touched no Rust because an advisory was published for a crate already in
-  # the tree. Usually `cargo update -p <crate>` (the report names it) fixes
-  # it; otherwise add the ID to deny.toml's `ignore` list with the reason it
-  # does not reach GitWand.
+  # Bans, licenses and sources only change with our own files, so they
+  # always block. The advisory database grows daily, so an advisory
+  # published for a crate already in the tree would turn every PR red,
+  # website-only ones included: on a PR that leaves the Rust dependencies
+  # (Cargo.toml, Cargo.lock, deny.toml) alone, a failing advisories check
+  # only leaves a warning. It blocks on a PR that changes them, and on main,
+  # where a red run is the signal to fix it: usually `cargo update -p
+  # <crate>` (the report names it), otherwise an `ignore` entry in deny.toml
+  # with the reason it does not reach GitWand.
   cargo-deny:
     name: cargo deny
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - name: Did this PR change the Rust dependencies?
+        id: deps
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD -- \
+                 apps/desktop/src-tauri/Cargo.toml \
+                 apps/desktop/src-tauri/Cargo.lock \
+                 apps/desktop/src-tauri/deny.toml | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: cargo deny check bans licenses sources
+        uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
           # Release builds enable `telemetry` (tauri-plugin-aptabase and its
           # reqwest/rustls subtree): check the graph that ships.
           arguments: --all-features
           command: check
+          command-arguments: bans licenses sources
+
+      - name: cargo deny check advisories
+        id: advisories
+        continue-on-error: ${{ steps.deps.outputs.changed != 'true' }}
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: apps/desktop/src-tauri/Cargo.toml
+          arguments: --all-features
+          command: check
+          command-arguments: advisories
+
+      - name: Report a new advisory without blocking
+        if: steps.advisories.outcome == 'failure' && steps.deps.outputs.changed != 'true'
+        run: echo "::warning title=cargo deny::A RustSec advisory now matches a crate already on main. This PR does not change the Rust dependencies, so it is not blocked; see the 'cargo deny check advisories' step."
 
   # Cheap gate for `bundle-smoke` below: answers "does this push actually
   # touch anything a bundle build would rebuild?" so the ~8 min job doesn't

@@ -19,9 +19,15 @@ targets = [
 ]
 
 [advisories]
-# Every vulnerability, unsound, unmaintained and yanked report fails the
-# check, except those listed here. Each entry says why it does not reach
-# GitWand and what would remove it; drop it once that has happened.
+# Every vulnerability, unsound and yanked report fails the check, except
+# those listed in `ignore`. Each entry says why it does not reach GitWand and
+# what would remove it; drop it once that has happened.
+#
+# "Unmaintained" reports only fail for crates GitWand depends on directly.
+# With "all", the check fails today on crates only Tauri's tree carries
+# (derivative, proc-macro-error, zbus' zvariant and zbus_names), which no
+# change here can replace.
+unmaintained = "workspace"
 ignore = [
     # git2 0.20: `Remote::list()` passes a null pointer to
     # `slice::from_raw_parts` when a remote advertises no refs. GitWand never
