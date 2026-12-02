@@ -39,7 +39,14 @@ describe("useWaitingClock", () => {
     setHidden(false);
     expect(now.value).toBeGreaterThan(frozen);
     expect(now.value).toBe(Date.now());
+    const remove = vi.spyOn(document, "removeEventListener");
     scope.stop();
+    expect(remove).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+    remove.mockRestore();
     setHidden(false);
+  });
+
+  it("refuses to run outside a scope, where it could never be released", () => {
+    expect(() => useWaitingClock(() => true)).toThrow(/scope/);
   });
 });

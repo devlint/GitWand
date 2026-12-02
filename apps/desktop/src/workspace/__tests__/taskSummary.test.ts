@@ -104,6 +104,12 @@ describe("orderWaitingFirst", () => {
     expect(orderWaitingFirst(tasks, sums, false).map(p)).toEqual(["a", "b", "c", "d", "e"]);
     expect(orderWaitingFirst(tasks, sums, true).map(p)).toEqual(["d", "c", "e", "b", "a"]);
   });
+  it("keeps a task without a summary in the rest, and equal waits in their order", () => {
+    const more = ["x", "y", "z"].map(mk);
+    const s = { y: sum("blocked", 4), z: sum("blocked", 4) };
+    expect(orderWaitingFirst(more, s, true).map(p)).toEqual(["y", "z", "x"]);
+    expect(orderWaitingFirst([mk("z"), mk("y")], s, true).map(p)).toEqual(["z", "y"]);
+  });
   it("waitingMinutes floors", () => {
     expect(waitingMinutes(0, 179_999)).toBe(2);
     expect(waitingMinutes(10, 5)).toBe(0);

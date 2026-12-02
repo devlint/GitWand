@@ -37,14 +37,14 @@ const dict: Record<WorkspaceKey, string> = {
   "status.blocked": "需要回答",
   "status.yourTurn": "轮到你了",
   "status.exited": "已退出",
-  "status.since": "自 {0}",
+  "status.since": "{0} 起",
   "status.fromHooks": "来自 Claude Code 钩子",
   "status.fromTitle": "来自终端标题",
   "status.fromProcess": "进程已结束",
   "row.needsAnswer": "需要回答",
   "row.yourTurn": "轮到你了",
   "row.waitedMinutes": "{0} 分钟",
-  waitingFirst: "等待中的优先",
+  waitingFirst: "等待中优先",
 };
 
 export default dict;

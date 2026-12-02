@@ -44,7 +44,7 @@ const dict: Record<WorkspaceKey, string> = {
   "row.needsAnswer": "necesita una respuesta",
   "row.yourTurn": "tu turno",
   "row.waitedMinutes": "{0} min",
-  waitingFirst: "Los que esperan primero",
+  waitingFirst: "En espera primero",
 };
 
 export default dict;

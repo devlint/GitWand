@@ -32,7 +32,7 @@ export function summarizeSessions(tabs: readonly TerminalTab[]): SessionSummary 
     if (t.hasUnread) unread = true;
     if (!t.alive) continue;
     live++;
-    if (t.status in RANK) {
+    if (Object.prototype.hasOwnProperty.call(RANK, t.status)) {
       const rank = RANK[t.status as keyof typeof RANK];
       if (status === null || rank > RANK[status] || (rank === RANK[status] && t.statusSince < (since as number))) {
         status = t.status as keyof typeof RANK;

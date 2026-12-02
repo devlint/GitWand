@@ -60,8 +60,10 @@ function markText(tab: TerminalTab): string {
   const time = tab.statusSince
     ? tw("status.since", new Date(tab.statusSince).toLocaleTimeString(locale.value, { hour: "2-digit", minute: "2-digit" }))
     : "";
-  const extra = [time, source].filter(Boolean).join(", ");
-  return extra ? `${label}, ${extra}` : label;
+  const parts = [label, time, source].filter(Boolean);
+  // An old webview without Intl.ListFormat still gets distinct words.
+  if (typeof Intl.ListFormat !== "function") return parts.join(", ");
+  return new Intl.ListFormat(locale.value, { style: "short", type: "unit" }).format(parts);
 }
 const { settings } = useSettings();
 

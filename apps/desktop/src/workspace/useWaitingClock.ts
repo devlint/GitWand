@@ -5,6 +5,8 @@ import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from "vue";
  * and the page is visible, and catches up at once when it wakes.
  */
 export function useWaitingClock(active: () => boolean, intervalMs = 30_000): Ref<number> {
+  // Without a scope the timer and the listener could never be released.
+  if (!getCurrentScope()) throw new Error("useWaitingClock must be called inside a component or an effect scope");
   const now = ref(Date.now());
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -23,11 +25,9 @@ export function useWaitingClock(active: () => boolean, intervalMs = 30_000): Ref
 
   watch(active, arm, { immediate: true, flush: "sync" });
   document.addEventListener("visibilitychange", arm);
-  if (getCurrentScope()) {
-    onScopeDispose(() => {
-      stop();
-      document.removeEventListener("visibilitychange", arm);
-    });
-  }
+  onScopeDispose(() => {
+    stop();
+    document.removeEventListener("visibilitychange", arm);
+  });
   return now;
 }

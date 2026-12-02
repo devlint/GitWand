@@ -52,7 +52,10 @@ function ordered(tasks: TaskGroup["tasks"]) {
         :aria-pressed="waitingFirst"
         @click="emit('toggle-waiting-first')"
       >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg v-if="waitingFirst" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+        <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
         </svg>
         {{ tw("waitingFirst") }}
@@ -141,6 +144,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-sidebar__waiting--on:hover:not(:disabled) {
   background: var(--color-accent-soft);
   color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
 }
 .ws-sidebar__groups {
   flex: 1;
