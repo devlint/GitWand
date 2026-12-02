@@ -12,8 +12,16 @@
  * written through a symlink, a symlinked settings.json stays a symlink, and a
  * file changed while we wrote is not overwritten.
  *
- * Known, accepted (as in Rust): the file is re-pretty-printed on write; JS
- * additionally reorders integer-like object keys and loses integers beyond 2^53.
+ * Known, accepted (as in Rust): the file is re-pretty-printed on write.
+ *
+ * Where JS cannot keep what Rust keeps, the file is not rewritten at all:
+ * `JSON.stringify` would turn `1.0` into `1`, round a big integer, and move an
+ * integer-like key (`"2"`) to the front. Such a file (see `risky` in `load`) is
+ * read normally, but install and remove answer `unreadable` and write nothing.
+ * (Rust would write it, so this is a dev-only refusal, not parity.) A number
+ * out of range (`1e400`) is unreadable on both sides, as in serde_json.
+ * Status compares numbers the way Rust does: `5.0` is not `5` (outdated).
+ * Needs `context.source` in JSON.parse revivers (Node >= 22, the repo's engine).
  */
 import { timingSafeEqual } from "node:crypto";
 import {
@@ -87,7 +95,38 @@ export function devClaudeConfigDir(env = process.env, home) {
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-/** `{ kind: "missing" } | { kind: "unreadable" } | { kind: "doc", bytes, root }` */
+/** Whether `src` is a float for serde_json (`1.0`, `1e2`, `-0`, or beyond i64/u64). */
+function isRustFloat(src) {
+  if (/[.eE]/.test(src) || src === "-0") return true;
+  const n = BigInt(src);
+  return n < -(2n ** 63n) || n > 2n ** 64n - 1n;
+}
+
+const isIndexKey = (k) => /^(0|[1-9]\d*)$/.test(k) && Number(k) < 4294967295;
+
+/**
+ * Parses `text`. `root` is the plain value (what is rewritten); `stateRoot` is
+ * the same with every Rust float replaced by a marker object, so that a
+ * comparison with GitWand's integer `timeout: 5` fails for `5.0` as in Rust.
+ * `risky`: JS would not write the document back as Rust does.
+ */
+function parseDoc(text) {
+  let risky = false;
+  const root = JSON.parse(text, function (key, value, ctx) {
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) throw new Error("number out of range");
+      if (JSON.stringify(value) !== ctx.source) risky = true;
+    }
+    if (!Array.isArray(this) && isIndexKey(key)) risky = true;
+    return value;
+  });
+  const stateRoot = JSON.parse(text, (key, value, ctx) =>
+    typeof value === "number" && isRustFloat(ctx.source) ? { rustFloat: ctx.source } : value,
+  );
+  return { root, stateRoot, risky };
+}
+
+/** `{ kind: "missing" } | { kind: "unreadable" } | { kind: "doc", bytes, root, stateRoot, risky }` */
 function load(path) {
   let bytes;
   try {
@@ -102,15 +141,15 @@ function load(path) {
     return { kind: "unreadable" };
   }
   if (text.startsWith("﻿")) text = text.slice(1);
-  if (text.trim() === "") return { kind: "doc", bytes, root: {} };
-  let root;
+  if (text.trim() === "") return { kind: "doc", bytes, root: {}, stateRoot: {}, risky: false };
+  let parsed;
   try {
-    root = JSON.parse(text);
+    parsed = parseDoc(text);
   } catch {
     return { kind: "unreadable" };
   }
-  if (!isObj(root) || !hooksShapeOk(root)) return { kind: "unreadable" };
-  return { kind: "doc", bytes, root };
+  if (!isObj(parsed.root) || !hooksShapeOk(parsed.root)) return { kind: "unreadable" };
+  return { kind: "doc", bytes, ...parsed };
 }
 
 /** `hooks` must be an object of arrays, else we would have to guess. */
@@ -191,7 +230,7 @@ function status(dir, state) {
 
 export function devClaudeHooksStatus(dir) {
   const l = load(join(dir, SETTINGS));
-  const state = l.kind === "missing" ? "absent" : l.kind === "unreadable" ? "unreadable" : stateOf(l.root);
+  const state = l.kind === "missing" ? "absent" : l.kind === "unreadable" ? "unreadable" : stateOf(l.stateRoot);
   return status(dir, state);
 }
 
@@ -285,7 +324,8 @@ export function devClaudeHooksInstall(dir) {
   let previous = null;
   let root = {};
   if (l.kind === "doc") {
-    if (stateOf(l.root) === "installed") return status(dir, "installed");
+    if (stateOf(l.stateRoot) === "installed") return status(dir, "installed");
+    if (l.risky) return status(dir, "unreadable");
     previous = l.bytes;
     root = l.root;
   }
@@ -299,7 +339,8 @@ export function devClaudeHooksRemove(dir) {
   const l = load(join(dir, SETTINGS));
   if (l.kind === "unreadable") return status(dir, "unreadable");
   if (l.kind === "missing") return status(dir, "absent");
-  if (stateOf(l.root) === "absent") return status(dir, "absent");
+  if (stateOf(l.stateRoot) === "absent") return status(dir, "absent");
+  if (l.risky) return status(dir, "unreadable");
   stripMarked(l.root);
   writeSettings(dir, l.bytes, l.root);
   return devClaudeHooksStatus(dir);
@@ -405,7 +446,8 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
   }
   let value;
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+    // ignoreBOM keeps a leading BOM in the text, so JSON.parse refuses it (400, as Rust).
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       typeof body === "string" ? Buffer.from(body, "utf8") : body,
     );
     value = JSON.parse(text);

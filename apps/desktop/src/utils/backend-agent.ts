@@ -37,16 +37,28 @@ export async function claudeHooksRemove(): Promise<ClaudeHooksStatus> {
   return devHooksCall("/api/claude-hooks-remove", "POST", "claude hooks remove");
 }
 
+/**
+ * One event shape for both backends: Rust sends `null` for an absent optional
+ * field, the dev-server omits it; both reach the front as `undefined`.
+ */
+export function normalizeAgentHook(raw: AgentHookEvent): AgentHookEvent {
+  const ev: AgentHookEvent = { sessionId: raw.sessionId, event: raw.event };
+  if (raw.toolName != null) ev.toolName = raw.toolName;
+  if (raw.notificationType != null) ev.notificationType = raw.notificationType;
+  if (raw.message != null) ev.message = raw.message;
+  return ev;
+}
+
 /** Subscribes to hook events; resolves to the unsubscribe function. */
 export async function onAgentHook(cb: (ev: AgentHookEvent) => void): Promise<() => void> {
   if (isTauri()) {
     const { listen } = await import("@tauri-apps/api/event");
-    return listen<AgentHookEvent>("agent-hook", (e) => cb(e.payload));
+    return listen<AgentHookEvent>("agent-hook", (e) => cb(normalizeAgentHook(e.payload)));
   }
   const source = new EventSource(`${DEV_SERVER}/api/agent-hook-events`);
   source.onmessage = (m) => {
     try {
-      cb(JSON.parse(m.data) as AgentHookEvent);
+      cb(normalizeAgentHook(JSON.parse(m.data) as AgentHookEvent));
     } catch {
       // A malformed frame is dropped.
     }

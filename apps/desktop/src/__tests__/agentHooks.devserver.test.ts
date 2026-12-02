@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { normalizeAgentHook } from "../utils/backend-agent";
 // @ts-expect-error plain .mjs module shared with dev-server.mjs
 import * as hooks from "../../dev-agent-hooks.mjs";
 
@@ -90,6 +91,17 @@ describe("hook endpoint rules", () => {
     expect(devHookOutcome({ ...base, headers: { ...h, "x-gitwand-session": "abc" } }).status).toBe(400);
     expect(devHookOutcome({ ...base, headers: { ...h, "x-gitwand-event": "Nope" } }).status).toBe(400);
     expect(devHookOutcome({ ...base, body: undefined }).status).toBe(411);
+  });
+
+  it("compares the raw target: /hook?x and /hook/ are 404", () => {
+    expect(devHookOutcome({ ...base, path: "/hook?x" }).status).toBe(404);
+    expect(devHookOutcome({ ...base, path: "/hook/" }).status).toBe(404);
+  });
+
+  it("refuses a body that starts with a BOM, as Rust does", () => {
+    const body = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("{}")]);
+    expect(devHookOutcome({ ...base, body }).status).toBe(400);
+    expect(devHookOutcome({ ...base, body: "﻿{}" }).status).toBe(400);
   });
 
   it("emits a headers-only event for an authenticated oversized request", () => {
@@ -223,6 +235,79 @@ describe("Claude hooks install (temp dirs)", () => {
     const mode = (n: string) => statSync(join(d, n)).mode & 0o777;
     expect(mode("settings.json.gitwand-bak")).toBe(0o600);
     expect(mode("settings.json")).toBe(0o600);
+  });
+});
+
+describe("numbers and keys JS cannot write back as Rust does", () => {
+  const put = (text: string) => {
+    const d = tmp();
+    writeFileSync(join(d, "settings.json"), text);
+    return d;
+  };
+
+  it("a number out of range is unreadable, as in serde_json", () => {
+    const d = put('{"a":1e400}');
+    expect(devClaudeHooksStatus(d).state).toBe("unreadable");
+    expect(devClaudeHooksInstall(d).state).toBe("unreadable");
+  });
+
+  it.each([
+    ["a float written 1.0", '{"c":1.0}'],
+    ["a big integer", '{"b":12345678901234567890}'],
+    ["an exponent form", '{"e":1e2}'],
+    ["an integer-like key", '{"a":1,"2":"x"}'],
+  ])("%s: read, but install and remove write nothing", (_n, text) => {
+    const d = put(text);
+    expect(devClaudeHooksStatus(d).state).toBe("absent");
+    expect(devClaudeHooksInstall(d).state).toBe("unreadable");
+    expect(read(d)).toBe(text);
+    expect(readdirSync(d)).toEqual(["settings.json"]);
+    // Remove: nothing of ours in it, so nothing to do either way.
+    expect(devClaudeHooksRemove(d).state).toBe("absent");
+    expect(read(d)).toBe(text);
+  });
+
+  it("a risky file with our hooks in it is not rewritten by remove", () => {
+    const h = JSON.stringify({ hooks: devGitwandHooks(), c: 1 }).replace('"c":1', '"c":1.0');
+    const d = put(h);
+    expect(devClaudeHooksStatus(d).state).toBe("installed");
+    expect(devClaudeHooksRemove(d).state).toBe("unreadable");
+    expect(read(d)).toBe(h);
+  });
+
+  it("an ordinary decimal and an integer survive a round trip", () => {
+    const d = put('{"a":1.5,"b":42,"c":[0.25,-3]}');
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
+    const v = JSON.parse(read(d));
+    expect([v.a, v.b, v.c]).toEqual([1.5, 42, [0.25, -3]]);
+  });
+
+  it("5.0 is not 5: a float timeout makes the group outdated", () => {
+    const text = JSON.stringify({ hooks: devGitwandHooks() }).replace('"timeout":5', '"timeout":5.0');
+    expect(text).toContain("5.0");
+    expect(devClaudeHooksStatus(put(text)).state).toBe("outdated");
+    expect(devClaudeHooksStatus(put(JSON.stringify({ hooks: devGitwandHooks() }))).state).toBe("installed");
+  });
+});
+
+describe("event shape", () => {
+  it("delivers absent optional fields as undefined, from null or absent", () => {
+    const fromRust = normalizeAgentHook({
+      sessionId: 3,
+      event: "Stop",
+      toolName: null,
+      notificationType: null,
+      message: null,
+    } as never);
+    expect(fromRust).toEqual({ sessionId: 3, event: "Stop" });
+    expect(Object.keys(fromRust)).toEqual(["sessionId", "event"]);
+    expect(normalizeAgentHook({ sessionId: 3, event: "Stop" })).toEqual(fromRust);
+    expect(normalizeAgentHook({ sessionId: 1, event: "PreToolUse", toolName: "Bash", message: "m" })).toEqual({
+      sessionId: 1,
+      event: "PreToolUse",
+      toolName: "Bash",
+      message: "m",
+    });
   });
 });
 

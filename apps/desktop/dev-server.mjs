@@ -635,11 +635,6 @@ function guessMimeFromExt(path) {
   }
 }
 
-/**
- * Environment passed when spawning the `claude` CLI. We strip API-key env
- * vars so the CLI falls back to the OAuth session (`claude login`) — same
- * rationale as the Rust backend's `strip_claude_auth_env`.
- */
 // ── Agent hooks (v4 agent status) ───────────────────────────────────────────
 // Mirror of the Rust hook endpoint: a token per process, `POST /hook` on this
 // server, and the three GITWAND_* variables on every dev PTY.
@@ -686,7 +681,8 @@ function handleAgentHook(req, res, url) {
   res.on("close", () => { agentHookConnections--; });
   const base = {
     method: req.method,
-    path: url.pathname,
+    // The raw request target, as Rust compares it: `/hook?x` is a 404.
+    path: req.url,
     headers: req.headers,
     token: AGENT_HOOK_TOKEN,
     remoteAddress: req.socket.remoteAddress,
@@ -729,6 +725,11 @@ function handleAgentHook(req, res, url) {
   });
 }
 
+/**
+ * Environment passed when spawning the `claude` CLI. We strip API-key env
+ * vars so the CLI falls back to the OAuth session (`claude login`) — same
+ * rationale as the Rust backend's `strip_claude_auth_env`.
+ */
 const claudeSpawnEnv = (() => {
   const clean = { ...process.env };
   delete clean.ANTHROPIC_API_KEY;
@@ -4075,7 +4076,10 @@ function findNxPackages(cwdResolved, nxJsonContent) {
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const server = createServer((req, res) => {
+// Rust cuts a hook request that has not delivered its headers within 2 s; here
+// that is the headers timeout (checked every 250 ms), for every route: local
+// clients send their headers at once.
+const server = createServer({ headersTimeout: AGENT_HOOK_DEADLINE_MS, connectionsCheckingInterval: 250 }, (req, res) => {
   // Wrap the entire async handler so any unhandled rejection sends a 500
   // instead of crashing the server process.
   handleRequest(req, res).catch((err) => {
@@ -11791,6 +11795,7 @@ async function handleRequest(req, res) {
 
     // ── Agent hooks: event stream and the Claude settings.json hooks ──────────
     if (url.pathname === "/api/agent-hook-events" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
       const sseOrigin = req.headers.origin;
       const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
       res.writeHead(200, {

@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { devGitwandHooks } from "../../dev-agent-hooks.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv, runProbe } from "./probe.mjs";
 
@@ -56,6 +57,17 @@ const FIXTURES = [
   { name: "hooks-not-object", bytes: '{"hooks":[]}' },
   { name: "event-not-array", bytes: '{"hooks":{"Stop":{}}}' },
   { name: "not-utf8", bytes: Buffer.from([0x7b, 0xff, 0x7d]) },
+  // serde_json refuses a number out of range: unreadable on both sides.
+  { name: "number-out-of-range", bytes: '{"a":1e400,"hooks":{}}' },
+  // `5.0` is a float for Rust, not equal to GitWand's `5`: outdated. Rust would
+  // then rewrite the file (keeping `5.0` elsewhere); JS cannot, and refuses, so
+  // only the status is compared (the refusal is covered in agentHooks.devserver.test.ts).
+  {
+    name: "float-timeout",
+    bytes: JSON.stringify({ hooks: devGitwandHooks() }).replace('"timeout":5', '"timeout":5.0'),
+    statusOnly: true,
+    expectState: "outdated",
+  },
   { name: "symlink", bytes: '{"model":"opus","env":{"A":"1"}}', link: true },
 ];
 
@@ -152,7 +164,11 @@ for (const f of FIXTURES) {
       expect(snap(probeDir)).toEqual(before);
 
       // status
-      same(await nodeCall("status"), rustCall("status", probeDir), devDir, probeDir);
+      const first = same(await nodeCall("status"), rustCall("status", probeDir), devDir, probeDir);
+      if (f.statusOnly) {
+        expect(first).toBe(f.expectState);
+        return;
+      }
 
       // install
       const installed = same(await nodeCall("install"), rustCall("install", probeDir), devDir, probeDir);
