@@ -20,6 +20,17 @@ describe("normalizePermission", () => {
     const raw = info({ summary: { text: "t", detail: "d", lineCount: 4, truncated: true } });
     expect(normalizePermission(raw).summary).toEqual({ text: "t", detail: "d", lineCount: 4, truncated: true });
   });
+  it("handles null and undefined detail and lineCount alike", () => {
+    const base = { text: "x", truncated: false };
+    for (const extra of [{}, { detail: null, lineCount: null }, { detail: undefined, lineCount: undefined }]) {
+      const raw = { ...info(), summary: { ...base, ...extra } } as unknown as PermissionRequestInfo;
+      expect(normalizePermission(raw).summary).toEqual({ text: "x", detail: null, lineCount: null, truncated: false });
+    }
+  });
+  it("keeps a lineCount of 0 and an empty detail", () => {
+    const raw = info({ summary: { text: "x", detail: "", lineCount: 0, truncated: false } });
+    expect(normalizePermission(raw).summary).toMatchObject({ detail: "", lineCount: 0 });
+  });
   it("keeps the identity fields", () => {
     expect(normalizePermission(info())).toMatchObject({ requestId: "a".repeat(32), sessionId: 3, toolName: "Bash", receivedAt: 1000 });
   });
@@ -31,5 +42,15 @@ describe("notificationLine", () => {
   });
   it("is cut to 200 characters", () => {
     expect(notificationLine(info({}, "x".repeat(500)))).toHaveLength(200);
+  });
+  it("keeps exactly 200 characters and cuts 201", () => {
+    const pad = "Bash: ".length;
+    expect(notificationLine(info({}, "x".repeat(200 - pad)))).toHaveLength(200);
+    expect(notificationLine(info({}, "x".repeat(201 - pad)))).toHaveLength(200);
+    expect(notificationLine(info({}, "x".repeat(199 - pad)))).toHaveLength(199);
+  });
+  it("takes the first line of CRLF text and survives empty text", () => {
+    expect(notificationLine(info({}, "a\r\nb"))).toBe("Bash: a");
+    expect(notificationLine(info({}, ""))).toBe("Bash: ");
   });
 });

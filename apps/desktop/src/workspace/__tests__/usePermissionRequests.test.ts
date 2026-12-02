@@ -10,15 +10,21 @@ const h = vi.hoisted(() => ({
   off: vi.fn(),
   answer: vi.fn(async (..._args: unknown[]): Promise<string> => "answered"),
   noteAnswered: vi.fn(),
+  pendingGate: null as Promise<unknown[]> | null,
+  pendingFails: false,
+  subscribeGate: null as Promise<() => void> | null,
 }));
 vi.mock("../../utils/backend-agent", () => ({
   agentPermissionsAttach: h.attach,
   agentPermissionsDetach: h.detach,
-  agentPermissionsPending: vi.fn(async () => h.pending),
+  agentPermissionsPending: vi.fn(async () => {
+    if (h.pendingFails) throw new Error("hub gone");
+    return h.pendingGate ? h.pendingGate : h.pending;
+  }),
   agentPermissionAnswer: h.answer,
   onAgentPermission: vi.fn(async (cb: (e: unknown) => void) => {
     h.cbs.push(cb);
-    return h.off;
+    return h.subscribeGate ? h.subscribeGate : h.off;
   }),
 }));
 vi.mock("../../composables/useAgentStatus", () => ({ noteAnswered: h.noteAnswered }));
@@ -108,25 +114,89 @@ describe("usePermissionRequests", () => {
     api.stop();
   });
 
-  it("answer notPending keeps the request for the caller", async () => {
+  it("answer notPending re-syncs the list with the hub", async () => {
     h.answer.mockResolvedValueOnce("notPending");
     const api = startPermissionRequests({ locate });
     await flush();
     emit({ kind: "added", request: req("a", 3, 10) });
+    h.pending = []; // the hub no longer holds it
     expect(await api.answer("a", "deny", "no")).toBe("notPending");
     expect(h.noteAnswered).not.toHaveBeenCalled();
-    expect(api.list.value).toHaveLength(1);
+    expect(api.list.value).toEqual([]);
     api.stop();
   });
 
-  it("answer maps a thrown error to error", async () => {
+  it("answer notPending keeps what the hub still holds", async () => {
+    h.answer.mockResolvedValueOnce("notPending");
+    const api = startPermissionRequests({ locate });
+    await flush();
+    emit({ kind: "added", request: req("a", 3, 10) });
+    h.pending = [req("a", 3, 10), req("c", 3, 30)];
+    await api.answer("zzz", "deny");
+    expect(api.list.value.map((r) => r.requestId)).toEqual(["a", "c"]);
+    api.stop();
+  });
+
+  it("answer maps a thrown error to error and re-syncs", async () => {
     h.answer.mockRejectedValueOnce(new Error("boom"));
     const api = startPermissionRequests({ locate });
     await flush();
     emit({ kind: "added", request: req("a", 3, 10) });
+    h.pending = [];
     expect(await api.answer("a", "allow")).toBe("error");
-    expect(api.list.value).toHaveLength(1);
+    expect(api.list.value).toEqual([]);
     api.stop();
+  });
+
+  it("a failing re-sync leaves the list as it was", async () => {
+    h.answer.mockResolvedValueOnce("notPending");
+    const api = startPermissionRequests({ locate });
+    await flush();
+    emit({ kind: "added", request: req("a", 3, 10) });
+    h.pendingFails = true;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await api.answer("a", "allow")).toBe("notPending");
+    expect(api.list.value).toHaveLength(1);
+    h.pendingFails = false;
+    api.stop();
+  });
+
+  it("a resolved that arrives before pending() returns is not resurrected", async () => {
+    let release!: (v: unknown[]) => void;
+    h.pendingGate = new Promise<unknown[]>((r) => (release = r));
+    const api = startPermissionRequests({ locate });
+    await flush();
+    emit({ kind: "resolved", requestId: "a", by: "terminal" });
+    release([req("a", 3, 10), req("b", 3, 11)]);
+    await flush();
+    expect(api.list.value.map((r) => r.requestId)).toEqual(["b"]);
+    h.pendingGate = null;
+    api.stop();
+  });
+
+  it("stop before start finishes unsubscribes and detaches", async () => {
+    let release!: (v: unknown[]) => void;
+    h.pendingGate = new Promise<unknown[]>((r) => (release = r));
+    const api = startPermissionRequests({ locate });
+    await flush();
+    api.stop();
+    release([]);
+    await flush();
+    expect(h.off).toHaveBeenCalled();
+    expect(h.detach).toHaveBeenCalled();
+    h.pendingGate = null;
+  });
+
+  it("stop before the subscription resolves still unsubscribes", async () => {
+    let release!: (off: () => void) => void;
+    h.subscribeGate = new Promise<() => void>((r) => (release = r));
+    const api = startPermissionRequests({ locate });
+    api.stop();
+    release(h.off);
+    await flush();
+    expect(h.off).toHaveBeenCalled();
+    expect(h.detach).toHaveBeenCalled();
+    h.subscribeGate = null;
   });
 
   it("stop unsubscribes and detaches", async () => {

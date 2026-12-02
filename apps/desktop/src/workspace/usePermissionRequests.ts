@@ -65,6 +65,18 @@ export function startPermissionRequests(deps: {
     }
   })();
 
+  // The hub is the truth: after a click that found nothing pending (or failed)
+  // the list is replaced by its snapshot, so a stale card cannot stay forever
+  // (a hub that is gone, a dev SSE frame missed across a reconnect).
+  async function resync(): Promise<void> {
+    try {
+      const snapshot = await agentPermissionsPending();
+      raw.value = [...snapshot].sort((a, b) => a.receivedAt - b.receivedAt);
+    } catch (err) {
+      console.error("[agent-permissions] resync failed", err);
+    }
+  }
+
   const list = computed<PendingRequest[]>(() =>
     raw.value.map((r) => {
       const at = deps.locate(r.sessionId);
@@ -82,11 +94,14 @@ export function startPermissionRequests(deps: {
         result = await agentPermissionAnswer(requestId, decision, reason);
       } catch (err) {
         console.error("[agent-permissions] answer failed", err);
+        await resync();
         return "error";
       }
       if (result === "answered") {
         remove(requestId);
         if (info) noteAnswered(info.sessionId);
+      } else {
+        await resync();
       }
       return result;
     },

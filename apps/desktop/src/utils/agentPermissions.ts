@@ -49,7 +49,3 @@ export function notificationLine(info: PermissionRequestInfo): string {
   const first = info.summary.text.split(/\r?\n/, 1)[0] ?? "";
   return `${info.toolName}: ${first}`.slice(0, 200);
 }
-
-export function normalizePermissionEvent(raw: PermissionEvent): PermissionEvent {
-  return raw.kind === "added" ? { kind: "added", request: normalizePermission(raw.request) } : raw;
-}
