@@ -1,0 +1,85 @@
+# cargo-deny configuration for the desktop backend.
+#
+# Run locally from this directory: `cargo deny --all-features check`
+# (install with `cargo install --locked cargo-deny`). CI runs the same
+# command in the `cargo-deny` job of `.github/workflows/ci.yml`.
+#
+# `--all-features` matters: release builds enable `telemetry`, which pulls
+# tauri-plugin-aptabase and its reqwest/rustls subtree.
+
+[graph]
+# The platforms GitWand ships on (release.yml: macOS universal, Ubuntu,
+# Windows). Without this, Tauri's Android/iOS-only crates would be checked
+# too.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# Every vulnerability, unsound, unmaintained and yanked report fails the
+# check, except those listed here. Each entry says why it does not reach
+# GitWand and what would remove it; drop it once that has happened.
+ignore = [
+    # git2 0.20: `Remote::list()` passes a null pointer to
+    # `slice::from_raw_parts` when a remote advertises no refs. GitWand never
+    # calls `Remote::list` (no git2 remote API is used; remotes go through the
+    # git CLI). Fixed in git2 0.21, a semver-incompatible bump.
+    { id = "RUSTSEC-2026-0183", reason = "Remote::list is never called; fix needs git2 0.21" },
+    # git2 0.20: the `BlameHunk` signature accessors of a blame made with
+    # `Blame::blame_buffer` can build a `Signature` from a null pointer. The
+    # only caller, `libgit2_blame` (src/git/libgit2.rs), has no production
+    # caller (it is kept as a test guard) and reads authors through
+    # `find_commit`, never through the hunk's signatures.
+    { id = "RUSTSEC-2026-0184", reason = "BlameHunk signatures are never read; fix needs git2 0.21" },
+    # quick-xml 0.37 (tauri-winrt-notification) and 0.39 (plist, via tauri):
+    # quadratic duplicate-attribute check and unbounded namespace allocation
+    # on crafted XML. Both parse XML the app or the OS writes (toast
+    # templates, Info.plist), never XML from a repository or a forge. The fix
+    # (quick-xml 0.41) has to come through Tauri.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml only parses app/OS-written XML; fix must come through Tauri" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml only parses app/OS-written XML; fix must come through Tauri" },
+]
+
+[bans]
+# Tauri's tree carries several versions of windows-sys, zbus, nix, … that
+# only an upstream release can merge; warning about each would bury the
+# messages that matter.
+multiple-versions = "allow"
+wildcards = "deny"
+deny = [
+    # Removed on purpose (see the [patch.crates-io] note in Cargo.toml): the
+    # HTTP stack is reqwest 0.13 + rustls with the pure-Rust `ring`
+    # provider. These would bring back a C crypto library to build and ship.
+    { crate = "openssl-sys", reason = "TLS goes through rustls; see [patch.crates-io] in Cargo.toml" },
+    { crate = "aws-lc-sys", reason = "rustls uses the ring provider; see [patch.crates-io] in Cargo.toml" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# The tauri-plugin-aptabase fork pinned in [patch.crates-io].
+allow-git = ["https://github.com/devlint/tauri-plugin-aptabase"]
+
+[licenses]
+# Permissive licenses, plus MPL-2.0 (file-level copyleft: it covers changes
+# to those crates' own files, not the app that links them). Anything else,
+# GPL and LGPL included, fails the check until it is reviewed.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]

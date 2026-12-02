@@ -179,6 +179,29 @@ jobs:
         if: matrix.platform != 'windows-latest'
         run: cargo test --locked
 
+  # Known vulnerabilities, yanked crates, licenses and sources of the desktop
+  # backend's dependency graph, against apps/desktop/src-tauri/deny.toml.
+  # It reads Cargo.lock only (nothing is compiled), so it takes seconds.
+  #
+  # The advisory database grows daily: this job can turn red on a PR that
+  # touched no Rust because an advisory was published for a crate already in
+  # the tree. Usually `cargo update -p <crate>` (the report names it) fixes
+  # it; otherwise add the ID to deny.toml's `ignore` list with the reason it
+  # does not reach GitWand.
+  cargo-deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: apps/desktop/src-tauri/Cargo.toml
+          # Release builds enable `telemetry` (tauri-plugin-aptabase and its
+          # reqwest/rustls subtree): check the graph that ships.
+          arguments: --all-features
+          command: check
+
   # Cheap gate for `bundle-smoke` below: answers "does this push actually
   # touch anything a bundle build would rebuild?" so the ~8 min job doesn't
   # run on every push to main (e.g. a docs-only or website-only push).

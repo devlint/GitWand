@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The desktop main-bundle budget is raised to 1,014 KB** (measured at 1,038,318 bytes): the workspace is a lazy chunk, but every main-chunk module it reuses adds an entry to the main chunk's export list.
 - Internal: the terminal panel's surface (tab strip, emulator, search) is one component shared by the classic panel and the workspace, the output of a tab with no surface mounted is buffered outside it, and the startup work both interfaces need (git binary, link handler, tooltip directive) runs before either is mounted.
 
+### Security
+
+- **Patched Rust dependencies of the desktop app.** `libz-sys` 1.1.33 (the zlib that libgit2 uses to read git objects: heap buffer overflow, RUSTSEC-2026-0544, and a build script that leaked environment variables, RUSTSEC-2026-0418); `rustls-webpki` 0.103.17 and `webpki-root-certs` 1.0.12 (distrusted emSign intermediates were accepted on HTTPS connections, which carry update checks and launch telemetry); `url` 2.5.9, `cookie` 0.18.3, `tokio` 1.54.1 and `crossbeam-epoch` 0.9.21; and two crates withdrawn from crates.io, `async-executor` and `clipboard-win`. Lockfile only, no code change.
+- **CI checks the desktop app's Rust dependencies with `cargo deny`**: known vulnerabilities and unsound code (RustSec), withdrawn crates, licenses, and where crates come from (crates.io, plus the pinned aptabase fork). The configuration is `apps/desktop/src-tauri/deny.toml`. It ignores four advisories that do not reach GitWand, each with its reason: two in `git2` 0.20 (`Remote::list`, never called; the signatures of a buffer blame, never read) and two in `quick-xml` (crafted XML; it only parses XML the app or the OS writes, and the fix has to come through Tauri). It also refuses `openssl-sys` and `aws-lc-sys`, which the move to rustls with the `ring` provider removed.
+
 ## [3.15.1] - 2026-12-01
 
 ### Added
