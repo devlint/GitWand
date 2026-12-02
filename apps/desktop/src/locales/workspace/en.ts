@@ -53,6 +53,9 @@ const en = {
   "row.yourTurn": "your turn",
   "row.waitedMinutes": "{0} min",
   waitingFirst: "Waiting first",
+  "notify.blocked": "{0} — Claude Code needs an answer",
+  "notify.yourTurn": "{0} — Claude Code finished",
+  "notify.blockedBody": "It is waiting for you in its terminal.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

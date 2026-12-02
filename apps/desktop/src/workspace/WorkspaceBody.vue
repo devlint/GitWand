@@ -399,6 +399,35 @@ usePrActivityNotifications({
 });
 const { entries: logEntries } = useLogs();
 
+// OS notifications when a Claude Code session waits (blocked, your turn). Lazy:
+// the agent status module stays out of the main chunk.
+let stopAgentNotifications: (() => void) | null = null;
+let attentionUnmounted = false;
+onMounted(async () => {
+  const [{ startAgentNotifications }, { osNotify }] = await Promise.all([
+    import("./useAgentAttention"),
+    import("../composables/useOsNotification"),
+  ]);
+  if (attentionUnmounted) return;
+  stopAgentNotifications = startAgentNotifications({
+    label: (scope) => {
+      for (const g of groups.value) {
+        const task = g.tasks.find((t) => t.path === scope);
+        if (task) return taskLabel(task);
+      }
+      return null;
+    },
+    shownScope: () => selectedPath.value,
+    enabled: () => settings.value.notifications,
+    focused: () => document.hasFocus(),
+    notify: (title, body) => void osNotify(title, body),
+  });
+});
+onBeforeUnmount(() => {
+  attentionUnmounted = true;
+  stopAgentNotifications?.();
+});
+
 // The native menu (macOS, Tauri): without it Tauri's default one closes the window on Cmd+W.
 useWorkspaceMenu({
   openSettings: () => (showSettings.value = true),

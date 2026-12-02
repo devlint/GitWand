@@ -46,6 +46,9 @@ const dict: Record<WorkspaceKey, string> = {
   "row.yourTurn": "轮到你了",
   "row.waitedMinutes": "{0} 分钟",
   waitingFirst: "等待中优先",
+  "notify.blocked": "{0} — Claude Code 需要你的回答",
+  "notify.yourTurn": "{0} — Claude Code 已完成",
+  "notify.blockedBody": "它正在终端中等待你。",
 };
 
 export default dict;
