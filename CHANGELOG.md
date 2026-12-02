@@ -21,9 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Agent status in the workspace preview.** Each terminal tab and task row shows what its agent is doing: working, blocked (it needs an answer), your turn, idle or exited.
   - **Claude Code, through its hooks.** GitWand listens on a loopback HTTP endpoint with a per-run token. The hooks are passed on each launch with `--settings`; in a shell tab where you typed `claude` yourself, a banner offers to install them in `~/.claude/settings.json`, and nothing is written there without your consent. The installed entries are marked `# gitwand-managed-hook` and do nothing outside GitWand's terminals; the hook drains its input and never blocks Claude. Other CLIs get a status read from the terminal title only.
   - **Rows and "Waiting first".** The status shows on the tab and the task row; the sidebar has a "Waiting first" switch (off by default) that puts the tasks that wait for you on top.
-  - **Notifications, from hooks only.** Blocked: when the task is not shown or the window is not focused. Your turn: when the window is not focused. A CLI that only has a title status never notifies.
+  - **Notifications, from hooks only.** They follow the Settings › Notifications switch (the one PR activity uses). Blocked: when the task is not shown or the window is not focused. Your turn: when the window is not focused. A CLI that only has a title status never notifies.
   - **Settings › Terminal.** Install or remove the Claude Code hooks. Removing them also stops the banner from offering them again; installing from Settings lifts that.
-  - **Tray menu (macOS and Windows).** Lists the tasks that are waiting or working and selects the one you click. The artwork is a placeholder; on Windows the app icon gets a red dot while a task is blocked. Linux has no tray.
+  - **Tray menu (macOS and Windows).** Lists the tasks that are waiting or working and selects the one you click. The artwork is a placeholder; while a task is blocked, macOS shows a template icon with a dot and Windows the app icon with a red dot. Linux has no tray.
   - **Not there yet:** Allow / Deny from GitWand (the question stays in the terminal), hooks for Codex, opencode and Antigravity, a status that survives a restart, a Linux tray, a click on a notification that selects its task.
 
 ### Changed
