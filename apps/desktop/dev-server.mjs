@@ -20,7 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
-import { MAX_HOOK_BODY, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
+import { MAX_HOOK_BODY, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
@@ -728,10 +728,13 @@ function handleAgentHook(req, res, url) {
 /**
  * Environment passed when spawning the `claude` CLI. We strip API-key env
  * vars so the CLI falls back to the OAuth session (`claude login`) — same
- * rationale as the Rust backend's `strip_claude_auth_env`.
+ * rationale as the Rust backend's `strip_claude_auth_env` — and the
+ * GITWAND_SESSION / GITWAND_HOOK_* variables inherited from an outer GitWand.
  */
 const claudeSpawnEnv = (() => {
-  const clean = { ...process.env };
+  // Also without the hook variables of an outer GitWand terminal: each dev
+  // PTY gets this server's own (`agentHookEnv`).
+  const clean = withoutHookEnv(process.env);
   delete clean.ANTHROPIC_API_KEY;
   delete clean.CLAUDE_API_KEY;
   delete clean.ANTHROPIC_AUTH_TOKEN;

@@ -75,6 +75,19 @@ describe("hook command", () => {
   });
 });
 
+describe("inherited hook variables", () => {
+  it("are dropped from an environment, everything else kept", () => {
+    const env = {
+      PATH: "/bin",
+      GITWAND_SESSION: "3",
+      GITWAND_HOOK_URL: "http://127.0.0.1:1/hook",
+      GITWAND_HOOK_TOKEN: "outer",
+    };
+    expect(hooks.withoutHookEnv(env)).toEqual({ PATH: "/bin" });
+    expect(env.GITWAND_SESSION).toBe("3"); // the input is not changed
+  });
+});
+
 describe("hook endpoint rules", () => {
   const h = {
     authorization: "Bearer t",

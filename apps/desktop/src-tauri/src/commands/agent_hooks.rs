@@ -51,6 +51,20 @@ pub(crate) fn install_global(server: HookServer) {
     let _ = GLOBAL.set(server);
 }
 
+/// The variables `hook_env` sets on every PTY.
+pub(crate) const HOOK_ENV_VARS: [&str; 3] =
+    ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HOOK_TOKEN"];
+
+/// Drops the hook variables this process inherited (a GitWand started from a
+/// GitWand terminal), so nothing it spawns reports to the outer GitWand; each
+/// PTY then gets this process's own values from `hook_env`. Call at startup,
+/// before any thread or child process exists.
+pub(crate) fn clear_inherited_hook_env() {
+    for k in HOOK_ENV_VARS {
+        std::env::remove_var(k);
+    }
+}
+
 /// Environment for a new PTY session; empty when no endpoint is running.
 pub(crate) fn hook_env(session_id: u64) -> Vec<(String, String)> {
     match GLOBAL.get() {
@@ -347,6 +361,16 @@ mod tests {
     use std::sync::mpsc;
 
     const SECS_2: Duration = Duration::from_secs(2);
+
+    #[test]
+    fn the_cleared_variables_are_exactly_the_injected_ones() {
+        ensure_global_for_tests();
+        let mut injected: Vec<String> = hook_env(1).into_iter().map(|(k, _)| k).collect();
+        injected.sort();
+        let mut cleared: Vec<String> = HOOK_ENV_VARS.iter().map(|k| k.to_string()).collect();
+        cleared.sort();
+        assert_eq!(injected, cleared);
+    }
 
     fn server() -> (HookServer, mpsc::Receiver<AgentHookEvent>) {
         let (tx, rx) = mpsc::channel();

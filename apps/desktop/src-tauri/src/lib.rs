@@ -910,6 +910,11 @@ pub fn run() {
     // No-op on Linux/Windows. See shell_env.rs for the full rationale.
     shell_env::init_login_shell_env();
 
+    // A GitWand started inside a GitWand terminal inherits that terminal's
+    // hook variables (also through the login shell read above): drop them, or
+    // its agents would report to the outer GitWand.
+    commands::agent_hooks::clear_inherited_hook_env();
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())

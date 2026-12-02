@@ -94,6 +94,19 @@ export function devClaudeConfigDir(env = process.env, home = homedir()) {
   return join(home, ".claude");
 }
 
+/** The variables set on every dev PTY (`agentHookEnv` in dev-server.mjs). */
+export const HOOK_ENV_VARS = ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HOOK_TOKEN"];
+
+/**
+ * `env` without the hook variables a dev-server started inside a GitWand
+ * terminal inherited: its children must not report to the outer GitWand.
+ */
+export function withoutHookEnv(env) {
+  const out = { ...env };
+  for (const k of HOOK_ENV_VARS) delete out[k];
+  return out;
+}
+
 // ── Reading ──────────────────────────────────────────────────────────────────
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
