@@ -9,6 +9,24 @@ import type { AgentType, TerminalTab, TerminalTabType } from "../composables/use
 
 /** Set to "1" once the user chose "Never". */
 export const NEVER_KEY = "gitwand-claude-hooks-never";
+/**
+ * A JSON array of the hashes of the planned hooks a silent refresh already
+ * wrote. Two GitWand builds that plan different hooks would otherwise rewrite
+ * settings.json at every start, each undoing the other.
+ */
+export const REFRESHED_KEY = "gitwand-claude-hooks-refreshed";
+const REFRESHED_MAX = 8;
+
+/** FNV-1a over the planned hooks' JSON: enough to tell two plans apart. */
+function planHash(planned: unknown): string {
+  let h = 0x811c9dc5;
+  const text = JSON.stringify(planned) ?? "";
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
 
 /**
  * The banner is offered once, in a plain shell tab where a `claude` was seen,
@@ -81,7 +99,28 @@ export function createClaudeHooksConsent(deps: {
   }
   const never = () => setNever(true);
 
-  /** Reads the state once; hooks the user installed and that are now outdated are refreshed silently. */
+  function refreshedPlans(): string[] {
+    try {
+      const v: unknown = JSON.parse(deps.storage.getItem(REFRESHED_KEY) ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function rememberRefreshed(hash: string) {
+    try {
+      const list = [...refreshedPlans().filter((h) => h !== hash), hash].slice(-REFRESHED_MAX);
+      deps.storage.setItem(REFRESHED_KEY, JSON.stringify(list));
+    } catch {
+      // Not stored: the next start may refresh once more.
+    }
+  }
+
+  /**
+   * Reads the state once. Hooks the user installed and that are now outdated
+   * are refreshed silently, at most once per distinct planned command.
+   */
   async function refreshOnStart() {
     try {
       status.value = await deps.status();
@@ -89,10 +128,12 @@ export function createClaudeHooksConsent(deps: {
       status.value = null;
       return;
     }
-    if (status.value.state === "outdated") {
-      await install();
-      if (error.value) console.warn("Claude Code hooks: silent update failed:", error.value);
-    }
+    if (status.value.state !== "outdated") return;
+    const hash = planHash(status.value.planned);
+    if (refreshedPlans().includes(hash)) return;
+    await install();
+    if (error.value) console.warn("Claude Code hooks: silent update failed:", error.value);
+    else rememberRefreshed(hash);
   }
 
   return { status, error, busy, offerFor, install, notNow, never, setNever, refreshOnStart };

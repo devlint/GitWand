@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { NEVER_KEY, createClaudeHooksConsent, shouldOffer } from "../useClaudeHooksConsent";
+import { NEVER_KEY, REFRESHED_KEY, createClaudeHooksConsent, shouldOffer } from "../useClaudeHooksConsent";
 import type { ClaudeHooksState, ClaudeHooksStatus } from "../../utils/backend-agent";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 
 const base = { tabType: "shell" as const, agentSeen: "claude" as const, state: "absent" as const, never: false, dismissed: false };
 
-const st = (state: ClaudeHooksState): ClaudeHooksStatus => ({ state, path: "/h/settings.json", planned: { hooks: {} } });
+const st = (state: ClaudeHooksState, planned: unknown = { hooks: {} }): ClaudeHooksStatus => ({ state, path: "/h/settings.json", planned });
 const tab = (over: Partial<TerminalTab> = {}) => ({ type: "shell", agentSeen: "claude", ...over }) as TerminalTab;
 
 function memory(initial: Record<string, string> = {}) {
@@ -20,8 +20,8 @@ function memory(initial: Record<string, string> = {}) {
   };
 }
 
-function make(state: ClaudeHooksState, storage = memory()) {
-  const status = vi.fn(async () => st(state));
+function make(state: ClaudeHooksState, storage = memory(), planned: unknown = { hooks: {} }) {
+  const status = vi.fn(async () => st(state, planned));
   const install = vi.fn(async () => st("installed"));
   return { status, install, storage, consent: createClaudeHooksConsent({ status, install, storage }) };
 }
@@ -103,6 +103,41 @@ describe("createClaudeHooksConsent", () => {
     await Promise.all([consent.install(), consent.install()]);
     expect(install).toHaveBeenCalledTimes(1);
     expect(consent.busy.value).toBe(false);
+  });
+
+  it("refreshes silently at most once per distinct planned command", async () => {
+    const storage = memory();
+    const a = { hooks: { Stop: "curl A" } };
+    const b = { hooks: { Stop: "curl B" } };
+    const first = make("outdated", storage, a);
+    await first.consent.refreshOnStart();
+    expect(first.install).toHaveBeenCalledTimes(1);
+    expect(storage.data[REFRESHED_KEY]).toBeTruthy();
+
+    // Another build plans other hooks: it refreshes once too.
+    const other = make("outdated", storage, b);
+    await other.consent.refreshOnStart();
+    expect(other.install).toHaveBeenCalledTimes(1);
+
+    // The two builds alternate: neither rewrites settings.json again.
+    for (const planned of [a, b, a]) {
+      const again = make("outdated", storage, planned);
+      await again.consent.refreshOnStart();
+      expect(again.install).not.toHaveBeenCalled();
+      expect(again.consent.status.value?.state).toBe("outdated");
+    }
+  });
+
+  it("a failed silent refresh is tried again next start", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const storage = memory();
+    const failing = make("outdated", storage);
+    failing.install.mockRejectedValueOnce(new Error("locked"));
+    await failing.consent.refreshOnStart();
+    const next = make("outdated", storage);
+    await next.consent.refreshOnStart();
+    expect(next.install).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   it("warns when the silent update fails", async () => {
