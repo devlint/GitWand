@@ -42,7 +42,10 @@ jobs:
     # default. Each cargo-deny step has its own limit, and this one leaves
     # room for both plus pulling the action's image at job setup: a job
     # timeout ignores `continue-on-error`, so a slow advisories step would
-    # fail a PR it should only warn on.
+    # fail a PR it should only warn on. Not yet seen on a real run: whether a
+    # step that hits its own timeout still counts as `continue-on-error`
+    # (some runner versions reported it as cancelled). If not, a slow
+    # crates.io turns such a PR red instead of leaving a warning.
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
