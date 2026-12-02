@@ -11828,6 +11828,11 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, { error: err.message }, 500);
       }
     }
+    // The tray (macOS, Windows): no tray in dev:web, the list is dropped.
+    if (url.pathname === "/api/tray-set-tasks" && req.method === "POST") {
+      req.resume();
+      return jsonResponse(req, res, { ok: true });
+    }
 
     // ── Terminal PTY (dev echo) ───────────────────────────────────────────────
     if (url.pathname === "/api/terminal-open" && req.method === "GET") {

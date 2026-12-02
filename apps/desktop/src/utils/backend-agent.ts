@@ -49,6 +49,58 @@ export function normalizeAgentHook(raw: AgentHookEvent): AgentHookEvent {
   return ev;
 }
 
+// ─── Tray (macOS, Windows) ───────────────────────────────────────────
+
+export interface TrayTask {
+  taskPath: string;
+  tabId: number;
+  /** "‹task label› · ‹repository› · ‹agent›" */
+  label: string;
+  section: "blocked" | "yourTurn" | "working";
+}
+
+export interface TrayLabels {
+  waiting: string;
+  working: string;
+  markAllRead: string;
+  showWindow: string;
+  settings: string;
+  quit: string;
+}
+
+export type TrayEvent =
+  | { kind: "select"; taskPath: string; tabId: number }
+  | { kind: "markAllRead" }
+  | { kind: "settings" };
+
+/** Rebuilds the tray menu (macOS, Windows; a no-op on Linux and in `dev:web`). */
+export async function traySetTasks(tasks: TrayTask[], labels: TrayLabels): Promise<void> {
+  if (isTauri()) return tauriInvoke<void>("tray_set_tasks", { tasks, labels });
+  const res = await devFetch(`${DEV_SERVER}/api/tray-set-tasks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tasks, labels }),
+  });
+  if (!res.ok) throw new Error(`tray set tasks failed: ${res.status}`);
+}
+
+/** What the tray menu asks for; resolves to the unsubscribe function (a no-op in `dev:web`: no tray). */
+export async function onTrayEvent(cb: (e: TrayEvent) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  const offSelect = await listen<{ taskPath: string; tabId: number }>("tray-select", (e) =>
+    cb({ kind: "select", taskPath: e.payload.taskPath, tabId: e.payload.tabId }),
+  );
+  const offAction = await listen<{ action: string }>("tray-action", (e) => {
+    if (e.payload.action === "markAllRead") cb({ kind: "markAllRead" });
+    else if (e.payload.action === "settings") cb({ kind: "settings" });
+  });
+  return () => {
+    offSelect();
+    offAction();
+  };
+}
+
 /** Subscribes to hook events; resolves to the unsubscribe function. */
 export async function onAgentHook(cb: (ev: AgentHookEvent) => void): Promise<() => void> {
   if (isTauri()) {

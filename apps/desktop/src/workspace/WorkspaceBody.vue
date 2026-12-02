@@ -31,6 +31,7 @@ import { tw } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskLabel } from "./taskLabel";
+import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
@@ -439,6 +440,29 @@ const stopAgentNotifications = startAgentNotifications({
   enabled: () => settings.value.notifications,
   focused: () => document.hasFocus(),
   notify: (title, body) => void osNotify(title, body),
+  // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
+  trayTasks: () =>
+    trayTasks(groups.value, summaries.value, (tabId, path) => {
+      const tab = tabsOf(path).find((x) => x.id === tabId);
+      const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
+      return name ? name() : (tab?.title ?? "");
+    }),
+  trayLabels: () => ({
+    waiting: tw("tray.waiting"),
+    working: tw("tray.working"),
+    markAllRead: tw("tray.markAllRead"),
+    showWindow: tw("tray.show"),
+    settings: tw("tray.settings"),
+    quit: tw("tray.quit"),
+  }),
+  tabs: () => taskPaths.value.flatMap((p) => tabsOf(p)),
+  onSelect: (taskPath, tabId) => {
+    tasks.select(taskPath);
+    if (!tabsOf(taskPath).some((x) => x.id === tabId)) return;
+    sessions.setActive(taskPath, tabId);
+    sessions.markRead(taskPath, tabId);
+  },
+  onSettings: () => (showSettings.value = true),
 });
 onBeforeUnmount(stopAgentNotifications);
 

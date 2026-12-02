@@ -1367,6 +1367,8 @@ pub fn run() {
             commands::claude_hooks::claude_hooks_status,
             commands::claude_hooks::claude_hooks_install,
             commands::claude_hooks::claude_hooks_remove,
+            // ── v4 agent status: tray menu (macOS, Windows) ──
+            commands::agent_tray::tray_set_tasks,
             // ── v3.10.0 Live Repo FS watcher ──
             commands::watcher::watch_repo_start,
             commands::watcher::watch_repo_stop,
@@ -1380,6 +1382,8 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 commands::watcher::stop_all_for_webview(webview.label());
+                // The new page creates the tray again if it is the workspace.
+                commands::agent_tray::remove(webview.app_handle());
             }
             // The webview came up: this launch got past the EGL abort.
             if payload.event() == tauri::webview::PageLoadEvent::Finished {

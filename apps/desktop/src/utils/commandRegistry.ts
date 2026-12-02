@@ -320,6 +320,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   terminal_open: { route: "/api/terminal-open" },
   terminal_resize: { route: "/api/terminal-resize" },
   terminal_write: { route: "/api/terminal-write" },
+  tray_set_tasks: { route: "/api/tray-set-tasks" },
   watch_repo_stop: { route: "/api/watch-repo-stop" },
   workspace_fetch_all: { route: "/api/workspace-fetch-all" },
   workspace_issues_all: { route: "/api/workspace-issues-all" },

@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { notificationFor } from "../agentAttention";
+import { describe, it, expect, vi } from "vitest";
+import { notificationFor, trayTasks } from "../agentAttention";
+import type { SessionSummary } from "../taskSummary";
+import type { Task, TaskGroup } from "../useTasks";
 import type { AgentStatus } from "../../utils/agentStatus";
 
 const hook = (prev: AgentStatus, next: AgentStatus) => ({ prev, next, source: "hook" as const });
@@ -22,5 +24,67 @@ describe("notificationFor", () => {
   });
   it("never notifies for an exited tab", () => {
     expect(notificationFor({ prev: "blocked", next: "exited", source: "process" }, { ...ctx, focused: false })).toBeNull();
+  });
+});
+
+describe("trayTasks", () => {
+  const mk = (repoPath: string, name: string): Task => ({
+    repoPath,
+    path: `/wt/${name}`,
+    branch: name,
+    head: "",
+    isMain: false,
+    isLocked: false,
+    error: null,
+  });
+  const sum = (status: SessionSummary["status"], since: number, tabId: number): SessionSummary => ({
+    live: 1,
+    unread: false,
+    agents: ["claude"],
+    status,
+    since,
+    tabId,
+  });
+  const groups: TaskGroup[] = [
+    { repoPath: "/r", name: "GitWand", tasks: [mk("/r", "a"), mk("/r", "b"), mk("/r", "c"), mk("/r", "d")] },
+    { repoPath: "/r2", name: "Other", tasks: [mk("/r2", "d")] },
+  ];
+  const sums: Record<string, SessionSummary> = {
+    "/wt/a": sum("idle", 1, 1),
+    "/wt/b": sum("yourTurn", 20, 2),
+    "/wt/c": sum("working", 5, 3),
+    "/wt/d": sum("blocked", 30, 4),
+  };
+
+  it("lists waiting then working tasks once, oldest first", () => {
+    expect(trayTasks(groups, sums, () => "Claude Code")).toEqual([
+      { taskPath: "/wt/d", tabId: 4, label: "d · GitWand · Claude Code", section: "blocked" },
+      { taskPath: "/wt/b", tabId: 2, label: "b · GitWand · Claude Code", section: "yourTurn" },
+      { taskPath: "/wt/c", tabId: 3, label: "c · GitWand · Claude Code", section: "working" },
+    ]); // an idle task is left out; a worktree listed in two repositories appears once
+  });
+
+  it("orders each section oldest first and names the deciding tab's agent", () => {
+    const many: Record<string, SessionSummary> = {
+      "/wt/a": sum("yourTurn", 50, 1),
+      "/wt/b": sum("yourTurn", 10, 2),
+      "/wt/c": sum("working", 9, 3),
+      "/wt/d": sum("working", 2, 4),
+    };
+    const agent = vi.fn((tabId: number, path: string) => `agent-${tabId}-${path}`);
+    expect(trayTasks(groups, many, agent).map((t) => t.label)).toEqual([
+      "b · GitWand · agent-2-/wt/b",
+      "a · GitWand · agent-1-/wt/a",
+      "d · GitWand · agent-4-/wt/d",
+      "c · GitWand · agent-3-/wt/c",
+    ]);
+  });
+
+  it("leaves out a task without a summary, a status or a deciding tab", () => {
+    const sparse: Record<string, SessionSummary> = {
+      "/wt/a": { ...sum("working", 1, 1), tabId: null },
+      "/wt/b": sum(null, 1, 2),
+    };
+    expect(trayTasks(groups, sparse, () => "x")).toEqual([]);
   });
 });
