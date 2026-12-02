@@ -24,7 +24,7 @@
  * Status compares numbers the way Rust does: `5.0` is not `5` (outdated).
  * Needs `context.source` in JSON.parse revivers (Node >= 22, the repo's engine).
  */
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
   chmodSync,
@@ -40,7 +40,7 @@ import {
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 export const HOOK_MARKER = "# gitwand-managed-hook";
@@ -48,6 +48,7 @@ export const HOOK_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
   "PreToolUse",
+  "PermissionRequest",
   "PostToolUse",
   "Notification",
   "Stop",
@@ -55,6 +56,11 @@ export const HOOK_EVENTS = [
 ];
 
 export const MAX_HOOK_BODY = 64 * 1024;
+/**
+ * Body limit for `PermissionRequest` (a `Write` carries the whole file), and
+ * for `PostToolUse` while its session has a request held.
+ */
+export const PERMISSION_MAX_BODY = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 500;
 const MAX_FIELD_CHARS = 200;
 const SETTINGS = "settings.json";
@@ -65,15 +71,24 @@ const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
 // ── Hook command and the hooks object ────────────────────────────────────────
 
-/** The one command string (per-launch injection and global install). */
+/**
+ * The one command string (per-launch injection and global install). Every
+ * event but `PermissionRequest` is fire-and-forget; that one waits up to an
+ * hour and prints the decision JSON (`-f`: nothing on an HTTP error).
+ */
 export function devHookCommand(event) {
-  return `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 ${HOOK_MARKER}`;
+  const curl = event === "PermissionRequest" ? "curl -s -f -m 3600" : "curl -s -m 2 -o /dev/null";
+  return `if [ -n "$GITWAND_HOOK_URL" ]; then ${curl} -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 ${HOOK_MARKER}`;
 }
+
+/** Claude's timeout for the `PermissionRequest` hook: a little above curl's `-m 3600`. */
+const PERMISSION_HOOK_TIMEOUT = 3610;
 
 function gitwandGroup(event) {
   const group = {};
-  if (event === "PreToolUse" || event === "PostToolUse") group.matcher = "*";
-  group.hooks = [{ type: "command", command: devHookCommand(event), timeout: 5 }];
+  if (event === "PreToolUse" || event === "PostToolUse" || event === "PermissionRequest") group.matcher = "*";
+  const timeout = event === "PermissionRequest" ? PERMISSION_HOOK_TIMEOUT : 5;
+  group.hooks = [{ type: "command", command: devHookCommand(event), timeout }];
   return group;
 }
 
@@ -450,6 +465,13 @@ function tokenMatches(given, expected) {
 
 const cut = (v, max) => Array.from(v).slice(0, max).join("");
 
+/** The body limit of an event: wide for a `PermissionRequest`, and for a `PostToolUse` while its session has one held. */
+export function devHookBodyLimit(event, sessionHasPending) {
+  return event === "PermissionRequest" || (event === "PostToolUse" && sessionHasPending)
+    ? PERMISSION_MAX_BODY
+    : MAX_HOOK_BODY;
+}
+
 /**
  * What the endpoint answers: `{ status }`, plus `event` when one must be
  * emitted (after the answer is written). A non-loopback peer gets 403, where
@@ -457,9 +479,16 @@ const cut = (v, max) => Array.from(v).slice(0, max).join("");
  *
  * `headers` are lower-cased (as Node's `req.headers`). `contentLength` is the
  * declared length when the body was not read (an oversized request); by
- * default it is the byte length of `body`.
+ * default it is the byte length of `body`. `limit` is the body limit of this
+ * event (`devHookBodyLimit`).
+ *
+ * A `PostToolUse` also carries `call: { toolName, toolInput }` when its body
+ * has both (the hub compares it with the held requests). A `PermissionRequest`
+ * carries `permission: { toolName, toolInput, cwd, summary }` and its status
+ * event is built as Rust's: the tool name, and "<tool>: <summary>" as message.
+ * Over the limit, a `PermissionRequest` is a 204 (no decision), not a 413.
  */
-export function devHookOutcome({ method, path, headers = {}, body, token, remoteAddress, contentLength }) {
+export function devHookOutcome({ method, path, headers = {}, body, token, remoteAddress, contentLength, limit = MAX_HOOK_BODY }) {
   if (!isLoopback(remoteAddress)) return { status: 403 };
   if (method !== "POST") return { status: 405 };
   if (path !== "/hook") return { status: 404 };
@@ -475,9 +504,10 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
   if (contentLength !== undefined) len = contentLength;
   else if (body !== undefined) len = Buffer.byteLength(body);
   else return { status: 411 };
-  if (len > MAX_HOOK_BODY) {
-    // Authenticated, so the transition is real; the body is never read.
-    return { status: 413, event: { sessionId, event } };
+  if (len > limit) {
+    // Authenticated, so the transition is real; the body is never read. A
+    // `PermissionRequest` gets no decision: the terminal answers it.
+    return { status: event === "PermissionRequest" ? 204 : 413, event: { sessionId, event } };
   }
   let value;
   try {
@@ -485,11 +515,12 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       typeof body === "string" ? Buffer.from(body, "utf8") : body,
     );
-    value = JSON.parse(text);
+    value = devParseJson(text);
   } catch {
     return { status: 400 };
   }
-  if (!isObj(value)) return { status: 400 };
+  if (!isPlainObj(value)) return { status: 400 };
+  if (event === "PermissionRequest") return permissionOutcome(sessionId, value);
   const out = { sessionId, event };
   const text = (k, max) => (typeof value[k] === "string" ? cut(value[k], max) : undefined);
   const toolName = text("tool_name", MAX_FIELD_CHARS);
@@ -498,5 +529,575 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
   if (toolName !== undefined) out.toolName = toolName;
   if (notificationType !== undefined) out.notificationType = notificationType;
   if (message !== undefined) out.message = message;
-  return { status: 204, event: out };
+  const result = { status: 204, event: out };
+  if (event === "PostToolUse" && typeof value.tool_name === "string" && has(value, "tool_input")) {
+    result.call = { toolName: value.tool_name, toolInput: value.tool_input };
+  }
+  return result;
+}
+
+/** `permission_request` in agent_hooks.rs, minus the holding. */
+function permissionOutcome(sessionId, value) {
+  const toolName = typeof value.tool_name === "string" ? value.tool_name : "";
+  const toolInput = has(value, "tool_input") ? value.tool_input : null;
+  const cwd = typeof value.cwd === "string" && isAbsolute(value.cwd) ? value.cwd : null;
+  const summary = devSummarize(toolName, toolInput, cwd);
+  const event = { sessionId, event: "PermissionRequest" };
+  if (toolName !== "") event.toolName = cut(toolName, MAX_FIELD_CHARS);
+  event.message = cut(toolName === "" ? summary.text : `${toolName}: ${summary.text}`, MAX_MESSAGE_CHARS);
+  return { status: 204, event, permission: { toolName, toolInput, cwd, summary } };
+}
+
+// ── Permission requests: JSON as serde_json reads and writes it ─────────────
+
+/**
+ * A number as serde_json prints it once parsed (`1.0` stays `1.0`, `1e2`
+ * becomes `100.0`, a big integer keeps all its digits). `devParseJson` puts
+ * one in place of every number, so `devCanonical` matches Rust's `canonical`.
+ */
+export class RustNumber {
+  constructor(text) {
+    this.text = text;
+  }
+  toJSON() {
+    return Number(this.text);
+  }
+}
+
+const isPlainObj = (v) => isObj(v) && !(v instanceof RustNumber);
+
+/** An f64 as serde_json (ryu) writes it. */
+function rustFloat(v) {
+  if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
+  const sign = v < 0 ? "-" : "";
+  // Shortest round-trip digits, as ryu's.
+  const [mant, exp] = Math.abs(v).toExponential().split("e");
+  const digits = mant.replace(".", "");
+  const length = digits.length;
+  const kk = Number(exp) + 1; // 10^(kk-1) <= v < 10^kk
+  const k = kk - length;
+  let out;
+  if (k >= 0 && kk <= 16) out = `${digits}${"0".repeat(k)}.0`;
+  else if (kk > 0 && kk <= 16) out = `${digits.slice(0, kk)}.${digits.slice(kk)}`;
+  else if (kk > -5 && kk <= 0) out = `0.${"0".repeat(-kk)}${digits}`;
+  else {
+    // serde_json writes a positive exponent with its sign: `1e+21`, `1.5e-7`.
+    const e = kk - 1 > 0 ? `+${kk - 1}` : `${kk - 1}`;
+    out = length === 1 ? `${digits}e${e}` : `${digits[0]}.${digits.slice(1)}e${e}`;
+  }
+  return sign + out;
+}
+
+/**
+ * Known gap: serde_json (no `float_roundtrip`) may read a decimal or an
+ * integer beyond u64 one ULP away from the nearest double; JS reads the
+ * nearest. Such a number can print differently in a summary (display only).
+ *
+ * JSON.parse with serde_json's refusals (a number out of range, a lone
+ * surrogate escape) and every number kept as serde_json would print it.
+ */
+export function devParseJson(text) {
+  return JSON.parse(text, function (key, value, ctx) {
+    if (!key.isWellFormed() || (typeof value === "string" && !value.isWellFormed())) {
+      throw new Error("lone surrogate");
+    }
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) throw new Error("number out of range");
+      const src = ctx.source;
+      return new RustNumber(isRustFloat(src) ? rustFloat(value) : BigInt(src).toString());
+    }
+    return value;
+  });
+}
+
+const byCodePoint = (a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
+
+/** Keys sorted recursively (by code point, as Rust's `String`), compact output. */
+export function devCanonical(v) {
+  if (v === null || v === undefined) return "null";
+  if (v instanceof RustNumber) return v.text;
+  if (typeof v === "number") return Number.isInteger(v) ? BigInt(v).toString() : rustFloat(v);
+  if (typeof v === "string" || typeof v === "boolean") return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(devCanonical).join(",")}]`;
+  const keys = Object.keys(v).sort(byCodePoint);
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${devCanonical(v[k])}`).join(",")}}`;
+}
+
+// ── Permission requests: summary and decision ───────────────────────────────
+
+export const DEFAULT_DENY = "Denied from GitWand.";
+const TEXT_CAP = 16_384;
+const JSON_CAP = 4_096;
+const REASON_CAP = 500;
+
+/** `[s cut to max chars, whether it was cut]`, chars being code points as in Rust. */
+function capChars(s, max) {
+  const chars = Array.from(s);
+  return chars.length > max ? [chars.slice(0, max).join(""), true] : [s, false];
+}
+
+const strField = (input, key) => (isPlainObj(input) && has(input, key) && typeof input[key] === "string" ? input[key] : null);
+
+/** Rust `Path` components (Unix): root, a leading `.`, then the names; `//` and inner `.` dropped. */
+function pathComponents(p) {
+  const out = [];
+  let i = 0;
+  if (p.startsWith("/")) {
+    out.push({ name: "/", start: 0, end: 1 });
+    i = 1;
+  } else if (p === "." || p.startsWith("./")) {
+    out.push({ name: ".", start: 0, end: 1 });
+    i = 1;
+  }
+  while (i <= p.length) {
+    let j = p.indexOf("/", i);
+    if (j === -1) j = p.length;
+    const name = p.slice(i, j);
+    if (name !== "" && name !== ".") out.push({ name, start: i, end: j });
+    i = j + 1;
+  }
+  return out;
+}
+
+/** `path` relative to `cwd` as `Path::strip_prefix` gives it, else `path` itself. */
+function displayPath(path, cwd) {
+  if (cwd) {
+    const pc = pathComponents(path);
+    const bc = pathComponents(cwd);
+    if (bc.length <= pc.length && bc.every((c, i) => c.name === pc[i].name)) {
+      const rest = pc.slice(bc.length);
+      if (rest.length > 0) return path.slice(rest[0].start, rest[rest.length - 1].end);
+    }
+  }
+  return path;
+}
+
+/** Rust `str::lines().count()`. */
+function lineCount(s) {
+  if (s === "") return 0;
+  const n = s.split("\n").length;
+  return s.endsWith("\n") ? n - 1 : n;
+}
+
+function plainSummary(text, detail) {
+  const [t, truncated] = capChars(text, TEXT_CAP);
+  return { text: t, detail, truncated, lineCount: null };
+}
+
+function jsonSummary(text, detail) {
+  const [t, t1] = capChars(text, JSON_CAP);
+  let d = null;
+  let t2 = false;
+  if (detail !== null) [d, t2] = capChars(detail, JSON_CAP);
+  return { text: t, detail: d, truncated: t1 || t2, lineCount: null };
+}
+
+/** `summarize` in agent_permissions.rs: `{ text, detail, truncated, lineCount }`. */
+export function devSummarize(toolName, input, cwd) {
+  switch (toolName) {
+    case "Bash": {
+      const cmd = strField(input, "command");
+      if (cmd !== null) {
+        const desc = strField(input, "description");
+        const [detail, cutDesc] = desc === null ? [null, false] : capChars(desc, JSON_CAP);
+        const s = plainSummary(cmd, detail);
+        s.truncated ||= cutDesc;
+        return s;
+      }
+      break;
+    }
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit": {
+      const path = strField(input, "file_path") ?? strField(input, "notebook_path");
+      if (path !== null) {
+        const s = plainSummary(displayPath(path, cwd), null);
+        if (toolName === "Write") {
+          const content = strField(input, "content");
+          s.lineCount = content === null ? null : Math.min(lineCount(content), 0xffffffff);
+        }
+        return s;
+      }
+      break;
+    }
+    case "WebFetch": {
+      const url = strField(input, "url");
+      if (url !== null) return plainSummary(url, null);
+      break;
+    }
+    case "WebSearch": {
+      const q = strField(input, "query");
+      if (q !== null) return plainSummary(q, null);
+      break;
+    }
+  }
+  if (toolName.startsWith("mcp__")) {
+    const rest = toolName.slice(5);
+    const i = rest.indexOf("__");
+    const [server, tool] = i === -1 ? [rest, ""] : [rest.slice(0, i), rest.slice(i + 2)];
+    return jsonSummary(`${server} · ${tool}`, devCanonical(input));
+  }
+  return jsonSummary(devCanonical(input), null);
+}
+
+/** Rust's `str::trim` (Unicode White_Space): not JS's, which also trims U+FEFF and keeps U+0085. */
+const RUST_WS = "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const RUST_TRIM = new RegExp(`^[${RUST_WS}]+|[${RUST_WS}]+$`, "g");
+
+/** The JSON a held hook prints to Claude. `decision`: "allow" | "deny". */
+export function devDecisionJson(decision, reason) {
+  let d;
+  if (decision === "allow") d = { behavior: "allow" };
+  else if (decision === "deny") {
+    const trimmed = String(reason ?? "").replace(RUST_TRIM, "");
+    d = { behavior: "deny", message: trimmed === "" ? DEFAULT_DENY : capChars(trimmed, REASON_CAP)[0] };
+  } else throw new Error(`unknown decision: ${decision}`);
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: d } });
+}
+
+// ── Permission requests: a PermissionRequest hook GitWand does not own ──────
+
+function fileHasForeignPermissionHook(path) {
+  let root;
+  try {
+    // ignoreBOM keeps a BOM, which the parse then refuses (as serde_json).
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path));
+    root = devParseJson(text);
+  } catch {
+    return false;
+  }
+  const groups = isPlainObj(root) && isPlainObj(root.hooks) ? root.hooks.PermissionRequest : null;
+  if (!Array.isArray(groups) || !has(root.hooks, "PermissionRequest")) return false;
+  return groups
+    .filter((g) => isPlainObj(g) && Array.isArray(g.hooks))
+    .flatMap((g) => g.hooks)
+    .filter((h) => isPlainObj(h) && typeof h.command === "string")
+    .some((h) => !h.command.includes(HOOK_MARKER));
+}
+
+/** Nearest ancestor of `cwd` (itself included) holding a `.git` file or dir, lexically. */
+function gitRoot(cwd) {
+  let d = cwd;
+  for (;;) {
+    if (exists(join(d, ".git")) && statOk(join(d, ".git"))) return d;
+    const parent = dirname(d);
+    if (parent === d) return null;
+    d = parent;
+  }
+}
+
+/** `Path::exists`: follows links, a broken one is absent. */
+function statOk(p) {
+  try {
+    statSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const sameDir = (a, b) => {
+  const ca = pathComponents(a).map((c) => c.name);
+  const cb = pathComponents(b).map((c) => c.name);
+  return ca.length === cb.length && ca.every((n, i) => n === cb[i]);
+};
+
+/**
+ * True when a settings file Claude Code would read for a session in `cwd`
+ * declares a `PermissionRequest` hook GitWand did not install. Without a
+ * config dir only the project files are read; without a `cwd` only the config
+ * dir's.
+ */
+export function devHasForeignPermissionHook(configDir, cwd) {
+  const files = [];
+  if (configDir) files.push(join(configDir, "settings.json"), join(configDir, "settings.local.json"));
+  if (cwd) {
+    const dirs = [cwd];
+    const root = gitRoot(cwd);
+    if (root !== null && !sameDir(root, cwd)) dirs.push(root);
+    for (const d of dirs) files.push(join(d, ".claude", "settings.json"), join(d, ".claude", "settings.local.json"));
+  }
+  return files.some(fileHasForeignPermissionHook);
+}
+
+const FOREIGN_TTL_MS = 5_000;
+const foreignCache = new Map();
+
+/** `devHasForeignPermissionHook`, remembered for 5 s per `(configDir, cwd)`. */
+export function devHasForeignPermissionHookCached(configDir, cwd, now = Date.now()) {
+  const key = JSON.stringify([configDir ?? null, cwd ?? null]);
+  const hit = foreignCache.get(key);
+  if (hit && now - hit.at < FOREIGN_TTL_MS) return hit.v;
+  const v = devHasForeignPermissionHook(configDir, cwd);
+  for (const [k, e] of foreignCache) if (!(now - e.at < FOREIGN_TTL_MS)) foreignCache.delete(k);
+  foreignCache.set(key, { at: now, v });
+  return v;
+}
+
+// ── Permission requests: the hub of held requests ───────────────────────────
+
+/** How long a request is held before it is released with no decision. */
+export const HOLD_MS = 3_600_000;
+/** How long the front may stay detached (webview reload) before every held request is released. */
+export const DETACH_GRACE_MS = 30_000;
+/** Most requests held at once; beyond that the hook gets a 204 at once. */
+export const MAX_HELD = 16;
+
+/**
+ * `PermissionHub` in agent_permissions.rs, with times in ms. `sink` gets each
+ * `{ kind: "added", request }` / `{ kind: "resolved", requestId, by }` in
+ * mutation order, also when it calls back into the hub.
+ *
+ * `hold` answers `{ requestId, outcome }` (or null: no front attached, cap
+ * reached). `outcome` settles once: `{ kind: "decision", json }` (200),
+ * `{ kind: "none" }` (204), or `{ kind: "released" }` after `clientGone`
+ * (write nothing).
+ */
+export function createDevPermissionHub(sink) {
+  let held = []; // oldest first
+  let attached = false;
+  let detachedSince = null;
+  const queue = [];
+  let draining = false;
+
+  const flush = () => {
+    if (draining) return; // the active delivery picks the new events up
+    draining = true;
+    try {
+      while (queue.length > 0) sink(queue.shift());
+    } finally {
+      draining = false;
+    }
+  };
+  const queueRelease = (h, by) => queue.push({ kind: "resolved", requestId: h.info.requestId, by });
+  const take = (pred) => {
+    const mine = held.filter(pred);
+    held = held.filter((h) => !pred(h));
+    return mine;
+  };
+  const releaseAll = (taken, by, outcome) => {
+    for (const h of taken) queueRelease(h, by);
+    for (const h of taken) h.settle(outcome);
+    flush();
+  };
+
+  const hub = {
+    attach() {
+      attached = true;
+      detachedSince = null;
+    },
+    detach(now) {
+      attached = false;
+      if (detachedSince === null) detachedSince = now;
+    },
+    isAttached: () => attached,
+    hold(sessionId, toolName, toolInput, summary, now) {
+      const input = devCanonical(toolInput);
+      if (!attached || held.length >= MAX_HELD) return null;
+      const info = {
+        requestId: randomBytes(16).toString("hex"),
+        sessionId,
+        toolName,
+        summary,
+        receivedAt: Date.now(),
+      };
+      let settle;
+      const outcome = new Promise((r) => (settle = r));
+      queue.push({ kind: "added", request: { ...info } });
+      held.push({ info, input, heldAt: now, settle });
+      flush();
+      return { requestId: info.requestId, outcome };
+    },
+    /** `false` when the request is not (or no longer) pending. */
+    answer(requestId, decision, reason) {
+      const json = devDecisionJson(decision, reason);
+      const i = held.findIndex((h) => h.info.requestId === requestId);
+      if (i === -1) return false;
+      const [h] = held.splice(i, 1);
+      queueRelease(h, "gitwand");
+      h.settle({ kind: "decision", json });
+      flush();
+      return true;
+    },
+    /** `agent_permission_answer`: "answered" | "notPending"; throws on a decision neither allow nor deny. */
+    answerCommand(requestId, decision, reason) {
+      if (decision !== "allow" && decision !== "deny") throw new Error(`unknown decision: ${decision}`);
+      return hub.answer(requestId, decision, reason) ? "answered" : "notPending";
+    },
+    /** A hook event of a session; `call` is `{ toolName, toolInput }` for a `PostToolUse`. */
+    onEvent(sessionId, event, call) {
+      if (event === "PostToolUse") {
+        if (!call) return;
+        const input = devCanonical(call.toolInput);
+        const i = held.findIndex(
+          (h) => h.info.sessionId === sessionId && h.info.toolName === call.toolName && h.input === input,
+        );
+        if (i === -1) return;
+        releaseAll(held.splice(i, 1), "terminal", { kind: "none" });
+      } else if (event === "UserPromptSubmit" || event === "Stop" || event === "SessionEnd") {
+        releaseAll(take((h) => h.info.sessionId === sessionId), "terminal", { kind: "none" });
+      }
+    },
+    hasPending: (sessionId) => held.some((h) => h.info.sessionId === sessionId),
+    /** The hook's connection closed while held: the terminal took over. */
+    clientGone(requestId) {
+      const i = held.findIndex((h) => h.info.requestId === requestId);
+      if (i === -1) return;
+      releaseAll(held.splice(i, 1), "terminal", { kind: "released" });
+    },
+    /** The session's terminal is gone. */
+    sessionExited(sessionId) {
+      releaseAll(take((h) => h.info.sessionId === sessionId), "exited", { kind: "none" });
+    },
+    /** Expire old holds; release everything once detached for the whole grace. */
+    tick(now) {
+      const detachedOut = !attached && detachedSince !== null && now - detachedSince >= DETACH_GRACE_MS;
+      const released = [];
+      const keep = [];
+      for (const h of held) {
+        const by = detachedOut ? "detached" : now - h.heldAt >= HOLD_MS ? "timeout" : null;
+        if (by) {
+          queueRelease(h, by);
+          released.push(h);
+        } else keep.push(h);
+      }
+      held = keep;
+      for (const h of released) h.settle({ kind: "none" });
+      flush();
+    },
+    /** Held requests, oldest first. */
+    pending: () => held.map((h) => ({ ...h.info })),
+  };
+  return hub;
+}
+
+/** The 1 s ticker of lib.rs. Returns its stop function. */
+export function startDevPermissionTicker(hub, intervalMs = 1000) {
+  const t = setInterval(() => hub.tick(Date.now()), intervalMs);
+  t.unref?.();
+  return () => clearInterval(t);
+}
+
+// ── The /hook endpoint ──────────────────────────────────────────────────────
+
+/**
+ * The `POST /hook` handler (`agent_hooks.rs`): answer first, then emit (a slow
+ * stream must not hold the hook's curl), except a `PermissionRequest`, whose
+ * status is emitted before it is held. A held request does not count against
+ * `maxConnections`; it ends with the hub's outcome, or the client closing
+ * (`clientGone`, nothing written).
+ *
+ * `emit(statusEvent)`; `hub` from `createDevPermissionHub`; `configDir()` the
+ * Claude config dir read for a foreign `PermissionRequest` hook.
+ */
+export function createDevHookHandler({ token, hub, emit, configDir = () => null, maxConnections = 32, deadlineMs = 2000 }) {
+  let connections = 0;
+  return function handleAgentHook(req, res) {
+    if (connections >= maxConnections) {
+      req.socket.destroy();
+      return;
+    }
+    connections++;
+    let counted = true;
+    const uncount = () => {
+      if (counted) {
+        counted = false;
+        connections--;
+      }
+    };
+    res.on("close", uncount);
+    const base = {
+      method: req.method,
+      // The raw request target, as Rust compares it: `/hook?x` is a 404.
+      path: req.url,
+      headers: req.headers,
+      token,
+      remoteAddress: req.socket.remoteAddress,
+    };
+    const write = (status) => {
+      res.writeHead(status, { "Content-Length": "0", Connection: "close" });
+      res.end();
+    };
+    // The status event, then the hub: a later event of a session can prove
+    // its terminal answered.
+    const deliver = (ev, call) => {
+      emit(ev);
+      hub?.onEvent(ev.sessionId, ev.event, call ?? null);
+    };
+    const answer = (outcome) => {
+      write(outcome.status);
+      if (outcome.event) deliver(outcome.event, outcome.call);
+    };
+    const permission = (out) => {
+      emit(out.event);
+      const p = out.permission;
+      const holdable =
+        hub &&
+        hub.isAttached() &&
+        // Without a tool name there is nothing to show, nor to match a PostToolUse against.
+        p.toolName !== "" &&
+        p.toolName !== "AskUserQuestion" &&
+        p.toolName !== "ExitPlanMode" &&
+        !devHasForeignPermissionHookCached(configDir(), p.cwd);
+      const held = holdable ? hub.hold(out.event.sessionId, p.toolName, p.toolInput, p.summary, Date.now()) : null;
+      if (!held) return write(204);
+      uncount();
+      let settled = false;
+      const gone = () => {
+        if (settled) return;
+        settled = true;
+        hub.clientGone(held.requestId);
+      };
+      if (req.socket.destroyed) gone();
+      else res.on("close", gone);
+      held.outcome.then((o) => {
+        if (settled) return;
+        settled = true;
+        if (o.kind === "decision") {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Content-Length": String(Buffer.byteLength(o.json)),
+            Connection: "close",
+          });
+          res.end(o.json);
+        } else if (o.kind === "none") write(204);
+      });
+    };
+    // Method, path, token and headers first (a stand-in body that always parses).
+    const pre = devHookOutcome({ ...base, body: "{}" });
+    if (pre.status !== 204) return answer(pre);
+    const declared = req.headers["content-length"];
+    if (declared === undefined) return answer({ status: 411 });
+    if (!/^\+?\d+$/.test(declared)) return answer({ status: 400 });
+    const len = Number(declared);
+    const { sessionId, event } = pre.event;
+    const limit = devHookBodyLimit(event, Boolean(hub?.hasPending(sessionId)));
+    // Authenticated, so the transition is real; the body is never read.
+    if (len > limit) return answer(devHookOutcome({ ...base, contentLength: len, limit }));
+    const chunks = [];
+    let got = 0;
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      answer({ status: 408 });
+    }, deadlineMs);
+    req.on("data", (c) => {
+      got += c.length;
+      if (got <= len) chunks.push(c);
+    });
+    req.on("end", () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const out = devHookOutcome({ ...base, body: Buffer.concat(chunks).subarray(0, len), limit });
+      if (out.permission) permission(out);
+      else answer(out);
+    });
+    req.on("error", () => {
+      done = true;
+      clearTimeout(timer);
+    });
+  };
 }

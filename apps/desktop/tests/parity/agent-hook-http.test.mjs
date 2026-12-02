@@ -99,3 +99,34 @@ describe("claude hooks routes over HTTP", () => {
     expect(readdirSync(configDir)).toEqual(["settings.json"]);
   });
 });
+
+describe("permission routes over HTTP", () => {
+  const post = (route, body) =>
+    dev.fetch(route, { method: "POST", ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}) });
+
+  it("attach, pending, answer, detach answer as the Tauri commands", async () => {
+    expect((await post("/api/agent-permissions-attach")).status).toBe(200);
+    const pending = await dev.fetch("/api/agent-permissions-pending");
+    expect(await pending.json()).toEqual([]);
+    const gone = await post("/api/agent-permission-answer", { requestId: "0".repeat(32), decision: "allow" });
+    expect(await gone.json()).toBe("notPending");
+    const bad = await post("/api/agent-permission-answer", { requestId: "x", decision: "maybe" });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toMatch(/unknown decision/);
+    const junk = await dev.fetch("/api/agent-permission-answer", { method: "POST", body: "{ not json" });
+    expect(junk.status).toBe(400);
+    expect((await post("/api/agent-permissions-detach")).status).toBe(200);
+  });
+
+  it("refuses a foreign origin", async () => {
+    for (const [route, method] of [
+      ["/api/agent-permissions-attach", "POST"],
+      ["/api/agent-permissions-detach", "POST"],
+      ["/api/agent-permissions-pending", "GET"],
+      ["/api/agent-permission-answer", "POST"],
+    ]) {
+      const res = await dev.fetch(route, { method, headers: { Origin: "https://evil.example" } });
+      expect(res.status, route).toBe(403);
+    }
+  });
+});

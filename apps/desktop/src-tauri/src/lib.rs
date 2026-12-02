@@ -320,6 +320,50 @@ pub fn claude_hooks_parity(
     serde_json::to_value(status).map_err(|e| e.to_string())
 }
 
+/// Parity entry point for the pure parts of the permission requests (see
+/// `tests/parity/agent-permissions.test.mjs`). `args` per action:
+/// `summarize { toolName, input (JSON text), cwd? }` → the summary;
+/// `canonical { input }` → the canonical string; `decision { decision,
+/// reason? }` → the decision JSON string; `foreign { configDir?, cwd? }` →
+/// bool; `hooks {}` → `gitwand_hooks()`.
+pub fn agent_permissions_parity(
+    action: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use commands::agent_permissions as ap;
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let input = || -> Result<serde_json::Value, String> {
+        serde_json::from_str(&s("input").ok_or("missing input")?).map_err(|e| e.to_string())
+    };
+    match action.as_str() {
+        "summarize" => {
+            let tool = s("toolName").ok_or("missing toolName")?;
+            let cwd = s("cwd").map(std::path::PathBuf::from);
+            let summary = ap::summarize(&tool, &input()?, cwd.as_deref());
+            serde_json::to_value(summary).map_err(|e| e.to_string())
+        }
+        "canonical" => Ok(serde_json::Value::String(ap::canonical(&input()?))),
+        "decision" => {
+            let d = match s("decision").as_deref() {
+                Some("allow") => ap::Decision::Allow,
+                Some("deny") => ap::Decision::Deny(s("reason").unwrap_or_default()),
+                other => return Err(format!("unknown decision: {other:?}")),
+            };
+            Ok(serde_json::Value::String(ap::decision_json(&d)))
+        }
+        "foreign" => {
+            let cfg = s("configDir").map(std::path::PathBuf::from);
+            let cwd = s("cwd").map(std::path::PathBuf::from);
+            Ok(serde_json::Value::Bool(ap::has_foreign_permission_hook(
+                cfg.as_deref(),
+                cwd.as_deref(),
+            )))
+        }
+        "hooks" => Ok(commands::claude_hooks::gitwand_hooks()),
+        other => Err(format!("unknown action: {other}")),
+    }
+}
+
 /// Parity entry point for `ai_http_request`. Its open-endpoint gate, whose
 /// native question the dev-server cannot mirror (and says so), is replaced by
 /// a loopback-only one: the gate lets loopback through without asking, and
