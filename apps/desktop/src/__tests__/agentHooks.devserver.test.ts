@@ -777,7 +777,7 @@ describe("permission hub", () => {
 
 const BASH_NPM = '{"tool_name":"Bash","tool_input":{"command":"npm i"}}';
 
-async function permEndpoint() {
+async function permEndpoint({ deadlineMs = 2000 } = {}) {
   const cfg = tmp();
   const status: Record<string, unknown>[] = [];
   const perm: PermEvent[] = [];
@@ -791,6 +791,7 @@ async function permEndpoint() {
     hub,
     emit: (e: Record<string, unknown>) => status.push(e),
     configDir: () => cfg,
+    deadlineMs,
   });
   const server = createServer(handler);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
@@ -817,7 +818,7 @@ async function permEndpoint() {
       const check = () => (perm.length >= n ? r() : waiters.push(check));
       check();
     });
-  return { cfg, hub, status, perm, send, rawReq, permCount };
+  return { cfg, hub, status, perm, send, rawReq, permCount, handler };
 }
 
 const servers: Server[] = [];
@@ -827,6 +828,11 @@ afterEach(async () => {
     await new Promise((r) => s.close(r));
   }
 });
+
+/** Waits for a condition, checking after each turn of the event loop (no fixed delay). */
+async function until(cond: () => boolean) {
+  while (!cond()) await new Promise((r) => setImmediate(r));
+}
 
 const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const bodyOf = (res: string) => res.split("\r\n\r\n")[1];
@@ -985,15 +991,53 @@ describe("hook endpoint: PermissionRequest", () => {
   });
 
   it("held hooks do not count against the 32-connection cap", async () => {
-    const p = await permEndpoint();
+    // Waiting requests (headers sent, body never) hold their slot for the
+    // whole deadline; a long one keeps them open for the test.
+    const p = await permEndpoint({ deadlineMs: 60_000 });
     p.hub.attach();
     const held = Array.from({ length: 16 }, (_, i) =>
       p.send(p.rawReq("PermissionRequest", 1, JSON.stringify({ tool_name: "Bash", tool_input: { i } }))),
     );
-    await p.permCount(16);
-    const others = Array.from({ length: 20 }, () => p.send(p.rawReq("Notification", 1, "{}")).response);
-    for (const r of await Promise.all(others)) expect(r).toMatch(/^HTTP\/1.1 204/);
-    for (const h of held) h.sock.destroy();
+    await until(() => p.hub.pending().length === 16);
+    expect(p.handler.connections()).toBe(0);
+    // 32 waiting requests fill every slot while the 16 are held…
+    const headersOnly = p.rawReq("Notification", 1, "", 10);
+    const waiting = Array.from({ length: 32 }, () => p.send(headersOnly));
+    let closed = 0;
+    for (const w of waiting) w.response.then(() => closed++);
+    await until(() => p.handler.connections() === 32);
+    expect(closed).toBe(0);
+    // …and the 33rd is dropped: closed with no reply.
+    expect(await p.send(headersOnly).response).toBe("");
+    expect(closed).toBe(0);
+    expect(p.hub.pending()).toHaveLength(16);
+    for (const w of [...waiting, ...held]) w.sock.destroy();
+  });
+
+  it("refuses what serde_json refuses with 400 and no event", async () => {
+    const p = await permEndpoint();
+    p.hub.attach();
+    for (const event of ["Stop", "PermissionRequest"]) {
+      for (const body of ['{"a":"\\ud800"}', '{"\\udc00":1}', '{"a":1e400}']) {
+        expect(await p.send(p.rawReq(event, 1, body)).response).toMatch(/^HTTP\/1.1 400/);
+      }
+    }
+    expect(p.status).toEqual([]);
+    expect(p.perm).toEqual([]);
+  });
+});
+
+describe("hook endpoint pre-check", () => {
+  it("validates headers without reading, parsing or summarizing a body", () => {
+    const headers = { authorization: "Bearer t", "x-gitwand-session": "4", "x-gitwand-event": "PermissionRequest" };
+    const base = { method: "POST", path: "/hook", token: "t", remoteAddress: "127.0.0.1", headers };
+    expect(devHookOutcome({ ...base, headersOnly: true })).toEqual({
+      status: 204,
+      event: { sessionId: 4, event: "PermissionRequest" },
+    });
+    expect(devHookOutcome({ ...base, headersOnly: true, headers: { ...headers, authorization: "Bearer x" } })).toEqual({
+      status: 401,
+    });
   });
 });
 

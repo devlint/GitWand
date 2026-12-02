@@ -10,6 +10,7 @@ import { createConnection } from "node:net";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { devDecisionJson, devHookCommand } from "../../dev-agent-hooks.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv } from "./probe.mjs";
 
@@ -128,5 +129,136 @@ describe("permission routes over HTTP", () => {
       const res = await dev.fetch(route, { method, headers: { Origin: "https://evil.example" } });
       expect(res.status, route).toBe(403);
     }
+  });
+});
+
+/**
+ * Reads an SSE response as it comes: `next(pred)` resolves with the first
+ * frame (`{ event, data }`, `data` parsed as JSON when it can be) matching
+ * `pred` that this reader has not handed out yet.
+ */
+function sse(res) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const frames = [];
+  let buf = "";
+  let used = 0;
+  const pump = (async () => {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      buf += decoder.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) !== -1) {
+        const raw = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        let event = "message";
+        const data = [];
+        for (const line of raw.split("\n")) {
+          if (line.startsWith("event: ")) event = line.slice(7);
+          else if (line.startsWith("data: ")) data.push(line.slice(6));
+        }
+        if (data.length === 0) continue;
+        let parsed = data.join("\n");
+        try {
+          parsed = JSON.parse(parsed);
+        } catch {
+          // Not JSON (the instance id): kept as text.
+        }
+        frames.push({ event, data: parsed });
+      }
+    }
+  })().catch(() => {});
+  return {
+    async next(pred) {
+      for (;;) {
+        const k = frames.findIndex((f, j) => j >= used && pred(f));
+        if (k !== -1) {
+          used = k + 1;
+          return frames[k];
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    },
+    frames,
+    close: () => reader.cancel().then(() => pump),
+  };
+}
+
+describe("a permission request end to end (dev PTY, real hook command, routes, event stream)", () => {
+  const post = (route, body) =>
+    dev.fetch(route, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) });
+  const isPerm = (kind) => (f) => f.event === "permission" && f.data.kind === kind;
+
+  it("held, shown on the stream, allowed through the route; a PTY exit releases the next one", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "gw-perm-e2e-"));
+    const events = sse(await dev.fetch("/api/agent-hook-events"));
+    const term = sse(
+      await dev.fetch(`/api/terminal-open?cwd=${encodeURIComponent(cwd)}&shell=/bin/sh&cols=200&rows=50`),
+    );
+    try {
+      const id = (await term.next((f) => typeof f.data?.id === "number")).data.id;
+      expect((await post("/api/agent-permissions-attach")).status).toBe(200);
+      const output = () => term.frames.map((f) => f.data?.chunk ?? "").join("");
+      // The hook runs under `sh -c`, as Claude Code runs it (its `exit 0` must
+      // not end the PTY's shell). The marker is computed by the shell, so the
+      // PTY's echo of the line never matches it.
+      const hook = devHookCommand("PermissionRequest");
+      expect(hook).not.toContain("'");
+      const run = (prefix = "") =>
+        post("/api/terminal-write", {
+          id,
+          data: `printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ${prefix}sh -c '${hook}'; echo HOOK_$((1+1))DONE\n`,
+        });
+
+      await run();
+      const added = await events.next(isPerm("added"));
+      expect(added.data.request).toMatchObject({ sessionId: id, toolName: "Bash", summary: { text: "ls" } });
+      const status = events.frames.find((f) => f.event === "message" && f.data?.event === "PermissionRequest");
+      expect(status.data).toEqual({ sessionId: id, event: "PermissionRequest", toolName: "Bash", message: "Bash: ls" });
+      const pending = await (await dev.fetch("/api/agent-permissions-pending")).json();
+      expect(pending.map((r) => r.requestId)).toEqual([added.data.request.requestId]);
+
+      const answer = await post("/api/agent-permission-answer", {
+        requestId: added.data.request.requestId,
+        decision: "allow",
+      });
+      expect(await answer.json()).toBe("answered");
+      expect((await events.next(isPerm("resolved"))).data).toEqual({
+        kind: "resolved",
+        requestId: added.data.request.requestId,
+        by: "gitwand",
+      });
+      // The hook printed the decision Claude would read, then exited.
+      while (!output().includes("HOOK_2DONE")) await new Promise((r) => setTimeout(r, 20));
+      expect(output()).toContain(devDecisionJson("allow"));
+
+      // The next request stays held until its terminal goes away. Closing the
+      // PTY hangs its processes up, and a killed hook reads as `terminal`
+      // (client gone); under nohup the hook outlives the PTY, so what
+      // releases it is the PTY's exit.
+      await run("nohup ");
+      const second = await events.next(isPerm("added"));
+      expect((await post("/api/terminal-close", { id })).status).toBe(200);
+      expect((await events.next(isPerm("resolved"))).data).toEqual({
+        kind: "resolved",
+        requestId: second.data.request.requestId,
+        by: "exited",
+      });
+    } finally {
+      await post("/api/agent-permissions-detach");
+      await term.close();
+      await events.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an answer body over 64 KiB with 413", async () => {
+    const res = await post("/api/agent-permission-answer", {
+      requestId: "0".repeat(32),
+      decision: "deny",
+      reason: "x".repeat(64 * 1024),
+    });
+    expect(res.status).toBe(413);
   });
 });

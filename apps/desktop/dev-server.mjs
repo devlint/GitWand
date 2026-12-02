@@ -681,6 +681,27 @@ function emitPermission(event) {
 const permissionHub = createDevPermissionHub(emitPermission);
 startDevPermissionTicker(permissionHub);
 
+/** The answer route's body limit: a request id, a decision and a 500-char reason fit easily. */
+const AGENT_PERMISSION_ANSWER_MAX_BODY = 64 * 1024;
+
+/**
+ * The body as one Buffer, or `{ tooLarge: true }` past `max` bytes (the rest
+ * is drained, not kept). Decoded once by the caller, never per chunk.
+ */
+function readCappedBody(req, max) {
+  return new Promise((resolvePromise) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size <= max) chunks.push(c);
+    });
+    req.on("end", () => resolvePromise(size > max ? { tooLarge: true } : { bytes: Buffer.concat(chunks) }));
+    // A broken upload reads as empty: the route then answers 400 (no requestId).
+    req.on("error", () => resolvePromise({ bytes: Buffer.alloc(0) }));
+  });
+}
+
 /** POST /hook: the logic lives in dev-agent-hooks.mjs (`createDevHookHandler`). */
 const handleAgentHook = createDevHookHandler({
   token: AGENT_HOOK_TOKEN,
@@ -11798,12 +11819,11 @@ async function handleRequest(req, res) {
     }
     if (url.pathname === "/api/agent-permission-answer" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
-      // Read raw: `readBody` throws a bad JSON body from inside its stream callback.
+      const read = await readCappedBody(req, AGENT_PERMISSION_ANSWER_MAX_BODY);
+      if (read.tooLarge) return jsonResponse(req, res, { error: "Body too large" }, 413);
       let body;
       try {
-        let raw = "";
-        for await (const c of req) raw += c;
-        body = raw ? JSON.parse(raw) : {};
+        body = read.bytes.length ? JSON.parse(read.bytes.toString("utf8")) : {};
       } catch {
         return jsonResponse(req, res, { error: "Invalid JSON body" }, 400);
       }

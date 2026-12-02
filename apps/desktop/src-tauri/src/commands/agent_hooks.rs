@@ -64,6 +64,9 @@ pub(crate) struct AgentHookEvent {
 pub(crate) struct HookServer {
     pub port: u16,
     pub token: String,
+    /// Connections counted against `MAX_CONNECTIONS` (tests wait on it).
+    #[cfg(test)]
+    active: Arc<AtomicUsize>,
 }
 
 static GLOBAL: OnceLock<HookServer> = OnceLock::new();
@@ -187,6 +190,8 @@ pub(crate) fn bind_with(
         config_dir,
     });
     let active = Arc::new(AtomicUsize::new(0));
+    #[cfg(test)]
+    let active_seen = Arc::clone(&active);
     std::thread::Builder::new()
         .name("agent-hook-accept".into())
         .spawn(move || {
@@ -209,7 +214,12 @@ pub(crate) fn bind_with(
                 let _ = spawned;
             }
         })?;
-    Ok(HookServer { port, token })
+    Ok(HookServer {
+        port,
+        token,
+        #[cfg(test)]
+        active: active_seen,
+    })
 }
 
 /// Decrements the live-connection counter when the connection thread ends.
@@ -1368,32 +1378,53 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(1500));
     }
 
+    /// Waits until `cond` holds, polling (bounded): no fixed delay to guess.
+    fn wait_until(what: &str, cond: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cond() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn held_connections_do_not_count_against_the_connection_cap() {
         let p = perm_server();
         p.hub.attach();
+        let active = || p.s.active.load(Ordering::SeqCst);
         let mut held = Vec::new();
         for i in 0..MAX_HELD {
             let body = format!(r#"{{"tool_name":"Bash","tool_input":{{"i":{i}}}}}"#);
             held.push(send_async(p.s.port, perm_raw(&p.s.token, 1, &body)));
             added_id(&p.perm);
         }
-        // 16 held, plus 31 idle connections: the 32nd slot is still free.
-        let idle: Vec<TcpStream> = (0..MAX_CONNECTIONS - 1)
+        // Every held request has given its slot back.
+        wait_until("held requests to leave the count", || active() == 0);
+        // 32 idle connections fill every slot while the 16 are held: each is
+        // counted at accept, and stays open (it never sends, the read deadline
+        // is 2 s).
+        let idle: Vec<TcpStream> = (0..MAX_CONNECTIONS)
             .map(|_| TcpStream::connect(("127.0.0.1", p.s.port)).unwrap())
             .collect();
-        std::thread::sleep(Duration::from_millis(200));
-        let ok = post(
-            p.s.port,
-            "/hook",
-            Some(&p.s.token),
-            "2",
-            "Notification",
-            "{}",
-        );
-        assert!(ok.starts_with("HTTP/1.1 204"), "{ok}");
+        wait_until("32 idle connections to be counted", || {
+            active() == MAX_CONNECTIONS
+        });
+        // The 33rd is accepted by the OS then closed by the server.
+        let mut extra = TcpStream::connect(("127.0.0.1", p.s.port)).unwrap();
+        extra.set_read_timeout(Some(SECS_2)).unwrap();
+        let mut b = [0u8; 16];
+        match extra.read(&mut b) {
+            Ok(0) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+                ) => {}
+            other => panic!("over-cap connection was not dropped: {other:?}"),
+        }
+        assert_eq!(p.hub.pending().len(), MAX_HELD);
         drop(idle);
-        std::thread::sleep(Duration::from_millis(200));
+        wait_until("the idle connections to end", || active() == 0);
         // The 17th is beyond MAX_HELD: 204 at once.
         let res = send(p.s.port, &perm_raw(&p.s.token, 1, BASH_NPM));
         assert!(res.starts_with("HTTP/1.1 204"), "{res}");
@@ -1401,6 +1432,20 @@ mod tests {
         for h in held {
             assert!(h.recv_timeout(SECS_2).unwrap().starts_with("HTTP/1.1 204"));
         }
+    }
+
+    #[test]
+    fn what_serde_json_refuses_is_400_without_event() {
+        let p = perm_server();
+        p.hub.attach();
+        for event in ["Stop", "PermissionRequest"] {
+            for body in [r#"{"a":"\ud800"}"#, r#"{"\udc00":1}"#, r#"{"a":1e400}"#] {
+                let res = post(p.s.port, "/hook", Some(&p.s.token), "1", event, body);
+                assert!(res.starts_with("HTTP/1.1 400"), "{event} {body}: {res}");
+            }
+        }
+        assert!(p.rx.recv_timeout(Duration::from_millis(300)).is_err());
+        assert!(p.perm.recv_timeout(Duration::from_millis(100)).is_err());
     }
 
     #[test]

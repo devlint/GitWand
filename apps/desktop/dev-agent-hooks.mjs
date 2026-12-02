@@ -487,8 +487,12 @@ export function devHookBodyLimit(event, sessionHasPending) {
  * carries `permission: { toolName, toolInput, cwd, summary }` and its status
  * event is built as Rust's: the tool name, and "<tool>: <summary>" as message.
  * Over the limit, a `PermissionRequest` is a 204 (no decision), not a 413.
+ *
+ * `headersOnly`: stop once the request line and headers are valid, answering
+ * `{ status: 204, event: { sessionId, event } }` (the endpoint's pre-check,
+ * before the body is read; nothing is parsed or summarized).
  */
-export function devHookOutcome({ method, path, headers = {}, body, token, remoteAddress, contentLength, limit = MAX_HOOK_BODY }) {
+export function devHookOutcome({ method, path, headers = {}, body, token, remoteAddress, contentLength, limit = MAX_HOOK_BODY, headersOnly = false }) {
   if (!isLoopback(remoteAddress)) return { status: 403 };
   if (method !== "POST") return { status: 405 };
   if (path !== "/hook") return { status: 404 };
@@ -500,6 +504,7 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
   const sessionId = Number(rawSession);
   const event = String(headers["x-gitwand-event"] ?? "").trim();
   if (!HOOK_EVENTS.includes(event)) return { status: 400 };
+  if (headersOnly) return { status: 204, event: { sessionId, event } };
   let len;
   if (contentLength !== undefined) len = contentLength;
   else if (body !== undefined) len = Buffer.byteLength(body);
@@ -993,7 +998,10 @@ export function startDevPermissionTicker(hub, intervalMs = 1000) {
  */
 export function createDevHookHandler({ token, hub, emit, configDir = () => null, maxConnections = 32, deadlineMs = 2000 }) {
   let connections = 0;
-  return function handleAgentHook(req, res) {
+  /** `handleAgentHook.connections()`: requests counted against `maxConnections` now (tests). */
+  handleAgentHook.connections = () => connections;
+  return handleAgentHook;
+  function handleAgentHook(req, res) {
     if (connections >= maxConnections) {
       req.socket.destroy();
       return;
@@ -1064,8 +1072,8 @@ export function createDevHookHandler({ token, hub, emit, configDir = () => null,
         } else if (o.kind === "none") write(204);
       });
     };
-    // Method, path, token and headers first (a stand-in body that always parses).
-    const pre = devHookOutcome({ ...base, body: "{}" });
+    // Method, path, token and headers first.
+    const pre = devHookOutcome({ ...base, headersOnly: true });
     if (pre.status !== 204) return answer(pre);
     const declared = req.headers["content-length"];
     if (declared === undefined) return answer({ status: 411 });
@@ -1099,5 +1107,5 @@ export function createDevHookHandler({ token, hub, emit, configDir = () => null,
       done = true;
       clearTimeout(timer);
     });
-  };
+  }
 }
