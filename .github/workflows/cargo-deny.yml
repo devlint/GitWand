@@ -11,8 +11,11 @@ name: cargo deny
 on:
   push:
     branches: [main]
-  # Every PR, stacked ones (based on another branch) included.
+  # Every PR, stacked ones (based on another branch) included. `edited`
+  # covers a change of base branch, which changes what the PR's diff is (a
+  # title or description edit re-runs it too, harmlessly).
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   # The advisory database grows daily: an advisory published against a
   # crate that ships turns this run red even when nothing is pushed.
   schedule:
@@ -35,8 +38,10 @@ jobs:
     name: cargo deny
     runs-on: ubuntu-latest
     # A stalled download should not hold a runner for GitHub's 6-hour
-    # default. Leave headroom over a normal run (see the header).
-    timeout-minutes: 10
+    # default. Each cargo-deny step has its own limit, below this one: a
+    # job timeout ignores `continue-on-error`, so a slow advisories step
+    # would fail a PR it should only warn on.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         id: checkout
@@ -92,6 +97,7 @@ jobs:
         # Also when the detection step above failed: these always block. Not
         # without a checkout, where it would only add a second error.
         if: (success() || failure()) && steps.checkout.outcome == 'success'
+        timeout-minutes: 8
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
@@ -109,6 +115,7 @@ jobs:
         # warning: a failed detection leaves `changed` empty, and blocks.
         if: (success() || failure()) && steps.checkout.outcome == 'success'
         continue-on-error: ${{ steps.deps.outputs.changed == 'false' }}
+        timeout-minutes: 8
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
