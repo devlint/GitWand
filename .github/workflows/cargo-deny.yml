@@ -11,11 +11,11 @@ name: cargo deny
 on:
   push:
     branches: [main]
-  # Every PR, stacked ones (based on another branch) included. `edited`
-  # covers a change of base branch, which changes what the PR's diff is (a
-  # title or description edit re-runs it too, harmlessly).
+  # Every PR, stacked ones (based on another branch) included. A PR's
+  # result is not re-evaluated when its base branch gets new commits or the
+  # PR is retargeted, only on its own pushes: the push to main and the daily
+  # run below catch what lands that way.
   pull_request:
-    types: [opened, synchronize, reopened, edited]
   # The advisory database grows daily: an advisory published against a
   # crate that ships turns this run red even when nothing is pushed.
   schedule:
@@ -27,7 +27,8 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same PR replaces the run in progress. Pushes to main,
+# A newer push to the same PR (or reopening it) replaces the run in
+# progress. Pushes to main,
 # the daily run and manual runs each keep their own result.
 concurrency:
   group: cargo-deny-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -38,10 +39,11 @@ jobs:
     name: cargo deny
     runs-on: ubuntu-latest
     # A stalled download should not hold a runner for GitHub's 6-hour
-    # default. Each cargo-deny step has its own limit, below this one: a
-    # job timeout ignores `continue-on-error`, so a slow advisories step
-    # would fail a PR it should only warn on.
-    timeout-minutes: 20
+    # default. Each cargo-deny step has its own limit, and this one leaves
+    # room for both plus pulling the action's image at job setup: a job
+    # timeout ignores `continue-on-error`, so a slow advisories step would
+    # fail a PR it should only warn on.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         id: checkout
