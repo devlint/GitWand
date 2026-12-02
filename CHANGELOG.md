@@ -24,7 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Notifications, from hooks only.** They follow the Settings › Notifications switch (the one PR activity uses). Blocked: when the task is not shown, the blocked tab is not the one on screen, or the window is not focused. Your turn: when the window is not focused. A CLI that only has a title status never notifies.
   - **Settings › Terminal.** Install or remove the Claude Code hooks. After an install, the banner and the row say that it applies to Claude Code sessions started from then on (Claude Code reads its hooks at startup). Removing them also stops the banner from offering them again; installing from Settings lifts that.
   - **Tray menu (macOS and Windows).** Lists the tasks that are waiting or working and selects the one you click. The artwork is a placeholder; while a task is blocked, macOS shows a template icon with a dot and Windows the app icon with a red dot. Linux has no tray.
-  - **Not there yet:** Allow / Deny from GitWand (the question stays in the terminal), hooks for Codex, opencode and Antigravity, a status that survives a restart, a Linux tray, a click on a notification that selects its task.
+  - **Not there yet:** hooks for Codex, opencode and Antigravity, a status that survives a restart, a Linux tray, a click on a notification that selects its task.
+
+- **Permission requests in the workspace preview.** When a Claude Code session in a GitWand terminal asks permission to run a tool, you can answer from GitWand: **Allow** once, or **Deny** with an optional reason that is sent to Claude.
+  - **A card and a list.** A card above the terminal of the tab that asked shows the tool and the exact command or file; a Requests button with a count in the task sidebar header lists every pending request, oldest first, with Allow, Deny and "Go to tab".
+  - **The terminal still answers.** GitWand never gates Claude: the terminal dialog stays up, and answering there ("Yes", "No" or Esc) removes the card. If GitWand is closed, slow or never answered, nothing changes compared to no GitWand.
+  - **Never auto-allow.** Only a click on Allow, on a summary you can read, sends `allow`; a timeout, an error or a reload sends no decision. Allow is disabled when the command or path was cut (over 16 KiB), and ignored for 400 ms after a card appears or moves.
+  - **What is not held.** The classic interface, requests with no tool name, `AskUserQuestion` and `ExitPlanMode`, bodies over 1 MiB, and sessions where you have your own `PermissionRequest` hook in a settings file GitWand knows. `claude -p` runs in a GitWand terminal are held, and can now be approved.
+  - **Status and notifications** now come from the request itself, and the notification names the command or file. The installed hook entries are refreshed to include it.
+  - **Not there yet:** "Allow and don't ask again", editing the command before allowing, permission requests for Codex, opencode and Antigravity, a request that survives an app restart.
 
 ### Changed
 
