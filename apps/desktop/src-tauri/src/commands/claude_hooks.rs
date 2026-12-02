@@ -23,9 +23,11 @@ const TMP_SUFFIX: &str = ".gitwand-tmp";
 /// The one command string used for the per-launch injection and the global
 /// install. It exits 0 always, prints nothing, and outside a GitWand terminal
 /// (no `GITWAND_HOOK_URL`) only drains stdin, so Claude never gets an EPIPE.
+/// `Expect:` (empty) stops curl from waiting for a `100 Continue` before
+/// sending a large body.
 pub(crate) fn hook_command(event: &str) -> String {
     format!(
-        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
+        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
     )
 }
 
@@ -65,12 +67,10 @@ pub(crate) fn config_dir(
     }
 }
 
+/// The home as Claude Code resolves it (Node's `os.homedir()`): on Windows the
+/// profile folder, not a `HOME` that Git Bash or a user may have set.
 fn real_config_dir() -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
-        .map(PathBuf::from);
-    config_dir(|k| std::env::var(k).ok(), home)
+    config_dir(|k| std::env::var(k).ok(), dirs::home_dir())
         .ok_or_else(|| "cannot locate the Claude config directory".to_string())
 }
 
@@ -627,7 +627,7 @@ mod tests {
     fn hook_command_is_the_global_constraints_string() {
         assert_eq!(
             hook_command("Stop"),
-            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
+            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
         );
     }
 
@@ -656,6 +656,23 @@ mod tests {
             Some(PathBuf::from("/h/.claude"))
         );
         assert_eq!(config_dir(|_| None, None), None);
+    }
+
+    #[test]
+    fn config_dir_ignores_home_and_userprofile_vars() {
+        // Claude Code resolves the home as Node's os.homedir() does; the
+        // caller passes `dirs::home_dir()`. A HOME or USERPROFILE that says
+        // otherwise (Git Bash's HOME on Windows) must not move the file.
+        let env = |k: &str| match k {
+            "HOME" => Some("/c/Users/me/bash-home".to_string()),
+            "USERPROFILE" => Some(r"C:\Users\other".to_string()),
+            _ => None,
+        };
+        let home = Some(PathBuf::from(r"C:\Users\me"));
+        assert_eq!(
+            config_dir(env, home.clone()),
+            home.map(|h| h.join(".claude"))
+        );
     }
 
     #[test]

@@ -115,12 +115,13 @@ Rules:
 One command string, identical for the `--settings` injection and the global install, marked `# gitwand-managed-hook`:
 
 ```sh
-if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook
+if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook
 ```
 
 - Exits 0 always, never prints to stdout (Claude would read hook stdout for some events). Outside GitWand, and when curl fails early, it still drains stdin (`cat >/dev/null`) so Claude's write of a large payload never hits EPIPE.
 - `-m 2`: a GitWand that does not answer costs at most 2 s, and only inside GitWand's terminals. Builder to check whether Claude runs hooks in parallel or awaits them, and lower the timeout if awaited on `PreToolUse`.
 - Session and event in headers so the body can be the raw stdin without JSON wrapping in shell.
+- `-H "Expect:"` (empty) so curl never waits for a `100 Continue` before a large body (final fix wave, I5). Installs with the older string read as `outdated` and are refreshed silently.
 
 ### Per-launch injection (no consent needed)
 
@@ -130,7 +131,7 @@ For `agent: "claude"` spawns, the backend adds `--settings <json>` with the hook
 
 - **Trigger**: in a GitWand shell tab (`type === "shell"`), the first time `claude` is seen running — detected by the title matching Claude's patterns, or the foreground process name if cheaply available (builder's call; the title is enough). If the global hooks are not installed and the user has not declined, a banner in that tab: what it does in one sentence, **Install**, **Not now**, **Never**. Once per app run for "Not now"; "Never" is stored.
 - **Settings › Terminal (or Agents)**: a switch "Track Claude Code sessions started by hand", showing installed / not installed / file unreadable, with Install / Remove.
-- **Install** (Rust command `claude_hooks_install`): read `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if set). Missing file → create it with only GitWand's hooks. Present: parse as JSON; if parsing fails, change nothing and report "unreadable". Otherwise, for each event, remove entries whose command contains `# gitwand-managed-hook`, append the current ones, keep every other key and entry untouched, write atomically (temp file + rename), keep a backup `settings.json.gitwand-bak` of the previous content. Before writing, the banner/Settings shows the entries to be added (a disclosure).
+- **Install** (Rust command `claude_hooks_install`): read `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json` if set), `~` being the home as Claude Code resolves it (`os.homedir()`; `dirs::home_dir()` in Rust), not a `HOME` / `USERPROFILE` read by hand. Missing file → create it with only GitWand's hooks. Present: parse as JSON; if parsing fails, change nothing and report "unreadable". Otherwise, for each event, remove entries whose command contains `# gitwand-managed-hook`, append the current ones, keep every other key and entry untouched, write atomically (temp file + rename), keep a backup `settings.json.gitwand-bak` of the previous content. Before writing, the banner/Settings shows the entries to be added (a disclosure).
 - **Remove** (`claude_hooks_remove`): same read, remove marked entries, drop event arrays left empty by that removal only.
 - **Status** (`claude_hooks_status`): `installed | outdated | absent | unreadable`. `outdated` (marked entries differing from the current command) is reinstalled silently at startup only if the user had installed them.
 - `dev:web`: the three routes on the dev-server, pointing at the real file (same as other dev routes that touch the user's machine), plus the `/hook` endpoint served by the dev-server with the same token logic and an SSE stream instead of the Tauri event.

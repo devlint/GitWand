@@ -67,7 +67,7 @@ const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
 /** The one command string (per-launch injection and global install). */
 export function devHookCommand(event) {
-  return `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${event}" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 ${HOOK_MARKER}`;
+  return `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 ${HOOK_MARKER}`;
 }
 
 function gitwandGroup(event) {
@@ -84,11 +84,14 @@ export function devGitwandHooks() {
   return hooks;
 }
 
-/** `$CLAUDE_CONFIG_DIR` when set and non-empty, else `<home>/.claude`. */
-export function devClaudeConfigDir(env = process.env, home) {
+/**
+ * `$CLAUDE_CONFIG_DIR` when set and non-empty, else `<home>/.claude`, the home
+ * being what Claude Code itself uses (`os.homedir()`), never `HOME` /
+ * `USERPROFILE` read by hand.
+ */
+export function devClaudeConfigDir(env = process.env, home = homedir()) {
   if (env.CLAUDE_CONFIG_DIR) return env.CLAUDE_CONFIG_DIR;
-  const h = home ?? (env.HOME || env.USERPROFILE || homedir());
-  return join(h, ".claude");
+  return join(home, ".claude");
 }
 
 // ── Reading ──────────────────────────────────────────────────────────────────

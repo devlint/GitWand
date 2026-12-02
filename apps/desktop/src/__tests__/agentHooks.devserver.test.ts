@@ -15,7 +15,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { normalizeAgentHook } from "../utils/backend-agent";
 // @ts-expect-error plain .mjs module shared with dev-server.mjs
@@ -49,7 +49,7 @@ const MARK = "# gitwand-managed-hook";
 describe("hook command", () => {
   it("builds the same command as Rust", () => {
     expect(devHookCommand("Stop")).toBe(
-      `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`,
+      `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`,
     );
   });
 
@@ -66,6 +66,12 @@ describe("hook command", () => {
     expect(devClaudeConfigDir({ CLAUDE_CONFIG_DIR: "/x/cfg" }, "/h")).toBe("/x/cfg");
     expect(devClaudeConfigDir({}, "/h")).toBe(join("/h", ".claude"));
     expect(devClaudeConfigDir({ CLAUDE_CONFIG_DIR: "" }, "/h")).toBe(join("/h", ".claude"));
+  });
+
+  it("takes the home as Claude Code does (os.homedir), not from HOME or USERPROFILE", () => {
+    const env = { HOME: "/c/Users/me/bash-home", USERPROFILE: "C:\\Users\\other" };
+    expect(devClaudeConfigDir(env, "/h")).toBe(join("/h", ".claude"));
+    expect(devClaudeConfigDir(env)).toBe(join(homedir(), ".claude"));
   });
 });
 
