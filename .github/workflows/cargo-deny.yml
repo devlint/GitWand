@@ -52,15 +52,14 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # Bans, licenses and sources only change with our own files, so they
-      # always block. A new advisory would otherwise turn every PR red,
-      # website-only ones included: on a PR that leaves the Rust
-      # dependencies and this check alone, a failing advisories step only
-      # leaves a warning. It blocks on a PR that changes them, on main and
-      # on the daily run, where a red run is the signal to fix it: usually
-      # `cargo update -p <crate>` (the report names it), otherwise an
-      # `ignore` entry in deny.toml with the reason it does not reach
-      # GitWand.
+      # Both checks block on main, the daily and manual runs, and a PR that
+      # changes the files below. On any other PR a failure can only come
+      # from outside it (a newly published advisory, crates.io or GitHub
+      # unreachable), so it leaves a warning instead of turning every PR
+      # red, website-only ones included. A red run on main or the daily run
+      # is the signal to fix it: usually `cargo update -p <crate>` (the
+      # report names it), otherwise an `ignore` entry in deny.toml with the
+      # reason it does not reach GitWand.
       - name: Did this PR change the Rust dependencies?
         id: deps
         run: |
@@ -81,6 +80,7 @@ jobs:
             apps/desktop/src-tauri/Cargo.toml \
             apps/desktop/src-tauri/Cargo.lock \
             apps/desktop/src-tauri/deny.toml \
+            apps/desktop/src-tauri/.cargo/config.toml \
             .github/workflows/cargo-deny.yml || status=$?
           case "$status" in
             0) echo "changed=false" >> "$GITHUB_OUTPUT" ;;
@@ -96,9 +96,13 @@ jobs:
       # needs a newer cargo, this fails while the build passes; pass
       # `rust-version: stable` to both steps then.
       - name: cargo deny check bans licenses sources
-        # Also when the detection step above failed: these always block. Not
-        # without a checkout, where it would only add a second error.
+        id: bans
+        # Also when the detection step above failed. Not without a checkout,
+        # where it would only add a second error. Only a detection that ran
+        # and found no change makes a failure a warning: a failed detection
+        # leaves `changed` empty, and blocks.
         if: (success() || failure()) && steps.checkout.outcome == 'success'
+        continue-on-error: ${{ steps.deps.outputs.changed == 'false' }}
         timeout-minutes: 8
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
@@ -113,8 +117,7 @@ jobs:
       - name: cargo deny check advisories
         id: advisories
         # Also after a bans/licenses/sources failure, so one push reports
-        # both. Only a detection that ran and found no change makes it a
-        # warning: a failed detection leaves `changed` empty, and blocks.
+        # both; same rule for a warning.
         if: (success() || failure()) && steps.checkout.outcome == 'success'
         continue-on-error: ${{ steps.deps.outputs.changed == 'false' }}
         timeout-minutes: 8
@@ -125,7 +128,7 @@ jobs:
           command: check
           command-arguments: advisories
 
-      - name: Report a failing advisories check without blocking
-        if: (success() || failure()) && steps.advisories.outcome == 'failure' && steps.deps.outputs.changed == 'false'
+      - name: Report a failing cargo deny check without blocking
+        if: (success() || failure()) && steps.deps.outputs.changed == 'false' && (steps.bans.outcome == 'failure' || steps.advisories.outcome == 'failure')
         run: >-
-          echo "::warning title=cargo deny::cargo deny check advisories failed: a new RustSec report (vulnerability, unsound code, or an unmaintained direct dependency), a yanked crate, or the advisory database could not be fetched. This PR does not change the Rust dependencies, so it is not blocked; see that step's log."
+          echo "::warning title=cargo deny::A cargo deny check failed: a new RustSec report (vulnerability, unsound code, or an unmaintained direct dependency), a yanked crate, or crates.io, GitHub or the advisory database could not be reached. This PR does not change the Rust dependencies, so it is not blocked; see the failing step's log."

@@ -319,6 +319,10 @@ pub(crate) fn libgit2_blame(
     // drops uncommitted lines entirely. `blame_buffer` re-diffs against the
     // buffer and marks changed lines with the zero OID, matching what
     // `git blame --porcelain` reports as "Not Committed Yet".
+    //
+    // Never read a hunk's `final_signature()` / `orig_signature()` here:
+    // on a buffer blame they can be built from null pointers (RUSTSEC-2026-0184,
+    // ignored in deny.toml only because nothing reads them).
     let blame = committed_blame
         .blame_buffer(content.as_bytes())
         .map_err(|e| format!("git2 blame_buffer: {e}"))?;
