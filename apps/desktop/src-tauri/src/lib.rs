@@ -1416,10 +1416,13 @@ pub fn run() {
                 commands::watcher::stop_all_for_webview(webview.label());
                 // The new page creates the tray again if it is the workspace.
                 commands::agent_tray::remove(webview.app_handle());
-                // A reload: the workspace attaches again on mount; until then
-                // held permission requests wait out the detach grace.
-                if let Some(hub) = commands::agent_permissions::HUB.get() {
-                    hub.detach(std::time::Instant::now());
+                // A reload of the main window, the only one that runs the
+                // workspace: it attaches again on mount; until then held
+                // permission requests wait out the detach grace.
+                if webview.label() == "main" {
+                    if let Some(hub) = commands::agent_permissions::HUB.get() {
+                        hub.detach(std::time::Instant::now());
+                    }
                 }
             }
             // The webview came up: this launch got past the EGL abort.

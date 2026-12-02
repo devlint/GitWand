@@ -372,6 +372,9 @@ fn permission_request(mut stream: TcpStream, ctx: &Ctx, req: Request, guard: Con
 /// would wait behind ours.
 fn holdable(ctx: &Ctx, hub: &PermissionHub, tool: &str, cwd: Option<&Path>) -> bool {
     hub.is_attached()
+        // Without a tool name there is nothing to show, nor to match a
+        // `PostToolUse` against.
+        && !tool.is_empty()
         && !matches!(tool, "AskUserQuestion" | "ExitPlanMode")
         && !has_foreign_permission_hook_cached((ctx.config_dir)().as_deref(), cwd)
 }
@@ -399,23 +402,28 @@ fn wait_held(stream: &TcpStream, rx: &Receiver<Outcome>) -> HeldEnd {
 }
 
 /// EOF (or an error) on a connection whose request was read in full: the hook
-/// process is gone. Waits 1 ms at most.
+/// process is gone. Never blocks: a non-blocking peek, then the socket is put
+/// back in blocking mode before anything is written (a timed-out receive
+/// would leave a Winsock socket in an indeterminate state).
+///
+/// Assumes a curl-like client: it never half-closes its sending side while
+/// waiting for the answer, and sends nothing past Content-Length. A client
+/// that half-closes would read as gone; one that sends extra bytes would
+/// never read as gone (its hold then ends on the hub's timeout).
 fn client_gone(stream: &TcpStream) -> bool {
-    if stream
-        .set_read_timeout(Some(Duration::from_millis(1)))
-        .is_err()
-    {
+    if stream.set_nonblocking(true).is_err() {
         return true;
     }
     let mut b = [0u8; 1];
-    match stream.peek(&mut b) {
-        Ok(0) => true,
-        Ok(_) => false,
-        Err(e) => !matches!(
-            e.kind(),
-            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-        ),
-    }
+    let gone = loop {
+        break match stream.peek(&mut b) {
+            Ok(0) => true,
+            Ok(_) => false,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => e.kind() != ErrorKind::WouldBlock,
+        };
+    };
+    stream.set_nonblocking(false).is_err() || gone
 }
 
 /// A refused request. `event` is set when the headers were valid and
@@ -1213,6 +1221,115 @@ mod tests {
             .recv_timeout(SECS_2)
             .unwrap()
             .starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn a_request_without_tool_name_is_not_held() {
+        let p = perm_server();
+        p.hub.attach();
+        for body in [
+            r#"{"tool_input":{"command":"ls"}}"#,
+            r#"{"tool_name":"","tool_input":{"command":"ls"}}"#,
+        ] {
+            let res = send(p.s.port, &perm_raw(&p.s.token, 1, body));
+            assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+            let ev = p.rx.recv_timeout(SECS_2).unwrap();
+            assert_eq!(
+                (ev.event.as_str(), ev.tool_name),
+                ("PermissionRequest", None)
+            );
+        }
+        assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+        assert!(p.hub.pending().is_empty());
+    }
+
+    #[cfg(unix)]
+    fn have_curl() -> bool {
+        std::process::Command::new("curl")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// The real `PermissionRequest` hook command (sh + curl), in its own
+    /// process group, posting a Bash `npm i` call to `p`.
+    #[cfg(unix)]
+    fn spawn_permission_hook(p: &PermServer) -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(super::super::claude_hooks::hook_command(
+                "PermissionRequest",
+            ))
+            .env(
+                "GITWAND_HOOK_URL",
+                format!("http://127.0.0.1:{}/hook", p.s.port),
+            )
+            .env("GITWAND_HOOK_NONCE", &p.s.token)
+            .env("GITWAND_SESSION", "11")
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(BASH_NPM.as_bytes())
+            .unwrap();
+        child
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_curl_held_past_a_poll_then_allowed_prints_the_allow_json() {
+        if !have_curl() {
+            return;
+        }
+        let p = perm_server();
+        p.hub.attach();
+        let child = spawn_permission_hook(&p);
+        let id = added_id(&p.perm);
+        // Past at least one EOF probe: a live curl must not read as gone.
+        std::thread::sleep(Duration::from_millis(1200));
+        assert_eq!(p.hub.pending().len(), 1);
+        assert!(p.hub.answer(&id, Decision::Allow));
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            decision_json(&Decision::Allow)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn real_curl_killed_while_held_resolves_terminal() {
+        if !have_curl() {
+            return;
+        }
+        let p = perm_server();
+        p.hub.attach();
+        let mut child = spawn_permission_hook(&p);
+        let id = added_id(&p.perm);
+        std::thread::sleep(Duration::from_millis(600));
+        let pgid = child.id() as libc::pid_t;
+        let t = Instant::now();
+        // SAFETY: signals the group of the child we spawned (process_group(0)).
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+        let _ = child.wait();
+        match p.perm.recv_timeout(Duration::from_millis(1500)) {
+            Ok(PermissionEvent::Resolved { request_id, by }) => {
+                assert_eq!(request_id, id);
+                assert_eq!(by, ResolvedBy::Terminal);
+            }
+            other => panic!("expected Resolved(terminal), got {other:?}"),
+        }
+        assert!(t.elapsed() < Duration::from_millis(1500));
     }
 
     #[test]

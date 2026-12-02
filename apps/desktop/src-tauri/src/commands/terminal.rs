@@ -1084,6 +1084,9 @@ mod tests {
             Ok(Outcome::NoDecision)
         ));
         let seen = global_test_events();
+        // The global hub outlives this test: left attached, any later test
+        // posting a PermissionRequest through `bind` would see it held.
+        hub.detach(Instant::now());
         assert!(
             seen.contains(&PermissionEvent::Resolved {
                 request_id,
