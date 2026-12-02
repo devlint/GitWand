@@ -575,6 +575,7 @@ export const DOMAINS = {
       "commands/scratch.rs",
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
+      "commands/worktree_tasks.rs",
       "commands/worktree_trust.rs",
     ],
     commands: [

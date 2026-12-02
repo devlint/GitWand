@@ -11,8 +11,10 @@
 
 use crate::git::snapshot::{apply_snapshot_state, list_snapshots_inner};
 use crate::worktree::create::{create_worktree, CreateRequest, CreatedWorktree};
+use crate::worktree::include::IncludeWarning;
 use crate::worktree::record::{self, Kind};
 use crate::worktree::slug;
+use crate::worktree::tasks;
 use std::path::Path;
 use std::time::Duration;
 
@@ -135,6 +137,19 @@ pub(crate) fn restore_as_worktree(
         let _ = git(&main, &["branch", "-D", &branch]);
         let _ = record::remove(&common, &path);
         return Err(format!("The snapshot could not be restored: {e}"));
+    }
+    // The task comes back under the name it had; the archived entry that held
+    // this snapshot is replaced by the new one.
+    let mut registry = tasks::upsert_created(&common, &path, Some(wanted.to_string()));
+    if registry.is_ok() {
+        registry = tasks::forget_snapshot(&common, id);
+    }
+    if let Err(e) = registry {
+        created.warnings.push(IncludeWarning {
+            path: "tasks.json".into(),
+            reason: "error".into(),
+            detail: Some(format!("task registry not updated: {e}")),
+        });
     }
     created.base.base_ref = base_ref;
     created.base.commit = base_commit;

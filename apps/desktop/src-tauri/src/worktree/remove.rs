@@ -13,6 +13,7 @@ use crate::git::snapshot::{create_snapshot_full, SnapshotBase, SnapshotMeta, Sna
 use crate::process_tree::ProcInfo;
 use crate::worktree::guard::{self, refuse_untouchable};
 use crate::worktree::record::{self, Kind};
+use crate::worktree::tasks;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -211,6 +212,15 @@ pub(crate) fn remove_worktree(
         if let Err(e) = record::common_dir(&main).and_then(|c| record::remove(&c, &path)) {
             outcome.warnings.push(format!("record kept: {e}"));
         }
+    }
+    // The registry keeps the task as archived, with the snapshot to restore
+    // it from. A failure there never fails a removal that happened.
+    if let Err(e) = record::common_dir(&main)
+        .and_then(|c| tasks::archive(&c, &path, true, opts.snapshot_id.clone()))
+    {
+        outcome
+            .warnings
+            .push(format!("task registry not updated: {e}"));
     }
     Ok(outcome)
 }

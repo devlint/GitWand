@@ -6,10 +6,6 @@
 //! an `Err` for every reader and writer, so a newer or damaged file is never
 //! overwritten.
 
-// Nothing calls the registry until the worktree service and the Tauri commands
-// are wired in (next tasks); drop this then.
-#![allow(dead_code)]
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -156,6 +152,8 @@ fn write(common: &Path, disk: &Disk) -> Result<(), String> {
 
 /// What callers read. A missing file is an empty list; an unparsable file or
 /// an unknown version is an `Err` (the caller falls back).
+// Only the tests read it for now; Task 3 (agent locks) or Task 4 (front) may use it.
+#[allow(dead_code)]
 pub(crate) fn load(common: &Path) -> Result<Vec<TaskEntry>, String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     read(common).map(|d| d.tasks)
@@ -335,6 +333,16 @@ pub(crate) fn forget(common: &Path, id: &str) -> Result<(), String> {
     mutate(common, |tasks| {
         let before = tasks.len();
         tasks.retain(|e| e.id != id);
+        Ok((tasks.len() != before, ()))
+    })
+}
+
+/// Drops the archived entries that hold `snapshot_id`: the snapshot was
+/// restored as a new worktree, which has its own entry.
+pub(crate) fn forget_snapshot(common: &Path, snapshot_id: &str) -> Result<(), String> {
+    mutate(common, |tasks| {
+        let before = tasks.len();
+        tasks.retain(|e| e.snapshot_id.as_deref() != Some(snapshot_id));
         Ok((tasks.len() != before, ()))
     })
 }

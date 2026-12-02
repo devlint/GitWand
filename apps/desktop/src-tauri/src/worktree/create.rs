@@ -5,7 +5,7 @@
 use super::base::{self, BaseResolution};
 use super::include::{self, IncludeWarning};
 use super::record::{self, Kind, WorktreeRecord};
-use super::{settings, slug};
+use super::{settings, slug, tasks};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -245,7 +245,16 @@ pub(crate) fn create_worktree(
         }
     }
 
-    let warnings = include::apply_include(&main, &path, &cfg.include);
+    // The registry is the workspace's view of the worktree; a failure there
+    // (a newer or damaged file) must not undo a worktree that exists.
+    let mut warnings = include::apply_include(&main, &path, &cfg.include);
+    if let Err(e) = tasks::upsert_created(&common, &path, Some(req.name.trim().to_string())) {
+        warnings.push(IncludeWarning {
+            path: "tasks.json".into(),
+            reason: "error".into(),
+            detail: Some(format!("task registry not updated: {e}")),
+        });
+    }
     let name = path
         .file_name()
         .and_then(|n| slug::slugify(&n.to_string_lossy()))
