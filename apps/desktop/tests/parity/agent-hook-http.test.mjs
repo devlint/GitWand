@@ -7,17 +7,26 @@
  */
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { createConnection } from "node:net";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { isolatedEnv } from "./probe.mjs";
 
 let dev;
+let configDir = "";
 
 beforeAll(async () => {
-  dev = await startDevServer({ env: isolatedEnv({ HOME: "/nonexistent-gw-home" }), inherit: false });
+  configDir = mkdtempSync(join(tmpdir(), "gw-hook-http-"));
+  dev = await startDevServer({
+    env: isolatedEnv({ HOME: "/nonexistent-gw-home", CLAUDE_CONFIG_DIR: configDir }),
+    inherit: false,
+  });
 }, 30_000);
 
 afterAll(async () => {
   await dev?.stop();
+  if (configDir) rmSync(configDir, { recursive: true, force: true });
 });
 
 /** Raw request: returns what the server wrote and how long the socket stayed open. */
@@ -64,5 +73,19 @@ describe("hook endpoint over HTTP", () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get("content-type")).toContain("text/event-stream");
     await ok.body.cancel();
+  });
+});
+
+describe("claude hooks routes over HTTP", () => {
+  it("install of a risky settings.json answers 500 and writes nothing", async () => {
+    const text = '{"timeout": 1.0}';
+    writeFileSync(join(configDir, "settings.json"), text);
+    const res = await dev.fetch("/api/claude-hooks-install", { method: "POST" });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      error: "settings.json holds numbers or keys the dev server cannot rewrite exactly",
+    });
+    expect(readFileSync(join(configDir, "settings.json"), "utf8")).toBe(text);
+    expect(readdirSync(configDir)).toEqual(["settings.json"]);
   });
 });
