@@ -3,7 +3,8 @@
 //! (archived). Shared by every worktree of the repo, never committed.
 //!
 //! The file is versioned: an unknown version or an unparsable file is
-//! read-only, so a newer or damaged file is never overwritten.
+//! an `Err` for every reader and writer, so a newer or damaged file is never
+//! overwritten.
 
 // Nothing calls the registry until the worktree service and the Tauri commands
 // are wired in (next tasks); drop this then.
@@ -46,17 +47,14 @@ pub(crate) struct TaskEntry {
     pub extra: serde_json::Map<String, Value>,
 }
 
-#[derive(Debug)]
-pub(crate) struct TaskList {
-    pub readonly: bool,
-    pub tasks: Vec<TaskEntry>,
-}
-
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Disk {
     version: u64,
     #[serde(default)]
     tasks: Vec<TaskEntry>,
+    /// Top-level fields a newer GitWand wrote: kept through a rewrite.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
 }
 
 /// Serializes read-modify-write of the file within this process.
@@ -77,19 +75,41 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-/// The comparison key of a path, through `record_key` (and canonicalize
-/// when the folder exists).
-fn key(raw: &str) -> String {
-    let p = Path::new(raw);
-    let resolved = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    crate::worktree::record::record_key(&resolved.to_string_lossy(), cfg!(windows))
+/// The path with symlinks resolved. A folder that is gone (a removed
+/// worktree) is resolved through its nearest existing ancestor, so it keeps
+/// the spelling it had while it existed.
+fn resolve(path: &Path) -> PathBuf {
+    if let Ok(p) = path.canonicalize() {
+        return p;
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    while let (Some(parent), Some(name)) = (cur.parent(), cur.file_name()) {
+        tail.push(name.to_os_string());
+        if let Ok(base) = parent.canonicalize() {
+            return tail.iter().rev().fold(base, |acc, n| acc.join(n));
+        }
+        cur = parent;
+    }
+    path.to_path_buf()
 }
 
-fn read(common: &Path) -> Result<Vec<TaskEntry>, String> {
+/// The comparison key of a path, through `record_key`.
+fn key(raw: &str) -> String {
+    crate::worktree::record::record_key(&resolve(Path::new(raw)).to_string_lossy(), cfg!(windows))
+}
+
+fn read(common: &Path) -> Result<Disk, String> {
     let path = file(common);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Disk {
+                version: VERSION,
+                tasks: Vec::new(),
+                extra: Default::default(),
+            })
+        }
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
     let disk: Disk = serde_json::from_str(&text)
@@ -101,30 +121,29 @@ fn read(common: &Path) -> Result<Vec<TaskEntry>, String> {
             disk.version
         ));
     }
-    Ok(disk.tasks)
+    Ok(disk)
 }
 
-fn write(common: &Path, tasks: &[TaskEntry]) -> Result<(), String> {
+fn write(common: &Path, disk: &Disk) -> Result<(), String> {
     let path = file(common);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
-    let disk = serde_json::json!({ "version": VERSION, "tasks": tasks });
-    let text = serde_json::to_string_pretty(&disk).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(disk).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })
 }
 
-/// What callers read. A missing file is an empty, writable list; an
-/// unparsable file or an unknown version is an `Err` (the caller falls back).
-pub(crate) fn load(common: &Path) -> Result<TaskList, String> {
+/// What callers read. A missing file is an empty list; an unparsable file or
+/// an unknown version is an `Err` (the caller falls back).
+pub(crate) fn load(common: &Path) -> Result<Vec<TaskEntry>, String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    read(common).map(|tasks| TaskList {
-        readonly: false,
-        tasks,
-    })
+    read(common).map(|d| d.tasks)
 }
 
 fn cap_archived(entries: &mut Vec<TaskEntry>) {
@@ -153,8 +172,17 @@ fn cap_archived(entries: &mut Vec<TaskEntry>) {
 /// Pure: lines the registry up with the worktrees `git` lists.
 pub(crate) fn reconcile(entries: &mut Vec<TaskEntry>, listed: &[String], now: u64) {
     let listed_keys: Vec<String> = listed.iter().map(|p| key(p)).collect();
-    entries.retain(|e| e.state == TaskState::Archived || listed_keys.contains(&key(&e.path)));
-    let mut known: Vec<String> = entries.iter().map(|e| key(&e.path)).collect();
+    // One key per entry, computed once.
+    let mut known: Vec<String> = Vec::new();
+    let mut kept = Vec::new();
+    for e in entries.drain(..) {
+        let k = key(&e.path);
+        if e.state == TaskState::Archived || listed_keys.contains(&k) {
+            known.push(k);
+            kept.push(e);
+        }
+    }
+    *entries = kept;
     for (path, k) in listed.iter().zip(listed_keys) {
         if known.contains(&k) {
             continue;
@@ -183,10 +211,10 @@ fn mutate<T>(
     f: impl FnOnce(&mut Vec<TaskEntry>) -> Result<(bool, T), String>,
 ) -> Result<T, String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut tasks = read(common)?;
-    let (changed, out) = f(&mut tasks)?;
+    let mut disk = read(common)?;
+    let (changed, out) = f(&mut disk.tasks)?;
     if changed {
-        write(common, &tasks)?;
+        write(common, &disk)?;
     }
     Ok(out)
 }
@@ -210,8 +238,10 @@ fn find_mut<'a>(tasks: &'a mut [TaskEntry], id: &str) -> Result<&'a mut TaskEntr
 
 pub(crate) fn rename(common: &Path, id: &str, name: Option<String>) -> Result<(), String> {
     mutate(common, |tasks| {
-        find_mut(tasks, id)?.name = name;
-        Ok((true, ()))
+        let e = find_mut(tasks, id)?;
+        let changed = e.name != name;
+        e.name = name;
+        Ok((changed, ()))
     })
 }
 
@@ -223,12 +253,15 @@ pub(crate) fn archive(
     removed: bool,
     snapshot_id: Option<String>,
 ) -> Result<(), String> {
-    let shown = crate::worktree::hooks::display_path(path);
+    let resolved = resolve(path);
+    let shown = crate::worktree::hooks::display_path(&resolved);
     let k = key(&shown);
     mutate(common, |tasks| {
         let at = now();
-        match tasks.iter_mut().find(|e| key(&e.path) == k) {
-            Some(e) => {
+        let found = tasks.iter().position(|e| key(&e.path) == k);
+        match found {
+            Some(i) => {
+                let e = &mut tasks[i];
                 e.state = TaskState::Archived;
                 e.archived_at = Some(at);
                 e.removed = removed;
@@ -252,10 +285,14 @@ pub(crate) fn archive(
     })
 }
 
-/// Hides a still-existing worktree (the user archived it).
+/// Hides a still-existing worktree (the user archived it). An entry that is
+/// already archived is left as it is.
 pub(crate) fn archive_id(common: &Path, id: &str) -> Result<(), String> {
     mutate(common, |tasks| {
         let e = find_mut(tasks, id)?;
+        if e.state == TaskState::Archived {
+            return Ok((false, ()));
+        }
         e.state = TaskState::Archived;
         e.archived_at = Some(now());
         cap_archived(tasks);
@@ -269,6 +306,9 @@ pub(crate) fn restore(common: &Path, id: &str) -> Result<(), String> {
         let e = find_mut(tasks, id)?;
         if e.removed {
             return Err("this task's worktree was removed; it cannot be restored".into());
+        }
+        if e.state == TaskState::Active {
+            return Ok((false, ()));
         }
         e.state = TaskState::Active;
         e.archived_at = None;
@@ -286,8 +326,10 @@ pub(crate) fn forget(common: &Path, id: &str) -> Result<(), String> {
 
 pub(crate) fn dismiss_pr(common: &Path, id: &str, number: u64) -> Result<(), String> {
     mutate(common, |tasks| {
-        find_mut(tasks, id)?.dismissed_pr = Some(number);
-        Ok((true, ()))
+        let e = find_mut(tasks, id)?;
+        let changed = e.dismissed_pr != Some(number);
+        e.dismissed_pr = Some(number);
+        Ok((changed, ()))
     })
 }
 
@@ -298,11 +340,16 @@ pub(crate) fn upsert_created(
     path: &Path,
     name: Option<String>,
 ) -> Result<(), String> {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let shown = crate::worktree::hooks::display_path(&resolved);
+    let shown = crate::worktree::hooks::display_path(&resolve(path));
     let k = key(&shown);
     mutate(common, |tasks| {
-        tasks.retain(|e| key(&e.path) != k);
+        let mut i = 0;
+        let keys: Vec<String> = tasks.iter().map(|e| key(&e.path)).collect();
+        tasks.retain(|_| {
+            let keep = keys[i] != k;
+            i += 1;
+            keep
+        });
         tasks.push(TaskEntry {
             id: new_id(),
             path: shown,
@@ -377,7 +424,6 @@ mod tests {
         sync(&common, &[s(&a), s(&b), s(&c)]).unwrap();
         let id_b = load(&common)
             .unwrap()
-            .tasks
             .iter()
             .find(|e| e.path == s(&b))
             .unwrap()
@@ -409,7 +455,7 @@ mod tests {
         let all = sync(&common, &[s(&a)]).unwrap();
         archive_id(&common, &all[0].id).unwrap();
         upsert_created(&common, &a, Some("Fix login".into())).unwrap();
-        let tasks = load(&common).unwrap().tasks;
+        let tasks = load(&common).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_ne!(tasks[0].id, all[0].id);
         assert_eq!(tasks[0].state, TaskState::Active);
@@ -422,7 +468,7 @@ mod tests {
         let (repo, common) = setup();
         let a = dir(&repo, "a");
         archive(&common, &a, true, Some("snap1".into())).unwrap();
-        let tasks = load(&common).unwrap().tasks;
+        let tasks = load(&common).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].state, TaskState::Archived);
         assert!(tasks[0].removed);
@@ -436,7 +482,7 @@ mod tests {
         let a = dir(&repo, "a");
         let all = sync(&common, &[s(&a)]).unwrap();
         archive(&common, &a, true, None).unwrap();
-        let tasks = load(&common).unwrap().tasks;
+        let tasks = load(&common).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].id, all[0].id);
         assert_eq!(tasks[0].state, TaskState::Archived);
@@ -505,7 +551,7 @@ mod tests {
         let all = sync(&common, &[s(&link)]).unwrap();
         assert_eq!(all.len(), 1);
         upsert_created(&common, &link, None).unwrap();
-        assert_eq!(load(&common).unwrap().tasks.len(), 1);
+        assert_eq!(load(&common).unwrap().len(), 1);
     }
 
     #[cfg(windows)]
@@ -521,9 +567,9 @@ mod tests {
         let (repo, common) = setup();
         let a = dir(&repo, "a");
         archive(&common, &a, true, None).unwrap();
-        let id = load(&common).unwrap().tasks[0].id.clone();
+        let id = load(&common).unwrap()[0].id.clone();
         assert!(restore(&common, &id).is_err());
-        assert_eq!(load(&common).unwrap().tasks[0].state, TaskState::Archived);
+        assert_eq!(load(&common).unwrap()[0].state, TaskState::Archived);
     }
 
     #[test]
@@ -533,7 +579,7 @@ mod tests {
         let all = sync(&common, &[s(&a)]).unwrap();
         archive_id(&common, &all[0].id).unwrap();
         restore(&common, &all[0].id).unwrap();
-        let t = &load(&common).unwrap().tasks[0];
+        let t = &load(&common).unwrap()[0];
         assert_eq!(t.state, TaskState::Active);
         assert_eq!(t.archived_at, None);
     }
@@ -544,8 +590,73 @@ mod tests {
         let a = dir(&repo, "a");
         let all = sync(&common, &[s(&a)]).unwrap();
         dismiss_pr(&common, &all[0].id, 42).unwrap();
-        assert_eq!(load(&common).unwrap().tasks[0].dismissed_pr, Some(42));
+        assert_eq!(load(&common).unwrap()[0].dismissed_pr, Some(42));
         forget(&common, &all[0].id).unwrap();
-        assert!(load(&common).unwrap().tasks.is_empty());
+        assert!(load(&common).unwrap().is_empty());
+    }
+
+    #[test]
+    fn archiving_a_deleted_folder_finds_the_entry_stored_under_another_spelling() {
+        let (repo, common) = setup();
+        let real = dir(&repo, "real");
+        let link = repo.sandbox.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&real, &link).unwrap();
+        let wt = real.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        upsert_created(&common, &wt, None).unwrap();
+        let id = load(&common).unwrap()[0].id.clone();
+        std::fs::remove_dir_all(&wt).unwrap();
+        // The folder is gone: only the spelling is left to match on.
+        archive(&common, &link.join("wt"), true, Some("snap".into())).unwrap();
+        let tasks = load(&common).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, id);
+        assert_eq!(tasks[0].state, TaskState::Archived);
+        assert!(tasks[0].removed);
+    }
+
+    #[test]
+    fn unknown_top_level_fields_survive_a_rewrite() {
+        let (_repo, common) = setup();
+        std::fs::create_dir_all(common.join("gitwand")).unwrap();
+        let f = common.join("gitwand").join("tasks.json");
+        std::fs::write(
+            &f,
+            r#"{"version":1,"tasks":[{"id":"t1","path":"/x","state":"active","createdAt":1}],"theme":"dark"}"#,
+        )
+        .unwrap();
+        rename(&common, "t1", Some("N".into())).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        assert_eq!(v["theme"], "dark");
+        assert_eq!(v["version"], 1);
+    }
+
+    #[test]
+    fn archive_id_leaves_an_already_archived_entry_unchanged() {
+        let (_repo, common) = setup();
+        std::fs::create_dir_all(common.join("gitwand")).unwrap();
+        std::fs::write(
+            common.join("gitwand").join("tasks.json"),
+            r#"{"version":1,"tasks":[{"id":"t1","path":"/x","state":"archived","createdAt":1,"archivedAt":50}]}"#,
+        )
+        .unwrap();
+        archive_id(&common, "t1").unwrap();
+        assert_eq!(load(&common).unwrap()[0].archived_at, Some(50));
+    }
+
+    #[test]
+    fn unchanged_rename_and_dismiss_do_not_rewrite_the_file() {
+        let (_repo, common) = setup();
+        std::fs::create_dir_all(common.join("gitwand")).unwrap();
+        let f = common.join("gitwand").join("tasks.json");
+        // Compact on purpose: a rewrite would pretty-print it.
+        let body = r#"{"version":1,"tasks":[{"id":"t1","path":"/x","name":"A","state":"active","createdAt":1,"dismissedPr":7}]}"#;
+        std::fs::write(&f, body).unwrap();
+        rename(&common, "t1", Some("A".into())).unwrap();
+        dismiss_pr(&common, "t1", 7).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), body);
     }
 }
