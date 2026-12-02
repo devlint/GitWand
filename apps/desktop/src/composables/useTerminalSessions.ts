@@ -42,6 +42,7 @@ export function dispatchTerminalShortcut(
 }
 
 export type TerminalTabType = "shell" | "claude" | "codex" | "opencode" | "antigravity" | "setup";
+export type AgentType = Exclude<TerminalTabType, "shell" | "setup">;
 
 /**
  * Opens a backend session for a tab in place of `terminalOpen` (a worktree

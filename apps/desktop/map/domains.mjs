@@ -604,6 +604,7 @@ export const DOMAINS = {
       // Output kept for a tab with no surface mounted, replayed on attach.
       "composables/terminalOutput.ts",
       "composables/useTerminalSessions.ts",
+      "utils/agentStatus.ts",
       "utils/paths.ts",
       "utils/terminalEvents.ts",
       "utils/vt/*.ts",

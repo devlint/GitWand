@@ -1,6 +1,6 @@
-import type { TerminalTab, TerminalTabType } from "../composables/useTerminalSessions";
+import type { AgentType, TerminalTab } from "../composables/useTerminalSessions";
 
-export type AgentType = Exclude<TerminalTabType, "shell" | "setup">;
+export type { AgentType } from "../composables/useTerminalSessions";
 
 export interface SessionSummary {
   /** Number of tabs whose session is still running. */

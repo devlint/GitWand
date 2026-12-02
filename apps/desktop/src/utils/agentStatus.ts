@@ -1,0 +1,102 @@
+import type { AgentType } from "../composables/useTerminalSessions";
+
+export type AgentStatus = "working" | "blocked" | "yourTurn" | "idle" | "exited" | "unknown";
+export type StatusSource = "hook" | "title" | "process";
+export type HookEventName =
+  | "SessionStart"
+  | "UserPromptSubmit"
+  | "PreToolUse"
+  | "PostToolUse"
+  | "Notification"
+  | "Stop"
+  | "SessionEnd";
+
+export interface AgentHookEvent {
+  sessionId: number;
+  event: HookEventName;
+  toolName?: string;
+  notificationType?: string;
+  message?: string;
+}
+
+export interface StatusState {
+  status: AgentStatus;
+  statusSource: StatusSource | null;
+  statusSince: number;
+  /** A hook has spoken for this tab: titles may only clear, never set. */
+  hooked: boolean;
+}
+
+export interface TitleReading {
+  status: "working" | "idle" | "blocked" | null;
+  agent: AgentType | null;
+}
+
+/** Tools that stop the agent until the user answers. */
+const BLOCKING_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+
+export function isWaiting(s: AgentStatus): boolean {
+  return s === "blocked" || s === "yourTurn";
+}
+
+function set(s: StatusState, status: AgentStatus, source: StatusSource, now: number, hooked: boolean): StatusState {
+  if (s.status === status && s.statusSource === source && s.hooked === hooked) return s;
+  return { status, statusSource: source, statusSince: now, hooked };
+}
+
+function isIdleReminder(ev: AgentHookEvent): boolean {
+  if (ev.notificationType) return ev.notificationType === "idle_prompt";
+  return /waiting for your input/i.test(ev.message ?? "");
+}
+
+export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): StatusState {
+  if (s.status === "exited") return s;
+  switch (ev.event) {
+    case "SessionStart":
+      return set(s, "idle", "hook", now, true);
+    case "UserPromptSubmit":
+    case "PostToolUse":
+      return set(s, "working", "hook", now, true);
+    case "PreToolUse":
+      return set(s, BLOCKING_TOOLS.has(ev.toolName ?? "") ? "blocked" : "working", "hook", now, true);
+    case "Notification":
+      return isIdleReminder(ev) ? s : set(s, "blocked", "hook", now, true);
+    case "Stop":
+      return set(s, "yourTurn", "hook", now, true);
+    case "SessionEnd":
+      return set(s, "idle", "hook", now, false);
+  }
+}
+
+export function applyTitle(s: StatusState, r: TitleReading, now: number): StatusState {
+  if (s.status === "exited" || r.status === null) return s;
+  if (s.hooked) {
+    // Hooks own working and the waiting states; a title can only say "finished".
+    if (r.status === "idle" && (s.status === "working" || isWaiting(s.status))) {
+      return set(s, "idle", "title", now, true);
+    }
+    return s;
+  }
+  return set(s, r.status, "title", now, false);
+}
+
+export function readTitle(title: string): TitleReading {
+  const first = title.codePointAt(0);
+  if (first !== undefined) {
+    if (first >= 0x2800 && first <= 0x28ff) return { status: "working", agent: "claude" };
+    if (first === 0x2733) return { status: "idle", agent: "claude" };
+    if (first === 0x270b) return { status: "blocked", agent: "antigravity" };
+  }
+  return { status: null, agent: null };
+}
+
+export function createDeduper(windowMs = 250): (ev: AgentHookEvent, now: number) => boolean {
+  const last = new Map<string, number>();
+  return (ev, now) => {
+    const key = `${ev.sessionId}|${ev.event}|${ev.toolName ?? ""}|${ev.notificationType ?? ""}`;
+    const prev = last.get(key);
+    if (prev !== undefined && now - prev < windowMs) return false;
+    last.set(key, now);
+    return true;
+  };
+}
