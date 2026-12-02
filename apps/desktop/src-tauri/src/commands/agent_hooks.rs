@@ -8,13 +8,17 @@
 use serde::Serialize;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 pub(crate) const MAX_BODY: usize = 64 * 1024;
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_MESSAGE_CHARS: usize = 500;
+const MAX_FIELD_CHARS: usize = 200;
+/// Overall budget for reading one request (not per read).
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_CONNECTIONS: usize = 32;
 
 pub(crate) const HOOK_EVENTS: [&str; 7] = [
     "SessionStart",
@@ -62,6 +66,10 @@ pub(crate) fn hook_env(session_id: u64) -> Vec<(String, String)> {
     }
 }
 
+/// Installs a process-wide endpoint for tests. Every session spawned by any
+/// test in the process then also carries the GITWAND_SESSION / GITWAND_HOOK_*
+/// variables; no other test inspects them, and callers may not set them (they
+/// are outside the env allow-list), so test order does not matter.
 #[cfg(test)]
 pub(crate) fn ensure_global_for_tests() -> (u16, String) {
     let s = GLOBAL.get_or_init(|| bind(|_| {}).expect("bind loopback"));
@@ -92,21 +100,45 @@ pub(crate) fn bind(
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
     let token = random_token()?;
-    let sink = std::sync::Arc::new(sink);
+    let sink = Arc::new(sink);
     let expected = token.clone();
+    let active = Arc::new(AtomicUsize::new(0));
     std::thread::Builder::new()
         .name("agent-hook-accept".into())
         .spawn(move || {
             for stream in listener.incoming() {
-                let Ok(stream) = stream else { continue };
-                let sink = std::sync::Arc::clone(&sink);
+                let Ok(stream) = stream else {
+                    // Repeated accept errors (fd exhaustion…) must not spin.
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                };
+                if active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    continue; // dropped: closes the connection
+                }
+                let guard = ConnGuard(Arc::clone(&active));
+                let sink = Arc::clone(&sink);
                 let expected = expected.clone();
-                let _ = std::thread::Builder::new()
+                let spawned = std::thread::Builder::new()
                     .name("agent-hook-conn".into())
-                    .spawn(move || handle(stream, &expected, &*sink));
+                    .spawn(move || {
+                        let _guard = guard;
+                        handle(stream, &expected, &*sink)
+                    });
+                // On a failed spawn the closure (and its guard) is dropped.
+                let _ = spawned;
             }
         })?;
     Ok(HookServer { port, token })
+}
+
+/// Decrements the live-connection counter when the connection thread ends.
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn respond(stream: &mut TcpStream, status: &str) {
@@ -121,15 +153,50 @@ fn handle(mut stream: TcpStream, token: &str, sink: &dyn Fn(AgentHookEvent)) {
     if !peer_allowed_stream(&stream) {
         return;
     }
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
-    let status = match process(&mut stream, token) {
-        Ok(ev) => {
-            sink(ev);
-            "204 No Content"
-        }
-        Err(status) => status,
+    let deadline = Instant::now() + READ_TIMEOUT;
+    let (status, event) = match process(&mut stream, token, deadline) {
+        Ok(ev) => ("204 No Content", Some(ev)),
+        Err(Rejected { status, event }) => (status, event),
     };
+    // Answer first: the sink must not delay the hook's curl.
     respond(&mut stream, status);
+    if let Some(ev) = event {
+        sink(ev);
+    }
+}
+
+/// A refused request. `event` is set when the headers were valid and
+/// authenticated but the body was not usable (too large): the front still
+/// learns the transition from the headers alone.
+struct Rejected {
+    status: &'static str,
+    event: Option<AgentHookEvent>,
+}
+
+impl From<&'static str> for Rejected {
+    fn from(status: &'static str) -> Self {
+        Rejected {
+            status,
+            event: None,
+        }
+    }
+}
+
+/// One read bounded by the overall deadline; None when spent, closed or failed.
+fn read_before(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> Option<usize> {
+    let remaining = deadline.checked_duration_since(Instant::now())?;
+    if remaining.is_zero() {
+        return None;
+    }
+    stream.set_read_timeout(Some(remaining)).ok()?;
+    match stream.read(buf) {
+        Ok(0) | Err(_) => None,
+        Ok(n) => Some(n),
+    }
+}
+
+fn cut(v: String, max: usize) -> String {
+    v.chars().take(max).collect()
 }
 
 fn peer_allowed_stream(stream: &TcpStream) -> bool {
@@ -140,7 +207,11 @@ fn peer_allowed_stream(stream: &TcpStream) -> bool {
 }
 
 /// Reads and validates one request. `Err` carries the HTTP status line.
-fn process(stream: &mut TcpStream, token: &str) -> Result<AgentHookEvent, &'static str> {
+fn process(
+    stream: &mut TcpStream,
+    token: &str,
+    deadline: Instant,
+) -> Result<AgentHookEvent, Rejected> {
     // Headers: read until the blank line; any surplus is the start of the body.
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 2048];
@@ -149,24 +220,25 @@ fn process(stream: &mut TcpStream, token: &str) -> Result<AgentHookEvent, &'stat
             break i;
         }
         if buf.len() > MAX_HEADERS {
-            return Err("431 Request Header Fields Too Large");
+            return Err("431 Request Header Fields Too Large".into());
         }
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return Err("400 Bad Request"),
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        match read_before(stream, &mut chunk, deadline) {
+            None => return Err("408 Request Timeout".into()),
+            Some(n) => buf.extend_from_slice(&chunk[..n]),
         }
     };
-    let head = std::str::from_utf8(&buf[..head_end]).map_err(|_| "400 Bad Request")?;
+    let head =
+        std::str::from_utf8(&buf[..head_end]).map_err(|_| Rejected::from("400 Bad Request"))?;
     let mut request_line = head.split("\r\n").next().unwrap_or("").split(' ');
     let (method, path) = (
         request_line.next().unwrap_or(""),
         request_line.next().unwrap_or(""),
     );
     if method != "POST" {
-        return Err("405 Method Not Allowed");
+        return Err("405 Method Not Allowed".into());
     }
     if path != "/hook" {
-        return Err("404 Not Found");
+        return Err("404 Not Found".into());
     }
     let header = |name: &str| -> Option<&str> {
         lines_iter(head).find_map(|l| {
@@ -178,41 +250,57 @@ fn process(stream: &mut TcpStream, token: &str) -> Result<AgentHookEvent, &'stat
         .and_then(|v| v.strip_prefix("Bearer "))
         .is_some_and(|t| token_matches(t, token));
     if !authorized {
-        return Err("401 Unauthorized");
+        return Err("401 Unauthorized".into());
     }
     let session_id: u64 = header("x-gitwand-session")
         .and_then(|v| v.parse().ok())
-        .ok_or("400 Bad Request")?;
+        .ok_or(Rejected::from("400 Bad Request"))?;
     let event = header("x-gitwand-event")
         .filter(|e| HOOK_EVENTS.contains(e))
-        .ok_or("400 Bad Request")?
+        .ok_or(Rejected::from("400 Bad Request"))?
         .to_string();
     let len: usize = header("content-length")
-        .ok_or("411 Length Required")?
+        .ok_or(Rejected::from("411 Length Required"))?
         .parse()
-        .map_err(|_| "400 Bad Request")?;
+        .map_err(|_| Rejected::from("400 Bad Request"))?;
     if len > MAX_BODY {
-        return Err("413 Payload Too Large");
+        // Authenticated, so the transition is real; the body (a tool's input
+        // or response) is never read.
+        return Err(Rejected {
+            status: "413 Payload Too Large",
+            event: Some(AgentHookEvent {
+                session_id,
+                event,
+                tool_name: None,
+                notification_type: None,
+                message: None,
+            }),
+        });
     }
     let mut body = buf[head_end + 4..].to_vec();
     if body.len() > len {
         body.truncate(len);
     }
     while body.len() < len {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return Err("400 Bad Request"),
-            Ok(n) => body.extend_from_slice(&chunk[..n.min(len - body.len())]),
+        match read_before(stream, &mut chunk, deadline) {
+            None => return Err("408 Request Timeout".into()),
+            Some(n) => body.extend_from_slice(&chunk[..n.min(len - body.len())]),
         }
     }
-    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| "400 Bad Request")?;
-    let obj = value.as_object().ok_or("400 Bad Request")?;
-    let text = |k: &str| obj.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let value: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|_| Rejected::from("400 Bad Request"))?;
+    let obj = value.as_object().ok_or(Rejected::from("400 Bad Request"))?;
+    let text = |k: &str, max: usize| {
+        obj.get(k)
+            .and_then(|v| v.as_str())
+            .map(|v| cut(v.to_string(), max))
+    };
     Ok(AgentHookEvent {
         session_id,
         event,
-        tool_name: text("tool_name"),
-        notification_type: text("notification_type"),
-        message: text("message").map(|m| m.chars().take(MAX_MESSAGE_CHARS).collect()),
+        tool_name: text("tool_name", MAX_FIELD_CHARS),
+        notification_type: text("notification_type", MAX_FIELD_CHARS),
+        message: text("message", MAX_MESSAGE_CHARS),
     })
 }
 
@@ -330,7 +418,17 @@ mod tests {
         );
         let res = send(s.port, &raw);
         assert!(res.starts_with("HTTP/1.1 413"), "{res}");
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        // Authenticated: the transition still reaches the sink, headers only.
+        assert_eq!(
+            rx.recv_timeout(SECS_2).unwrap(),
+            AgentHookEvent {
+                session_id: 1,
+                event: "Stop".into(),
+                tool_name: None,
+                notification_type: None,
+                message: None,
+            }
+        );
 
         let pad = "a".repeat(MAX_BODY - r#"{"message":""}"#.len());
         let body = format!(r#"{{"message":"{pad}"}}"#);
@@ -342,6 +440,97 @@ mod tests {
             &ok[..ok.len().min(40)]
         );
         assert!(rx.recv_timeout(SECS_2).is_ok());
+    }
+
+    #[test]
+    fn oversized_unauthenticated_stays_401_without_event() {
+        let (s, rx) = server();
+        let raw = "POST /hook HTTP/1.1\r\nAuthorization: Bearer nope\r\nX-GitWand-Session: 1\r\n\
+                   X-GitWand-Event: PreToolUse\r\nContent-Length: 70000\r\n\r\n";
+        let res = send(s.port, raw);
+        assert!(res.starts_with("HTTP/1.1 401"), "{res}");
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn oversized_pre_tool_use_reaches_the_sink_headers_only() {
+        let (s, rx) = server();
+        let raw = format!(
+            "POST /hook HTTP/1.1\r\nAuthorization: Bearer {}\r\nX-GitWand-Session: 4\r\n\
+             X-GitWand-Event: PreToolUse\r\nContent-Length: 200000\r\n\r\n",
+            s.token
+        );
+        let res = send(s.port, &raw);
+        assert!(res.starts_with("HTTP/1.1 413"), "{res}");
+        let ev = rx.recv_timeout(SECS_2).unwrap();
+        assert_eq!(ev.event, "PreToolUse");
+        assert_eq!(ev.session_id, 4);
+        assert_eq!(ev.tool_name, None);
+    }
+
+    #[test]
+    fn tool_name_and_notification_type_are_cut_to_200_chars() {
+        let (s, rx) = server();
+        let long = "x".repeat(900);
+        let body = format!(r#"{{"tool_name":"{long}","notification_type":"{long}"}}"#);
+        let res = post(s.port, "/hook", Some(&s.token), "1", "PreToolUse", &body);
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        let ev = rx.recv_timeout(SECS_2).unwrap();
+        assert_eq!(ev.tool_name.unwrap().chars().count(), 200);
+        assert_eq!(ev.notification_type.unwrap().chars().count(), 200);
+    }
+
+    #[test]
+    fn a_slow_client_is_dropped_at_the_overall_deadline() {
+        let (s, rx) = server();
+        let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(6))).unwrap();
+        c.write_all(b"POST /hook HTTP/1.1\r\n").unwrap();
+        let start = Instant::now();
+        // One byte every 1.5 s keeps every single read under the old per-read
+        // timeout; the overall deadline must still close the connection.
+        let mut closed = false;
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(1500));
+            if c.write_all(b"X").is_err() {
+                closed = true;
+                break;
+            }
+            let mut b = [0u8; 64];
+            c.set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+            if c.read(&mut b).is_ok() {
+                closed = true;
+                break;
+            }
+        }
+        assert!(closed, "connection still open after {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn connections_above_the_cap_are_dropped() {
+        let (s, _rx) = server();
+        let held: Vec<TcpStream> = (0..MAX_CONNECTIONS)
+            .map(|_| TcpStream::connect(("127.0.0.1", s.port)).unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_millis(300));
+        // The 33rd is accepted by the OS then closed by the server: EOF, no reply.
+        let mut extra = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+        extra
+            .set_read_timeout(Some(Duration::from_millis(1000)))
+            .unwrap();
+        let mut b = [0u8; 16];
+        assert!(matches!(extra.read(&mut b), Ok(0) | Err(_)));
+        assert!(
+            !matches!(extra.read(&mut b), Ok(n) if n > 0),
+            "unexpected reply"
+        );
+        drop(held);
+        // Slots free up again: a real request now works.
+        std::thread::sleep(Duration::from_millis(300));
+        let ok = post(s.port, "/hook", Some(&s.token), "1", "Stop", "{}");
+        assert!(ok.starts_with("HTTP/1.1 204"), "{ok}");
     }
 
     #[test]
