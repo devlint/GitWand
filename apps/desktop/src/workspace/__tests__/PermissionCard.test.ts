@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, reactive } from "vue";
 import PermissionCard from "../PermissionCard.vue";
-import { tw } from "../../utils/workspaceStrings";
+import { ALLOW_ARM_MS } from "../permissionAnswers";
+import { useI18n } from "../../composables/useI18n";
+import { loadWorkspaceStrings, tw } from "../../utils/workspaceStrings";
+import fr from "../../locales/workspace/fr";
 import type { PendingRequest } from "../usePermissionRequests";
 
-const request = (over: Partial<PendingRequest["summary"]> = {}): PendingRequest => ({
-  requestId: "a".repeat(32),
+// Each test its own request id: announcements are remembered per id.
+let seq = 0;
+const request = (over: Partial<PendingRequest["summary"]> = {}, id?: string): PendingRequest => ({
+  requestId: id ?? String(++seq).padStart(32, "0"),
   sessionId: 3,
   toolName: "Bash",
   summary: { text: "rm -rf build", detail: null, lineCount: null, truncated: false, ...over },
@@ -28,14 +33,22 @@ function render(props: Record<string, unknown>) {
   app.mount(host);
   const entry = { unmount: () => (app.unmount(), host.remove()), host };
   mounted.push(entry);
-  return { host, answers, state };
+  return { host, answers, state, unmount: entry.unmount };
+}
+/** Mounted and past the layout-shift guard. */
+function ready(props: Record<string, unknown>) {
+  const r = render(props);
+  vi.advanceTimersByTime(ALLOW_ARM_MS);
+  return r;
 }
 const button = (host: HTMLElement, text: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
 
 describe("PermissionCard", () => {
+  beforeEach(() => vi.useFakeTimers());
   afterEach(() => {
     while (mounted.length) mounted.pop()!.unmount();
+    vi.useRealTimers();
   });
 
   it("says who asks for what, and that the terminal can answer too", () => {
@@ -46,13 +59,36 @@ describe("PermissionCard", () => {
   });
 
   it("Allow emits answer(allow)", () => {
+    const { host, answers } = ready({ request: request() });
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([["allow"]]);
+  });
+
+  it("a new card ignores Allow for the first moment, then takes it", () => {
     const { host, answers } = render({ request: request() });
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([]);
+    vi.advanceTimersByTime(ALLOW_ARM_MS - 1);
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([]);
+    vi.advanceTimersByTime(1);
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([["allow"]]);
+  });
+
+  it("a card that moved (the one above it went) ignores Allow for the first moment again", async () => {
+    const { host, answers, state } = ready({ request: request(), position: 1 });
+    state.position = 0;
+    await nextTick();
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([]);
+    vi.advanceTimersByTime(ALLOW_ARM_MS);
     button(host, tw("perm.allow"))!.click();
     expect(answers).toEqual([["allow"]]);
   });
 
   it("Deny shows the reason field; Confirm sends the typed reason", async () => {
-    const { host, answers } = render({ request: request() });
+    const { host, answers } = ready({ request: request() });
     expect(host.querySelector("input")).toBeNull();
     button(host, tw("perm.deny"))!.click();
     await nextTick();
@@ -66,7 +102,7 @@ describe("PermissionCard", () => {
   });
 
   it("an empty reason emits deny with no reason (the parent fills the default)", async () => {
-    const { host, answers } = render({ request: request() });
+    const { host, answers } = ready({ request: request() });
     button(host, tw("perm.deny"))!.click();
     await nextTick();
     const input = host.querySelector("input")!;
@@ -77,7 +113,7 @@ describe("PermissionCard", () => {
   });
 
   it("Esc in the reason cancels the deny, and goes no further", async () => {
-    const { host, answers } = render({ request: request() });
+    const { host, answers } = ready({ request: request() });
     let escapedOut = false;
     const outer = (e: KeyboardEvent) => e.key === "Escape" && (escapedOut = true);
     document.addEventListener("keydown", outer);
@@ -93,7 +129,7 @@ describe("PermissionCard", () => {
   });
 
   it("Cancel hides the reason field", async () => {
-    const { host, answers } = render({ request: request() });
+    const { host, answers } = ready({ request: request() });
     button(host, tw("perm.deny"))!.click();
     await nextTick();
     button(host, tw("perm.cancel"))!.click();
@@ -103,7 +139,7 @@ describe("PermissionCard", () => {
   });
 
   it("truncated: Allow is disabled and the card says to answer in the terminal", () => {
-    const { host, answers } = render({ request: request({ truncated: true }) });
+    const { host, answers } = ready({ request: request({ truncated: true }) });
     const allow = button(host, tw("perm.allow"))!;
     expect(allow.disabled).toBe(true);
     allow.click();
@@ -120,7 +156,7 @@ describe("PermissionCard", () => {
   });
 
   it("no keyboard shortcut allows: Enter or y on the card does nothing", () => {
-    const { host, answers } = render({ request: request() });
+    const { host, answers } = ready({ request: request() });
     for (const key of ["Enter", "y", "a"]) {
       host.firstElementChild!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
       document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
@@ -135,14 +171,29 @@ describe("PermissionCard", () => {
     expect(live?.textContent?.trim()).toBe(tw("perm.announce", "Bash: rm -rf build"));
   });
 
+  it("announces a request once: not again in a second card nor after a remount", async () => {
+    const r = request();
+    const first = render({ request: r });
+    const second = render({ request: r });
+    await nextTick();
+    expect(first.host.querySelector('[aria-live="polite"]')?.textContent?.trim()).toBe(
+      tw("perm.announce", "Bash: rm -rf build"),
+    );
+    expect(second.host.querySelector('[aria-live="polite"]')?.textContent?.trim()).toBe("");
+    first.unmount();
+    const again = render({ request: r });
+    await nextTick();
+    expect(again.host.querySelector('[aria-live="polite"]')?.textContent?.trim()).toBe("");
+  });
+
   it("busy: the buttons are disabled", () => {
-    const { host } = render({ request: request(), busy: true });
+    const { host } = ready({ request: request(), busy: true });
     expect(button(host, tw("perm.allow"))!.disabled).toBe(true);
     expect(button(host, tw("perm.deny"))!.disabled).toBe(true);
   });
 
   it("stale click shows the note", async () => {
-    const { host, state, answers } = render({ request: request() });
+    const { host, state, answers } = ready({ request: request() });
     button(host, tw("perm.allow"))!.click();
     state.stale = true;
     await nextTick();
@@ -151,9 +202,26 @@ describe("PermissionCard", () => {
     expect(answers).toEqual([["allow"]]);
   });
 
-  it("shows the line count of a Write through a translated string", () => {
-    expect(render({ request: request({ lineCount: 42 }) }).host.textContent).toContain(tw("perm.linesOther", 42));
-    expect(render({ request: request({ lineCount: 1 }) }).host.textContent).toContain(tw("perm.linesOne"));
+  describe("line count", () => {
+    const { setLocale } = useI18n();
+    afterEach(() => setLocale("en"));
+    const linesOf = (n: number) =>
+      render({ request: request({ lineCount: n }) }).host.querySelector(".ws-perm__lines")?.textContent?.trim();
+
+    it("English: 1 is singular, 0 and 2 plural", () => {
+      setLocale("en");
+      expect([linesOf(0), linesOf(1), linesOf(2)]).toEqual(["0 lines", "1 line", "2 lines"]);
+    });
+
+    it("French: 0 and 1 are singular, 2 plural", async () => {
+      setLocale("fr");
+      await loadWorkspaceStrings("fr");
+      expect([linesOf(0), linesOf(1), linesOf(2)]).toEqual([
+        fr["perm.linesOne"].replace("{0}", "0"),
+        fr["perm.linesOne"].replace("{0}", "1"),
+        fr["perm.linesOther"].replace("{0}", "2"),
+      ]);
+    });
   });
 
   it("a summary past 6 lines is collapsed, with a toggle", async () => {

@@ -82,7 +82,7 @@ const dict: Record<WorkspaceKey, string> = {
   "perm.goToTab": "Aller à l'onglet",
   "perm.defaultReason": "Refusé depuis GitWand.",
   "perm.announce": "Demande d'autorisation : {0}",
-  "perm.linesOne": "1 ligne",
+  "perm.linesOne": "{0} ligne",
   "perm.linesOther": "{0} lignes",
   "perm.showMore": "Afficher plus",
   "perm.showLess": "Afficher moins",

@@ -37,8 +37,8 @@ import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
-import { trackPermissionAnswers } from "./permissionAnswers";
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
+import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
@@ -192,60 +192,35 @@ const permissions = startPermissionRequests({
     return at ? { scope: at.scope, tabId: at.tab.id } : null;
   },
 });
-const permAnswers = trackPermissionAnswers({
-  answer: permissions.answer,
-  defaultReason: () => tw("perm.defaultReason"),
-  onError: () => reportError(tw("perm.failed")),
-});
-onBeforeUnmount(() => {
-  permissions.stop();
-  permAnswers.stop();
-});
 /** The agent a card names: what the tab has seen run, else Claude Code (the only agent with this hook). */
 function agentNameOf(r: PendingRequest): string {
   const tab = r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId);
   const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
   return name ? name() : tw("perm.agent");
 }
-/** The cards above the selected task's active tab, oldest first (with those just answered elsewhere). */
-const tabRequests = computed(() => {
-  const at = hooksTab.value;
-  if (at === null) return [];
-  return permAnswers.withStale(
-    permissions.forTab(at.path, at.tab.id),
-    (r) => r.scope === at.path && r.tabId === at.tab.id,
-  );
-});
-const requestCount = computed(() => permissions.list.value.length);
-const showRequests = ref(false);
-const panelRequests = computed(() => permAnswers.withStale(permissions.list.value));
-// Nothing left to answer: the panel goes.
-watch(
-  () => panelRequests.value.length,
-  (n) => {
-    if (n === 0) showRequests.value = false;
-  },
-);
-function labelOf(r: PendingRequest): { task: string; repo: string; agent: string } {
-  for (const g of groups.value) {
-    const task = r.scope === null ? undefined : g.tasks.find((x) => x.path === r.scope);
-    if (task) return { task: taskLabel(task), repo: g.name, agent: agentNameOf(r) };
-  }
-  return { task: "", repo: "", agent: agentNameOf(r) };
-}
-function onPanelAnswer(requestId: string, decision: "allow" | "deny", reason?: string) {
-  const r = panelRequests.value.find((x) => x.requestId === requestId);
-  if (r) void permAnswers.send(r, decision, reason);
-}
-/** Go to tab: the task and the tab that asked, then the panel closes. */
-function goToRequest(scope: string, tabId: number) {
-  tasks.select(scope);
-  if (tabsOf(scope).some((x) => x.id === tabId)) {
+const perm = usePermissionUi({
+  store: permissions,
+  groups: () => groups.value,
+  selectedRepo: () => selected.value?.repoPath ?? null,
+  shownTab: () => (hooksTab.value ? { path: hooksTab.value.path, tabId: hooksTab.value.tab.id } : null),
+  agentName: agentNameOf,
+  select: (path, repoPath) => tasks.select(path, { repoPath }),
+  activate(scope, tabId) {
+    if (!tabsOf(scope).some((x) => x.id === tabId)) return;
     sessions.setActive(scope, tabId);
     sessions.markRead(scope, tabId);
-  }
-  showRequests.value = false;
-}
+  },
+  defaultReason: () => tw("perm.defaultReason"),
+  onError: () => reportError(tw("perm.failed")),
+});
+const permAnswers = perm.answers;
+const tabRequests = perm.tabRequests;
+const panelRequests = perm.panelRequests;
+const showRequests = perm.open;
+onBeforeUnmount(() => {
+  permissions.stop();
+  perm.stop();
+});
 
 /** Opens a session in the selected task's worktree (launcher, Cmd+T). */
 async function launch(type?: TerminalTabType) {
@@ -587,9 +562,10 @@ async function backToClassic() {
       :summaries="summaries"
       :waiting-first="waitingFirst.on.value"
       :now="waitingNow"
-      :request-count="requestCount"
+      :request-count="perm.requestCount.value"
+      :requests-open="showRequests"
       @toggle-waiting-first="waitingFirst.toggle"
-      @requests="showRequests = !showRequests"
+      @requests="perm.toggle"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
       @close-repo="closeRepo"
@@ -647,13 +623,14 @@ async function backToClassic() {
         />
         <div v-if="tabRequests.length > 0" class="ws-perms">
           <PermissionCard
-            v-for="r in tabRequests"
+            v-for="(r, i) in tabRequests"
             :key="r.requestId"
             :request="r"
+            :position="i"
             :agent-name="agentNameOf(r)"
             :busy="permAnswers.busy.value.has(r.requestId)"
             :stale="permAnswers.stale.value.has(r.requestId)"
-            @answer="(decision, reason) => void permAnswers.send(r, decision, reason)"
+            @answer="(decision, reason) => void perm.send(r, decision, reason)"
           />
         </div>
         <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
@@ -675,13 +652,13 @@ async function backToClassic() {
       <RequestsPanel
         v-if="showRequests && panelRequests.length > 0"
         :requests="panelRequests"
-        :label-of="labelOf"
+        :label-of="perm.labelOf"
         :now="waitingNow"
         :busy="permAnswers.busy.value"
         :stale="permAnswers.stale.value"
-        @answer="(id, decision, reason) => onPanelAnswer(id, decision, reason)"
-        @go="goToRequest"
-        @close="showRequests = false"
+        @answer="perm.answerById"
+        @go="perm.goTo"
+        @close="perm.open.value = false"
       />
     </main>
 

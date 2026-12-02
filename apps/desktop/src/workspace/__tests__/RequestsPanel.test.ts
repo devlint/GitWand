@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { createApp, h, nextTick } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp, h, nextTick, shallowRef } from "vue";
 import RequestsPanel from "../RequestsPanel.vue";
+import { ALLOW_ARM_MS } from "../permissionAnswers";
 import { tw } from "../../utils/workspaceStrings";
 import type { PendingRequest } from "../usePermissionRequests";
 
@@ -69,15 +70,88 @@ describe("RequestsPanel", () => {
   });
 
   it("Allow on a row emits answer with its id", () => {
-    const { host, events } = render([req("a", 1_000, "Bash")]);
-    [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === tw("perm.allow"))!.click();
-    expect(events).toEqual([["answer", "a".repeat(32), "allow", undefined]]);
+    vi.useFakeTimers();
+    try {
+      const { host, events } = render([req("a", 1_000, "Bash")]);
+      vi.advanceTimersByTime(ALLOW_ARM_MS);
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === tw("perm.allow"))!.click();
+      expect(events).toEqual([["answer", "a".repeat(32), "allow", undefined]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the oldest removed: the next card's Allow is ignored for a moment, then taken", async () => {
+    vi.useFakeTimers();
+    try {
+      const list = shallowRef([req("a", 1_000, "Bash"), req("b", 2_000, "Write")]);
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const events: unknown[][] = [];
+      const app = createApp({
+        render: () =>
+          h(RequestsPanel, {
+            requests: list.value,
+            labelOf,
+            now: 0,
+            onAnswer: (...a: unknown[]) => events.push(a),
+          } as never),
+      });
+      app.mount(host);
+      mounted.push(() => (app.unmount(), host.remove()));
+      vi.advanceTimersByTime(ALLOW_ARM_MS);
+      list.value = [list.value[1]];
+      await nextTick();
+      const allow = () =>
+        [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === tw("perm.allow"))!.click();
+      allow();
+      expect(events).toEqual([]);
+      vi.advanceTimersByTime(ALLOW_ARM_MS);
+      allow();
+      expect(events).toEqual([["b".repeat(32), "allow", undefined]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("has the id the sidebar button's aria-controls names", () => {
+    const { host } = render([req("a", 1_000, "Bash")]);
+    expect(host.querySelector(".ws-requests")?.id).toBe("ws-requests-panel");
   });
 
   it("Esc emits close", () => {
     const { events } = render([req("a", 1_000, "Bash")]);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(events).toEqual([["close"]]);
+  });
+
+  it("Esc is left to a modal dialog open on top", () => {
+    const { events } = render([req("a", 1_000, "Bash")]);
+    for (const make of [
+      () => {
+        const d = document.createElement("div");
+        d.setAttribute("role", "dialog");
+        d.setAttribute("aria-modal", "true");
+        return d;
+      },
+      () => {
+        const d = document.createElement("div");
+        d.setAttribute("role", "alertdialog");
+        d.setAttribute("aria-modal", "true");
+        return d;
+      },
+      () => {
+        const d = document.createElement("dialog");
+        d.setAttribute("open", "");
+        return d;
+      },
+    ]) {
+      const modal = make();
+      document.body.appendChild(modal);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      modal.remove();
+    }
+    expect(events).toEqual([]);
   });
 
   it("Esc in a deny reason cancels the deny but does not close", async () => {

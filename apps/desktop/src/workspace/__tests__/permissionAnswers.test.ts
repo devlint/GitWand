@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STALE_NOTE_MS, trackPermissionAnswers } from "../permissionAnswers";
+import { STALE_NOTE_MS, firstAnnouncement, trackPermissionAnswers } from "../permissionAnswers";
 import type { PendingRequest } from "../usePermissionRequests";
 
 const req = (id: string, receivedAt: number, tabId = 7): PendingRequest => ({
@@ -84,6 +84,42 @@ describe("trackPermissionAnswers", () => {
     expect(onError).toHaveBeenCalledTimes(1);
     expect(t.busy.value.has("a")).toBe(false);
     expect(t.stale.value.has("a")).toBe(false);
+  });
+
+  it("a request being answered stays listed while the store re-syncs it away: no remount when it turns out stale", async () => {
+    const { t, release } = setup("notPending");
+    const a = req("a", 10);
+    const sent = t.send(a, "allow");
+    // The store's re-sync has dropped "a" before the answer call returned.
+    expect(t.withStale([]).map((r) => r.requestId)).toEqual(["a"]);
+    release();
+    await sent;
+    expect(t.withStale([]).map((r) => r.requestId)).toEqual(["a"]);
+    expect(t.stale.value.has("a")).toBe(true);
+  });
+
+  it("an answer that lands after stop creates no timer and no stale entry", async () => {
+    const { t, release } = setup("notPending");
+    const sent = t.send(req("a", 1), "allow");
+    t.stop();
+    release();
+    await sent;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.stale.value.size).toBe(0);
+  });
+
+  it("nothing is sent after stop", async () => {
+    const { t, answer, release } = setup();
+    release();
+    t.stop();
+    await t.send(req("a", 1), "allow");
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("firstAnnouncement is true once per request id", () => {
+    expect(firstAnnouncement("announce-1")).toBe(true);
+    expect(firstAnnouncement("announce-1")).toBe(false);
+    expect(firstAnnouncement("announce-2")).toBe(true);
   });
 
   it("stop clears the pending note timers", async () => {

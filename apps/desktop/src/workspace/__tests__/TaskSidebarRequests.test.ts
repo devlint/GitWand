@@ -4,7 +4,7 @@ import { createApp, h } from "vue";
 import TaskSidebar from "../TaskSidebar.vue";
 import { tw } from "../../utils/workspaceStrings";
 
-function render(requestCount: number) {
+function render(requestCount: number, requestsOpen = false) {
   const host = document.createElement("div");
   const events: string[] = [];
   const app = createApp({
@@ -18,6 +18,7 @@ function render(requestCount: number) {
         waitingFirst: false,
         now: 0,
         requestCount,
+        requestsOpen,
         onRequests: () => events.push("requests"),
       } as never),
   });
@@ -41,5 +42,15 @@ describe("TaskSidebar Requests button", () => {
     button!.click();
     expect(events).toEqual(["requests"]);
     unmount();
+  });
+
+  it("says whether the panel it controls is open", () => {
+    const closed = render(1, false);
+    expect(closed.button?.getAttribute("aria-expanded")).toBe("false");
+    expect(closed.button?.getAttribute("aria-controls")).toBe("ws-requests-panel");
+    closed.unmount();
+    const open = render(1, true);
+    expect(open.button?.getAttribute("aria-expanded")).toBe("true");
+    open.unmount();
   });
 });

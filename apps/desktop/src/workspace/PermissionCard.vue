@@ -9,9 +9,10 @@
  * Presentational: the parent sends the answer and says when it is `busy` or
  * `stale` (answered elsewhere first).
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { notificationLine } from "../utils/agentPermissions";
-import { tw } from "../utils/workspaceStrings";
+import { tw, twCount } from "../utils/workspaceStrings";
+import { ALLOW_ARM_MS, firstAnnouncement } from "./permissionAnswers";
 import type { PendingRequest } from "./usePermissionRequests";
 
 /** Past this many lines the summary is collapsed, with a toggle. */
@@ -24,6 +25,8 @@ const props = defineProps<{
   busy?: boolean;
   /** Answered elsewhere (the terminal) before this click landed. */
   stale?: boolean;
+  /** Its place in the list it is shown in: a change re-arms the Allow guard. */
+  position?: number;
 }>();
 const emit = defineEmits<{ answer: [decision: "allow" | "deny", reason?: string] }>();
 
@@ -34,14 +37,34 @@ const expanded = ref(false);
 const lines = computed(() => {
   const n = summary.value.lineCount;
   if (n === null) return null;
-  return n === 1 ? tw("perm.linesOne") : tw("perm.linesOther", n);
+  return twCount(n, "perm.linesOne", "perm.linesOther");
 });
 
 const denying = ref(false);
 const reason = ref("");
 
+// Layout-shift guard: a card that just appeared, or moved because one above it
+// went, ignores Allow for ALLOW_ARM_MS. A click meant for the card that went
+// must not allow the one that slid under the pointer before it could be read.
+// Nothing moves on screen; the button only says so to assistive tech.
+const armed = ref(false);
+let armTimer: ReturnType<typeof setTimeout> | null = null;
+function arm() {
+  armed.value = false;
+  if (armTimer !== null) clearTimeout(armTimer);
+  armTimer = setTimeout(() => {
+    armTimer = null;
+    armed.value = true;
+  }, ALLOW_ARM_MS);
+}
+arm();
+watch(() => props.position, arm);
+onBeforeUnmount(() => {
+  if (armTimer !== null) clearTimeout(armTimer);
+});
+
 function allow() {
-  if (props.busy || props.stale || summary.value.truncated) return;
+  if (!armed.value || props.busy || props.stale || summary.value.truncated) return;
   emit("answer", "allow");
 }
 function confirmDeny() {
@@ -55,10 +78,13 @@ function cancelDeny() {
 }
 
 // Filled after mount, so the live region is already in the page when its text
-// changes: that change is what assistive tech announces.
+// changes: that change is what assistive tech announces. Once per request: the
+// same request in the panel, or this card mounted again, stays silent.
 const announced = ref("");
 onMounted(() => {
-  announced.value = tw("perm.announce", notificationLine(props.request));
+  if (firstAnnouncement(props.request.requestId)) {
+    announced.value = tw("perm.announce", notificationLine(props.request));
+  }
 });
 </script>
 
@@ -111,7 +137,13 @@ onMounted(() => {
       </div>
     </div>
     <div v-else class="ws-perm__actions">
-      <button type="button" class="btn btn--primary btn--sm" :disabled="busy || summary.truncated" @click="allow">
+      <button
+        type="button"
+        class="btn btn--primary btn--sm"
+        :disabled="busy || summary.truncated"
+        :aria-disabled="armed ? undefined : 'true'"
+        @click="allow"
+      >
         {{ tw("perm.allow") }}
       </button>
       <button type="button" class="btn btn--ghost btn--sm" :disabled="busy" @click="denying = true">{{ tw("perm.deny") }}</button>

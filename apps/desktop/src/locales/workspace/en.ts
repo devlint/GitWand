@@ -89,7 +89,7 @@ const en = {
   "perm.goToTab": "Go to tab",
   "perm.defaultReason": "Denied from GitWand.",
   "perm.announce": "Permission request: {0}",
-  "perm.linesOne": "1 line",
+  "perm.linesOne": "{0} line",
   "perm.linesOther": "{0} lines",
   "perm.showMore": "Show more",
   "perm.showLess": "Show less",

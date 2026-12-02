@@ -82,7 +82,7 @@ const dict: Record<WorkspaceKey, string> = {
   "perm.goToTab": "转到标签页",
   "perm.defaultReason": "已在 GitWand 中拒绝。",
   "perm.announce": "权限请求：{0}",
-  "perm.linesOne": "1 行",
+  "perm.linesOne": "{0} 行",
   "perm.linesOther": "{0} 行",
   "perm.showMore": "展开",
   "perm.showLess": "收起",

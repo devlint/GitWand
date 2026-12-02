@@ -32,9 +32,18 @@ const { t } = useI18n();
 const ordered = computed(() => [...props.requests].sort((a, b) => a.receivedAt - b.receivedAt));
 
 const root = ref<HTMLElement | null>(null);
+/** A modal dialog (BaseModal, which teleports to body with aria-modal, or a native <dialog>) open on top. */
+const MODAL_OPEN = '[aria-modal="true"], dialog[open]';
 function onKeydown(e: KeyboardEvent) {
-  // A deny reason's Esc stops at its field (it cancels the deny).
-  if (e.key === "Escape" && !e.defaultPrevented) emit("close");
+  if (e.key !== "Escape") return;
+  // An Esc something already handled is not ours: a deny reason's field
+  // (it cancels the deny there). An Esc typed in a terminal is not prevented,
+  // so it closes the panel and still reaches the terminal, where Claude Code
+  // cancels its own prompt; that is the terminal's Esc and stays so.
+  if (e.defaultPrevented) return;
+  // A modal dialog above the panel owns the Esc.
+  if (document.querySelector(MODAL_OPEN)) return;
+  emit("close");
 }
 function onPointerDown(e: Event) {
   const target = e.target as Element | null;
@@ -54,7 +63,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="root" class="ws-requests" :aria-label="tw('perm.requests')">
+  <section id="ws-requests-panel" ref="root" class="ws-requests" :aria-label="tw('perm.requests')">
     <header class="ws-requests__head">
       <h2 class="ws-requests__title">{{ tw("perm.requests") }}</h2>
       <button type="button" class="btn btn--icon ws-requests__close" :aria-label="t('common.close')" @click="emit('close')">
@@ -64,9 +73,10 @@ onBeforeUnmount(() => {
       </button>
     </header>
     <ul class="ws-requests__list">
-      <li v-for="r in ordered" :key="r.requestId" class="ws-requests__item">
+      <li v-for="(r, i) in ordered" :key="r.requestId" class="ws-requests__item">
         <PermissionCard
           :request="r"
+          :position="i"
           :agent-name="labelOf(r).agent"
           :busy="busy?.has(r.requestId) ?? false"
           :stale="stale?.has(r.requestId) ?? false"

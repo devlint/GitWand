@@ -24,6 +24,8 @@ const props = defineProps<{
   now: number;
   /** Pending permission requests of every task: the Requests button shows while above 0. */
   requestCount: number;
+  /** The Requests panel (`#ws-requests-panel`) is open. */
+  requestsOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -69,6 +71,8 @@ function ordered(tasks: TaskGroup["tasks"]) {
         type="button"
         class="btn btn--ghost btn--sm ws-sidebar__requests"
         data-requests-toggle
+        aria-controls="ws-requests-panel"
+        :aria-expanded="requestsOpen === true"
         @click="emit('requests')"
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
