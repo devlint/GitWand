@@ -7,6 +7,7 @@ export type HookEventName =
   | "UserPromptSubmit"
   | "PreToolUse"
   | "PostToolUse"
+  | "PermissionRequest"
   | "Notification"
   | "Stop"
   | "SessionEnd";
@@ -77,6 +78,8 @@ export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): Stat
       return set(s, BLOCKING_TOOLS.has(ev.toolName ?? "") ? "blocked" : "working", "hook", now, true);
     case "Notification":
       return BLOCKING_NOTIFICATIONS.has(ev.notificationType ?? "") ? set(s, "blocked", "hook", now, true) : s;
+    case "PermissionRequest":
+      return set(s, "blocked", "hook", now, true);
     case "Stop":
       return set(s, "yourTurn", "hook", now, true);
     case "SessionEnd":
