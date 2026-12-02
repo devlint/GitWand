@@ -50,6 +50,17 @@ const dict: Record<WorkspaceKey, string> = {
   "notify.yourTurn": "{0} — Claude Code terminou",
   "notify.blockedBody": "Ele está esperando por você no terminal.",
   "notify.yourTurnBody": "Ele terminou a vez dele e está esperando por você.",
+  "hooks.banner": "Acompanhe aqui as sessões do Claude Code que você inicia manualmente: o GitWand adiciona seus hooks às configurações do Claude Code. Eles não fazem nada fora dos terminais do GitWand.",
+  "hooks.install": "Instalar",
+  "hooks.notNow": "Agora não",
+  "hooks.never": "Nunca",
+  "hooks.disclosure": "O que será adicionado",
+  "hooks.setting": "Acompanhar sessões do Claude Code iniciadas manualmente",
+  "hooks.installed": "Instalados",
+  "hooks.outdated": "Instalados, a atualizar",
+  "hooks.absent": "Não instalados",
+  "hooks.unreadable": "Não foi possível ler o arquivo de configurações do Claude Code; o GitWand o deixou intacto.",
+  "hooks.remove": "Remover",
 };
 
 export default dict;

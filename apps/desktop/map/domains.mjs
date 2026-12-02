@@ -705,9 +705,12 @@ export const DOMAINS = {
       "utils/interfaceSwitchAction.ts",
       // Settings > General > Preview, the row that switches (lazy: SettingsPanel only).
       "composables/useWorkspacePreviewRow.ts",
+      // Settings > Terminal, the Claude Code hooks row (lazy: SettingsPanel only).
+      "composables/useClaudeHooksRow.ts",
       "utils/workspaceStrings.ts",
       // The workspace shell (v4 preview, behind the workspacePreview setting):
       // its own lazy chunk, imported only by main.ts.
+      "workspace/ClaudeHooksBanner.vue",
       "workspace/NewTaskDialog.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
@@ -719,6 +722,7 @@ export const DOMAINS = {
       "workspace/taskLabel.ts",
       "workspace/taskSummary.ts",
       "workspace/useAgentAttention.ts",
+      "workspace/useClaudeHooksConsent.ts",
       "workspace/useConfirmDialog.ts",
       "workspace/useNewTask.ts",
       "workspace/useSidebarWidth.ts",
@@ -1060,6 +1064,7 @@ export const FATES = {
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
+  "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
   "workspace/WorkspaceBody.vue": { fate: "keep", reviewed: false },
   "workspace/WorkspaceShell.vue": { fate: "keep", note: "The workspace shell's first slice; App.vue's replacement.", reviewed: false },

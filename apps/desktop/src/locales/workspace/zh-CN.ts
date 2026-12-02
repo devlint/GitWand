@@ -50,6 +50,17 @@ const dict: Record<WorkspaceKey, string> = {
   "notify.yourTurn": "{0} — Claude Code 已完成",
   "notify.blockedBody": "它正在终端中等待你。",
   "notify.yourTurnBody": "它已完成本轮操作，正在等待你。",
+  "hooks.banner": "在此跟踪你手动启动的 Claude Code 会话：GitWand 会把它的钩子添加到你的 Claude Code 设置中。这些钩子在 GitWand 终端之外不会产生任何作用。",
+  "hooks.install": "安装",
+  "hooks.notNow": "暂不",
+  "hooks.never": "不再提示",
+  "hooks.disclosure": "将要添加的内容",
+  "hooks.setting": "跟踪手动启动的 Claude Code 会话",
+  "hooks.installed": "已安装",
+  "hooks.outdated": "已安装，需要更新",
+  "hooks.absent": "未安装",
+  "hooks.unreadable": "无法读取你的 Claude Code 设置文件；GitWand 未做任何修改。",
+  "hooks.remove": "移除",
 };
 
 export default dict;

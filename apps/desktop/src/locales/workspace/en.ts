@@ -57,6 +57,17 @@ const en = {
   "notify.yourTurn": "{0} — Claude Code finished",
   "notify.blockedBody": "It is waiting for you in its terminal.",
   "notify.yourTurnBody": "It finished its turn and is waiting for you.",
+  "hooks.banner": "Track the Claude Code sessions you start by hand here: GitWand adds its hooks to your Claude Code settings. They do nothing outside GitWand's terminals.",
+  "hooks.install": "Install",
+  "hooks.notNow": "Not now",
+  "hooks.never": "Never",
+  "hooks.disclosure": "What will be added",
+  "hooks.setting": "Track Claude Code sessions started by hand",
+  "hooks.installed": "Installed",
+  "hooks.outdated": "Installed, to update",
+  "hooks.absent": "Not installed",
+  "hooks.unreadable": "Your Claude Code settings file could not be read; GitWand left it unchanged.",
+  "hooks.remove": "Remove",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

@@ -7,6 +7,7 @@ import type { LocaleKey } from "../locales/en";
 import { useTierStats } from "../composables/useTierStats";
 import { useTheme } from "../composables/useTheme";
 import { useWorkspacePreviewRow } from "../composables/useWorkspacePreviewRow";
+import { useClaudeHooksRow } from "../composables/useClaudeHooksRow";
 import { tw } from "../utils/workspaceStrings";
 import BaseModal from "./BaseModal.vue";
 import HooksPanel from "./HooksPanel.vue";
@@ -450,6 +451,7 @@ function updateClampedSetting<K extends keyof Settings>(
 
 // GitWand 4 preview: not an updateSetting (switching interface reloads the window).
 const previewRow = useWorkspacePreviewRow(settings);
+const hooksRow = useClaudeHooksRow();
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settings.value[key] = value;
@@ -2655,6 +2657,28 @@ function openAiTemplateKind(kind: AiTemplateKind) {
             </select>
           </div>
 
+          <!-- Claude Code hooks (consent: installed only on a click) -->
+          <div class="sp-row">
+            <span class="sp-label">{{ tw('hooks.setting') }}</span>
+            <span class="sp-hint" role="status">{{ hooksRow.stateText.value }}</span>
+            <span v-if="hooksRow.status.value?.state === 'unreadable'" class="sp-hint sp-hint--warning">{{ tw('hooks.unreadable') }}</span>
+            <details v-if="hooksRow.status.value && hooksRow.status.value.state !== 'installed' && hooksRow.status.value.state !== 'unreadable'" class="sp-hooks-disclosure">
+              <summary>{{ tw('hooks.disclosure') }}</summary>
+              <pre class="sp-hooks-json mono" tabindex="0">{{ JSON.stringify(hooksRow.status.value.planned, null, 2) }}</pre>
+            </details>
+            <span v-if="hooksRow.error.value" class="sp-hint sp-hint--warning" role="alert">{{ hooksRow.error.value }}</span>
+            <div v-if="hooksRow.status.value" class="sp-preview-actions">
+              <button v-if="hooksRow.status.value.state === 'absent' || hooksRow.status.value.state === 'outdated'"
+                type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksRow.install">
+                {{ tw('hooks.install') }}
+              </button>
+              <button v-if="hooksRow.status.value.state === 'installed' || hooksRow.status.value.state === 'outdated'"
+                type="button" class="btn btn--ghost sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksRow.remove">
+                {{ tw('hooks.remove') }}
+              </button>
+            </div>
+          </div>
+
           <!-- Hide on menu switch -->
           <div class="sp-row sp-row--checkbox">
             <label class="sp-checkbox-label" for="setting-terminal-hide-on-nav">
@@ -4320,6 +4344,19 @@ function openAiTemplateKind(kind: AiTemplateKind) {
   color: var(--color-warning);
 }
 
+.sp-hooks-disclosure {
+  padding-left: var(--space-8);
+  color: var(--color-text-muted);
+}
+.sp-hooks-json {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+}
 .sp-preview-actions {
   display: flex;
   gap: var(--space-2);

@@ -33,6 +33,8 @@ import TaskSidebar from "./TaskSidebar.vue";
 import { taskLabel } from "./taskLabel";
 import { startAgentNotifications } from "./useAgentAttention";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
+import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
+import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
@@ -110,6 +112,17 @@ const waitingNow = useWaitingClock(() =>
 /** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
+
+// ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
+const hooksConsent = useClaudeHooksConsent();
+const showHooksBanner = computed(() => {
+  const path = selectedPath.value;
+  if (path === null) return false;
+  const id = sessions.activeTabId(path);
+  const tab = id === null ? undefined : tabsOf(path).find((x) => x.id === id);
+  return !!tab && hooksConsent.offerFor(tab);
+});
+onMounted(() => void hooksConsent.refreshOnStart());
 
 // ─── Errors: dismissible lines at the top of the centre ──────────────
 /** Each message once, oldest first. */
@@ -496,6 +509,14 @@ async function backToClassic() {
             <span class="ws-mode ws-mode--current" aria-current="true">{{ tw("modeSession") }}</span>
           </div>
         </header>
+        <ClaudeHooksBanner
+          v-if="showHooksBanner && hooksConsent.status.value"
+          :status="hooksConsent.status.value"
+          :error="hooksConsent.error.value"
+          @install="hooksConsent.install"
+          @not-now="hooksConsent.notNow"
+          @never="hooksConsent.never"
+        />
         <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
         <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">
           <TerminalSurface
