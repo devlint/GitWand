@@ -7,6 +7,8 @@ export type HookEventName =
   | "UserPromptSubmit"
   | "PreToolUse"
   | "PostToolUse"
+  /** A tool that ran and failed: the agent goes on, as after `PostToolUse`. */
+  | "PostToolUseFailure"
   | "PermissionRequest"
   | "Notification"
   | "Stop"
@@ -73,6 +75,7 @@ export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): Stat
       return set(s, "idle", "hook", now, true);
     case "UserPromptSubmit":
     case "PostToolUse":
+    case "PostToolUseFailure":
       return set(s, "working", "hook", now, true);
     case "PreToolUse":
       return set(s, BLOCKING_TOOLS.has(ev.toolName ?? "") ? "blocked" : "working", "hook", now, true);

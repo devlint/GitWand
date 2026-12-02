@@ -48,7 +48,10 @@ const PERMISSION_HOOK_TIMEOUT: u64 = 3610;
 
 fn gitwand_group(event: &str) -> Value {
     let mut group = Map::new();
-    if matches!(event, "PreToolUse" | "PostToolUse" | "PermissionRequest") {
+    if matches!(
+        event,
+        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest"
+    ) {
         group.insert("matcher".into(), json!("*"));
     }
     let timeout = if event == "PermissionRequest" {
@@ -662,7 +665,7 @@ mod tests {
     #[test]
     fn gitwand_hooks_has_permission_request_with_timeout_3610() {
         let h = gitwand_hooks();
-        assert_eq!(HOOK_EVENTS.len(), 8);
+        assert_eq!(HOOK_EVENTS.len(), 9);
         assert_eq!(h["PermissionRequest"][0]["matcher"], "*");
         assert_eq!(h["PermissionRequest"][0]["hooks"][0]["timeout"], 3610);
         assert_eq!(
@@ -689,6 +692,22 @@ mod tests {
         assert!(!global_hooks_current_in(&d));
         assert_eq!(install_in(&d).unwrap().state, HooksState::Installed);
         assert_eq!(read_json(&d)["hooks"], gitwand_hooks());
+    }
+
+    #[test]
+    fn an_install_without_post_tool_use_failure_is_outdated_and_refreshed() {
+        let d = temp_dir();
+        let mut hooks = gitwand_hooks();
+        hooks
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("PostToolUseFailure");
+        write(&d, &json!({ "hooks": hooks }).to_string());
+        assert_eq!(status_in(&d).state, HooksState::Outdated);
+        assert!(!global_hooks_current_in(&d));
+        assert_eq!(install_in(&d).unwrap().state, HooksState::Installed);
+        assert_eq!(read_json(&d)["hooks"], gitwand_hooks());
+        assert!(global_hooks_current_in(&d));
     }
 
     #[test]
@@ -731,6 +750,18 @@ mod tests {
         assert_eq!(h["PreToolUse"][0]["matcher"], "*");
         assert_eq!(h["PostToolUse"][0]["matcher"], "*");
         assert!(h["Stop"][0].get("matcher").is_none());
+        // A failed tool: fire-and-forget, as PostToolUse.
+        assert_eq!(
+            h["PostToolUseFailure"],
+            json!([{ "matcher": "*", "hooks": [{
+                "type": "command",
+                "command": hook_command("PostToolUseFailure"),
+                "timeout": 5,
+            }] }])
+        );
+        assert!(hook_command("PostToolUseFailure").contains("curl -s -m 2 -o /dev/null"));
+        assert!(hook_command("PostToolUseFailure")
+            .contains(r#"-H "X-GitWand-Event: PostToolUseFailure""#));
         assert_eq!(h["Stop"][0]["hooks"][0]["timeout"], 5);
         assert_eq!(launch_settings()["hooks"], h);
     }

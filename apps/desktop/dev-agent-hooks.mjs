@@ -50,15 +50,25 @@ export const HOOK_EVENTS = [
   "PreToolUse",
   "PermissionRequest",
   "PostToolUse",
+  // A tool that ran and failed (an answer "Yes" in the terminal, then an
+  // error) sends this instead of `PostToolUse`.
+  "PostToolUseFailure",
   "Notification",
   "Stop",
   "SessionEnd",
 ];
 
+/**
+ * The events that end a tool call, carrying its `tool_name` and `tool_input`
+ * (`is_post_tool` in agent_hooks.rs). Observed on claude 2.1.334: their
+ * `tool_input` equals the `PermissionRequest`'s for Bash.
+ */
+export const isPostTool = (event) => event === "PostToolUse" || event === "PostToolUseFailure";
+
 export const MAX_HOOK_BODY = 64 * 1024;
 /**
  * Body limit for `PermissionRequest` (a `Write` carries the whole file), and
- * for `PostToolUse` while its session has a request held.
+ * for `PostToolUse` / `PostToolUseFailure` while its session has a request held.
  */
 export const PERMISSION_MAX_BODY = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 500;
@@ -86,7 +96,7 @@ const PERMISSION_HOOK_TIMEOUT = 3610;
 
 function gitwandGroup(event) {
   const group = {};
-  if (event === "PreToolUse" || event === "PostToolUse" || event === "PermissionRequest") group.matcher = "*";
+  if (event === "PreToolUse" || isPostTool(event) || event === "PermissionRequest") group.matcher = "*";
   const timeout = event === "PermissionRequest" ? PERMISSION_HOOK_TIMEOUT : 5;
   group.hooks = [{ type: "command", command: devHookCommand(event), timeout }];
   return group;
@@ -465,9 +475,9 @@ function tokenMatches(given, expected) {
 
 const cut = (v, max) => Array.from(v).slice(0, max).join("");
 
-/** The body limit of an event: wide for a `PermissionRequest`, and for a `PostToolUse` while its session has one held. */
+/** The body limit of an event: wide for a `PermissionRequest`, and for a `PostToolUse` / `PostToolUseFailure` while its session has one held. */
 export function devHookBodyLimit(event, sessionHasPending) {
-  return event === "PermissionRequest" || (event === "PostToolUse" && sessionHasPending)
+  return event === "PermissionRequest" || (isPostTool(event) && sessionHasPending)
     ? PERMISSION_MAX_BODY
     : MAX_HOOK_BODY;
 }
@@ -482,7 +492,7 @@ export function devHookBodyLimit(event, sessionHasPending) {
  * default it is the byte length of `body`. `limit` is the body limit of this
  * event (`devHookBodyLimit`).
  *
- * A `PostToolUse` also carries `call: { toolName, toolInput }` when its body
+ * A `PostToolUse` / `PostToolUseFailure` also carries `call: { toolName, toolInput }` when its body
  * has both (the hub compares it with the held requests). A `PermissionRequest`
  * carries `permission: { toolName, toolInput, cwd, summary }` and its status
  * event is built as Rust's: the tool name, and "<tool>: <summary>" as message.
@@ -535,7 +545,7 @@ export function devHookOutcome({ method, path, headers = {}, body, token, remote
   if (notificationType !== undefined) out.notificationType = notificationType;
   if (message !== undefined) out.message = message;
   const result = { status: 204, event: out };
-  if (event === "PostToolUse" && typeof value.tool_name === "string" && has(value, "tool_input")) {
+  if (isPostTool(event) && typeof value.tool_name === "string" && has(value, "tool_input")) {
     result.call = { toolName: value.tool_name, toolInput: value.tool_input };
   }
   return result;
@@ -930,9 +940,13 @@ export function createDevPermissionHub(sink) {
       if (decision !== "allow" && decision !== "deny") throw new Error(`unknown decision: ${decision}`);
       return hub.answer(requestId, decision, reason) ? "answered" : "notPending";
     },
-    /** A hook event of a session; `call` is `{ toolName, toolInput }` for a `PostToolUse`. */
+    /**
+     * A hook event of a session; `call` is `{ toolName, toolInput }` for a
+     * `PostToolUse` or a `PostToolUseFailure` (the tool ran and failed): both
+     * close the same call.
+     */
     onEvent(sessionId, event, call) {
-      if (event === "PostToolUse") {
+      if (isPostTool(event)) {
         if (!call) return;
         const input = devCanonical(call.toolInput);
         const i = held.findIndex(
@@ -989,7 +1003,9 @@ export function startDevPermissionTicker(hub, intervalMs = 1000) {
 /**
  * The `POST /hook` handler (`agent_hooks.rs`): answer first, then emit (a slow
  * stream must not hold the hook's curl), except a `PermissionRequest`, whose
- * status is emitted before it is held. A held request does not count against
+ * status is emitted before it is held, and not at all when another
+ * `PermissionRequest` hook is why it is not held (that hook may answer at
+ * once; Claude's `Notification` sets blocked when it does not). A held request does not count against
  * `maxConnections`; it ends with the hub's outcome, or the client closing
  * (`clientGone`, nothing written).
  *
@@ -1038,17 +1054,19 @@ export function createDevHookHandler({ token, hub, emit, configDir = () => null,
       if (outcome.event) deliver(outcome.event, outcome.call);
     };
     const permission = (out) => {
-      emit(out.event);
       const p = out.permission;
-      const holdable =
+      const fits =
         hub &&
         hub.isAttached() &&
         // Without a tool name there is nothing to show, nor to match a PostToolUse against.
         p.toolName !== "" &&
         p.toolName !== "AskUserQuestion" &&
-        p.toolName !== "ExitPlanMode" &&
-        !devHasForeignPermissionHookCached(configDir(), p.cwd);
-      const held = holdable ? hub.hold(out.event.sessionId, p.toolName, p.toolInput, p.summary, Date.now()) : null;
+        p.toolName !== "ExitPlanMode";
+      // The foreign hook is looked for last: only a request that would
+      // otherwise be held goes without its status.
+      const foreign = fits && devHasForeignPermissionHookCached(configDir(), p.cwd);
+      if (!foreign) emit(out.event);
+      const held = fits && !foreign ? hub.hold(out.event.sessionId, p.toolName, p.toolInput, p.summary, Date.now()) : null;
       if (!held) return write(204);
       uncount();
       let settled = false;

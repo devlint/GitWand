@@ -326,7 +326,8 @@ pub(crate) enum Outcome {
 
 struct Held {
     info: PermissionRequestInfo,
-    /// `canonical(tool_input)`, compared with the later `PostToolUse`.
+    /// `canonical(tool_input)`, compared with the later `PostToolUse` or
+    /// `PostToolUseFailure`.
     input: String,
     held_at: Instant,
     tx: mpsc::Sender<Outcome>,
@@ -526,10 +527,12 @@ impl PermissionHub {
         true
     }
 
-    /// A hook event of a session: the terminal answered, or moved on.
+    /// A hook event of a session: the terminal answered, or moved on. A tool
+    /// that ran (answered "Yes" in the terminal) ends with `PostToolUse`, or
+    /// `PostToolUseFailure` when it failed: both close the same call.
     pub(crate) fn on_event(&self, session_id: u64, event: &str, call: Option<(&str, &Value)>) {
         let wanted = match event {
-            "PostToolUse" => match call {
+            "PostToolUse" | "PostToolUseFailure" => match call {
                 Some((name, input)) => Some((name, canonical(input))),
                 None => return,
             },
@@ -1141,6 +1144,35 @@ mod tests {
         assert!(matches!(rx_b.try_recv().unwrap(), Outcome::NoDecision));
         assert!(rx_a.try_recv().is_err());
         assert_eq!(h.pending().len(), 1);
+    }
+
+    #[test]
+    fn post_tool_use_failure_closes_the_identical_call_too() {
+        let (h, events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let (a, _ra) = hold(&h, 1, "Bash", json!({"command":"rm x"}), t);
+        let (b, rx_b) = hold(&h, 1, "Bash", json!({"command":"ls"}), t);
+        h.on_event(1, "PostToolUseFailure", None);
+        h.on_event(
+            1,
+            "PostToolUseFailure",
+            Some(("Read", &json!({"command":"ls"}))),
+        );
+        h.on_event(
+            2,
+            "PostToolUseFailure",
+            Some(("Bash", &json!({"command":"ls"}))),
+        );
+        assert!(resolved(&events).is_empty());
+        h.on_event(
+            1,
+            "PostToolUseFailure",
+            Some(("Bash", &json!({"command":"ls"}))),
+        );
+        assert_eq!(resolved(&events), vec![(b, ResolvedBy::Terminal)]);
+        assert!(matches!(rx_b.try_recv().unwrap(), Outcome::NoDecision));
+        assert_eq!(h.pending()[0].request_id, a);
     }
 
     #[test]

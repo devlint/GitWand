@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 
 pub(crate) const MAX_BODY: usize = 64 * 1024;
 /// Body limit for `PermissionRequest` (a `Write` carries the whole file), and
-/// for `PostToolUse` while its session has a request held (its input is
-/// compared with the held ones).
+/// for `PostToolUse` / `PostToolUseFailure` while its session has a request
+/// held (its input is compared with the held ones).
 pub(crate) const PERMISSION_MAX_BODY: usize = 1024 * 1024;
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_MESSAGE_CHARS: usize = 500;
@@ -40,12 +40,15 @@ const MAX_CONNECTIONS: usize = 32;
 const HELD_POLL: Duration = Duration::from_millis(500);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(crate) const HOOK_EVENTS: [&str; 8] = [
+pub(crate) const HOOK_EVENTS: [&str; 9] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
     "PermissionRequest",
     "PostToolUse",
+    // A tool that ran and failed (an answer "Yes" in the terminal, then an
+    // error) sends this instead of `PostToolUse`.
+    "PostToolUseFailure",
     "Notification",
     "Stop",
     "SessionEnd",
@@ -275,7 +278,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx, guard: ConnGuard) {
         permission_request(stream, ctx, req, guard);
         return;
     }
-    let call = if req.event == "PostToolUse" {
+    let call = if is_post_tool(&req.event) {
         tool_call(&req.body)
     } else {
         None
@@ -286,9 +289,17 @@ fn handle(mut stream: TcpStream, ctx: &Ctx, guard: ConnGuard) {
     deliver(ctx, ev, call);
 }
 
+/// The events that end a tool call, carrying its `tool_name` and `tool_input`:
+/// `PostToolUse` when it succeeded, `PostToolUseFailure` when it failed (with
+/// `error` / `is_interrupt`). Observed on claude 2.1.334: their `tool_input`
+/// equals the `PermissionRequest`'s for Bash.
+pub(crate) fn is_post_tool(event: &str) -> bool {
+    matches!(event, "PostToolUse" | "PostToolUseFailure")
+}
+
 /// The status event to the sink, then to the hub: a later event of a session
-/// can prove its terminal answered (`PostToolUse` of the same call,
-/// `UserPromptSubmit`, `Stop`, `SessionEnd`).
+/// can prove its terminal answered (`PostToolUse` / `PostToolUseFailure` of the
+/// same call, `UserPromptSubmit`, `Stop`, `SessionEnd`).
 fn deliver(ctx: &Ctx, ev: AgentHookEvent, call: Option<(String, Value)>) {
     let (session_id, event) = (ev.session_id, ev.event.clone());
     (ctx.sink)(ev);
@@ -300,7 +311,7 @@ fn deliver(ctx: &Ctx, ev: AgentHookEvent, call: Option<(String, Value)>) {
 
 fn body_limit(event: &str, session_id: u64, hub: Option<&PermissionHub>) -> usize {
     let wide = event == "PermissionRequest"
-        || (event == "PostToolUse" && hub.is_some_and(|h| h.has_pending(session_id)));
+        || (is_post_tool(event) && hub.is_some_and(|h| h.has_pending(session_id)));
     if wide {
         PERMISSION_MAX_BODY
     } else {
@@ -328,6 +339,12 @@ fn status_event(req: &Request) -> AgentHookEvent {
 
 /// Emits the status (blocked, with "<tool>: <summary>"), then holds the
 /// request when a front answers permissions, else answers 204 at once.
+///
+/// With another `PermissionRequest` hook in the user's settings no status is
+/// emitted either: that hook may answer at once (an auto-approver), and a
+/// `blocked` for every call would notify "needs an answer" falsely. When it
+/// does not answer, Claude shows its dialog and sends `Notification`
+/// (`permission_prompt`), which sets `blocked` as without GitWand's hook.
 fn permission_request(mut stream: TcpStream, ctx: &Ctx, req: Request, guard: ConnGuard) {
     let tool = req
         .body
@@ -348,21 +365,22 @@ fn permission_request(mut stream: TcpStream, ctx: &Ctx, req: Request, guard: Con
     } else {
         format!("{tool}: {}", summary.text)
     };
-    (ctx.sink)(AgentHookEvent {
-        session_id: req.session_id,
-        event: req.event.clone(),
-        tool_name: (!tool.is_empty()).then(|| cut(&tool, MAX_FIELD_CHARS)),
-        notification_type: None,
-        message: Some(cut(&message, MAX_MESSAGE_CHARS)),
-    });
-    let held = ctx
-        .hub
-        .get()
-        .filter(|hub| holdable(ctx, hub, &tool, cwd.as_deref()))
-        .and_then(|hub| {
-            hub.hold(req.session_id, &tool, input, summary, Instant::now())
-                .map(|held| (hub, held))
+    let holding = holding(ctx, &tool, cwd.as_deref());
+    if !matches!(holding, Holding::Foreign) {
+        (ctx.sink)(AgentHookEvent {
+            session_id: req.session_id,
+            event: req.event.clone(),
+            tool_name: (!tool.is_empty()).then(|| cut(&tool, MAX_FIELD_CHARS)),
+            notification_type: None,
+            message: Some(cut(&message, MAX_MESSAGE_CHARS)),
         });
+    }
+    let held = match holding {
+        Holding::Hold(hub) => hub
+            .hold(req.session_id, &tool, input, summary, Instant::now())
+            .map(|held| (hub, held)),
+        Holding::Foreign | Holding::No => None,
+    };
     let Some((hub, (request_id, rx))) = held else {
         respond(&mut stream, "204 No Content");
         return;
@@ -377,16 +395,36 @@ fn permission_request(mut stream: TcpStream, ctx: &Ctx, req: Request, guard: Con
     }
 }
 
-/// Whether a `PermissionRequest` may be held: a front answers permissions,
-/// the tool is one Allow / Deny fits, and no other `PermissionRequest` hook
-/// would wait behind ours.
-fn holdable(ctx: &Ctx, hub: &PermissionHub, tool: &str, cwd: Option<&Path>) -> bool {
-    hub.is_attached()
+/// Whether a `PermissionRequest` may be held.
+enum Holding<'a> {
+    /// A front answers permissions, the tool is one Allow / Deny fits, and no
+    /// other `PermissionRequest` hook would wait behind ours.
+    Hold(&'a PermissionHub),
+    /// Holdable but for another `PermissionRequest` hook: not held, and no
+    /// status emitted (see `permission_request`).
+    Foreign,
+    /// Not held for another reason: the status is emitted as always.
+    No,
+}
+
+/// The checks in order; the foreign hook is looked for last, so only a
+/// request that would otherwise be held reads as `Foreign`.
+fn holding<'a>(ctx: &'a Ctx, tool: &str, cwd: Option<&Path>) -> Holding<'a> {
+    let Some(hub) = ctx.hub.get() else {
+        return Holding::No;
+    };
+    let fits = hub.is_attached()
         // Without a tool name there is nothing to show, nor to match a
         // `PostToolUse` against.
         && !tool.is_empty()
-        && !matches!(tool, "AskUserQuestion" | "ExitPlanMode")
-        && !has_foreign_permission_hook_cached((ctx.config_dir)().as_deref(), cwd)
+        && !matches!(tool, "AskUserQuestion" | "ExitPlanMode");
+    if !fits {
+        Holding::No
+    } else if has_foreign_permission_hook_cached((ctx.config_dir)().as_deref(), cwd) {
+        Holding::Foreign
+    } else {
+        Holding::Hold(hub)
+    }
 }
 
 enum HeldEnd {
@@ -1198,11 +1236,13 @@ mod tests {
         std::fs::write(p.cfg.0.join("settings.json"), foreign).unwrap();
         let res = send(p.s.port, &perm_raw(&p.s.token, 1, BASH_NPM));
         assert!(res.starts_with("HTTP/1.1 204"), "{res}");
-        assert_eq!(
-            p.rx.recv_timeout(SECS_2).unwrap().event,
-            "PermissionRequest"
-        );
+        // No status either: the user's hook may have answered it already.
+        assert!(p.rx.recv_timeout(Duration::from_millis(300)).is_err());
         assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+        // Other events of the session still reach the sink.
+        let stop = post(p.s.port, "/hook", Some(&p.s.token), "1", "Stop", "{}");
+        assert!(stop.starts_with("HTTP/1.1 204"), "{stop}");
+        assert_eq!(p.rx.recv_timeout(SECS_2).unwrap().event, "Stop");
 
         // In the project of the request's `cwd`.
         let p = perm_server();
@@ -1216,6 +1256,7 @@ mod tests {
         );
         let res = send(p.s.port, &perm_raw(&p.s.token, 1, &body));
         assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        assert!(p.rx.recv_timeout(Duration::from_millis(300)).is_err());
         assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
 
         // The same project without the foreign hook: held.
@@ -1226,11 +1267,102 @@ mod tests {
         );
         let held = send_async(p.s.port, perm_raw(&p.s.token, 1, &body));
         let id = added_id(&p.perm);
+        assert_eq!(
+            p.rx.recv_timeout(SECS_2).unwrap().event,
+            "PermissionRequest"
+        );
         p.hub.answer(&id, Decision::Allow);
         assert!(held
             .recv_timeout(SECS_2)
             .unwrap()
             .starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn a_foreign_hook_keeps_the_status_when_not_held_for_another_reason() {
+        let foreign = r#"{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"my-hook.sh"}]}]}}"#;
+        let p = perm_server();
+        std::fs::write(p.cfg.0.join("settings.json"), foreign).unwrap();
+        // No front attached: the status goes out as without the foreign hook.
+        let res = send(p.s.port, &perm_raw(&p.s.token, 1, BASH_NPM));
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        assert_eq!(
+            p.rx.recv_timeout(SECS_2).unwrap().event,
+            "PermissionRequest"
+        );
+        // Attached, but a tool Allow / Deny does not fit: same.
+        p.hub.attach();
+        let body = r#"{"tool_name":"AskUserQuestion","tool_input":{}}"#;
+        let res = send(p.s.port, &perm_raw(&p.s.token, 1, body));
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        assert_eq!(
+            p.rx.recv_timeout(SECS_2).unwrap().event,
+            "PermissionRequest"
+        );
+        assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn post_tool_use_failure_releases_with_204() {
+        let p = perm_server();
+        p.hub.attach();
+        let held = send_async(
+            p.s.port,
+            perm_raw(
+                &p.s.token,
+                8,
+                r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#,
+            ),
+        );
+        let id = added_id(&p.perm);
+        // Over 64 KiB: the wide limit applies while the session has one held.
+        let big = "x".repeat(200 * 1024);
+        let body = format!(
+            r#"{{"tool_name":"Bash","tool_input":{{"command":"ls"}},"error":"{big}","is_interrupt":false}}"#
+        );
+        let res = post(
+            p.s.port,
+            "/hook",
+            Some(&p.s.token),
+            "8",
+            "PostToolUseFailure",
+            &body,
+        );
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        let held = held.recv_timeout(SECS_2).unwrap();
+        assert!(held.starts_with("HTTP/1.1 204"), "{held}");
+        assert_eq!(
+            p.perm.recv_timeout(SECS_2).unwrap(),
+            PermissionEvent::Resolved {
+                request_id: id,
+                by: ResolvedBy::Terminal
+            }
+        );
+        let ev = p.rx.recv_timeout(SECS_2).unwrap();
+        assert_eq!(ev.event, "PermissionRequest");
+        let ev = p.rx.recv_timeout(SECS_2).unwrap();
+        assert_eq!(
+            (ev.event.as_str(), ev.tool_name.as_deref()),
+            ("PostToolUseFailure", Some("Bash"))
+        );
+    }
+
+    #[test]
+    fn post_tool_use_failure_over_64k_without_pending_is_413_headers_only() {
+        let p = perm_server();
+        p.hub.attach();
+        let raw = format!(
+            "POST /hook HTTP/1.1\r\nAuthorization: Bearer {}\r\nX-GitWand-Session: 4\r\n\
+             X-GitWand-Event: PostToolUseFailure\r\nContent-Length: 65537\r\n\r\n",
+            p.s.token
+        );
+        let res = send(p.s.port, &raw);
+        assert!(res.starts_with("HTTP/1.1 413"), "{res}");
+        let ev = p.rx.recv_timeout(SECS_2).unwrap();
+        assert_eq!(
+            (ev.event.as_str(), ev.tool_name),
+            ("PostToolUseFailure", None)
+        );
     }
 
     #[test]
