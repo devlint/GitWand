@@ -52,7 +52,7 @@ describe("startAgentNotifications", () => {
     change(t, "working", "yourTurn", { event: "UserPromptSubmit" });
     change(t, "yourTurn", "working");
     expect(notify).toHaveBeenCalledTimes(2);
-    expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code finished", "");
+    expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code finished", tw("notify.yourTurnBody"));
   });
 
   it("stays quiet when focused on yourTurn, off, from a title, for an exited or unknown task", () => {
@@ -69,6 +69,12 @@ describe("startAgentNotifications", () => {
     change(tab("working", false), "blocked", "working", { event: "Notification" });
     listener!({ scope: "/other", tab: tab("blocked"), prev: "working", event: { event: "Notification" } });
     expect(c.notify).not.toHaveBeenCalled();
+  });
+
+  it("blocked on the shown task in a focused window stays quiet", () => {
+    const { notify } = setup({ shown: "/wt", focused: true });
+    change(tab("working"), "blocked", "working", { event: "Notification", message: "Allow Bash?" });
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("stop unsubscribes", () => {

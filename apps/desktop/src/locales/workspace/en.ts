@@ -56,6 +56,7 @@ const en = {
   "notify.blocked": "{0} — Claude Code needs an answer",
   "notify.yourTurn": "{0} — Claude Code finished",
   "notify.blockedBody": "It is waiting for you in its terminal.",
+  "notify.yourTurnBody": "It finished its turn and is waiting for you.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

@@ -7,6 +7,7 @@ export type NotifyKind = "blocked" | "yourTurn";
  * changes count (a title or a process exit never notifies); a waiting episode
  * notifies once (`notified`); `blocked` is skipped only when the task is on
  * screen in a focused window; `yourTurn` only when the window is not focused.
+ * `prev` is part of the signature but the rule does not use it.
  */
 export function notificationFor(
   c: { prev: AgentStatus; next: AgentStatus; source: StatusSource | null },

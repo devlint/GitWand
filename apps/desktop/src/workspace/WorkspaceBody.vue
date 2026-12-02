@@ -14,6 +14,7 @@ import { useUpdateCheck } from "../composables/useUpdateCheck";
 import { usePrActivityNotifications } from "../composables/usePrActivityNotifications";
 import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
+import { osNotify } from "../composables/useOsNotification";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -30,6 +31,7 @@ import { tw } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskLabel } from "./taskLabel";
+import { startAgentNotifications } from "./useAgentAttention";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
@@ -399,34 +401,21 @@ usePrActivityNotifications({
 });
 const { entries: logEntries } = useLogs();
 
-// OS notifications when a Claude Code session waits (blocked, your turn). Lazy:
-// the agent status module stays out of the main chunk.
-let stopAgentNotifications: (() => void) | null = null;
-let attentionUnmounted = false;
-onMounted(async () => {
-  const [{ startAgentNotifications }, { osNotify }] = await Promise.all([
-    import("./useAgentAttention"),
-    import("../composables/useOsNotification"),
-  ]);
-  if (attentionUnmounted) return;
-  stopAgentNotifications = startAgentNotifications({
-    label: (scope) => {
-      for (const g of groups.value) {
-        const task = g.tasks.find((t) => t.path === scope);
-        if (task) return taskLabel(task);
-      }
-      return null;
-    },
-    shownScope: () => selectedPath.value,
-    enabled: () => settings.value.notifications,
-    focused: () => document.hasFocus(),
-    notify: (title, body) => void osNotify(title, body),
-  });
+// OS notifications when a Claude Code session waits (blocked, your turn).
+const stopAgentNotifications = startAgentNotifications({
+  label: (scope) => {
+    for (const g of groups.value) {
+      const task = g.tasks.find((t) => t.path === scope);
+      if (task) return taskLabel(task);
+    }
+    return null;
+  },
+  shownScope: () => selectedPath.value,
+  enabled: () => settings.value.notifications,
+  focused: () => document.hasFocus(),
+  notify: (title, body) => void osNotify(title, body),
 });
-onBeforeUnmount(() => {
-  attentionUnmounted = true;
-  stopAgentNotifications?.();
-});
+onBeforeUnmount(stopAgentNotifications);
 
 // The native menu (macOS, Tauri): without it Tauri's default one closes the window on Cmd+W.
 useWorkspaceMenu({

@@ -49,6 +49,7 @@ const dict: Record<WorkspaceKey, string> = {
   "notify.blocked": "{0} — Claude Code 需要你的回答",
   "notify.yourTurn": "{0} — Claude Code 已完成",
   "notify.blockedBody": "它正在终端中等待你。",
+  "notify.yourTurnBody": "它已完成本轮操作，正在等待你。",
 };
 
 export default dict;

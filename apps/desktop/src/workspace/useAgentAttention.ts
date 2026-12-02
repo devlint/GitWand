@@ -1,6 +1,6 @@
 // OS notifications for agent status: a Claude Code session that waits while
-// its task is out of sight or the window is in the background. Lazy: imported
-// dynamically by WorkspaceBody, since useAgentStatus stays out of the main chunk.
+// its task is out of sight or the window is in the background. Imported by
+// WorkspaceBody (a lazy chunk), never by the main chunk.
 import { onStatusChange } from "../composables/useAgentStatus";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import { tw } from "../utils/workspaceStrings";
@@ -37,7 +37,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     const label = deps.label(c.scope);
     if (label === null) return;
     notified.set(c.tab, true);
-    const body = kind === "blocked" ? c.event?.message || tw("notify.blockedBody") : "";
+    const body = kind === "blocked" ? c.event?.message || tw("notify.blockedBody") : tw("notify.yourTurnBody");
     deps.notify(tw(kind === "blocked" ? "notify.blocked" : "notify.yourTurn", label), body);
   });
 }
