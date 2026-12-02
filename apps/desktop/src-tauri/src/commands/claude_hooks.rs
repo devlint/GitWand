@@ -659,10 +659,12 @@ mod tests {
     }
 
     #[test]
-    fn config_dir_ignores_home_and_userprofile_vars() {
-        // Claude Code resolves the home as Node's os.homedir() does; the
-        // caller passes `dirs::home_dir()`. A HOME or USERPROFILE that says
-        // otherwise (Git Bash's HOME on Windows) must not move the file.
+    fn config_dir_uses_the_given_home() {
+        // The home comes from the caller only (`real_config_dir` passes
+        // `dirs::home_dir()`, as Claude Code uses os.homedir()); `config_dir`
+        // reads nothing but CLAUDE_CONFIG_DIR from the environment, so a HOME
+        // or USERPROFILE there (Git Bash's HOME on Windows) changes nothing.
+        // `real_config_dir` itself is not covered here.
         let env = |k: &str| match k {
             "HOME" => Some("/c/Users/me/bash-home".to_string()),
             "USERPROFILE" => Some(r"C:\Users\other".to_string()),

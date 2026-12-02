@@ -140,24 +140,28 @@ describe("createClaudeHooksConsent", () => {
     warn.mockRestore();
   });
 
-  it("a successful install from the banner keeps a restart note until closed", async () => {
+  it("a successful install from the banner keeps a restart note, in that tab only, until closed", async () => {
+    const at = { scope: "/r/a", tabId: 3 };
     const ok = make("absent");
     await ok.consent.refreshOnStart();
-    expect(ok.consent.installedNow.value).toBe(false);
-    await ok.consent.install();
-    expect(ok.consent.installedNow.value).toBe(true);
+    expect(ok.consent.installedNoteFor("/r/a", 3)).toBe(false);
+    await ok.consent.install(at);
+    expect(ok.consent.installedNoteFor("/r/a", 3)).toBe(true);
+    // Another task, or another tab of the same task, does not show it.
+    expect(ok.consent.installedNoteFor("/r/b", 3)).toBe(false);
+    expect(ok.consent.installedNoteFor("/r/a", 4)).toBe(false);
     ok.consent.closeInstalled();
-    expect(ok.consent.installedNow.value).toBe(false);
+    expect(ok.consent.installedNoteFor("/r/a", 3)).toBe(false);
 
     const failing = make("absent");
     failing.install.mockRejectedValueOnce(new Error("locked"));
     await failing.consent.refreshOnStart();
-    await failing.consent.install();
-    expect(failing.consent.installedNow.value).toBe(false);
+    await failing.consent.install(at);
+    expect(failing.consent.installedNoteFor("/r/a", 3)).toBe(false);
 
     const silent = make("outdated");
     await silent.consent.refreshOnStart();
-    expect(silent.consent.installedNow.value).toBe(false);
+    expect(silent.consent.installedAt.value).toBeNull();
   });
 
   it("warns when the silent update fails", async () => {

@@ -55,10 +55,10 @@ export function createClaudeHooksConsent(deps: {
   const busy = ref(false);
   const dismissed = ref(false);
   /**
-   * Set by an install the user asked for: the banner stays to say that Claude
-   * Code reads its hooks at startup (running sessions must be restarted).
+   * The tab whose banner installed the hooks: that banner stays to say that
+   * Claude Code reads its hooks at startup (running sessions must be restarted).
    */
-  const installedNow = ref(false);
+  const installedAt: Ref<{ scope: string; tabId: number } | null> = ref(null);
   const neverFlag = ref(false);
   try {
     neverFlag.value = deps.storage.getItem(NEVER_KEY) === "1";
@@ -92,12 +92,18 @@ export function createClaudeHooksConsent(deps: {
     }
   }
 
-  async function install() {
-    if (await write()) installedNow.value = true;
+  /** `at`: the tab whose banner asked; the restart note shows there only. */
+  async function install(at?: { scope: string; tabId: number }) {
+    if ((await write()) && at) installedAt.value = { scope: at.scope, tabId: at.tabId };
+  }
+
+  function installedNoteFor(scope: string, tabId: number): boolean {
+    const at = installedAt.value;
+    return at !== null && at.scope === scope && at.tabId === tabId;
   }
 
   function closeInstalled() {
-    installedNow.value = false;
+    installedAt.value = null;
   }
 
   function notNow() {
@@ -152,7 +158,7 @@ export function createClaudeHooksConsent(deps: {
     else rememberRefreshed(hash);
   }
 
-  return { status, error, busy, installedNow, offerFor, install, closeInstalled, notNow, never, setNever, refreshOnStart };
+  return { status, error, busy, installedAt, installedNoteFor, offerFor, install, closeInstalled, notNow, never, setNever, refreshOnStart };
 }
 
 let instance: ReturnType<typeof createClaudeHooksConsent> | null = null;

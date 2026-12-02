@@ -116,13 +116,28 @@ const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(sel
 
 // ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
 const hooksConsent = useClaudeHooksConsent();
-const showHooksBanner = computed(() => {
+/** The selected task's active tab, where the banner speaks. */
+const hooksTab = computed(() => {
   const path = selectedPath.value;
-  if (path === null) return false;
+  if (path === null) return null;
   const id = sessions.activeTabId(path);
   const tab = id === null ? undefined : tabsOf(path).find((x) => x.id === id);
-  return !!tab && (hooksConsent.installedNow.value || hooksConsent.offerFor(tab));
+  return tab ? { path, tab } : null;
 });
+/** The restart note after an install, in the tab where Install was clicked only. */
+const hooksNoteHere = computed(() => {
+  const at = hooksTab.value;
+  return at !== null && hooksConsent.installedNoteFor(at.path, at.tab.id);
+});
+const showHooksBanner = computed(() => {
+  const at = hooksTab.value;
+  return at !== null && (hooksNoteHere.value || hooksConsent.offerFor(at.tab));
+});
+/** Install, remembering the tab whose banner asked. */
+function installHooks() {
+  const at = hooksTab.value;
+  return hooksConsent.install(at ? { scope: at.path, tabId: at.tab.id } : undefined);
+}
 onMounted(() => void hooksConsent.refreshOnStart());
 /** The banner closing leaves the focus nowhere: the selected task's terminal takes it back. */
 async function afterHooksChoice(choose: () => void | Promise<void>) {
@@ -130,7 +145,7 @@ async function afterHooksChoice(choose: () => void | Promise<void>) {
   await choose();
   await nextTick();
   // Installed: the banner now says to restart running sessions; its OK takes the focus.
-  if (hooksConsent.installedNow.value) {
+  if (hooksNoteHere.value) {
     document.querySelector<HTMLElement>(".ws-hooks__ok")?.focus();
     return;
   }
@@ -556,8 +571,8 @@ async function backToClassic() {
           :status="hooksConsent.status.value"
           :error="hooksConsent.error.value"
           :busy="hooksConsent.busy.value"
-          :done="hooksConsent.installedNow.value"
-          @install="afterHooksChoice(hooksConsent.install)"
+          :done="hooksNoteHere"
+          @install="afterHooksChoice(installHooks)"
           @close="afterHooksChoice(hooksConsent.closeInstalled)"
           @not-now="afterHooksChoice(hooksConsent.notNow)"
           @never="afterHooksChoice(hooksConsent.never)"
