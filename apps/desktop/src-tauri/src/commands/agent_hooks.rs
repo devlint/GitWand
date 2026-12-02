@@ -6,7 +6,7 @@
 //! `AgentHookEvent` to its sink (the app emits `agent-hook` to the front).
 
 use serde::Serialize;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -155,11 +155,14 @@ fn handle(mut stream: TcpStream, token: &str, sink: &dyn Fn(AgentHookEvent)) {
     }
     let deadline = Instant::now() + READ_TIMEOUT;
     let (status, event) = match process(&mut stream, token, deadline) {
-        Ok(ev) => ("204 No Content", Some(ev)),
+        Ok(ev) => (Some("204 No Content"), Some(ev)),
         Err(Rejected { status, event }) => (status, event),
     };
-    // Answer first: the sink must not delay the hook's curl.
-    respond(&mut stream, status);
+    // Answer first: the sink must not delay the hook's curl. No status means
+    // the peer is gone: just drop the connection.
+    if let Some(status) = status {
+        respond(&mut stream, status);
+    }
     if let Some(ev) = event {
         sink(ev);
     }
@@ -169,29 +172,59 @@ fn handle(mut stream: TcpStream, token: &str, sink: &dyn Fn(AgentHookEvent)) {
 /// authenticated but the body was not usable (too large): the front still
 /// learns the transition from the headers alone.
 struct Rejected {
-    status: &'static str,
+    status: Option<&'static str>,
     event: Option<AgentHookEvent>,
 }
 
 impl From<&'static str> for Rejected {
     fn from(status: &'static str) -> Self {
         Rejected {
-            status,
+            status: Some(status),
             event: None,
         }
     }
 }
 
-/// One read bounded by the overall deadline; None when spent, closed or failed.
-fn read_before(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> Option<usize> {
-    let remaining = deadline.checked_duration_since(Instant::now())?;
-    if remaining.is_zero() {
-        return None;
+/// Why a bounded read produced no data.
+enum ReadEnd {
+    /// The overall deadline is spent (or the socket timed out).
+    Timeout,
+    /// The peer closed or the read failed: nothing to answer.
+    Closed,
+}
+
+impl From<ReadEnd> for Rejected {
+    fn from(end: ReadEnd) -> Self {
+        match end {
+            ReadEnd::Timeout => "408 Request Timeout".into(),
+            ReadEnd::Closed => Rejected {
+                status: None,
+                event: None,
+            },
+        }
     }
-    stream.set_read_timeout(Some(remaining)).ok()?;
+}
+
+/// One read bounded by the overall deadline.
+fn read_before(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    deadline: Instant,
+) -> Result<usize, ReadEnd> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or(ReadEnd::Timeout)?;
+    stream
+        .set_read_timeout(Some(remaining))
+        .map_err(|_| ReadEnd::Closed)?;
     match stream.read(buf) {
-        Ok(0) | Err(_) => None,
-        Ok(n) => Some(n),
+        Ok(0) => Err(ReadEnd::Closed),
+        Ok(n) => Ok(n),
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            Err(ReadEnd::Timeout)
+        }
+        Err(_) => Err(ReadEnd::Closed),
     }
 }
 
@@ -223,8 +256,8 @@ fn process(
             return Err("431 Request Header Fields Too Large".into());
         }
         match read_before(stream, &mut chunk, deadline) {
-            None => return Err("408 Request Timeout".into()),
-            Some(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(end) => return Err(end.into()),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     };
     let head =
@@ -267,7 +300,7 @@ fn process(
         // Authenticated, so the transition is real; the body (a tool's input
         // or response) is never read.
         return Err(Rejected {
-            status: "413 Payload Too Large",
+            status: Some("413 Payload Too Large"),
             event: Some(AgentHookEvent {
                 session_id,
                 event,
@@ -283,8 +316,8 @@ fn process(
     }
     while body.len() < len {
         match read_before(stream, &mut chunk, deadline) {
-            None => return Err("408 Request Timeout".into()),
-            Some(n) => body.extend_from_slice(&chunk[..n.min(len - body.len())]),
+            Err(end) => return Err(end.into()),
+            Ok(n) => body.extend_from_slice(&chunk[..n.min(len - body.len())]),
         }
     }
     let value: serde_json::Value =
@@ -521,11 +554,16 @@ mod tests {
             .set_read_timeout(Some(Duration::from_millis(1000)))
             .unwrap();
         let mut b = [0u8; 16];
-        assert!(matches!(extra.read(&mut b), Ok(0) | Err(_)));
-        assert!(
-            !matches!(extra.read(&mut b), Ok(n) if n > 0),
-            "unexpected reply"
-        );
+        // Closed by the server: EOF or a reset. A timeout means it was NOT dropped.
+        match extra.read(&mut b) {
+            Ok(0) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+                ) => {}
+            other => panic!("over-cap connection was not dropped: {other:?}"),
+        }
         drop(held);
         // Slots free up again: a real request now works.
         std::thread::sleep(Duration::from_millis(300));
