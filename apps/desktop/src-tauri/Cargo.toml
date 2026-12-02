@@ -115,6 +115,9 @@ tauri-plugin-aptabase = { version = "1.0.0", optional = true }
 # Anonymous install ID generation (v4 random UUID, stored on first launch).
 uuid = { version = "1", features = ["v4"] }
 
+# Random bearer token for the loopback agent-hook endpoint (already compiled via uuid).
+getrandom = "0.4"
+
 # Secrets scanner (v3.5.0) — linear-time regex engine (no catastrophic
 # backtracking), a security plus since it also compiles user-supplied
 # patterns from `.gitwandrc`. Mirrored by a pure-RegExp TS engine in

@@ -344,6 +344,13 @@ pub(crate) fn spawn_session(
         cmd.env(k, v);
     }
 
+    // The id is allocated before the spawn: the hook endpoint needs it in the
+    // child's environment. A failed spawn wastes an id, which stays unique.
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    for (k, v) in super::agent_hooks::hook_env(id) {
+        cmd.env(k, v);
+    }
+
     let mut child = pair
         .slave
         .spawn_command(cmd)
@@ -370,7 +377,6 @@ pub(crate) fn spawn_session(
         }
     };
 
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     let leader = child.process_id();
     if let Some(pid) = leader {
         record_spawned(pid, &spec.cwd);
@@ -973,6 +979,49 @@ mod tests {
         let (out, code) = run("env", sh("printf %s \"$GITWAND_WORKTREE_NAME\""), env);
         assert!(out.contains("fix login"), "output: {out:?}");
         assert_eq!(code, Some(0));
+    }
+
+    #[test]
+    fn session_env_carries_the_hook_variables() {
+        let (port, token) = crate::commands::agent_hooks::ensure_global_for_tests();
+        let dir = scratch_dir("hook-env");
+        let out = Arc::new(Mutex::new(String::new()));
+        let sink = Arc::clone(&out);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let id = spawn_session(
+            spec(
+                &dir,
+                sh("printf '%s|%s|%s' \"$GITWAND_SESSION\" \"$GITWAND_HOOK_URL\" \"$GITWAND_HOOK_TOKEN\""),
+                HashMap::new(),
+            ),
+            Box::new(move |c| {
+                sink.lock().unwrap().push_str(&c);
+                true
+            }),
+            Box::new(move |code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
+        let out = out.lock().unwrap().clone();
+        assert!(
+            out.contains(&format!("{id}|http://127.0.0.1:{port}/hook|{token}")),
+            "output: {out:?}"
+        );
+    }
+
+    #[test]
+    fn callers_cannot_set_the_hook_variables() {
+        let dir = scratch_dir("hook-env-refused");
+        let env = HashMap::from([("GITWAND_HOOK_URL".to_string(), "http://evil".to_string())]);
+        let err = spawn_session(
+            spec(&dir, sh("true"), env),
+            Box::new(|_| true),
+            Box::new(|_| {}),
+        )
+        .unwrap_err();
+        assert!(err.contains("GITWAND_HOOK_URL"), "{err}");
     }
 
     #[test]

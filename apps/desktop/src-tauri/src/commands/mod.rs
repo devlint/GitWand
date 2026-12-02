@@ -1,3 +1,4 @@
+pub(crate) mod agent_hooks;
 pub(crate) mod ai;
 pub(crate) mod ai_http;
 pub(crate) mod azure;

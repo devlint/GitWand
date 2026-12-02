@@ -958,6 +958,18 @@ pub fn run() {
                 );
             }
 
+            // Loopback endpoint Claude Code hooks post agent status events to.
+            // Non-fatal: without it terminals just get no hook environment.
+            {
+                let hook_handle = app.handle().clone();
+                match commands::agent_hooks::bind(move |ev| {
+                    let _ = hook_handle.emit("agent-hook", ev);
+                }) {
+                    Ok(server) => commands::agent_hooks::install_global(server),
+                    Err(e) => eprintln!("[gitwand] agent hook endpoint not started: {}", e),
+                }
+            }
+
             // Anonymous launch telemetry via Aptabase — fire-and-forget.
             // Replaced Umami: Umami Cloud filters non-browser User-Agents and
             // silently dropped every event (HTTP 200 + `{"beep":"boop"}` decoy,
