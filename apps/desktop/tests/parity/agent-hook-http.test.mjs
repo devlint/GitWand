@@ -76,15 +76,14 @@ describe("hook endpoint over HTTP", () => {
     expect(ok.headers.get("content-type")).toContain("text/event-stream");
     // The server instance comes first: a front that sees it change knows its
     // session ids are stale (dev-server restarted).
-    const reader = ok.body.getReader();
-    let text = "";
-    while (!/event: instance\ndata: [0-9a-f]+\n\n/.test(text)) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      text += new TextDecoder().decode(value);
+    const stream = sse(ok);
+    try {
+      const first = await stream.next("the first frame", () => true);
+      expect(first.event).toBe("instance");
+      expect(first.raw).toMatch(/^[0-9a-f]{16}$/);
+    } finally {
+      await stream.close();
     }
-    expect(text).toMatch(/event: instance\ndata: [0-9a-f]{16}\n\n/);
-    await reader.cancel();
   });
 });
 
@@ -149,7 +148,8 @@ async function waitFor(what, cond, ms = WAIT_MS) {
 
 /**
  * Reads an SSE response as it comes: `next(what, pred)` resolves with the
- * first frame (`{ event, data }`, `data` parsed as JSON when it can be)
+ * first frame (`{ event, raw, data }`: `raw` the data text, `data` it parsed
+ * as JSON when it can be)
  * matching `pred` that this reader has not handed out yet, and rejects after
  * `WAIT_MS`.
  */
@@ -181,7 +181,7 @@ function sse(res) {
         } catch {
           // Not JSON (the instance id): kept as text.
         }
-        frames.push({ event, data: parsed });
+        frames.push({ event, raw: data.join("\n"), data: parsed });
       }
     }
   })().catch(() => {});
@@ -212,11 +212,13 @@ describe("a permission request end to end (dev PTY, real hook command, routes, e
    */
   async function withSession(body) {
     const cwd = mkdtempSync(join(tmpdir(), "gw-perm-e2e-"));
-    const events = sse(await dev.fetch("/api/agent-hook-events"));
-    const term = sse(
-      await dev.fetch(`/api/terminal-open?cwd=${encodeURIComponent(cwd)}&shell=/bin/sh&cols=200&rows=50`),
-    );
+    let events = null;
+    let term = null;
     try {
+      events = sse(await dev.fetch("/api/agent-hook-events"));
+      term = sse(
+        await dev.fetch(`/api/terminal-open?cwd=${encodeURIComponent(cwd)}&shell=/bin/sh&cols=200&rows=50`),
+      );
       const id = (await term.next("the PTY id", (f) => typeof f.data?.id === "number")).data.id;
       expect((await post("/api/agent-permissions-attach")).status).toBe(200);
       // The hook runs under `sh -c`, as Claude Code runs it (its `exit 0` must
@@ -232,9 +234,10 @@ describe("a permission request end to end (dev PTY, real hook command, routes, e
       const output = () => term.frames.map((f) => f.data?.chunk ?? "").join("");
       await body({ id, events, run, output });
     } finally {
-      await post("/api/agent-permissions-detach");
-      await term.close();
-      await events.close();
+      // Each step on its own: a failed one must not skip the next.
+      await post("/api/agent-permissions-detach").catch(() => {});
+      await term?.close().catch(() => {});
+      await events?.close().catch(() => {});
       rmSync(cwd, { recursive: true, force: true });
     }
   }
