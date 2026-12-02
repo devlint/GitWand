@@ -1401,8 +1401,10 @@ mod tests {
         // Every held request has given its slot back.
         wait_until("held requests to leave the count", || active() == 0);
         // 32 idle connections fill every slot while the 16 are held: each is
-        // counted at accept, and stays open (it never sends, the read deadline
-        // is 2 s).
+        // counted at accept, and stays open while it sends nothing, until the
+        // read deadline (`READ_TIMEOUT`, 2 s from its accept; a constant, not
+        // a `bind_with` seam). That is the only time bound here: the count is
+        // awaited, then the 33rd connects at once, far inside those 2 s.
         let idle: Vec<TcpStream> = (0..MAX_CONNECTIONS)
             .map(|_| TcpStream::connect(("127.0.0.1", p.s.port)).unwrap())
             .collect();

@@ -6,6 +6,7 @@
  * unit tests); needs a port, so it runs with the parity suite.
  */
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
+import { spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,10 +133,25 @@ describe("permission routes over HTTP", () => {
   });
 });
 
+/** How long one wait of the end-to-end tests may take: well under the 20 s test timeout, so cleanup runs. */
+const WAIT_MS = 8_000;
+
+/** Resolves once `cond()` holds; rejects after `ms`, naming `what`. */
+async function waitFor(what, cond, ms = WAIT_MS) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const v = cond();
+    if (v) return v;
+    if (Date.now() > deadline) throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 /**
- * Reads an SSE response as it comes: `next(pred)` resolves with the first
- * frame (`{ event, data }`, `data` parsed as JSON when it can be) matching
- * `pred` that this reader has not handed out yet.
+ * Reads an SSE response as it comes: `next(what, pred)` resolves with the
+ * first frame (`{ event, data }`, `data` parsed as JSON when it can be)
+ * matching `pred` that this reader has not handed out yet, and rejects after
+ * `WAIT_MS`.
  */
 function sse(res) {
   const reader = res.body.getReader();
@@ -170,36 +186,39 @@ function sse(res) {
     }
   })().catch(() => {});
   return {
-    async next(pred) {
-      for (;;) {
-        const k = frames.findIndex((f, j) => j >= used && pred(f));
-        if (k !== -1) {
-          used = k + 1;
-          return frames[k];
-        }
-        await new Promise((r) => setTimeout(r, 20));
-      }
+    async next(what, pred) {
+      const k = await waitFor(what, () => {
+        const i = frames.findIndex((f, j) => j >= used && pred(f));
+        return i === -1 ? 0 : i + 1;
+      });
+      used = k;
+      return frames[k - 1];
     },
     frames,
     close: () => reader.cancel().then(() => pump),
   };
 }
 
+const hasNohup = spawnSync("sh", ["-c", "command -v nohup"]).status === 0;
+
 describe("a permission request end to end (dev PTY, real hook command, routes, event stream)", () => {
   const post = (route, body) =>
     dev.fetch(route, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) });
   const isPerm = (kind) => (f) => f.event === "permission" && f.data.kind === kind;
 
-  it("held, shown on the stream, allowed through the route; a PTY exit releases the next one", async () => {
+  /**
+   * Opens the event stream and a dev PTY (`/bin/sh`), attaches, runs `body`,
+   * and always detaches and closes both, even when a wait timed out.
+   */
+  async function withSession(body) {
     const cwd = mkdtempSync(join(tmpdir(), "gw-perm-e2e-"));
     const events = sse(await dev.fetch("/api/agent-hook-events"));
     const term = sse(
       await dev.fetch(`/api/terminal-open?cwd=${encodeURIComponent(cwd)}&shell=/bin/sh&cols=200&rows=50`),
     );
     try {
-      const id = (await term.next((f) => typeof f.data?.id === "number")).data.id;
+      const id = (await term.next("the PTY id", (f) => typeof f.data?.id === "number")).data.id;
       expect((await post("/api/agent-permissions-attach")).status).toBe(200);
-      const output = () => term.frames.map((f) => f.data?.chunk ?? "").join("");
       // The hook runs under `sh -c`, as Claude Code runs it (its `exit 0` must
       // not end the PTY's shell). The marker is computed by the shell, so the
       // PTY's echo of the line never matches it.
@@ -210,12 +229,26 @@ describe("a permission request end to end (dev PTY, real hook command, routes, e
           id,
           data: `printf '%s' '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | ${prefix}sh -c '${hook}'; echo HOOK_$((1+1))DONE\n`,
         });
+      const output = () => term.frames.map((f) => f.data?.chunk ?? "").join("");
+      await body({ id, events, run, output });
+    } finally {
+      await post("/api/agent-permissions-detach");
+      await term.close();
+      await events.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
 
+  it("held, shown on the stream, allowed through the route, the hook prints the decision", async () => {
+    await withSession(async ({ id, events, run, output }) => {
       await run();
-      const added = await events.next(isPerm("added"));
-      expect(added.data.request).toMatchObject({ sessionId: id, toolName: "Bash", summary: { text: "ls" } });
-      const status = events.frames.find((f) => f.event === "message" && f.data?.event === "PermissionRequest");
+      const status = await events.next(
+        "the PermissionRequest status frame",
+        (f) => f.event === "message" && f.data?.event === "PermissionRequest",
+      );
       expect(status.data).toEqual({ sessionId: id, event: "PermissionRequest", toolName: "Bash", message: "Bash: ls" });
+      const added = await events.next("the added frame", isPerm("added"));
+      expect(added.data.request).toMatchObject({ sessionId: id, toolName: "Bash", summary: { text: "ls" } });
       const pending = await (await dev.fetch("/api/agent-permissions-pending")).json();
       expect(pending.map((r) => r.requestId)).toEqual([added.data.request.requestId]);
 
@@ -224,33 +257,31 @@ describe("a permission request end to end (dev PTY, real hook command, routes, e
         decision: "allow",
       });
       expect(await answer.json()).toBe("answered");
-      expect((await events.next(isPerm("resolved"))).data).toEqual({
+      expect((await events.next("the resolved frame", isPerm("resolved"))).data).toEqual({
         kind: "resolved",
         requestId: added.data.request.requestId,
         by: "gitwand",
       });
       // The hook printed the decision Claude would read, then exited.
-      while (!output().includes("HOOK_2DONE")) await new Promise((r) => setTimeout(r, 20));
+      await waitFor("the hook to finish", () => output().includes("HOOK_2DONE"));
       expect(output()).toContain(devDecisionJson("allow"));
+    });
+  });
 
-      // The next request stays held until its terminal goes away. Closing the
-      // PTY hangs its processes up, and a killed hook reads as `terminal`
-      // (client gone); under nohup the hook outlives the PTY, so what
-      // releases it is the PTY's exit.
+  // Closing the PTY hangs its processes up, and a killed hook reads as
+  // `terminal` (client gone); under nohup the hook outlives the PTY, so what
+  // releases it is the PTY's exit.
+  it.skipIf(!hasNohup)("a PTY exit releases a held request as `exited`", async () => {
+    await withSession(async ({ id, events, run }) => {
       await run("nohup ");
-      const second = await events.next(isPerm("added"));
+      const held = await events.next("the added frame", isPerm("added"));
       expect((await post("/api/terminal-close", { id })).status).toBe(200);
-      expect((await events.next(isPerm("resolved"))).data).toEqual({
+      expect((await events.next("the resolved frame", isPerm("resolved"))).data).toEqual({
         kind: "resolved",
-        requestId: second.data.request.requestId,
+        requestId: held.data.request.requestId,
         by: "exited",
       });
-    } finally {
-      await post("/api/agent-permissions-detach");
-      await term.close();
-      await events.close();
-      rmSync(cwd, { recursive: true, force: true });
-    }
+    });
   });
 
   it("refuses an answer body over 64 KiB with 413", async () => {
