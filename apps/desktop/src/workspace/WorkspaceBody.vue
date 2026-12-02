@@ -437,6 +437,7 @@ const stopAgentNotifications = startAgentNotifications({
     return null;
   },
   shownScope: () => selectedPath.value,
+  activeTabId: (scope) => sessions.activeTabId(scope),
   enabled: () => settings.value.notifications,
   focused: () => document.hasFocus(),
   notify: (title, body) => void osNotify(title, body),

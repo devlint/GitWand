@@ -36,7 +36,7 @@ const LABELS: TrayLabels = {
 };
 
 function setup(
-  over: { focused?: boolean; shown?: string | null; enabled?: boolean } & Partial<
+  over: { focused?: boolean; shown?: string | null; activeTab?: number | null; enabled?: boolean } & Partial<
     Pick<AgentNotificationDeps, "trayTasks" | "trayLabels" | "tabs" | "onSelect" | "onSettings">
   > = {},
 ) {
@@ -44,6 +44,7 @@ function setup(
   const stop = startAgentNotifications({
     label: (s) => (s === "/wt" ? "fix-login" : null),
     shownScope: () => over.shown ?? null,
+    activeTabId: (scope) => (scope === over.shown ? (over.activeTab ?? 1) : null),
     enabled: () => over.enabled ?? true,
     focused: () => over.focused ?? true,
     notify,
@@ -55,7 +56,7 @@ function setup(
   });
   return { notify, stop };
 }
-const tab = (status: string, alive = true) => ({ status, alive }) as any;
+const tab = (status: string, alive = true, id = 1) => ({ status, alive, id }) as any;
 const change = (t: any, status: string, prev: string, event: any = { event: "Stop" }) => {
   t.status = status;
   listener!({ scope: "/wt", tab: t, prev, event });
@@ -106,6 +107,12 @@ describe("startAgentNotifications", () => {
     const { notify } = setup({ shown: "/wt", focused: true });
     change(tab("working"), "blocked", "working", { event: "Notification", message: "Allow Bash?" });
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("blocked on another tab of the shown task notifies: that tab is not on screen", () => {
+    const { notify } = setup({ shown: "/wt", activeTab: 1, focused: true });
+    change(tab("working", true, 2), "blocked", "working", { event: "Notification", message: "Allow Bash?" });
+    expect(notify).toHaveBeenCalledWith("fix-login — Claude Code needs an answer", "Allow Bash?");
   });
 
   it("stop unsubscribes", () => {
