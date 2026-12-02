@@ -82,14 +82,25 @@ fn resolve(path: &Path) -> PathBuf {
     if let Ok(p) = path.canonicalize() {
         return p;
     }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    while let (Some(parent), Some(name)) = (cur.parent(), cur.file_name()) {
-        tail.push(name.to_os_string());
-        if let Ok(base) = parent.canonicalize() {
-            return tail.iter().rev().fold(base, |acc, n| acc.join(n));
+    let comps: Vec<_> = path.components().collect();
+    for n in (1..comps.len()).rev() {
+        let prefix: PathBuf = comps[..n].iter().collect();
+        if let Ok(mut base) = prefix.canonicalize() {
+            // The missing tail, normalized lexically (`.` dropped, `..` pops).
+            let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+            for c in &comps[n..] {
+                match c {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir => {
+                        if tail.pop().is_none() {
+                            base.pop();
+                        }
+                    }
+                    other => tail.push(other.as_os_str()),
+                }
+            }
+            return tail.into_iter().fold(base, |acc, n| acc.join(n));
         }
-        cur = parent;
     }
     path.to_path_buf()
 }
@@ -132,7 +143,11 @@ fn write(common: &Path, disk: &Disk) -> Result<(), String> {
     }
     let text = serde_json::to_string_pretty(disk).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, text).map_err(|e| {
+        // A failed write (disk full) can leave a partial file behind.
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", tmp.display())
+    })?;
     std::fs::rename(&tmp, &path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("cannot write {}: {e}", path.display())
@@ -658,5 +673,20 @@ mod tests {
         rename(&common, "t1", Some("A".into())).unwrap();
         dismiss_pr(&common, "t1", 7).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), body);
+    }
+
+    #[test]
+    fn a_deleted_path_with_dot_components_still_matches() {
+        let (repo, common) = setup();
+        let wt = dir(&repo, "wt");
+        upsert_created(&common, &wt, None).unwrap();
+        let id = load(&common).unwrap()[0].id.clone();
+        std::fs::remove_dir_all(&wt).unwrap();
+        let odd = repo.sandbox.join("x").join("..").join(".").join("wt");
+        archive(&common, &odd, true, None).unwrap();
+        let tasks = load(&common).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, id);
+        assert_eq!(tasks[0].state, TaskState::Archived);
     }
 }
