@@ -382,6 +382,7 @@ mod tests {
     #[test]
     fn no_injected_variable_name_is_one_claude_code_strips() {
         ensure_global_for_tests();
+        assert!(!hook_env(1).is_empty());
         for (name, _) in hook_env(1) {
             let up = name.to_uppercase();
             for w in STRIPPED_WORDS {

@@ -635,17 +635,32 @@ mod tests {
     fn hook_command_reads_the_secret_from_a_name_claude_code_keeps() {
         let cmd = hook_command("Stop");
         assert!(cmd.contains("$GITWAND_HOOK_NONCE"));
-        // Claude Code strips variables whose names contain these words from hook environments.
-        for var in cmd.split('$').skip(1) {
-            let name: String = var
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect::<String>()
-                .to_uppercase();
-            for w in ["TOKEN", "KEY", "SECRET", "AUTH", "PASS", "CREDENTIAL"] {
-                assert!(!name.contains(w), "{name} contains {w}");
-            }
-        }
+        assert!(forbidden_var_names(&cmd).is_empty());
+        assert_eq!(
+            forbidden_var_names("x ${GITWAND_HOOK_TOKEN} y"),
+            ["GITWAND_HOOK_TOKEN"]
+        );
+        assert_eq!(forbidden_var_names("x $MY_SECRET y"), ["MY_SECRET"]);
+    }
+
+    /// Variables a shell command reads (`$NAME` or `${NAME}`) whose names contain a word
+    /// Claude Code strips from hook environments.
+    fn forbidden_var_names(cmd: &str) -> Vec<String> {
+        cmd.split('$')
+            .skip(1)
+            .map(|var| {
+                var.trim_start_matches('{')
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect::<String>()
+                    .to_uppercase()
+            })
+            .filter(|name| {
+                ["TOKEN", "KEY", "SECRET", "AUTH", "PASS", "CREDENTIAL"]
+                    .iter()
+                    .any(|w| name.contains(w))
+            })
+            .collect()
     }
 
     #[test]

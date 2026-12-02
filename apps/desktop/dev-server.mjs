@@ -20,7 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
-import { MAX_HOOK_BODY, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
+import { MAX_HOOK_BODY, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
@@ -648,11 +648,7 @@ let agentHookConnections = 0;
 const agentHookStreams = new Set();
 
 function agentHookEnv(sessionId) {
-  return {
-    GITWAND_SESSION: String(sessionId),
-    GITWAND_HOOK_URL: `http://127.0.0.1:${PORT}/hook`,
-    GITWAND_HOOK_NONCE: AGENT_HOOK_TOKEN,
-  };
+  return devHookEnv(sessionId, PORT, AGENT_HOOK_TOKEN);
 }
 
 /** `["--settings", file]` for a claude launch, unless the global hooks are installed and current. */

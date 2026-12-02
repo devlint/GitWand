@@ -80,13 +80,15 @@ const STRIPPED_WORDS = /TOKEN|KEY|SECRET|AUTH|PASS|CREDENTIAL/i;
 
 describe("hook secret naming", () => {
   it("no variable GitWand injects into a PTY has a name Claude Code strips", () => {
-    for (const name of hooks.HOOK_ENV_VARS) expect(name).not.toMatch(STRIPPED_WORDS);
+    const injected = Object.keys(hooks.hookEnv(1, 3001, "n"));
+    expect(injected.sort()).toEqual([...hooks.HOOK_ENV_VARS].sort());
+    for (const name of injected) expect(name).not.toMatch(STRIPPED_WORDS);
   });
 
   it("the hook command reads the secret from $GITWAND_HOOK_NONCE and no stripped name", () => {
     const cmd: string = devHookCommand("Stop");
     expect(cmd).toContain("$GITWAND_HOOK_NONCE");
-    for (const m of cmd.matchAll(/\$([A-Za-z_][A-Za-z0-9_]*)/g)) expect(m[1]).not.toMatch(STRIPPED_WORDS);
+    for (const m of cmd.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)) expect(m[1]).not.toMatch(STRIPPED_WORDS);
   });
 });
 

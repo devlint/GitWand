@@ -97,6 +97,15 @@ export function devClaudeConfigDir(env = process.env, home = homedir()) {
 /** The variables set on every dev PTY (`agentHookEnv` in dev-server.mjs). */
 export const HOOK_ENV_VARS = ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HOOK_NONCE"];
 
+/** The environment set on a dev PTY: one entry per `HOOK_ENV_VARS` name. */
+export function hookEnv(sessionId, port, nonce) {
+  return {
+    GITWAND_SESSION: String(sessionId),
+    GITWAND_HOOK_URL: `http://127.0.0.1:${port}/hook`,
+    GITWAND_HOOK_NONCE: nonce,
+  };
+}
+
 /** The secret's name before the rename: a dev-server started by an older GitWand may inherit it. */
 const LEGACY_HOOK_ENV_VARS = ["GITWAND_HOOK_TOKEN"];
 
