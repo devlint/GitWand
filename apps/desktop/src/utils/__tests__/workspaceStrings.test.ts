@@ -27,6 +27,56 @@ describe("workspace dictionaries", () => {
   });
 });
 
+describe("permission request strings", () => {
+  it("the English copy is the one fixed by the spec", () => {
+    const e = en as Record<string, string>;
+    expect({
+      asks: e["perm.asks"],
+      alsoTerminal: e["perm.alsoTerminal"],
+      allow: e["perm.allow"],
+      deny: e["perm.deny"],
+      reason: e["perm.reason"],
+      confirmDeny: e["perm.confirmDeny"],
+      cancel: e["perm.cancel"],
+      tooLong: e["perm.tooLong"],
+      notPending: e["perm.notPending"],
+      requests: e["perm.requests"],
+      goToTab: e["perm.goToTab"],
+      defaultReason: e["perm.defaultReason"],
+      announce: e["perm.announce"],
+    }).toEqual({
+      asks: "{0} asks to use {1}",
+      alsoTerminal: "You can also answer in the terminal.",
+      allow: "Allow",
+      deny: "Deny",
+      reason: "Reason (optional)",
+      confirmDeny: "Deny",
+      cancel: "Cancel",
+      tooLong: "Too long to show in full — answer in the terminal.",
+      notPending: "Already answered.",
+      requests: "Requests",
+      goToTab: "Go to tab",
+      defaultReason: "Denied from GitWand.",
+      announce: "Permission request: {0}",
+    });
+  });
+
+  it("all 5 locales carry every perm.* key, non-empty, with the placeholders of English", async () => {
+    const es = (await vi.importActual<{ default: Record<string, string> }>("../../locales/workspace/es")).default;
+    const e = en as Record<string, string>;
+    const permKeys = Object.keys(e).filter((k) => k.startsWith("perm."));
+    expect(permKeys.length).toBeGreaterThanOrEqual(13);
+    const holes = (s: string) => (s.match(/\{\d\}/g) ?? []).sort();
+    const dicts = { en: e, fr, es, "pt-BR": ptBR, "zh-CN": zhCN } as Record<string, Record<string, string>>;
+    for (const [code, dict] of Object.entries(dicts)) {
+      for (const k of permKeys) {
+        expect(dict[k], `${code} ${k}`).toBeTruthy();
+        expect(holes(dict[k]), `${code} ${k}`).toEqual(holes(e[k]));
+      }
+    }
+  });
+});
+
 describe("status text separators", () => {
   const { setLocale } = useI18n();
   afterEach(() => setLocale("en"));

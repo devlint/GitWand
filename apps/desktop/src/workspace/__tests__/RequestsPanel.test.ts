@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp, h, nextTick } from "vue";
+import RequestsPanel from "../RequestsPanel.vue";
+import { tw } from "../../utils/workspaceStrings";
+import type { PendingRequest } from "../usePermissionRequests";
+
+const req = (id: string, receivedAt: number, tool: string, scope: string | null = "/wt"): PendingRequest => ({
+  requestId: id.repeat(32).slice(0, 32),
+  sessionId: 3,
+  toolName: tool,
+  summary: { text: `${tool} input`, detail: null, lineCount: null, truncated: false },
+  receivedAt,
+  scope,
+  tabId: scope === null ? null : 7,
+});
+const labelOf = (r: PendingRequest) => ({ task: `task-${r.toolName}`, repo: "repo", agent: "Claude Code" });
+
+const mounted: Array<() => void> = [];
+function render(requests: PendingRequest[], now = 1_000 + 3 * 60_000) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const events: unknown[][] = [];
+  const app = createApp({
+    render: () =>
+      h(RequestsPanel, {
+        requests,
+        labelOf,
+        now,
+        onAnswer: (...a: unknown[]) => events.push(["answer", ...a]),
+        onGo: (...a: unknown[]) => events.push(["go", ...a]),
+        onClose: () => events.push(["close"]),
+      } as never),
+  });
+  app.mount(host);
+  mounted.push(() => (app.unmount(), host.remove()));
+  return { host, events };
+}
+
+describe("RequestsPanel", () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!();
+  });
+
+  it("lists the requests oldest first, with task, repository, agent and waiting time", () => {
+    const { host } = render([req("b", 61_000, "Write"), req("a", 1_000, "Bash")]);
+    const items = [...host.querySelectorAll(".ws-requests__item")];
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toContain("task-Bash");
+    expect(items[0].textContent).toContain("repo");
+    expect(items[0].textContent).toContain("Claude Code");
+    expect(items[0].textContent).toContain(tw("row.waitedMinutes", 3));
+    expect(items[0].textContent).toContain(tw("perm.asks", "Claude Code", "Bash"));
+    expect(items[1].textContent).toContain("task-Write");
+    expect(items[1].textContent).toContain(tw("row.waitedMinutes", 2));
+  });
+
+  it("Go to tab emits go(scope, tabId)", () => {
+    const { host, events } = render([req("a", 1_000, "Bash")]);
+    const go = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === tw("perm.goToTab"))!;
+    go.click();
+    expect(events).toEqual([["go", "/wt", 7]]);
+  });
+
+  it("Go to tab is disabled for a request whose tab is unknown", () => {
+    const { host } = render([req("a", 1_000, "Bash", null)]);
+    const go = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === tw("perm.goToTab"))!;
+    expect(go.disabled).toBe(true);
+  });
+
+  it("Allow on a row emits answer with its id", () => {
+    const { host, events } = render([req("a", 1_000, "Bash")]);
+    [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === tw("perm.allow"))!.click();
+    expect(events).toEqual([["answer", "a".repeat(32), "allow", undefined]]);
+  });
+
+  it("Esc emits close", () => {
+    const { events } = render([req("a", 1_000, "Bash")]);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(events).toEqual([["close"]]);
+  });
+
+  it("Esc in a deny reason cancels the deny but does not close", async () => {
+    const { host, events } = render([req("a", 1_000, "Bash")]);
+    [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === tw("perm.deny"))!.click();
+    await nextTick();
+    host.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(events).toEqual([]);
+  });
+
+  it("a click outside emits close, a click inside does not", () => {
+    const { host, events } = render([req("a", 1_000, "Bash")]);
+    host.querySelector(".ws-requests")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    expect(events).toEqual([]);
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    expect(events).toEqual([["close"]]);
+  });
+
+  it("never takes the focus", async () => {
+    render([req("a", 1_000, "Bash")]);
+    await nextTick();
+    expect(document.activeElement).toBe(document.body);
+  });
+});

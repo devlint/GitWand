@@ -75,6 +75,12 @@ describe("startAgentNotifications", () => {
     expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code needs an answer", tw("notify.blockedBody"));
   });
 
+  it("blocked by a PermissionRequest: the body is the event message (the tool and its summary)", () => {
+    const { notify } = setup();
+    change(tab("working"), "blocked", "working", { event: "PermissionRequest", message: "Bash: rm -rf build" });
+    expect(notify).toHaveBeenCalledWith("fix-login — Claude Code needs an answer", "Bash: rm -rf build");
+  });
+
   it("once per waiting episode, again after the tab leaves waiting", () => {
     const { notify } = setup({ focused: false });
     const t = tab("working");

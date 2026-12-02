@@ -715,6 +715,9 @@ export const DOMAINS = {
       // its own lazy chunk, imported only by main.ts.
       "workspace/ClaudeHooksBanner.vue",
       "workspace/NewTaskDialog.vue",
+      // A permission request's card (above the tab that asked) and the panel listing them all.
+      "workspace/PermissionCard.vue",
+      "workspace/RequestsPanel.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
@@ -722,6 +725,7 @@ export const DOMAINS = {
       "workspace/WorkspaceShell.vue",
       "workspace/agentAttention.ts",
       "workspace/paths.ts",
+      "workspace/permissionAnswers.ts",
       "workspace/taskLabel.ts",
       "workspace/taskSummary.ts",
       "workspace/useAgentAttention.ts",
@@ -738,7 +742,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",
@@ -1069,6 +1073,8 @@ export const FATES = {
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
+  "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
+  "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
   "workspace/WorkspaceBody.vue": { fate: "keep", reviewed: false },
   "workspace/WorkspaceShell.vue": { fate: "keep", note: "The workspace shell's first slice; App.vue's replacement.", reviewed: false },

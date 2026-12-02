@@ -229,13 +229,14 @@ describe("usePermissionRequests", () => {
   });
 
   it("an older concurrent re-sync that finishes last is discarded", async () => {
-    h.answer.mockResolvedValue("notPending");
+    h.answer.mockResolvedValueOnce("notPending").mockResolvedValueOnce("notPending");
     const api = startPermissionRequests({ locate });
     await flush();
     emit({ kind: "added", request: req("a", 3, 10) });
     const releases: Array<(v: unknown[]) => void> = [];
     h.pendingGate = null;
     const spy = h.pendingFn;
+    const original = spy.getMockImplementation()!;
     spy.mockImplementation(() => new Promise<unknown[]>((r) => releases.push(r)));
     const first = api.answer("x", "allow");
     await flush();
@@ -245,7 +246,7 @@ describe("usePermissionRequests", () => {
     releases[0]([req("a", 3, 10)]); // the older one must not overwrite it
     await Promise.all([first, second]);
     expect(api.list.value.map((r) => r.requestId)).toEqual(["b"]);
-    spy.mockImplementation(async () => h.pending);
+    spy.mockImplementation(original);
     api.stop();
   });
 
