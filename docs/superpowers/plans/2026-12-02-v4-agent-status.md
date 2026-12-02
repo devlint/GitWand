@@ -94,13 +94,16 @@ it("maps each hook event", () => {
   expect(applyHook(S0, ev("Stop"), 1).status).toBe("yourTurn");
   expect(applyHook(S0, ev("Stop"), 7)).toMatchObject({ statusSource: "hook", statusSince: 7, hooked: true });
 });
-it("Notification: permission and question block, the idle reminder is ignored", () => {
+it("Notification: only the allow-listed types block (R1, final fix wave)", () => {
   const working = at("working"), done = at("yourTurn");
-  expect(applyHook(working, ev("Notification", { notificationType: "permission_prompt" }), 2).status).toBe("blocked");
-  expect(applyHook(working, ev("Notification", { notificationType: "elicitation_dialog" }), 2).status).toBe("blocked");
-  expect(applyHook(working, ev("Notification", {}), 2).status).toBe("blocked"); // absent type
-  expect(applyHook(done, ev("Notification", { notificationType: "idle_prompt" }), 2)).toBe(done);
-  expect(applyHook(done, ev("Notification", { message: "Claude is waiting for your input" }), 2)).toBe(done);
+  for (const t of ["permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", "worker_permission_prompt"]) {
+    expect(applyHook(working, ev("Notification", { notificationType: t }), 2).status).toBe("blocked");
+  }
+  for (const t of ["idle_prompt", "auth_success", "agent_completed", "push_notification", "computer_use_enter", "computer_use_exit", "something_new"]) {
+    expect(applyHook(done, ev("Notification", { notificationType: t }), 2)).toBe(done);
+  }
+  expect(applyHook(done, ev("Notification", {}), 2)).toBe(done); // absent type
+  expect(applyHook(done, ev("Notification", { message: "Claude needs your permission" }), 2)).toBe(done);
 });
 it("UserPromptSubmit from yourTurn goes back to working", () => {
   expect(applyHook(at("yourTurn"), ev("UserPromptSubmit"), 3).status).toBe("working");
@@ -115,9 +118,12 @@ it("a title never sets working or a waiting state on a hooked tab", () => {
   expect(applyTitle(idle, { status: "working", agent: "claude" }, 9)).toBe(idle);
   expect(applyTitle(idle, { status: "blocked", agent: "antigravity" }, 9)).toBe(idle);
 });
-it("an idle title clears working, blocked or yourTurn on a hooked tab", () => {
-  for (const st of ["working", "blocked", "yourTurn"] as const) {
-    expect(applyTitle(at(st), { status: "idle", agent: "claude" }, 9)).toMatchObject({ status: "idle", statusSource: "title", hooked: true });
+it("an idle title clears working or blocked only when changed and 1.5 s after the hook (R2, final fix wave)", () => {
+  expect(applyTitle(at("yourTurn"), { status: "idle", agent: "claude" }, 9000, true).status).toBe("yourTurn"); // never
+  expect(applyTitle(at("blocked"), { status: "idle", agent: "claude" }, 9000, false).status).toBe("blocked"); // same text
+  expect(applyTitle(at("blocked"), { status: "idle", agent: "claude" }, 1500, true).status).toBe("blocked"); // too soon
+  for (const st of ["working", "blocked"] as const) {
+    expect(applyTitle(at(st), { status: "idle", agent: "claude" }, 1501, true)).toMatchObject({ status: "idle", statusSource: "title", hooked: true });
   }
 });
 it("an unhooked tab follows the title, the ✋ glyph included", () => {
@@ -153,7 +159,7 @@ Expected: FAIL, cannot resolve `../agentStatus`.
 
 - [ ] **Step 3: Implement `utils/agentStatus.ts` with the signatures above**
 
-The idle-reminder check matches `notificationType` first (`idle_prompt` → ignore; any other present type → blocked) and falls back to the message (`/waiting for your input/i`) only when the type is absent. Dedupe key: `sessionId|event|toolName|notificationType`. Title glyphs: braille block U+2800–U+28FF first character → Claude working; `✳` → Claude idle; `✋` → blocked, agent `antigravity`. **Verify against the installed CLIs before finalizing**: run `claude`, `codex`, `agy` in a GitWand terminal with a temporary `console.debug` in `onTitleChange` and record the real titles; add each observed glyph set as a `readTitle` test case (Codex and Antigravity working/idle glyphs are unknown until then; no guess goes in untested). Also check the exact `notification_type` values and idle message in the installed Claude Code (`claude --version`, its hooks docs) and correct the test literals if they differ. The plan pins names as hypotheses, not facts.
+`Notification` blocks only for an allow-listed `notificationType` (`permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`, `worker_permission_prompt`); any other, unknown or absent type changes nothing, whatever the message (R1, final fix wave; it replaced an "unknown counts as blocked" rule with an idle-message fallback). Dedupe key: `sessionId|event|toolName|notificationType`. Title glyphs: braille block U+2800–U+28FF first character → Claude working; `✳` → Claude idle; `✋` → blocked, agent `antigravity`. **Verify against the installed CLIs before finalizing**: run `claude`, `codex`, `agy` in a GitWand terminal with a temporary `console.debug` in `onTitleChange` and record the real titles; add each observed glyph set as a `readTitle` test case (Codex and Antigravity working/idle glyphs are unknown until then; no guess goes in untested). Also check the exact `notification_type` values and idle message in the installed Claude Code (`claude --version`, its hooks docs) and correct the test literals if they differ. The plan pins names as hypotheses, not facts.
 
 - [ ] **Step 4: Run to verify they pass**
 

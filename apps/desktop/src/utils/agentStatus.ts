@@ -35,6 +35,22 @@ export interface TitleReading {
 /** Tools that stop the agent until the user answers. */
 const BLOCKING_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
 
+/**
+ * The Notification types that mean "the agent cannot go on without you".
+ * Anything else (the idle reminder, auth, completion, an unknown or missing
+ * type) changes nothing: if in doubt, no notification.
+ */
+const BLOCKING_NOTIFICATIONS = new Set([
+  "permission_prompt",
+  "elicitation_dialog",
+  "elicitation_url_dialog",
+  "agent_needs_input",
+  "worker_permission_prompt",
+]);
+
+/** How old a hook status must be before an idle title may clear it. */
+export const TITLE_CLEAR_AFTER_MS = 1500;
+
 export function isWaiting(s: AgentStatus): boolean {
   return s === "blocked" || s === "yourTurn";
 }
@@ -44,14 +60,9 @@ export function tabMark(status: AgentStatus): "working" | "blocked" | "yourTurn"
   return status === "working" || status === "blocked" || status === "yourTurn" || status === "exited" ? status : null;
 }
 
-function set(s: StatusState, status: AgentStatus, source: StatusSource, now: number, hooked: boolean): StatusState {
+function set(s: StatusState, status: AgentStatus, source: StatusSource | null, now: number, hooked: boolean): StatusState {
   if (s.status === status && s.statusSource === source && s.hooked === hooked) return s;
   return { status, statusSource: source, statusSince: now, hooked };
-}
-
-function isIdleReminder(ev: AgentHookEvent): boolean {
-  if (ev.notificationType) return ev.notificationType === "idle_prompt";
-  return /waiting for your input/i.test(ev.message ?? "");
 }
 
 export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): StatusState {
@@ -65,7 +76,7 @@ export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): Stat
     case "PreToolUse":
       return set(s, BLOCKING_TOOLS.has(ev.toolName ?? "") ? "blocked" : "working", "hook", now, true);
     case "Notification":
-      return isIdleReminder(ev) ? s : set(s, "blocked", "hook", now, true);
+      return BLOCKING_NOTIFICATIONS.has(ev.notificationType ?? "") ? set(s, "blocked", "hook", now, true) : s;
     case "Stop":
       return set(s, "yourTurn", "hook", now, true);
     case "SessionEnd":
@@ -73,14 +84,30 @@ export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): Stat
   }
 }
 
-export function applyTitle(s: StatusState, r: TitleReading, now: number): StatusState {
-  if (s.status === "exited" || r.status === null) return s;
+/**
+ * `titleChanged`: the title text differs from the previous one seen for this
+ * tab (a terminal may send the same title again; that says nothing new).
+ */
+export function applyTitle(s: StatusState, r: TitleReading, now: number, titleChanged = true): StatusState {
+  if (s.status === "exited") return s;
   if (s.hooked) {
-    // Hooks own working and the waiting states; a title can only say "finished".
-    if (r.status === "idle" && (s.status === "working" || isWaiting(s.status))) {
+    // Hooks own working and the waiting states. An idle title may only clear
+    // working or blocked (Esc on a prompt may send no hook), never yourTurn,
+    // and only when it is news: a changed title, after the hook status settled.
+    if (
+      r.status === "idle" &&
+      (s.status === "working" || s.status === "blocked") &&
+      titleChanged &&
+      s.statusSource === "hook" &&
+      now - s.statusSince > TITLE_CLEAR_AFTER_MS
+    ) {
       return set(s, "idle", "title", now, true);
     }
     return s;
+  }
+  if (r.status === null) {
+    // The agent that set the title is gone (the shell took the title back).
+    return s.statusSource === "title" && r.agent === null ? set(s, "unknown", null, now, false) : s;
   }
   return set(s, r.status, "title", now, false);
 }

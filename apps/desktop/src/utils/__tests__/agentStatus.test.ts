@@ -26,12 +26,19 @@ describe("agentStatus", () => {
     expect(applyHook(S0, ev("Stop"), 1).status).toBe("yourTurn");
     expect(applyHook(S0, ev("Stop"), 7)).toMatchObject({ statusSource: "hook", statusSince: 7, hooked: true });
   });
-  it("Notification: permission and question block, the idle reminder is ignored", () => {
-    const working = at("working"), done = at("yourTurn");
-    expect(applyHook(working, ev("Notification", { notificationType: "permission_prompt" }), 2).status).toBe("blocked");
-    expect(applyHook(working, ev("Notification", { notificationType: "elicitation_dialog" }), 2).status).toBe("blocked");
-    expect(applyHook(working, ev("Notification", {}), 2).status).toBe("blocked"); // absent type
-    expect(applyHook(done, ev("Notification", { notificationType: "idle_prompt" }), 2)).toBe(done);
+  it("Notification: only the allow-listed types block", () => {
+    const working = at("working");
+    for (const t of ["permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", "worker_permission_prompt"]) {
+      expect(applyHook(working, ev("Notification", { notificationType: t }), 2).status).toBe("blocked");
+    }
+  });
+  it("Notification: every other type, an unknown one and a missing one change nothing", () => {
+    const done = at("yourTurn");
+    for (const t of ["idle_prompt", "auth_success", "agent_completed", "push_notification", "computer_use_enter", "computer_use_exit", "something_new"]) {
+      expect(applyHook(done, ev("Notification", { notificationType: t }), 2)).toBe(done);
+    }
+    expect(applyHook(done, ev("Notification", {}), 2)).toBe(done);
+    expect(applyHook(done, ev("Notification", { message: "Claude needs your permission to use Bash" }), 2)).toBe(done);
     expect(applyHook(done, ev("Notification", { message: "Claude is waiting for your input" }), 2)).toBe(done);
   });
   it("UserPromptSubmit from yourTurn goes back to working", () => {
@@ -47,15 +54,35 @@ describe("agentStatus", () => {
     expect(applyTitle(idle, { status: "working", agent: "claude" }, 9)).toBe(idle);
     expect(applyTitle(idle, { status: "blocked", agent: "antigravity" }, 9)).toBe(idle);
   });
-  it("an idle title clears working, blocked or yourTurn on a hooked tab", () => {
-    for (const st of ["working", "blocked", "yourTurn"] as const) {
-      expect(applyTitle(at(st), { status: "idle", agent: "claude" }, 9)).toMatchObject({ status: "idle", statusSource: "title", hooked: true });
+  it("an idle title never clears yourTurn", () => {
+    const done = at("yourTurn");
+    expect(applyTitle(done, { status: "idle", agent: "claude" }, 10_000, true)).toBe(done);
+    expect(applyTitle(done, { status: "idle", agent: "claude" }, 10_000, false)).toBe(done);
+  });
+  it("a changed idle title clears working or blocked once the hook status is 1.5 s old", () => {
+    for (const st of ["working", "blocked"] as const) {
+      expect(applyTitle(at(st), { status: "idle", agent: "claude" }, 1501, true)).toMatchObject({ status: "idle", statusSource: "title", hooked: true });
     }
+  });
+  it("an idle title repeating the same text keeps blocked", () => {
+    const blocked = at("blocked");
+    expect(applyTitle(blocked, { status: "idle", agent: "claude" }, 10_000, false)).toBe(blocked);
+  });
+  it("a changed idle title within 1.5 s of the hook changes nothing", () => {
+    const blocked = at("blocked");
+    expect(applyTitle(blocked, { status: "idle", agent: "claude" }, 1500, true)).toBe(blocked);
+    expect(applyTitle(blocked, { status: "idle", agent: "claude" }, 900, true)).toBe(blocked);
   });
   it("an unhooked tab follows the title, the ✋ glyph included", () => {
     expect(applyTitle(S0, { status: "working", agent: "codex" }, 4)).toMatchObject({ status: "working", statusSource: "title" });
     expect(applyTitle(S0, { status: "blocked", agent: "antigravity" }, 4).status).toBe("blocked");
     expect(applyTitle(S0, { status: null, agent: null }, 4)).toBe(S0);
+  });
+  it("an unhooked tab whose title no longer names an agent goes back to unknown", () => {
+    const fromTitle: StatusState = { status: "working", statusSource: "title", statusSince: 1, hooked: false };
+    expect(applyTitle(fromTitle, { status: null, agent: null }, 4)).toEqual({ status: "unknown", statusSource: null, statusSince: 4, hooked: false });
+    const exitedLike: StatusState = { status: "idle", statusSource: "hook", statusSince: 1, hooked: false };
+    expect(applyTitle(exitedLike, { status: null, agent: null }, 4)).toBe(exitedLike);
   });
   it("exited is final", () => {
     const gone: StatusState = { status: "exited", statusSource: "process", statusSince: 1, hooked: true };

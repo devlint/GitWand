@@ -82,7 +82,7 @@ Supacode, Orca, Agentastic and Termdock all take the state from the agents' own 
 
 Rules:
 - Exit of the PTY → `exited` (source `process`), whatever came before. Already signalled by `alive = false`.
-- A hook event sets status and source `hook`. Once a tab has received a hook event, a title can no longer **set** `working` or a waiting state for that tab (hooks are the truth; the title lags). _My call, after the builder check:_ two exceptions keep a status from sticking — `SessionEnd` releases the tab back to the title fallback (a `claude` that quits inside a shell that goes on; a second agent started by hand there is then seen), and an idle title (`✳`) may **clear** `working`, `blocked` or `yourTurn` to `idle` (Esc on a prompt or an interruption may send no hook event). A title never sets a waiting state from idle.
+- A hook event sets status and source `hook`. Once a tab has received a hook event, a title can no longer **set** `working` or a waiting state for that tab (hooks are the truth; the title lags). _My call, after the builder check:_ two exceptions keep a status from sticking — `SessionEnd` releases the tab back to the title fallback (a `claude` that quits inside a shell that goes on; a second agent started by hand there is then seen), and an idle title (`✳`) may **clear** `working` or `blocked` to `idle` (Esc on a prompt or an interruption may send no hook event), but only when the title text changed from the previous title seen for that tab and the hook-sourced status is older than 1500 ms; it never clears `yourTurn` (_ruling R2, final fix wave_: a repeated or late title must not undo a fresh hook). A title never sets a waiting state from idle. On a tab no hook has spoken for, a title that names no agent any more takes a title-sourced status back to `unknown`.
 - Title fallback: on each title change (`DomTerminal.onTitleChange`, already wired to `setTitleFromShell`), a pure function `statusFromTitle(title)` returns `working` (Claude's braille / quarter-circle spinner glyphs, Gemini/Antigravity glyphs to be confirmed by the builder against the CLIs), `idle` (`✳` prefix), or `null` (no opinion). Never `blocked` / `yourTurn` from the title in this slice except the explicit Gemini `✋` glyph (→ `blocked`), and even then no notification.
 - A plain shell with nothing detected stays `unknown` and shows nothing.
 
@@ -96,11 +96,11 @@ Rules:
 | `PreToolUse` on `AskUserQuestion\|ExitPlanMode` | blocked |
 | `PostToolUse` | working |
 | `Notification`, permission or question kind | blocked (its `message` kept for the notification body) |
-| `Notification`, idle-reminder kind | ignored |
+| `Notification`, any other, unknown or absent type (idle reminder included) | ignored |
 | `Stop` | yourTurn |
 | `SessionEnd` | idle, title fallback released (process exit then gives `exited`) |
 
-`Notification` carries a type field (`notification_type`: e.g. `permission_prompt`, `idle_prompt`, `elicitation_dialog` — the builder checks the exact names against the installed Claude Code); the backend forwards it. An unknown or absent type counts as `blocked` unless its message is the idle reminder (match on the type first, message only as a last resort). `UserPromptSubmit` from `yourTurn` (the user answered) → working. The table lives in one module, unit-tested.
+`Notification` carries a type field (`notification_type`: e.g. `permission_prompt`, `idle_prompt`, `elicitation_dialog` — the builder checks the exact names against the installed Claude Code); the backend forwards it. Only an allow-list blocks: `permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`, `worker_permission_prompt`. Every other type (`idle_prompt`, `auth_success`, `agent_completed`, `push_notification`, `computer_use_enter`, `computer_use_exit`), an unknown type, and a `Notification` with no type (whatever its message) change nothing (_ruling R1, final fix wave_: the anti-goal "if in doubt, no notification" outranks the earlier "unknown counts as blocked"). `UserPromptSubmit` from `yourTurn` (the user answered) → working. The table lives in one module, unit-tested.
 
 ### Backend: the hook endpoint (Rust)
 
@@ -155,7 +155,7 @@ The model lives in `useTerminalSessions`, so the classic panel's tabs receive st
 
 ## Testing
 
-- Unit: `statusFromTitle`, the event→status table (both `Notification` kinds, `Stop` → yourTurn, `SessionEnd` release, idle title clearing a hook state but never setting one), dedupe, tray list building, aggregation per task, "waiting first" ordering, notification gating (one per episode, not when shown and focused).
+- Unit: `statusFromTitle`, the event→status table (both `Notification` kinds, `Stop` → yourTurn, `SessionEnd` release, idle title clearing `working`/`blocked` only when changed and after 1.5 s, never `yourTurn`, never setting one), dedupe, tray list building, aggregation per task, "waiting first" ordering, notification gating (one per episode, not when shown and focused).
 - Rust: settings merge (absent file, empty, other hooks present, GitWand entries present/outdated, invalid JSON untouched, `CLAUDE_CONFIG_DIR`), endpoint (bad token 401, non-loopback refused, oversized body, good event emitted), env injection on every spawn, `--settings` only for Claude and only when global hooks are absent.
 - Parity: dev-server routes vs Tauri commands, as for other commands.
 - `dev:web` QA: a real `claude` in an agent tab (working → blocked on a question → working → your turn), a hand-typed `claude` in a shell tab (banner, install, tracked), remove from Settings restores the file, Codex tab shows title-based status and never notifies.

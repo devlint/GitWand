@@ -33,6 +33,9 @@ const listeners = new Set<(c: StatusChange) => void>();
 // Events for a session whose tab has no session id yet (the spawn is still
 // resolving): the latest one per session, retried until the tab shows up.
 const pending = new Map<number, { ev: AgentHookEvent; at: number }>();
+// The last title seen per tab, kept here rather than on TerminalTab (main
+// chunk): an idle title only counts when its text changed.
+let lastTitle = new WeakMap<TerminalTab, string>();
 let retryTimer: ReturnType<typeof setInterval> | null = null;
 let started: Promise<void> | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -97,9 +100,6 @@ function retryPending(): void {
 }
 
 export function handleHookEvent(ev: AgentHookEvent, now: number = Date.now()): void {
-  // An oversized hook body arrives as headers only. A Notification with
-  // nothing to say what it is must not read as an unknown type ("blocked").
-  if (ev.event === "Notification" && !ev.notificationType && !ev.message) return;
   if (!dedupe(ev, now)) return;
   const found = useTerminalSessions().tabBySession(ev.sessionId);
   if (found) {
@@ -122,8 +122,10 @@ export function applyTitleToTab(scope: string, tabId: number, title: string): vo
   if (!tab) return;
   const reading = readTitle(title);
   if (reading.agent && tab.agentSeen === null) tab.agentSeen = reading.agent;
+  const changed = lastTitle.get(tab) !== title;
+  lastTitle.set(tab, title);
   const cur = stateOf(tab);
-  const next = applyTitle(cur, reading, Date.now());
+  const next = applyTitle(cur, reading, Date.now(), changed);
   if (next !== cur) commit(scope, tab, next, null);
 }
 
@@ -149,5 +151,6 @@ export function __resetAgentStatusForTests(): void {
   stopRetry();
   pending.clear();
   listeners.clear();
+  lastTitle = new WeakMap();
   dedupe = createDeduper(250);
 }

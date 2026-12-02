@@ -114,6 +114,30 @@ describe("useAgentStatus", () => {
     expect(changes[0].event).toBeNull();
   });
 
+  it("an idle title clears a hook state only when its text changed, 1.5 s after the hook", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    applyTitleToTab("/r", tab.id, "✳ Fix the form");
+    handleHookEvent({ sessionId: 42, event: "Notification", notificationType: "permission_prompt" }, 10_000);
+    expect(tab.status).toBe("blocked");
+    vi.setSystemTime(20_000);
+    applyTitleToTab("/r", tab.id, "✳ Fix the form"); // same text again
+    expect(tab.status).toBe("blocked");
+    applyTitleToTab("/r", tab.id, "✳ Fix the login form"); // changed, hook 10 s old
+    expect(tab).toMatchObject({ status: "idle", statusSource: "title" });
+  });
+
+  it("the previous title is per tab", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const other = await s.openTab("/r", "/r", () => {}, { spawn: async () => 43, type: "claude" });
+    applyTitleToTab("/r", tab.id, "✳ A");
+    handleHookEvent({ sessionId: 43, event: "Notification", notificationType: "permission_prompt" }, 10_000);
+    vi.setSystemTime(20_000);
+    applyTitleToTab("/r", other.id, "✳ A"); // first title seen for that tab
+    expect(other.status).toBe("idle");
+  });
+
   it("a Notification with no type and no message changes nothing (lost payload)", () => {
     handleHookEvent({ sessionId: 42, event: "Notification" }, 1000);
     expect(tab.status).toBe("unknown");
