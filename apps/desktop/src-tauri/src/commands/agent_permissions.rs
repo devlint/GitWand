@@ -373,28 +373,47 @@ impl PermissionHub {
     /// (re-entrancy) or while another thread is delivering only enqueues: the
     /// active deliverer picks the events up, so nothing deadlocks and the
     /// order is the order of the mutations.
+    ///
+    /// Consequence: the delivering thread also delivers events queued by other
+    /// threads meanwhile. That only costs latency for that thread; the Tauri
+    /// sink is a cheap emit.
     fn flush(&self) {
-        struct Done<'a>(&'a PermissionHub);
-        impl Drop for Done<'_> {
+        // Resets `draining` if the sink panics; the normal exit clears it in
+        // the same critical section that finds the queue empty.
+        struct Guard<'a> {
+            hub: &'a PermissionHub,
+            finished: bool,
+        }
+        impl Drop for Guard<'_> {
             fn drop(&mut self) {
-                self.0.lock().draining = false;
+                if !self.finished {
+                    self.hub.lock().draining = false;
+                }
             }
         }
+        {
+            let mut st = self.lock();
+            if st.draining || st.queue.is_empty() {
+                return;
+            }
+            st.draining = true;
+        }
+        let mut guard = Guard {
+            hub: self,
+            finished: false,
+        };
         loop {
             let event = {
                 let mut st = self.lock();
-                if st.draining {
-                    return;
-                }
                 match st.queue.pop_front() {
-                    Some(e) => {
-                        st.draining = true;
-                        e
+                    Some(e) => e,
+                    None => {
+                        st.draining = false;
+                        guard.finished = true;
+                        return;
                     }
-                    None => return,
                 }
             };
-            let _done = Done(self);
             (self.sink)(event);
         }
     }
@@ -1272,5 +1291,85 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_blocked_sink_delays_delivery_not_the_mutation_and_keeps_order() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc::{channel, RecvTimeoutError};
+        let (entered_tx, entered_rx) = channel::<()>();
+        let (release_tx, release_rx) = channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let first = AtomicBool::new(true);
+        let events: Events = Arc::new(Mutex::new(Vec::new()));
+        let ev2 = events.clone();
+        let h = Arc::new(PermissionHub::new(move |e| {
+            if matches!(e, PermissionEvent::Added { .. }) && first.swap(false, Ordering::SeqCst) {
+                entered_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+            // Recorded on completion: a Resolved delivered while Added is
+            // still blocked would land before it.
+            ev2.lock().unwrap().push(e);
+        }));
+        h.attach();
+        let holder = {
+            let h = h.clone();
+            std::thread::spawn(move || h.hold(1, "Bash", json!({}), summ(), Instant::now()))
+        };
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (done_tx, done_rx) = channel::<()>();
+        let stopper = {
+            let h = h.clone();
+            std::thread::spawn(move || {
+                h.on_event(1, "Stop", None);
+                done_tx.send(()).unwrap();
+            })
+        };
+        // Stop returns while the sink is still blocked on Added.
+        match done_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => panic!("Stop blocked behind the sink"),
+            Err(e) => panic!("{e:?}"),
+        }
+        assert!(events.lock().unwrap().is_empty());
+        assert!(h.pending().is_empty());
+        release_tx.send(()).unwrap();
+        stopper.join().unwrap();
+        let (id, _rx) = holder.join().unwrap().expect("held");
+        let ev = events.lock().unwrap();
+        assert_eq!(ev.len(), 2);
+        assert!(matches!(&ev[0], PermissionEvent::Added { request } if request.request_id == id));
+        assert_eq!(
+            ev[1],
+            PermissionEvent::Resolved {
+                request_id: id,
+                by: ResolvedBy::Terminal
+            }
+        );
+    }
+
+    #[test]
+    fn a_panicking_sink_does_not_wedge_delivery() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::atomic::AtomicBool;
+        let first = AtomicBool::new(true);
+        let events: Events = Arc::new(Mutex::new(Vec::new()));
+        let ev2 = events.clone();
+        let h = PermissionHub::new(move |e| {
+            if first.swap(false, Ordering::SeqCst) {
+                panic!("sink panics once");
+            }
+            ev2.lock().unwrap().push(e);
+        });
+        h.attach();
+        let t = Instant::now();
+        let r = catch_unwind(AssertUnwindSafe(|| h.hold(1, "Bash", json!({}), summ(), t)));
+        assert!(r.is_err());
+        let (id, _rx) = hold(&h, 1, "Bash", json!({"a":1}), t);
+        let ev = events.lock().unwrap();
+        assert!(ev
+            .iter()
+            .any(|e| matches!(e, PermissionEvent::Added { request } if request.request_id == id)));
     }
 }
