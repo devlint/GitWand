@@ -812,19 +812,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_hook_command_drains_stdin_when_the_endpoint_is_closed() {
+    fn the_hook_command_drains_stdin_when_curl_is_missing() {
         use std::io::Write;
-        if !have_curl() {
-            return;
-        }
-        let port = {
-            let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            l.local_addr().unwrap().port()
-        };
-        let mut child = Command::new("sh")
+        // A PATH holding only `cat`: curl is not found, so it never reads stdin.
+        let bin = temp_dir();
+        let cat = ["/bin/cat", "/usr/bin/cat"]
+            .into_iter()
+            .find(|p| Path::new(p).exists())
+            .expect("a cat binary");
+        std::os::unix::fs::symlink(cat, bin.join("cat")).unwrap();
+        let mut child = Command::new("/bin/sh")
             .arg("-c")
             .arg(hook_command("PostToolUse"))
-            .env("GITWAND_HOOK_URL", format!("http://127.0.0.1:{port}/hook"))
+            .env_clear()
+            .env("PATH", &*bin)
+            .env("GITWAND_HOOK_URL", "http://127.0.0.1:9/hook")
             .env("GITWAND_HOOK_TOKEN", "x")
             .env("GITWAND_SESSION", "1")
             .stdin(Stdio::piped())
