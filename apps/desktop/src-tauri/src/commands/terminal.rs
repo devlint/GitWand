@@ -460,6 +460,8 @@ pub(crate) fn spawn_session(
         // retirée, GitWand l'a arrêtée : pas de code.
         let handle = lock_sessions().remove(&id);
         let code = handle.and_then(|mut h| exit_code(&mut *h.child));
+        // Its permission requests can no longer be answered in its terminal.
+        super::agent_permissions::session_ended(id);
         on_exit(code);
     });
 
@@ -1045,6 +1047,49 @@ mod tests {
         assert!(
             out.contains(&format!("{id}|http://127.0.0.1:{port}/hook|{token}")),
             "output: {out:?}"
+        );
+    }
+
+    #[test]
+    fn a_pty_exit_releases_its_held_permission_requests() {
+        use crate::commands::agent_permissions::{
+            global_hub_for_tests, global_test_events, summarize, Outcome, PermissionEvent,
+            ResolvedBy,
+        };
+        let hub = global_hub_for_tests();
+        hub.attach();
+        let dir = scratch_dir("perm-exit");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let id = spawn_session(
+            spec(&dir, sh("sleep 1"), HashMap::new()),
+            Box::new(|_| true),
+            Box::new(move |code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        let input = serde_json::json!({ "command": "ls" });
+        let (request_id, held) = hub
+            .hold(
+                id,
+                "Bash",
+                input.clone(),
+                summarize("Bash", &input, None),
+                Instant::now(),
+            )
+            .expect("held");
+        rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
+        assert!(matches!(
+            held.recv_timeout(Duration::from_secs(2)),
+            Ok(Outcome::NoDecision)
+        ));
+        let seen = global_test_events();
+        assert!(
+            seen.contains(&PermissionEvent::Resolved {
+                request_id,
+                by: ResolvedBy::Exited
+            }),
+            "{seen:?}"
         );
     }
 

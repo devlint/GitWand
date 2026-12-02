@@ -980,6 +980,28 @@ pub fn run() {
                 );
             }
 
+            // Permission requests the endpoint holds for the workspace, and a
+            // 1 s ticker that expires them (hold over, front gone too long).
+            {
+                let perm_handle = app.handle().clone();
+                commands::agent_permissions::install_hub(
+                    commands::agent_permissions::PermissionHub::new(move |ev| {
+                        let _ = perm_handle.emit("agent-permission", ev);
+                    }),
+                );
+                let ticker = std::thread::Builder::new()
+                    .name("agent-permission-tick".into())
+                    .spawn(|| loop {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        if let Some(hub) = commands::agent_permissions::HUB.get() {
+                            hub.tick(std::time::Instant::now());
+                        }
+                    });
+                if let Err(e) = ticker {
+                    eprintln!("[gitwand] permission ticker not started: {}", e);
+                }
+            }
+
             // Loopback endpoint Claude Code hooks post agent status events to.
             // Non-fatal: without it terminals just get no hook environment.
             {
@@ -1374,6 +1396,11 @@ pub fn run() {
             commands::claude_hooks::claude_hooks_remove,
             // ── v4 agent status: tray menu (macOS, Windows) ──
             commands::agent_tray::tray_set_tasks,
+            // ── v4 agent permissions: held PermissionRequest hooks ──
+            commands::agent_permissions::agent_permissions_attach,
+            commands::agent_permissions::agent_permissions_detach,
+            commands::agent_permissions::agent_permissions_pending,
+            commands::agent_permissions::agent_permission_answer,
             // ── v3.10.0 Live Repo FS watcher ──
             commands::watcher::watch_repo_start,
             commands::watcher::watch_repo_stop,
@@ -1389,6 +1416,11 @@ pub fn run() {
                 commands::watcher::stop_all_for_webview(webview.label());
                 // The new page creates the tray again if it is the workspace.
                 commands::agent_tray::remove(webview.app_handle());
+                // A reload: the workspace attaches again on mount; until then
+                // held permission requests wait out the detach grace.
+                if let Some(hub) = commands::agent_permissions::HUB.get() {
+                    hub.detach(std::time::Instant::now());
+                }
             }
             // The webview came up: this launch got past the EGL abort.
             if payload.event() == tauri::webview::PageLoadEvent::Finished {

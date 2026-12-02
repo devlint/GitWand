@@ -4,26 +4,47 @@
 //! `GITWAND_HOOK_NONCE` (see `hook_env`). The endpoint only accepts loopback
 //! peers presenting the bearer token, and forwards a validated, trimmed
 //! `AgentHookEvent` to its sink (the app emits `agent-hook` to the front).
+//!
+//! A `PermissionRequest` is not answered at once when a front answers
+//! permissions (see `agent_permissions.rs`): the connection is held until the
+//! user answers in the app (`200` + the decision JSON, which the hook prints
+//! to Claude), or the terminal answers, the hook is killed, the PTY exits, the
+//! hold expires (`204`, no decision; nothing at all when the hook is gone).
 
+use super::agent_permissions::{
+    has_foreign_permission_hook_cached, summarize, Outcome, PermissionHub, HUB,
+};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(crate) const MAX_BODY: usize = 64 * 1024;
+/// Body limit for `PermissionRequest` (a `Write` carries the whole file), and
+/// for `PostToolUse` while its session has a request held (its input is
+/// compared with the held ones).
+pub(crate) const PERMISSION_MAX_BODY: usize = 1024 * 1024;
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_MESSAGE_CHARS: usize = 500;
 const MAX_FIELD_CHARS: usize = 200;
 /// Overall budget for reading one request (not per read).
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_CONNECTIONS: usize = 32;
+/// How often a held connection looks for its answer and for its client being
+/// gone (the hook killed by Esc in the terminal).
+const HELD_POLL: Duration = Duration::from_millis(500);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(crate) const HOOK_EVENTS: [&str; 7] = [
+pub(crate) const HOOK_EVENTS: [&str; 8] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
+    "PermissionRequest",
     "PostToolUse",
     "Notification",
     "Stop",
@@ -112,14 +133,59 @@ fn token_matches(given: &str, expected: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Which permission hub the endpoint feeds.
+pub(crate) enum HubRef {
+    /// The process-wide `HUB`; while none is installed nothing is held.
+    Global,
+    #[cfg(test)]
+    Owned(Arc<PermissionHub>),
+}
+
+impl HubRef {
+    fn get(&self) -> Option<&PermissionHub> {
+        match self {
+            HubRef::Global => HUB.get(),
+            #[cfg(test)]
+            HubRef::Owned(h) => Some(h),
+        }
+    }
+}
+
+/// The user's Claude config dir, read for a `PermissionRequest` hook GitWand
+/// does not own. A function so tests point it at a temp dir.
+pub(crate) type ConfigDirFn = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
+struct Ctx {
+    token: String,
+    sink: Box<dyn Fn(AgentHookEvent) + Send + Sync>,
+    hub: HubRef,
+    config_dir: ConfigDirFn,
+}
+
 pub(crate) fn bind(
     sink: impl Fn(AgentHookEvent) + Send + Sync + 'static,
+) -> std::io::Result<HookServer> {
+    bind_with(
+        sink,
+        HubRef::Global,
+        Box::new(|| super::claude_hooks::real_config_dir().ok()),
+    )
+}
+
+pub(crate) fn bind_with(
+    sink: impl Fn(AgentHookEvent) + Send + Sync + 'static,
+    hub: HubRef,
+    config_dir: ConfigDirFn,
 ) -> std::io::Result<HookServer> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
     let token = random_token()?;
-    let sink = Arc::new(sink);
-    let expected = token.clone();
+    let ctx = Arc::new(Ctx {
+        token: token.clone(),
+        sink: Box::new(sink),
+        hub,
+        config_dir,
+    });
     let active = Arc::new(AtomicUsize::new(0));
     std::thread::Builder::new()
         .name("agent-hook-accept".into())
@@ -135,14 +201,10 @@ pub(crate) fn bind(
                     continue; // dropped: closes the connection
                 }
                 let guard = ConnGuard(Arc::clone(&active));
-                let sink = Arc::clone(&sink);
-                let expected = expected.clone();
+                let ctx = Arc::clone(&ctx);
                 let spawned = std::thread::Builder::new()
                     .name("agent-hook-conn".into())
-                    .spawn(move || {
-                        let _guard = guard;
-                        handle(stream, &expected, &*sink)
-                    });
+                    .spawn(move || handle(stream, &ctx, guard));
                 // On a failed spawn the closure (and its guard) is dropped.
                 let _ = spawned;
             }
@@ -167,22 +229,192 @@ fn respond(stream: &mut TcpStream, status: &str) {
     let _ = stream.flush();
 }
 
-fn handle(mut stream: TcpStream, token: &str, sink: &dyn Fn(AgentHookEvent)) {
+fn respond_json(stream: &mut TcpStream, body: &str) {
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.flush();
+}
+
+/// `guard` counts this connection against `MAX_CONNECTIONS`; a held
+/// `PermissionRequest` drops it (the hub's `MAX_HELD` bounds those).
+fn handle(mut stream: TcpStream, ctx: &Ctx, guard: ConnGuard) {
     if !peer_allowed_stream(&stream) {
         return;
     }
     let deadline = Instant::now() + READ_TIMEOUT;
-    let (status, event) = match process(&mut stream, token, deadline) {
-        Ok(ev) => (Some("204 No Content"), Some(ev)),
-        Err(Rejected { status, event }) => (status, event),
+    let hub = ctx.hub.get();
+    let limit = |event: &str, session_id: u64| body_limit(event, session_id, hub);
+    let req = match process(&mut stream, &ctx.token, deadline, &limit) {
+        Ok(req) => req,
+        Err(Rejected { status, event }) => {
+            // No status means the peer is gone: just drop the connection.
+            if let Some(status) = status {
+                respond(&mut stream, status);
+            }
+            if let Some(ev) = event {
+                deliver(ctx, ev, None);
+            }
+            return;
+        }
     };
-    // Answer first: the sink must not delay the hook's curl. No status means
-    // the peer is gone: just drop the connection.
-    if let Some(status) = status {
-        respond(&mut stream, status);
+    if req.event == "PermissionRequest" {
+        permission_request(stream, ctx, req, guard);
+        return;
     }
-    if let Some(ev) = event {
-        sink(ev);
+    let call = if req.event == "PostToolUse" {
+        tool_call(&req.body)
+    } else {
+        None
+    };
+    let ev = status_event(&req);
+    // Answer first: the sink must not delay the hook's curl.
+    respond(&mut stream, "204 No Content");
+    deliver(ctx, ev, call);
+}
+
+/// The status event to the sink, then to the hub: a later event of a session
+/// can prove its terminal answered (`PostToolUse` of the same call,
+/// `UserPromptSubmit`, `Stop`, `SessionEnd`).
+fn deliver(ctx: &Ctx, ev: AgentHookEvent, call: Option<(String, Value)>) {
+    let (session_id, event) = (ev.session_id, ev.event.clone());
+    (ctx.sink)(ev);
+    if let Some(hub) = ctx.hub.get() {
+        let call = call.as_ref().map(|(name, input)| (name.as_str(), input));
+        hub.on_event(session_id, &event, call);
+    }
+}
+
+fn body_limit(event: &str, session_id: u64, hub: Option<&PermissionHub>) -> usize {
+    let wide = event == "PermissionRequest"
+        || (event == "PostToolUse" && hub.is_some_and(|h| h.has_pending(session_id)));
+    if wide {
+        PERMISSION_MAX_BODY
+    } else {
+        MAX_BODY
+    }
+}
+
+/// `(tool_name, tool_input)` of a tool hook body, when both are there.
+fn tool_call(body: &Map<String, Value>) -> Option<(String, Value)> {
+    let name = body.get("tool_name")?.as_str()?.to_string();
+    let input = body.get("tool_input")?.clone();
+    Some((name, input))
+}
+
+fn status_event(req: &Request) -> AgentHookEvent {
+    let text = |k: &str, max: usize| req.body.get(k).and_then(Value::as_str).map(|v| cut(v, max));
+    AgentHookEvent {
+        session_id: req.session_id,
+        event: req.event.clone(),
+        tool_name: text("tool_name", MAX_FIELD_CHARS),
+        notification_type: text("notification_type", MAX_FIELD_CHARS),
+        message: text("message", MAX_MESSAGE_CHARS),
+    }
+}
+
+/// Emits the status (blocked, with "<tool>: <summary>"), then holds the
+/// request when a front answers permissions, else answers 204 at once.
+fn permission_request(mut stream: TcpStream, ctx: &Ctx, req: Request, guard: ConnGuard) {
+    let tool = req
+        .body
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let input = req.body.get("tool_input").cloned().unwrap_or(Value::Null);
+    let cwd = req
+        .body
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let summary = summarize(&tool, &input, cwd.as_deref());
+    let message = if tool.is_empty() {
+        summary.text.clone()
+    } else {
+        format!("{tool}: {}", summary.text)
+    };
+    (ctx.sink)(AgentHookEvent {
+        session_id: req.session_id,
+        event: req.event.clone(),
+        tool_name: (!tool.is_empty()).then(|| cut(&tool, MAX_FIELD_CHARS)),
+        notification_type: None,
+        message: Some(cut(&message, MAX_MESSAGE_CHARS)),
+    });
+    let held = ctx
+        .hub
+        .get()
+        .filter(|hub| holdable(ctx, hub, &tool, cwd.as_deref()))
+        .and_then(|hub| {
+            hub.hold(req.session_id, &tool, input, summary, Instant::now())
+                .map(|held| (hub, held))
+        });
+    let Some((hub, (request_id, rx))) = held else {
+        respond(&mut stream, "204 No Content");
+        return;
+    };
+    drop(guard);
+    match wait_held(&stream, &rx) {
+        HeldEnd::Answer(Outcome::Decision(json)) => respond_json(&mut stream, &json),
+        HeldEnd::Answer(Outcome::NoDecision) => respond(&mut stream, "204 No Content"),
+        HeldEnd::ClientGone => hub.client_gone(&request_id),
+        // Closed by `client_gone`: nothing to write.
+        HeldEnd::Released => {}
+    }
+}
+
+/// Whether a `PermissionRequest` may be held: a front answers permissions,
+/// the tool is one Allow / Deny fits, and no other `PermissionRequest` hook
+/// would wait behind ours.
+fn holdable(ctx: &Ctx, hub: &PermissionHub, tool: &str, cwd: Option<&Path>) -> bool {
+    hub.is_attached()
+        && !matches!(tool, "AskUserQuestion" | "ExitPlanMode")
+        && !has_foreign_permission_hook_cached((ctx.config_dir)().as_deref(), cwd)
+}
+
+enum HeldEnd {
+    Answer(Outcome),
+    /// The hook's connection closed while held.
+    ClientGone,
+    /// The hub dropped the request without an outcome.
+    Released,
+}
+
+fn wait_held(stream: &TcpStream, rx: &Receiver<Outcome>) -> HeldEnd {
+    loop {
+        match rx.recv_timeout(HELD_POLL) {
+            Ok(outcome) => return HeldEnd::Answer(outcome),
+            Err(RecvTimeoutError::Disconnected) => return HeldEnd::Released,
+            Err(RecvTimeoutError::Timeout) => {
+                if client_gone(stream) {
+                    return HeldEnd::ClientGone;
+                }
+            }
+        }
+    }
+}
+
+/// EOF (or an error) on a connection whose request was read in full: the hook
+/// process is gone. Waits 1 ms at most.
+fn client_gone(stream: &TcpStream) -> bool {
+    if stream
+        .set_read_timeout(Some(Duration::from_millis(1)))
+        .is_err()
+    {
+        return true;
+    }
+    let mut b = [0u8; 1];
+    match stream.peek(&mut b) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) => !matches!(
+            e.kind(),
+            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+        ),
     }
 }
 
@@ -250,7 +482,7 @@ fn read_before(
     }
 }
 
-fn cut(v: String, max: usize) -> String {
+fn cut(v: &str, max: usize) -> String {
     v.chars().take(max).collect()
 }
 
@@ -261,12 +493,21 @@ fn peer_allowed_stream(stream: &TcpStream) -> bool {
         .unwrap_or(false)
 }
 
+/// An authenticated request with a JSON object body.
+struct Request {
+    session_id: u64,
+    event: String,
+    body: Map<String, Value>,
+}
+
 /// Reads and validates one request. `Err` carries the HTTP status line.
+/// `limit` gives the body limit of an event of a session.
 fn process(
     stream: &mut TcpStream,
     token: &str,
     deadline: Instant,
-) -> Result<AgentHookEvent, Rejected> {
+    limit: &dyn Fn(&str, u64) -> usize,
+) -> Result<Request, Rejected> {
     // Headers: read until the blank line; any surplus is the start of the body.
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 2048];
@@ -316,11 +557,17 @@ fn process(
         .ok_or(Rejected::from("411 Length Required"))?
         .parse()
         .map_err(|_| Rejected::from("400 Bad Request"))?;
-    if len > MAX_BODY {
+    if len > limit(&event, session_id) {
         // Authenticated, so the transition is real; the body (a tool's input
-        // or response) is never read.
+        // or response) is never read. A `PermissionRequest` gets no decision
+        // (204): the terminal answers it.
+        let status = if event == "PermissionRequest" {
+            "204 No Content"
+        } else {
+            "413 Payload Too Large"
+        };
         return Err(Rejected {
-            status: Some("413 Payload Too Large"),
+            status: Some(status),
             event: Some(AgentHookEvent {
                 session_id,
                 event,
@@ -338,20 +585,15 @@ fn process(
         let n = read_before(stream, &mut chunk, deadline)?;
         body.extend_from_slice(&chunk[..n.min(len - body.len())]);
     }
-    let value: serde_json::Value =
+    let value: Value =
         serde_json::from_slice(&body).map_err(|_| Rejected::from("400 Bad Request"))?;
-    let obj = value.as_object().ok_or(Rejected::from("400 Bad Request"))?;
-    let text = |k: &str, max: usize| {
-        obj.get(k)
-            .and_then(|v| v.as_str())
-            .map(|v| cut(v.to_string(), max))
+    let Value::Object(body) = value else {
+        return Err("400 Bad Request".into());
     };
-    Ok(AgentHookEvent {
+    Ok(Request {
         session_id,
         event,
-        tool_name: text("tool_name", MAX_FIELD_CHARS),
-        notification_type: text("notification_type", MAX_FIELD_CHARS),
-        message: text("message", MAX_MESSAGE_CHARS),
+        body,
     })
 }
 
@@ -391,12 +633,19 @@ mod tests {
         }
     }
 
+    /// A server with a hub of its own (never attached) and no Claude config
+    /// dir: the global hub, which other tests hold requests on, never sees its
+    /// events.
     fn server() -> (HookServer, mpsc::Receiver<AgentHookEvent>) {
         let (tx, rx) = mpsc::channel();
         let tx = std::sync::Mutex::new(tx);
-        let s = bind(move |ev| {
-            let _ = tx.lock().unwrap().send(ev);
-        })
+        let s = bind_with(
+            move |ev| {
+                let _ = tx.lock().unwrap().send(ev);
+            },
+            HubRef::Owned(Arc::new(PermissionHub::new(|_| {}))),
+            Box::new(|| None),
+        )
         .unwrap();
         (s, rx)
     }
@@ -640,6 +889,365 @@ mod tests {
         let not_object = post(s.port, "/hook", Some(&t), "1", "Stop", "[1]");
         assert!(not_object.starts_with("HTTP/1.1 400"), "{not_object}");
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    // ---- held PermissionRequest ----
+
+    use super::super::agent_permissions::{
+        decision_json, Decision, PermissionEvent, PermissionHub, ResolvedBy, MAX_HELD,
+    };
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn temp_dir() -> TempDir {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "gitwand-agent-hooks-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        TempDir(d)
+    }
+
+    struct PermServer {
+        s: HookServer,
+        rx: mpsc::Receiver<AgentHookEvent>,
+        hub: Arc<PermissionHub>,
+        perm: mpsc::Receiver<PermissionEvent>,
+        cfg: TempDir,
+    }
+
+    /// A server with its own hub and an empty Claude config dir.
+    fn perm_server() -> PermServer {
+        let (tx, rx) = mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let (ptx, perm) = mpsc::channel();
+        let ptx = std::sync::Mutex::new(ptx);
+        let hub = Arc::new(PermissionHub::new(move |e| {
+            let _ = ptx.lock().unwrap().send(e);
+        }));
+        let cfg = temp_dir();
+        let dir = cfg.0.clone();
+        let s = bind_with(
+            move |ev| {
+                let _ = tx.lock().unwrap().send(ev);
+            },
+            HubRef::Owned(hub.clone()),
+            Box::new(move || Some(dir.clone())),
+        )
+        .unwrap();
+        PermServer {
+            s,
+            rx,
+            hub,
+            perm,
+            cfg,
+        }
+    }
+
+    fn perm_raw(token: &str, session: u64, body: &str) -> String {
+        format!(
+            "POST /hook HTTP/1.1\r\nAuthorization: Bearer {token}\r\nX-GitWand-Session: {session}\r\n\
+             X-GitWand-Event: PermissionRequest\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// Sends a request on a thread; the response arrives on the receiver.
+    fn send_async(port: u16, raw: String) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            s.write_all(raw.as_bytes()).unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            let _ = tx.send(out);
+        });
+        rx
+    }
+
+    fn added_id(perm: &mpsc::Receiver<PermissionEvent>) -> String {
+        match perm.recv_timeout(SECS_2).expect("no Added event") {
+            PermissionEvent::Added { request } => request.request_id,
+            other => panic!("expected Added, got {other:?}"),
+        }
+    }
+
+    const BASH_NPM: &str = r#"{"tool_name":"Bash","tool_input":{"command":"npm i"}}"#;
+
+    #[test]
+    fn permission_request_without_front_is_204_at_once() {
+        let p = perm_server();
+        let t = Instant::now();
+        let res = send(p.s.port, &perm_raw(&p.s.token, 2, BASH_NPM));
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        assert!(t.elapsed() < Duration::from_secs(1));
+        let ev = p.rx.recv_timeout(SECS_2).unwrap();
+        assert_eq!(ev.event, "PermissionRequest");
+        assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn permission_request_is_held_and_answered_allow() {
+        let p = perm_server();
+        p.hub.attach();
+        let res = send_async(p.s.port, perm_raw(&p.s.token, 5, BASH_NPM));
+        let id = added_id(&p.perm);
+        assert_eq!(
+            p.rx.recv_timeout(SECS_2).unwrap(),
+            AgentHookEvent {
+                session_id: 5,
+                event: "PermissionRequest".into(),
+                tool_name: Some("Bash".into()),
+                notification_type: None,
+                message: Some("Bash: npm i".into()),
+            }
+        );
+        // Still held: no response yet.
+        assert!(res.recv_timeout(Duration::from_millis(300)).is_err());
+        assert!(p.hub.answer(&id, Decision::Allow));
+        let res = res.recv_timeout(SECS_2).unwrap();
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        assert!(res.contains("Content-Type: application/json\r\n"), "{res}");
+        let (_, body) = res.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, decision_json(&Decision::Allow));
+    }
+
+    #[test]
+    fn deny_reaches_the_client() {
+        let p = perm_server();
+        p.hub.attach();
+        let res = send_async(p.s.port, perm_raw(&p.s.token, 5, BASH_NPM));
+        let id = added_id(&p.perm);
+        assert!(p.hub.answer(&id, Decision::Deny("not \"now\"".into())));
+        let res = res.recv_timeout(SECS_2).unwrap();
+        assert!(res.starts_with("HTTP/1.1 200"), "{res}");
+        let (_, body) = res.split_once("\r\n\r\n").unwrap();
+        assert_eq!(body, decision_json(&Decision::Deny("not \"now\"".into())));
+    }
+
+    #[test]
+    fn client_gone_resolves_terminal() {
+        let p = perm_server();
+        p.hub.attach();
+        let mut c = TcpStream::connect(("127.0.0.1", p.s.port)).unwrap();
+        c.write_all(perm_raw(&p.s.token, 6, BASH_NPM).as_bytes())
+            .unwrap();
+        let id = added_id(&p.perm);
+        let t = Instant::now();
+        drop(c);
+        match p.perm.recv_timeout(Duration::from_millis(1500)) {
+            Ok(PermissionEvent::Resolved { request_id, by }) => {
+                assert_eq!(request_id, id);
+                assert_eq!(by, ResolvedBy::Terminal);
+            }
+            other => panic!("expected Resolved(terminal), got {other:?}"),
+        }
+        assert!(t.elapsed() < Duration::from_millis(1500));
+        assert!(p.hub.pending().is_empty());
+    }
+
+    #[test]
+    fn post_tool_use_releases_with_204() {
+        let p = perm_server();
+        p.hub.attach();
+        let held = send_async(
+            p.s.port,
+            perm_raw(
+                &p.s.token,
+                8,
+                r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#,
+            ),
+        );
+        let id = added_id(&p.perm);
+        let big = "x".repeat(200 * 1024);
+        let body = format!(
+            r#"{{"tool_name":"Bash","tool_input":{{"command":"ls"}},"tool_response":"{big}"}}"#
+        );
+        let res = post(
+            p.s.port,
+            "/hook",
+            Some(&p.s.token),
+            "8",
+            "PostToolUse",
+            &body,
+        );
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        let held = held.recv_timeout(SECS_2).unwrap();
+        assert!(held.starts_with("HTTP/1.1 204"), "{held}");
+        assert_eq!(
+            p.perm.recv_timeout(SECS_2).unwrap(),
+            PermissionEvent::Resolved {
+                request_id: id,
+                by: ResolvedBy::Terminal
+            }
+        );
+    }
+
+    #[test]
+    fn stop_releases_the_sessions_requests() {
+        let p = perm_server();
+        p.hub.attach();
+        let held = send_async(p.s.port, perm_raw(&p.s.token, 9, BASH_NPM));
+        added_id(&p.perm);
+        let res = post(p.s.port, "/hook", Some(&p.s.token), "9", "Stop", "{}");
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        let held = held.recv_timeout(SECS_2).unwrap();
+        assert!(held.starts_with("HTTP/1.1 204"), "{held}");
+    }
+
+    #[test]
+    fn ask_user_question_not_held() {
+        let p = perm_server();
+        p.hub.attach();
+        for tool in ["AskUserQuestion", "ExitPlanMode"] {
+            let body = format!(r#"{{"tool_name":"{tool}","tool_input":{{}}}}"#);
+            let res = send(p.s.port, &perm_raw(&p.s.token, 1, &body));
+            assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+            assert_eq!(
+                p.rx.recv_timeout(SECS_2).unwrap().event,
+                "PermissionRequest"
+            );
+        }
+        assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn body_over_1_mib_not_held_but_status_emitted() {
+        let p = perm_server();
+        p.hub.attach();
+        let raw = format!(
+            "POST /hook HTTP/1.1\r\nAuthorization: Bearer {}\r\nX-GitWand-Session: 3\r\n\
+             X-GitWand-Event: PermissionRequest\r\nContent-Length: 1048577\r\n\r\n",
+            p.s.token
+        );
+        let res = send(p.s.port, &raw);
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        assert_eq!(
+            p.rx.recv_timeout(SECS_2).unwrap(),
+            AgentHookEvent {
+                session_id: 3,
+                event: "PermissionRequest".into(),
+                tool_name: None,
+                notification_type: None,
+                message: None,
+            }
+        );
+        assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+
+        // Exactly 1 MiB is read and held.
+        let pad = "a".repeat(PERMISSION_MAX_BODY - BASH_NPM.len() - r#","p":"""#.len());
+        let body = format!(r#"{},"p":"{pad}"}}"#, &BASH_NPM[..BASH_NPM.len() - 1]);
+        assert_eq!(body.len(), PERMISSION_MAX_BODY);
+        let held = send_async(p.s.port, perm_raw(&p.s.token, 3, &body));
+        let id = added_id(&p.perm);
+        assert!(p.hub.answer(&id, Decision::Allow));
+        assert!(held
+            .recv_timeout(SECS_2)
+            .unwrap()
+            .starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn post_tool_use_over_64k_without_pending_is_413_headers_only() {
+        let p = perm_server();
+        p.hub.attach();
+        let raw = format!(
+            "POST /hook HTTP/1.1\r\nAuthorization: Bearer {}\r\nX-GitWand-Session: 4\r\n\
+             X-GitWand-Event: PostToolUse\r\nContent-Length: 65537\r\n\r\n",
+            p.s.token
+        );
+        let res = send(p.s.port, &raw);
+        assert!(res.starts_with("HTTP/1.1 413"), "{res}");
+        let ev = p.rx.recv_timeout(SECS_2).unwrap();
+        assert_eq!((ev.event.as_str(), ev.tool_name), ("PostToolUse", None));
+    }
+
+    #[test]
+    fn foreign_hook_not_held() {
+        let foreign = r#"{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"my-hook.sh"}]}]}}"#;
+        // In the Claude config dir.
+        let p = perm_server();
+        p.hub.attach();
+        std::fs::write(p.cfg.0.join("settings.json"), foreign).unwrap();
+        let res = send(p.s.port, &perm_raw(&p.s.token, 1, BASH_NPM));
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        assert_eq!(
+            p.rx.recv_timeout(SECS_2).unwrap().event,
+            "PermissionRequest"
+        );
+        assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+
+        // In the project of the request's `cwd`.
+        let p = perm_server();
+        p.hub.attach();
+        let proj = temp_dir();
+        std::fs::create_dir_all(proj.0.join(".claude")).unwrap();
+        std::fs::write(proj.0.join(".claude/settings.local.json"), foreign).unwrap();
+        let body = format!(
+            r#"{{"tool_name":"Bash","tool_input":{{"command":"ls"}},"cwd":{}}}"#,
+            serde_json::to_string(&proj.0.to_string_lossy()).unwrap()
+        );
+        let res = send(p.s.port, &perm_raw(&p.s.token, 1, &body));
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        assert!(p.perm.recv_timeout(Duration::from_millis(300)).is_err());
+
+        // The same project without the foreign hook: held.
+        let clean = temp_dir();
+        let body = format!(
+            r#"{{"tool_name":"Bash","tool_input":{{"command":"ls"}},"cwd":{}}}"#,
+            serde_json::to_string(&clean.0.to_string_lossy()).unwrap()
+        );
+        let held = send_async(p.s.port, perm_raw(&p.s.token, 1, &body));
+        let id = added_id(&p.perm);
+        p.hub.answer(&id, Decision::Allow);
+        assert!(held
+            .recv_timeout(SECS_2)
+            .unwrap()
+            .starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn held_connections_do_not_count_against_the_connection_cap() {
+        let p = perm_server();
+        p.hub.attach();
+        let mut held = Vec::new();
+        for i in 0..MAX_HELD {
+            let body = format!(r#"{{"tool_name":"Bash","tool_input":{{"i":{i}}}}}"#);
+            held.push(send_async(p.s.port, perm_raw(&p.s.token, 1, &body)));
+            added_id(&p.perm);
+        }
+        // 16 held, plus 31 idle connections: the 32nd slot is still free.
+        let idle: Vec<TcpStream> = (0..MAX_CONNECTIONS - 1)
+            .map(|_| TcpStream::connect(("127.0.0.1", p.s.port)).unwrap())
+            .collect();
+        std::thread::sleep(Duration::from_millis(200));
+        let ok = post(
+            p.s.port,
+            "/hook",
+            Some(&p.s.token),
+            "2",
+            "Notification",
+            "{}",
+        );
+        assert!(ok.starts_with("HTTP/1.1 204"), "{ok}");
+        drop(idle);
+        std::thread::sleep(Duration::from_millis(200));
+        // The 17th is beyond MAX_HELD: 204 at once.
+        let res = send(p.s.port, &perm_raw(&p.s.token, 1, BASH_NPM));
+        assert!(res.starts_with("HTTP/1.1 204"), "{res}");
+        p.hub.session_exited(1);
+        for h in held {
+            assert!(h.recv_timeout(SECS_2).unwrap().starts_with("HTTP/1.1 204"));
+        }
     }
 
     #[test]

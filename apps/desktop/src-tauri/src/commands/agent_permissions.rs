@@ -1,13 +1,11 @@
-//! Pure helpers for held `PermissionRequest` hooks: a short summary of the
-//! tool call for the card, the decision JSON written back to Claude Code, a
-//! canonical form of a tool input, and detection of a permission hook that
-//! GitWand does not own (we then leave the request alone).
+//! Held `PermissionRequest` hooks: a short summary of the tool call for the
+//! card, the decision JSON written back to Claude Code, a canonical form of a
+//! tool input, detection of a permission hook that GitWand does not own (we
+//! then leave the request alone), the hub of held requests, and the Tauri
+//! commands the workspace answers them with.
 //!
-//! Nothing here does I/O except `has_foreign_permission_hook`, which only
-//! reads settings files.
-
-// Tasks 2 and 3 consume these items; Task 3 removes this allow.
-#![allow(dead_code)]
+//! Nothing here does network I/O: the endpoint (`agent_hooks.rs`) holds the
+//! connections. `has_foreign_permission_hook` only reads settings files.
 
 use super::claude_hooks::MARKER;
 use serde::Serialize;
@@ -204,28 +202,33 @@ fn file_has_foreign_permission_hook(path: &Path) -> bool {
 }
 
 /// True when a settings file Claude Code would read for a session in `cwd`
-/// declares a `PermissionRequest` hook that GitWand did not install.
-pub(crate) fn has_foreign_permission_hook(config_dir: &Path, cwd: &Path) -> bool {
-    let mut files: Vec<PathBuf> = vec![
-        config_dir.join("settings.json"),
-        config_dir.join("settings.local.json"),
-    ];
-    let mut dirs: Vec<PathBuf> = vec![cwd.to_path_buf()];
-    if let Some(root) = git_root(cwd) {
-        if root != cwd {
-            dirs.push(root);
-        }
+/// declares a `PermissionRequest` hook that GitWand did not install. Without a
+/// config dir (no home) only the project files are read; without a `cwd` only
+/// the config dir's.
+pub(crate) fn has_foreign_permission_hook(config_dir: Option<&Path>, cwd: Option<&Path>) -> bool {
+    let mut files: Vec<PathBuf> = Vec::new();
+    if let Some(config_dir) = config_dir {
+        files.push(config_dir.join("settings.json"));
+        files.push(config_dir.join("settings.local.json"));
     }
-    for d in dirs {
-        files.push(d.join(".claude").join("settings.json"));
-        files.push(d.join(".claude").join("settings.local.json"));
+    if let Some(cwd) = cwd {
+        let mut dirs: Vec<PathBuf> = vec![cwd.to_path_buf()];
+        if let Some(root) = git_root(cwd) {
+            if root != cwd {
+                dirs.push(root);
+            }
+        }
+        for d in dirs {
+            files.push(d.join(".claude").join("settings.json"));
+            files.push(d.join(".claude").join("settings.local.json"));
+        }
     }
     files.iter().any(|f| file_has_foreign_permission_hook(f))
 }
 
 const CACHE_TTL: Duration = Duration::from_secs(5);
 
-type CacheKey = (PathBuf, PathBuf);
+type CacheKey = (Option<PathBuf>, Option<PathBuf>);
 
 fn cache() -> &'static Mutex<HashMap<CacheKey, (Instant, bool)>> {
     static CACHE: std::sync::OnceLock<Mutex<HashMap<CacheKey, (Instant, bool)>>> =
@@ -234,12 +237,22 @@ fn cache() -> &'static Mutex<HashMap<CacheKey, (Instant, bool)>> {
 }
 
 /// `has_foreign_permission_hook`, remembered for 5 s per `(config_dir, cwd)`.
-pub(crate) fn has_foreign_permission_hook_cached(config_dir: &Path, cwd: &Path) -> bool {
+pub(crate) fn has_foreign_permission_hook_cached(
+    config_dir: Option<&Path>,
+    cwd: Option<&Path>,
+) -> bool {
     has_foreign_permission_hook_cached_at(config_dir, cwd, Instant::now())
 }
 
-fn has_foreign_permission_hook_cached_at(config_dir: &Path, cwd: &Path, now: Instant) -> bool {
-    let key = (config_dir.to_path_buf(), cwd.to_path_buf());
+fn has_foreign_permission_hook_cached_at(
+    config_dir: Option<&Path>,
+    cwd: Option<&Path>,
+    now: Instant,
+) -> bool {
+    let key = (
+        config_dir.map(Path::to_path_buf),
+        cwd.map(Path::to_path_buf),
+    );
     if let Ok(map) = cache().lock() {
         if let Some((at, v)) = map.get(&key) {
             if now.saturating_duration_since(*at) < CACHE_TTL {
@@ -637,6 +650,93 @@ pub(crate) fn install_hub(hub: PermissionHub) {
     let _ = HUB.set(hub);
 }
 
+/// A PTY session ended: release what it still has held.
+pub(crate) fn session_ended(session_id: u64) {
+    if let Some(hub) = HUB.get() {
+        hub.session_exited(session_id);
+    }
+}
+
+/// The process-wide hub for tests, with a sink that records every event (see
+/// `global_test_events`). Nothing in production code runs under `cfg(test)`,
+/// so no other hub is ever installed in a test binary.
+#[cfg(test)]
+pub(crate) fn global_hub_for_tests() -> &'static PermissionHub {
+    HUB.get_or_init(|| {
+        PermissionHub::new(|e| {
+            global_events()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(e)
+        })
+    })
+}
+
+#[cfg(test)]
+fn global_events() -> &'static Mutex<Vec<PermissionEvent>> {
+    static EVENTS: OnceLock<Mutex<Vec<PermissionEvent>>> = OnceLock::new();
+    EVENTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+#[cfg(test)]
+pub(crate) fn global_test_events() -> Vec<PermissionEvent> {
+    global_events()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// `agent_permission_answer` on a given hub. `Err` only for a decision that is
+/// neither `allow` nor `deny`; a request no longer held is `notPending`.
+fn answer_on(
+    hub: Option<&PermissionHub>,
+    request_id: &str,
+    decision: &str,
+    reason: Option<String>,
+) -> Result<&'static str, String> {
+    let d = match decision {
+        "allow" => Decision::Allow,
+        "deny" => Decision::Deny(reason.unwrap_or_default()),
+        other => return Err(format!("unknown decision: {other}")),
+    };
+    Ok(match hub {
+        Some(hub) if hub.answer(request_id, d) => "answered",
+        _ => "notPending",
+    })
+}
+
+/// The workspace answers permission requests: hold them from now on.
+#[tauri::command]
+pub(crate) fn agent_permissions_attach() {
+    if let Some(hub) = HUB.get() {
+        hub.attach();
+    }
+}
+
+/// The workspace went away. What is held stays for `DETACH_GRACE`.
+#[tauri::command]
+pub(crate) fn agent_permissions_detach() {
+    if let Some(hub) = HUB.get() {
+        hub.detach(Instant::now());
+    }
+}
+
+/// Held requests, oldest first (a reloaded workspace shows them again).
+#[tauri::command]
+pub(crate) fn agent_permissions_pending() -> Vec<PermissionRequestInfo> {
+    HUB.get().map(PermissionHub::pending).unwrap_or_default()
+}
+
+/// `"answered"` or `"notPending"`.
+#[tauri::command]
+pub(crate) fn agent_permission_answer(
+    request_id: String,
+    decision: String,
+    reason: Option<String>,
+) -> Result<&'static str, String> {
+    answer_on(HUB.get(), &request_id, &decision, reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -822,31 +922,55 @@ mod tests {
         let foreign = perm_settings("my-hook.sh");
         let ours = perm_settings(&format!("curl x {MARKER}"));
 
-        assert!(!has_foreign_permission_hook(&cfg, &cwd));
+        assert!(!has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(cwd.as_path())
+        ));
 
         put(&cfg.join("settings.json"), &ours);
-        assert!(!has_foreign_permission_hook(&cfg, &cwd));
+        assert!(!has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(cwd.as_path())
+        ));
 
         put(&cfg.join("settings.local.json"), &foreign);
-        assert!(has_foreign_permission_hook(&cfg, &cwd));
+        assert!(has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(cwd.as_path())
+        ));
         std::fs::remove_file(cfg.join("settings.local.json")).unwrap();
-        assert!(!has_foreign_permission_hook(&cfg, &cwd));
+        assert!(!has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(cwd.as_path())
+        ));
 
         put(&cwd.join(".claude/settings.json"), &foreign);
-        assert!(has_foreign_permission_hook(&cfg, &cwd));
+        assert!(has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(cwd.as_path())
+        ));
         std::fs::remove_file(cwd.join(".claude/settings.json")).unwrap();
 
         put(&proj.join(".claude/settings.local.json"), &foreign);
-        assert!(has_foreign_permission_hook(&cfg, &cwd));
+        assert!(has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(cwd.as_path())
+        ));
         put(&proj.join(".claude/settings.local.json"), "{ not json");
-        assert!(!has_foreign_permission_hook(&cfg, &cwd));
+        assert!(!has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(cwd.as_path())
+        ));
 
         // A `.git` file (worktree) also marks the root.
         let wt = temp_dir();
         std::fs::write(wt.join(".git"), "gitdir: /elsewhere").unwrap();
         std::fs::create_dir_all(wt.join("a")).unwrap();
         put(&wt.join(".claude/settings.json"), &foreign);
-        assert!(has_foreign_permission_hook(&cfg, &wt.join("a")));
+        assert!(has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(wt.join("a").as_path())
+        ));
     }
 
     #[test]
@@ -854,12 +978,18 @@ mod tests {
         let cfg = temp_dir();
         let proj = temp_dir();
         std::fs::create_dir_all(proj.join(".git")).unwrap();
-        assert!(!has_foreign_permission_hook(&cfg, &proj));
+        assert!(!has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(proj.as_path())
+        ));
         put(
             &proj.join(".claude/settings.json"),
             &perm_settings("my-hook.sh"),
         );
-        assert!(has_foreign_permission_hook(&cfg, &proj));
+        assert!(has_foreign_permission_hook(
+            Some(cfg.as_path()),
+            Some(proj.as_path())
+        ));
     }
 
     #[test]
@@ -867,12 +997,24 @@ mod tests {
         let cfg = temp_dir();
         let proj = temp_dir();
         let t0 = Instant::now();
-        assert!(!has_foreign_permission_hook_cached_at(&cfg, &proj, t0));
+        assert!(!has_foreign_permission_hook_cached_at(
+            Some(cfg.as_path()),
+            Some(proj.as_path()),
+            t0
+        ));
         put(&cfg.join("settings.json"), &perm_settings("my-hook.sh"));
         let t1 = t0 + Duration::from_secs(4);
-        assert!(!has_foreign_permission_hook_cached_at(&cfg, &proj, t1));
+        assert!(!has_foreign_permission_hook_cached_at(
+            Some(cfg.as_path()),
+            Some(proj.as_path()),
+            t1
+        ));
         let t2 = t0 + Duration::from_secs(6);
-        assert!(has_foreign_permission_hook_cached_at(&cfg, &proj, t2));
+        assert!(has_foreign_permission_hook_cached_at(
+            Some(cfg.as_path()),
+            Some(proj.as_path()),
+            t2
+        ));
     }
 
     // ---- hub ----
@@ -1347,6 +1489,56 @@ mod tests {
                 by: ResolvedBy::Terminal
             }
         );
+    }
+
+    #[test]
+    fn answer_command() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        assert!(answer_on(Some(&h), &id, "maybe", None).is_err());
+        assert!(h.has_pending(1));
+        assert_eq!(answer_on(Some(&h), &id, "deny", None), Ok("answered"));
+        match rx.try_recv().unwrap() {
+            Outcome::Decision(j) => assert_eq!(j, decision_json(&Decision::Deny(String::new()))),
+            _ => panic!("expected a decision"),
+        }
+        assert_eq!(answer_on(Some(&h), &id, "allow", None), Ok("notPending"));
+        assert_eq!(answer_on(None, &id, "allow", None), Ok("notPending"));
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Gitwand)]);
+
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        assert_eq!(
+            answer_on(Some(&h), &id, "deny", Some("not now".into())),
+            Ok("answered")
+        );
+        match rx.try_recv().unwrap() {
+            Outcome::Decision(j) => assert_eq!(j, decision_json(&Decision::Deny("not now".into()))),
+            _ => panic!("expected a decision"),
+        }
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        assert_eq!(
+            answer_on(Some(&h), &id, "allow", Some("ignored".into())),
+            Ok("answered")
+        );
+        assert!(
+            matches!(rx.try_recv().unwrap(), Outcome::Decision(j) if j == decision_json(&Decision::Allow))
+        );
+    }
+
+    #[test]
+    fn foreign_hook_without_cwd_checks_the_config_dir_only() {
+        let cfg = temp_dir();
+        assert!(!has_foreign_permission_hook(Some(cfg.as_path()), None));
+        assert!(!has_foreign_permission_hook(None, None));
+        put(&cfg.join("settings.json"), &perm_settings("my-hook.sh"));
+        assert!(has_foreign_permission_hook(Some(cfg.as_path()), None));
+        let proj = temp_dir();
+        put(
+            &proj.join(".claude/settings.json"),
+            &perm_settings("my-hook.sh"),
+        );
+        assert!(has_foreign_permission_hook(None, Some(proj.as_path())));
     }
 
     #[test]
