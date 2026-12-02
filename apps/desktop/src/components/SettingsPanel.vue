@@ -452,6 +452,13 @@ function updateClampedSetting<K extends keyof Settings>(
 // GitWand 4 preview: not an updateSetting (switching interface reloads the window).
 const previewRow = useWorkspacePreviewRow(settings);
 const hooksRow = useClaudeHooksRow();
+/** The clicked button unmounts with the state change: focus moves to what is left in the row. */
+async function hooksAct(act: () => Promise<void>) {
+  await act();
+  await nextTick();
+  const group = document.getElementById("setting-claude-hooks-actions");
+  (group?.querySelector<HTMLElement>("button:not([disabled])") ?? group)?.focus();
+}
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settings.value[key] = value;
@@ -2668,13 +2675,13 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <pre class="sp-hooks-json mono" tabindex="0">{{ JSON.stringify(hooksRow.status.value.planned, null, 2) }}</pre>
             </details>
             <span v-if="hooksRow.error.value" class="sp-hint sp-hint--warning" role="alert">{{ hooksRow.error.value }}</span>
-            <div v-if="hooksRow.status.value" class="sp-preview-actions" role="group" aria-labelledby="setting-claude-hooks-label">
+            <div v-if="hooksRow.status.value" id="setting-claude-hooks-actions" class="sp-preview-actions" tabindex="-1" role="group" aria-labelledby="setting-claude-hooks-label">
               <button v-if="hooksRow.status.value.state === 'absent' || hooksRow.status.value.state === 'outdated'"
-                type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksRow.install">
+                type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksAct(hooksRow.install)">
                 {{ tw('hooks.install') }}
               </button>
               <button v-if="hooksRow.status.value.state === 'installed' || hooksRow.status.value.state === 'outdated'"
-                type="button" class="btn btn--ghost sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksRow.remove">
+                type="button" class="btn btn--ghost sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksAct(hooksRow.remove)">
                 {{ tw('hooks.remove') }}
               </button>
             </div>

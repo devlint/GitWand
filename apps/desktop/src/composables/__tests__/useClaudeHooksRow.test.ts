@@ -91,4 +91,18 @@ describe("useClaudeHooksRow", () => {
     consent.status.value = st("absent");
     expect(consent.offerFor(shellTab)).toBe(true);
   });
+
+  it("shares its first read with the banner, and waits while the banner installs", async () => {
+    const consent = useClaudeHooksConsent();
+    consent.status.value = null;
+    vi.mocked(claudeHooksStatus).mockResolvedValue(st("absent"));
+    const row = useClaudeHooksRow();
+    await flush();
+    expect((consent.status.value as ClaudeHooksStatus | null)?.state).toBe("absent");
+
+    consent.busy.value = true;
+    await row.install();
+    expect(claudeHooksInstall).not.toHaveBeenCalled();
+    consent.busy.value = false;
+  });
 });

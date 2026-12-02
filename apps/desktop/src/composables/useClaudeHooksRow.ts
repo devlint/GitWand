@@ -20,6 +20,7 @@ export function useClaudeHooksRow() {
   claudeHooksStatus().then(
     (s) => {
       status.value = s;
+      useClaudeHooksConsent().status.value = s;
     },
     (err) => {
       error.value = (err as { message?: string })?.message ?? String(err);
@@ -27,14 +28,15 @@ export function useClaudeHooksRow() {
   );
 
   async function run(call: () => Promise<ClaudeHooksStatus>, removing: boolean) {
-    if (busy.value) return;
+    // One write at a time, whichever of the row and the banner started it.
+    const consent = useClaudeHooksConsent();
+    if (busy.value || consent.busy.value) return;
     busy.value = true;
     error.value = null;
     try {
       status.value = await call();
       // The workspace banner shares this state; an explicit Remove is also a
       // "Never" (it must not re-offer what was just removed), an Install lifts it.
-      const consent = useClaudeHooksConsent();
       consent.status.value = status.value;
       consent.setNever(removing);
     } catch (err) {
