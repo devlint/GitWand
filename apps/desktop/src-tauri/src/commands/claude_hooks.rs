@@ -358,24 +358,45 @@ fn launch_file_ok(path: &Path, bytes: &[u8]) -> bool {
     std::fs::read(path).is_ok_and(|now| now == bytes)
 }
 
+/// Creates `dir` (and missing parents); a directory GitWand creates is 0700
+/// on Unix, an existing one keeps its mode.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    if dir.exists() {
+        return Ok(());
+    }
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
 /// Writes `claude-hooks.json` (the per-launch `--settings` file) in `dir` when
 /// absent, stale, a symlink or writable by others, and returns its path.
-/// Written owner-only and renamed into place, so a launch never reads a
-/// half-written file. `None` on any I/O error.
+/// Written owner-only to a uniquely named temp file and renamed into place,
+/// so a launch never reads a half-written file and two launches at once do
+/// not collide. `None` on any I/O error.
 pub(crate) fn launch_settings_path_in(dir: &Path) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
     let path = dir.join(LAUNCH_FILE);
     let bytes = serde_json::to_vec_pretty(&launch_settings()).ok()?;
     if launch_file_ok(&path, &bytes) {
         return Some(path);
     }
-    std::fs::create_dir_all(dir).ok()?;
+    create_private_dir(dir).ok()?;
     let mut tmp = path.clone().into_os_string();
-    tmp.push(TMP_SUFFIX);
+    tmp.push(format!(
+        ".{}-{}{TMP_SUFFIX}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
     let tmp = PathBuf::from(tmp);
     let done = write_private(&tmp, &bytes, None).and_then(|_| std::fs::rename(&tmp, &path));
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return None;
+        // A racing launch may have put the same content in place.
+        return launch_file_ok(&path, &bytes).then_some(path);
     }
     Some(path)
 }
@@ -384,10 +405,15 @@ pub(crate) fn launch_settings_path() -> Option<PathBuf> {
     launch_settings_path_in(&dirs::data_local_dir()?.join("gitwand"))
 }
 
+/// Whether the global hooks in `dir` are installed and current.
+pub(crate) fn global_hooks_current_in(dir: &Path) -> bool {
+    status_in(dir).state == HooksState::Installed
+}
+
 /// Whether the global hooks are installed and current, so a launch must not
 /// add them a second time.
 pub(crate) fn global_hooks_current() -> bool {
-    real_config_dir().is_ok_and(|d| status_in(&d).state == HooksState::Installed)
+    real_config_dir().is_ok_and(|d| global_hooks_current_in(&d))
 }
 
 pub(crate) fn install_in(dir: &Path) -> Result<ClaudeHooksStatus, String> {
@@ -533,6 +559,43 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_launches_both_get_the_file() {
+        let d = temp_dir();
+        let dir = d.join("gw");
+        let hs: Vec<_> = (0..8)
+            .map(|_| {
+                let dir = dir.clone();
+                std::thread::spawn(move || launch_settings_path_in(&dir))
+            })
+            .collect();
+        for h in hs {
+            assert_eq!(h.join().unwrap(), Some(dir.join(LAUNCH_FILE)));
+        }
+        assert!(leftovers(&dir).is_empty(), "{:?}", leftovers(&dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_launch_dir_is_private_an_existing_one_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir();
+        let fresh = d.join("fresh");
+        launch_settings_path_in(&fresh).unwrap();
+        assert_eq!(
+            std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let old = d.join("old");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        launch_settings_path_in(&old).unwrap();
+        assert_eq!(
+            std::fs::metadata(&old).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    #[test]
     fn launch_file_failure_is_none() {
         let d = temp_dir();
         let blocker = d.join("f");
@@ -543,7 +606,7 @@ mod tests {
     #[test]
     fn global_current_only_when_installed() {
         let d = temp_dir();
-        let current = |d: &Path| status_in(d).state == HooksState::Installed;
+        let current = global_hooks_current_in;
         assert!(!current(&d));
         write(&d, "{ nope");
         assert!(!current(&d));

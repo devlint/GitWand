@@ -878,6 +878,10 @@ pub(crate) fn agent_args(
 mod tests {
     use super::*;
 
+    use std::io::BufRead;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
     #[test]
     fn agent_args_only_for_claude_without_current_global_hooks() {
         let p = std::path::Path::new("/d/claude-hooks.json");
@@ -889,10 +893,6 @@ mod tests {
         assert!(agent_args("claude", false, None).is_empty());
         assert!(agent_args("codex", false, Some(p)).is_empty());
     }
-
-    use std::io::BufRead;
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
 
     fn alive(pid: libc::pid_t) -> bool {
         // SAFETY: signal 0 only checks the pid exists.
