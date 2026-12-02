@@ -11,6 +11,10 @@
  * A failure is not remembered: the next string asked for tries again (one
  * import at a time per language).
  *
+ * Besides `tw`, it has two helpers for status text: `twJoin` joins the
+ * non-empty parts with the language's own separator (`status.sep`), and
+ * `tabStatusText` builds a tab's status text for its tooltip and aria-label.
+ *
  * Never import this module statically from code in the main chunk: it would
  * pull the English dictionary in with it.
  */
