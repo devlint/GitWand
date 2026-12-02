@@ -23,10 +23,19 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR replaces the run in progress. Pushes to main,
+# the daily run and manual runs each keep their own result.
+concurrency:
+  group: cargo-deny-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   cargo-deny:
     name: cargo deny
     runs-on: ubuntu-latest
+    # It takes seconds; a stalled download should not hold a runner for
+    # GitHub's 6-hour default.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
@@ -73,8 +82,13 @@ jobs:
       # v2.1.5, pinned by commit: a third-party Docker action runs whatever
       # its tag points to (GitHub's own actions keep their tags, as in every
       # workflow here). It runs cargo-deny 0.22.2, the version deny.toml
-      # was written and checked against. Bump both together.
+      # was written and checked against. Bump both together. Its image
+      # resolves the graph with cargo 1.85: if a dependency's manifest ever
+      # needs a newer cargo, this fails while the build passes; pass
+      # `rust-version: stable` to both steps then.
       - name: cargo deny check bans licenses sources
+        # Also when the detection step above failed: these always block.
+        if: success() || failure()
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
@@ -100,4 +114,5 @@ jobs:
 
       - name: Report a failing advisories check without blocking
         if: (success() || failure()) && steps.advisories.outcome == 'failure' && steps.deps.outputs.changed != 'true'
-        run: echo "::warning title=cargo deny::cargo deny check advisories failed (a new advisory, a yanked crate, or the advisory database could not be fetched). This PR does not change the Rust dependencies, so it is not blocked; see that step's log."
+        run: >-
+          echo "::warning title=cargo deny::cargo deny check advisories failed: a new RustSec report (vulnerability, unsound code, or an unmaintained direct dependency), a yanked crate, or the advisory database could not be fetched. This PR does not change the Rust dependencies, so it is not blocked; see that step's log."
