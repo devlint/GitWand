@@ -287,7 +287,15 @@ pub(crate) fn spawn_session(
                 ),
             };
             // An agent is never a login shell.
-            CommandBuilder::new(&program)
+            let mut cmd = CommandBuilder::new(&program);
+            if agent == "claude" {
+                cmd.args(agent_args(
+                    agent,
+                    super::claude_hooks::global_hooks_current(),
+                    super::claude_hooks::launch_settings_path().as_deref(),
+                ));
+            }
+            cmd
         }
         SpawnKind::Shell(shell) => {
             let program = resolve_shell(shell);
@@ -850,9 +858,38 @@ pub(crate) mod job {
     }
 }
 
+/// Extra arguments for a first-class agent: Claude gets GitWand's hooks for
+/// this launch only (`--settings`), unless the global install already has
+/// them, so events never arrive twice.
+pub(crate) fn agent_args(
+    agent: &str,
+    global_current: bool,
+    settings: Option<&std::path::Path>,
+) -> Vec<String> {
+    match (agent, global_current, settings) {
+        ("claude", false, Some(p)) => {
+            vec!["--settings".to_string(), p.to_string_lossy().into_owned()]
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_args_only_for_claude_without_current_global_hooks() {
+        let p = std::path::Path::new("/d/claude-hooks.json");
+        assert_eq!(
+            agent_args("claude", false, Some(p)),
+            vec!["--settings".to_string(), "/d/claude-hooks.json".into()]
+        );
+        assert!(agent_args("claude", true, Some(p)).is_empty());
+        assert!(agent_args("claude", false, None).is_empty());
+        assert!(agent_args("codex", false, Some(p)).is_empty());
+    }
+
     use std::io::BufRead;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};

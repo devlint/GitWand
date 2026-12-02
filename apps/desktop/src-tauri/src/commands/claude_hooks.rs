@@ -340,6 +340,56 @@ fn write_settings_with(
     Ok(())
 }
 
+const LAUNCH_FILE: &str = "claude-hooks.json";
+
+/// Whether the launch file can be trusted as is: a regular file (no symlink),
+/// not writable by group or others, holding exactly `bytes`.
+fn launch_file_ok(path: &Path, bytes: &[u8]) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o022 != 0 {
+        return false;
+    }
+    std::fs::read(path).is_ok_and(|now| now == bytes)
+}
+
+/// Writes `claude-hooks.json` (the per-launch `--settings` file) in `dir` when
+/// absent, stale, a symlink or writable by others, and returns its path.
+/// Written owner-only and renamed into place, so a launch never reads a
+/// half-written file. `None` on any I/O error.
+pub(crate) fn launch_settings_path_in(dir: &Path) -> Option<PathBuf> {
+    let path = dir.join(LAUNCH_FILE);
+    let bytes = serde_json::to_vec_pretty(&launch_settings()).ok()?;
+    if launch_file_ok(&path, &bytes) {
+        return Some(path);
+    }
+    std::fs::create_dir_all(dir).ok()?;
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(TMP_SUFFIX);
+    let tmp = PathBuf::from(tmp);
+    let done = write_private(&tmp, &bytes, None).and_then(|_| std::fs::rename(&tmp, &path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    Some(path)
+}
+
+pub(crate) fn launch_settings_path() -> Option<PathBuf> {
+    launch_settings_path_in(&dirs::data_local_dir()?.join("gitwand"))
+}
+
+/// Whether the global hooks are installed and current, so a launch must not
+/// add them a second time.
+pub(crate) fn global_hooks_current() -> bool {
+    real_config_dir().is_ok_and(|d| status_in(&d).state == HooksState::Installed)
+}
+
 pub(crate) fn install_in(dir: &Path) -> Result<ClaudeHooksStatus, String> {
     let (previous, mut root) = match load(&dir.join(SETTINGS)) {
         Loaded::Unreadable => return Ok(status(dir, HooksState::Unreadable)),
@@ -442,6 +492,68 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(TMP_SUFFIX))
             .collect()
+    }
+
+    #[test]
+    fn launch_file_holds_the_launch_settings() {
+        let d = temp_dir();
+        let p = launch_settings_path_in(&d).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!(v, launch_settings());
+        std::fs::write(&p, "{\"stale\":1}").unwrap();
+        let p = launch_settings_path_in(&d).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!(v, launch_settings());
+        assert!(leftovers(&d).is_empty(), "{:?}", leftovers(&d));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launch_file_is_private_and_never_written_through_a_link() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = temp_dir();
+        let p = launch_settings_path_in(&d).unwrap();
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o666)).unwrap();
+        launch_settings_path_in(&d).unwrap();
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        let victim = d.join("victim");
+        std::fs::write(&victim, "mine").unwrap();
+        std::fs::remove_file(&p).unwrap();
+        symlink(&victim, &p).unwrap();
+        launch_settings_path_in(&d).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "mine");
+        assert!(std::fs::symlink_metadata(&p).unwrap().file_type().is_file());
+    }
+
+    #[test]
+    fn launch_file_failure_is_none() {
+        let d = temp_dir();
+        let blocker = d.join("f");
+        std::fs::write(&blocker, "x").unwrap();
+        assert!(launch_settings_path_in(&blocker.join("sub")).is_none());
+    }
+
+    #[test]
+    fn global_current_only_when_installed() {
+        let d = temp_dir();
+        let current = |d: &Path| status_in(d).state == HooksState::Installed;
+        assert!(!current(&d));
+        write(&d, "{ nope");
+        assert!(!current(&d));
+        write(&d, "{}");
+        install_in(&d).unwrap();
+        assert!(current(&d));
+        let mut v = read_json(&d);
+        v["hooks"]["Stop"][0]["hooks"][0]["command"] = json!("# gitwand-managed-hook old");
+        write(&d, &v.to_string());
+        assert!(!current(&d));
     }
 
     fn marked_count(v: &Value) -> usize {
