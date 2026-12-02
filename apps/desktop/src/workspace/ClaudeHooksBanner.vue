@@ -8,14 +8,21 @@ import { computed } from "vue";
 import type { ClaudeHooksStatus } from "../utils/backend-agent";
 import { tw } from "../utils/workspaceStrings";
 
-const props = defineProps<{ status: ClaudeHooksStatus; error?: string | null; busy?: boolean }>();
-defineEmits<{ install: []; "not-now": []; never: [] }>();
+/** `done`: just installed; the banner then only says running sessions need a restart. */
+const props = defineProps<{ status: ClaudeHooksStatus; error?: string | null; busy?: boolean; done?: boolean }>();
+defineEmits<{ install: []; "not-now": []; never: []; close: [] }>();
 
 const planned = computed(() => JSON.stringify(props.status.planned, null, 2));
 </script>
 
 <template>
-  <section class="ws-hooks" :aria-label="tw('hooks.setting')">
+  <section v-if="done" class="ws-hooks" :aria-label="tw('hooks.setting')">
+    <p class="ws-hooks__text" role="status">{{ tw("hooks.restart") }}</p>
+    <div class="ws-hooks__actions">
+      <button type="button" class="btn btn--primary ws-hooks__ok" @click="$emit('close')">{{ tw("hooks.ok") }}</button>
+    </div>
+  </section>
+  <section v-else class="ws-hooks" :aria-label="tw('hooks.setting')">
     <p class="ws-hooks__text">{{ tw("hooks.banner") }}</p>
     <details class="ws-hooks__details">
       <summary>{{ tw("hooks.disclosure") }}</summary>

@@ -6,7 +6,7 @@ import type { TerminalTab } from "../../composables/useTerminalSessions";
 
 const base = { tabType: "shell" as const, agentSeen: "claude" as const, state: "absent" as const, never: false, dismissed: false };
 
-const st = (state: ClaudeHooksState, planned: unknown = { hooks: {} }): ClaudeHooksStatus => ({ state, path: "/h/settings.json", planned });
+const st = (state: ClaudeHooksState, planned: Record<string, unknown> = { hooks: {} }): ClaudeHooksStatus => ({ state, path: "/h/settings.json", planned });
 const tab = (over: Partial<TerminalTab> = {}) => ({ type: "shell", agentSeen: "claude", ...over }) as TerminalTab;
 
 function memory(initial: Record<string, string> = {}) {
@@ -20,7 +20,7 @@ function memory(initial: Record<string, string> = {}) {
   };
 }
 
-function make(state: ClaudeHooksState, storage = memory(), planned: unknown = { hooks: {} }) {
+function make(state: ClaudeHooksState, storage = memory(), planned: Record<string, unknown> = { hooks: {} }) {
   const status = vi.fn(async () => st(state, planned));
   const install = vi.fn(async () => st("installed"));
   return { status, install, storage, consent: createClaudeHooksConsent({ status, install, storage }) };
@@ -138,6 +138,26 @@ describe("createClaudeHooksConsent", () => {
     await next.consent.refreshOnStart();
     expect(next.install).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it("a successful install from the banner keeps a restart note until closed", async () => {
+    const ok = make("absent");
+    await ok.consent.refreshOnStart();
+    expect(ok.consent.installedNow.value).toBe(false);
+    await ok.consent.install();
+    expect(ok.consent.installedNow.value).toBe(true);
+    ok.consent.closeInstalled();
+    expect(ok.consent.installedNow.value).toBe(false);
+
+    const failing = make("absent");
+    failing.install.mockRejectedValueOnce(new Error("locked"));
+    await failing.consent.refreshOnStart();
+    await failing.consent.install();
+    expect(failing.consent.installedNow.value).toBe(false);
+
+    const silent = make("outdated");
+    await silent.consent.refreshOnStart();
+    expect(silent.consent.installedNow.value).toBe(false);
   });
 
   it("warns when the silent update fails", async () => {

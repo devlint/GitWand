@@ -121,7 +121,7 @@ const showHooksBanner = computed(() => {
   if (path === null) return false;
   const id = sessions.activeTabId(path);
   const tab = id === null ? undefined : tabsOf(path).find((x) => x.id === id);
-  return !!tab && hooksConsent.offerFor(tab);
+  return !!tab && (hooksConsent.installedNow.value || hooksConsent.offerFor(tab));
 });
 onMounted(() => void hooksConsent.refreshOnStart());
 /** The banner closing leaves the focus nowhere: the selected task's terminal takes it back. */
@@ -129,6 +129,11 @@ async function afterHooksChoice(choose: () => void | Promise<void>) {
   const path = selectedPath.value;
   await choose();
   await nextTick();
+  // Installed: the banner now says to restart running sessions; its OK takes the focus.
+  if (hooksConsent.installedNow.value) {
+    document.querySelector<HTMLElement>(".ws-hooks__ok")?.focus();
+    return;
+  }
   if (path === null || showHooksBanner.value || hooksConsent.error.value) return;
   const surface = document.querySelector(`.ws-surface[data-scope="${CSS.escape(path)}"]`);
   for (const input of surface?.querySelectorAll<HTMLElement>(".gw-vt-input") ?? []) {
@@ -551,7 +556,9 @@ async function backToClassic() {
           :status="hooksConsent.status.value"
           :error="hooksConsent.error.value"
           :busy="hooksConsent.busy.value"
+          :done="hooksConsent.installedNow.value"
           @install="afterHooksChoice(hooksConsent.install)"
+          @close="afterHooksChoice(hooksConsent.closeInstalled)"
           @not-now="afterHooksChoice(hooksConsent.notNow)"
           @never="afterHooksChoice(hooksConsent.never)"
         />

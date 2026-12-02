@@ -47,6 +47,18 @@ describe("useClaudeHooksRow", () => {
     expect(row.busy.value).toBe(false);
   });
 
+  it("says, after an install, that running sessions must be restarted", async () => {
+    vi.mocked(claudeHooksStatus).mockResolvedValue(st("absent"));
+    const row = useClaudeHooksRow();
+    await flush();
+    expect(row.note.value).toBeNull();
+    await row.install();
+    expect(row.note.value).toBe(tw("hooks.restart"));
+    expect(row.note.value).toMatch(/restart/);
+    await row.remove();
+    expect(row.note.value).toBeNull();
+  });
+
   it("never installs over an unreadable settings file", async () => {
     vi.mocked(claudeHooksStatus).mockResolvedValue(st("unreadable"));
     const row = useClaudeHooksRow();

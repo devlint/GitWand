@@ -14,6 +14,9 @@ export function useClaudeHooksRow() {
   const busy = ref(false);
   /** The last failure, shown as it came; the state is left as it was. */
   const error = ref<string | null>(null);
+  /** After an install: Claude Code reads hooks at startup, running sessions must be restarted. */
+  const justInstalled = ref(false);
+  const note = computed(() => (justInstalled.value ? tw("hooks.restart") : null));
 
   /** Busy here or in the workspace banner: the buttons are blocked either way. */
   const blocked = computed(() => busy.value || useClaudeHooksConsent().busy.value);
@@ -38,6 +41,7 @@ export function useClaudeHooksRow() {
     error.value = null;
     try {
       status.value = await call();
+      justInstalled.value = !removing;
       // The workspace banner shares this state; an explicit Remove is also a
       // "Never" (it must not re-offer what was just removed), an Install lifts it.
       consent.status.value = status.value;
@@ -59,5 +63,5 @@ export function useClaudeHooksRow() {
     await run(claudeHooksRemove, true);
   }
 
-  return { status, busy, blocked, error, stateText, install, remove };
+  return { status, busy, blocked, error, note, stateText, install, remove };
 }

@@ -67,6 +67,8 @@ const dict: Record<WorkspaceKey, string> = {
   "hooks.absent": "未安装",
   "hooks.unreadable": "无法读取你的 Claude Code 设置文件；GitWand 未做任何修改。",
   "hooks.remove": "移除",
+  "hooks.restart": "仅对此后启动的 Claude Code 会话生效，请重启已在运行的会话。",
+  "hooks.ok": "好的",
 };
 
 export default dict;

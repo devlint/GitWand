@@ -74,6 +74,8 @@ const en = {
   "hooks.absent": "Not installed",
   "hooks.unreadable": "Your Claude Code settings file could not be read; GitWand left it unchanged.",
   "hooks.remove": "Remove",
+  "hooks.restart": "Applies to Claude Code sessions started from now on — restart the ones already running.",
+  "hooks.ok": "OK",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

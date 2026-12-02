@@ -2684,6 +2684,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <pre class="sp-hooks-json mono" tabindex="0">{{ JSON.stringify(hooksRow.status.value.planned, null, 2) }}</pre>
             </details>
             <span v-if="hooksRow.error.value" class="sp-hint sp-hint--warning" role="alert">{{ hooksRow.error.value }}</span>
+            <span v-if="hooksRow.note.value && hooksRow.status.value?.state === 'installed'" class="sp-hint" role="status">{{ hooksRow.note.value }}</span>
             <div v-if="hooksRow.status.value" id="setting-claude-hooks-actions" class="sp-preview-actions" tabindex="-1" role="group" aria-labelledby="setting-claude-hooks-label">
               <button v-if="hooksRow.status.value.state === 'absent' || hooksRow.status.value.state === 'outdated'"
                 type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.blocked.value" @click="hooksAct(hooksRow.install, $event)">

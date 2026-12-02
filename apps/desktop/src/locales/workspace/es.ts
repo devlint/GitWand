@@ -67,6 +67,8 @@ const dict: Record<WorkspaceKey, string> = {
   "hooks.absent": "No instalados",
   "hooks.unreadable": "No se pudo leer el archivo de configuración de Claude Code; GitWand lo dejó sin cambios.",
   "hooks.remove": "Quitar",
+  "hooks.restart": "Se aplica a las sesiones de Claude Code que se inicien a partir de ahora: reinicia las que ya están en marcha.",
+  "hooks.ok": "Aceptar",
 };
 
 export default dict;

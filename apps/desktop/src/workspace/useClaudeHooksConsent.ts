@@ -54,6 +54,11 @@ export function createClaudeHooksConsent(deps: {
   const error: Ref<string | null> = ref(null);
   const busy = ref(false);
   const dismissed = ref(false);
+  /**
+   * Set by an install the user asked for: the banner stays to say that Claude
+   * Code reads its hooks at startup (running sessions must be restarted).
+   */
+  const installedNow = ref(false);
   const neverFlag = ref(false);
   try {
     neverFlag.value = deps.storage.getItem(NEVER_KEY) === "1";
@@ -71,17 +76,28 @@ export function createClaudeHooksConsent(deps: {
     });
   }
 
-  async function install() {
-    if (busy.value) return;
+  /** Whether this call wrote the hooks. */
+  async function write(): Promise<boolean> {
+    if (busy.value) return false;
     busy.value = true;
     error.value = null;
     try {
       status.value = await deps.install();
+      return true;
     } catch (err) {
       error.value = errorText(err);
+      return false;
     } finally {
       busy.value = false;
     }
+  }
+
+  async function install() {
+    if (await write()) installedNow.value = true;
+  }
+
+  function closeInstalled() {
+    installedNow.value = false;
   }
 
   function notNow() {
@@ -131,12 +147,12 @@ export function createClaudeHooksConsent(deps: {
     if (status.value.state !== "outdated") return;
     const hash = planHash(status.value.planned);
     if (refreshedPlans().includes(hash)) return;
-    await install();
+    await write();
     if (error.value) console.warn("Claude Code hooks: silent update failed:", error.value);
     else rememberRefreshed(hash);
   }
 
-  return { status, error, busy, offerFor, install, notNow, never, setNever, refreshOnStart };
+  return { status, error, busy, installedNow, offerFor, install, closeInstalled, notNow, never, setNever, refreshOnStart };
 }
 
 let instance: ReturnType<typeof createClaudeHooksConsent> | null = null;
