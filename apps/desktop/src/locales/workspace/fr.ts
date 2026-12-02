@@ -37,6 +37,7 @@ const dict: Record<WorkspaceKey, string> = {
   "status.blocked": "Attend une réponse",
   "status.yourTurn": "À vous",
   "status.exited": "Terminé",
+  "status.sep": ", ",
   "status.since": "depuis {0}",
   "status.fromHooks": "d'après les hooks de Claude Code",
   "status.fromTitle": "d'après le titre du terminal",

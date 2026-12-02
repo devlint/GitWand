@@ -44,6 +44,7 @@ const en = {
   "status.blocked": "Needs an answer",
   "status.yourTurn": "Your turn",
   "status.exited": "Exited",
+  "status.sep": ", ",
   "status.since": "since {0}",
   "status.fromHooks": "from Claude Code hooks",
   "status.fromTitle": "from the terminal title",

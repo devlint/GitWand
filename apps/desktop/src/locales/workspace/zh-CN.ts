@@ -37,6 +37,7 @@ const dict: Record<WorkspaceKey, string> = {
   "status.blocked": "需要回答",
   "status.yourTurn": "轮到你了",
   "status.exited": "已退出",
+  "status.sep": "，",
   "status.since": "{0} 起",
   "status.fromHooks": "来自 Claude Code 钩子",
   "status.fromTitle": "来自终端标题",

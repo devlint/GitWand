@@ -16,6 +16,7 @@
  */
 import { shallowReactive } from "vue";
 import { useI18n } from "../composables/useI18n";
+import type { TerminalTab } from "../composables/useTerminalSessions";
 import en, { type WorkspaceKey } from "../locales/workspace/en";
 
 type Dictionary = Record<WorkspaceKey, string>;
@@ -68,4 +69,34 @@ export function tw(key: WorkspaceKey, ...args: Array<string | number>): string {
     const i = Number(index);
     return i < args.length ? String(args[i]) : placeholder;
   });
+}
+
+/** Non-empty parts joined with the language's own separator (", " or "，"). */
+export function twJoin(parts: readonly string[]): string {
+  return parts.filter(Boolean).join(tw("status.sep"));
+}
+
+/** "Needs an answer, since 14:02, from Claude Code hooks": a tab mark's tooltip and spoken name. */
+export function tabStatusText(tab: Pick<TerminalTab, "status" | "statusSource" | "statusSince">): string {
+  const label = tw(
+    tab.status === "blocked"
+      ? "status.blocked"
+      : tab.status === "yourTurn"
+        ? "status.yourTurn"
+        : tab.status === "exited"
+          ? "status.exited"
+          : "status.working",
+  );
+  const source =
+    tab.statusSource === "hook"
+      ? tw("status.fromHooks")
+      : tab.statusSource === "title"
+        ? tw("status.fromTitle")
+        : tab.statusSource === "process"
+          ? tw("status.fromProcess")
+          : "";
+  const time = tab.statusSince
+    ? tw("status.since", new Date(tab.statusSince).toLocaleTimeString(locale.value, { hour: "2-digit", minute: "2-digit" }))
+    : "";
+  return twJoin([label, time, source]);
 }

@@ -18,7 +18,7 @@ import { attachTerminal, openSession } from "../../composables/terminalOutput";
 import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../../utils/backend";
 import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
 import { tabMark } from "../../utils/agentStatus";
-import { tw } from "../../utils/workspaceStrings";
+import { tabStatusText } from "../../utils/workspaceStrings";
 import { startAgentStatus, applyTitleToTab } from "../../composables/useAgentStatus";
 import AiSparkle from "../AiSparkle.vue";
 import AgentIcon from "../AgentIcon.vue";
@@ -48,23 +48,8 @@ const emit = defineEmits<{
   "new-ai-task": [];
   "tabs-mousedown": [e: MouseEvent];
 }>();
-const { t, locale } = useI18n();
+const { t } = useI18n();
 
-/** "Needs an answer, since 14:02 (from Claude Code hooks)" for a tab's mark. */
-function markText(tab: TerminalTab): string {
-  const label = tw(
-    tab.status === "blocked" ? "status.blocked" : tab.status === "yourTurn" ? "status.yourTurn" : tab.status === "exited" ? "status.exited" : "status.working",
-  );
-  const source =
-    tab.statusSource === "hook" ? tw("status.fromHooks") : tab.statusSource === "title" ? tw("status.fromTitle") : tab.statusSource === "process" ? tw("status.fromProcess") : "";
-  const time = tab.statusSince
-    ? tw("status.since", new Date(tab.statusSince).toLocaleTimeString(locale.value, { hour: "2-digit", minute: "2-digit" }))
-    : "";
-  const parts = [label, time, source].filter(Boolean);
-  // An old webview without Intl.ListFormat still gets distinct words.
-  if (typeof Intl.ListFormat !== "function") return parts.join(", ");
-  return new Intl.ListFormat(locale.value, { style: "short", type: "unit" }).format(parts);
-}
 const { settings } = useSettings();
 
 const sessions = useTerminalSessions();
@@ -626,8 +611,8 @@ onBeforeUnmount(() => {
             class="tp__status"
             :class="'tp__status--' + tabMark(tab.status)"
             role="img"
-            :aria-label="markText(tab)"
-            v-tooltip="markText(tab)"
+            :aria-label="tabStatusText(tab)"
+            v-tooltip="tabStatusText(tab)"
           />
           {{ tab.title }}
           <span v-if="tab.hasUnread && tab.id !== activeId" class="tp__unread" />

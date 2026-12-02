@@ -3,7 +3,7 @@
 import { computed } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
-import { tw } from "../utils/workspaceStrings";
+import { tw, twJoin } from "../utils/workspaceStrings";
 import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
 import { taskLabel } from "./taskLabel";
@@ -16,7 +16,7 @@ const props = defineProps<{
   now: number;
 }>();
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 /** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
 const AGENT_NAMES: Record<AgentType, () => string> = {
   claude: () => t("terminal.menuClaude"),
@@ -46,12 +46,10 @@ const waiting = computed(() => {
  */
 const spokenSessions = computed(() => {
   const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
-  if (waiting.value) items.push([waiting.value.text, waiting.value.minutes].filter(Boolean).join(", "));
+  if (waiting.value) items.push(twJoin([waiting.value.text, waiting.value.minutes]));
   if (props.summary.live > 0) items.push(liveText.value);
   if (items.length === 0) return "";
-  // An old webview without Intl.ListFormat still gets distinct words.
-  if (typeof Intl.ListFormat !== "function") return items.join(", ");
-  return new Intl.ListFormat(locale.value, { style: "short", type: "unit" }).format(items);
+  return twJoin(items);
 });
 </script>
 
