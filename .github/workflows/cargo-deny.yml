@@ -2,8 +2,9 @@ name: cargo deny
 
 # Known vulnerabilities, unsound code, yanked crates, licenses and sources of
 # the desktop backend's dependency graph, against
-# apps/desktop/src-tauri/deny.toml. It reads Cargo.lock and the RustSec
-# database (nothing is compiled), so it takes seconds.
+# apps/desktop/src-tauri/deny.toml. Nothing is compiled, but `cargo
+# metadata` downloads every crate of the graph, once per cargo-deny step,
+# besides the RustSec database: allow a few minutes on a slow day.
 #
 # Its own workflow, not a job of ci.yml, so the daily run below does not
 # start the rest of CI.
@@ -33,11 +34,12 @@ jobs:
   cargo-deny:
     name: cargo deny
     runs-on: ubuntu-latest
-    # It takes seconds; a stalled download should not hold a runner for
-    # GitHub's 6-hour default.
+    # A stalled download should not hold a runner for GitHub's 6-hour
+    # default. Leave headroom over a normal run (see the header).
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        id: checkout
         with:
           # The merge commit and its first parent, for the diff below.
           fetch-depth: 2
@@ -87,8 +89,9 @@ jobs:
       # needs a newer cargo, this fails while the build passes; pass
       # `rust-version: stable` to both steps then.
       - name: cargo deny check bans licenses sources
-        # Also when the detection step above failed: these always block.
-        if: success() || failure()
+        # Also when the detection step above failed: these always block. Not
+        # without a checkout, where it would only add a second error.
+        if: (success() || failure()) && steps.checkout.outcome == 'success'
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
@@ -102,9 +105,10 @@ jobs:
       - name: cargo deny check advisories
         id: advisories
         # Also after a bans/licenses/sources failure, so one push reports
-        # both.
-        if: success() || failure()
-        continue-on-error: ${{ steps.deps.outputs.changed != 'true' }}
+        # both. Only a detection that ran and found no change makes it a
+        # warning: a failed detection leaves `changed` empty, and blocks.
+        if: (success() || failure()) && steps.checkout.outcome == 'success'
+        continue-on-error: ${{ steps.deps.outputs.changed == 'false' }}
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
@@ -113,6 +117,6 @@ jobs:
           command-arguments: advisories
 
       - name: Report a failing advisories check without blocking
-        if: (success() || failure()) && steps.advisories.outcome == 'failure' && steps.deps.outputs.changed != 'true'
+        if: (success() || failure()) && steps.advisories.outcome == 'failure' && steps.deps.outputs.changed == 'false'
         run: >-
           echo "::warning title=cargo deny::cargo deny check advisories failed: a new RustSec report (vulnerability, unsound code, or an unmaintained direct dependency), a yanked crate, or the advisory database could not be fetched. This PR does not change the Rust dependencies, so it is not blocked; see that step's log."
