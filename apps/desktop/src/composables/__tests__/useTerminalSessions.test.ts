@@ -17,6 +17,33 @@ describe("useTerminalSessions", () => {
     vi.clearAllMocks();
   });
 
+  it("starts unknown and knows its agent", async () => {
+    const s = useTerminalSessions();
+    const c = await s.openTab("/r", "/r", () => {}, { type: "claude" });
+    expect(c).toMatchObject({ status: "unknown", statusSource: null, agentSeen: "claude", hooked: false });
+    expect((await s.openTab("/r", "/r", () => {})).agentSeen).toBeNull();
+  });
+
+  it("an exit makes it exited, from the process", async () => {
+    const s = useTerminalSessions();
+    let exit: (code: number | null) => void = () => {};
+    const t = await s.openTab("/r", "/r", () => {}, {
+      spawn: async (_o, onExit) => {
+        exit = onExit;
+        return 5;
+      },
+    });
+    exit(0);
+    expect(t).toMatchObject({ status: "exited", statusSource: "process", alive: false });
+  });
+
+  it("finds a tab by session id", async () => {
+    const s = useTerminalSessions();
+    const t = await s.openTab("/r", "/r", () => {});
+    expect(s.tabBySession(42)).toEqual({ scope: "/r", tab: t });
+    expect(s.tabBySession(7)).toBeNull();
+  });
+
   // The workspace's `tabsOf` (WorkspaceBody.vue) relies on it: a task whose
   // scope broke it would have running tabs and no surface.
   it("a scope has an active tab exactly when it has tabs, after every operation", async () => {

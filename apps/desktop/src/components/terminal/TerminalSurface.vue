@@ -17,6 +17,7 @@ import { useSettings } from "../../composables/useSettings";
 import { attachTerminal, openSession } from "../../composables/terminalOutput";
 import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../../utils/backend";
 import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
+import { startAgentStatus, applyTitleToTab } from "../../composables/useAgentStatus";
 import AiSparkle from "../AiSparkle.vue";
 import AgentIcon from "../AgentIcon.vue";
 
@@ -49,6 +50,7 @@ const { t } = useI18n();
 const { settings } = useSettings();
 
 const sessions = useTerminalSessions();
+void startAgentStatus();
 const tabs = computed(() => sessions.tabsFor(props.scope));
 const activeId = computed(() => sessions.activeTabId(props.scope));
 const rootRef = ref<HTMLElement | null>(null);
@@ -302,9 +304,10 @@ async function mountTab(tab: TerminalTab) {
       if (tab.readOnly) return;
       sendInput(tab, data);
     });
-    term.onTitleChange((title: string) =>
-      sessions.setTitleFromShell(props.scope, tab.id, title),
-    );
+    term.onTitleChange((title: string) => {
+      sessions.setTitleFromShell(props.scope, tab.id, title);
+      applyTitleToTab(props.scope, tab.id, title);
+    });
 
     // Copy-on-select — mirror the selection to the clipboard as soon as it is
     // made (opt-in via settings). Empty selections (a plain click clears it) are

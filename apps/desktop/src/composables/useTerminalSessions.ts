@@ -6,6 +6,7 @@ import {
   terminalClose,
 } from "../utils/backend";
 import { isUnderPath } from "../utils/paths";
+import type { AgentStatus, StatusSource } from "../utils/agentStatus";
 
 export type TerminalShortcut = "new" | "close" | { switch: number } | null;
 
@@ -77,6 +78,14 @@ export interface TerminalTab {
   cwd: string;
   /** Typing is not forwarded to the session. */
   readOnly: boolean;
+  /** What the agent in this tab is doing; see utils/agentStatus.ts. */
+  status: AgentStatus;
+  statusSource: StatusSource | null;
+  statusSince: number;
+  /** The agent this tab runs or was seen running; null for a plain shell. */
+  agentSeen: AgentType | null;
+  /** A hook has spoken for this tab. */
+  hooked: boolean;
 }
 
 // État module (pattern store-composable, pas de Pinia).
@@ -174,6 +183,11 @@ export function useTerminalSessions() {
       hasUnread: false,
       cwd,
       readOnly: opts?.readOnly ?? false,
+      status: "unknown",
+      statusSource: null,
+      statusSince: Date.now(),
+      agentSeen: tabType === "shell" || tabType === "setup" ? null : tabType,
+      hooked: false,
     });
     const list = listFor(scope);
     list.push(tab);
@@ -206,6 +220,9 @@ export function useTerminalSessions() {
     };
     const onExit = (code: number | null) => {
       tab.alive = false;
+      tab.status = "exited";
+      tab.statusSource = "process";
+      tab.statusSince = Date.now();
       opts?.onExit?.(code);
     };
     try {
@@ -290,6 +307,14 @@ export function useTerminalSessions() {
   function setTitleFromShell(scope: string, tabId: number, title: string): void {
     const tab = listFor(scope).find((t) => t.id === tabId);
     if (tab && !tab.titleManual && title.trim()) tab.title = title;
+  }
+
+  function tabBySession(sessionId: number): { scope: string; tab: TerminalTab } | null {
+    for (const [scope, list] of tabsByScope) {
+      const tab = list.find((t) => t.sessionId === sessionId);
+      if (tab) return { scope, tab };
+    }
+    return null;
   }
 
   async function disposeScope(scope: string): Promise<void> {
@@ -407,6 +432,7 @@ export function useTerminalSessions() {
     setActive,
     renameTab,
     setTitleFromShell,
+    tabBySession,
     disposeScope,
     disposeCwd,
     disposeAll,

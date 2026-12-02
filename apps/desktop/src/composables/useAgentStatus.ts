@@ -1,0 +1,142 @@
+// Applies hook events and terminal titles to the tabs of the shared session
+// store. Lazy: only TerminalSurface.vue imports it, so it stays out of the
+// main chunk.
+import { onAgentHook } from "../utils/backend-agent";
+import {
+  applyHook,
+  applyTitle,
+  createDeduper,
+  readTitle,
+  type AgentHookEvent,
+  type AgentStatus,
+  type StatusState,
+} from "../utils/agentStatus";
+import { useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
+
+export interface StatusChange {
+  scope: string;
+  tab: TerminalTab;
+  prev: AgentStatus;
+  /** The hook event behind the change; null when a title or the process caused it. */
+  event: AgentHookEvent | null;
+}
+
+const RETRY_MS = 500;
+const PENDING_TTL_MS = 5000;
+
+let dedupe = createDeduper(250);
+const listeners = new Set<(c: StatusChange) => void>();
+// Events for a session whose tab has no session id yet (the spawn is still
+// resolving): the latest one per session, retried until the tab shows up.
+const pending = new Map<number, { ev: AgentHookEvent; at: number }>();
+let retryTimer: ReturnType<typeof setInterval> | null = null;
+let started: Promise<void> | null = null;
+let unsubscribe: (() => void) | null = null;
+
+export function onStatusChange(cb: (c: StatusChange) => void): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
+function emit(change: StatusChange): void {
+  for (const cb of [...listeners]) {
+    try {
+      cb(change);
+    } catch (err) {
+      console.error("[agent-status] listener failed", err);
+    }
+  }
+}
+
+function stateOf(tab: TerminalTab): StatusState {
+  return { status: tab.status, statusSource: tab.statusSource, statusSince: tab.statusSince, hooked: tab.hooked };
+}
+
+function commit(scope: string, tab: TerminalTab, next: StatusState, event: AgentHookEvent | null): void {
+  const prev = tab.status;
+  tab.status = next.status;
+  tab.statusSource = next.statusSource;
+  tab.statusSince = next.statusSince;
+  tab.hooked = next.hooked;
+  emit({ scope, tab, prev, event });
+}
+
+function applyToTab(scope: string, tab: TerminalTab, ev: AgentHookEvent, now: number): void {
+  // Only Claude Code sends hooks: one naming a shell tab tells us what runs there.
+  if (tab.agentSeen === null) tab.agentSeen = "claude";
+  const cur = stateOf(tab);
+  const next = applyHook(cur, ev, now);
+  if (next !== cur) commit(scope, tab, next, ev);
+}
+
+function stopRetry(): void {
+  if (retryTimer !== null) {
+    clearInterval(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function retryPending(): void {
+  const now = Date.now();
+  for (const [sessionId, { ev, at }] of [...pending]) {
+    const found = useTerminalSessions().tabBySession(sessionId);
+    if (found) {
+      pending.delete(sessionId);
+      applyToTab(found.scope, found.tab, ev, now);
+    } else if (now - at >= PENDING_TTL_MS) {
+      pending.delete(sessionId);
+    }
+  }
+  if (pending.size === 0) stopRetry();
+}
+
+export function handleHookEvent(ev: AgentHookEvent, now: number = Date.now()): void {
+  // An oversized hook body arrives as headers only. A Notification with
+  // nothing to say what it is must not read as an unknown type ("blocked").
+  if (ev.event === "Notification" && !ev.notificationType && !ev.message) return;
+  if (!dedupe(ev, now)) return;
+  const found = useTerminalSessions().tabBySession(ev.sessionId);
+  if (found) {
+    applyToTab(found.scope, found.tab, ev, now);
+    return;
+  }
+  pending.set(ev.sessionId, { ev, at: now });
+  if (retryTimer === null) retryTimer = setInterval(retryPending, RETRY_MS);
+}
+
+export function applyTitleToTab(scope: string, tabId: number, title: string): void {
+  const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
+  if (!tab) return;
+  const reading = readTitle(title);
+  if (reading.agent && tab.agentSeen === null) tab.agentSeen = reading.agent;
+  const cur = stateOf(tab);
+  const next = applyTitle(cur, reading, Date.now());
+  if (next !== cur) commit(scope, tab, next, null);
+}
+
+/** Subscribes to hook events once. Never throws: without hooks the title still works. */
+export function startAgentStatus(): Promise<void> {
+  if (!started) {
+    started = onAgentHook((ev) => handleHookEvent(ev))
+      .then((off) => {
+        unsubscribe = off;
+      })
+      .catch((err) => {
+        console.error("[agent-status] hook subscription failed", err);
+        started = null;
+      });
+  }
+  return started;
+}
+
+export function __resetAgentStatusForTests(): void {
+  unsubscribe?.();
+  unsubscribe = null;
+  started = null;
+  stopRetry();
+  pending.clear();
+  listeners.clear();
+  dedupe = createDeduper(250);
+}

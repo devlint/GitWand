@@ -15,6 +15,11 @@ function tab(partial: Partial<TerminalTab>): TerminalTab {
     hasUnread: false,
     cwd: "/repo",
     readOnly: false,
+    status: "unknown",
+    statusSource: null,
+    statusSince: 0,
+    agentSeen: null,
+    hooked: false,
     ...partial,
   };
 }

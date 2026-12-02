@@ -606,6 +606,7 @@ export const DOMAINS = {
       "components/terminal/TerminalSurface.vue",
       // Output kept for a tab with no surface mounted, replayed on attach.
       "composables/terminalOutput.ts",
+      "composables/useAgentStatus.ts",
       "composables/useTerminalSessions.ts",
       "utils/agentStatus.ts",
       "utils/paths.ts",
