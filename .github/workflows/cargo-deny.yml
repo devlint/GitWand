@@ -52,9 +52,10 @@ jobs:
             exit 0
           fi
           # On pull_request, HEAD is the merge commit GitHub built; its first
-          # parent is the main it was built on. Diffing against
-          # pull_request.base.sha instead would also count what main got
-          # since the PR was opened.
+          # parent is the base branch it was built on (main, or another
+          # branch for a stacked PR). Diffing against pull_request.base.sha
+          # instead would also count what the base got since the PR was
+          # opened.
           # `--quiet` exits 1 when the paths differ, 0 when they do not, and
           # anything else on a git error, which fails the step.
           status=0
@@ -69,9 +70,10 @@ jobs:
             *) exit "$status" ;;
           esac
 
-      # v2.1.5 (pinned by commit: a Docker action runs whatever its tag
-      # points to) runs cargo-deny 0.22.2, the version deny.toml was written
-      # and checked against. Bump both together.
+      # v2.1.5, pinned by commit: a third-party Docker action runs whatever
+      # its tag points to (GitHub's own actions keep their tags, as in every
+      # workflow here). It runs cargo-deny 0.22.2, the version deny.toml
+      # was written and checked against. Bump both together.
       - name: cargo deny check bans licenses sources
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:

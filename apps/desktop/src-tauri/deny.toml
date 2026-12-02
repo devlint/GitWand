@@ -1,6 +1,6 @@
 # cargo-deny configuration for the desktop backend.
 #
-# Run locally from this directory: `cargo deny --all-features check`
+# Run locally from this directory: `cargo deny --all-features --locked check`
 # (install with `cargo install --locked cargo-deny --version 0.22.2`). CI
 # runs the same checks in `.github/workflows/cargo-deny.yml`, whose pinned
 # cargo-deny-action release ships cargo-deny 0.22.2: defaults this file does
