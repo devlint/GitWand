@@ -142,9 +142,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 # v4 agent status: the tray menu of waiting and working tasks
 # (commands/agent_tray.rs). macOS and Windows only, so Linux links no
 # libappindicator / libayatana (the tray is not shipped there in this slice).
-# `image-png` decodes the template images under icons/tray/.
+# The images under icons/tray/ are decoded at compile time (`include_image!`):
+# no PNG decoder (`image-png`) is linked.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon"] }
 
 [dev-dependencies]
 # tokio is already in the tree (tauri depends on it) — this entry only makes

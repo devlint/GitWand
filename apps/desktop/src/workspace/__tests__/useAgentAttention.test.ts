@@ -21,7 +21,7 @@ vi.mock("../../utils/backend-agent", () => ({
   },
 }));
 
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { startAgentNotifications, type AgentNotificationDeps } from "../useAgentAttention";
 import { tw } from "../../utils/workspaceStrings";
 import type { TrayLabels, TrayTask } from "../../utils/backend-agent";
@@ -177,6 +177,51 @@ describe("the tray", () => {
 
     stop();
     expect(trayUnlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("a continual stream of changes still syncs at least every second", async () => {
+    const list = ref<TrayTask[]>([]);
+    const { stop } = setup({ trayTasks: () => list.value });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(traySetTasks).toHaveBeenCalledTimes(1);
+    // A change every 100 ms for 2.5 s: the 300 ms debounce alone would never fire.
+    for (let i = 1; i <= 25; i++) {
+      list.value = [task(`/wt/${i}`, i, "working")];
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(traySetTasks.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(traySetTasks.mock.calls.length).toBeLessThanOrEqual(4);
+    stop();
+  });
+
+  it("the list is computed when the timer fires, not on every change", async () => {
+    const list = ref<TrayTask[]>([]);
+    const trayTasks = vi.fn(() => list.value);
+    const { stop } = setup({ trayTasks });
+    // Once at start (to track what it reads), once when the first sync fires.
+    expect(trayTasks).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(trayTasks).toHaveBeenCalledTimes(2);
+    for (let i = 1; i <= 5; i++) list.value = [task(`/wt/${i}`, i, "working")];
+    expect(trayTasks).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(trayTasks).toHaveBeenCalledTimes(3);
+    expect(traySetTasks).toHaveBeenLastCalledWith([task("/wt/5", 5, "working")], LABELS);
+    stop();
+  });
+
+  it("follows a change behind a computed, again after each sync", async () => {
+    const source = ref(0);
+    const derived = computed(() => (source.value === 0 ? [] : [task(`/wt/${source.value}`, source.value, "working")]));
+    const { stop } = setup({ trayTasks: () => derived.value });
+    await vi.advanceTimersByTimeAsync(300);
+    for (const n of [1, 2, 3]) {
+      source.value = n;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(traySetTasks).toHaveBeenLastCalledWith([task(`/wt/${n}`, n, "working")], LABELS);
+    }
+    expect(traySetTasks).toHaveBeenCalledTimes(4);
+    stop();
   });
 
   it("a change of labels alone is sent", async () => {

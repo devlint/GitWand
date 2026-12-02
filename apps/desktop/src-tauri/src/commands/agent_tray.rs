@@ -7,6 +7,7 @@
 #![cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 
 use serde::Deserialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -36,12 +37,22 @@ pub(crate) struct TrayLabels {
     pub quit: String,
 }
 
+/// Menu item ids. Menu events are app-wide in Tauri: the `tray:` prefix keeps
+/// these apart from the app menu's.
+pub(crate) const ID_MARK_ALL_READ: &str = "tray:markAllRead";
+pub(crate) const ID_SHOW: &str = "tray:show";
+pub(crate) const ID_SETTINGS: &str = "tray:settings";
+pub(crate) const ID_QUIT: &str = "tray:quit";
+const TASK_PREFIX: &str = "tray:task:";
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum MenuRow {
     Header(String),
-    /// `index` into the task list the menu was built from.
+    /// A task, named by the tab that put it there (tab ids are unique and
+    /// stable: a click on a menu built from an older list still names the
+    /// right task, or none).
     Task {
-        index: usize,
+        id: String,
         label: String,
     },
     Separator,
@@ -51,6 +62,41 @@ pub(crate) enum MenuRow {
     },
 }
 
+/// What a tray menu click asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TrayAction {
+    Task(u64),
+    MarkAllRead,
+    Show,
+    Settings,
+    Quit,
+}
+
+pub(crate) fn task_item_id(tab_id: u64) -> String {
+    format!("{TASK_PREFIX}{tab_id}")
+}
+
+/// Pure. The action of a menu item id; `None` for any id that is not the
+/// tray's (an app-menu item).
+pub(crate) fn route(id: &str) -> Option<TrayAction> {
+    if let Some(tab) = id.strip_prefix(TASK_PREFIX) {
+        return tab.parse().ok().map(TrayAction::Task);
+    }
+    match id {
+        ID_MARK_ALL_READ => Some(TrayAction::MarkAllRead),
+        ID_SHOW => Some(TrayAction::Show),
+        ID_SETTINGS => Some(TrayAction::Settings),
+        ID_QUIT => Some(TrayAction::Quit),
+        _ => None,
+    }
+}
+
+/// Pure. Menu text: a single `&` is a mnemonic marker on Windows (and is
+/// stripped on macOS), so a literal one is doubled.
+pub(crate) fn menu_text(s: &str) -> String {
+    s.replace('&', "&&")
+}
+
 /// Pure. The menu: section Waiting (blocked and your turn, in the given
 /// order), section Working, then the fixed items. A section with no task has
 /// no header; with no task at all, only the fixed items.
@@ -58,17 +104,17 @@ pub(crate) fn menu_rows(tasks: &[TrayTask], l: &TrayLabels) -> Vec<MenuRow> {
     let mut rows = Vec::new();
     let section = |rows: &mut Vec<MenuRow>, header: &str, waiting: bool| {
         let mut first = true;
-        for (index, t) in tasks.iter().enumerate() {
+        for t in tasks {
             if (t.section != TraySection::Working) != waiting {
                 continue;
             }
             if first {
-                rows.push(MenuRow::Header(header.to_string()));
+                rows.push(MenuRow::Header(menu_text(header)));
                 first = false;
             }
             rows.push(MenuRow::Task {
-                index,
-                label: t.label.clone(),
+                id: task_item_id(t.tab_id),
+                label: menu_text(&t.label),
             });
         }
     };
@@ -78,19 +124,19 @@ pub(crate) fn menu_rows(tasks: &[TrayTask], l: &TrayLabels) -> Vec<MenuRow> {
         rows.push(MenuRow::Separator);
     }
     for (id, label) in [
-        ("markAllRead", &l.mark_all_read),
-        ("show", &l.show_window),
-        ("settings", &l.settings),
+        (ID_MARK_ALL_READ, &l.mark_all_read),
+        (ID_SHOW, &l.show_window),
+        (ID_SETTINGS, &l.settings),
     ] {
         rows.push(MenuRow::Fixed {
             id,
-            label: label.clone(),
+            label: menu_text(label),
         });
     }
     rows.push(MenuRow::Separator);
     rows.push(MenuRow::Fixed {
-        id: "quit",
-        label: l.quit.clone(),
+        id: ID_QUIT,
+        label: menu_text(&l.quit),
     });
     rows
 }
@@ -98,6 +144,12 @@ pub(crate) fn menu_rows(tasks: &[TrayTask], l: &TrayLabels) -> Vec<MenuRow> {
 /// Pure. The icon shows its dot while a task needs an answer.
 pub(crate) fn any_blocked(tasks: &[TrayTask]) -> bool {
     tasks.iter().any(|t| t.section == TraySection::Blocked)
+}
+
+/// True the first time only: the tray's menu handler is app-wide and
+/// `remove_tray_by_id` never drops it, so it is registered once per process.
+pub(crate) fn claim_once(flag: &AtomicBool) -> bool {
+    !flag.swap(true, Ordering::SeqCst)
 }
 
 /// Rebuilds the tray menu from the front's list (creating the tray on the
@@ -130,18 +182,22 @@ pub(crate) fn remove(app: &tauri::AppHandle) {
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod native {
-    use super::{any_blocked, menu_rows, MenuRow, TrayLabels, TrayTask};
+    use super::{
+        any_blocked, claim_once, menu_rows, route, MenuRow, TrayAction, TrayLabels, TrayTask,
+    };
     use serde::Serialize;
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Mutex, MutexGuard};
     use tauri::image::Image;
     use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-    use tauri::tray::TrayIconBuilder;
+    use tauri::tray::{TrayIcon, TrayIconBuilder};
     use tauri::{AppHandle, Emitter, Manager};
 
     const TRAY_ID: &str = "gitwand-agent-tray";
 
-    /// The list the menu was last built from: `task:<index>` reads into it.
+    /// The list the menu was last built from: a task click looks its tab up here.
     static LAST: Mutex<Option<(Vec<TrayTask>, TrayLabels)>> = Mutex::new(None);
+    static HANDLER: AtomicBool = AtomicBool::new(false);
 
     fn last() -> MutexGuard<'static, Option<(Vec<TrayTask>, TrayLabels)>> {
         LAST.lock().unwrap_or_else(|e| e.into_inner())
@@ -159,29 +215,28 @@ mod native {
         action: &'static str,
     }
 
-    /// macOS: a template image (black + alpha, tinted by the system), the
-    /// @2x one since the status bar draws it at 18 pt.
+    /// macOS: a template image (black + alpha, tinted by the system). A tray
+    /// image is one bitmap, drawn at 18 pt: the @2x one stays sharp on Retina.
+    /// Decoded at compile time (`include_image!`): no PNG decoder is linked.
     #[cfg(target_os = "macos")]
-    fn icon(blocked: bool) -> tauri::Result<Image<'static>> {
-        let bytes: &[u8] = if blocked {
-            include_bytes!("../../icons/tray/tray-template-dot@2x.png")
+    fn icon(blocked: bool) -> Image<'static> {
+        if blocked {
+            tauri::include_image!("icons/tray/tray-template-dot@2x.png")
         } else {
-            include_bytes!("../../icons/tray/tray-template@2x.png")
-        };
-        Image::from_bytes(bytes)
+            tauri::include_image!("icons/tray/tray-template@2x.png")
+        }
     }
 
     /// Windows has no template images (a black glyph vanishes on a dark
     /// taskbar): the app icon, with a dot in its corner while a task is blocked.
     #[cfg(target_os = "windows")]
-    fn icon_for(app: &AppHandle, blocked: bool) -> tauri::Result<Image<'static>> {
-        let fallback = || Image::from_bytes(include_bytes!("../../icons/32x32.png"));
+    fn icon_for(app: &AppHandle, blocked: bool) -> Image<'static> {
         let base = match app.default_window_icon() {
             Some(i) => Image::new_owned(i.rgba().to_vec(), i.width(), i.height()),
-            None => fallback()?,
+            None => tauri::include_image!("icons/32x32.png"),
         };
         if !blocked {
-            return Ok(base);
+            return base;
         }
         let (w, h) = (base.width(), base.height());
         let mut rgba = base.rgba().to_vec();
@@ -196,7 +251,7 @@ mod native {
                 }
             }
         }
-        Ok(Image::new_owned(rgba, w, h))
+        Image::new_owned(rgba, w, h)
     }
 
     fn show_window(app: &AppHandle) {
@@ -217,27 +272,29 @@ mod native {
         app.exit(0);
     }
 
+    /// App-wide: receives every menu event, acts on the tray's only.
     fn on_menu_event(app: &AppHandle, event: MenuEvent) {
-        let id = event.id().as_ref();
-        if let Some(index) = id.strip_prefix("task:") {
-            let picked = index
-                .parse::<usize>()
-                .ok()
-                .and_then(|i| last().as_ref().and_then(|(tasks, _)| tasks.get(i).cloned()));
-            if let Some(t) = picked {
-                show_window(app);
-                let _ = app.emit(
-                    "tray-select",
-                    SelectPayload {
-                        task_path: t.task_path,
-                        tab_id: t.tab_id,
-                    },
-                );
-            }
+        let Some(action) = route(event.id().as_ref()) else {
             return;
-        }
-        match id {
-            "markAllRead" => {
+        };
+        match action {
+            TrayAction::Task(tab_id) => {
+                let picked = last()
+                    .as_ref()
+                    .and_then(|(tasks, _)| tasks.iter().find(|t| t.tab_id == tab_id).cloned());
+                // A tab no longer listed (the menu was older than the list): nothing.
+                if let Some(t) = picked {
+                    show_window(app);
+                    let _ = app.emit(
+                        "tray-select",
+                        SelectPayload {
+                            task_path: t.task_path,
+                            tab_id: t.tab_id,
+                        },
+                    );
+                }
+            }
+            TrayAction::MarkAllRead => {
                 let _ = app.emit(
                     "tray-action",
                     ActionPayload {
@@ -245,13 +302,12 @@ mod native {
                     },
                 );
             }
-            "show" => show_window(app),
-            "settings" => {
+            TrayAction::Show => show_window(app),
+            TrayAction::Settings => {
                 show_window(app);
                 let _ = app.emit("tray-action", ActionPayload { action: "settings" });
             }
-            "quit" => quit(app),
-            _ => {}
+            TrayAction::Quit => quit(app),
         }
     }
 
@@ -266,14 +322,8 @@ mod native {
                 MenuRow::Header(text) => {
                     menu.append(&MenuItem::new(app, text, false, None::<&str>)?)?;
                 }
-                MenuRow::Task { index, label } => {
-                    menu.append(&MenuItem::with_id(
-                        app,
-                        format!("task:{index}"),
-                        label,
-                        true,
-                        None::<&str>,
-                    )?)?;
+                MenuRow::Task { id, label } => {
+                    menu.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
                 }
                 MenuRow::Separator => menu.append(&PredefinedMenuItem::separator(app)?)?,
                 MenuRow::Fixed { id, label } => {
@@ -289,6 +339,9 @@ mod native {
         tasks: Vec<TrayTask>,
         labels: TrayLabels,
     ) -> Result<(), String> {
+        if claim_once(&HANDLER) {
+            app.on_menu_event(on_menu_event);
+        }
         // The lock is never held across a menu or tray call: those may wait
         // for the main thread, where a menu click takes the lock too.
         let existing = app.tray_by_id(TRAY_ID);
@@ -303,9 +356,9 @@ mod native {
         let blocked = any_blocked(&tasks);
         let menu = build_menu(app, &tasks, &labels).map_err(|e| e.to_string())?;
         #[cfg(target_os = "macos")]
-        let image = icon(blocked).map_err(|e| e.to_string())?;
+        let image = icon(blocked);
         #[cfg(target_os = "windows")]
-        let image = icon_for(app, blocked).map_err(|e| e.to_string())?;
+        let image = icon_for(app, blocked);
         // Stored before the menu goes up, so its first click reads this list;
         // cleared again if it does not, so the next call rebuilds.
         *last() = Some((tasks, labels));
@@ -318,7 +371,7 @@ mod native {
 
     fn apply(
         app: &AppHandle,
-        existing: Option<tauri::tray::TrayIcon>,
+        existing: Option<TrayIcon>,
         menu: Menu<tauri::Wry>,
         image: Image<'static>,
     ) -> Result<(), String> {
@@ -335,7 +388,6 @@ mod native {
                     .tooltip("GitWand")
                     .menu(&menu)
                     .show_menu_on_left_click(true)
-                    .on_menu_event(on_menu_event)
                     .build(app)
                     .map_err(|e| e.to_string())?;
             }
@@ -346,6 +398,23 @@ mod native {
     pub(super) fn remove(app: &AppHandle) {
         app.remove_tray_by_id(TRAY_ID);
         *last() = None;
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn the_template_images_are_36_px_black_and_alpha() {
+            for blocked in [false, true] {
+                let img = super::icon(blocked);
+                assert_eq!((img.width(), img.height()), (36, 36));
+                let rgba = img.rgba();
+                assert_eq!(rgba.len(), 36 * 36 * 4);
+                assert!(rgba.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
+                assert!(rgba.chunks(4).any(|p| p[3] == 255));
+            }
+            assert_ne!(super::icon(false).rgba(), super::icon(true).rgba());
+        }
     }
 }
 
@@ -364,10 +433,10 @@ mod tests {
         }
     }
 
-    fn task(label: &str, section: TraySection) -> TrayTask {
+    fn task(label: &str, tab_id: u64, section: TraySection) -> TrayTask {
         TrayTask {
             task_path: format!("/wt/{label}"),
-            tab_id: 1,
+            tab_id,
             label: label.into(),
             section,
         }
@@ -385,20 +454,20 @@ mod tests {
     fn fixed_tail() -> Vec<MenuRow> {
         vec![
             MenuRow::Fixed {
-                id: "markAllRead",
+                id: "tray:markAllRead",
                 label: "Mark all as read".into(),
             },
             MenuRow::Fixed {
-                id: "show",
+                id: "tray:show",
                 label: "Show window".into(),
             },
             MenuRow::Fixed {
-                id: "settings",
+                id: "tray:settings",
                 label: "Settings…".into(),
             },
             MenuRow::Separator,
             MenuRow::Fixed {
-                id: "quit",
+                id: "tray:quit",
                 label: "Quit GitWand".into(),
             },
         ]
@@ -409,7 +478,12 @@ mod tests {
         let rows = menu_rows(&[], &labels());
         assert_eq!(
             fixed_ids(&rows),
-            vec!["markAllRead", "show", "settings", "quit"]
+            vec![
+                "tray:markAllRead",
+                "tray:show",
+                "tray:settings",
+                "tray:quit"
+            ]
         );
         assert!(!rows
             .iter()
@@ -420,23 +494,23 @@ mod tests {
     #[test]
     fn waiting_then_working_in_the_given_order() {
         let tasks = [
-            task("a", TraySection::Blocked),
-            task("b", TraySection::YourTurn),
-            task("c", TraySection::Working),
+            task("a", 7, TraySection::Blocked),
+            task("b", 3, TraySection::YourTurn),
+            task("c", 12, TraySection::Working),
         ];
         let mut expected = vec![
             MenuRow::Header("Waiting".into()),
             MenuRow::Task {
-                index: 0,
+                id: "tray:task:7".into(),
                 label: "a".into(),
             },
             MenuRow::Task {
-                index: 1,
+                id: "tray:task:3".into(),
                 label: "b".into(),
             },
             MenuRow::Header("Working".into()),
             MenuRow::Task {
-                index: 2,
+                id: "tray:task:12".into(),
                 label: "c".into(),
             },
             MenuRow::Separator,
@@ -447,21 +521,82 @@ mod tests {
 
     #[test]
     fn only_working_tasks_have_no_waiting_header() {
-        let tasks = [task("c", TraySection::Working)];
+        let tasks = [task("c", 1, TraySection::Working)];
         let rows = menu_rows(&tasks, &labels());
         assert_eq!(rows[0], MenuRow::Header("Working".into()));
         assert!(!rows.contains(&MenuRow::Header("Waiting".into())));
     }
 
     #[test]
+    fn an_ampersand_is_shown_literally() {
+        assert_eq!(menu_text("R&D · A && B"), "R&&D · A &&&& B");
+        let mut l = labels();
+        l.quit = "Quit R&D".into();
+        l.waiting = "Q&A".into();
+        let rows = menu_rows(&[task("fix&go", 1, TraySection::Blocked)], &l);
+        assert_eq!(rows[0], MenuRow::Header("Q&&A".into()));
+        assert_eq!(
+            rows[1],
+            MenuRow::Task {
+                id: "tray:task:1".into(),
+                label: "fix&&go".into()
+            }
+        );
+        assert_eq!(
+            rows.last(),
+            Some(&MenuRow::Fixed {
+                id: "tray:quit",
+                label: "Quit R&&D".into()
+            })
+        );
+    }
+
+    #[test]
+    fn ids_route_back_to_their_action_and_others_are_ignored() {
+        assert_eq!(route(&task_item_id(42)), Some(TrayAction::Task(42)));
+        assert_eq!(route(ID_MARK_ALL_READ), Some(TrayAction::MarkAllRead));
+        assert_eq!(route(ID_SHOW), Some(TrayAction::Show));
+        assert_eq!(route(ID_SETTINGS), Some(TrayAction::Settings));
+        assert_eq!(route(ID_QUIT), Some(TrayAction::Quit));
+        for other in [
+            "quit",
+            "settings",
+            "task:3",
+            "tray:task:",
+            "tray:task:x",
+            "app-settings",
+            "",
+        ] {
+            assert_eq!(route(other), None, "{other}");
+        }
+        // Every row id the menu builds routes somewhere.
+        let rows = menu_rows(&[task("a", 9, TraySection::Working)], &labels());
+        for r in &rows {
+            match r {
+                MenuRow::Task { id, .. } => assert_eq!(route(id), Some(TrayAction::Task(9))),
+                MenuRow::Fixed { id, .. } => assert!(route(id).is_some()),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn the_menu_handler_is_claimed_once() {
+        let flag = AtomicBool::new(false);
+        assert!(claim_once(&flag));
+        assert!(!claim_once(&flag));
+        assert!(!claim_once(&flag));
+    }
+
+    #[test]
     fn the_dot_follows_blocked_tasks() {
         assert!(any_blocked(&[
-            task("a", TraySection::Working),
-            task("b", TraySection::Blocked)
+            task("a", 1, TraySection::Working),
+            task("b", 2, TraySection::Blocked)
         ]));
         assert!(!any_blocked(&[
-            task("a", TraySection::YourTurn),
-            task("b", TraySection::Working)
+            task("a", 1, TraySection::YourTurn),
+            task("b", 2, TraySection::Working)
         ]));
         assert!(!any_blocked(&[]));
     }

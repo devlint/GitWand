@@ -2,7 +2,7 @@
 // waits while its task is out of sight or the window is in the background, and
 // the tray menu (macOS, Windows) listing what waits and what works. Imported by
 // WorkspaceBody (a lazy chunk), never by the main chunk.
-import { watch } from "vue";
+import { effect, stop as stopEffect } from "vue";
 import { onStatusChange } from "../composables/useAgentStatus";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import { onTrayEvent, traySetTasks, type TrayEvent, type TrayLabels, type TrayTask } from "../utils/backend-agent";
@@ -11,6 +11,8 @@ import { notificationFor } from "./agentAttention";
 
 /** A burst of status changes rebuilds the tray menu once. */
 export const TRAY_SYNC_MS = 300;
+/** ...but a continual stream of changes still syncs this often. */
+export const TRAY_MAX_WAIT_MS = 1000;
 
 export interface AgentNotificationDeps {
   label(scope: string): string | null;
@@ -58,10 +60,16 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
   // ─── Tray: the list, sent debounced and only when it changed ─────────
   let lastSent: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the first change not yet sent came: a stream of changes still syncs every TRAY_MAX_WAIT_MS. */
+  let pendingSince: number | null = null;
+  // An effect with a scheduler: a change only calls `schedule`; the list is
+  // computed (and its dependencies tracked again) when the timer fires, not on
+  // every change. Vue runs it once here, to track the first dependencies.
+  const read = effect(() => [deps.trayTasks(), deps.trayLabels()] as const, { scheduler: () => schedule() });
   const sync = () => {
     timer = null;
-    const tasks = deps.trayTasks();
-    const labels = deps.trayLabels();
+    pendingSince = null;
+    const [tasks, labels] = read();
     const payload = JSON.stringify([tasks, labels]);
     if (payload === lastSent) return;
     lastSent = payload;
@@ -71,13 +79,21 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
       console.error("[tray] update failed", err);
     });
   };
-  const schedule = () => {
+  function schedule() {
+    const now = Date.now();
+    if (pendingSince === null) pendingSince = now;
     if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(sync, TRAY_SYNC_MS);
-  };
-  const stopWatch = watch(() => [deps.trayTasks(), deps.trayLabels()], schedule, { flush: "sync", immediate: true });
+    const delay = Math.max(0, Math.min(TRAY_SYNC_MS, pendingSince + TRAY_MAX_WAIT_MS - now));
+    timer = setTimeout(sync, delay);
+  }
+  // The first list goes out too, even empty: the workspace creates the tray.
+  schedule();
 
-  /** Mark all as read: no tab keeps unread output, your-turn tabs go idle; a blocked one still waits. */
+  /**
+   * Mark all as read: no tab keeps unread output, your-turn tabs go idle; a
+   * blocked one still waits. Written on the tabs directly, on purpose: no
+   * status change is emitted (only this module's episode flags listen to one).
+   */
   const markAllRead = () => {
     const now = Date.now();
     for (const tab of deps.tabs()) {
@@ -107,7 +123,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
   return () => {
     stopped = true;
     offStatus();
-    stopWatch();
+    stopEffect(read);
     if (timer !== null) clearTimeout(timer);
     timer = null;
     offTray?.();
