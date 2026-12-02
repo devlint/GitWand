@@ -83,7 +83,8 @@ export function applyTitle(s: StatusState, r: TitleReading, now: number): Status
 export function readTitle(title: string): TitleReading {
   const first = title.codePointAt(0);
   if (first !== undefined) {
-    if (first >= 0x2800 && first <= 0x28ff) return { status: "working", agent: "claude" };
+    // Spinner frame, then a space, then the title text.
+    if (first >= 0x2800 && first <= 0x28ff && title[1] === " ") return { status: "working", agent: "claude" };
     if (first === 0x2733) return { status: "idle", agent: "claude" };
     if (first === 0x270b) return { status: "blocked", agent: "antigravity" };
   }

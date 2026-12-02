@@ -67,6 +67,22 @@ describe("agentStatus", () => {
     expect(readTitle("✳ Fix the login form")).toEqual({ status: "idle", agent: "claude" });
     expect(readTitle("zsh — ~/repo")).toEqual({ status: null, agent: null });
   });
+  it("a braille char only counts as a spinner when followed by a space", () => {
+    expect(readTitle("⠿⠿ x")).toEqual({ status: null, agent: null });
+    expect(readTitle("⠿")).toEqual({ status: null, agent: null });
+  });
+  it("a hook event after SessionEnd re-locks the tab", () => {
+    const released = applyHook(at("working"), ev("SessionEnd"), 5);
+    const back = applyHook(released, ev("UserPromptSubmit"), 6);
+    expect(back).toMatchObject({ status: "working", hooked: true });
+    const idle = applyHook(back, ev("SessionStart"), 7);
+    expect(applyTitle(idle, { status: "working", agent: "claude" }, 8)).toBe(idle);
+  });
+  it("a repeated identical hook event returns the same object", () => {
+    const s = applyHook(S0, ev("Stop"), 1);
+    expect(applyHook(s, ev("Stop"), 99)).toBe(s);
+    expect(s.statusSince).toBe(1);
+  });
   it("dedupes the same session, event and tool within 250 ms only", () => {
     const keep = createDeduper();
     expect(keep(ev("PreToolUse", { toolName: "Bash" }), 0)).toBe(true);
