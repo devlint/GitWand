@@ -17,6 +17,9 @@ import { useSettings } from "../../composables/useSettings";
 import { attachTerminal, openSession } from "../../composables/terminalOutput";
 import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../../utils/backend";
 import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
+import { tabMark } from "../../utils/agentStatus";
+import { tabStatusText } from "../../utils/workspaceStrings";
+import { startAgentStatus, applyTitleToTab } from "../../composables/useAgentStatus";
 import AiSparkle from "../AiSparkle.vue";
 import AgentIcon from "../AgentIcon.vue";
 
@@ -46,9 +49,11 @@ const emit = defineEmits<{
   "tabs-mousedown": [e: MouseEvent];
 }>();
 const { t } = useI18n();
+
 const { settings } = useSettings();
 
 const sessions = useTerminalSessions();
+void startAgentStatus();
 const tabs = computed(() => sessions.tabsFor(props.scope));
 const activeId = computed(() => sessions.activeTabId(props.scope));
 const rootRef = ref<HTMLElement | null>(null);
@@ -302,9 +307,10 @@ async function mountTab(tab: TerminalTab) {
       if (tab.readOnly) return;
       sendInput(tab, data);
     });
-    term.onTitleChange((title: string) =>
-      sessions.setTitleFromShell(props.scope, tab.id, title),
-    );
+    term.onTitleChange((title: string) => {
+      sessions.setTitleFromShell(props.scope, tab.id, title);
+      applyTitleToTab(props.scope, tab.id, title);
+    });
 
     // Copy-on-select — mirror the selection to the clipboard as soon as it is
     // made (opt-in via settings). Empty selections (a plain click clears it) are
@@ -584,7 +590,7 @@ onBeforeUnmount(() => {
         v-for="tab in tabs"
         :key="tab.id"
         class="tp__tab"
-        :class="{ 'tp__tab--active': tab.id === activeId }"
+        :class="{ 'tp__tab--active': tab.id === activeId, 'tp__tab--exited': tab.status === 'exited' }"
         @click="selectTab(tab)"
         @dblclick="startRename(tab)"
       >
@@ -600,6 +606,14 @@ onBeforeUnmount(() => {
             <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
           </svg>
           <AgentIcon v-else class="tp__tab-icon" :agent="tab.type" />
+          <span
+            v-if="tabMark(tab.status)"
+            class="tp__status"
+            :class="'tp__status--' + tabMark(tab.status)"
+            role="img"
+            :aria-label="tabStatusText(tab)"
+            v-tooltip="tabStatusText(tab)"
+          />
           {{ tab.title }}
           <span v-if="tab.hasUnread && tab.id !== activeId" class="tp__unread" />
         </span>
@@ -1045,6 +1059,43 @@ onBeforeUnmount(() => {
 
 .tp__tab-icon--shell {
   opacity: 0.6;
+}
+
+.tp__status {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+/* Shapes differ as well as colours: the meaning is not carried by colour alone. */
+.tp__status--working {
+  border-radius: 50%;
+  background: var(--color-text-subtle);
+  animation: tp-status-pulse 1.4s ease-in-out infinite;
+}
+.tp__status--blocked {
+  background: var(--color-accent);
+  transform: rotate(45deg);
+}
+.tp__status--yourTurn {
+  border-radius: 50%;
+  border: 2px solid var(--color-accent);
+  opacity: 0.8;
+}
+.tp__status--exited {
+  width: 6px;
+  height: 2px;
+  background: var(--color-text-subtle);
+}
+.tp__tab--exited {
+  color: var(--color-text-subtle);
+}
+@keyframes tp-status-pulse {
+  50% { opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tp__status--working { animation: none; }
 }
 
 .tp__unread {

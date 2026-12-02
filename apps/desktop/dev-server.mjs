@@ -20,6 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
+import { MAX_HOOK_BODY, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
@@ -634,13 +635,104 @@ function guessMimeFromExt(path) {
   }
 }
 
+// ── Agent hooks (v4 agent status) ───────────────────────────────────────────
+// Mirror of the Rust hook endpoint: a token per process, `POST /hook` on this
+// server, and the three GITWAND_* variables on every dev PTY.
+const AGENT_HOOK_TOKEN = randomBytes(32).toString("hex");
+/** Sent first on each event stream: a front that sees it change reloads (its session ids are stale). */
+const AGENT_HOOK_INSTANCE = randomBytes(8).toString("hex");
+const AGENT_HOOK_MAX_CONNECTIONS = 32;
+const AGENT_HOOK_DEADLINE_MS = 2000;
+let agentHookConnections = 0;
+/** Open `GET /api/agent-hook-events` streams. */
+const agentHookStreams = new Set();
+
+function agentHookEnv(sessionId) {
+  return devHookEnv(sessionId, PORT, AGENT_HOOK_TOKEN);
+}
+
+/** `["--settings", file]` for a claude launch, unless the global hooks are installed and current. */
+function claudeLaunchArgs() {
+  try {
+    if (devClaudeHooksStatus(devClaudeConfigDir()).state === "installed") return [];
+    const file = devLaunchSettingsPath(devLaunchDir());
+    return file ? ["--settings", file] : [];
+  } catch {
+    return [];
+  }
+}
+
+function emitAgentHook(event) {
+  const frame = `data: ${JSON.stringify(event)}\n\n`;
+  for (const res of agentHookStreams) {
+    if (!res.writableEnded) res.write(frame);
+  }
+}
+
+/** POST /hook: answer first (a slow stream must not hold the hook's curl), then emit. */
+function handleAgentHook(req, res, url) {
+  if (agentHookConnections >= AGENT_HOOK_MAX_CONNECTIONS) {
+    req.socket.destroy();
+    return;
+  }
+  agentHookConnections++;
+  res.on("close", () => { agentHookConnections--; });
+  const base = {
+    method: req.method,
+    // The raw request target, as Rust compares it: `/hook?x` is a 404.
+    path: req.url,
+    headers: req.headers,
+    token: AGENT_HOOK_TOKEN,
+    remoteAddress: req.socket.remoteAddress,
+  };
+  const answer = (outcome) => {
+    res.writeHead(outcome.status, { "Content-Length": "0", Connection: "close" });
+    res.end();
+    if (outcome.event) emitAgentHook(outcome.event);
+  };
+  // Method, path, token and headers first (a stand-in body that always parses).
+  const pre = devHookOutcome({ ...base, body: "{}" });
+  if (pre.status !== 204) return answer(pre);
+  const declared = req.headers["content-length"];
+  if (declared === undefined) return answer({ status: 411 });
+  if (!/^\+?\d+$/.test(declared)) return answer({ status: 400 });
+  const len = Number(declared);
+  // Authenticated, so the transition is real; the body is never read.
+  if (len > MAX_HOOK_BODY) return answer(devHookOutcome({ ...base, contentLength: len }));
+  const chunks = [];
+  let got = 0;
+  let done = false;
+  const timer = setTimeout(() => {
+    if (done) return;
+    done = true;
+    answer({ status: 408 });
+  }, AGENT_HOOK_DEADLINE_MS);
+  req.on("data", (c) => {
+    got += c.length;
+    if (got <= len) chunks.push(c);
+  });
+  req.on("end", () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    answer(devHookOutcome({ ...base, body: Buffer.concat(chunks).subarray(0, len) }));
+  });
+  req.on("error", () => {
+    done = true;
+    clearTimeout(timer);
+  });
+}
+
 /**
  * Environment passed when spawning the `claude` CLI. We strip API-key env
  * vars so the CLI falls back to the OAuth session (`claude login`) — same
- * rationale as the Rust backend's `strip_claude_auth_env`.
+ * rationale as the Rust backend's `strip_claude_auth_env` — and the
+ * GITWAND_SESSION / GITWAND_HOOK_* variables inherited from an outer GitWand.
  */
 const claudeSpawnEnv = (() => {
-  const clean = { ...process.env };
+  // Also without the hook variables of an outer GitWand terminal: each dev
+  // PTY gets this server's own (`agentHookEnv`).
+  const clean = withoutHookEnv(process.env);
   delete clean.ANTHROPIC_API_KEY;
   delete clean.CLAUDE_API_KEY;
   delete clean.ANTHROPIC_AUTH_TOKEN;
@@ -3985,7 +4077,10 @@ function findNxPackages(cwdResolved, nxJsonContent) {
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const server = createServer((req, res) => {
+// Rust cuts a hook request that has not delivered its headers within 2 s; here
+// that is the headers timeout (checked every 250 ms), for every route: local
+// clients send their headers at once.
+const server = createServer({ headersTimeout: AGENT_HOOK_DEADLINE_MS, connectionsCheckingInterval: 250 }, (req, res) => {
   // Wrap the entire async handler so any unhandled rejection sends a 500
   // instead of crashing the server process.
   handleRequest(req, res).catch((err) => {
@@ -4005,6 +4100,9 @@ async function handleRequest(req, res) {
   }
 
   const url = new URL(req.url, `http://localhost:${PORT}`);
+
+  // The hook endpoint sits outside /api: curl, no Origin, bearer token only.
+  if (url.pathname === "/hook") return handleAgentHook(req, res, url);
 
   try {
     // GET /api/conflicted-files?cwd=/path/to/repo
@@ -11696,6 +11794,48 @@ async function handleRequest(req, res) {
       }
     }
 
+    // ── Agent hooks: event stream and the Claude settings.json hooks ──────────
+    if (url.pathname === "/api/agent-hook-events" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
+      const sseOrigin = req.headers.origin;
+      const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+        ...(sseAllowOrigin ? { "Access-Control-Allow-Origin": sseAllowOrigin, Vary: "Origin" } : {}),
+      });
+      res.write(": agent-hook-events\n\n");
+      res.write(`event: instance\ndata: ${AGENT_HOOK_INSTANCE}\n\n`);
+      agentHookStreams.add(res);
+      req.on("close", () => agentHookStreams.delete(res));
+      return;
+    }
+    if (url.pathname === "/api/claude-hooks-status" && req.method === "GET") {
+      return jsonResponse(req, res, devClaudeHooksStatus(devClaudeConfigDir()));
+    }
+    if (url.pathname === "/api/claude-hooks-install" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      try {
+        return jsonResponse(req, res, devClaudeHooksInstall(devClaudeConfigDir()));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, 500);
+      }
+    }
+    if (url.pathname === "/api/claude-hooks-remove" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      try {
+        return jsonResponse(req, res, devClaudeHooksRemove(devClaudeConfigDir()));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.message }, 500);
+      }
+    }
+    // The tray (macOS, Windows): no tray in dev:web, the list is dropped.
+    if (url.pathname === "/api/tray-set-tasks" && req.method === "POST") {
+      req.resume();
+      return jsonResponse(req, res, { ok: true });
+    }
+
     // ── Terminal PTY (dev echo) ───────────────────────────────────────────────
     if (url.pathname === "/api/terminal-open" && req.method === "GET") {
       // Side-effecting GET (spawns a shell): refuse anything a foreign page
@@ -11726,7 +11866,8 @@ async function handleRequest(req, res) {
         // `claudeSpawnEnv` strips the API-key auth vars so secrets held by the
         // dev server don't leak into the terminal and `claude` uses its OAuth
         // session — same hygiene as the Rust backend's terminal_open.
-        proc = nodePty.spawn(program, [], { name: "xterm-256color", cols, rows, cwd, env: claudeSpawnEnv });
+        const args = agent === "claude" ? claudeLaunchArgs() : [];
+        proc = nodePty.spawn(program, args, { name: "xterm-256color", cols, rows, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) } });
       } catch (spawnErr) {
         res.write(`data: ${JSON.stringify({ error: String(spawnErr) })}\n\n`);
         res.end();
@@ -11775,7 +11916,7 @@ async function handleRequest(req, res) {
       const id = devPtyNextId++;
       let proc;
       try {
-        proc = nodePty.spawn(spec.program, spec.args, { name: "xterm-256color", cols, rows, cwd: spec.cwd, env: { ...claudeSpawnEnv, ...spec.env } });
+        proc = nodePty.spawn(spec.program, spec.args, { name: "xterm-256color", cols, rows, cwd: spec.cwd, env: { ...claudeSpawnEnv, ...spec.env, ...agentHookEnv(id) } });
       } catch (spawnErr) {
         res.write(`data: ${JSON.stringify({ error: String(spawnErr) })}\n\n`);
         res.end();

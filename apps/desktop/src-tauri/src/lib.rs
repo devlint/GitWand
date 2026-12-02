@@ -303,6 +303,23 @@ pub fn read_commit_template_parity(cwd: String) -> Result<serde_json::Value, Str
     serde_json::to_value(found).map_err(|e| e.to_string())
 }
 
+/// Parity entry point for the Claude Code hooks commands, on an explicit
+/// config directory (never the real one). `action` is `install`, `remove` or
+/// `status`; the answer is the command's JSON.
+pub fn claude_hooks_parity(
+    action: String,
+    config_dir: String,
+) -> Result<serde_json::Value, String> {
+    let dir = std::path::Path::new(&config_dir);
+    let status = match action.as_str() {
+        "install" => commands::claude_hooks::install_in(dir)?,
+        "remove" => commands::claude_hooks::remove_in(dir)?,
+        "status" => commands::claude_hooks::status_in(dir),
+        other => return Err(format!("unknown action: {other}")),
+    };
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
 /// Parity entry point for `ai_http_request`. Its open-endpoint gate, whose
 /// native question the dev-server cannot mirror (and says so), is replaced by
 /// a loopback-only one: the gate lets loopback through without asking, and
@@ -893,6 +910,11 @@ pub fn run() {
     // No-op on Linux/Windows. See shell_env.rs for the full rationale.
     shell_env::init_login_shell_env();
 
+    // A GitWand started inside a GitWand terminal inherits that terminal's
+    // hook variables (also through the login shell read above): drop them, or
+    // its agents would report to the outer GitWand.
+    commands::agent_hooks::clear_inherited_hook_env();
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
@@ -956,6 +978,18 @@ pub fn run() {
                     "[gitwand] global shortcut CmdOrCtrl+Shift+G not registered: {}",
                     e
                 );
+            }
+
+            // Loopback endpoint Claude Code hooks post agent status events to.
+            // Non-fatal: without it terminals just get no hook environment.
+            {
+                let hook_handle = app.handle().clone();
+                match commands::agent_hooks::bind(move |ev| {
+                    let _ = hook_handle.emit("agent-hook", ev);
+                }) {
+                    Ok(server) => commands::agent_hooks::install_global(server),
+                    Err(e) => eprintln!("[gitwand] agent hook endpoint not started: {}", e),
+                }
             }
 
             // Anonymous launch telemetry via Aptabase — fire-and-forget.
@@ -1334,6 +1368,12 @@ pub fn run() {
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_close,
+            // ── v4 agent status: Claude Code hooks ──
+            commands::claude_hooks::claude_hooks_status,
+            commands::claude_hooks::claude_hooks_install,
+            commands::claude_hooks::claude_hooks_remove,
+            // ── v4 agent status: tray menu (macOS, Windows) ──
+            commands::agent_tray::tray_set_tasks,
             // ── v3.10.0 Live Repo FS watcher ──
             commands::watcher::watch_repo_start,
             commands::watcher::watch_repo_stop,
@@ -1347,6 +1387,8 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 commands::watcher::stop_all_for_webview(webview.label());
+                // The new page creates the tray again if it is the workspace.
+                commands::agent_tray::remove(webview.app_handle());
             }
             // The webview came up: this launch got past the EGL abort.
             if payload.event() == tauri::webview::PageLoadEvent::Finished {

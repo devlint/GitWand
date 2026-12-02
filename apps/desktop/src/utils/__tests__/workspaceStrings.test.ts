@@ -4,7 +4,7 @@ import fr from "../../locales/workspace/fr";
 import ptBR from "../../locales/workspace/pt-BR";
 import zhCN from "../../locales/workspace/zh-CN";
 import { useI18n } from "../../composables/useI18n";
-import { tw, loadWorkspaceStrings } from "../workspaceStrings";
+import { tw, twJoin, tabStatusText, loadWorkspaceStrings } from "../workspaceStrings";
 
 // Spanish is the dictionary whose import is made to fail: the mock throws
 // while `failEs.n` is above 0, then serves the real module.
@@ -24,6 +24,29 @@ describe("workspace dictionaries", () => {
     for (const [code, dict] of Object.entries({ fr, es, "pt-BR": ptBR, "zh-CN": zhCN })) {
       expect(Object.keys(dict).sort(), code).toEqual(Object.keys(en).sort());
     }
+  });
+});
+
+describe("status text separators", () => {
+  const { setLocale } = useI18n();
+  afterEach(() => setLocale("en"));
+  const tab = { status: "blocked", statusSource: "hook", statusSince: 1_000_000 } as const;
+
+  it("joins with ASCII commas in English and skips empty parts", () => {
+    setLocale("en");
+    expect(twJoin(["a", "", "b"])).toBe("a, b");
+    const text = tabStatusText(tab);
+    expect(text.startsWith("Needs an answer, since ")).toBe(true);
+    expect(text.endsWith(", from Claude Code hooks")).toBe(true);
+  });
+
+  it("joins with the full-width comma in Chinese, with no ListFormat words", async () => {
+    setLocale("zh-CN");
+    await loadWorkspaceStrings("zh-CN");
+    expect(twJoin(["a", "b"])).toBe("a，b");
+    const text = tabStatusText(tab);
+    expect(text.startsWith(zhCN["status.blocked"] + "，")).toBe(true);
+    expect(text.endsWith("，" + zhCN["status.fromHooks"])).toBe(true);
   });
 });
 

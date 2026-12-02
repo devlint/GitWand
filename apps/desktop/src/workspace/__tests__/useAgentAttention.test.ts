@@ -1,0 +1,266 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+let listener: ((c: any) => void) | null = null;
+vi.mock("../../composables/useAgentStatus", () => ({
+  onStatusChange: (cb: (c: any) => void) => {
+    listener = cb;
+    return () => {
+      listener = null;
+    };
+  },
+}));
+
+const traySetTasks = vi.fn(async (..._args: unknown[]) => {});
+let trayListener: ((e: any) => void) | null = null;
+const trayUnlisten = vi.fn();
+vi.mock("../../utils/backend-agent", () => ({
+  traySetTasks: (...args: unknown[]) => traySetTasks(...args),
+  onTrayEvent: async (cb: (e: any) => void) => {
+    trayListener = cb;
+    return trayUnlisten;
+  },
+}));
+
+import { computed, ref } from "vue";
+import { startAgentNotifications, type AgentNotificationDeps } from "../useAgentAttention";
+import { tw } from "../../utils/workspaceStrings";
+import type { TrayLabels, TrayTask } from "../../utils/backend-agent";
+
+const LABELS: TrayLabels = {
+  waiting: "Waiting",
+  working: "Working",
+  markAllRead: "Mark all as read",
+  showWindow: "Show window",
+  settings: "Settings…",
+  quit: "Quit GitWand",
+};
+
+function setup(
+  over: { focused?: boolean; shown?: string | null; activeTab?: number | null; enabled?: boolean } & Partial<
+    Pick<AgentNotificationDeps, "trayTasks" | "trayLabels" | "tabs" | "onSelect" | "onSettings">
+  > = {},
+) {
+  const notify = vi.fn();
+  const stop = startAgentNotifications({
+    label: (s) => (s === "/wt" ? "fix-login" : null),
+    shownScope: () => over.shown ?? null,
+    activeTabId: (scope) => (scope === over.shown ? (over.activeTab ?? 1) : null),
+    enabled: () => over.enabled ?? true,
+    focused: () => over.focused ?? true,
+    notify,
+    trayTasks: over.trayTasks ?? (() => []),
+    trayLabels: over.trayLabels ?? (() => LABELS),
+    tabs: over.tabs ?? (() => []),
+    onSelect: over.onSelect ?? (() => {}),
+    onSettings: over.onSettings ?? (() => {}),
+  });
+  return { notify, stop };
+}
+const tab = (status: string, alive = true, id = 1) => ({ status, alive, id }) as any;
+const change = (t: any, status: string, prev: string, event: any = { event: "Stop" }) => {
+  t.status = status;
+  listener!({ scope: "/wt", tab: t, prev, event });
+};
+
+describe("startAgentNotifications", () => {
+  beforeEach(() => {
+    listener = null;
+  });
+
+  it("blocked: the hook message is the body, else the default one", () => {
+    const { notify } = setup();
+    change(tab("working"), "blocked", "working", { event: "Notification", message: "Allow Bash?" });
+    expect(notify).toHaveBeenCalledWith("fix-login — Claude Code needs an answer", "Allow Bash?");
+    change(tab("working"), "blocked", "working", { event: "Notification" });
+    expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code needs an answer", tw("notify.blockedBody"));
+  });
+
+  it("once per waiting episode, again after the tab leaves waiting", () => {
+    const { notify } = setup({ focused: false });
+    const t = tab("working");
+    change(t, "blocked", "working", { event: "Notification" });
+    change(t, "yourTurn", "blocked");
+    expect(notify).toHaveBeenCalledTimes(1);
+    change(t, "working", "yourTurn", { event: "UserPromptSubmit" });
+    change(t, "yourTurn", "working");
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code finished", tw("notify.yourTurnBody"));
+  });
+
+  it("stays quiet when focused on yourTurn, off, from a title, for an exited or unknown task", () => {
+    const a = setup({ focused: true });
+    change(tab("working"), "yourTurn", "working");
+    expect(a.notify).not.toHaveBeenCalled();
+    a.stop();
+    const b = setup({ focused: false, enabled: false });
+    change(tab("working"), "yourTurn", "working");
+    expect(b.notify).not.toHaveBeenCalled();
+    b.stop();
+    const c = setup({ focused: false });
+    change(tab("working"), "blocked", "working", null);
+    change(tab("working", false), "blocked", "working", { event: "Notification" });
+    listener!({ scope: "/other", tab: tab("blocked"), prev: "working", event: { event: "Notification" } });
+    expect(c.notify).not.toHaveBeenCalled();
+  });
+
+  it("blocked on the shown task in a focused window stays quiet", () => {
+    const { notify } = setup({ shown: "/wt", focused: true });
+    change(tab("working"), "blocked", "working", { event: "Notification", message: "Allow Bash?" });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("blocked on another tab of the shown task notifies: that tab is not on screen", () => {
+    const { notify } = setup({ shown: "/wt", activeTab: 1, focused: true });
+    change(tab("working", true, 2), "blocked", "working", { event: "Notification", message: "Allow Bash?" });
+    expect(notify).toHaveBeenCalledWith("fix-login — Claude Code needs an answer", "Allow Bash?");
+  });
+
+  it("stop unsubscribes", () => {
+    const { stop } = setup();
+    stop();
+    expect(listener).toBeNull();
+  });
+});
+
+describe("the tray", () => {
+  const task = (taskPath: string, tabId: number, section: TrayTask["section"]): TrayTask => ({
+    taskPath,
+    tabId,
+    label: `${taskPath} · GitWand · Claude Code`,
+    section,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    traySetTasks.mockClear();
+    trayUnlisten.mockClear();
+    trayListener = null;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("syncs the tray debounced and only on change; handles its events", async () => {
+    const list = ref<TrayTask[]>([]);
+    const onSelect = vi.fn();
+    const onSettings = vi.fn();
+    const tabs = [
+      { hasUnread: true, status: "yourTurn", statusSince: 1 },
+      { hasUnread: true, status: "blocked", statusSince: 1 },
+      { hasUnread: false, status: "working", statusSince: 1 },
+    ] as any[];
+    const { stop } = setup({ trayTasks: () => list.value, tabs: () => tabs, onSelect, onSettings });
+
+    // The first list goes out once the debounce has passed, even an empty one.
+    expect(traySetTasks).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(traySetTasks).toHaveBeenCalledTimes(1);
+    expect(traySetTasks).toHaveBeenLastCalledWith([], LABELS);
+
+    // Two changes within 300 ms: one call, with the last list.
+    list.value = [task("/wt/c", 3, "working")];
+    await vi.advanceTimersByTimeAsync(100);
+    list.value = [task("/wt/d", 4, "blocked"), task("/wt/c", 3, "working")];
+    await vi.advanceTimersByTimeAsync(299);
+    expect(traySetTasks).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(traySetTasks).toHaveBeenCalledTimes(2);
+    expect(traySetTasks).toHaveBeenLastCalledWith(list.value, LABELS);
+
+    // The same payload again (a new array, equal): no call.
+    list.value = [task("/wt/d", 4, "blocked"), task("/wt/c", 3, "working")];
+    await vi.advanceTimersByTimeAsync(300);
+    expect(traySetTasks).toHaveBeenCalledTimes(2);
+
+    // Events.
+    await vi.advanceTimersByTimeAsync(0);
+    trayListener!({ kind: "select", taskPath: "/wt/d", tabId: 4 });
+    expect(onSelect).toHaveBeenCalledWith("/wt/d", 4);
+    trayListener!({ kind: "settings" });
+    expect(onSettings).toHaveBeenCalledTimes(1);
+    trayListener!({ kind: "markAllRead" });
+    expect(tabs.map((t) => t.hasUnread)).toEqual([false, false, false]);
+    expect(tabs.map((t) => t.status)).toEqual(["idle", "blocked", "working"]);
+
+    stop();
+    expect(trayUnlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("a continual stream of changes still syncs at least every second", async () => {
+    const list = ref<TrayTask[]>([]);
+    const { stop } = setup({ trayTasks: () => list.value });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(traySetTasks).toHaveBeenCalledTimes(1);
+    // A change every 100 ms for 2.5 s: the 300 ms debounce alone would never fire.
+    for (let i = 1; i <= 25; i++) {
+      list.value = [task(`/wt/${i}`, i, "working")];
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(traySetTasks.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(traySetTasks.mock.calls.length).toBeLessThanOrEqual(4);
+    stop();
+  });
+
+  it("the list is computed when the timer fires, not on every change", async () => {
+    const list = ref<TrayTask[]>([]);
+    const trayTasks = vi.fn(() => list.value);
+    const { stop } = setup({ trayTasks });
+    // Once at start (to track what it reads), once when the first sync fires.
+    expect(trayTasks).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(trayTasks).toHaveBeenCalledTimes(2);
+    for (let i = 1; i <= 5; i++) list.value = [task(`/wt/${i}`, i, "working")];
+    expect(trayTasks).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(trayTasks).toHaveBeenCalledTimes(3);
+    expect(traySetTasks).toHaveBeenLastCalledWith([task("/wt/5", 5, "working")], LABELS);
+    stop();
+  });
+
+  it("follows a change behind a computed, again after each sync", async () => {
+    const source = ref(0);
+    const derived = computed(() => (source.value === 0 ? [] : [task(`/wt/${source.value}`, source.value, "working")]));
+    const { stop } = setup({ trayTasks: () => derived.value });
+    await vi.advanceTimersByTimeAsync(300);
+    for (const n of [1, 2, 3]) {
+      source.value = n;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(traySetTasks).toHaveBeenLastCalledWith([task(`/wt/${n}`, n, "working")], LABELS);
+    }
+    expect(traySetTasks).toHaveBeenCalledTimes(4);
+    stop();
+  });
+
+  it("a change of labels alone is sent", async () => {
+    const labels = ref(LABELS);
+    const { stop } = setup({ trayLabels: () => labels.value });
+    await vi.advanceTimersByTimeAsync(300);
+    labels.value = { ...LABELS, quit: "Quitter GitWand" };
+    await vi.advanceTimersByTimeAsync(300);
+    expect(traySetTasks).toHaveBeenCalledTimes(2);
+    expect(traySetTasks).toHaveBeenLastCalledWith([], labels.value);
+    stop();
+  });
+
+  it("stop cancels a pending sync and unlistens even before the listener is up", async () => {
+    const list = ref<TrayTask[]>([]);
+    const { stop } = setup({ trayTasks: () => list.value });
+    stop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(traySetTasks).not.toHaveBeenCalled();
+    expect(trayUnlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("a your-turn tab marked read notifies again on its next turn", async () => {
+    const t = { status: "working", alive: true, hasUnread: true, statusSince: 0 } as any;
+    const { notify, stop } = setup({ focused: false, tabs: () => [t] });
+    await vi.advanceTimersByTimeAsync(0);
+    change(t, "yourTurn", "working");
+    expect(notify).toHaveBeenCalledTimes(1);
+    trayListener!({ kind: "markAllRead" });
+    expect(t.status).toBe("idle");
+    change(t, "yourTurn", "idle");
+    expect(notify).toHaveBeenCalledTimes(2);
+    stop();
+  });
+});

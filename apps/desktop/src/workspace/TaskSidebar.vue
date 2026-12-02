@@ -5,10 +5,10 @@
  */
 import TaskRow from "./TaskRow.vue";
 import { tw } from "../utils/workspaceStrings";
-import type { SessionSummary } from "./taskSummary";
+import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
 import type { TaskGroup } from "./useTasks";
 
-defineProps<{
+const props = defineProps<{
   /** One per open repository; a repository not listed yet has no tasks and is in `loading`. */
   groups: TaskGroup[];
   selected: string | null;
@@ -18,6 +18,10 @@ defineProps<{
   loading: string[];
   /** Keyed by task path (a path listed in two groups has one summary). */
   summaries: Record<string, SessionSummary>;
+  /** Blocked and your-turn tasks first within each group. */
+  waitingFirst: boolean;
+  /** The clock the waiting minutes are read against. */
+  now: number;
 }>();
 
 const emit = defineEmits<{
@@ -28,13 +32,35 @@ const emit = defineEmits<{
   "open-repo": [];
   settings: [];
   classic: [];
+  "toggle-waiting-first": [];
 }>();
 
-const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [] };
+const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [], status: null, since: null, tabId: null };
+
+function ordered(tasks: TaskGroup["tasks"]) {
+  return orderWaitingFirst(tasks, props.summaries, props.waitingFirst);
+}
 </script>
 
 <template>
   <nav class="ws-sidebar" :aria-label="tw('tasks')">
+    <div class="ws-sidebar__tools">
+      <button
+        type="button"
+        class="btn btn--ghost btn--sm ws-sidebar__waiting"
+        :class="{ 'ws-sidebar__waiting--on': waitingFirst }"
+        :aria-pressed="waitingFirst"
+        @click="emit('toggle-waiting-first')"
+      >
+        <svg v-if="waitingFirst" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+        <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
+        </svg>
+        {{ tw("waitingFirst") }}
+      </button>
+    </div>
     <div class="ws-sidebar__groups">
       <section v-for="group in groups" :key="group.repoPath" class="ws-group" :data-repo="group.repoPath">
         <header class="ws-group__head">
@@ -62,11 +88,12 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [] };
         </header>
         <p v-if="loading.includes(group.repoPath)" class="ws-group__loading">{{ tw("loadingTasks") }}</p>
         <ul v-else class="ws-group__tasks">
-          <li v-for="task in group.tasks" :key="group.repoPath + '\n' + task.path">
+          <li v-for="task in ordered(group.tasks)" :key="group.repoPath + '\n' + task.path">
             <TaskRow
               :task="task"
               :selected="task.path === selected && group.repoPath === selectedRepo"
               :summary="summaries[task.path] ?? NO_SESSION"
+              :now="now"
               @click="emit('select', task.path, group.repoPath)"
             />
           </li>
@@ -104,6 +131,20 @@ const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [] };
   height: 100%;
   min-width: 0;
   background: var(--color-bg-secondary);
+}
+.ws-sidebar__tools {
+  padding: var(--space-3) var(--space-3) 0;
+}
+.ws-sidebar__waiting {
+  width: 100%;
+  justify-content: flex-start;
+  color: var(--color-text-muted);
+}
+.ws-sidebar__waiting--on,
+.ws-sidebar__waiting--on:hover:not(:disabled) {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
 }
 .ws-sidebar__groups {
   flex: 1;

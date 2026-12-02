@@ -1,0 +1,163 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+vi.mock("../../utils/backend", () => ({
+  terminalOpen: vi.fn(async () => 42),
+  terminalWrite: vi.fn(async () => {}),
+  terminalResize: vi.fn(async () => {}),
+  terminalClose: vi.fn(async () => {}),
+}));
+const hookCbs: Array<(ev: unknown) => void> = [];
+vi.mock("../../utils/backend-agent", () => ({
+  onAgentHook: vi.fn(async (cb: (ev: unknown) => void) => {
+    hookCbs.push(cb);
+    return () => {};
+  }),
+}));
+
+import { useTerminalSessions, __resetForTests, type TerminalTab } from "../useTerminalSessions";
+import {
+  handleHookEvent,
+  applyTitleToTab,
+  onStatusChange,
+  startAgentStatus,
+  __resetAgentStatusForTests,
+  type StatusChange,
+} from "../useAgentStatus";
+import { onAgentHook } from "../../utils/backend-agent";
+
+describe("useAgentStatus", () => {
+  const s = useTerminalSessions();
+  let tab: TerminalTab;
+  let changes: StatusChange[];
+
+  beforeEach(async () => {
+    __resetForTests();
+    __resetAgentStatusForTests();
+    vi.clearAllMocks();
+    hookCbs.length = 0;
+    changes = [];
+    onStatusChange((c) => changes.push(c));
+    tab = await s.openTab("/r", "/r", () => {}, { type: "claude" });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("applies a hook event and tells listeners once per change", () => {
+    handleHookEvent({ sessionId: 42, event: "UserPromptSubmit" }, 1000);
+    handleHookEvent({ sessionId: 42, event: "UserPromptSubmit" }, 1100); // deduped
+    expect(tab).toMatchObject({ status: "working", statusSource: "hook", hooked: true });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ scope: "/r", prev: "unknown", event: { event: "UserPromptSubmit" } });
+  });
+
+  it("a Claude hook in a shell tab marks it as Claude", async () => {
+    const shell = await s.openTab("/r", "/r", () => {}, { spawn: async () => 50 });
+    expect(shell.agentSeen).toBeNull();
+    handleHookEvent({ sessionId: 50, event: "SessionStart" }, 1000);
+    expect(shell.agentSeen).toBe("claude");
+    expect(shell.status).toBe("idle");
+  });
+
+  it("applies an event that arrived before the tab had its session id", async () => {
+    vi.useFakeTimers();
+    handleHookEvent({ sessionId: 99, event: "SessionStart" }, Date.now());
+    const late = s.openTab("/r", "/r", () => {}, {
+      spawn: () => new Promise((resolve) => setTimeout(() => resolve(99), 800)),
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    const t = await late;
+    expect(t.status).toBe("idle");
+    expect(t.hooked).toBe(true);
+  });
+
+  it("a buffered event never overwrites a newer one", async () => {
+    vi.useFakeTimers();
+    handleHookEvent({ sessionId: 77, event: "SessionStart" }, Date.now()); // buffered
+    const t = await s.openTab("/r", "/r", () => {}, { spawn: async () => 77 });
+    await vi.advanceTimersByTimeAsync(100);
+    handleHookEvent({ sessionId: 77, event: "UserPromptSubmit" }, Date.now());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.status).toBe("working");
+    expect(changes.filter((c) => c.tab === t).map((c) => [c.prev, c.event?.event])).toEqual([
+      ["unknown", "SessionStart"],
+      ["idle", "UserPromptSubmit"],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a retried event keeps its arrival time as statusSince", async () => {
+    vi.useFakeTimers();
+    const t0 = Date.now();
+    handleHookEvent({ sessionId: 78, event: "SessionStart" }, t0);
+    const late = s.openTab("/r", "/r", () => {}, {
+      spawn: () => new Promise((resolve) => setTimeout(() => resolve(78), 800)),
+    });
+    await vi.advanceTimersByTimeAsync(1200);
+    expect((await late).statusSince).toBe(t0);
+  });
+
+  it("drops an event no tab claims within 5 s", async () => {
+    vi.useFakeTimers();
+    handleHookEvent({ sessionId: 100, event: "SessionStart" }, Date.now());
+    await vi.advanceTimersByTimeAsync(6000);
+    const t = await s.openTab("/r", "/r", () => {}, { spawn: async () => 100 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.status).toBe("unknown");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a renamed tab still gets its status from the title", () => {
+    s.renameTab("/r", tab.id, "mine");
+    applyTitleToTab("/r", tab.id, "⠂ Working on it");
+    expect(tab).toMatchObject({ title: "mine", status: "working", statusSource: "title" });
+    expect(changes[0].event).toBeNull();
+  });
+
+  it("an idle title clears a hook state only when its text changed, 1.5 s after the hook", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    applyTitleToTab("/r", tab.id, "✳ Fix the form");
+    handleHookEvent({ sessionId: 42, event: "Notification", notificationType: "permission_prompt" }, 10_000);
+    expect(tab.status).toBe("blocked");
+    vi.setSystemTime(20_000);
+    applyTitleToTab("/r", tab.id, "✳ Fix the form"); // same text again
+    expect(tab.status).toBe("blocked");
+    applyTitleToTab("/r", tab.id, "✳ Fix the login form"); // changed, hook 10 s old
+    expect(tab).toMatchObject({ status: "idle", statusSource: "title" });
+  });
+
+  it("the previous title is per tab", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const other = await s.openTab("/r", "/r", () => {}, { spawn: async () => 43, type: "claude" });
+    applyTitleToTab("/r", tab.id, "✳ A");
+    handleHookEvent({ sessionId: 43, event: "Notification", notificationType: "permission_prompt" }, 10_000);
+    vi.setSystemTime(20_000);
+    applyTitleToTab("/r", other.id, "✳ A"); // first title seen for that tab
+    expect(other.status).toBe("idle");
+  });
+
+  it("a Notification with no type and no message changes nothing (lost payload)", () => {
+    handleHookEvent({ sessionId: 42, event: "Notification" }, 1000);
+    expect(tab.status).toBe("unknown");
+    expect(changes).toHaveLength(0);
+    handleHookEvent({ sessionId: 42, event: "Notification", notificationType: "permission_prompt" }, 2000);
+    expect(tab.status).toBe("blocked");
+  });
+
+  it("subscribes once, and a failing subscription does not throw", async () => {
+    await startAgentStatus();
+    await startAgentStatus();
+    expect(onAgentHook).toHaveBeenCalledTimes(1);
+    hookCbs[0]({ sessionId: 42, event: "Stop" });
+    expect(tab.status).toBe("yourTurn");
+
+    __resetAgentStatusForTests();
+    vi.mocked(onAgentHook).mockRejectedValueOnce(new Error("no bus"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(startAgentStatus()).resolves.toBeUndefined();
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+  });
+});

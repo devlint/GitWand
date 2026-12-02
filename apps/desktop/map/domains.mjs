@@ -560,6 +560,8 @@ export const DOMAINS = {
       "composables/useAiTasks.ts",
       "composables/useScratchWorktree.ts",
       "composables/useWorktree*.ts",
+      // Agent status (v4): Claude hooks wrappers and the hook event stream.
+      "utils/backend-agent.ts",
       "utils/worktreeBase.ts",
       // The base line of a creation form, shared by the worktree manager and the
       // workspace's new-task dialog.
@@ -567,6 +569,8 @@ export const DOMAINS = {
       "utils/worktreeParser.ts",
     ],
     rustModules: [
+      "commands/agent_tray.rs",
+      "commands/claude_hooks.rs",
       "commands/scratch.rs",
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
@@ -603,7 +607,9 @@ export const DOMAINS = {
       "components/terminal/TerminalSurface.vue",
       // Output kept for a tab with no surface mounted, replayed on attach.
       "composables/terminalOutput.ts",
+      "composables/useAgentStatus.ts",
       "composables/useTerminalSessions.ts",
+      "utils/agentStatus.ts",
       "utils/paths.ts",
       "utils/terminalEvents.ts",
       "utils/vt/*.ts",
@@ -700,28 +706,36 @@ export const DOMAINS = {
       "utils/interfaceSwitchAction.ts",
       // Settings > General > Preview, the row that switches (lazy: SettingsPanel only).
       "composables/useWorkspacePreviewRow.ts",
+      // Settings > Terminal, the Claude Code hooks row (lazy: SettingsPanel only).
+      "composables/useClaudeHooksRow.ts",
       "utils/workspaceStrings.ts",
       // The workspace shell (v4 preview, behind the workspacePreview setting):
       // its own lazy chunk, imported only by main.ts.
+      "workspace/ClaudeHooksBanner.vue",
       "workspace/NewTaskDialog.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
       "workspace/WorkspaceBody.vue",
       "workspace/WorkspaceShell.vue",
+      "workspace/agentAttention.ts",
       "workspace/paths.ts",
       "workspace/taskLabel.ts",
       "workspace/taskSummary.ts",
+      "workspace/useAgentAttention.ts",
+      "workspace/useClaudeHooksConsent.ts",
       "workspace/useConfirmDialog.ts",
       "workspace/useNewTask.ts",
       "workspace/useSidebarWidth.ts",
+      "workspace/useWaitingClock.ts",
+      "workspace/useWaitingFirst.ts",
       "workspace/useTasks.ts",
       "workspace/useWorkspaceKeymap.ts",
       "workspace/workspaceMenu.ts",
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, taskSummary, paths.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",
@@ -1051,6 +1065,7 @@ export const FATES = {
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
+  "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
   "workspace/WorkspaceBody.vue": { fate: "keep", reviewed: false },
   "workspace/WorkspaceShell.vue": { fate: "keep", note: "The workspace shell's first slice; App.vue's replacement.", reviewed: false },

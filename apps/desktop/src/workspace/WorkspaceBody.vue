@@ -4,7 +4,7 @@
  * selected task's Session mode in the centre, and the dialogs around them.
  * Mounted by `WorkspaceShell.vue`, which only guards its start.
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
@@ -14,6 +14,7 @@ import { useUpdateCheck } from "../composables/useUpdateCheck";
 import { usePrActivityNotifications } from "../composables/usePrActivityNotifications";
 import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
+import { osNotify } from "../composables/useOsNotification";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -30,10 +31,16 @@ import { tw } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskLabel } from "./taskLabel";
+import { trayTasks } from "./agentAttention";
+import { startAgentNotifications } from "./useAgentAttention";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
+import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
+import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
+import { useWaitingClock } from "./useWaitingClock";
+import { useWaitingFirst } from "./useWaitingFirst";
 import { samePath } from "./paths";
 import { useTasks, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
@@ -99,9 +106,56 @@ const taskPaths = computed(() => [...new Set(groups.value.flatMap((g) => g.tasks
 const summaries = computed<Record<string, SessionSummary>>(() =>
   Object.fromEntries(taskPaths.value.map((p) => [p, summarizeSessions(tabsOf(p))])),
 );
+const waitingFirst = useWaitingFirst();
+const waitingNow = useWaitingClock(() =>
+  Object.values(summaries.value).some((s) => s.status === "blocked" || s.status === "yourTurn"),
+);
 /** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
+
+// ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
+const hooksConsent = useClaudeHooksConsent();
+/** The selected task's active tab, where the banner speaks. */
+const hooksTab = computed(() => {
+  const path = selectedPath.value;
+  if (path === null) return null;
+  const id = sessions.activeTabId(path);
+  const tab = id === null ? undefined : tabsOf(path).find((x) => x.id === id);
+  return tab ? { path, tab } : null;
+});
+/** The restart note after an install, in the tab where Install was clicked only. */
+const hooksNoteHere = computed(() => {
+  const at = hooksTab.value;
+  return at !== null && hooksConsent.installedNoteFor(at.path, at.tab.id);
+});
+const showHooksBanner = computed(() => {
+  const at = hooksTab.value;
+  return at !== null && (hooksNoteHere.value || hooksConsent.offerFor(at.tab));
+});
+/** Install, remembering the tab whose banner asked. */
+function installHooks() {
+  const at = hooksTab.value;
+  return hooksConsent.install(at ? { scope: at.path, tabId: at.tab.id } : undefined);
+}
+onMounted(() => void hooksConsent.refreshOnStart());
+/** The banner closing leaves the focus nowhere: the selected task's terminal takes it back. */
+async function afterHooksChoice(choose: () => void | Promise<void>) {
+  const path = selectedPath.value;
+  await choose();
+  await nextTick();
+  // Installed: the banner now says to restart running sessions; its OK takes the focus.
+  if (hooksNoteHere.value) {
+    document.querySelector<HTMLElement>(".ws-hooks__ok")?.focus();
+    return;
+  }
+  if (path === null || showHooksBanner.value || hooksConsent.error.value) return;
+  const surface = document.querySelector(`.ws-surface[data-scope="${CSS.escape(path)}"]`);
+  for (const input of surface?.querySelectorAll<HTMLElement>(".gw-vt-input") ?? []) {
+    input.focus();
+    if (document.activeElement === input) break;
+  }
+}
 
 // ─── Errors: dismissible lines at the top of the centre ──────────────
 /** Each message once, oldest first. */
@@ -393,6 +447,46 @@ usePrActivityNotifications({
 });
 const { entries: logEntries } = useLogs();
 
+// OS notifications when a Claude Code session waits (blocked, your turn).
+const stopAgentNotifications = startAgentNotifications({
+  label: (scope) => {
+    for (const g of groups.value) {
+      const task = g.tasks.find((t) => t.path === scope);
+      if (task) return taskLabel(task);
+    }
+    return null;
+  },
+  shownScope: () => selectedPath.value,
+  activeTabId: (scope) => sessions.activeTabId(scope),
+  enabled: () => settings.value.notifications,
+  focused: () => document.hasFocus(),
+  notify: (title, body) => void osNotify(title, body),
+  // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
+  trayTasks: () =>
+    trayTasks(groups.value, summaries.value, (tabId, path) => {
+      const tab = tabsOf(path).find((x) => x.id === tabId);
+      const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
+      return name ? name() : (tab?.title ?? "");
+    }),
+  trayLabels: () => ({
+    waiting: tw("tray.waiting"),
+    working: tw("tray.working"),
+    markAllRead: tw("tray.markAllRead"),
+    showWindow: tw("tray.show"),
+    settings: tw("tray.settings"),
+    quit: tw("tray.quit"),
+  }),
+  tabs: () => taskPaths.value.flatMap((p) => tabsOf(p)),
+  onSelect: (taskPath, tabId) => {
+    tasks.select(taskPath);
+    if (!tabsOf(taskPath).some((x) => x.id === tabId)) return;
+    sessions.setActive(taskPath, tabId);
+    sessions.markRead(taskPath, tabId);
+  },
+  onSettings: () => (showSettings.value = true),
+});
+onBeforeUnmount(stopAgentNotifications);
+
 // The native menu (macOS, Tauri): without it Tauri's default one closes the window on Cmd+W.
 useWorkspaceMenu({
   openSettings: () => (showSettings.value = true),
@@ -425,6 +519,9 @@ async function backToClassic() {
       :selected-repo="selected?.repoPath ?? null"
       :loading="loadingRepos"
       :summaries="summaries"
+      :waiting-first="waitingFirst.on.value"
+      :now="waitingNow"
+      @toggle-waiting-first="waitingFirst.toggle"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
       @close-repo="closeRepo"
@@ -469,6 +566,17 @@ async function backToClassic() {
             <span class="ws-mode ws-mode--current" aria-current="true">{{ tw("modeSession") }}</span>
           </div>
         </header>
+        <ClaudeHooksBanner
+          v-if="showHooksBanner && hooksConsent.status.value"
+          :status="hooksConsent.status.value"
+          :error="hooksConsent.error.value"
+          :busy="hooksConsent.busy.value"
+          :done="hooksNoteHere"
+          @install="afterHooksChoice(installHooks)"
+          @close="afterHooksChoice(hooksConsent.closeInstalled)"
+          @not-now="afterHooksChoice(hooksConsent.notNow)"
+          @never="afterHooksChoice(hooksConsent.never)"
+        />
         <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
         <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">
           <TerminalSurface

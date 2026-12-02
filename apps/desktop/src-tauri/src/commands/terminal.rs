@@ -287,7 +287,15 @@ pub(crate) fn spawn_session(
                 ),
             };
             // An agent is never a login shell.
-            CommandBuilder::new(&program)
+            let mut cmd = CommandBuilder::new(&program);
+            if agent == "claude" {
+                cmd.args(agent_args(
+                    agent,
+                    super::claude_hooks::global_hooks_current(),
+                    super::claude_hooks::launch_settings_path().as_deref(),
+                ));
+            }
+            cmd
         }
         SpawnKind::Shell(shell) => {
             let program = resolve_shell(shell);
@@ -344,6 +352,13 @@ pub(crate) fn spawn_session(
         cmd.env(k, v);
     }
 
+    // The id is allocated before the spawn: the hook endpoint needs it in the
+    // child's environment. A failed spawn wastes an id, which stays unique.
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    for (k, v) in super::agent_hooks::hook_env(id) {
+        cmd.env(k, v);
+    }
+
     let mut child = pair
         .slave
         .spawn_command(cmd)
@@ -370,7 +385,6 @@ pub(crate) fn spawn_session(
         }
     };
 
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     let leader = child.process_id();
     if let Some(pid) = leader {
         record_spawned(pid, &spec.cwd);
@@ -844,12 +858,41 @@ pub(crate) mod job {
     }
 }
 
+/// Extra arguments for a first-class agent: Claude gets GitWand's hooks for
+/// this launch only (`--settings`), unless the global install already has
+/// them, so events never arrive twice.
+pub(crate) fn agent_args(
+    agent: &str,
+    global_current: bool,
+    settings: Option<&std::path::Path>,
+) -> Vec<String> {
+    match (agent, global_current, settings) {
+        ("claude", false, Some(p)) => {
+            vec!["--settings".to_string(), p.to_string_lossy().into_owned()]
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
     use std::io::BufRead;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+
+    #[test]
+    fn agent_args_only_for_claude_without_current_global_hooks() {
+        let p = std::path::Path::new("/d/claude-hooks.json");
+        assert_eq!(
+            agent_args("claude", false, Some(p)),
+            vec!["--settings".to_string(), "/d/claude-hooks.json".into()]
+        );
+        assert!(agent_args("claude", true, Some(p)).is_empty());
+        assert!(agent_args("claude", false, None).is_empty());
+        assert!(agent_args("codex", false, Some(p)).is_empty());
+    }
 
     fn alive(pid: libc::pid_t) -> bool {
         // SAFETY: signal 0 only checks the pid exists.
@@ -973,6 +1016,49 @@ mod tests {
         let (out, code) = run("env", sh("printf %s \"$GITWAND_WORKTREE_NAME\""), env);
         assert!(out.contains("fix login"), "output: {out:?}");
         assert_eq!(code, Some(0));
+    }
+
+    #[test]
+    fn session_env_carries_the_hook_variables() {
+        let (port, token) = crate::commands::agent_hooks::ensure_global_for_tests();
+        let dir = scratch_dir("hook-env");
+        let out = Arc::new(Mutex::new(String::new()));
+        let sink = Arc::clone(&out);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let id = spawn_session(
+            spec(
+                &dir,
+                sh("printf '%s|%s|%s' \"$GITWAND_SESSION\" \"$GITWAND_HOOK_URL\" \"$GITWAND_HOOK_NONCE\""),
+                HashMap::new(),
+            ),
+            Box::new(move |c| {
+                sink.lock().unwrap().push_str(&c);
+                true
+            }),
+            Box::new(move |code| {
+                let _ = tx.send(code);
+            }),
+        )
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
+        let out = out.lock().unwrap().clone();
+        assert!(
+            out.contains(&format!("{id}|http://127.0.0.1:{port}/hook|{token}")),
+            "output: {out:?}"
+        );
+    }
+
+    #[test]
+    fn callers_cannot_set_the_hook_variables() {
+        let dir = scratch_dir("hook-env-refused");
+        let env = HashMap::from([("GITWAND_HOOK_URL".to_string(), "http://evil".to_string())]);
+        let err = spawn_session(
+            spec(&dir, sh("true"), env),
+            Box::new(|_| true),
+            Box::new(|_| {}),
+        )
+        .unwrap_err();
+        assert!(err.contains("GITWAND_HOOK_URL"), "{err}");
     }
 
     #[test]
