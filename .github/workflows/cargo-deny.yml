@@ -10,13 +10,18 @@ name: cargo deny
 on:
   push:
     branches: [main]
+  # Every PR, stacked ones (based on another branch) included.
   pull_request:
-    branches: [main]
   # The advisory database grows daily: an advisory published against a
   # crate that ships turns this run red even when nothing is pushed.
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
+
+# cargo deny only reads the checkout, the crates.io index and the advisory
+# database: the token needs nothing more.
+permissions:
+  contents: read
 
 jobs:
   cargo-deny:
@@ -25,7 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          # The merge commit and its first parent, for the diff below.
+          fetch-depth: 2
+          persist-credentials: false
 
       # Bans, licenses and sources only change with our own files, so they
       # always block. A new advisory would otherwise turn every PR red,
@@ -48,25 +55,31 @@ jobs:
           # parent is the main it was built on. Diffing against
           # pull_request.base.sha instead would also count what main got
           # since the PR was opened.
-          if git diff --name-only HEAD^1 HEAD -- \
-               apps/desktop/src-tauri/Cargo.toml \
-               apps/desktop/src-tauri/Cargo.lock \
-               apps/desktop/src-tauri/deny.toml \
-               .github/workflows/cargo-deny.yml | grep -q .; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
+          # `--quiet` exits 1 when the paths differ, 0 when they do not, and
+          # anything else on a git error, which fails the step.
+          status=0
+          git diff --quiet HEAD^1 HEAD -- \
+            apps/desktop/src-tauri/Cargo.toml \
+            apps/desktop/src-tauri/Cargo.lock \
+            apps/desktop/src-tauri/deny.toml \
+            .github/workflows/cargo-deny.yml || status=$?
+          case "$status" in
+            0) echo "changed=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "changed=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
 
-      # v2.1.5 runs cargo-deny 0.22.2, the version deny.toml was written
+      # v2.1.5 (pinned by commit: a Docker action runs whatever its tag
+      # points to) runs cargo-deny 0.22.2, the version deny.toml was written
       # and checked against. Bump both together.
       - name: cargo deny check bans licenses sources
-        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
           # Release builds enable `telemetry` (tauri-plugin-aptabase and its
-          # reqwest/rustls subtree): check the graph that ships.
-          arguments: --all-features
+          # reqwest/rustls subtree): check the graph that ships. `--locked`:
+          # the committed Cargo.lock, never a re-resolved one.
+          arguments: --all-features --locked
           command: check
           command-arguments: bans licenses sources
 
@@ -76,10 +89,10 @@ jobs:
         # both.
         if: success() || failure()
         continue-on-error: ${{ steps.deps.outputs.changed != 'true' }}
-        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: apps/desktop/src-tauri/Cargo.toml
-          arguments: --all-features
+          arguments: --all-features --locked
           command: check
           command-arguments: advisories
 
