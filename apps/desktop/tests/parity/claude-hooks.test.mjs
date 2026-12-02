@@ -59,6 +59,9 @@ const FIXTURES = [
   { name: "not-utf8", bytes: Buffer.from([0x7b, 0xff, 0x7d]) },
   // serde_json refuses a number out of range: unreadable on both sides.
   { name: "number-out-of-range", bytes: '{"a":1e400,"hooks":{}}' },
+  // serde_json refuses a lone surrogate escape, in a value or a key.
+  { name: "lone-surrogate", bytes: '{"a":"\\ud800","hooks":{}}' },
+  { name: "lone-surrogate-key", bytes: '{"\\udc00":1}' },
   // `5.0` is a float for Rust, not equal to GitWand's `5`: outdated. Rust would
   // then rewrite the file (keeping `5.0` elsewhere); JS cannot, and refuses, so
   // only the status is compared (the refusal is covered in agentHooks.devserver.test.ts).

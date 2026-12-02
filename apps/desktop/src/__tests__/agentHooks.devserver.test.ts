@@ -259,7 +259,7 @@ describe("numbers and keys JS cannot write back as Rust does", () => {
   ])("%s: read, but install and remove write nothing", (_n, text) => {
     const d = put(text);
     expect(devClaudeHooksStatus(d).state).toBe("absent");
-    expect(devClaudeHooksInstall(d).state).toBe("unreadable");
+    expect(() => devClaudeHooksInstall(d)).toThrow(/cannot rewrite exactly/);
     expect(read(d)).toBe(text);
     expect(readdirSync(d)).toEqual(["settings.json"]);
     // Remove: nothing of ours in it, so nothing to do either way.
@@ -271,8 +271,26 @@ describe("numbers and keys JS cannot write back as Rust does", () => {
     const h = JSON.stringify({ hooks: devGitwandHooks(), c: 1 }).replace('"c":1', '"c":1.0');
     const d = put(h);
     expect(devClaudeHooksStatus(d).state).toBe("installed");
-    expect(devClaudeHooksRemove(d).state).toBe("unreadable");
+    expect(() => devClaudeHooksRemove(d)).toThrow(/cannot rewrite exactly/);
     expect(read(d)).toBe(h);
+    expect(readdirSync(d)).toEqual(["settings.json"]);
+  });
+
+  it.each([
+    ["a value", '{"a":"\\ud800"}'],
+    ["a key", '{"\\udc00":1}'],
+  ])("a lone surrogate in %s is unreadable, as in serde_json", (_n, text) => {
+    const d = put(text);
+    expect(devClaudeHooksStatus(d).state).toBe("unreadable");
+    expect(devClaudeHooksInstall(d).state).toBe("unreadable");
+    expect(devClaudeHooksRemove(d).state).toBe("unreadable");
+    expect(read(d)).toBe(text);
+    expect(readdirSync(d)).toEqual(["settings.json"]);
+  });
+
+  it("a valid surrogate pair is fine", () => {
+    const d = put('{"a":"\\ud83d\\ude00"}');
+    expect(devClaudeHooksInstall(d).state).toBe("installed");
   });
 
   it("an ordinary decimal and an integer survive a round trip", () => {

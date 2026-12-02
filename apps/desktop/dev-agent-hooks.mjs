@@ -17,9 +17,10 @@
  * Where JS cannot keep what Rust keeps, the file is not rewritten at all:
  * `JSON.stringify` would turn `1.0` into `1`, round a big integer, and move an
  * integer-like key (`"2"`) to the front. Such a file (see `risky` in `load`) is
- * read normally, but install and remove answer `unreadable` and write nothing.
+ * read normally, but install and remove throw (the route answers 500) and write nothing.
  * (Rust would write it, so this is a dev-only refusal, not parity.) A number
- * out of range (`1e400`) is unreadable on both sides, as in serde_json.
+ * out of range (`1e400`) or a lone surrogate escape is unreadable on both sides,
+ * as in serde_json.
  * Status compares numbers the way Rust does: `5.0` is not `5` (outdated).
  * Needs `context.source` in JSON.parse revivers (Node >= 22, the repo's engine).
  */
@@ -113,6 +114,10 @@ const isIndexKey = (k) => /^(0|[1-9]\d*)$/.test(k) && Number(k) < 4294967295;
 function parseDoc(text) {
   let risky = false;
   const root = JSON.parse(text, function (key, value, ctx) {
+    // serde_json refuses a lone surrogate escape (`"\\ud800"`), in a key or a value.
+    if (!key.isWellFormed() || (typeof value === "string" && !value.isWellFormed())) {
+      throw new Error("lone surrogate");
+    }
     if (typeof value === "number") {
       if (!Number.isFinite(value)) throw new Error("number out of range");
       if (JSON.stringify(value) !== ctx.source) risky = true;
@@ -318,6 +323,8 @@ function writeSettings(dir, previous, root) {
   }
 }
 
+const RISKY_MESSAGE = "settings.json holds numbers or keys the dev server cannot rewrite exactly";
+
 export function devClaudeHooksInstall(dir) {
   const l = load(join(dir, SETTINGS));
   if (l.kind === "unreadable") return status(dir, "unreadable");
@@ -325,7 +332,7 @@ export function devClaudeHooksInstall(dir) {
   let root = {};
   if (l.kind === "doc") {
     if (stateOf(l.stateRoot) === "installed") return status(dir, "installed");
-    if (l.risky) return status(dir, "unreadable");
+    if (l.risky) throw new Error(RISKY_MESSAGE);
     previous = l.bytes;
     root = l.root;
   }
@@ -340,7 +347,7 @@ export function devClaudeHooksRemove(dir) {
   if (l.kind === "unreadable") return status(dir, "unreadable");
   if (l.kind === "missing") return status(dir, "absent");
   if (stateOf(l.stateRoot) === "absent") return status(dir, "absent");
-  if (l.risky) return status(dir, "unreadable");
+  if (l.risky) throw new Error(RISKY_MESSAGE);
   stripMarked(l.root);
   writeSettings(dir, l.bytes, l.root);
   return devClaudeHooksStatus(dir);
