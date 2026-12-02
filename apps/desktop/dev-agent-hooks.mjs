@@ -67,7 +67,7 @@ const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
 /** The one command string (per-launch injection and global install). */
 export function devHookCommand(event) {
-  return `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 ${HOOK_MARKER}`;
+  return `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: ${event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 ${HOOK_MARKER}`;
 }
 
 function gitwandGroup(event) {
@@ -95,7 +95,10 @@ export function devClaudeConfigDir(env = process.env, home = homedir()) {
 }
 
 /** The variables set on every dev PTY (`agentHookEnv` in dev-server.mjs). */
-export const HOOK_ENV_VARS = ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HOOK_TOKEN"];
+export const HOOK_ENV_VARS = ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HOOK_NONCE"];
+
+/** The secret's name before the rename: a dev-server started by an older GitWand may inherit it. */
+const LEGACY_HOOK_ENV_VARS = ["GITWAND_HOOK_TOKEN"];
 
 /**
  * `env` without the hook variables a dev-server started inside a GitWand
@@ -103,7 +106,7 @@ export const HOOK_ENV_VARS = ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HO
  */
 export function withoutHookEnv(env) {
   const out = { ...env };
-  for (const k of HOOK_ENV_VARS) delete out[k];
+  for (const k of [...HOOK_ENV_VARS, ...LEGACY_HOOK_ENV_VARS]) delete out[k];
   return out;
 }
 

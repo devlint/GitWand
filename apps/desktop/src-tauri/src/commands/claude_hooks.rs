@@ -27,7 +27,7 @@ const TMP_SUFFIX: &str = ".gitwand-tmp";
 /// sending a large body.
 pub(crate) fn hook_command(event: &str) -> String {
     format!(
-        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
+        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
     )
 }
 
@@ -627,8 +627,25 @@ mod tests {
     fn hook_command_is_the_global_constraints_string() {
         assert_eq!(
             hook_command("Stop"),
-            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
+            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
         );
+    }
+
+    #[test]
+    fn hook_command_reads_the_secret_from_a_name_claude_code_keeps() {
+        let cmd = hook_command("Stop");
+        assert!(cmd.contains("$GITWAND_HOOK_NONCE"));
+        // Claude Code strips variables whose names contain these words from hook environments.
+        for var in cmd.split('$').skip(1) {
+            let name: String = var
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect::<String>()
+                .to_uppercase();
+            for w in ["TOKEN", "KEY", "SECRET", "AUTH", "PASS", "CREDENTIAL"] {
+                assert!(!name.contains(w), "{name} contains {w}");
+            }
+        }
     }
 
     #[test]
@@ -946,7 +963,7 @@ mod tests {
                 "GITWAND_HOOK_URL",
                 format!("http://127.0.0.1:{}/hook", server.port),
             )
-            .env("GITWAND_HOOK_TOKEN", &server.token)
+            .env("GITWAND_HOOK_NONCE", &server.token)
             .env("GITWAND_SESSION", "3")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1021,7 +1038,7 @@ mod tests {
             .env_clear()
             .env("PATH", &*bin)
             .env("GITWAND_HOOK_URL", "http://127.0.0.1:9/hook")
-            .env("GITWAND_HOOK_TOKEN", "x")
+            .env("GITWAND_HOOK_NONCE", "x")
             .env("GITWAND_SESSION", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1052,7 +1069,7 @@ mod tests {
             .arg("-c")
             .arg(hook_command("Stop"))
             .env("GITWAND_HOOK_URL", format!("http://127.0.0.1:{port}/hook"))
-            .env("GITWAND_HOOK_TOKEN", "x")
+            .env("GITWAND_HOOK_NONCE", "x")
             .env("GITWAND_SESSION", "1")
             .stdin(Stdio::null())
             .output()

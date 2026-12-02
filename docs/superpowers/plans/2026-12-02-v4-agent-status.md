@@ -4,7 +4,7 @@
 
 **Goal:** Every terminal session gets a status (working / blocked / your turn / idle / exited / unknown), from Claude Code hooks when GitWand launched or tracks the agent and from the terminal title otherwise, shown on tabs and task rows, ordered "waiting first" on demand, notified when a background agent starts waiting, and listed in a macOS/Windows tray menu.
 
-**Architecture:** The Rust backend binds a loopback HTTP endpoint (per-run token) and injects `GITWAND_HOOK_URL` / `GITWAND_HOOK_TOKEN` / `GITWAND_SESSION` into every PTY; Claude Code hooks (passed per launch with `--settings`, or installed in `~/.claude/settings.json` with consent) `curl` their events there, and Rust emits `agent-hook` to the front. The front keeps the status on `TerminalTab` (main chunk: fields only); the reducer, the hook subscription, the UI, notifications and the tray sync all live in lazy chunks. `dev:web` mirrors everything in `dev-server.mjs` (a `/hook` endpoint plus an SSE stream).
+**Architecture:** The Rust backend binds a loopback HTTP endpoint (per-run token) and injects `GITWAND_HOOK_URL` / `GITWAND_HOOK_NONCE` / `GITWAND_SESSION` into every PTY; Claude Code hooks (passed per launch with `--settings`, or installed in `~/.claude/settings.json` with consent) `curl` their events there, and Rust emits `agent-hook` to the front. The front keeps the status on `TerminalTab` (main chunk: fields only); the reducer, the hook subscription, the UI, notifications and the tray sync all live in lazy chunks. `dev:web` mirrors everything in `dev-server.mjs` (a `/hook` endpoint plus an SSE stream).
 
 **Tech Stack:** Rust (std `TcpListener`, `serde_json`, Tauri 2 `tray-icon`), Vue 3 + TypeScript, Vitest, Node dev-server (`dev-server.mjs` + a `dev-agent-hooks.mjs` module), the parity probe.
 
@@ -15,9 +15,9 @@
 - Statuses: `"working" | "blocked" | "yourTurn" | "idle" | "exited" | "unknown"`; sources: `"hook" | "title" | "process"`. "Waiting" = `blocked` or `yourTurn`.
 - Endpoint: binds `127.0.0.1:0`; token = 32 random bytes, hex (64 chars), for the life of the process; `POST /hook` with `Authorization: Bearer <token>`; rejects wrong token (401), non-loopback peers, bodies > 64 KiB (65,536 bytes); answers `204` at once, never holds.
 - Tauri event `agent-hook` payload `{ sessionId, event, toolName?, notificationType?, message? }` — nothing else from the hook body is forwarded.
-- Env set by the backend on every PTY, after the `WORKTREE_ENV_ALLOWLIST` check (`src-tauri/src/commands/terminal.rs:187-193`), never by callers: `GITWAND_HOOK_URL` (`http://127.0.0.1:<port>/hook`), `GITWAND_HOOK_TOKEN`, `GITWAND_SESSION`.
+- Env set by the backend on every PTY, after the `WORKTREE_ENV_ALLOWLIST` check (`src-tauri/src/commands/terminal.rs:187-193`), never by callers: `GITWAND_HOOK_URL` (`http://127.0.0.1:<port>/hook`), `GITWAND_HOOK_NONCE`, `GITWAND_SESSION`.
 - The hook command, identical for `--settings` and the global install (only `<Event>` varies):
-  `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`
+  `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`
 - Marker: `# gitwand-managed-hook`. Backup: `settings.json.gitwand-bak`. Settings file: `$CLAUDE_CONFIG_DIR/settings.json` if set, else `~/.claude/settings.json`. A file that does not parse is never rewritten (status `unreadable`).
 - Commands: `claude_hooks_install`, `claude_hooks_remove`, `claude_hooks_status` (`installed | outdated | absent | unreadable`), `tray_set_tasks`; Rust → front event `tray-select { taskPath, tabId }`.
 - Front dedupe: same session + same event within 250 ms is dropped.
@@ -217,7 +217,7 @@ git commit -m "feat(terminal): agent status model, hook events and title fallbac
 // terminal.rs tests:
 #[test] fn session_env_carries_the_hook_variables() {
     let (port, token) = crate::commands::agent_hooks::ensure_global_for_tests();
-    // spawn_session(sh("printf '%s|%s|%s' \"$GITWAND_SESSION\" \"$GITWAND_HOOK_URL\" \"$GITWAND_HOOK_TOKEN\"")) → id
+    // spawn_session(sh("printf '%s|%s|%s' \"$GITWAND_SESSION\" \"$GITWAND_HOOK_URL\" \"$GITWAND_HOOK_NONCE\"")) → id
     assert!(out.contains(&format!("{id}|http://127.0.0.1:{port}/hook|{token}")));
 }
 #[test] fn callers_cannot_set_the_hook_variables() {
@@ -276,7 +276,7 @@ git commit -m "feat(terminal): loopback hook endpoint and hook env on every sess
 
 ```rust
 #[test] fn hook_command_is_the_specs_string() {
-    assert_eq!(hook_command("Stop"), r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#);
+    assert_eq!(hook_command("Stop"), r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#);
 }
 #[test] fn config_dir_follows_claude_config_dir() { /* set → that dir; unset or "" → home/.claude */ }
 #[test] fn install_creates_a_missing_file() { /* state Installed; file == {"hooks": gitwand_hooks()}; no .gitwand-bak */ }
@@ -406,7 +406,7 @@ git commit -m "feat(agents): Claude sessions launched by GitWand get its hooks w
 ```ts
 // agentHooks.devserver.test.ts
 it("builds the same command as Rust", () => {
-  expect(devHookCommand("Stop")).toBe(`if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`);
+  expect(devHookCommand("Stop")).toBe(`if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`);
 });
 it("answers the hook like Rust", () => {
   const ok = devHookOutcome({ method: "POST", path: "/hook", token: "t", remoteAddress: "127.0.0.1",

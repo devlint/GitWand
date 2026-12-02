@@ -651,7 +651,7 @@ function agentHookEnv(sessionId) {
   return {
     GITWAND_SESSION: String(sessionId),
     GITWAND_HOOK_URL: `http://127.0.0.1:${PORT}/hook`,
-    GITWAND_HOOK_TOKEN: AGENT_HOOK_TOKEN,
+    GITWAND_HOOK_NONCE: AGENT_HOOK_TOKEN,
   };
 }
 

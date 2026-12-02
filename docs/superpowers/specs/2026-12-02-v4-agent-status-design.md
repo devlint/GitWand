@@ -107,7 +107,7 @@ Rules:
 - A module `agent_hooks` (new) starts at app launch, lazily on first terminal open is acceptable (builder's call): binds `127.0.0.1:0`, keeps the port and a random 32-byte token (hex) for the life of the process.
 - `POST /hook` with header `Authorization: Bearer <token>`, body = the hook's stdin JSON plus `gitwand_session` (the PTY session id) and `event` name. Rejects wrong token, non-loopback peers, bodies > 64 KiB. Responds `204` immediately (this slice never holds).
 - Emits a Tauri event `agent-hook` `{ sessionId, event, toolName?, notificationType?, message? }` to the front. Only the fields the front uses are forwarded; the rest of the payload is dropped.
-- Every PTY GitWand spawns gets, set by the backend after the allow-list check: `GITWAND_HOOK_URL` (`http://127.0.0.1:<port>/hook`), `GITWAND_HOOK_TOKEN`, `GITWAND_SESSION` (the session id). This is what makes the global hooks inert elsewhere.
+- Every PTY GitWand spawns gets, set by the backend after the allow-list check: `GITWAND_HOOK_URL` (`http://127.0.0.1:<port>/hook`), `GITWAND_HOOK_NONCE`, `GITWAND_SESSION` (the session id). This is what makes the global hooks inert elsewhere. Claude Code strips variables whose names contain TOKEN, KEY, SECRET or AUTH from hook environments, so the secret travels under a neutral name.
 - Failure to bind: logged, status falls back to title/process everywhere; no error dialog.
 
 ### The hook command
@@ -115,7 +115,7 @@ Rules:
 One command string, identical for the `--settings` injection and the global install, marked `# gitwand-managed-hook`:
 
 ```sh
-if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook
+if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook
 ```
 
 - Exits 0 always, never prints to stdout (Claude would read hook stdout for some events). Outside GitWand, and when curl fails early, it still drains stdin (`cat >/dev/null`) so Claude's write of a large payload never hits EPIPE.

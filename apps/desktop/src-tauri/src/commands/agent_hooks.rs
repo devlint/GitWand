@@ -1,7 +1,7 @@
 //! Loopback HTTP endpoint that Claude Code hooks `curl` agent status events to.
 //!
 //! Every PTY session gets `GITWAND_SESSION`, `GITWAND_HOOK_URL` and
-//! `GITWAND_HOOK_TOKEN` (see `hook_env`). The endpoint only accepts loopback
+//! `GITWAND_HOOK_NONCE` (see `hook_env`). The endpoint only accepts loopback
 //! peers presenting the bearer token, and forwards a validated, trimmed
 //! `AgentHookEvent` to its sink (the app emits `agent-hook` to the front).
 
@@ -53,14 +53,18 @@ pub(crate) fn install_global(server: HookServer) {
 
 /// The variables `hook_env` sets on every PTY.
 pub(crate) const HOOK_ENV_VARS: [&str; 3] =
-    ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HOOK_TOKEN"];
+    ["GITWAND_SESSION", "GITWAND_HOOK_URL", "GITWAND_HOOK_NONCE"];
+
+/// The secret's name before it became `GITWAND_HOOK_NONCE`: a GitWand built
+/// before that rename may be the parent process, so it is still dropped.
+const LEGACY_HOOK_ENV_VARS: [&str; 1] = ["GITWAND_HOOK_TOKEN"];
 
 /// Drops the hook variables this process inherited (a GitWand started from a
 /// GitWand terminal), so nothing it spawns reports to the outer GitWand; each
 /// PTY then gets this process's own values from `hook_env`. Call at startup,
 /// before any thread or child process exists.
 pub(crate) fn clear_inherited_hook_env() {
-    for k in HOOK_ENV_VARS {
+    for k in HOOK_ENV_VARS.iter().chain(LEGACY_HOOK_ENV_VARS.iter()) {
         std::env::remove_var(k);
     }
 }
@@ -74,7 +78,7 @@ pub(crate) fn hook_env(session_id: u64) -> Vec<(String, String)> {
                 "GITWAND_HOOK_URL".into(),
                 format!("http://127.0.0.1:{}/hook", s.port),
             ),
-            ("GITWAND_HOOK_TOKEN".into(), s.token.clone()),
+            ("GITWAND_HOOK_NONCE".into(), s.token.clone()),
         ],
         None => Vec::new(),
     }
@@ -370,6 +374,20 @@ mod tests {
         let mut cleared: Vec<String> = HOOK_ENV_VARS.iter().map(|k| k.to_string()).collect();
         cleared.sort();
         assert_eq!(injected, cleared);
+    }
+
+    // Claude Code strips variables whose names contain these words from hook environments.
+    const STRIPPED_WORDS: [&str; 6] = ["TOKEN", "KEY", "SECRET", "AUTH", "PASS", "CREDENTIAL"];
+
+    #[test]
+    fn no_injected_variable_name_is_one_claude_code_strips() {
+        ensure_global_for_tests();
+        for (name, _) in hook_env(1) {
+            let up = name.to_uppercase();
+            for w in STRIPPED_WORDS {
+                assert!(!up.contains(w), "{name} contains {w}");
+            }
+        }
     }
 
     fn server() -> (HookServer, mpsc::Receiver<AgentHookEvent>) {

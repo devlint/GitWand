@@ -1028,7 +1028,7 @@ mod tests {
         let id = spawn_session(
             spec(
                 &dir,
-                sh("printf '%s|%s|%s' \"$GITWAND_SESSION\" \"$GITWAND_HOOK_URL\" \"$GITWAND_HOOK_TOKEN\""),
+                sh("printf '%s|%s|%s' \"$GITWAND_SESSION\" \"$GITWAND_HOOK_URL\" \"$GITWAND_HOOK_NONCE\""),
                 HashMap::new(),
             ),
             Box::new(move |c| {

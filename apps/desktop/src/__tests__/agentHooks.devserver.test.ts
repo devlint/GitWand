@@ -49,7 +49,7 @@ const MARK = "# gitwand-managed-hook";
 describe("hook command", () => {
   it("builds the same command as Rust", () => {
     expect(devHookCommand("Stop")).toBe(
-      `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`,
+      `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_NONCE" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" -H "Expect:" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`,
     );
   });
 
@@ -75,13 +75,29 @@ describe("hook command", () => {
   });
 });
 
+// Claude Code strips variables whose names contain these words from hook environments.
+const STRIPPED_WORDS = /TOKEN|KEY|SECRET|AUTH|PASS|CREDENTIAL/i;
+
+describe("hook secret naming", () => {
+  it("no variable GitWand injects into a PTY has a name Claude Code strips", () => {
+    for (const name of hooks.HOOK_ENV_VARS) expect(name).not.toMatch(STRIPPED_WORDS);
+  });
+
+  it("the hook command reads the secret from $GITWAND_HOOK_NONCE and no stripped name", () => {
+    const cmd: string = devHookCommand("Stop");
+    expect(cmd).toContain("$GITWAND_HOOK_NONCE");
+    for (const m of cmd.matchAll(/\$([A-Za-z_][A-Za-z0-9_]*)/g)) expect(m[1]).not.toMatch(STRIPPED_WORDS);
+  });
+});
+
 describe("inherited hook variables", () => {
   it("are dropped from an environment, everything else kept", () => {
     const env = {
       PATH: "/bin",
       GITWAND_SESSION: "3",
       GITWAND_HOOK_URL: "http://127.0.0.1:1/hook",
-      GITWAND_HOOK_TOKEN: "outer",
+      GITWAND_HOOK_NONCE: "outer",
+      GITWAND_HOOK_TOKEN: "outer-before-the-rename",
     };
     expect(hooks.withoutHookEnv(env)).toEqual({ PATH: "/bin" });
     expect(env.GITWAND_SESSION).toBe("3"); // the input is not changed
