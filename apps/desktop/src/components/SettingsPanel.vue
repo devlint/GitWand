@@ -457,6 +457,9 @@ async function hooksAct(act: () => Promise<void>) {
   await act();
   await nextTick();
   const group = document.getElementById("setting-claude-hooks-actions");
+  // Only if the focus was lost with the button (or is in the row already): never steal it from elsewhere.
+  const active = document.activeElement;
+  if (active && active !== document.body && !group?.contains(active)) return;
   (group?.querySelector<HTMLElement>("button:not([disabled])") ?? group)?.focus();
 }
 
@@ -2677,11 +2680,11 @@ function openAiTemplateKind(kind: AiTemplateKind) {
             <span v-if="hooksRow.error.value" class="sp-hint sp-hint--warning" role="alert">{{ hooksRow.error.value }}</span>
             <div v-if="hooksRow.status.value" id="setting-claude-hooks-actions" class="sp-preview-actions" tabindex="-1" role="group" aria-labelledby="setting-claude-hooks-label">
               <button v-if="hooksRow.status.value.state === 'absent' || hooksRow.status.value.state === 'outdated'"
-                type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksAct(hooksRow.install)">
+                type="button" class="btn btn--primary sp-btn--sm" :disabled="hooksRow.blocked.value" @click="hooksAct(hooksRow.install)">
                 {{ tw('hooks.install') }}
               </button>
               <button v-if="hooksRow.status.value.state === 'installed' || hooksRow.status.value.state === 'outdated'"
-                type="button" class="btn btn--ghost sp-btn--sm" :disabled="hooksRow.busy.value" @click="hooksAct(hooksRow.remove)">
+                type="button" class="btn btn--ghost sp-btn--sm" :disabled="hooksRow.blocked.value" @click="hooksAct(hooksRow.remove)">
                 {{ tw('hooks.remove') }}
               </button>
             </div>

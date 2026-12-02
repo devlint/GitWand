@@ -101,8 +101,10 @@ describe("useClaudeHooksRow", () => {
     expect((consent.status.value as ClaudeHooksStatus | null)?.state).toBe("absent");
 
     consent.busy.value = true;
+    expect(row.blocked.value).toBe(true);
     await row.install();
     expect(claudeHooksInstall).not.toHaveBeenCalled();
     consent.busy.value = false;
+    expect(row.blocked.value).toBe(false);
   });
 });

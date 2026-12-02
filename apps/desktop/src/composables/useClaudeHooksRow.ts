@@ -15,6 +15,9 @@ export function useClaudeHooksRow() {
   /** The last failure, shown as it came; the state is left as it was. */
   const error = ref<string | null>(null);
 
+  /** Busy here or in the workspace banner: the buttons are blocked either way. */
+  const blocked = computed(() => busy.value || useClaudeHooksConsent().busy.value);
+
   const stateText = computed(() => (status.value ? tw(`hooks.${status.value.state}`) : ""));
 
   claudeHooksStatus().then(
@@ -56,5 +59,5 @@ export function useClaudeHooksRow() {
     await run(claudeHooksRemove, true);
   }
 
-  return { status, busy, error, stateText, install, remove };
+  return { status, busy, blocked, error, stateText, install, remove };
 }
