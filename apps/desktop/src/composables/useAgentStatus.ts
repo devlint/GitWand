@@ -17,7 +17,11 @@ export interface StatusChange {
   scope: string;
   tab: TerminalTab;
   prev: AgentStatus;
-  /** The hook event behind the change; null when a title or the process caused it. */
+  /**
+   * The hook event behind the change; null when a title caused it. A process
+   * exit is not emitted (the store writes it directly): read `alive`/`status`
+   * reactively.
+   */
   event: AgentHookEvent | null;
 }
 
@@ -84,7 +88,7 @@ function retryPending(): void {
     const found = useTerminalSessions().tabBySession(sessionId);
     if (found) {
       pending.delete(sessionId);
-      applyToTab(found.scope, found.tab, ev, now);
+      applyToTab(found.scope, found.tab, ev, at);
     } else if (now - at >= PENDING_TTL_MS) {
       pending.delete(sessionId);
     }
@@ -99,6 +103,13 @@ export function handleHookEvent(ev: AgentHookEvent, now: number = Date.now()): v
   if (!dedupe(ev, now)) return;
   const found = useTerminalSessions().tabBySession(ev.sessionId);
   if (found) {
+    // An older event still buffered for this session goes first, to keep order.
+    const older = pending.get(ev.sessionId);
+    if (older) {
+      pending.delete(ev.sessionId);
+      if (pending.size === 0) stopRetry();
+      applyToTab(found.scope, found.tab, older.ev, older.at);
+    }
     applyToTab(found.scope, found.tab, ev, now);
     return;
   }

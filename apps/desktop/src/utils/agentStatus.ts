@@ -91,13 +91,18 @@ export function readTitle(title: string): TitleReading {
   return { status: null, agent: null };
 }
 
-export function createDeduper(windowMs = 250): (ev: AgentHookEvent, now: number) => boolean {
+export function createDeduper(
+  windowMs = 250,
+): ((ev: AgentHookEvent, now: number) => boolean) & { size(): number } {
   const last = new Map<string, number>();
-  return (ev, now) => {
+  const dedupe = (ev: AgentHookEvent, now: number): boolean => {
     const key = `${ev.sessionId}|${ev.event}|${ev.toolName ?? ""}|${ev.notificationType ?? ""}`;
     const prev = last.get(key);
     if (prev !== undefined && now - prev < windowMs) return false;
+    // Entries older than the window can no longer suppress anything.
+    for (const [k, t] of last) if (now - t >= windowMs) last.delete(k);
     last.set(key, now);
     return true;
   };
+  return Object.assign(dedupe, { size: () => last.size });
 }

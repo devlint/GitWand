@@ -71,6 +71,32 @@ describe("useAgentStatus", () => {
     expect(t.hooked).toBe(true);
   });
 
+  it("a buffered event never overwrites a newer one", async () => {
+    vi.useFakeTimers();
+    handleHookEvent({ sessionId: 77, event: "SessionStart" }, Date.now()); // buffered
+    const t = await s.openTab("/r", "/r", () => {}, { spawn: async () => 77 });
+    await vi.advanceTimersByTimeAsync(100);
+    handleHookEvent({ sessionId: 77, event: "UserPromptSubmit" }, Date.now());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(t.status).toBe("working");
+    expect(changes.filter((c) => c.tab === t).map((c) => [c.prev, c.event?.event])).toEqual([
+      ["unknown", "SessionStart"],
+      ["idle", "UserPromptSubmit"],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a retried event keeps its arrival time as statusSince", async () => {
+    vi.useFakeTimers();
+    const t0 = Date.now();
+    handleHookEvent({ sessionId: 78, event: "SessionStart" }, t0);
+    const late = s.openTab("/r", "/r", () => {}, {
+      spawn: () => new Promise((resolve) => setTimeout(() => resolve(78), 800)),
+    });
+    await vi.advanceTimersByTimeAsync(1200);
+    expect((await late).statusSince).toBe(t0);
+  });
+
   it("drops an event no tab claims within 5 s", async () => {
     vi.useFakeTimers();
     handleHookEvent({ sessionId: 100, event: "SessionStart" }, Date.now());

@@ -91,4 +91,9 @@ describe("agentStatus", () => {
     expect(keep({ ...ev("PreToolUse", { toolName: "AskUserQuestion" }), sessionId: 2 }, 261)).toBe(true);
     expect(keep(ev("PreToolUse", { toolName: "Bash" }), 520)).toBe(true);
   });
+  it("forgets keys older than its window", () => {
+    const keep = createDeduper();
+    for (let i = 0; i < 50; i++) keep({ ...ev("Stop"), sessionId: i }, i * 300);
+    expect(keep.size()).toBe(1);
+  });
 });
