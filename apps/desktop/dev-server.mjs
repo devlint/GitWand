@@ -639,6 +639,8 @@ function guessMimeFromExt(path) {
 // Mirror of the Rust hook endpoint: a token per process, `POST /hook` on this
 // server, and the three GITWAND_* variables on every dev PTY.
 const AGENT_HOOK_TOKEN = randomBytes(32).toString("hex");
+/** Sent first on each event stream: a front that sees it change reloads (its session ids are stale). */
+const AGENT_HOOK_INSTANCE = randomBytes(8).toString("hex");
 const AGENT_HOOK_MAX_CONNECTIONS = 32;
 const AGENT_HOOK_DEADLINE_MS = 2000;
 let agentHookConnections = 0;
@@ -11808,6 +11810,7 @@ async function handleRequest(req, res) {
         ...(sseAllowOrigin ? { "Access-Control-Allow-Origin": sseAllowOrigin, Vary: "Origin" } : {}),
       });
       res.write(": agent-hook-events\n\n");
+      res.write(`event: instance\ndata: ${AGENT_HOOK_INSTANCE}\n\n`);
       agentHookStreams.add(res);
       req.on("close", () => agentHookStreams.delete(res));
       return;

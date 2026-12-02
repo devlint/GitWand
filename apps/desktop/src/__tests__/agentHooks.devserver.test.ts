@@ -2,7 +2,7 @@
  * The dev-server's mirror of the hook endpoint and of the Claude hooks
  * install. Temp directories only: the real ~/.claude is never touched.
  */
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   chmodSync,
   existsSync,
@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { normalizeAgentHook } from "../utils/backend-agent";
+import { normalizeAgentHook, onAgentHook } from "../utils/backend-agent";
 // @ts-expect-error plain .mjs module shared with dev-server.mjs
 import * as hooks from "../../dev-agent-hooks.mjs";
 
@@ -345,6 +345,58 @@ describe("event shape", () => {
       toolName: "Bash",
       message: "m",
     });
+  });
+});
+
+describe("dev event stream after a dev-server restart", () => {
+  class FakeSource {
+    static last: FakeSource;
+    onmessage: ((m: { data: string }) => void) | null = null;
+    listeners: Record<string, (m: { data: string }) => void> = {};
+    closed = false;
+    constructor(public url: string) {
+      FakeSource.last = this;
+    }
+    addEventListener(name: string, cb: (m: { data: string }) => void) {
+      this.listeners[name] = cb;
+    }
+    close() {
+      this.closed = true;
+    }
+    instance(id: string) {
+      this.listeners.instance?.({ data: id });
+    }
+    hook(ev: object) {
+      this.onmessage?.({ data: JSON.stringify(ev) });
+    }
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("ignores events once the server instance changed, and says once that a reload is needed", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("EventSource", FakeSource);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const got: unknown[] = [];
+    const off = await onAgentHook((ev) => got.push(ev));
+    const src = FakeSource.last;
+    src.instance("a1");
+    src.hook({ sessionId: 3, event: "Stop" });
+    expect(got).toEqual([{ sessionId: 3, event: "Stop" }]);
+    src.instance("a1"); // a reconnect to the same server
+    src.hook({ sessionId: 3, event: "UserPromptSubmit" });
+    expect(got).toHaveLength(2);
+    src.instance("b2"); // the dev-server restarted: its session ids are new
+    src.hook({ sessionId: 3, event: "Stop" });
+    src.instance("c3");
+    src.hook({ sessionId: 4, event: "Stop" });
+    expect(got).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toMatch(/reload/i);
+    off();
+    expect(src.closed).toBe(true);
+    warn.mockRestore();
   });
 });
 

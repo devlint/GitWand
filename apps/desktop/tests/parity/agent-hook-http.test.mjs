@@ -72,7 +72,17 @@ describe("hook endpoint over HTTP", () => {
     const ok = await dev.fetch("/api/agent-hook-events");
     expect(ok.status).toBe(200);
     expect(ok.headers.get("content-type")).toContain("text/event-stream");
-    await ok.body.cancel();
+    // The server instance comes first: a front that sees it change knows its
+    // session ids are stale (dev-server restarted).
+    const reader = ok.body.getReader();
+    let text = "";
+    while (!/event: instance\ndata: [0-9a-f]+\n\n/.test(text)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += new TextDecoder().decode(value);
+    }
+    expect(text).toMatch(/event: instance\ndata: [0-9a-f]{16}\n\n/);
+    await reader.cancel();
   });
 });
 

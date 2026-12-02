@@ -108,7 +108,21 @@ export async function onAgentHook(cb: (ev: AgentHookEvent) => void): Promise<() 
     return listen<AgentHookEvent>("agent-hook", (e) => cb(normalizeAgentHook(e.payload)));
   }
   const source = new EventSource(`${DEV_SERVER}/api/agent-hook-events`);
+  // The stream starts with the dev-server's instance id. EventSource reconnects
+  // on its own after a dev-server restart, but the new server numbers its PTY
+  // sessions afresh: its events would land on the wrong tabs until a reload.
+  let instance: string | null = null;
+  let stale = false;
+  source.addEventListener("instance", (m) => {
+    const id = (m as MessageEvent<string>).data;
+    if (instance === null) instance = id;
+    else if (id !== instance && !stale) {
+      stale = true;
+      console.warn("[agent-status] the dev server restarted: reload the page to get agent status again");
+    }
+  });
   source.onmessage = (m) => {
+    if (stale) return;
     try {
       cb(normalizeAgentHook(JSON.parse(m.data) as AgentHookEvent));
     } catch {
