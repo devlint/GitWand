@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizePermission, notificationLine, type PermissionRequestInfo } from "../agentPermissions";
+import { firstLine, normalizePermission, notificationLine, showControls, type PermissionRequestInfo } from "../agentPermissions";
 
 const info = (over: Partial<PermissionRequestInfo> = {}, text = "ls -la"): PermissionRequestInfo => ({
   requestId: "a".repeat(32),
@@ -52,5 +52,32 @@ describe("notificationLine", () => {
   it("takes the first line of CRLF text and survives empty text", () => {
     expect(notificationLine(info({}, "a\r\nb"))).toBe("Bash: a");
     expect(notificationLine(info({}, ""))).toBe("Bash: ");
+  });
+});
+
+describe("firstLine", () => {
+  it("is the first line, cut to 200 characters", () => {
+    expect(firstLine("Bash: npm test\nrm -rf /")).toBe("Bash: npm test");
+    expect(firstLine("a\r\nb")).toBe("a");
+    expect(firstLine("x".repeat(500))).toHaveLength(200);
+    expect(firstLine("")).toBe("");
+  });
+});
+
+describe("showControls", () => {
+  it("shows bidi and control characters as visible escapes, keeps newlines and tabs", () => {
+    expect(showControls("rm \u202Egnp.exe")).toBe("rm ⟨U+202E⟩gnp.exe");
+    expect(showControls("a\u2066b\u2069c\u200Ed\u200Fe\u202Af")).toBe(
+      "a⟨U+2066⟩b⟨U+2069⟩c⟨U+200E⟩d⟨U+200F⟩e⟨U+202A⟩f",
+    );
+    expect(showControls("x\u0000y\u001Bz\u0007")).toBe("x⟨U+0000⟩y⟨U+001B⟩z⟨U+0007⟩");
+    expect(showControls("line 1\n\tline 2")).toBe("line 1\n\tline 2");
+  });
+  it("keeps a CRLF line end and shows a lone carriage return", () => {
+    expect(showControls("a\r\nb")).toBe("a\nb");
+    expect(showControls("safe\revil")).toBe("safe⟨U+000D⟩evil");
+  });
+  it("leaves ordinary text alone", () => {
+    expect(showControls("npm i é 😀 中文")).toBe("npm i é 😀 中文");
   });
 });

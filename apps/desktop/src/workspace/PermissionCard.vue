@@ -10,12 +10,15 @@
  * `stale` (answered elsewhere first).
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { notificationLine } from "../utils/agentPermissions";
+import { notificationLine, showControls } from "../utils/agentPermissions";
 import { tw, twCount } from "../utils/workspaceStrings";
 import { ALLOW_ARM_MS, firstAnnouncement } from "./permissionAnswers";
 import type { PendingRequest } from "./usePermissionRequests";
 
-/** Past this many lines the summary is collapsed, with a toggle. */
+/**
+ * Past this many lines the summary is collapsed, with a toggle; Allow waits
+ * until it is expanded (nothing is allowed unseen).
+ */
 const COLLAPSED_LINES = 6;
 
 const props = defineProps<{
@@ -31,9 +34,15 @@ const props = defineProps<{
 const emit = defineEmits<{ answer: [decision: "allow" | "deny", reason?: string] }>();
 
 const summary = computed(() => props.request.summary);
-const shown = computed(() => (summary.value.detail ? `${summary.value.text}\n\n${summary.value.detail}` : summary.value.text));
-const long = computed(() => shown.value.split("\n").length > COLLAPSED_LINES);
+// Display only: hidden characters (bidi overrides, controls) made visible.
+const shown = computed(() =>
+  showControls(summary.value.detail ? `${summary.value.text}\n\n${summary.value.detail}` : summary.value.text),
+);
+const hiddenLines = computed(() => Math.max(0, shown.value.split("\n").length - COLLAPSED_LINES));
+const long = computed(() => hiddenLines.value > 0);
 const expanded = ref(false);
+/** Collapsed with lines out of sight: Allow is disabled. */
+const unseen = computed(() => long.value && !expanded.value);
 const lines = computed(() => {
   const n = summary.value.lineCount;
   if (n === null) return null;
@@ -59,12 +68,16 @@ function arm() {
 }
 arm();
 watch(() => props.position, arm);
+// Expanding moves Allow down: the guard runs again.
+watch(expanded, (open) => {
+  if (open) arm();
+});
 onBeforeUnmount(() => {
   if (armTimer !== null) clearTimeout(armTimer);
 });
 
 function allow() {
-  if (!armed.value || props.busy || props.stale || summary.value.truncated) return;
+  if (!armed.value || props.busy || props.stale || summary.value.truncated || unseen.value) return;
   emit("answer", "allow");
 }
 function confirmDeny() {
@@ -111,8 +124,9 @@ onMounted(() => {
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      {{ expanded ? tw("perm.showLess") : tw("perm.showMore") }}
+      {{ expanded ? tw("perm.showLess") : twCount(hiddenLines, "perm.moreLinesOne", "perm.moreLinesOther") }}
     </button>
+    <p v-if="unseen && !summary.truncated" class="ws-perm__hint">{{ tw("perm.expandToAllow") }}</p>
     <p v-if="summary.truncated" class="ws-perm__warn">{{ tw("perm.tooLong") }}</p>
     <p class="ws-perm__hint">{{ tw("perm.alsoTerminal") }}</p>
 
@@ -140,7 +154,7 @@ onMounted(() => {
       <button
         type="button"
         class="btn btn--primary btn--sm"
-        :disabled="busy || summary.truncated"
+        :disabled="busy || summary.truncated || unseen"
         :aria-disabled="armed ? undefined : 'true'"
         @click="allow"
       >

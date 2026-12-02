@@ -224,12 +224,12 @@ describe("PermissionCard", () => {
     });
   });
 
-  it("a summary past 6 lines is collapsed, with a toggle", async () => {
+  it("a summary past 6 lines is collapsed, with a toggle that says how many lines are hidden", async () => {
     const text = Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n");
     const { host } = render({ request: request({ text }) });
     const pre = host.querySelector("pre")!;
     expect(pre.classList.contains("ws-perm__summary--collapsed")).toBe(true);
-    const toggle = button(host, tw("perm.showMore"))!;
+    const toggle = button(host, tw("perm.moreLinesOther", 3))!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     toggle.click();
     await nextTick();
@@ -237,9 +237,48 @@ describe("PermissionCard", () => {
     expect(button(host, tw("perm.showLess"))!.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("a short summary has no toggle", () => {
-    const { host } = render({ request: request() });
-    expect(button(host, tw("perm.showMore"))).toBeUndefined();
+  it("one hidden line is singular", () => {
+    const text = Array.from({ length: 7 }, (_, i) => `line ${i}`).join("\n");
+    const { host } = render({ request: request({ text }) });
+    expect(button(host, tw("perm.moreLinesOne", 1))).toBeDefined();
+  });
+
+  it("collapsed: Allow stays disabled until the summary is expanded, then arms after the guard", async () => {
+    const text = Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n");
+    const { host, answers } = ready({ request: request({ text }) });
+    const allow = () => button(host, tw("perm.allow"))!;
+    expect(allow().disabled).toBe(true);
+    expect(host.textContent).toContain(tw("perm.expandToAllow"));
+    allow().click();
+    vi.advanceTimersByTime(ALLOW_ARM_MS);
+    allow().click();
+    expect(answers).toEqual([]);
+    button(host, tw("perm.moreLinesOther", 3))!.click();
+    await nextTick();
+    expect(allow().disabled).toBe(false);
+    expect(host.textContent).not.toContain(tw("perm.expandToAllow"));
+    // Just expanded: the layout moved, the guard runs again.
+    allow().click();
+    expect(answers).toEqual([]);
+    vi.advanceTimersByTime(ALLOW_ARM_MS);
+    allow().click();
+    expect(answers).toEqual([["allow"]]);
+    // Collapsed again: disabled again.
+    button(host, tw("perm.showLess"))!.click();
+    await nextTick();
+    expect(allow().disabled).toBe(true);
+  });
+
+  it("a short summary has no toggle and Allow is not held back", () => {
+    const { host } = ready({ request: request() });
+    expect(host.querySelector(".ws-perm__toggle")).toBeNull();
+    expect(button(host, tw("perm.allow"))!.disabled).toBe(false);
+    expect(host.textContent).not.toContain(tw("perm.expandToAllow"));
+  });
+
+  it("shows bidi and control characters as visible escapes", () => {
+    const { host } = render({ request: request({ text: "rm \u202Egnp.exe", detail: "a\u0007b" }) });
+    expect(host.querySelector("pre")?.textContent).toBe("rm ⟨U+202E⟩gnp.exe\n\na⟨U+0007⟩b");
   });
 
   it("the detail is shown with the text", () => {
