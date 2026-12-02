@@ -12,7 +12,7 @@
 use super::claude_hooks::MARKER;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
@@ -323,6 +323,11 @@ struct HubState {
     held: Vec<Held>, // insertion order = oldest first
     attached: bool,
     detached_since: Option<Instant>,
+    /// Events in mutation order: pushed while the state lock is held, so
+    /// `Added` always precedes the `Resolved` of the same request.
+    queue: VecDeque<PermissionEvent>,
+    /// A thread is delivering `queue` to the sink.
+    draining: bool,
 }
 
 pub(crate) struct PermissionHub {
@@ -352,6 +357,8 @@ impl PermissionHub {
                 held: Vec::new(),
                 attached: false,
                 detached_since: None,
+                queue: VecDeque::new(),
+                draining: false,
             }),
             sink: Box::new(sink),
         }
@@ -361,19 +368,50 @@ impl PermissionHub {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn emit(&self, events: Vec<PermissionEvent>) {
-        for e in events {
-            (self.sink)(e);
+    /// Deliver queued events to the sink, one thread at a time, in queue
+    /// order, never under the state lock. A call made from inside the sink
+    /// (re-entrancy) or while another thread is delivering only enqueues: the
+    /// active deliverer picks the events up, so nothing deadlocks and the
+    /// order is the order of the mutations.
+    fn flush(&self) {
+        struct Done<'a>(&'a PermissionHub);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.lock().draining = false;
+            }
+        }
+        loop {
+            let event = {
+                let mut st = self.lock();
+                if st.draining {
+                    return;
+                }
+                match st.queue.pop_front() {
+                    Some(e) => {
+                        st.draining = true;
+                        e
+                    }
+                    None => return,
+                }
+            };
+            let _done = Done(self);
+            (self.sink)(event);
         }
     }
 
-    /// Release `h` with no decision and return the matching event. The send
-    /// may fail when the connection is gone; that is fine.
-    fn release(h: Held, by: ResolvedBy) -> PermissionEvent {
-        let _ = h.tx.send(Outcome::NoDecision);
-        PermissionEvent::Resolved {
-            request_id: h.info.request_id,
+    /// Queue the `Resolved` event of a released request (state lock held).
+    fn queue_release(st: &mut HubState, h: &Held, by: ResolvedBy) {
+        st.queue.push_back(PermissionEvent::Resolved {
+            request_id: h.info.request_id.clone(),
             by,
+        });
+    }
+
+    /// Tell the held connections there is nothing to write. Called with no lock
+    /// held; a send fails harmlessly when the connection is gone.
+    fn send_no_decision(released: Vec<Held>) {
+        for h in released {
+            let _ = h.tx.send(Outcome::NoDecision);
         }
     }
 
@@ -395,6 +433,10 @@ impl PermissionHub {
 
     /// Hold a request. `None` when no front is attached or `MAX_HELD` is
     /// reached (the caller then answers 204 at once).
+    ///
+    /// The receiver yields one `Outcome`. If it reports `Disconnected` instead
+    /// (the request was closed with `client_gone`), the holder must write
+    /// nothing.
     pub(crate) fn hold(
         &self,
         session_id: u64,
@@ -403,8 +445,9 @@ impl PermissionHub {
         summary: PermissionSummary,
         now: Instant,
     ) -> Option<(String, mpsc::Receiver<Outcome>)> {
+        let input = canonical(&tool_input);
         let (tx, rx) = mpsc::channel();
-        let info = {
+        let id = {
             let mut st = self.lock();
             if !st.attached || st.held.len() >= MAX_HELD {
                 return None;
@@ -419,16 +462,19 @@ impl PermissionHub {
                     .map(|d| d.as_millis() as u64)
                     .unwrap_or(0),
             };
+            let id = info.request_id.clone();
+            st.queue.push_back(PermissionEvent::Added {
+                request: info.clone(),
+            });
             st.held.push(Held {
-                info: info.clone(),
-                input: canonical(&tool_input),
+                info,
+                input,
                 held_at: now,
                 tx,
             });
-            info
+            id
         };
-        let id = info.request_id.clone();
-        self.emit(vec![PermissionEvent::Added { request: info }]);
+        self.flush();
         Some((id, rx))
     }
 
@@ -436,51 +482,56 @@ impl PermissionHub {
     pub(crate) fn answer(&self, request_id: &str, d: Decision) -> bool {
         let held = {
             let mut st = self.lock();
-            match st.held.iter().position(|h| h.info.request_id == request_id) {
-                Some(i) => st.held.remove(i),
-                None => return false,
-            }
+            let Some(i) = st.held.iter().position(|h| h.info.request_id == request_id) else {
+                return false;
+            };
+            let h = st.held.remove(i);
+            Self::queue_release(&mut st, &h, ResolvedBy::Gitwand);
+            h
         };
         let _ = held.tx.send(Outcome::Decision(decision_json(&d)));
-        self.emit(vec![PermissionEvent::Resolved {
-            request_id: held.info.request_id,
-            by: ResolvedBy::Gitwand,
-        }]);
+        self.flush();
         true
     }
 
     /// A hook event of a session: the terminal answered, or moved on.
     pub(crate) fn on_event(&self, session_id: u64, event: &str, call: Option<(&str, &Value)>) {
-        let events = {
+        let wanted = match event {
+            "PostToolUse" => match call {
+                Some((name, input)) => Some((name, canonical(input))),
+                None => return,
+            },
+            "UserPromptSubmit" | "Stop" | "SessionEnd" => None,
+            _ => return,
+        };
+        let released = {
             let mut st = self.lock();
-            let taken: Vec<Held> = match event {
-                "PostToolUse" => {
-                    let Some((name, input)) = call else { return };
-                    let input = canonical(input);
+            let taken: Vec<Held> = match &wanted {
+                Some((name, input)) => {
                     match st.held.iter().position(|h| {
                         h.info.session_id == session_id
-                            && h.info.tool_name == name
-                            && h.input == input
+                            && h.info.tool_name == *name
+                            && h.input == *input
                     }) {
                         Some(i) => vec![st.held.remove(i)],
                         None => return,
                     }
                 }
-                "UserPromptSubmit" | "Stop" | "SessionEnd" => {
+                None => {
                     let (mine, rest): (Vec<Held>, Vec<Held>) = std::mem::take(&mut st.held)
                         .into_iter()
                         .partition(|h| h.info.session_id == session_id);
                     st.held = rest;
                     mine
                 }
-                _ => return,
             };
+            for h in &taken {
+                Self::queue_release(&mut st, h, ResolvedBy::Terminal);
+            }
             taken
-                .into_iter()
-                .map(|h| Self::release(h, ResolvedBy::Terminal))
-                .collect::<Vec<_>>()
         };
-        self.emit(events);
+        Self::send_no_decision(released);
+        self.flush();
     }
 
     pub(crate) fn has_pending(&self, session_id: u64) -> bool {
@@ -491,60 +542,68 @@ impl PermissionHub {
     }
 
     /// The hook's connection closed while held: the terminal took over. Nothing
-    /// is sent.
+    /// is sent; the dropped sender makes the receiver report `Disconnected`.
     pub(crate) fn client_gone(&self, request_id: &str) {
-        let held = {
+        {
             let mut st = self.lock();
-            match st.held.iter().position(|h| h.info.request_id == request_id) {
-                Some(i) => st.held.remove(i),
-                None => return,
-            }
-        };
-        self.emit(vec![PermissionEvent::Resolved {
-            request_id: held.info.request_id,
-            by: ResolvedBy::Terminal,
-        }]);
+            let Some(i) = st.held.iter().position(|h| h.info.request_id == request_id) else {
+                return;
+            };
+            let h = st.held.remove(i);
+            Self::queue_release(&mut st, &h, ResolvedBy::Terminal);
+        }
+        self.flush();
     }
 
     /// The session's terminal is gone.
     pub(crate) fn session_exited(&self, session_id: u64) {
-        let events = {
+        let released = {
             let mut st = self.lock();
             let (mine, rest): (Vec<Held>, Vec<Held>) = std::mem::take(&mut st.held)
                 .into_iter()
                 .partition(|h| h.info.session_id == session_id);
             st.held = rest;
-            mine.into_iter()
-                .map(|h| Self::release(h, ResolvedBy::Exited))
-                .collect::<Vec<_>>()
+            for h in &mine {
+                Self::queue_release(&mut st, h, ResolvedBy::Exited);
+            }
+            mine
         };
-        self.emit(events);
+        Self::send_no_decision(released);
+        self.flush();
     }
 
     /// Periodic housekeeping: expire old holds, and release everything when
     /// the front has been detached for the whole grace.
     pub(crate) fn tick(&self, now: Instant) {
-        let events = {
+        let released = {
             let mut st = self.lock();
             let detached_out = !st.attached
                 && st
                     .detached_since
                     .is_some_and(|t| now.saturating_duration_since(t) >= DETACH_GRACE);
-            let mut events = Vec::new();
+            let mut released = Vec::new();
             let mut keep = Vec::new();
             for h in std::mem::take(&mut st.held) {
-                if detached_out {
-                    events.push(Self::release(h, ResolvedBy::Detached));
+                let by = if detached_out {
+                    Some(ResolvedBy::Detached)
                 } else if now.saturating_duration_since(h.held_at) >= HOLD {
-                    events.push(Self::release(h, ResolvedBy::Timeout));
+                    Some(ResolvedBy::Timeout)
                 } else {
-                    keep.push(h);
+                    None
+                };
+                match by {
+                    Some(by) => {
+                        Self::queue_release(&mut st, &h, by);
+                        released.push(h);
+                    }
+                    None => keep.push(h),
                 }
             }
             st.held = keep;
-            events
+            released
         };
-        self.emit(events);
+        Self::send_no_decision(released);
+        self.flush();
     }
 
     /// Held requests, oldest first.
@@ -975,7 +1034,10 @@ mod tests {
         h.attach();
         let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
         h.client_gone(&id);
-        assert!(rx.try_recv().is_err());
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
         assert_eq!(resolved(&events), vec![(id.clone(), ResolvedBy::Terminal)]);
         assert!(!h.answer(&id, Decision::Allow));
     }
@@ -1046,14 +1108,16 @@ mod tests {
 
     #[test]
     fn cap_is_16() {
-        let (h, _events) = hub();
+        let (h, events) = hub();
         h.attach();
         let t = Instant::now();
         let mut keep = Vec::new();
         for i in 0..16 {
             keep.push(hold(&h, 1, "Bash", json!({ "i": i }), t));
         }
+        let before = events.lock().unwrap().len();
         assert!(h.hold(1, "Bash", json!({}), summ(), t).is_none());
+        assert_eq!(events.lock().unwrap().len(), before);
         let (id, _) = &keep[0];
         assert!(h.answer(id, Decision::Allow));
         assert!(h.hold(1, "Bash", json!({}), summ(), t).is_some());
@@ -1125,5 +1189,88 @@ mod tests {
         let (id, _rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
         h.answer(&id, Decision::Allow);
         assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn hold_works_after_a_detach_past_the_grace() {
+        let t = Instant::now();
+        let (h, _events) = hub();
+        h.attach();
+        h.detach(t);
+        h.tick(t + Duration::from_secs(31));
+        h.attach();
+        assert!(h
+            .hold(1, "Bash", json!({}), summ(), t + Duration::from_secs(32))
+            .is_some());
+        h.tick(t + Duration::from_secs(100));
+        assert_eq!(h.pending().len(), 1);
+    }
+
+    #[test]
+    fn sink_may_answer_from_inside_and_order_holds() {
+        let slot: Arc<OnceLock<Arc<PermissionHub>>> = Arc::new(OnceLock::new());
+        let events: Events = Arc::new(Mutex::new(Vec::new()));
+        let (slot2, ev2) = (slot.clone(), events.clone());
+        let h = Arc::new(PermissionHub::new(move |e| {
+            ev2.lock().unwrap().push(e.clone());
+            if let (Some(h), PermissionEvent::Added { request }) = (slot2.get(), &e) {
+                assert!(h.answer(&request.request_id, Decision::Allow));
+            }
+        }));
+        let _ = slot.set(h.clone());
+        h.attach();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        assert!(matches!(rx.try_recv().unwrap(), Outcome::Decision(_)));
+        let ev = events.lock().unwrap();
+        assert!(matches!(&ev[0], PermissionEvent::Added { .. }));
+        assert_eq!(
+            ev[1],
+            PermissionEvent::Resolved {
+                request_id: id,
+                by: ResolvedBy::Gitwand
+            }
+        );
+    }
+
+    #[test]
+    fn concurrent_hold_and_stop_never_resolve_before_added() {
+        for _ in 0..200 {
+            let (h, events) = hub();
+            let h = Arc::new(h);
+            h.attach();
+            let t = Instant::now();
+            let mut handles = Vec::new();
+            for _ in 0..4 {
+                let h = h.clone();
+                handles.push(std::thread::spawn(move || {
+                    for i in 0..4 {
+                        let _ = h.hold(1, "Bash", json!({ "i": i }), summ(), t);
+                    }
+                }));
+            }
+            for _ in 0..2 {
+                let h = h.clone();
+                handles.push(std::thread::spawn(move || {
+                    for _ in 0..4 {
+                        h.on_event(1, "Stop", None);
+                        h.session_exited(1);
+                    }
+                }));
+            }
+            for j in handles {
+                j.join().unwrap();
+            }
+            let mut added = std::collections::HashSet::new();
+            for e in events.lock().unwrap().iter() {
+                match e {
+                    PermissionEvent::Added { request } => {
+                        added.insert(request.request_id.clone());
+                    }
+                    PermissionEvent::Resolved { request_id, .. } => {
+                        assert!(added.contains(request_id), "Resolved before Added");
+                    }
+                }
+            }
+        }
     }
 }
