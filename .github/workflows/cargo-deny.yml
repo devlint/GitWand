@@ -1,0 +1,88 @@
+name: cargo deny
+
+# Known vulnerabilities, unsound code, yanked crates, licenses and sources of
+# the desktop backend's dependency graph, against
+# apps/desktop/src-tauri/deny.toml. It reads Cargo.lock and the RustSec
+# database (nothing is compiled), so it takes seconds.
+#
+# Its own workflow, not a job of ci.yml, so the daily run below does not
+# start the rest of CI.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # The advisory database grows daily: an advisory published against a
+  # crate that ships turns this run red even when nothing is pushed.
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  cargo-deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # Bans, licenses and sources only change with our own files, so they
+      # always block. A new advisory would otherwise turn every PR red,
+      # website-only ones included: on a PR that leaves the Rust
+      # dependencies and this check alone, a failing advisories step only
+      # leaves a warning. It blocks on a PR that changes them, on main and
+      # on the daily run, where a red run is the signal to fix it: usually
+      # `cargo update -p <crate>` (the report names it), otherwise an
+      # `ignore` entry in deny.toml with the reason it does not reach
+      # GitWand.
+      - name: Did this PR change the Rust dependencies?
+        id: deps
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # On pull_request, HEAD is the merge commit GitHub built; its first
+          # parent is the main it was built on. Diffing against
+          # pull_request.base.sha instead would also count what main got
+          # since the PR was opened.
+          if git diff --name-only HEAD^1 HEAD -- \
+               apps/desktop/src-tauri/Cargo.toml \
+               apps/desktop/src-tauri/Cargo.lock \
+               apps/desktop/src-tauri/deny.toml \
+               .github/workflows/cargo-deny.yml | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # v2.1.5 runs cargo-deny 0.22.2, the version deny.toml was written
+      # and checked against. Bump both together.
+      - name: cargo deny check bans licenses sources
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          manifest-path: apps/desktop/src-tauri/Cargo.toml
+          # Release builds enable `telemetry` (tauri-plugin-aptabase and its
+          # reqwest/rustls subtree): check the graph that ships.
+          arguments: --all-features
+          command: check
+          command-arguments: bans licenses sources
+
+      - name: cargo deny check advisories
+        id: advisories
+        # Also after a bans/licenses/sources failure, so one push reports
+        # both.
+        if: success() || failure()
+        continue-on-error: ${{ steps.deps.outputs.changed != 'true' }}
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          manifest-path: apps/desktop/src-tauri/Cargo.toml
+          arguments: --all-features
+          command: check
+          command-arguments: advisories
+
+      - name: Report a failing advisories check without blocking
+        if: (success() || failure()) && steps.advisories.outcome == 'failure' && steps.deps.outputs.changed != 'true'
+        run: echo "::warning title=cargo deny::cargo deny check advisories failed (a new advisory, a yanked crate, or the advisory database could not be fetched). This PR does not change the Rust dependencies, so it is not blocked; see that step's log."

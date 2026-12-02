@@ -1,8 +1,10 @@
 # cargo-deny configuration for the desktop backend.
 #
 # Run locally from this directory: `cargo deny --all-features check`
-# (install with `cargo install --locked cargo-deny`). CI runs the same
-# command in the `cargo-deny` job of `.github/workflows/ci.yml`.
+# (install with `cargo install --locked cargo-deny --version 0.22.2`). CI
+# runs the same checks in `.github/workflows/cargo-deny.yml`, whose pinned
+# cargo-deny-action release ships cargo-deny 0.22.2: defaults this file does
+# not set can change with the version, so bump both together.
 #
 # `--all-features` matters: release builds enable `telemetry`, which pulls
 # tauri-plugin-aptabase and its reqwest/rustls subtree.
@@ -19,16 +21,26 @@ targets = [
 ]
 
 [advisories]
-# Every vulnerability, unsound and yanked report fails the check, except
-# those listed in `ignore`. Each entry says why it does not reach GitWand and
-# what would remove it; drop it once that has happened.
+# Every vulnerability, unsound and yanked report fails the check, across the
+# whole graph, except those listed in `ignore`. Each entry says why it does
+# not reach GitWand and what would remove it; drop it once that has
+# happened. `yanked` and `unsound` are set because cargo-deny's defaults are
+# narrower: a yanked crate only warns, and unsound only covers direct
+# dependencies.
 #
 # "Unmaintained" reports only fail for crates GitWand depends on directly.
 # With "all", the check fails today on crates only Tauri's tree carries
 # (derivative, proc-macro-error, zbus' zvariant and zbus_names), which no
 # change here can replace.
 unmaintained = "workspace"
+yanked = "deny"
+unsound = "all"
 ignore = [
+    # glib 0.18 (Linux only, through Tauri's gtk 0.18 stack): the
+    # `VariantStrIter` iterator impls are unsound. GitWand has no glib code
+    # of its own; the fix (glib 0.20) needs gtk-rs 0.20+, which only a Tauri
+    # move off gtk3 can bring.
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18 comes with Tauri's gtk3 stack; no GitWand code uses glib" },
     # git2 0.20: `Remote::list()` passes a null pointer to
     # `slice::from_raw_parts` when a remote advertises no refs. GitWand never
     # calls `Remote::list` (no git2 remote API is used; remotes go through the
