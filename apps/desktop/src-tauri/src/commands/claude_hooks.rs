@@ -25,7 +25,7 @@ const TMP_SUFFIX: &str = ".gitwand-tmp";
 /// (no `GITWAND_HOOK_URL`) only drains stdin, so Claude never gets an EPIPE.
 pub(crate) fn hook_command(event: &str) -> String {
     format!(
-        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" --data-binary @- ; else cat >/dev/null; fi; exit 0 {MARKER}"#
+        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 {MARKER}"#
     )
 }
 
@@ -166,7 +166,10 @@ fn state_of(root: &Map<String, Value>) -> HooksState {
     // Whole group, matcher and timeout included, not only the command.
     let current = HOOK_EVENTS.iter().all(|e| {
         let one = marked.iter().filter(|(ev, _)| ev == e).count() == 1;
-        let groups = root["hooks"][*e].as_array();
+        let groups = root
+            .get("hooks")
+            .and_then(|h| h.get(*e))
+            .and_then(Value::as_array);
         one && groups.is_some_and(|g| g.contains(&gitwand_group(e)))
     }) && marked
         .iter()
@@ -449,7 +452,7 @@ mod tests {
     fn hook_command_is_the_global_constraints_string() {
         assert_eq!(
             hook_command("Stop"),
-            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- ; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
+            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
         );
     }
 
@@ -801,6 +804,37 @@ mod tests {
         let mut stdin = child.stdin.take().unwrap();
         let payload = vec![b'x'; 200 * 1024];
         stdin.write_all(&payload).expect("no EPIPE while writing");
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        assert!(out.stdout.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hook_command_drains_stdin_when_the_endpoint_is_closed() {
+        use std::io::Write;
+        if !have_curl() {
+            return;
+        }
+        let port = {
+            let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(hook_command("PostToolUse"))
+            .env("GITWAND_HOOK_URL", format!("http://127.0.0.1:{port}/hook"))
+            .env("GITWAND_HOOK_TOKEN", "x")
+            .env("GITWAND_SESSION", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(&vec![b'x'; 200 * 1024])
+            .expect("no EPIPE while writing");
         drop(stdin);
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());

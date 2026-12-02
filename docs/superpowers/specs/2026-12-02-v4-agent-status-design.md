@@ -115,10 +115,10 @@ Rules:
 One command string, identical for the `--settings` injection and the global install, marked `# gitwand-managed-hook`:
 
 ```sh
-if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" --data-binary @- ; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook
+if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook
 ```
 
-- Exits 0 always, never prints to stdout (Claude would read hook stdout for some events). Outside GitWand it still drains stdin (`cat >/dev/null`) so Claude's write of a large payload never hits EPIPE.
+- Exits 0 always, never prints to stdout (Claude would read hook stdout for some events). Outside GitWand, and when curl fails early, it still drains stdin (`cat >/dev/null`) so Claude's write of a large payload never hits EPIPE.
 - `-m 2`: a GitWand that does not answer costs at most 2 s, and only inside GitWand's terminals. Builder to check whether Claude runs hooks in parallel or awaits them, and lower the timeout if awaited on `PreToolUse`.
 - Session and event in headers so the body can be the raw stdin without JSON wrapping in shell.
 

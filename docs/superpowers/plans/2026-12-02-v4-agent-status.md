@@ -17,7 +17,7 @@
 - Tauri event `agent-hook` payload `{ sessionId, event, toolName?, notificationType?, message? }` — nothing else from the hook body is forwarded.
 - Env set by the backend on every PTY, after the `WORKTREE_ENV_ALLOWLIST` check (`src-tauri/src/commands/terminal.rs:187-193`), never by callers: `GITWAND_HOOK_URL` (`http://127.0.0.1:<port>/hook`), `GITWAND_HOOK_TOKEN`, `GITWAND_SESSION`.
 - The hook command, identical for `--settings` and the global install (only `<Event>` varies):
-  `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" --data-binary @- ; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`
+  `if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: <Event>" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`
 - Marker: `# gitwand-managed-hook`. Backup: `settings.json.gitwand-bak`. Settings file: `$CLAUDE_CONFIG_DIR/settings.json` if set, else `~/.claude/settings.json`. A file that does not parse is never rewritten (status `unreadable`).
 - Commands: `claude_hooks_install`, `claude_hooks_remove`, `claude_hooks_status` (`installed | outdated | absent | unreadable`), `tray_set_tasks`; Rust → front event `tray-select { taskPath, tabId }`.
 - Front dedupe: same session + same event within 250 ms is dropped.
@@ -270,7 +270,7 @@ git commit -m "feat(terminal): loopback hook endpoint and hook env on every sess
 
 ```rust
 #[test] fn hook_command_is_the_specs_string() {
-    assert_eq!(hook_command("Stop"), r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- ; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#);
+    assert_eq!(hook_command("Stop"), r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#);
 }
 #[test] fn config_dir_follows_claude_config_dir() { /* set → that dir; unset or "" → home/.claude */ }
 #[test] fn install_creates_a_missing_file() { /* state Installed; file == {"hooks": gitwand_hooks()}; no .gitwand-bak */ }
@@ -400,7 +400,7 @@ git commit -m "feat(agents): Claude sessions launched by GitWand get its hooks w
 ```ts
 // agentHooks.devserver.test.ts
 it("builds the same command as Rust", () => {
-  expect(devHookCommand("Stop")).toBe(`if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- ; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`);
+  expect(devHookCommand("Stop")).toBe(`if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- || cat >/dev/null; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook`);
 });
 it("answers the hook like Rust", () => {
   const ok = devHookOutcome({ method: "POST", path: "/hook", token: "t", remoteAddress: "127.0.0.1",
