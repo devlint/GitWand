@@ -14,8 +14,9 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const DEFAULT_DENY: &str = "Denied from GitWand.";
 
@@ -254,10 +255,315 @@ fn has_foreign_permission_hook_cached_at(config_dir: &Path, cwd: &Path, now: Ins
     v
 }
 
+// ---------------------------------------------------------------------------
+// The hub: held requests and how they get resolved. No I/O; the HTTP endpoint
+// (Task 3) holds a `Receiver` per request and writes whatever arrives on it.
+// ---------------------------------------------------------------------------
+
+/// How long a request is held before it is released with no decision.
+pub(crate) const HOLD: Duration = Duration::from_secs(3600);
+/// How long the front may stay detached (webview reload) before every held
+/// request is released.
+pub(crate) const DETACH_GRACE: Duration = Duration::from_secs(30);
+/// Most requests held at once; beyond that the hook gets a 204 at once.
+pub(crate) const MAX_HELD: usize = 16;
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PermissionRequestInfo {
+    pub request_id: String,
+    pub session_id: u64,
+    pub tool_name: String,
+    pub summary: PermissionSummary,
+    /// Milliseconds since the UNIX epoch.
+    pub received_at: u64,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ResolvedBy {
+    Gitwand,
+    Terminal,
+    Exited,
+    Timeout,
+    Detached,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum PermissionEvent {
+    Added {
+        request: PermissionRequestInfo,
+    },
+    Resolved {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        by: ResolvedBy,
+    },
+}
+
+/// What the held hook connection is told when its request is resolved.
+#[derive(Debug)]
+pub(crate) enum Outcome {
+    /// The JSON body to answer with (HTTP 200).
+    Decision(String),
+    /// Nothing to write (HTTP 204): the terminal, a timeout, etc. took over.
+    NoDecision,
+}
+
+struct Held {
+    info: PermissionRequestInfo,
+    /// `canonical(tool_input)`, compared with the later `PostToolUse`.
+    input: String,
+    held_at: Instant,
+    tx: mpsc::Sender<Outcome>,
+}
+
+struct HubState {
+    held: Vec<Held>, // insertion order = oldest first
+    attached: bool,
+    detached_since: Option<Instant>,
+}
+
+pub(crate) struct PermissionHub {
+    state: Mutex<HubState>,
+    sink: Box<dyn Fn(PermissionEvent) + Send + Sync>,
+}
+
+fn new_request_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        // Practically unreachable; keep ids unique even so.
+        static N: AtomicU64 = AtomicU64::new(1);
+        let n = N.fetch_add(1, Ordering::Relaxed) as u128;
+        let t = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        bytes = (t ^ (n << 64) ^ n).to_le_bytes();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl PermissionHub {
+    pub(crate) fn new(sink: impl Fn(PermissionEvent) + Send + Sync + 'static) -> Self {
+        PermissionHub {
+            state: Mutex::new(HubState {
+                held: Vec::new(),
+                attached: false,
+                detached_since: None,
+            }),
+            sink: Box::new(sink),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HubState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn emit(&self, events: Vec<PermissionEvent>) {
+        for e in events {
+            (self.sink)(e);
+        }
+    }
+
+    /// Release `h` with no decision and return the matching event. The send
+    /// may fail when the connection is gone; that is fine.
+    fn release(h: Held, by: ResolvedBy) -> PermissionEvent {
+        let _ = h.tx.send(Outcome::NoDecision);
+        PermissionEvent::Resolved {
+            request_id: h.info.request_id,
+            by,
+        }
+    }
+
+    pub(crate) fn attach(&self) {
+        let mut st = self.lock();
+        st.attached = true;
+        st.detached_since = None;
+    }
+
+    pub(crate) fn detach(&self, now: Instant) {
+        let mut st = self.lock();
+        st.attached = false;
+        st.detached_since.get_or_insert(now);
+    }
+
+    pub(crate) fn is_attached(&self) -> bool {
+        self.lock().attached
+    }
+
+    /// Hold a request. `None` when no front is attached or `MAX_HELD` is
+    /// reached (the caller then answers 204 at once).
+    pub(crate) fn hold(
+        &self,
+        session_id: u64,
+        tool_name: &str,
+        tool_input: Value,
+        summary: PermissionSummary,
+        now: Instant,
+    ) -> Option<(String, mpsc::Receiver<Outcome>)> {
+        let (tx, rx) = mpsc::channel();
+        let info = {
+            let mut st = self.lock();
+            if !st.attached || st.held.len() >= MAX_HELD {
+                return None;
+            }
+            let info = PermissionRequestInfo {
+                request_id: new_request_id(),
+                session_id,
+                tool_name: tool_name.to_string(),
+                summary,
+                received_at: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0),
+            };
+            st.held.push(Held {
+                info: info.clone(),
+                input: canonical(&tool_input),
+                held_at: now,
+                tx,
+            });
+            info
+        };
+        let id = info.request_id.clone();
+        self.emit(vec![PermissionEvent::Added { request: info }]);
+        Some((id, rx))
+    }
+
+    /// Answer a held request. `false` when it is not (or no longer) pending.
+    pub(crate) fn answer(&self, request_id: &str, d: Decision) -> bool {
+        let held = {
+            let mut st = self.lock();
+            match st.held.iter().position(|h| h.info.request_id == request_id) {
+                Some(i) => st.held.remove(i),
+                None => return false,
+            }
+        };
+        let _ = held.tx.send(Outcome::Decision(decision_json(&d)));
+        self.emit(vec![PermissionEvent::Resolved {
+            request_id: held.info.request_id,
+            by: ResolvedBy::Gitwand,
+        }]);
+        true
+    }
+
+    /// A hook event of a session: the terminal answered, or moved on.
+    pub(crate) fn on_event(&self, session_id: u64, event: &str, call: Option<(&str, &Value)>) {
+        let events = {
+            let mut st = self.lock();
+            let taken: Vec<Held> = match event {
+                "PostToolUse" => {
+                    let Some((name, input)) = call else { return };
+                    let input = canonical(input);
+                    match st.held.iter().position(|h| {
+                        h.info.session_id == session_id
+                            && h.info.tool_name == name
+                            && h.input == input
+                    }) {
+                        Some(i) => vec![st.held.remove(i)],
+                        None => return,
+                    }
+                }
+                "UserPromptSubmit" | "Stop" | "SessionEnd" => {
+                    let (mine, rest): (Vec<Held>, Vec<Held>) = std::mem::take(&mut st.held)
+                        .into_iter()
+                        .partition(|h| h.info.session_id == session_id);
+                    st.held = rest;
+                    mine
+                }
+                _ => return,
+            };
+            taken
+                .into_iter()
+                .map(|h| Self::release(h, ResolvedBy::Terminal))
+                .collect::<Vec<_>>()
+        };
+        self.emit(events);
+    }
+
+    pub(crate) fn has_pending(&self, session_id: u64) -> bool {
+        self.lock()
+            .held
+            .iter()
+            .any(|h| h.info.session_id == session_id)
+    }
+
+    /// The hook's connection closed while held: the terminal took over. Nothing
+    /// is sent.
+    pub(crate) fn client_gone(&self, request_id: &str) {
+        let held = {
+            let mut st = self.lock();
+            match st.held.iter().position(|h| h.info.request_id == request_id) {
+                Some(i) => st.held.remove(i),
+                None => return,
+            }
+        };
+        self.emit(vec![PermissionEvent::Resolved {
+            request_id: held.info.request_id,
+            by: ResolvedBy::Terminal,
+        }]);
+    }
+
+    /// The session's terminal is gone.
+    pub(crate) fn session_exited(&self, session_id: u64) {
+        let events = {
+            let mut st = self.lock();
+            let (mine, rest): (Vec<Held>, Vec<Held>) = std::mem::take(&mut st.held)
+                .into_iter()
+                .partition(|h| h.info.session_id == session_id);
+            st.held = rest;
+            mine.into_iter()
+                .map(|h| Self::release(h, ResolvedBy::Exited))
+                .collect::<Vec<_>>()
+        };
+        self.emit(events);
+    }
+
+    /// Periodic housekeeping: expire old holds, and release everything when
+    /// the front has been detached for the whole grace.
+    pub(crate) fn tick(&self, now: Instant) {
+        let events = {
+            let mut st = self.lock();
+            let detached_out = !st.attached
+                && st
+                    .detached_since
+                    .is_some_and(|t| now.saturating_duration_since(t) >= DETACH_GRACE);
+            let mut events = Vec::new();
+            let mut keep = Vec::new();
+            for h in std::mem::take(&mut st.held) {
+                if detached_out {
+                    events.push(Self::release(h, ResolvedBy::Detached));
+                } else if now.saturating_duration_since(h.held_at) >= HOLD {
+                    events.push(Self::release(h, ResolvedBy::Timeout));
+                } else {
+                    keep.push(h);
+                }
+            }
+            st.held = keep;
+            events
+        };
+        self.emit(events);
+    }
+
+    /// Held requests, oldest first.
+    pub(crate) fn pending(&self) -> Vec<PermissionRequestInfo> {
+        self.lock().held.iter().map(|h| h.info.clone()).collect()
+    }
+}
+
+pub(crate) static HUB: OnceLock<PermissionHub> = OnceLock::new();
+
+pub(crate) fn install_hub(hub: PermissionHub) {
+    let _ = HUB.set(hub);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     struct TempDir(PathBuf);
     impl std::ops::Deref for TempDir {
@@ -334,8 +640,16 @@ mod tests {
             "https://x.dev"
         );
         assert_eq!(
+            summarize("WebFetch", &json!({"url":"https://x.dev"}), None).line_count,
+            None
+        );
+        assert_eq!(
             summarize("WebSearch", &json!({"query":"rust"}), None).text,
             "rust"
+        );
+        assert_eq!(
+            summarize("WebSearch", &json!({"query":"rust"}), None).line_count,
+            None
         );
         let input = json!({"b":1,"a":2});
         let s = summarize("mcp__srv__do", &input, None);
@@ -349,6 +663,7 @@ mod tests {
         let s = summarize("Glob", &json!({"pattern":"*.rs","path":"/x"}), None);
         assert_eq!(s.text, r#"{"path":"/x","pattern":"*.rs"}"#);
         assert!(!s.truncated);
+        assert_eq!(s.line_count, None);
     }
 
     #[test]
@@ -364,6 +679,7 @@ mod tests {
         let s = summarize("Glob", &json!({"pattern":"x".repeat(5_000)}), None);
         assert_eq!(s.text.chars().count(), 4_096);
         assert!(s.truncated);
+        assert_eq!(s.line_count, None);
     }
 
     #[test]
@@ -479,5 +795,335 @@ mod tests {
         assert!(!has_foreign_permission_hook_cached_at(&cfg, &proj, t1));
         let t2 = t0 + Duration::from_secs(6);
         assert!(has_foreign_permission_hook_cached_at(&cfg, &proj, t2));
+    }
+
+    // ---- hub ----
+
+    type Events = Arc<Mutex<Vec<PermissionEvent>>>;
+
+    fn hub() -> (PermissionHub, Events) {
+        let events: Events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let h = PermissionHub::new(move |e| sink.lock().unwrap().push(e));
+        (h, events)
+    }
+
+    fn summ() -> PermissionSummary {
+        plain("x", None)
+    }
+
+    fn hold(
+        h: &PermissionHub,
+        sid: u64,
+        tool: &str,
+        input: Value,
+        t: Instant,
+    ) -> (String, mpsc::Receiver<Outcome>) {
+        h.hold(sid, tool, input, summ(), t).expect("held")
+    }
+
+    fn resolved(events: &Events) -> Vec<(String, ResolvedBy)> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                PermissionEvent::Resolved { request_id, by } => Some((request_id.clone(), *by)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hold_requires_attach() {
+        let (h, events) = hub();
+        let t = Instant::now();
+        assert!(h.hold(1, "Bash", json!({}), summ(), t).is_none());
+        assert!(events.lock().unwrap().is_empty());
+        h.attach();
+        assert!(h.is_attached());
+        assert!(h.hold(1, "Bash", json!({}), summ(), t).is_some());
+    }
+
+    #[test]
+    fn hold_emits_added_and_pending_lists_it() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, _rx) = hold(&h, 7, "Bash", json!({"command":"ls"}), Instant::now());
+        let p = h.pending();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].request_id, id);
+        assert_eq!(p[0].session_id, 7);
+        assert_eq!(p[0].tool_name, "Bash");
+        assert!(p[0].received_at > 1_700_000_000_000);
+        assert!(h.has_pending(7));
+        assert!(!h.has_pending(8));
+        let ev = events.lock().unwrap();
+        assert_eq!(ev.len(), 1);
+        match &ev[0] {
+            PermissionEvent::Added { request } => assert_eq!(request.request_id, id),
+            _ => panic!("expected Added"),
+        }
+    }
+
+    #[test]
+    fn answer_allow_sends_decision_json() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        assert!(h.answer(&id, Decision::Allow));
+        match rx.try_recv().unwrap() {
+            Outcome::Decision(j) => assert_eq!(j, decision_json(&Decision::Allow)),
+            _ => panic!("expected a decision"),
+        }
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Gitwand)]);
+        assert!(h.pending().is_empty());
+    }
+
+    #[test]
+    fn answer_twice_is_not_pending() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        assert!(h.answer(&id, Decision::Deny("no".into())));
+        assert!(!h.answer(&id, Decision::Allow));
+        assert!(!h.answer("nope", Decision::Allow));
+        assert!(matches!(rx.try_recv().unwrap(), Outcome::Decision(_)));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(resolved(&events).len(), 1);
+    }
+
+    #[test]
+    fn answer_with_dropped_receiver_still_counts() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        drop(rx);
+        assert!(h.answer(&id, Decision::Allow));
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Gitwand)]);
+    }
+
+    #[test]
+    fn post_tool_use_closes_only_the_identical_call() {
+        let (h, events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let (_a, rx_a) = hold(&h, 1, "Bash", json!({"command":"rm x"}), t);
+        let (b, rx_b) = hold(&h, 1, "Bash", json!({"command":"ls"}), t);
+        let other = json!({"command":"echo"});
+        h.on_event(1, "PostToolUse", Some(("Bash", &other)));
+        assert!(resolved(&events).is_empty());
+        let ls = json!({"command":"ls"});
+        h.on_event(1, "PostToolUse", Some(("Read", &ls)));
+        assert!(resolved(&events).is_empty());
+        h.on_event(1, "PostToolUse", Some(("Bash", &ls)));
+        assert_eq!(resolved(&events), vec![(b, ResolvedBy::Terminal)]);
+        assert!(matches!(rx_b.try_recv().unwrap(), Outcome::NoDecision));
+        assert!(rx_a.try_recv().is_err());
+        assert_eq!(h.pending().len(), 1);
+    }
+
+    #[test]
+    fn post_tool_use_closes_the_oldest_of_two_identical_calls() {
+        let (h, _events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let (a, _ra) = hold(&h, 1, "Bash", json!({"command":"ls"}), t);
+        let (b, _rb) = hold(&h, 1, "Bash", json!({"command":"ls"}), t);
+        h.on_event(1, "PostToolUse", Some(("Bash", &json!({"command":"ls"}))));
+        let p = h.pending();
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].request_id, b);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn stop_closes_all_of_the_session_only() {
+        for ev_name in ["UserPromptSubmit", "Stop", "SessionEnd"] {
+            let (h, events) = hub();
+            h.attach();
+            let t = Instant::now();
+            let (a, ra) = hold(&h, 1, "Bash", json!({"c":1}), t);
+            let (b, _rb) = hold(&h, 1, "Edit", json!({"c":2}), t);
+            let (c, _rc) = hold(&h, 2, "Bash", json!({"c":1}), t);
+            h.on_event(1, ev_name, None);
+            assert_eq!(
+                resolved(&events),
+                vec![(a, ResolvedBy::Terminal), (b, ResolvedBy::Terminal)],
+                "{ev_name}"
+            );
+            assert!(matches!(ra.try_recv().unwrap(), Outcome::NoDecision));
+            let p = h.pending();
+            assert_eq!(p.len(), 1);
+            assert_eq!(p[0].request_id, c);
+        }
+    }
+
+    #[test]
+    fn unrelated_events_close_nothing() {
+        let (h, events) = hub();
+        h.attach();
+        hold(&h, 1, "Bash", json!({}), Instant::now());
+        h.on_event(1, "PostToolUse", None);
+        h.on_event(1, "Notification", None);
+        assert!(resolved(&events).is_empty());
+    }
+
+    #[test]
+    fn client_gone_sends_nothing() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        h.client_gone(&id);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(resolved(&events), vec![(id.clone(), ResolvedBy::Terminal)]);
+        assert!(!h.answer(&id, Decision::Allow));
+    }
+
+    #[test]
+    fn session_exited() {
+        let (h, events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let (a, ra) = hold(&h, 1, "Bash", json!({}), t);
+        let (_b, _rb) = hold(&h, 2, "Bash", json!({}), t);
+        h.session_exited(1);
+        assert!(matches!(ra.try_recv().unwrap(), Outcome::NoDecision));
+        assert_eq!(resolved(&events), vec![(a, ResolvedBy::Exited)]);
+        assert_eq!(h.pending().len(), 1);
+    }
+
+    #[test]
+    fn hold_expires_after_3600s() {
+        let (h, events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), t);
+        h.tick(t + Duration::from_secs(3599));
+        assert!(resolved(&events).is_empty());
+        h.tick(t + Duration::from_secs(3600));
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Timeout)]);
+        assert!(matches!(rx.try_recv().unwrap(), Outcome::NoDecision));
+        assert!(h.pending().is_empty());
+    }
+
+    #[test]
+    fn detach_grace() {
+        let t = Instant::now();
+        let (h, events) = hub();
+        h.attach();
+        let (_id, _rx) = hold(&h, 1, "Bash", json!({}), t);
+        h.detach(t);
+        assert!(!h.is_attached());
+        h.tick(t + Duration::from_secs(29));
+        assert!(resolved(&events).is_empty());
+        h.attach();
+        h.tick(t + Duration::from_secs(40));
+        assert!(resolved(&events).is_empty());
+        assert_eq!(h.pending().len(), 1);
+
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold(&h, 1, "Bash", json!({}), t);
+        h.detach(t);
+        h.tick(t + Duration::from_secs(30));
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Detached)]);
+        assert!(matches!(rx.try_recv().unwrap(), Outcome::NoDecision));
+        assert!(!h.is_attached());
+    }
+
+    #[test]
+    fn second_detach_keeps_the_first_time() {
+        let t = Instant::now();
+        let (h, events) = hub();
+        h.attach();
+        hold(&h, 1, "Bash", json!({}), t);
+        h.detach(t);
+        h.detach(t + Duration::from_secs(20));
+        h.tick(t + Duration::from_secs(30));
+        assert_eq!(resolved(&events).len(), 1);
+    }
+
+    #[test]
+    fn cap_is_16() {
+        let (h, _events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let mut keep = Vec::new();
+        for i in 0..16 {
+            keep.push(hold(&h, 1, "Bash", json!({ "i": i }), t));
+        }
+        assert!(h.hold(1, "Bash", json!({}), summ(), t).is_none());
+        let (id, _) = &keep[0];
+        assert!(h.answer(id, Decision::Allow));
+        assert!(h.hold(1, "Bash", json!({}), summ(), t).is_some());
+    }
+
+    #[test]
+    fn request_id_is_32_hex_and_unique() {
+        let (h, _events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let (a, _ra) = hold(&h, 1, "Bash", json!({}), t);
+        let (b, _rb) = hold(&h, 1, "Bash", json!({}), t);
+        for id in [&a, &b] {
+            assert_eq!(id.len(), 32);
+            assert!(id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+        }
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn event_serializes() {
+        let req = PermissionRequestInfo {
+            request_id: "ab".into(),
+            session_id: 3,
+            tool_name: "Bash".into(),
+            summary: PermissionSummary {
+                text: "ls".into(),
+                detail: None,
+                truncated: false,
+                line_count: None,
+            },
+            received_at: 12,
+        };
+        assert_eq!(
+            serde_json::to_string(&PermissionEvent::Added { request: req }).unwrap(),
+            r#"{"kind":"added","request":{"requestId":"ab","sessionId":3,"toolName":"Bash","summary":{"text":"ls","detail":null,"truncated":false,"lineCount":null},"receivedAt":12}}"#
+        );
+        for (by, s) in [
+            (ResolvedBy::Gitwand, "gitwand"),
+            (ResolvedBy::Terminal, "terminal"),
+            (ResolvedBy::Exited, "exited"),
+            (ResolvedBy::Timeout, "timeout"),
+            (ResolvedBy::Detached, "detached"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&PermissionEvent::Resolved {
+                    request_id: "ab".into(),
+                    by
+                })
+                .unwrap(),
+                format!(r#"{{"kind":"resolved","requestId":"ab","by":"{s}"}}"#)
+            );
+        }
+    }
+
+    #[test]
+    fn sink_may_call_back_into_the_hub() {
+        let slot: Arc<OnceLock<Arc<PermissionHub>>> = Arc::new(OnceLock::new());
+        let seen = Arc::new(AtomicUsize::new(0));
+        let (slot2, seen2) = (slot.clone(), seen.clone());
+        let h = Arc::new(PermissionHub::new(move |_e| {
+            if let Some(h) = slot2.get() {
+                let _ = h.pending();
+                seen2.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        let _ = slot.set(h.clone());
+        h.attach();
+        let (id, _rx) = hold(&h, 1, "Bash", json!({}), Instant::now());
+        h.answer(&id, Decision::Allow);
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
     }
 }
