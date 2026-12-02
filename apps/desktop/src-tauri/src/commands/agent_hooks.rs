@@ -211,20 +211,24 @@ fn read_before(
     buf: &mut [u8],
     deadline: Instant,
 ) -> Result<usize, ReadEnd> {
-    let remaining = deadline
-        .checked_duration_since(Instant::now())
-        .filter(|d| !d.is_zero())
-        .ok_or(ReadEnd::Timeout)?;
-    stream
-        .set_read_timeout(Some(remaining))
-        .map_err(|_| ReadEnd::Closed)?;
-    match stream.read(buf) {
-        Ok(0) => Err(ReadEnd::Closed),
-        Ok(n) => Ok(n),
-        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            Err(ReadEnd::Timeout)
-        }
-        Err(_) => Err(ReadEnd::Closed),
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or(ReadEnd::Timeout)?;
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(|_| ReadEnd::Closed)?;
+        return match stream.read(buf) {
+            Ok(0) => Err(ReadEnd::Closed),
+            Ok(n) => Ok(n),
+            // A signal interrupted the read: try again, still within the deadline.
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                Err(ReadEnd::Timeout)
+            }
+            Err(_) => Err(ReadEnd::Closed),
+        };
     }
 }
 
@@ -255,10 +259,8 @@ fn process(
         if buf.len() > MAX_HEADERS {
             return Err("431 Request Header Fields Too Large".into());
         }
-        match read_before(stream, &mut chunk, deadline) {
-            Err(end) => return Err(end.into()),
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-        }
+        let n = read_before(stream, &mut chunk, deadline)?;
+        buf.extend_from_slice(&chunk[..n]);
     };
     let head =
         std::str::from_utf8(&buf[..head_end]).map_err(|_| Rejected::from("400 Bad Request"))?;
@@ -315,10 +317,8 @@ fn process(
         body.truncate(len);
     }
     while body.len() < len {
-        match read_before(stream, &mut chunk, deadline) {
-            Err(end) => return Err(end.into()),
-            Ok(n) => body.extend_from_slice(&chunk[..n.min(len - body.len())]),
-        }
+        let n = read_before(stream, &mut chunk, deadline)?;
+        body.extend_from_slice(&chunk[..n.min(len - body.len())]);
     }
     let value: serde_json::Value =
         serde_json::from_slice(&body).map_err(|_| Rejected::from("400 Bad Request"))?;
