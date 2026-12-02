@@ -5,7 +5,10 @@
 //! touched, every other key and hook keeps its value and its position, a file
 //! that does not parse is never rewritten, and writes are atomic (temp file +
 //! rename, through a symlink when `settings.json` is one) with a backup of the
-//! previous bytes next to it.
+//! previous bytes next to it (owner-only, like the file).
+//!
+//! Known, accepted: the file is re-pretty-printed on write, integers beyond
+//! u64 / exotic float formatting are normalised, and duplicate keys collapse.
 
 use super::agent_hooks::HOOK_EVENTS;
 use serde::Serialize;
@@ -18,11 +21,11 @@ const BACKUP: &str = "settings.json.gitwand-bak";
 const TMP_SUFFIX: &str = ".gitwand-tmp";
 
 /// The one command string used for the per-launch injection and the global
-/// install. It exits 0 always, prints nothing, and does nothing outside a
-/// GitWand terminal (no `GITWAND_HOOK_URL`).
+/// install. It exits 0 always, prints nothing, and outside a GitWand terminal
+/// (no `GITWAND_HOOK_URL`) only drains stdin, so Claude never gets an EPIPE.
 pub(crate) fn hook_command(event: &str) -> String {
     format!(
-        r#"[ -n "$GITWAND_HOOK_URL" ] && curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" --data-binary @- ; exit 0 {MARKER}"#
+        r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: {event}" --data-binary @- ; else cat >/dev/null; fi; exit 0 {MARKER}"#
     )
 }
 
@@ -107,6 +110,7 @@ fn load(path: &Path) -> Loaded {
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return Loaded::Unreadable;
     };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim().is_empty() {
         return Loaded::Doc {
             bytes,
@@ -159,9 +163,11 @@ fn state_of(root: &Map<String, Value>) -> HooksState {
     if marked.is_empty() {
         return HooksState::Absent;
     }
+    // Whole group, matcher and timeout included, not only the command.
     let current = HOOK_EVENTS.iter().all(|e| {
-        let mine: Vec<_> = marked.iter().filter(|(ev, _)| ev == e).collect();
-        mine.len() == 1 && mine[0].1 == hook_command(e)
+        let one = marked.iter().filter(|(ev, _)| ev == e).count() == 1;
+        let groups = root["hooks"][*e].as_array();
+        one && groups.is_some_and(|g| g.contains(&gitwand_group(e)))
     }) && marked
         .iter()
         .all(|(ev, _)| HOOK_EVENTS.contains(&ev.as_str()));
@@ -240,12 +246,55 @@ pub(crate) fn status_in(dir: &Path) -> ClaudeHooksStatus {
     status(dir, state)
 }
 
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
+/// Creates `path` fresh (a symlink or file already there is removed, never
+/// written through) with the owner-only mode, fills it, then gives it `mode`.
+fn write_private(path: &Path, bytes: &[u8], mode_of: Option<&Path>) -> std::io::Result<()> {
+    use std::io::Write;
+    if std::fs::symlink_metadata(path).is_ok() {
+        std::fs::remove_file(path)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    if let Some(src) = mode_of {
+        if let Ok(meta) = std::fs::metadata(src) {
+            let _ = std::fs::set_permissions(path, meta.permissions());
+        }
+    }
+    Ok(())
+}
+
+/// Whether the target still holds exactly the bytes we loaded (`None`: still
+/// absent). Checked right before the rename so a concurrent edit is not lost.
+fn unchanged_since(target: &Path, previous: Option<&[u8]>) -> bool {
+    match (std::fs::read(target), previous) {
+        (Ok(now), Some(before)) => now == before,
+        (Err(e), None) => e.kind() == std::io::ErrorKind::NotFound,
+        _ => false,
+    }
+}
+
 /// Backup, then temp file + rename over the real target (a symlinked
 /// `settings.json` stays a symlink; the file it points to is replaced).
 fn write_settings(
     dir: &Path,
     previous: Option<&[u8]>,
     root: &Map<String, Value>,
+) -> Result<(), String> {
+    write_settings_with(dir, previous, root, || {})
+}
+
+fn write_settings_with(
+    dir: &Path,
+    previous: Option<&[u8]>,
+    root: &Map<String, Value>,
+    before_rename: impl FnOnce(),
 ) -> Result<(), String> {
     let link = dir.join(SETTINGS);
     let target = match std::fs::symlink_metadata(&link) {
@@ -255,24 +304,35 @@ fn write_settings(
     };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     if let Some(bytes) = previous {
-        std::fs::write(dir.join(BACKUP), bytes)
+        write_private(&dir.join(BACKUP), bytes, Some(&target))
             .map_err(|e| format!("cannot write the backup: {e}"))?;
     }
-    let mut text = serde_json::to_string_pretty(root).map_err(|e| e.to_string())?;
-    text.push('\n');
+    let mut out = Vec::new();
+    if previous.is_some_and(|p| p.starts_with(BOM)) {
+        out.extend_from_slice(BOM);
+    }
+    out.extend(
+        serde_json::to_string_pretty(root)
+            .map_err(|e| e.to_string())?
+            .into_bytes(),
+    );
+    out.push(b'\n');
     let mut tmp = target.clone().into_os_string();
     tmp.push(TMP_SUFFIX);
     let tmp = PathBuf::from(tmp);
     let result = (|| {
-        std::fs::write(&tmp, text)?;
-        if let Ok(meta) = std::fs::metadata(&target) {
-            let _ = std::fs::set_permissions(&tmp, meta.permissions());
+        write_private(&tmp, &out, Some(&target)).map_err(|e| e.to_string())?;
+        before_rename();
+        if !unchanged_since(&target, previous) {
+            return Err(
+                "settings.json changed while GitWand was writing it; try again".to_string(),
+            );
         }
-        std::fs::rename(&tmp, &target)
+        std::fs::rename(&tmp, &target).map_err(|e| e.to_string())
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e.to_string());
+        return Err(e);
     }
     Ok(())
 }
@@ -333,7 +393,23 @@ mod tests {
     #[cfg(unix)]
     use std::time::{Duration, Instant};
 
-    fn temp_dir() -> PathBuf {
+    /// A temp directory removed when dropped.
+    struct TempDir(PathBuf);
+
+    impl std::ops::Deref for TempDir {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir() -> TempDir {
         static N: AtomicUsize = AtomicUsize::new(0);
         let d = std::env::temp_dir().join(format!(
             "gitwand-claude-hooks-{}-{}",
@@ -342,7 +418,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        TempDir(d)
     }
 
     fn write(dir: &Path, text: &str) {
@@ -370,10 +446,10 @@ mod tests {
     }
 
     #[test]
-    fn hook_command_is_the_specs_string() {
+    fn hook_command_is_the_global_constraints_string() {
         assert_eq!(
             hook_command("Stop"),
-            r#"[ -n "$GITWAND_HOOK_URL" ] && curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- ; exit 0 # gitwand-managed-hook"#
+            r#"if [ -n "$GITWAND_HOOK_URL" ]; then curl -s -m 2 -o /dev/null -X POST "$GITWAND_HOOK_URL" -H "Authorization: Bearer $GITWAND_HOOK_TOKEN" -H "X-GitWand-Session: $GITWAND_SESSION" -H "X-GitWand-Event: Stop" --data-binary @- ; else cat >/dev/null; fi; exit 0 # gitwand-managed-hook"#
         );
     }
 
@@ -406,7 +482,8 @@ mod tests {
 
     #[test]
     fn install_creates_a_missing_file() {
-        let d = temp_dir().join("fresh");
+        let t = temp_dir();
+        let d = t.join("fresh");
         assert_eq!(status_in(&d).state, HooksState::Absent);
         let st = install_in(&d).unwrap();
         assert_eq!(st.state, HooksState::Installed);
@@ -506,6 +583,95 @@ mod tests {
         assert_eq!(
             read_json(&d),
             json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}})
+        );
+    }
+
+    /// Intended: an empty array or object of the user's and an absent one mean
+    /// the same to Claude Code, so install then remove does not bring them back.
+    #[test]
+    fn install_then_remove_drops_a_users_empty_containers_by_design() {
+        let d = temp_dir();
+        write(&d, r#"{"model":"opus","hooks":{"SessionEnd":[]}}"#);
+        install_in(&d).unwrap();
+        remove_in(&d).unwrap();
+        assert_eq!(read_json(&d), json!({"model":"opus"}));
+        write(&d, r#"{"hooks":{}}"#);
+        install_in(&d).unwrap();
+        remove_in(&d).unwrap();
+        assert_eq!(read_json(&d), json!({}));
+    }
+
+    #[test]
+    fn a_changed_timeout_or_matcher_is_outdated() {
+        for edit in [
+            |h: &mut Value| h["Stop"][0]["hooks"][0]["timeout"] = json!(30),
+            |h: &mut Value| h["PreToolUse"][0]["matcher"] = json!("Bash"),
+        ] {
+            let d = temp_dir();
+            let mut hooks = gitwand_hooks();
+            edit(&mut hooks);
+            write(&d, &json!({ "hooks": hooks }).to_string());
+            assert_eq!(status_in(&d).state, HooksState::Outdated);
+            assert_eq!(install_in(&d).unwrap().state, HooksState::Installed);
+            assert_eq!(read_json(&d)["hooks"], gitwand_hooks());
+        }
+    }
+
+    #[test]
+    fn a_bom_file_is_read_and_keeps_its_bom() {
+        let d = temp_dir();
+        std::fs::write(d.join(SETTINGS), b"\xEF\xBB\xBF{\"model\":\"opus\"}").unwrap();
+        assert_eq!(status_in(&d).state, HooksState::Absent);
+        assert_eq!(install_in(&d).unwrap().state, HooksState::Installed);
+        let bytes = std::fs::read(d.join(SETTINGS)).unwrap();
+        assert!(bytes.starts_with(BOM));
+        let v: Value = serde_json::from_slice(&bytes[3..]).unwrap();
+        assert_eq!(v["model"], "opus");
+    }
+
+    #[test]
+    fn a_concurrent_edit_is_not_overwritten() {
+        let d = temp_dir();
+        write(&d, r#"{"model":"opus"}"#);
+        let Loaded::Doc { bytes, mut root } = load(&d.join(SETTINGS)) else {
+            panic!("readable")
+        };
+        add_gitwand(&mut root);
+        let err = write_settings_with(&d, Some(&bytes), &root, || {
+            write(&d, r#"{"model":"sonnet"}"#);
+        })
+        .unwrap_err();
+        assert!(err.contains("changed while GitWand was writing"));
+        assert_eq!(read(&d), r#"{"model":"sonnet"}"#);
+        assert!(leftovers(&d).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_backup_has_the_sources_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir();
+        write(&d, r#"{"env":{"KEY":"secret"}}"#);
+        std::fs::set_permissions(d.join(SETTINGS), std::fs::Permissions::from_mode(0o600)).unwrap();
+        install_in(&d).unwrap();
+        let mode = |n: &str| std::fs::metadata(d.join(n)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(BACKUP), 0o600);
+        assert_eq!(mode(SETTINGS), 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_backup_is_not_written_through() {
+        let d = temp_dir();
+        let victim = temp_dir();
+        std::fs::write(victim.join("v"), "keep").unwrap();
+        std::os::unix::fs::symlink(victim.join("v"), d.join(BACKUP)).unwrap();
+        write(&d, r#"{"model":"opus"}"#);
+        install_in(&d).unwrap();
+        assert_eq!(std::fs::read_to_string(victim.join("v")).unwrap(), "keep");
+        assert_eq!(
+            std::fs::read_to_string(d.join(BACKUP)).unwrap(),
+            r#"{"model":"opus"}"#
         );
     }
 
@@ -617,6 +783,28 @@ mod tests {
         assert!(out.status.success());
         assert!(out.stdout.is_empty());
         assert!(t.elapsed() < Duration::from_millis(500));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hook_command_drains_stdin_outside_gitwand() {
+        use std::io::Write;
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(hook_command("PostToolUse"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let payload = vec![b'x'; 200 * 1024];
+        stdin.write_all(&payload).expect("no EPIPE while writing");
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        assert!(out.stdout.is_empty());
     }
 
     #[cfg(unix)]
