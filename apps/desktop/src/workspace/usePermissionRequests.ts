@@ -24,25 +24,74 @@ export function startPermissionRequests(deps: {
   locate(sessionId: number): { scope: string; tabId: number } | null;
 }): PermissionRequestsApi {
   const raw = shallowRef<PermissionRequestInfo[]>([]);
-  // Resolved while the initial list was loading: it must not bring them back.
-  const resolvedEarly = new Set<string>();
-  let loaded = false;
   let stopped = false;
   let off: (() => void) | null = null;
 
+  const byAge = (a: PermissionRequestInfo, b: PermissionRequestInfo) => a.receivedAt - b.receivedAt;
+
+  // What the events said while a snapshot of the hub was in flight: the
+  // snapshot is older than they are, so they win over it.
+  let generation = 0;
+  let inflight = 0;
+  const resolvedMeanwhile = new Set<string>();
+  const addedMeanwhile = new Map<string, PermissionRequestInfo>();
+
   function add(info: PermissionRequestInfo): void {
     if (raw.value.some((r) => r.requestId === info.requestId)) return;
-    raw.value = [...raw.value, info].sort((a, b) => a.receivedAt - b.receivedAt);
+    raw.value = [...raw.value, info].sort(byAge);
   }
   function remove(requestId: string): void {
     if (!raw.value.some((r) => r.requestId === requestId)) return;
     raw.value = raw.value.filter((r) => r.requestId !== requestId);
   }
   function onEvent(e: PermissionEvent): void {
-    if (e.kind === "added") add(e.request);
-    else {
-      if (!loaded) resolvedEarly.add(e.requestId);
+    if (e.kind === "added") {
+      if (inflight > 0) {
+        resolvedMeanwhile.delete(e.request.requestId);
+        addedMeanwhile.set(e.request.requestId, e.request);
+      }
+      add(e.request);
+    } else {
+      if (inflight > 0) {
+        addedMeanwhile.delete(e.requestId);
+        resolvedMeanwhile.add(e.requestId);
+      }
       remove(e.requestId);
+    }
+  }
+
+  /**
+   * The one way a snapshot of the hub enters the list: snapshot, minus what
+   * was resolved and plus what was added while it was in flight, oldest first.
+   * `replace`: the list becomes exactly that (a re-sync, so a stale card cannot
+   * stay forever); otherwise the snapshot only completes the list (the start).
+   * A snapshot that is no longer the latest asked for is discarded.
+   */
+  async function loadSnapshot(replace: boolean): Promise<void> {
+    const mine = ++generation;
+    inflight++;
+    try {
+      const snapshot = await agentPermissionsPending();
+      if (mine !== generation || stopped) return;
+      const merged = new Map<string, PermissionRequestInfo>();
+      if (!replace) for (const r of raw.value) merged.set(r.requestId, r);
+      for (const r of snapshot) merged.set(r.requestId, r);
+      for (const [id, r] of addedMeanwhile) merged.set(id, r);
+      for (const id of resolvedMeanwhile) merged.delete(id);
+      raw.value = [...merged.values()].sort(byAge);
+    } finally {
+      if (--inflight === 0) {
+        resolvedMeanwhile.clear();
+        addedMeanwhile.clear();
+      }
+    }
+  }
+
+  async function resync(): Promise<void> {
+    try {
+      await loadSnapshot(true);
+    } catch (err) {
+      console.error("[agent-permissions] resync failed", err);
     }
   }
 
@@ -55,27 +104,11 @@ export function startPermissionRequests(deps: {
         return;
       }
       off = unsub;
-      const pending = await agentPermissionsPending();
-      for (const info of pending) if (!resolvedEarly.has(info.requestId)) add(info);
+      await loadSnapshot(false);
     } catch (err) {
       console.error("[agent-permissions] start failed", err);
-    } finally {
-      loaded = true;
-      resolvedEarly.clear();
     }
   })();
-
-  // The hub is the truth: after a click that found nothing pending (or failed)
-  // the list is replaced by its snapshot, so a stale card cannot stay forever
-  // (a hub that is gone, a dev SSE frame missed across a reconnect).
-  async function resync(): Promise<void> {
-    try {
-      const snapshot = await agentPermissionsPending();
-      raw.value = [...snapshot].sort((a, b) => a.receivedAt - b.receivedAt);
-    } catch (err) {
-      console.error("[agent-permissions] resync failed", err);
-    }
-  }
 
   const list = computed<PendingRequest[]>(() =>
     raw.value.map((r) => {
@@ -94,6 +127,9 @@ export function startPermissionRequests(deps: {
         result = await agentPermissionAnswer(requestId, decision, reason);
       } catch (err) {
         console.error("[agent-permissions] answer failed", err);
+        // A call that failed although the answer landed drops the card without
+        // noteAnswered: the next hook event sets the tab's status. Keeping a
+        // card the hub no longer holds would be worse.
         await resync();
         return "error";
       }

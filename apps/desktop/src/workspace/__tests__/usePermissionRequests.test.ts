@@ -10,6 +10,10 @@ const h = vi.hoisted(() => ({
   off: vi.fn(),
   answer: vi.fn(async (..._args: unknown[]): Promise<string> => "answered"),
   noteAnswered: vi.fn(),
+  pendingFn: vi.fn(async (): Promise<unknown[]> => {
+    if (h.pendingFails) throw new Error("hub gone");
+    return h.pendingGate ? h.pendingGate : h.pending;
+  }),
   pendingGate: null as Promise<unknown[]> | null,
   pendingFails: false,
   subscribeGate: null as Promise<() => void> | null,
@@ -17,10 +21,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../../utils/backend-agent", () => ({
   agentPermissionsAttach: h.attach,
   agentPermissionsDetach: h.detach,
-  agentPermissionsPending: vi.fn(async () => {
-    if (h.pendingFails) throw new Error("hub gone");
-    return h.pendingGate ? h.pendingGate : h.pending;
-  }),
+  agentPermissionsPending: h.pendingFn,
   agentPermissionAnswer: h.answer,
   onAgentPermission: vi.fn(async (cb: (e: unknown) => void) => {
     h.cbs.push(cb);
@@ -49,6 +50,9 @@ describe("usePermissionRequests", () => {
     vi.clearAllMocks();
     h.cbs.length = 0;
     h.pending = [];
+    h.pendingGate = null;
+    h.pendingFails = false;
+    h.subscribeGate = null;
     for (const k of Object.keys(tabs)) delete tabs[Number(k)];
     tabs[3] = { scope: "s", tabId: 7 };
   });
@@ -174,17 +178,75 @@ describe("usePermissionRequests", () => {
     api.stop();
   });
 
-  it("stop before start finishes unsubscribes and detaches", async () => {
+  it("stop before start finishes: the late snapshot and events change nothing", async () => {
     let release!: (v: unknown[]) => void;
     h.pendingGate = new Promise<unknown[]>((r) => (release = r));
     const api = startPermissionRequests({ locate });
     await flush();
     api.stop();
-    release([]);
+    expect(h.off).toHaveBeenCalledTimes(1);
+    expect(h.detach).toHaveBeenCalledTimes(1);
+    release([req("a", 3, 10)]);
     await flush();
-    expect(h.off).toHaveBeenCalled();
-    expect(h.detach).toHaveBeenCalled();
+    expect(api.list.value).toEqual([]);
+    expect(h.attach).toHaveBeenCalledTimes(1);
+    expect(h.detach).toHaveBeenCalledTimes(1);
+    api.stop();
+    expect(h.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it("a resolved during a re-sync is not resurrected by the older snapshot", async () => {
+    h.answer.mockResolvedValueOnce("notPending");
+    const api = startPermissionRequests({ locate });
+    await flush();
+    emit({ kind: "added", request: req("a", 3, 10) });
+    emit({ kind: "added", request: req("b", 3, 20) });
+    let release!: (v: unknown[]) => void;
+    h.pendingGate = new Promise<unknown[]>((r) => (release = r));
+    const answering = api.answer("a", "allow");
+    await flush();
+    emit({ kind: "resolved", requestId: "b", by: "terminal" });
+    release([req("a", 3, 10), req("b", 3, 20)]);
+    await answering;
+    expect(api.list.value.map((r) => r.requestId)).toEqual(["a"]);
+    api.stop();
+  });
+
+  it("an added during a re-sync is not lost", async () => {
+    h.answer.mockResolvedValueOnce("notPending");
+    const api = startPermissionRequests({ locate });
+    await flush();
+    emit({ kind: "added", request: req("a", 3, 10) });
+    let release!: (v: unknown[]) => void;
+    h.pendingGate = new Promise<unknown[]>((r) => (release = r));
+    const answering = api.answer("a", "allow");
+    await flush();
+    emit({ kind: "added", request: req("c", 3, 5) });
+    release([req("a", 3, 10)]);
+    await answering;
+    expect(api.list.value.map((r) => r.requestId)).toEqual(["c", "a"]);
+    api.stop();
+  });
+
+  it("an older concurrent re-sync that finishes last is discarded", async () => {
+    h.answer.mockResolvedValue("notPending");
+    const api = startPermissionRequests({ locate });
+    await flush();
+    emit({ kind: "added", request: req("a", 3, 10) });
+    const releases: Array<(v: unknown[]) => void> = [];
     h.pendingGate = null;
+    const spy = h.pendingFn;
+    spy.mockImplementation(() => new Promise<unknown[]>((r) => releases.push(r)));
+    const first = api.answer("x", "allow");
+    await flush();
+    const second = api.answer("y", "allow");
+    await flush();
+    releases[1]([req("b", 3, 20)]); // the latest one answers first
+    releases[0]([req("a", 3, 10)]); // the older one must not overwrite it
+    await Promise.all([first, second]);
+    expect(api.list.value.map((r) => r.requestId)).toEqual(["b"]);
+    spy.mockImplementation(async () => h.pending);
+    api.stop();
   });
 
   it("stop before the subscription resolves still unsubscribes", async () => {
