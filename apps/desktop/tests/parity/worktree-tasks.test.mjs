@@ -50,7 +50,7 @@ function seed(cwd, text) {
 const CLOCK_WINDOW = 120;
 
 /** Pure. A clock read during the run: within `CLOCK_WINDOW` of `now` (seconds). */
-const isRunClock =(v, now) => typeof v === "number" && Math.abs(v - now) <= CLOCK_WINDOW;
+const isRunClock = (v, now) => typeof v === "number" && Math.abs(v - now) <= CLOCK_WINDOW;
 
 /**
  * Replaces the repo path, generated ids and the clocks read during the run
@@ -185,6 +185,20 @@ describe("parity: tasks-sync", () => {
     const at = (p) => rust.tasks.filter((t) => t.path === p);
     expect(at("<R>.wt/a").map((t) => [t.id, t.state])).toEqual([["ka", "archived"], ["<new>", "active"]]);
     expect(at("<R>.wt/b").map((t) => t.id)).toEqual(["kb"]);
+  });
+
+  it("keeps one active entry per path: the named one, else the oldest", async () => {
+    const seedTemplate = JSON.stringify({
+      version: 1,
+      tasks: [
+        { id: "a-old", path: "<R>.wt/a", name: null, state: "active", createdAt: 2 },
+        { id: "a-named", path: "<R>.wt/a", name: "A", state: "active", createdAt: 9 },
+        { id: "b-late", path: "<R>.wt/b", name: null, state: "active", createdAt: 7 },
+        { id: "b-old", path: "<R>.wt/b", name: null, state: "active", createdAt: 3 },
+      ],
+    });
+    const { rust } = await check({ template: seedTemplate, listing: all });
+    expect(rust.tasks.filter((t) => t.id !== "<new>").map((t) => t.id)).toEqual(["a-named", "b-old"]);
   });
 
   it("a seeded timestamp far from now is compared as it is, not as a clock", async () => {

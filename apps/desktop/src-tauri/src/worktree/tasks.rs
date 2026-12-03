@@ -68,14 +68,89 @@ fn file(common: &Path) -> PathBuf {
 }
 
 /// `gitwand/tasks.lock`, held by the process writing the registry: a file
-/// created exclusively and removed when done (the dev server uses the same
-/// protocol, so `dev:web` and the app can share a repository).
-struct FileLock(PathBuf);
+/// holding its owner's token (`<pid> <random>`), made whole at once (a hard
+/// link of a filled temp file, which fails if the lock exists), and removed
+/// only by its owner. The dev server uses the same protocol, so `dev:web` and
+/// the app can share a repository.
+struct FileLock {
+    path: PathBuf,
+    token: String,
+}
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        release(&self.path, &self.token);
     }
+}
+
+/// Moves the lock at `path` aside under a name of our own: one atomic step,
+/// so of two processes doing it to the same file only one gets it.
+fn claim(path: &Path) -> Option<PathBuf> {
+    let aside = path.with_extension(format!("lock.{}.claim", new_id()));
+    std::fs::rename(path, &aside).ok().map(|_| aside)
+}
+
+/// Gives a claimed file back as the lock, unless a lock exists again (never
+/// clobbers one), then drops the claim.
+fn give_back(aside: &Path, path: &Path) {
+    let _ = std::fs::hard_link(aside, path);
+    let _ = std::fs::remove_file(aside);
+}
+
+/// Removes the lock only if it still holds `token`: a holder that outlived
+/// the stale delay never removes the lock its successor took.
+fn release(path: &Path, token: &str) {
+    if let Some(aside) = claim(path) {
+        if std::fs::read_to_string(&aside).is_ok_and(|t| t == token) {
+            let _ = std::fs::remove_file(&aside);
+        } else {
+            give_back(&aside, path);
+        }
+    }
+}
+
+fn older_than(path: &Path, stale: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age > stale)
+}
+
+/// Drops a stale lock, one contender at a time: under `tasks.lock.takeover`
+/// (held for microseconds; itself dropped once stale), the lock is checked
+/// stale again and removed only if what was moved aside is that same stale
+/// lock, else given back. Without this, two contenders judging one dead lock
+/// stale could each remove what the other then created.
+fn take_over(path: &Path, stale: Duration) {
+    let guard = path.with_extension("lock.takeover");
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&guard)
+    {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if older_than(&guard, stale) {
+                let _ = std::fs::remove_file(&guard);
+            }
+            return;
+        }
+        Err(_) => return,
+    }
+    if older_than(path, stale) {
+        if let Ok(seen) = std::fs::read_to_string(path) {
+            if let Some(aside) = claim(path) {
+                let same = std::fs::read_to_string(&aside).is_ok_and(|t| t == seen);
+                if same && older_than(&aside, stale) {
+                    let _ = std::fs::remove_file(&aside);
+                } else {
+                    give_back(&aside, path);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&guard);
 }
 
 fn acquire(path: &Path, wait: Duration, stale: Duration) -> Result<FileLock, String> {
@@ -83,39 +158,39 @@ fn acquire(path: &Path, wait: Duration, stale: Duration) -> Result<FileLock, Str
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
+    let token = format!("{} {}", std::process::id(), new_id());
+    let tmp = path.with_extension(format!("lock.{}.tmp", new_id()));
+    std::fs::write(&tmp, &token).map_err(|e| format!("cannot lock {}: {e}", path.display()))?;
     let start = Instant::now();
-    loop {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
-            Ok(mut f) => {
-                use std::io::Write;
-                let _ = write!(f, "{}", std::process::id());
-                return Ok(FileLock(path.to_path_buf()));
+    let result = loop {
+        match std::fs::hard_link(&tmp, path) {
+            Ok(()) => {
+                break Ok(FileLock {
+                    path: path.to_path_buf(),
+                    token: token.clone(),
+                })
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let old = std::fs::metadata(path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|m| m.elapsed().ok())
-                    .is_some_and(|age| age > stale);
-                if old {
-                    let _ = std::fs::remove_file(path);
-                    continue;
+                if older_than(path, stale) {
+                    take_over(path, stale);
+                    if !path.exists() {
+                        continue;
+                    }
                 }
+                // Also while another contender takes a stale lock over.
                 if start.elapsed() >= wait {
-                    return Err(format!(
+                    break Err(format!(
                         "the task registry is busy: {} is held by another process",
                         path.display()
                     ));
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(e) => return Err(format!("cannot lock {}: {e}", path.display())),
+            Err(e) => break Err(format!("cannot lock {}: {e}", path.display())),
         }
-    }
+    };
+    let _ = std::fs::remove_file(&tmp);
+    result
 }
 
 fn lock_registry(common: &Path) -> Result<FileLock, String> {
@@ -253,6 +328,37 @@ fn cap_archived(entries: &mut Vec<TaskEntry>) {
     });
 }
 
+/// One active entry per path: of several (left by a race), the named one is
+/// kept, else the oldest (`created_at`, then the first listed). Archived
+/// entries are untouched; the order of what stays is kept.
+fn dedupe_active(entries: Vec<TaskEntry>) -> Vec<TaskEntry> {
+    let keys: Vec<String> = entries.iter().map(|e| key(&e.path)).collect();
+    let mut best: std::collections::HashMap<&str, usize> = Default::default();
+    for (i, e) in entries.iter().enumerate() {
+        if e.state != TaskState::Active {
+            continue;
+        }
+        let rank = |j: usize| (entries[j].name.is_none(), entries[j].created_at, j);
+        best.entry(keys[i].as_str())
+            .and_modify(|b| {
+                if rank(i) < rank(*b) {
+                    *b = i;
+                }
+            })
+            .or_insert(i);
+    }
+    let keep: Vec<bool> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| e.state != TaskState::Active || best.get(keys[i].as_str()) == Some(&i))
+        .collect();
+    entries
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(e, k)| k.then_some(e))
+        .collect()
+}
+
 /// Pure: lines the registry up with the worktrees `git` lists.
 pub(crate) fn reconcile(entries: &mut Vec<TaskEntry>, listed: &[String], now: u64) {
     let listed_keys: Vec<String> = listed.iter().map(|p| key(p)).collect();
@@ -271,7 +377,7 @@ pub(crate) fn reconcile(entries: &mut Vec<TaskEntry>, listed: &[String], now: u6
             kept.push(e);
         }
     }
-    *entries = kept;
+    *entries = dedupe_active(kept);
     for (path, k) in listed.iter().zip(listed_keys) {
         if known.contains(&k) {
             continue;
@@ -405,7 +511,18 @@ pub(crate) fn unarchive(common: &Path, done: &Archived) -> Result<(), String> {
             return Ok((false, ()));
         };
         match &done.before {
-            Some(before) => tasks[i] = before.clone(),
+            Some(before) => {
+                tasks[i] = before.clone();
+                // A sync while it was archived may have made a fresh active
+                // entry at that path: the original is back, that one goes.
+                if before.state == TaskState::Active {
+                    let k = key(&before.path);
+                    let id = before.id.clone();
+                    tasks.retain(|e| {
+                        e.id == id || e.state != TaskState::Active || key(&e.path) != k
+                    });
+                }
+            }
             None => {
                 tasks.remove(i);
             }
@@ -844,6 +961,106 @@ mod tests {
         assert_eq!(load(&common).unwrap().len(), 2);
         unarchive(&common, &made).unwrap();
         assert_eq!(load(&common).unwrap(), before);
+    }
+
+    #[test]
+    fn unarchive_drops_the_fresh_entry_a_sync_made_meanwhile() {
+        let (repo, common) = setup();
+        let a = dir(&repo, "a");
+        let all = sync(&common, &[s(&a)]).unwrap();
+        rename(&common, &all[0].id, Some("Keep".into())).unwrap();
+        let done = archive(&common, &a, true, Some("s".into())).unwrap();
+        // A refresh while the removal runs: the path is still listed.
+        assert_eq!(sync(&common, &[s(&a)]).unwrap().len(), 2);
+        unarchive(&common, &done).unwrap();
+        let after = load(&common).unwrap();
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert_eq!(after[0].id, all[0].id);
+        assert_eq!(after[0].name.as_deref(), Some("Keep"));
+    }
+
+    #[test]
+    fn sync_keeps_one_active_entry_per_path() {
+        let mut named = entry("/x", TaskState::Active, None);
+        named.created_at = 9;
+        named.name = Some("Named".into());
+        let older = entry("/x", TaskState::Active, None);
+        let oldest_unnamed = entry("/y", TaskState::Active, None);
+        let mut later_unnamed = entry("/y", TaskState::Active, None);
+        later_unnamed.created_at = 5;
+        let hidden = entry("/x", TaskState::Archived, Some(3));
+        let mut entries = vec![
+            older.clone(),
+            named.clone(),
+            hidden.clone(),
+            later_unnamed,
+            oldest_unnamed.clone(),
+        ];
+        reconcile(&mut entries, &["/x".into(), "/y".into()], 10);
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                named.id.as_str(),
+                hidden.id.as_str(),
+                oldest_unnamed.id.as_str()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_release_never_removes_a_successors_lock() {
+        let (_repo, common) = setup();
+        let lock = common.join("gitwand").join("tasks.lock");
+        let held = acquire(&lock, Duration::from_millis(50), Duration::from_secs(60)).unwrap();
+        // Taken over meanwhile (this holder outlived the stale delay).
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::write(&lock, "4242 successor").unwrap();
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), "4242 successor");
+        let left: Vec<String> = std::fs::read_dir(lock.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("tasks.lock."))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn contenders_for_a_stale_lock_hold_it_one_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let (_repo, common) = setup();
+        let lock = common.join("gitwand").join("tasks.lock");
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        std::fs::write(&lock, "1 dead").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&lock)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(120))
+            .unwrap();
+        let inside = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (lock, inside, most) = (lock.clone(), inside.clone(), most.clone());
+                std::thread::spawn(move || {
+                    let held =
+                        acquire(&lock, Duration::from_secs(10), Duration::from_secs(60)).unwrap();
+                    let n = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(n, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(5));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                    drop(held);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+        assert!(!lock.exists());
     }
 
     #[test]

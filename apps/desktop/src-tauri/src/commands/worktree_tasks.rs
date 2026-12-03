@@ -247,6 +247,36 @@ mod tests {
         assert_eq!(tasks::load(&common(&repo)).unwrap(), before);
     }
 
+    #[test]
+    fn a_sync_during_a_refused_removal_leaves_one_task() {
+        let repo = TempRepo::new();
+        let wt = make(&repo, "fix");
+        let c = common(&repo);
+        let before = tasks::load(&c).unwrap();
+        let listed = vec![
+            repo.path.to_string_lossy().to_string(),
+            wt.to_string_lossy().to_string(),
+        ];
+        // A refresh while the worktree is still listed, then the removal is refused.
+        let busy = |_: &Path| {
+            tasks::sync(&c, &listed).unwrap();
+            vec![crate::process_tree::ProcInfo {
+                pid: 1,
+                ppid: 0,
+                name: "vite".into(),
+            }]
+        };
+        assert!(remove_worktree(&repo.path, &wt, &RemoveOptions::default(), busy).is_err());
+        let after = tasks::load(&c).unwrap();
+        let at: Vec<_> = after
+            .iter()
+            .filter(|e| Path::new(&e.path) == wt.as_path())
+            .collect();
+        assert_eq!(at.len(), 1, "{after:?}");
+        assert_eq!(at[0].id, before[0].id);
+        assert_eq!(at[0].name.as_deref(), Some("fix"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_registry_failure_does_not_fail_the_removal() {

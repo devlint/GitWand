@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
 import { devCommonDir, devFindRecord, devListedWorktree, devListLinked } from "./dev-worktree-service.mjs";
 
@@ -164,11 +164,92 @@ export const LOCK_STALE_MS = 30_000;
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+/** Mirror of `tasks::claim`: the lock moved aside under a name of our own (one atomic step), or null. */
+function claimLock(path) {
+  const aside = `${path}.${newId()}.claim`;
+  try {
+    renameSync(path, aside);
+    return aside;
+  } catch {
+    return null;
+  }
+}
+
+/** Mirror of `tasks::give_back`: back as the lock unless one exists again (never clobbers). */
+function giveBack(aside, path) {
+  try { linkSync(aside, path); } catch { /* a lock exists again */ }
+  try { rmSync(aside, { force: true }); } catch { /* best effort */ }
+}
+
+const olderThan = (path, ms) => {
+  try {
+    return Date.now() - statSync(path).mtimeMs > ms;
+  } catch {
+    return false;
+  }
+};
+
 /**
- * Mirror of `tasks::acquire`: `gitwand/tasks.lock` created exclusively, removed
- * when done — the same protocol as the app, so `dev:web` and the desktop app
- * can write one repository's registry. A lock older than `staleMs` was left by
- * a writer that died: taken over. Returns the release function.
+ * Mirror of `tasks::take_over`: a stale lock dropped one contender at a time,
+ * under `tasks.lock.takeover`, and only if what was moved aside is that same
+ * stale lock (else given back).
+ */
+function takeOver(path, staleMs) {
+  const guard = `${path}.takeover`;
+  try {
+    writeFileSync(guard, "", { flag: "wx" });
+  } catch (e) {
+    if (e.code === "EEXIST" && olderThan(guard, staleMs)) {
+      try { rmSync(guard, { force: true }); } catch { /* best effort */ }
+    }
+    return;
+  }
+  try {
+    if (!olderThan(path, staleMs)) return;
+    let seen;
+    try {
+      seen = readFileSync(path, "utf-8");
+    } catch {
+      return;
+    }
+    const aside = claimLock(path);
+    if (aside === null) return;
+    let same = false;
+    try {
+      same = readFileSync(aside, "utf-8") === seen;
+    } catch {
+      /* unreadable: give it back */
+    }
+    if (same && olderThan(aside, staleMs)) {
+      try { rmSync(aside, { force: true }); } catch { /* best effort */ }
+    } else giveBack(aside, path);
+  } finally {
+    try { rmSync(guard, { force: true }); } catch { /* best effort */ }
+  }
+}
+
+/** Mirror of `tasks::release`: removed only while it still holds `token`. */
+function releaseLock(path, token) {
+  const aside = claimLock(path);
+  if (aside === null) return;
+  let mine = false;
+  try {
+    mine = readFileSync(aside, "utf-8") === token;
+  } catch {
+    /* unreadable: not ours to drop */
+  }
+  if (mine) {
+    try { rmSync(aside, { force: true }); } catch { /* best effort */ }
+  } else giveBack(aside, path);
+}
+
+/**
+ * Mirror of `tasks::acquire`: `gitwand/tasks.lock` holding its owner's token
+ * (`<pid> <random>`), made whole at once (a hard link of a filled temp file,
+ * which fails if the lock exists) and removed only by its owner — the same
+ * protocol as the app, so `dev:web` and the desktop app can write one
+ * repository's registry. A lock older than `staleMs` was left by a writer that
+ * died: one contender moves it aside and drops it. Returns the release function.
  */
 export function devAcquireTasksLock(path, waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS) {
   try {
@@ -176,34 +257,34 @@ export function devAcquireTasksLock(path, waitMs = LOCK_WAIT_MS, staleMs = LOCK_
   } catch (e) {
     throw new Error(`cannot create ${dirname(path)}: ${e.message}`);
   }
+  const token = `${process.pid} ${newId()}`;
+  const tmp = `${path}.${newId()}.tmp`;
+  try {
+    writeFileSync(tmp, token);
+  } catch (e) {
+    throw new Error(`cannot lock ${path}: ${e.message}`);
+  }
   const start = Date.now();
-  for (;;) {
-    let fd;
-    try {
-      fd = openSync(path, "wx");
-    } catch (e) {
-      if (e.code !== "EEXIST") throw new Error(`cannot lock ${path}: ${e.message}`);
-      let old = false;
+  try {
+    for (;;) {
       try {
-        old = Date.now() - statSync(path).mtimeMs > staleMs;
-      } catch {
-        /* gone meanwhile: try again */
+        linkSync(tmp, path);
+        return () => releaseLock(path, token);
+      } catch (e) {
+        if (e.code !== "EEXIST") throw new Error(`cannot lock ${path}: ${e.message}`);
       }
-      if (old) {
-        try { rmSync(path, { force: true }); } catch { /* another writer took it over */ }
-        continue;
+      if (olderThan(path, staleMs)) {
+        takeOver(path, staleMs);
+        if (!existsSync(path)) continue;
       }
+      // Also while another contender takes a stale lock over.
       if (Date.now() - start >= waitMs) {
         throw new Error(`the task registry is busy: ${path} is held by another process`);
       }
       pause(10);
-      continue;
     }
-    try { writeSync(fd, String(process.pid)); } catch { /* the pid is informative only */ }
-    closeSync(fd);
-    return () => {
-      try { rmSync(path, { force: true }); } catch { /* best effort */ }
-    };
+  } finally {
+    try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
   }
 }
 
@@ -247,6 +328,23 @@ const blank = (path, state, at) => ({
   dismissedPr: null,
 });
 
+/**
+ * Mirror of `tasks::dedupe_active`: one active entry per path — the named one,
+ * else the oldest (`createdAt`, then the first listed). Order kept.
+ */
+function dedupeActive(entries) {
+  const keys = entries.map((e) => key(e.path));
+  const rank = (j) => [entries[j].name === null ? 1 : 0, entries[j].createdAt, j];
+  const less = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  const best = new Map();
+  entries.forEach((e, i) => {
+    if (e.state !== "active") return;
+    const b = best.get(keys[i]);
+    if (b === undefined || less(rank(i), rank(b)) < 0) best.set(keys[i], i);
+  });
+  return entries.filter((e, i) => e.state !== "active" || best.get(keys[i]) === i);
+}
+
 /** Mirror of `tasks::reconcile` (pure on `entries`). */
 export function devTasksReconcile(entries, listed, now) {
   const listedKeys = listed.map(key);
@@ -262,7 +360,7 @@ export function devTasksReconcile(entries, listed, now) {
     }
   }
   entries.length = 0;
-  entries.push(...kept);
+  entries.push(...dedupeActive(kept));
   listed.forEach((path, i) => {
     const k = listedKeys[i];
     if (known.includes(k)) return;
@@ -334,8 +432,17 @@ export function devTasksUnarchive(common, done) {
   mutate(common, (tasks) => {
     const i = tasks.findIndex((t) => t.id === done.id);
     if (i < 0) return [false, undefined];
-    if (done.before) tasks[i] = structuredClone(done.before);
-    else tasks.splice(i, 1);
+    if (done.before) {
+      tasks[i] = structuredClone(done.before);
+      // A sync while it was archived may have made a fresh active entry at
+      // that path: the original is back, that one goes.
+      if (done.before.state === "active") {
+        const k = key(done.before.path);
+        const kept = tasks.filter((t) => t.id === done.before.id || t.state !== "active" || key(t.path) !== k);
+        tasks.length = 0;
+        tasks.push(...kept);
+      }
+    } else tasks.splice(i, 1);
     return [true, undefined];
   });
 }

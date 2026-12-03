@@ -21,6 +21,7 @@ import {
   devAcquireTasksLock,
   devAgentLock,
   devTasksArchiveRemoved,
+  devTasksUnarchive,
   devCleanupStaleLocks,
   devLostRace,
   devLockReason,
@@ -260,6 +261,49 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
     expect(devTasksLoad(common)[0].name).toBe("Taken");
     expect(existsSync(lock)).toBe(false);
     expect(readdirSync(join(common, "gitwand")).filter((n) => n.endsWith(".tmp"))).toEqual(["tasks.json.tmp"]);
+  });
+
+  it("a release never removes a successor's lock", () => {
+    const { common } = repo();
+    const lock = join(common, "gitwand", "tasks.lock");
+    const release = devAcquireTasksLock(lock);
+    // Taken over meanwhile (this holder outlived the stale delay).
+    rmSync(lock);
+    writeFileSync(lock, "4242 successor");
+    release();
+    expect(readFileSync(lock, "utf-8")).toBe("4242 successor");
+    expect(readdirSync(join(common, "gitwand")).filter((n) => n.startsWith("tasks.lock."))).toEqual([]);
+    // A holder that finds its own token removes it.
+    rmSync(lock);
+    devAcquireTasksLock(lock)();
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("a takeover in progress elsewhere is waited for, not raced", () => {
+    const { common } = repo();
+    const lock = join(common, "gitwand", "tasks.lock");
+    mkdirSync(dirname(lock), { recursive: true });
+    writeFileSync(lock, "1 dead");
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(lock, old, old);
+    // Another contender is taking it over: this one does not remove it itself.
+    writeFileSync(`${lock}.takeover`, "");
+    expect(() => devAcquireTasksLock(lock, 50)).toThrow(/busy|stale/);
+    expect(readFileSync(lock, "utf-8")).toBe("1 dead");
+    rmSync(`${lock}.takeover`);
+    devAcquireTasksLock(lock, 50)();
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("undoing an archive drops the fresh entry a sync made meanwhile", () => {
+    const { path, common } = repo();
+    const c = task(path, "fix");
+    const id = devTasksLoad(common)[0].id;
+    const done = devTasksArchiveRemoved(common, c.path, "s", true);
+    expect(devTasksSync(path, [path, c.path]).tasks.filter((t: { path: string }) => t.path === c.path)).toHaveLength(2);
+    devTasksUnarchive(common, done);
+    const at = devTasksLoad(common).filter((t: { path: string }) => t.path === c.path);
+    expect(at).toEqual([expect.objectContaining({ id, name: "fix", state: "active" })]);
   });
 
   it("a removed task cannot be restored", () => {
