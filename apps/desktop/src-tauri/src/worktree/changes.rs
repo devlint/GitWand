@@ -72,6 +72,20 @@ fn git_try(root: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, String> {
     Ok(out.status.success().then_some(out.stdout))
 }
 
+/// The subcommand of a git argument list, past global options: `-c <k=v>`
+/// pairs (the `PATCH_CONFIG` prefix) and flags like `--literal-pathspecs`.
+fn git_subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut it = args.iter().copied();
+    while let Some(a) = it.next() {
+        if a == "-c" {
+            it.next();
+        } else if !a.starts_with('-') {
+            return a;
+        }
+    }
+    ""
+}
+
 /// Runs git, `Err` carrying its trimmed stderr when it fails.
 fn git_run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = crate::git::git_cmd()
@@ -82,11 +96,7 @@ fn git_run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     if out.status.success() {
         Ok(out.stdout)
     } else {
-        let name = args
-            .iter()
-            .find(|a| !a.starts_with('-'))
-            .copied()
-            .unwrap_or("");
+        let name = git_subcommand(args);
         Err(format!(
             "git {name} failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
@@ -719,6 +729,30 @@ fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<Counts>
 mod tests {
     use super::*;
     use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn error_label_names_the_subcommand() {
+        let mut args = vec!["--literal-pathspecs"];
+        args.extend(crate::git::PATCH_CONFIG);
+        args.extend(["diff", "-M", "--no-color", "abc", "--", "f"]);
+        assert_eq!(git_subcommand(&args), "diff");
+        assert_eq!(git_subcommand(&["rev-parse", "--verify", "x"]), "rev-parse");
+        assert_eq!(git_subcommand(&["-c", "a=b"]), "");
+        let repo = TempRepo::new();
+        let e = git_run(
+            &repo.path,
+            &[
+                "--literal-pathspecs",
+                "-c",
+                "core.quotePath=false",
+                "cat-file",
+                "-p",
+                "deadbeef",
+            ],
+        )
+        .unwrap_err();
+        assert!(e.starts_with("git cat-file failed"), "{e}");
+    }
 
     fn on_branch(repo: &TempRepo, name: &str) {
         repo.git(&["checkout", "-q", "-b", name]);
