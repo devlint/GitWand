@@ -5,6 +5,7 @@ use super::{git_run, git_try, restored_base_file};
 use crate::commands::read::{repo_relative_path, truncate_diff_output};
 use crate::git::{git_cmd, parse::parse_diff_hunks, safe_repo_path, PATCH_CONFIG, PATCH_FLAGS};
 use crate::types::GitDiff;
+use std::ffi::OsStr;
 use std::path::Path;
 
 /// A full object id (SHA-1 or SHA-256). Anything else could be read by git as
@@ -26,10 +27,13 @@ fn guarded_rel(root: &Path, cwd: &str, path: &str) -> Result<String, String> {
 }
 
 /// What the header lines of a patch say that the hunk parser does not: a
-/// deletion, a rename, a binary change. Stops at the first hunk.
+/// deletion, an addition, a rename, a binary change. Hunk body lines always
+/// start with `+`, `-`, ` ` or `\`, so scanning the whole patch cannot be
+/// fooled by file content.
 #[derive(Default)]
 struct PatchHeader {
     deleted: bool,
+    added: bool,
     renamed: bool,
     binary: bool,
 }
@@ -37,11 +41,10 @@ struct PatchHeader {
 fn scan_header(patch: &str) -> PatchHeader {
     let mut h = PatchHeader::default();
     for line in patch.lines() {
-        if line.starts_with("@@") {
-            break;
-        }
         if line.starts_with("deleted file mode") {
             h.deleted = true;
+        } else if line.starts_with("new file mode") {
+            h.added = true;
         } else if line.starts_with("rename from ") {
             h.renamed = true;
         } else if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
@@ -49,6 +52,35 @@ fn scan_header(patch: &str) -> PatchHeader {
         }
     }
     h
+}
+
+/// `git diff --no-index <old> <new>` with the patch options pinned. Exit 1
+/// means "they differ"; a failure (an unreadable path, a directory) is exit
+/// 128, or exit 1 with nothing on stdout and a message on stderr.
+fn no_index_diff(root: &Path, old: &OsStr, new: &OsStr) -> Result<Vec<u8>, String> {
+    let out = git_cmd()
+        .arg("--literal-pathspecs")
+        .args(PATCH_CONFIG)
+        .args(["diff", "--no-index", "--no-textconv"])
+        .args(PATCH_FLAGS)
+        .arg("--")
+        .arg(old)
+        .arg(new)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("git diff: {e}"))?;
+    let failed = match out.status.code() {
+        Some(0) => false,
+        Some(1) => out.stdout.is_empty() && !out.stderr.is_empty(),
+        _ => true,
+    };
+    if failed {
+        return Err(format!(
+            "git diff failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
 }
 
 /// The diff of `path` between `merge_base` and the working tree (committed
@@ -74,7 +106,17 @@ pub(crate) fn task_file_diff_at(
     // Untracked: on disk but not in the index. A file gone from both (a
     // committed file the task deleted) is a deletion, diffed against the blob.
     let untracked = root.join(&git_path).symlink_metadata().is_ok()
-        && git_try(&root, &["ls-files", "--error-unmatch", "--", &git_path])?.is_none();
+        && git_try(
+            &root,
+            &[
+                "--literal-pathspecs",
+                "ls-files",
+                "--error-unmatch",
+                "--",
+                &git_path,
+            ],
+        )?
+        .is_none();
     // Deleted by a task commit, then recreated: the list shows it against its
     // blob at the merge-base, so the diff does too. The temp file only names
     // the old side; hunks carry no paths.
@@ -96,51 +138,47 @@ pub(crate) fn task_file_diff_at(
     };
     let raw: Vec<u8> = if restored {
         match &base_file {
-            // `--no-index` exits 1 when the files differ: only stdout matters.
-            Some((_dir, tmp)) => {
-                git_cmd()
-                    .args(PATCH_CONFIG)
-                    .args(["diff", "--no-index", "--no-textconv"])
-                    .args(PATCH_FLAGS)
-                    .arg("--")
-                    .arg(tmp)
-                    .arg(&git_path)
-                    .current_dir(&root)
-                    .output()
-                    .map_err(|e| format!("git diff: {e}"))?
-                    .stdout
-            }
+            Some((_dir, tmp)) => no_index_diff(&root, tmp.as_os_str(), OsStr::new(&git_path))?,
             // Same content as at the merge-base: nothing changed.
             None => Vec::new(),
         }
     } else if untracked {
-        // `--no-index` exits 1 when the files differ: only stdout matters.
-        git_cmd()
-            .args(PATCH_CONFIG)
-            .args(["diff", "--no-index", "--no-textconv"])
-            .args(PATCH_FLAGS)
-            .args(["--", "/dev/null", &git_path])
-            .current_dir(&root)
-            .output()
-            .map_err(|e| format!("git diff: {e}"))?
-            .stdout
+        no_index_diff(&root, OsStr::new("/dev/null"), OsStr::new(&git_path))?
     } else {
-        let mut args: Vec<&str> = PATCH_CONFIG.to_vec();
-        args.extend(["diff", "-M", "--no-textconv"]);
-        args.extend(PATCH_FLAGS);
-        args.extend([merge_base, "--"]);
-        if let Some(old) = git_old.as_deref() {
-            args.push(old);
+        // Both paths when the list reported a rename. If git does not pair
+        // them the output would carry the old file's section too: ask again
+        // for the file alone.
+        let tracked_diff = |specs: &[&str]| -> Result<Vec<u8>, String> {
+            let mut args: Vec<&str> = vec!["--literal-pathspecs"];
+            args.extend(PATCH_CONFIG);
+            args.extend(["diff", "-M", "--no-textconv"]);
+            args.extend(PATCH_FLAGS);
+            args.extend([merge_base, "--"]);
+            args.extend(specs);
+            git_run(&root, &args)
+        };
+        match git_old.as_deref() {
+            Some(old) => {
+                let paired = tracked_diff(&[old, &git_path])?;
+                if scan_header(&String::from_utf8_lossy(&paired)).renamed {
+                    paired
+                } else {
+                    tracked_diff(&[&git_path])?
+                }
+            }
+            None => tracked_diff(&[&git_path])?,
         }
-        args.push(&git_path);
-        git_run(&root, &args)?
     };
 
     let (kept, truncated_from_bytes) = truncate_diff_output(&raw);
     let patch = String::from_utf8_lossy(kept);
     let (hunks, parsed_status) = parse_diff_hunks(&patch);
     let header = scan_header(&patch);
-    let (status, old_path) = if header.renamed {
+    let (status, old_path) = if header.deleted && header.added {
+        // File to symlink or back: git prints a deletion and an addition of
+        // the same path, both kept (old side first). The list's `T` row.
+        ("typechange".to_string(), None)
+    } else if header.renamed {
         ("renamed".to_string(), git_old)
     } else if header.deleted {
         ("deleted".to_string(), None)
@@ -336,5 +374,92 @@ mod tests {
         // Restored identically: nothing to show.
         repo.write("f.txt", "one\ntwo\nthree\n");
         assert!(diff(&repo, &mb, "f.txt").hunks.is_empty());
+    }
+
+    #[test]
+    fn glob_characters_in_name_diff_only_that_file() {
+        let (repo, _) = task_repo();
+        repo.commit("[ab].txt", "x\n", "glob");
+        repo.commit("a.txt", "x\n", "a");
+        repo.commit("b.txt", "x\n", "b");
+        let base = repo.git(&["rev-parse", "HEAD"]);
+        for f in ["[ab].txt", "a.txt", "b.txt"] {
+            repo.write(f, &format!("x\nchanged {f}\n"));
+        }
+        let d = diff(&repo, &base, "[ab].txt");
+        assert_eq!(lines_of(&d, "add"), vec!["changed [ab].txt"]);
+    }
+
+    #[test]
+    fn untracked_glob_name_is_detected_as_untracked() {
+        let (repo, _) = task_repo();
+        let mb = repo.commit("a.txt", "tracked\n", "a");
+        repo.write("[ab].txt", "new\n");
+        let d = diff(&repo, &mb, "[ab].txt");
+        assert_eq!(d.status.as_deref(), Some("added"));
+        assert_eq!(lines_of(&d, "add"), vec!["new"]);
+    }
+
+    #[test]
+    fn unpaired_old_path_falls_back_to_path_alone() {
+        let (repo, _) = task_repo();
+        let mb = repo.commit("old.txt", "completely\ndifferent\ncontent\nhere\n", "old");
+        repo.git(&["rm", "-q", "old.txt"]);
+        repo.write("new.txt", "nothing\nin\ncommon\nat all\n");
+        repo.git(&["add", "new.txt"]);
+        let d = task_file_diff_at(&repo.path, "new.txt", &mb, Some("old.txt")).unwrap();
+        assert_eq!(d.status.as_deref(), Some("added"));
+        assert_eq!(
+            lines_of(&d, "add"),
+            vec!["nothing", "in", "common", "at all"]
+        );
+        assert!(lines_of(&d, "delete").is_empty());
+        assert_eq!(d.old_path, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_to_symlink_is_a_typechange() {
+        let (repo, mb) = task_repo();
+        repo.git(&["rm", "-q", "f.txt"]);
+        std::os::unix::fs::symlink("README.md", repo.path.join("f.txt")).unwrap();
+        repo.git(&["add", "f.txt"]);
+        repo.git(&["commit", "-q", "-m", "link"]);
+        let d = diff(&repo, &mb, "f.txt");
+        assert_eq!(d.status.as_deref(), Some("typechange"));
+        assert_eq!(lines_of(&d, "delete"), vec!["one", "two", "three"]);
+        assert_eq!(lines_of(&d, "add"), vec!["README.md"]);
+        let c = crate::worktree::changes::task_changes_at(&repo.path).unwrap();
+        assert_eq!(
+            c.files.iter().find(|f| f.path == "f.txt").unwrap().status,
+            "T"
+        );
+    }
+
+    #[test]
+    fn untracked_directory_without_slash_is_an_error() {
+        let (repo, mb) = task_repo();
+        repo.write("dir/inner.txt", "x\n");
+        let e = task_file_diff_at(&repo.path, "dir", &mb, None).unwrap_err();
+        assert!(e.contains("git diff failed"), "{e}");
+    }
+
+    #[test]
+    fn hostile_patch_config_does_not_change_the_diff() {
+        let (repo, mb) = task_repo();
+        repo.commit("f.txt", "one\nTWO\nthree\n", "edit");
+        repo.write("f.txt", "one\nTWO\nthree\nfour\n");
+        repo.write("é new.txt", "n\n");
+        let clean = (diff(&repo, &mb, "f.txt"), diff(&repo, &mb, "é new.txt"));
+        for (k, v) in crate::git::HOSTILE_PATCH_CONFIG {
+            repo.git(&["config", k, v]);
+        }
+        repo.write(".gitattributes", "*.txt diff=upper\n");
+        repo.git(&["config", "diff.upper.textconv", "tr a-z A-Z <"]);
+        let hostile = (diff(&repo, &mb, "f.txt"), diff(&repo, &mb, "é new.txt"));
+        assert_eq!(
+            serde_json::to_value(&hostile).unwrap(),
+            serde_json::to_value(&clean).unwrap()
+        );
     }
 }
