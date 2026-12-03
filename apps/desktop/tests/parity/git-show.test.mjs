@@ -128,8 +128,10 @@ describe("parity: git-show", () => {
     commitFile(cwd, "README.md", "# r\n", "base", 0);
     writeFileSync(join(cwd, "a.txt"), "x\r\r\n");
     writeFileSync(join(cwd, "b.txt"), "y\n");
-    execFileSync("git", ["-C", cwd, "add", "a.txt", "b.txt"]);
-    execFileSync("git", ["-C", cwd, "commit", "-q", "-m", "two"]);
+    // No user or system config: a global gpgsign or hooksPath cannot reach the commit.
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    execFileSync("git", ["-C", cwd, "add", "a.txt", "b.txt"], { env });
+    execFileSync("git", ["-C", cwd, "commit", "-q", "-m", "two"], { env });
 
     const { rust, node } = await assertParity(dev, {
       command: "git-show",

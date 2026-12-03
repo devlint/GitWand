@@ -775,6 +775,8 @@ describe("parity: task-file-diff", () => {
     const mb = git(cwd, "rev-parse", "HEAD");
     git(cwd, "checkout", "-q", "-b", "task");
     write(cwd, "w.txt", "a\r\nB\r\n");
+    // git does send the `\r`: the parser is what drops it.
+    expect(git(cwd, "diff", mb, "--", "w.txt")).toContain("-b\r\n");
     const d = await diff(cwd, mb, "w.txt");
     expect(linesOf(d, "delete")).toEqual(["b"]);
     expect(linesOf(d, "add")).toEqual(["B"]);
