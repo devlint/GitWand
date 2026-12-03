@@ -25,30 +25,30 @@ import type { EditorState as EditorStateType, Extension } from "@codemirror/stat
  * teleported there (no other markup moves).
  */
 const props = defineProps<{
-    /** Key of the tab store (`useFileExplorer`): one repo, or one task. */
-    storeKey: string;
-    /** Where git and the disk are read from. */
-    cwd: string;
-    /** The status of a path, from the host's tree or changes list (read reactively). */
-    statusOf: (path: string) => FileStatusInfo | null;
-    /** The size of a path in bytes, to refuse a huge untracked diff up front; 0 when unknown. */
-    sizeOf?: (path: string) => number;
-    /** The host's status is not up to date yet (a repo switch): no tab records its first side. */
-    statusPending?: boolean;
-    /**
-     * Files mode: what the task changed since its merge-base. The lookup and its
-     * loader come together, so a task change can always be shown.
-     */
-    taskChanges?: {
-      of: (path: string) => TaskChangeRef | null;
-      loadDiff: (cwd: string, path: string, mergeBase: string, oldPath?: string) => Promise<GitDiff>;
-    };
-    loaders: Pick<PreviewLoaders, "readFile" | "getDiff">;
-    watcher?: TreeWatcher | null;
-    /** Which hand-offs the host handles; a missing one hides its button. Both on by default. */
-    handoffs?: { mergeEditor: boolean; fileHistory: boolean };
-    /** Where to render the toolbar (the host's header); inline at the top when absent. */
-    toolbarTarget?: HTMLElement | null;
+  /** Key of the tab store (`useFileExplorer`): one repo, or one task. */
+  storeKey: string;
+  /** Where git and the disk are read from. */
+  cwd: string;
+  /** The status of a path, from the host's tree or changes list (read reactively). */
+  statusOf: (path: string) => FileStatusInfo | null;
+  /** The size of a path in bytes, to refuse a huge untracked diff up front; 0 when unknown. */
+  sizeOf?: (path: string) => number;
+  /** The host's status is not up to date yet (a repo switch): no tab records its first side. */
+  statusPending?: boolean;
+  /**
+   * Files mode: what the task changed since its merge-base. The lookup and its
+   * loader come together, so a task change can always be shown.
+   */
+  taskChanges?: {
+    of: (path: string) => TaskChangeRef | null;
+    loadDiff: (cwd: string, path: string, mergeBase: string, oldPath?: string) => Promise<GitDiff>;
+  };
+  loaders: Pick<PreviewLoaders, "readFile" | "getDiff">;
+  watcher?: TreeWatcher | null;
+  /** Which hand-offs the host handles; a missing one hides its button. Both on by default. */
+  handoffs?: { mergeEditor: boolean; fileHistory: boolean };
+  /** Where to render the toolbar (the host's header); inline at the top when absent. */
+  toolbarTarget?: HTMLElement | null;
 }>();
 
 const emit = defineEmits<{
@@ -365,7 +365,9 @@ const preview = useFilePreview({
   cwd: cwdRef,
   target: previewTarget,
   // The since-start loader comes with the lookup (one prop): a task change is
-  // never previewed without a way to load it.
+  // never previewed without a way to load it, so useFilePreview's
+  // missing-loader fallback cannot trigger from here. `loaders` and `watcher`
+  // are read once, at setup, like the constants the panel used to pass.
   loaders: {
     ...props.loaders,
     getSinceStart: (cwd, path, mergeBase, oldPath) => props.taskChanges!.loadDiff(cwd, path, mergeBase, oldPath),
@@ -545,7 +547,7 @@ defineExpose({
 
 <template>
   <div class="fe__editor-pane">
-    <Teleport :to="toolbarTarget ?? 'body'" :disabled="!toolbarTarget">
+    <Teleport :to="toolbarTarget ?? null" :disabled="!toolbarTarget">
       <div class="fea__toolbar" :class="{ 'fea__toolbar--hosted': toolbarTarget }">
         <button
           class="fe__action-btn"
@@ -637,7 +639,6 @@ defineExpose({
             >{{ o.label }}</button>
           </div>
         </template>
-
       </div>
     </Teleport>
     <div v-if="tabs.length" class="fe__tabs">
@@ -684,7 +685,6 @@ defineExpose({
       />
     </div>
     <div v-if="!activeTab" class="fe__empty">{{ t("files.emptyHint") }}</div>
-
   </div>
 </template>
 
