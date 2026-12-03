@@ -96,9 +96,10 @@ vi.mock("../../components/DiffViewer.vue", async () => {
 import FilesMode from "../FilesMode.vue";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
-import { getGitDiff, getGitStatus, writeFile } from "../../utils/backend";
+import { getGitDiff, getGitStatus, readFile, writeFile } from "../../utils/backend";
 import { taskChanges, taskFileDiff } from "../../utils/backend-task-changes";
 import { tw } from "../../utils/workspaceStrings";
+import { loadCodeMirror } from "../../utils/codemirrorLibs";
 
 const TASK = "/task";
 const BASE = "b".repeat(40);
@@ -434,8 +435,10 @@ describe("FilesMode", () => {
       await settle();
     }
     expect(host.textContent).toContain(en.filesView.preview.gone);
+    // Undo stays available: it is the way back to a clean tab, and cannot save.
     const undo = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarUndo)!;
-    expect(undo.disabled).toBe(true);
+    expect(undo.disabled).toBe(false);
+    expect(editButton().disabled).toBe(true);
     const save = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarSave)!;
     expect(save.disabled).toBe(true);
     host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
@@ -486,9 +489,8 @@ describe("FilesMode", () => {
     await editorRef!.$nextTick();
     hostProps.watcher!.emit("index");
     await afterDebounce();
-    // Unlocked before: the button now reads Lock, and is disabled.
-    const lock = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarLock)!;
-    expect(lock.disabled).toBe(true);
+    // Unlocked before, read-only now: the button reads Edit, disabled.
+    expect(editButton().disabled).toBe(true);
     host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
     await settle();
     expect(writeFile).not.toHaveBeenCalled();
@@ -516,6 +518,58 @@ describe("FilesMode", () => {
     hostProps.shown = false;
     await afterDebounce();
     expect(taskChanges).not.toHaveBeenCalled();
+  });
+
+  it("a_real_binary_tab_is_never_read_again", async () => {
+    disk["logo.png"] = "";
+    state.changes = list([row("logo.png", { binary: true })]);
+    state.status = { staged: [], unstaged: [{ path: "logo.png", status: "modified" }], untracked: [], conflicted: [] };
+    vi.mocked(readFile).mockImplementation(async (_cwd: string, path: string) => {
+      if (path === "logo.png") throw new Error("stream did not contain valid UTF-8");
+      const c = disk[path];
+      if (c === undefined) throw new Error(`no such file: ${path}`);
+      return c;
+    });
+    try {
+      const watcher = await mountMode();
+      await openFromList("logo.png");
+      expect(tabs()[0]!.binary).toBe(true);
+      vi.mocked(readFile).mockClear();
+      watcher.emit("worktree", ["logo.png"]);
+      await afterDebounce();
+      hostProps.shown = false;
+      await settle();
+      hostProps.shown = true;
+      await afterDebounce();
+      expect(vi.mocked(readFile).mock.calls.filter(([, p]) => p === "logo.png")).toEqual([]);
+    } finally {
+      vi.mocked(readFile).mockImplementation(async (_cwd: string, path: string) => {
+        const c = disk[path];
+        if (c === undefined) throw new Error(`no such file: ${path}`);
+        return c;
+      });
+      delete disk["logo.png"];
+    }
+  });
+
+  it("a_reloaded_tab_keeps_its_cursor_line_and_column", async () => {
+    disk["a.ts"] = "one\ntwo\nthree\n";
+    const watcher = await mountMode();
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    const libs = await loadCodeMirror();
+    const view = () => libs.EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+    // Cursor on line 2, column 2.
+    view().dispatch({ selection: { anchor: view().state.doc.line(2).from + 2 } });
+    // The agent inserts a line at the end and rewrites line 1 longer.
+    disk["a.ts"] = "one one one\ntwo\nthree\nfour\n";
+    watcher.emit("worktree", ["a.ts"]);
+    await afterDebounce();
+    expect(view().state.doc.toString()).toBe("one one one\ntwo\nthree\nfour\n");
+    const head = view().state.selection.main.head;
+    const line = view().state.doc.lineAt(head);
+    expect([line.number, head - line.from]).toEqual([2, 2]);
   });
 
   it("uncommitted_only_side_is_since_last_commit", async () => {

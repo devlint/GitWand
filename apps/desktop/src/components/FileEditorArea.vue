@@ -323,7 +323,9 @@ function toggleLock() {
 
 function onUndo() {
   const libs = peekCodeMirror();
-  if (!editable.value || editorPending.value || !cm.view.value || !libs) return;
+  // Gated on the lock only: on a file the task deleted, undoing the user's
+  // edits is the way back to a clean tab (undo cannot save).
+  if (editLocked.value || editorPending.value || !cm.view.value || !libs) return;
   libs.undo(cm.view.value); // dispatches internally; the existing updateListener
   // (see updateListenerFor) picks up the resulting docChanged transaction
   // and syncs it into useFileExplorer's tab.content, same as any keystroke.
@@ -561,9 +563,13 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
   for (const tab of [...tabs.value]) {
     if (tab.loading) continue;
     if (paths && !touches(paths, tab.path)) continue;
-    // A binary tab is read again: its first read may have failed only because
-    // the task had deleted the file, which is back now.
+    // A binary tab is read again only if its file was missing (the task had
+    // deleted it, it may be back): a real binary file is never re-read, it
+    // may be hundreds of megabytes.
+    if (tab.binary && fileGone(tab.path)) missingTabs.add(tab.id);
+    if (tab.binary && !missingTabs.has(tab.id)) continue;
     if (!(await explorer.reloadTab(repo, cwd, tab.id, { retryBinary: true }))) continue;
+    missingTabs.delete(tab.id);
     if (props.storeKey !== repo) return;
     docStates.delete(tab.id);
     blameModels.delete(tab.id);
@@ -589,6 +595,23 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
     docStates.set(tab.id, now.state);
   }
 }
+
+/**
+ * Binary tabs opened on a file that was gone (the read failed because it was
+ * missing): the ones `reloadCleanTabs` may read again. Marked while the file
+ * is gone, kept once it is back, so its first successful read clears it.
+ */
+const missingTabs = new Set<number>();
+function fileGone(path: string): boolean {
+  return props.taskChanges?.of(path)?.deleted === true || props.statusOf(path)?.deletedOnDisk === true;
+}
+watch(
+  () => (activeTab.value?.binary && activeDeleted.value ? activeTab.value.id : null),
+  (id) => {
+    if (id !== null) missingTabs.add(id);
+  },
+  { immediate: true },
+);
 
 /** `path` was written: named itself, or under a folder the batch names. */
 function touches(paths: ReadonlySet<string>, path: string): boolean {
@@ -626,10 +649,10 @@ defineExpose({
           class="fe__action-btn"
           :class="{ 'fe__action-btn--active': editable }"
           :disabled="showDiff || editorPending || activeDeleted"
-          :title="editLocked ? t('files.toolbarEdit') : t('files.toolbarLock')"
+          :title="editable ? t('files.toolbarLock') : t('files.toolbarEdit')"
           @click="toggleLock"
         >
-          <svg v-if="editLocked" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg v-if="!editable" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="5" y="11" width="14" height="10" rx="2"/>
             <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
           </svg>
@@ -637,7 +660,7 @@ defineExpose({
             <rect x="5" y="11" width="14" height="10" rx="2"/>
             <path d="M8 11V7a4 4 0 0 1 7.75-1.5"/>
           </svg>
-          <span>{{ editLocked ? t("files.toolbarEdit") : t("files.toolbarLock") }}</span>
+          <span>{{ editable ? t("files.toolbarLock") : t("files.toolbarEdit") }}</span>
         </button>
         <button
           class="fe__action-btn"
@@ -653,7 +676,7 @@ defineExpose({
           <span>{{ t("files.toolbarSave") }}</span>
         </button>
         <span class="fe__header-divider" aria-hidden="true" />
-        <button class="fe__action-btn" :disabled="!editable || showDiff || editorPending" :title="t('files.toolbarUndo')" @click="onUndo">
+        <button class="fe__action-btn" :disabled="editLocked || showDiff || editorPending" :title="t('files.toolbarUndo')" @click="onUndo">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7v6h6"/>
             <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
