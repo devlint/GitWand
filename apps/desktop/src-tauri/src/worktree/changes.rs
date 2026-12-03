@@ -317,6 +317,37 @@ fn parse_name_status(raw: &[u8]) -> Vec<(String, String, Option<String>)> {
     out
 }
 
+/// Untracked files above this size are listed with 0 lines.
+const MAX_COUNT_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Lines of an untracked file as `git diff` would count them: every line is
+/// an addition. A NUL byte in the first 8000 bytes (git's own test) makes it
+/// binary. Not a regular file, unreadable or over 5 MiB: 0.
+fn count_untracked(root: &Path, rel: &str) -> Counts {
+    let path = root.join(rel);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return Counts::default();
+    };
+    if !meta.is_file() || meta.len() > MAX_COUNT_BYTES {
+        return Counts::default();
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Counts::default();
+    };
+    if bytes[..bytes.len().min(8000)].contains(&0) {
+        return Counts {
+            binary: true,
+            ..Counts::default()
+        };
+    }
+    let newlines = bytes.iter().filter(|b| **b == b'\n').count();
+    let unterminated = bytes.last().is_some_and(|b| *b != b'\n');
+    Counts {
+        additions: (newlines + usize::from(unterminated)) as u32,
+        ..Counts::default()
+    }
+}
+
 fn uncommitted_only(
     target: Option<TaskTarget>,
     merge_base: Option<String>,
@@ -345,7 +376,11 @@ fn uncommitted_only(
     let files = entries
         .iter()
         .map(|e| {
-            let c = counts.get(&e.path).copied().unwrap_or_default();
+            let c = if e.x == '?' {
+                count_untracked(root, &e.path)
+            } else {
+                counts.get(&e.path).copied().unwrap_or_default()
+            };
             TaskChangedFile {
                 path: e.path.clone(),
                 old_path: e.old_path.clone(),
@@ -459,13 +494,12 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
     for e in &entries {
         if e.x == '?' || e.conflicted {
             let st = if e.conflicted { "M" } else { "A" };
-            add(
-                e.path.clone(),
-                None,
-                st.to_string(),
-                Counts::default(),
-                true,
-            );
+            let c = if e.x == '?' {
+                count_untracked(root, &e.path)
+            } else {
+                Counts::default()
+            };
+            add(e.path.clone(), None, st.to_string(), c, true);
         }
     }
     Ok(finish(
@@ -779,5 +813,30 @@ mod tests {
         let c = task_changes_at(&repo.path).unwrap();
         assert_eq!(c.files.len(), 5000);
         assert!(c.truncated);
+    }
+
+    #[test]
+    fn untracked_file_counts_its_lines() {
+        let repo = TempRepo::new();
+        on_branch(&repo, "task");
+        repo.write("three.txt", "a\nb\nc\n");
+        repo.write("unterminated.txt", "a\nb");
+        repo.write("empty.txt", "");
+        std::fs::write(repo.path.join("bin.dat"), [1u8, 0, 2]).unwrap();
+        let c = task_changes_at(&repo.path).unwrap();
+        assert_eq!(row(&c, "three.txt").additions, 3);
+        assert_eq!(row(&c, "unterminated.txt").additions, 2);
+        assert_eq!(row(&c, "empty.txt").additions, 0);
+        let bin = row(&c, "bin.dat");
+        assert!(bin.binary);
+        assert_eq!((bin.additions, bin.deletions), (0, 0));
+        assert_eq!(row(&c, "three.txt").deletions, 0);
+
+        // Same in uncommitted-only mode.
+        repo.git(&["checkout", "-q", "--detach"]);
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.uncommitted_only);
+        assert_eq!(row(&c, "three.txt").additions, 3);
+        assert!(row(&c, "bin.dat").binary);
     }
 }
