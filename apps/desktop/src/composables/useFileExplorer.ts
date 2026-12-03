@@ -144,10 +144,21 @@ export function useFileExplorer() {
    * tab is never touched, a read that lands after the user typed (or after the
    * tab/repo went away) is dropped, and a failed read keeps the buffer.
    * Returns true when the buffer changed.
+   *
+   * `retryBinary`: a tab marked binary is read again too (its first read may
+   * have failed only because the file was missing — Files mode opens files a
+   * task deleted); a read that succeeds turns it into a text tab.
    */
-  async function reloadTab(repoPath: string, cwd: string, tabId: number): Promise<boolean> {
+  async function reloadTab(
+    repoPath: string,
+    cwd: string,
+    tabId: number,
+    opts: { retryBinary?: boolean } = {},
+  ): Promise<boolean> {
     const tab = tabsFor(repoPath).find((t) => t.id === tabId);
-    if (!tab || tab.loading || tab.binary || isDirty(tab)) return false;
+    if (!tab || tab.loading || isDirty(tab)) return false;
+    if (tab.binary && !opts.retryBinary) return false;
+    const wasBinary = tab.binary;
     const before = tab.originalContent;
     let content: string;
     try {
@@ -156,9 +167,11 @@ export function useFileExplorer() {
       return false;
     }
     if (tabsFor(repoPath).find((t) => t.id === tabId) !== tab) return false;
-    if (isDirty(tab) || tab.originalContent !== before || content === before) return false;
+    if (isDirty(tab) || tab.originalContent !== before || tab.binary !== wasBinary) return false;
+    if (content === before && !wasBinary) return false;
     tab.content = content;
     tab.originalContent = content;
+    tab.binary = false;
     return true;
   }
 

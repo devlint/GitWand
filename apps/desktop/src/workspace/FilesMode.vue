@@ -6,11 +6,15 @@
  * per task, kept alive, so each task keeps its tabs: the tab store is keyed by
  * the task's path.
  *
+ * Mount it when its task first shows Files mode (it loads at mount, shown or
+ * not), then keep it: hidden, it ignores the watcher and window focus, and
+ * reads everything again when shown (`useGatedWatcher`).
+ *
  * Read and small fixes only: no commit form, no merge editor, no file history
  * (the conflicted placeholder points to the classic interface). Loaded lazily
  * (`defineAsyncComponent`); nothing in the main chunk imports it.
  */
-import { computed, onBeforeUnmount, ref, toRef } from "vue";
+import { computed, onBeforeUnmount, ref, toRef, watch } from "vue";
 import FileEditorArea from "../components/FileEditorArea.vue";
 import FileTreePane from "../components/FileTreePane.vue";
 import ChangesList from "./ChangesList.vue";
@@ -150,6 +154,14 @@ function scheduleReload(ev: RepoChangeEvent) {
   }, WATCH_DEBOUNCE_MS);
 }
 const offReload = gatedWatcher.on(["worktree"], scheduleReload);
+// Hidden: a reload scheduled just before does not run (the catch-up on show
+// re-reads every tab).
+watch(shown, (now) => {
+  if (now || reloadTimer === null) return;
+  clearTimeout(reloadTimer);
+  reloadTimer = null;
+  reloadPaths = new Set();
+});
 onBeforeUnmount(() => {
   offReload();
   if (reloadTimer !== null) clearTimeout(reloadTimer);

@@ -37,7 +37,15 @@ export function useGatedWatcher(source: Readonly<Ref<TreeWatcher | null>>, activ
   });
   const stopActive = watch(active, (now, before) => {
     if (!now || before) return;
-    for (const reg of [...regs]) reg.handler({ kinds: [...reg.kinds], paths: [], truncated: true });
+    for (const reg of [...regs]) {
+      if (!regs.has(reg)) continue; // unsubscribed by an earlier handler
+      try {
+        reg.handler({ kinds: [...reg.kinds], paths: [], truncated: true });
+      } catch (err) {
+        // One failing consumer must not keep the others stale.
+        console.error("[useGatedWatcher] catch-up handler failed", err);
+      }
+    }
   });
 
   if (getCurrentScope()) {

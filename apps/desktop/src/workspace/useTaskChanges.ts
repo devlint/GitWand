@@ -66,6 +66,17 @@ export function useWatchedLoad<T>(
   };
   if (typeof window !== "undefined") window.addEventListener("focus", onFocus);
 
+  // Hidden: a refresh scheduled just before does not run (the catch-up on
+  // show reads everything again).
+  if (opts.active) {
+    watch(opts.active, (active) => {
+      if (!active && timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    });
+  }
+
   watch(
     path,
     () => {

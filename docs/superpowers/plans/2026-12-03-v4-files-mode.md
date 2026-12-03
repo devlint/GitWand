@@ -161,7 +161,7 @@
 
 - [ ] **Step 1: Write the failing tests:** keymap resolves the four combos and nothing for plain `Cmd+1–9`; `WorkspaceFilesMode.test.ts` — `mode_is_remembered_per_task`, `new_task_opens_in_session`, `switching_tasks_keeps_each_tasks_file_tabs`, `terminals_stay_mounted_in_files_mode` (the `TerminalSurface` is not unmounted), `cmd_w_closes_file_tab_in_files_mode` (window listener **and** the menu's Close tab; terminal tab count unchanged), `cmd_w_with_no_file_tab_does_nothing_in_files_mode`, `permission_cards_show_in_files_mode_for_any_tab_of_the_task`, `watcher_follows_task_path_in_files_mode_and_head_refresh_still_runs`.
 - [ ] **Step 2: Run** them — FAIL.
-- [ ] **Step 3: Implement:** segmented control `Session | Files` (`role="radiogroup"`, `aria-checked`) replacing the single `ws-mode--current` span; `FilesMode` mounted per task path like `surfacePaths`, `v-show` on mode + selection; in Files mode `repoWatcher.setFolderPath(selected.path)`, back to `selected.repoPath` in Session, keeping the `refs`/`head` handler.
+- [ ] **Step 3: Implement:** segmented control `Session | Files` (`role="radiogroup"`, `aria-checked`) replacing the single `ws-mode--current` span; `FilesMode` mounted per task path like `surfacePaths` — only once the task first shows Files mode (it loads at mount, shown or not), then kept — `v-show` on mode + selection, one shared `watcher` prop (FilesMode gates it on `shown`); in Files mode `repoWatcher.setFolderPath(selected.path)`, back to `selected.repoPath` in Session, keeping the `refs`/`head` handler.
 - [ ] **Step 4: Run** — PASS, plus `src/workspace` suite.
 - [ ] **Step 5: Commit** `feat(files-mode): Session | Files mode bar, shortcuts and Cmd+W routing`.
 

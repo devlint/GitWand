@@ -444,6 +444,80 @@ describe("FilesMode", () => {
     expect(tab.content).toBe("typed before the delete\n");
   });
 
+  it("a_deleted_file_the_agent_restores_becomes_editable_text", async () => {
+    state.changes = list([row("gone.ts", { status: "D", uncommitted: true })]);
+    state.status = { staged: [], unstaged: [{ path: "gone.ts", status: "deleted" }], untracked: [], conflicted: [] };
+    const watcher = await mountMode();
+    await openFromList("gone.ts");
+    expect(tabs()[0]!.binary).toBe(true);
+    // The agent puts it back, identical to the base: the row and the status go.
+    disk["gone.ts"] = "back again\n";
+    state.changes = list([]);
+    state.status = { staged: [], unstaged: [], untracked: [], conflicted: [] };
+    watcher.emit("worktree", ["gone.ts"]);
+    watcher.emit("index");
+    await afterDebounce();
+    const tab = tabs()[0]!;
+    expect(tab.binary).toBe(false);
+    expect(tab.content).toBe("back again\n");
+    expect(host.textContent).not.toContain(en.files.binaryPlaceholder);
+    expect(editButton().disabled).toBe(false);
+    delete disk["gone.ts"];
+  });
+
+  it("a_file_git_status_reports_deleted_is_read_only_without_a_row", async () => {
+    // Past the list's cap, or before the list's refresh lands: no row, but
+    // git status already says the file is gone.
+    state.changes = list([]);
+    await mountMode();
+    radio(tw("filesModeAllFiles")).click();
+    await settle();
+    [...host.querySelectorAll<HTMLElement>("[role=treeitem]")].find((i) => i.textContent?.includes("a.ts"))!.click();
+    await settle();
+    if (radio(en.filesView.viewFile)?.getAttribute("aria-checked") !== "true") {
+      radio(en.filesView.viewFile)?.click();
+      await settle();
+    }
+    editButton().click();
+    await settle();
+    const tab = tabs()[0]!;
+    useFileExplorer().updateContent(TASK, tab.id, "edited\n");
+    state.status = { staged: [], unstaged: [{ path: "a.ts", status: "deleted" }], untracked: [], conflicted: [] };
+    await editorRef!.$nextTick();
+    hostProps.watcher!.emit("index");
+    await afterDebounce();
+    // Unlocked before: the button now reads Lock, and is disabled.
+    const lock = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarLock)!;
+    expect(lock.disabled).toBe(true);
+    host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
+    await settle();
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  it("a_batch_naming_a_folder_reloads_the_tabs_under_it", async () => {
+    disk["src/x.ts"] = "x = 1\n";
+    state.changes = list([row("src/x.ts")]);
+    state.status = { staged: [], unstaged: [{ path: "src/x.ts", status: "modified" }], untracked: [], conflicted: [] };
+    const watcher = await mountMode();
+    await openFromList("src/x.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    disk["src/x.ts"] = "x = 2\n";
+    watcher.emit("worktree", ["src/"]);
+    await afterDebounce();
+    expect(tabs()[0]!.content).toBe("x = 2\n");
+    delete disk["src/x.ts"];
+  });
+
+  it("a_reload_scheduled_before_hiding_does_not_run_while_hidden", async () => {
+    const watcher = await mountMode();
+    vi.mocked(taskChanges).mockClear();
+    watcher.emit("refs");
+    hostProps.shown = false;
+    await afterDebounce();
+    expect(taskChanges).not.toHaveBeenCalled();
+  });
+
   it("uncommitted_only_side_is_since_last_commit", async () => {
     const head = "c".repeat(40);
     state.changes = list([row("a.ts", { uncommitted: true })], { target: null, mergeBase: null, diffBase: head, uncommittedOnly: true, reason: "detached" });

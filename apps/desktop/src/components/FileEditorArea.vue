@@ -107,7 +107,15 @@ const activeTaskChange = computed(() =>
 );
 // A task's deleted file: nothing to edit on disk. Its File side shows the
 // "deleted" notice (the diff since start is the useful side).
-const activeDeleted = computed(() => activeTaskChange.value?.deleted === true);
+// The host's git status says so too: it can land before the list (two
+// independent refreshes), and a file past the list's cap or under an unborn
+// HEAD has no row.
+const activeStatus = computed(() => (activeTab.value ? props.statusOf(activeTab.value.path) : null));
+const activeDeleted = computed(
+  () =>
+    activeTaskChange.value?.deleted === true ||
+    (props.taskChanges !== undefined && activeStatus.value?.deletedOnDisk === true),
+);
 // A deleted file stays read-only even when the area is unlocked: saving it
 // would recreate a file the task deleted (an open tab whose file the agent
 // deletes keeps its buffer, see `reloadCleanTabs`).
@@ -342,7 +350,6 @@ const tabViews = reactive(new Map<string, TabView>());
 // record "file" for a file changed only in the new repo. Until the status
 // arrives, no side is recorded and the tab resolves from the live status.
 const statusPending = computed(() => props.statusPending === true);
-const activeStatus = computed(() => (activeTab.value ? props.statusOf(activeTab.value.path) : null));
 const activeDiffable = computed(() => isDiffable(activeStatus.value, activeTaskChange.value));
 const showDiff = computed(
   () =>
@@ -552,23 +559,45 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
   const repo = props.storeKey;
   const cwd = props.cwd;
   for (const tab of [...tabs.value]) {
-    if (tab.loading || tab.binary) continue;
-    if (paths && !paths.has(tab.path)) continue;
-    if (!(await explorer.reloadTab(repo, cwd, tab.id))) continue;
+    if (tab.loading) continue;
+    if (paths && !touches(paths, tab.path)) continue;
+    // A binary tab is read again: its first read may have failed only because
+    // the task had deleted the file, which is back now.
+    if (!(await explorer.reloadTab(repo, cwd, tab.id, { retryBinary: true }))) continue;
     if (props.storeKey !== repo) return;
     docStates.delete(tab.id);
     blameModels.delete(tab.id);
     if (activeTab.value?.id !== tab.id) continue;
+    // Keep the cursor (as line and column: the agent may have added lines
+    // above) and the scroll position across the remount.
     const view = cm.view.value;
-    const head = view ? view.state.selection.main.head : 0;
+    const at = (pos: number) => {
+      const line = view!.state.doc.lineAt(pos);
+      return { line: line.number, col: pos - line.from };
+    };
+    const sel = view ? { anchor: at(view.state.selection.main.anchor), head: at(view.state.selection.main.head) } : null;
     const scrollTop = view ? view.scrollDOM.scrollTop : 0;
     await mountTab(tab);
     const now = cm.view.value;
-    if (!now || activeTab.value?.id !== tab.id) continue;
-    now.dispatch({ selection: { anchor: Math.min(head, now.state.doc.length) } });
+    if (!now || !sel || activeTab.value?.id !== tab.id) continue;
+    const back = ({ line, col }: { line: number; col: number }) => {
+      const l = now.state.doc.line(Math.min(line, now.state.doc.lines));
+      return l.from + Math.min(col, l.length);
+    };
+    now.dispatch({ selection: { anchor: back(sel.anchor), head: back(sel.head) } });
     now.scrollDOM.scrollTop = scrollTop;
     docStates.set(tab.id, now.state);
   }
+}
+
+/** `path` was written: named itself, or under a folder the batch names. */
+function touches(paths: ReadonlySet<string>, path: string): boolean {
+  if (paths.has(path)) return true;
+  for (const raw of paths) {
+    const dir = raw.replace(/\/+$/, "");
+    if (dir && path.startsWith(`${dir}/`)) return true;
+  }
+  return false;
 }
 
 defineExpose({
@@ -595,7 +624,7 @@ defineExpose({
       <div class="fea__toolbar" :class="{ 'fea__toolbar--hosted': toolbarTarget }">
         <button
           class="fe__action-btn"
-          :class="{ 'fe__action-btn--active': !editLocked }"
+          :class="{ 'fe__action-btn--active': editable }"
           :disabled="showDiff || editorPending || activeDeleted"
           :title="editLocked ? t('files.toolbarEdit') : t('files.toolbarLock')"
           @click="toggleLock"

@@ -180,6 +180,26 @@ describe("useFileExplorer.reloadTab (v3.11.2)", () => {
     expect(tab.originalContent).toBe("content of a.ts");
   });
 
+  it("leaves a binary tab alone unless asked to retry it, then turns it into text", async () => {
+    const explorer = useFileExplorer();
+    vi.mocked(readFile).mockRejectedValueOnce(new Error("no such file"));
+    const tab = await explorer.openTab(REPO, REPO, "gone.ts", true);
+    expect(tab.binary).toBe(true);
+    vi.mocked(readFile).mockClear();
+    expect(await explorer.reloadTab(REPO, REPO, tab.id)).toBe(false);
+    expect(readFile).not.toHaveBeenCalled();
+    // Still unreadable: it stays binary.
+    vi.mocked(readFile).mockRejectedValueOnce(new Error("not UTF-8"));
+    expect(await explorer.reloadTab(REPO, REPO, tab.id, { retryBinary: true })).toBe(false);
+    expect(tab.binary).toBe(true);
+    // Back on disk, even empty: a text tab.
+    vi.mocked(readFile).mockResolvedValueOnce("");
+    expect(await explorer.reloadTab(REPO, REPO, tab.id, { retryBinary: true })).toBe(true);
+    expect(tab.binary).toBe(false);
+    expect(tab.content).toBe("");
+    expect(explorer.isDirty(tab)).toBe(false);
+  });
+
   it("keeps the buffer when the read fails", async () => {
     const explorer = useFileExplorer();
     const tab = await explorer.openTab(REPO, REPO, "a.ts", true);
