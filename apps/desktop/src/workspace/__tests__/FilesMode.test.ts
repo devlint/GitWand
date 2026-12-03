@@ -552,6 +552,50 @@ describe("FilesMode", () => {
     }
   });
 
+  it("a_real_binary_the_task_deletes_then_restores_is_read_once", async () => {
+    const binaryRead = async (_cwd: string, path: string) => {
+      if (path === "video.mp4") {
+        if (!("video.mp4" in disk)) throw new Error("No such file or directory");
+        throw new Error("stream did not contain valid UTF-8");
+      }
+      const c = disk[path];
+      if (c === undefined) throw new Error(`no such file: ${path}`);
+      return c;
+    };
+    vi.mocked(readFile).mockImplementation(binaryRead);
+    state.changes = list([row("video.mp4", { status: "D", binary: true, uncommitted: true })]);
+    state.status = { staged: [], unstaged: [{ path: "video.mp4", status: "deleted" }], untracked: [], conflicted: [] };
+    try {
+      const watcher = await mountMode();
+      await openFromList("video.mp4");
+      expect(tabs()[0]!.binary).toBe(true);
+      // Restored, as the same binary: nothing left in the list or the status.
+      disk["video.mp4"] = "";
+      state.changes = list([]);
+      state.status = { staged: [], unstaged: [], untracked: [], conflicted: [] };
+      watcher.emit("index");
+      await afterDebounce();
+      vi.mocked(readFile).mockClear();
+      watcher.emit("worktree", ["video.mp4"]);
+      await afterDebounce();
+      for (let i = 0; i < 2; i++) {
+        hostProps.shown = false;
+        await settle();
+        hostProps.shown = true;
+        await afterDebounce();
+      }
+      expect(vi.mocked(readFile).mock.calls.filter(([, p]) => p === "video.mp4")).toHaveLength(1);
+      expect(tabs()[0]!.binary).toBe(true);
+    } finally {
+      vi.mocked(readFile).mockImplementation(async (_cwd: string, path: string) => {
+        const c = disk[path];
+        if (c === undefined) throw new Error(`no such file: ${path}`);
+        return c;
+      });
+      delete disk["video.mp4"];
+    }
+  });
+
   it("a_reloaded_tab_keeps_its_cursor_line_and_column", async () => {
     disk["a.ts"] = "one\ntwo\nthree\n";
     const watcher = await mountMode();

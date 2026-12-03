@@ -100,6 +100,13 @@ function onTabClose(tabId: number) {
 // deliberately does not own mounting end to end, so this cache can survive.
 const editorHost = ref<HTMLElement | null>(null);
 const docStates = new Map<number, EditorStateType>();
+/**
+ * Binary tabs opened on a file that was gone (the read failed because it was
+ * missing): the ones `reloadCleanTabs` may read again. Marked while the file
+ * is gone; cleared by the first reload once it is back, whatever that read
+ * gives (a file back as real binary is not read again).
+ */
+const missingTabs = new Set<number>();
 const editLocked = ref(true);
 // Files mode: the active file as part of what the task changed since start.
 const activeTaskChange = computed(() =>
@@ -510,6 +517,7 @@ watch(
       if (!ids.includes(id)) {
         docStates.delete(id);
         blameModels.delete(id);
+        missingTabs.delete(id);
       }
     }
   },
@@ -568,8 +576,11 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
     // may be hundreds of megabytes.
     if (tab.binary && fileGone(tab.path)) missingTabs.add(tab.id);
     if (tab.binary && !missingTabs.has(tab.id)) continue;
-    if (!(await explorer.reloadTab(repo, cwd, tab.id, { retryBinary: true }))) continue;
-    missingTabs.delete(tab.id);
+    const changed = await explorer.reloadTab(repo, cwd, tab.id, { retryBinary: true });
+    // Back on disk (or read): one retry was enough. A file that came back as
+    // real binary is not read again.
+    if (changed || !fileGone(tab.path)) missingTabs.delete(tab.id);
+    if (!changed) continue;
     if (props.storeKey !== repo) return;
     docStates.delete(tab.id);
     blameModels.delete(tab.id);
@@ -596,12 +607,6 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
   }
 }
 
-/**
- * Binary tabs opened on a file that was gone (the read failed because it was
- * missing): the ones `reloadCleanTabs` may read again. Marked while the file
- * is gone, kept once it is back, so its first successful read clears it.
- */
-const missingTabs = new Set<number>();
 function fileGone(path: string): boolean {
   return props.taskChanges?.of(path)?.deleted === true || props.statusOf(path)?.deletedOnDisk === true;
 }
@@ -676,7 +681,7 @@ defineExpose({
           <span>{{ t("files.toolbarSave") }}</span>
         </button>
         <span class="fe__header-divider" aria-hidden="true" />
-        <button class="fe__action-btn" :disabled="editLocked || showDiff || editorPending" :title="t('files.toolbarUndo')" @click="onUndo">
+        <button class="fe__action-btn" :disabled="editLocked || showDiff || editorPending || activeTab?.binary" :title="t('files.toolbarUndo')" @click="onUndo">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7v6h6"/>
             <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
