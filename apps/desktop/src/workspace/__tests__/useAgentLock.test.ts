@@ -122,7 +122,8 @@ describe("createAgentLock", () => {
   });
 
   it("a_worktree_listed_under_two_spellings_is_one_path", async () => {
-    const s = setup([MAIN, task(), task({ path: A + "/" })], { [A]: [tab()] });
+    // Both spellings have an agent tab: without the dedupe the lock is set twice.
+    const s = setup([MAIN, task(), task({ path: A + "/" })], { [A]: [tab()], [A + "/"]: [tab()] });
     await vi.advanceTimersByTimeAsync(2000);
     expect(s.setLock).toHaveBeenCalledTimes(1);
     s.lock.stop();
@@ -180,6 +181,43 @@ describe("createAgentLock", () => {
     s.removal.value = null;
     await vi.advanceTimersByTimeAsync(2000);
     expect(s.setLock).toHaveBeenCalledWith("/r", A, true);
+    s.lock.stop();
+  });
+
+  it("a_lock_call_that_never_resolves_times_out_and_counts_as_a_failure", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    s.setLock.mockImplementation(() => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(s.setLock).toHaveBeenCalledTimes(3);
+    s.lock.stop();
+  });
+
+  it("nothing_runs_after_stop", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    await vi.advanceTimersByTimeAsync(1000);
+    s.lock.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(s.setLock).not.toHaveBeenCalled();
+
+    let release: () => void = () => {};
+    const t = setup([MAIN, task()], { [A]: [tab()] });
+    t.setLock.mockImplementationOnce(() => new Promise((res) => (release = () => res("locked" as never))));
+    await vi.advanceTimersByTimeAsync(1600);
+    t.tabs[A] = [];
+    await vi.advanceTimersByTimeAsync(2000);
+    t.lock.stop();
+    release();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.setLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_task_first_listed_unlocked_then_locked_is_reconciled", async () => {
+    const s = setup([MAIN, task()], {});
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock).not.toHaveBeenCalled();
+    s.tasks.value = [MAIN, task({ isLocked: true })];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock.mock.calls).toEqual([["/r", A, false]]);
     s.lock.stop();
   });
 });

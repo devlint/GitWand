@@ -26,6 +26,8 @@ export interface AgentLockDeps {
   /** The worktree whose removal dialog is open, if any. */
   removalPath?(): string | null;
   debounceMs: number;
+  /** A lock call that takes longer counts as failed (default 15 s). */
+  callTimeoutMs?: number;
 }
 
 interface Entry {
@@ -46,6 +48,7 @@ const MAX_TRIES = 3;
 
 export function createAgentLock(deps: AgentLockDeps): { stop(): void } {
   const entries = new Map<string, Entry>();
+  let stopped = false;
 
   /** Each linked worktree with the cwd to lock it from, and whether an agent runs in it. */
   function compute(): Map<string, { cwd: string; has: boolean; locked: boolean }> {
@@ -62,11 +65,23 @@ export function createAgentLock(deps: AgentLockDeps): { stop(): void } {
     return out;
   }
 
+  /** `call`, or a rejection once it has taken longer than the timeout. */
+  function bounded<T>(call: Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("lock call timed out")), deps.callTimeoutMs ?? 15_000);
+      call.then(
+        (v) => (clearTimeout(timer), resolve(v)),
+        (err) => (clearTimeout(timer), reject(err)),
+      );
+    });
+  }
+
   function drop(path: string, e: Entry) {
     if (e.gone && !e.applied && !e.wanted && !e.timer && !e.inFlight) entries.delete(path);
   }
 
   function schedule(path: string, e: Entry) {
+    if (stopped) return;
     if (e.timer) clearTimeout(e.timer);
     e.timer = setTimeout(() => {
       e.timer = null;
@@ -76,12 +91,12 @@ export function createAgentLock(deps: AgentLockDeps): { stop(): void } {
 
   /** Brings the lock to what is wanted; one call at a time, again if the want changed meanwhile. */
   async function run(path: string, e: Entry) {
-    if (e.inFlight) return;
-    while (e.wanted !== e.applied) {
+    if (e.inFlight || stopped) return;
+    while (e.wanted !== e.applied && !stopped) {
       const active = e.wanted;
       e.inFlight = true;
       try {
-        await deps.setLock(e.cwd, path, active);
+        await bounded(deps.setLock(e.cwd, path, active));
         e.applied = active;
         e.tries = 0;
       } catch {
@@ -129,7 +144,7 @@ export function createAgentLock(deps: AgentLockDeps): { stop(): void } {
   const handle: WatchHandle = watch(
     () =>
       [...compute()]
-        .map(([p, v]) => `${p}\n${v.cwd}\n${v.has ? 1 : 0}`)
+        .map(([p, v]) => `${p}\n${v.cwd}\n${v.has ? 1 : 0}${v.locked ? 1 : 0}`)
         .sort()
         .join("\0"),
     reconcile,
@@ -138,6 +153,7 @@ export function createAgentLock(deps: AgentLockDeps): { stop(): void } {
 
   return {
     stop() {
+      stopped = true;
       handle.stop();
       for (const e of entries.values()) if (e.timer) clearTimeout(e.timer);
       entries.clear();

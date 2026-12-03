@@ -164,6 +164,26 @@ describe("createMergedPrHints", () => {
     s.hints.stop();
   });
 
+  it("old_keys_are_pruned_when_a_task_or_branch_is_no_longer_a_candidate", async () => {
+    const s = setup();
+    await s.hints.tick();
+    await flush();
+    const t = s.groups.value[0].tasks[1];
+    expect(s.hints.hintFor(t)).toEqual(PR);
+    s.groups.value = [group([MAIN, { ...t, branch: "task/b" }])];
+    s.advance(60_000);
+    await s.hints.tick();
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(2);
+    // Back on the first branch: it is checked afresh (its old stamp is gone), not skipped.
+    s.groups.value = [group([MAIN, t])];
+    s.advance(60_000);
+    await s.hints.tick();
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(3);
+    s.hints.stop();
+  });
+
   it("a_not_github_answer_is_asked_again_after_an_interval", async () => {
     let github = false;
     const groups = ref<TaskGroup[]>([group([MAIN, task()])]);

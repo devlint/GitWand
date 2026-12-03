@@ -84,11 +84,21 @@ export function createMergedPrHints(deps: MergedPrDeps) {
     }
   }
 
+  /** Forgets what was kept for a task or branch that is no longer a candidate. */
+  function prune(live: Set<string>) {
+    for (const k of lastChecked.keys()) if (!live.has(k)) lastChecked.delete(k);
+    if ([...hints.value.keys()].some((k) => !live.has(k))) {
+      hints.value = new Map([...hints.value].filter(([k]) => live.has(k)));
+    }
+  }
+
   /** Starts the checks that are due, up to the in-flight limit. */
   async function tick(): Promise<void> {
     if (stopped || !deps.focused.value) return;
     const now = deps.now();
-    for (const { task, cwd } of candidates()) {
+    const list = candidates();
+    prune(new Set(list.map((c) => keyOf(c.task))));
+    for (const { task, cwd } of list) {
       if (inFlight >= MAX_IN_FLIGHT) break;
       const last = lastChecked.get(keyOf(task));
       if (last !== undefined && now - last < CHECK_INTERVAL_MS) continue;
