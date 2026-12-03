@@ -137,6 +137,14 @@ Build manuel : `cargo build --example parity-probe` → `target/debug/examples/p
 
 ## Dépendances Rust notables
 
+**`cargo deny` (`deny.toml`) ignore des avis RustSec en s'appuyant sur ce que le
+code n'appelle pas.** Tant que ces entrées restent dans `ignore`, ne pas
+appeler `git2::Remote::list()` (RUSTSEC-2026-0183) ni lire
+`final_signature()` / `orig_signature()` d'un hunk de blame
+(RUSTSEC-2026-0184) ; sinon, retirer l'entrée et passer à `git2` 0.21. Chaque
+entrée de `ignore` donne sa raison : la relire avant de toucher au code
+qu'elle cite.
+
 - `tauri 2.x` avec plugins séparés : `dialog`, `shell`, `global-shortcut`, `updater`, `process`
 - `reqwest` + `tokio` sont tirés transitivement, pas en dépendance directe. Une
   seule version résolue (`reqwest 0.13`, rustls) : `tauri-plugin-updater` et
