@@ -103,8 +103,11 @@ const docStates = new Map<number, EditorStateType>();
 /**
  * Binary tabs opened on a file that was gone (the read failed because it was
  * missing): the ones `reloadCleanTabs` may read again. Marked while the file
- * is gone; cleared by the first reload once it is back, whatever that read
- * gives (a file back as real binary is not read again).
+ * is gone; cleared by the first reload once git says it is back, whatever
+ * that read gives. A file back as real binary is read at most twice (the
+ * status refresh can land after the first read). Accepted: a read that fails
+ * after the file is back (caught mid-write) leaves the binary placeholder
+ * until the tab is reopened.
  */
 const missingTabs = new Set<number>();
 const editLocked = ref(true);
