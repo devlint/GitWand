@@ -620,29 +620,79 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
 
 static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// A private (0700 on unix) directory made with `create_dir`, which never
+/// follows a pre-existing path, removed on drop whatever the exit.
+struct PrivateTempDir(std::path::PathBuf);
+
+impl PrivateTempDir {
+    fn new() -> Result<Self, String> {
+        for _ in 0..16 {
+            let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir()
+                .join(format!("gitwand-base-{}-{n}-{nanos:x}", std::process::id()));
+            let mut b = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+            match b.create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("temp dir: {e}")),
+            }
+        }
+        Err("temp dir: no free name".to_string())
+    }
+}
+
+impl Drop for PrivateTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// `+a -d` of the file on disk against its blob at `base`; `None` when they
-/// are identical. The blob goes to a temp file for `git diff --no-index`.
+/// are the same content. Identity is decided by object id (the working file
+/// hashed through the repo's clean filters), so a mode difference or a
+/// line-ending filter cannot make an identical file look changed; only then
+/// is the blob written to a temp file for `git diff --no-index`.
 fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<Counts>, String> {
-    let blob = git_run(root, &["cat-file", "blob", &format!("{base}:{path}")])?;
-    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let tmp = std::env::temp_dir().join(format!("gitwand-base-{}-{n}", std::process::id()));
-    std::fs::write(&tmp, &blob).map_err(|e| format!("base blob of {path}: {e}"))?;
+    let spec = format!("{base}:{path}");
+    let want = git_run(root, &["rev-parse", "--verify", &spec])?;
+    let have = git_run(root, &["hash-object", "--", path])?;
+    if String::from_utf8_lossy(&want).trim() == String::from_utf8_lossy(&have).trim() {
+        return Ok(None);
+    }
+    let blob = git_run(root, &["cat-file", "blob", &spec])?;
+    let dir = PrivateTempDir::new()?;
+    let tmp = dir.0.join("base");
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(|e| format!("base blob of {path}: {e}"))?;
+        f.write_all(&blob)
+            .map_err(|e| format!("base blob of {path}: {e}"))?;
+    }
     let out = crate::git::git_cmd()
         .args(["diff", "--no-index", "--numstat", "-z", "--"])
         .arg(&tmp)
         .arg(path)
         .current_dir(root)
-        .output();
-    let _ = std::fs::remove_file(&tmp);
-    let out = out.map_err(|e| format!("git diff: {e}"))?;
+        .output()
+        .map_err(|e| format!("git diff: {e}"))?;
     match out.status.code() {
         Some(0) => Ok(None),
-        Some(1) => Ok(Some(
-            parse_numstat(&out.stdout)
-                .into_values()
-                .next()
-                .unwrap_or_default(),
-        )),
+        Some(1) => {
+            let c = parse_numstat(&out.stdout).into_values().next();
+            // No numbers, or a text file with none changed (a mode-only
+            // difference): nothing differs in content.
+            Ok(c.filter(|c| c.binary || c.additions > 0 || c.deletions > 0))
+        }
         _ => Err(format!(
             "git diff failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
@@ -1101,5 +1151,26 @@ mod tests {
         assert_eq!(f.status, "M");
         assert!(f.uncommitted);
         assert_eq!((f.additions, f.deletions, f.binary), (2, 1, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleted_then_restored_identical_executable_is_not_listed() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = TempRepo::new();
+        repo.commit("run.sh", "#!/bin/sh\necho hi\n", "script");
+        on_branch(&repo, "task");
+        repo.git(&["rm", "-q", "run.sh"]);
+        repo.git(&["commit", "-q", "-m", "drop script"]);
+        repo.write("run.sh", "#!/bin/sh\necho hi\n");
+        std::fs::set_permissions(
+            repo.path.join("run.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        repo.write("other.txt", "o\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.files.iter().all(|f| f.path != "run.sh"), "{:?}", c.files);
+        assert!(c.files.iter().any(|f| f.path == "other.txt"));
     }
 }
