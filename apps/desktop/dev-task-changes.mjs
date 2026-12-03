@@ -150,7 +150,8 @@ function statusXy(tok) {
 }
 
 /** The one argument list of the status every mode reads. */
-// `--renames`: paired like the `diff -M` the counts come from, whatever the config says.
+// `--renames` (git >= 2.18): paired like `diff -M`, whatever the config says. Only the
+// `uncommitted` marks of the normal mode still use the status pairing; rows come from `diff -M`.
 const STATUS_ARGS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"];
 
 /** Mirror of `parse_status`: one entry per `git status --porcelain=v2 -z` record. */
@@ -237,6 +238,7 @@ function parseNameStatus(raw) {
     const st = tokens[i];
     const first = st[0];
     if (first === undefined) continue;
+    // `diff -M` never emits `C` (not even with `diff.renames=copies`): a defensive guard.
     if (first === "R" || first === "C") {
       const old = tokens[++i] ?? "";
       const next = tokens[++i] ?? "";
@@ -329,13 +331,78 @@ function finish(root, target, mergeBase, files, untracked, reason) {
 
 const untrackedPaths = (entries) => new Set(entries.filter((e) => e.x === "?").map((e) => e.path));
 
+/**
+ * Mirror of `uncommitted_only`: with a `HEAD`, the rows are the normal mode's
+ * against `HEAD` (`diff -M HEAD` pairs HEAD -> working tree, whatever
+ * `status.renameLimit` says); without a commit the status is the whole answer.
+ */
 function uncommittedOnly(target, mergeBase, reason, root) {
+  if (commitOf(root, "HEAD") !== null) return changesSince(root, "HEAD", target, mergeBase, reason, true);
   const entries = parseStatus(gitRun(root, STATUS_ARGS));
-  const byPath = commitOf(root, "HEAD") !== null ? parseNumstat(gitRun(root, ["diff", "-M", "-z", "--numstat", "HEAD"])) : new Map();
-  const files = entries.map((e) =>
-    changedFile(e.path, e.oldPath, statusLetter(e), byPath.get(e.path) ?? counts(), true, e.conflicted),
-  );
+  const files = entries.map((e) => changedFile(e.path, e.oldPath, statusLetter(e), counts(), true, e.conflicted));
   return finish(root, target, mergeBase, files, untrackedPaths(entries), reason);
+}
+
+/**
+ * Mirror of `changes_since`: every file that differs between `base` and the
+ * working tree. `status` only adds the untracked files, the unmerged paths and
+ * which rows are uncommitted (`allUncommitted`: all, when `base` is `HEAD`).
+ * `target`, `mergeBase` and `reason` are reported as given.
+ */
+function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
+  const nameStatus = gitRun(root, ["diff", "-M", "-z", "--name-status", base]);
+  const numstat = gitRun(root, ["diff", "-M", "-z", "--numstat", base]);
+  const entries = parseStatus(gitRun(root, STATUS_ARGS));
+
+  const byPath = parseNumstat(numstat);
+  // A path or the old path of a rename git status pairs is uncommitted, even
+  // when `diff <base>` does not pair them.
+  const dirty = new Set(entries.flatMap((e) => (e.oldPath === null ? [e.path] : [e.path, e.oldPath])));
+  const conflicted = new Set(entries.filter((e) => e.conflicted).map((e) => e.path));
+
+  const rows = new Map();
+  const restored = new Set();
+  for (const [st, path, old] of parseNameStatus(nameStatus)) {
+    const d = allUncommitted || dirty.has(path) || (old !== null && dirty.has(old));
+    rows.set(path, changedFile(path, old, st, byPath.get(path) ?? counts(), d, conflicted.has(path)));
+  }
+  for (const e of entries) {
+    if (e.x === "?") {
+      const r = rows.get(e.path);
+      if (r === undefined) {
+        rows.set(e.path, changedFile(e.path, null, "A", counts(), true, false));
+      } else {
+        // Deleted since the base, back on disk as an untracked file: `diff
+        // <base>` calls it deleted, but it exists.
+        if (r.status === "D") {
+          r.status = "M";
+          restored.add(e.path);
+        }
+        r.uncommitted = true;
+      }
+    } else if (e.conflicted && !rows.has(e.path)) {
+      // An unmerged path the diff left out.
+      rows.set(e.path, changedFile(e.path, null, "M", counts(), true, true));
+    }
+  }
+  const untracked = new Set([...untrackedPaths(entries)].filter((p) => !restored.has(p)));
+  const changes = finish(root, target, mergeBase, [...rows.values()], untracked, reason);
+  // After the cap, like the untracked counts: exact numbers for the files the
+  // task deleted and that are back on disk, and no row when the file is
+  // identical to the base's.
+  const kept = [];
+  for (const f of changes.files) {
+    if (restored.has(f.path)) {
+      const c = restoredCounts(root, base, f.path);
+      if (c === null) continue;
+      f.additions = c.additions;
+      f.deletions = c.deletions;
+      f.binary = c.binary;
+    }
+    kept.push(f);
+  }
+  changes.files = kept;
+  return changes;
 }
 
 // ── The restored file ───────────────────────────────────────────────────────
@@ -424,59 +491,7 @@ export function devTaskChanges(cwd, deps) {
   const base = commitOf(root, target.ref) !== null ? gitOk(root, ["merge-base", "HEAD", target.ref]) : null;
   if (base === null) return uncommittedOnly(target, null, "no-merge-base", root);
 
-  const nameStatus = gitRun(root, ["diff", "-M", "-z", "--name-status", base]);
-  const numstat = gitRun(root, ["diff", "-M", "-z", "--numstat", base]);
-  const entries = parseStatus(gitRun(root, STATUS_ARGS));
-
-  const byPath = parseNumstat(numstat);
-  // A path or the old path of a rename git status pairs is uncommitted, even
-  // when `diff <base>` does not pair them.
-  const dirty = new Set(entries.flatMap((e) => (e.oldPath === null ? [e.path] : [e.path, e.oldPath])));
-  const conflicted = new Set(entries.filter((e) => e.conflicted).map((e) => e.path));
-
-  const rows = new Map();
-  const restored = new Set();
-  for (const [st, path, old] of parseNameStatus(nameStatus)) {
-    const d = dirty.has(path) || (old !== null && dirty.has(old));
-    rows.set(path, changedFile(path, old, st, byPath.get(path) ?? counts(), d, conflicted.has(path)));
-  }
-  for (const e of entries) {
-    if (e.x === "?") {
-      const r = rows.get(e.path);
-      if (r === undefined) {
-        rows.set(e.path, changedFile(e.path, null, "A", counts(), true, false));
-      } else {
-        // Deleted since the base, back on disk as an untracked file: `diff
-        // <base>` calls it deleted, but it exists.
-        if (r.status === "D") {
-          r.status = "M";
-          restored.add(e.path);
-        }
-        r.uncommitted = true;
-      }
-    } else if (e.conflicted && !rows.has(e.path)) {
-      // An unmerged path the diff left out.
-      rows.set(e.path, changedFile(e.path, null, "M", counts(), true, true));
-    }
-  }
-  const untracked = new Set([...untrackedPaths(entries)].filter((p) => !restored.has(p)));
-  const changes = finish(root, target, base, [...rows.values()], untracked, null);
-  // After the cap, like the untracked counts: exact numbers for the files the
-  // task deleted and that are back on disk, and no row when the file is
-  // identical to the base's.
-  const kept = [];
-  for (const f of changes.files) {
-    if (restored.has(f.path)) {
-      const c = restoredCounts(root, base, f.path);
-      if (c === null) continue;
-      f.additions = c.additions;
-      f.deletions = c.deletions;
-      f.binary = c.binary;
-    }
-    kept.push(f);
-  }
-  changes.files = kept;
-  return changes;
+  return changesSince(root, base, target, base, null, false);
 }
 
 // ── task_file_diff ──────────────────────────────────────────────────────────

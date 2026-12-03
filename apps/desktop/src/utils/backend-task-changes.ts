@@ -15,7 +15,7 @@ export interface TaskChangedFile {
   path: string;
   /** Set for a rename (status `R`). */
   oldPath: string | null;
-  /** Added, modified, deleted, renamed (a copy counts as one) or type-changed. */
+  /** Added, modified, deleted, renamed (a copy is an addition) or type-changed. */
   status: "A" | "M" | "D" | "R" | "T";
   additions: number;
   deletions: number;

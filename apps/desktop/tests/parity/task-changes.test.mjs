@@ -222,6 +222,67 @@ describe("parity: task-changes", () => {
     expect(row(c, "b.txt")).toMatchObject({ status: "R", oldPath: "a.txt", additions: 1, deletions: 0 });
   });
 
+  const lines = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}\n`).join("");
+
+  it("status.renameLimit does not split two renames on a detached HEAD", async () => {
+    const cwd = repo({ "a.txt": lines("a", 20), "b.txt": lines("b", 20) });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "config", "status.renameLimit", "1");
+    git(cwd, "mv", "a.txt", "a2.txt");
+    git(cwd, "mv", "b.txt", "b2.txt");
+    write(cwd, "a2.txt", `${lines("a", 20)}extra\n`);
+    write(cwd, "b2.txt", `${lines("b", 20)}extra\n`);
+    git(cwd, "add", "-A");
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["a2.txt", "b2.txt"]);
+    expect(row(c, "a2.txt")).toMatchObject({ status: "R", oldPath: "a.txt", additions: 1, deletions: 0, uncommitted: true });
+    expect(row(c, "b2.txt")).toMatchObject({ status: "R", oldPath: "b.txt", additions: 1, deletions: 0, uncommitted: true });
+  });
+
+  it("a staged rename rewritten in the working tree is listed as diff -M HEAD sees it", async () => {
+    const cwd = repo({ "a.txt": lines("a", 20) });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "mv", "a.txt", "a2.txt");
+    write(cwd, "a2.txt", lines("z", 31));
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["a.txt", "a2.txt"]);
+    expect(row(c, "a.txt")).toMatchObject({ status: "D", additions: 0, deletions: 20, uncommitted: true });
+    expect(row(c, "a2.txt")).toMatchObject({ status: "A", oldPath: null, additions: 31, deletions: 0, uncommitted: true });
+  });
+
+  it("a file removed from the index and left identical on disk is not listed on a detached HEAD", async () => {
+    const cwd = repo({ "f.txt": "one\ntwo\n" });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "rm", "-q", "--cached", "f.txt");
+    const c = await changes(cwd);
+    expect(c.uncommittedOnly).toBe(true);
+    expect(c.files).toEqual([]);
+  });
+
+  it("hostile config does not change the list on a detached HEAD", async () => {
+    const cwd = repo({ "a.txt": lines("a", 20), "b.txt": lines("b", 20) });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "mv", "a.txt", "a2.txt");
+    git(cwd, "mv", "b.txt", "é b2.txt");
+    write(cwd, "a2.txt", `${lines("a", 20)}extra\n`);
+    write(cwd, "é b2.txt", `${lines("b", 20)}extra\n`);
+    git(cwd, "add", "-A");
+    write(cwd, "new.txt", "n\n");
+    const clean = await changes(cwd);
+    expect(clean.files.filter((f) => f.status === "R")).toHaveLength(2);
+    for (const [k, v] of [
+      ["status.renameLimit", "1"],
+      ["diff.renames", "false"],
+      ["status.renames", "copies"],
+      ["diff.noprefix", "true"],
+      ["color.ui", "always"],
+    ]) {
+      git(cwd, "config", k, v);
+    }
+    const hostile = await changes(cwd);
+    expect(hostile).toEqual(clean);
+  });
+
   it("hostile config does not change the list", async () => {
     const cwd = repo({ "a.txt": "one\n", "f.txt": "x\n" });
     git(cwd, "checkout", "-q", "-b", "task");

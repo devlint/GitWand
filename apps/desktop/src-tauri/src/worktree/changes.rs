@@ -216,10 +216,12 @@ struct StatusEntry {
     conflicted: bool,
 }
 
-/// The one argument list of the status every mode reads. `--renames` pairs
-/// like the `diff -M` the counts come from, whatever `status.renames` or
-/// `diff.renames` say: `false` would split a rename the numstat pairs, and
-/// `copies` would report a copy `diff -M` lists as an addition.
+/// The one argument list of the status every mode reads. `--renames` (git >=
+/// 2.18) pairs like the `diff -M` the counts come from, whatever
+/// `status.renames` or `diff.renames` say: `false` would split a rename the
+/// numstat pairs, and `copies` would report a copy `diff -M` lists as an
+/// addition. Only the `uncommitted` marks of the normal mode still use its
+/// pairing; rows come from `diff -M`.
 const STATUS_ARGS: [&str; 6] = [
     "--no-optional-locks",
     "status",
@@ -354,6 +356,8 @@ fn parse_name_status(raw: &[u8]) -> Vec<(String, String, Option<String>)> {
         let Some(first) = st.chars().next() else {
             continue;
         };
+        // `diff -M` never emits `C` (not even with `diff.renames=copies`):
+        // the arm is a defensive guard, a copy would be listed as a rename.
         if first == 'R' || first == 'C' {
             let old = tokens.next().unwrap_or("").to_string();
             let new = tokens.next().unwrap_or("").to_string();
@@ -493,18 +497,27 @@ fn untracked_paths(entries: &[StatusEntry]) -> BTreeSet<String> {
         .collect()
 }
 
+/// The uncommitted changes alone, with the reason. With a `HEAD`, the rows are
+/// the ones of the normal mode against `HEAD` (`diff -M HEAD` pairs
+/// `HEAD` -> working tree, whatever `status.renameLimit` says); without a
+/// commit there is nothing to diff against and the status is the whole answer.
 fn uncommitted_only(
     target: Option<TaskTarget>,
     merge_base: Option<String>,
     reason: &str,
     root: &Path,
 ) -> Result<TaskChanges, String> {
+    if commit_of(root, "HEAD")?.is_some() {
+        return changes_since(
+            root,
+            "HEAD",
+            target,
+            merge_base,
+            Some(reason.to_string()),
+            true,
+        );
+    }
     let entries = parse_status(&git_run(root, &STATUS_ARGS)?);
-    let counts = if commit_of(root, "HEAD")?.is_some() {
-        parse_numstat(&git_run(root, &["diff", "-M", "-z", "--numstat", "HEAD"])?)
-    } else {
-        BTreeMap::new()
-    };
     let files = entries
         .iter()
         .map(|e| {
@@ -512,7 +525,7 @@ fn uncommitted_only(
                 e.path.clone(),
                 e.old_path.clone(),
                 status_letter(e),
-                counts.get(&e.path).copied().unwrap_or_default(),
+                Counts::default(),
                 true,
                 e.conflicted,
             )
@@ -528,29 +541,20 @@ fn uncommitted_only(
     ))
 }
 
-/// Every file the task changed since the merge-base with its target, the
-/// uncommitted ones marked; the uncommitted changes alone, with the reason,
-/// when no target or merge-base can be found.
-pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
-    if commit_of(root, "HEAD")?.is_none() {
-        return uncommitted_only(None, None, "no-target", root);
-    }
-    if current_branch(root)?.is_none() {
-        return uncommitted_only(None, None, "detached", root);
-    }
-    let Some(target) = resolve_target(root)? else {
-        return uncommitted_only(None, None, "no-target", root);
-    };
-    let base = match commit_of(root, &target.ref_name)? {
-        Some(_) => git_ok(root, &["merge-base", "HEAD", &target.ref_name])?,
-        None => None,
-    };
-    let Some(base) = base else {
-        return uncommitted_only(Some(target), None, "no-merge-base", root);
-    };
-
-    let name_status = git_run(root, &["diff", "-M", "-z", "--name-status", &base])?;
-    let numstat = git_run(root, &["diff", "-M", "-z", "--numstat", &base])?;
+/// Every file that differs between `base` and the working tree. `status` only
+/// adds what `diff` cannot say: the untracked files, the unmerged paths and
+/// which rows are uncommitted (`all_uncommitted`: all of them, when `base` is
+/// `HEAD`). `target`, `merge_base` and `reason` are reported as given.
+fn changes_since(
+    root: &Path,
+    base: &str,
+    target: Option<TaskTarget>,
+    merge_base: Option<String>,
+    reason: Option<String>,
+    all_uncommitted: bool,
+) -> Result<TaskChanges, String> {
+    let name_status = git_run(root, &["diff", "-M", "-z", "--name-status", base])?;
+    let numstat = git_run(root, &["diff", "-M", "-z", "--numstat", base])?;
     let entries = parse_status(&git_run(root, &STATUS_ARGS)?);
 
     let counts = parse_numstat(&numstat);
@@ -570,7 +574,9 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
     let mut restored: BTreeSet<String> = BTreeSet::new();
     for (st, path, old) in parse_name_status(&name_status) {
         let c = counts.get(&path).copied().unwrap_or_default();
-        let d = dirty.contains(path.as_str()) || old.as_deref().is_some_and(|o| dirty.contains(o));
+        let d = all_uncommitted
+            || dirty.contains(path.as_str())
+            || old.as_deref().is_some_and(|o| dirty.contains(o));
         let cf = conflicted.contains(path.as_str());
         rows.insert(path.clone(), changed_file(path, old, &st, c, d, cf));
     }
@@ -607,11 +613,11 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
         .collect();
     let mut changes = finish(
         root,
-        Some(target),
-        Some(base.clone()),
+        target,
+        merge_base,
         rows.into_values().collect(),
         &untracked,
-        None,
+        reason,
     );
     // After the cap, like the untracked counts: exact numbers for the files
     // the task deleted and that are back on disk, and no row when the file
@@ -619,7 +625,7 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
     let mut kept = Vec::with_capacity(changes.files.len());
     for mut f in changes.files {
         if restored.contains(&f.path) {
-            match restored_counts(root, &base, &f.path)? {
+            match restored_counts(root, base, &f.path)? {
                 None => continue,
                 Some(c) => {
                     f.additions = c.additions;
@@ -632,6 +638,29 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
     }
     changes.files = kept;
     Ok(changes)
+}
+
+/// Every file the task changed since the merge-base with its target, the
+/// uncommitted ones marked; the uncommitted changes alone, with the reason,
+/// when no target or merge-base can be found.
+pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
+    if commit_of(root, "HEAD")?.is_none() {
+        return uncommitted_only(None, None, "no-target", root);
+    }
+    if current_branch(root)?.is_none() {
+        return uncommitted_only(None, None, "detached", root);
+    }
+    let Some(target) = resolve_target(root)? else {
+        return uncommitted_only(None, None, "no-target", root);
+    };
+    let base = match commit_of(root, &target.ref_name)? {
+        Some(_) => git_ok(root, &["merge-base", "HEAD", &target.ref_name])?,
+        None => None,
+    };
+    let Some(base) = base else {
+        return uncommitted_only(Some(target), None, "no-merge-base", root);
+    };
+    changes_since(root, &base, Some(target), Some(base.clone()), None, false)
 }
 
 static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -913,6 +942,65 @@ mod tests {
         assert_eq!(b.status, "R");
         assert_eq!(b.old_path.as_deref(), Some("a.txt"));
         assert_eq!((b.additions, b.deletions), (1, 0));
+    }
+
+    fn numbered(prefix: &str, n: usize) -> String {
+        (1..=n).map(|i| format!("{prefix}{i}\n")).collect()
+    }
+
+    #[test]
+    fn rename_limit_in_status_config_does_not_split_renames_on_detached_head() {
+        let repo = TempRepo::new();
+        repo.commit("a.txt", &numbered("a", 20), "a");
+        repo.commit("b.txt", &numbered("b", 20), "b");
+        repo.git(&["checkout", "-q", "--detach"]);
+        // `status` reads `status.renameLimit`, `diff -M` does not.
+        repo.git(&["config", "status.renameLimit", "1"]);
+        repo.git(&["mv", "a.txt", "a2.txt"]);
+        repo.git(&["mv", "b.txt", "b2.txt"]);
+        repo.write("a2.txt", &format!("{}extra\n", numbered("a", 20)));
+        repo.write("b2.txt", &format!("{}extra\n", numbered("b", 20)));
+        repo.git(&["add", "-A"]);
+        let c = task_changes_at(&repo.path).unwrap();
+        assert_eq!(c.files.len(), 2, "{:?}", c.files);
+        for (new, old) in [("a2.txt", "a.txt"), ("b2.txt", "b.txt")] {
+            let r = row(&c, new);
+            assert_eq!(r.status, "R", "{:?}", c.files);
+            assert_eq!(r.old_path.as_deref(), Some(old));
+            assert_eq!((r.additions, r.deletions), (1, 0));
+            assert!(r.uncommitted);
+        }
+    }
+
+    #[test]
+    fn staged_rename_then_rewritten_in_worktree_is_listed_as_diff_head_sees_it() {
+        let repo = TempRepo::new();
+        repo.commit("a.txt", &numbered("a", 20), "a");
+        repo.git(&["checkout", "-q", "--detach"]);
+        repo.git(&["mv", "a.txt", "a2.txt"]);
+        // Status pairs HEAD -> index (R100); `diff -M HEAD` pairs HEAD ->
+        // working tree, where the two files are unrelated.
+        repo.write("a2.txt", &numbered("z", 31));
+        let c = task_changes_at(&repo.path).unwrap();
+        let old = row(&c, "a.txt");
+        assert_eq!(old.status, "D", "{:?}", c.files);
+        assert_eq!((old.additions, old.deletions), (0, 20));
+        let new = row(&c, "a2.txt");
+        assert_eq!(new.status, "A");
+        assert_eq!(new.old_path, None);
+        assert_eq!((new.additions, new.deletions), (31, 0));
+        assert!(old.uncommitted && new.uncommitted);
+    }
+
+    #[test]
+    fn removed_from_index_but_identical_on_disk_is_not_listed_on_detached_head() {
+        let repo = TempRepo::new();
+        repo.commit("f.txt", "one\ntwo\n", "f");
+        repo.git(&["checkout", "-q", "--detach"]);
+        repo.git(&["rm", "-q", "--cached", "f.txt"]);
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.uncommitted_only);
+        assert!(c.files.is_empty(), "{:?}", c.files);
     }
 
     #[test]
