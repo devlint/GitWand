@@ -24,6 +24,7 @@ const task = (repoPath: string, path: string, branch: string) => ({
   id: null,
   name: null,
   owned: false,
+  dismissedPr: null,
 });
 
 /** Two repositories; the worktree `/shared` is listed under both. */

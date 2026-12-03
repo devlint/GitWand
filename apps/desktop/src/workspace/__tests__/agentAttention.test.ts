@@ -39,6 +39,7 @@ describe("trayTasks", () => {
     id: null,
     name: null,
     owned: false,
+    dismissedPr: null,
   });
   const sum = (status: SessionSummary["status"], since: number, tabId: number): SessionSummary => ({
     live: 1,

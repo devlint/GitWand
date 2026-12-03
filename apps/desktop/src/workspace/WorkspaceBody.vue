@@ -26,14 +26,17 @@ import { openSession, runHookTab } from "../composables/terminalOutput";
 import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
-import { isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
+import { gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
+import { ghBranchPr } from "../utils/backend-pr";
 import { switchInterface } from "../utils/interfaceSwitchAction";
 import { tw } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskTitle } from "./taskLabel";
 import { createTaskArchive } from "./useTaskArchive";
+import { createAgentLock } from "./useAgentLock";
+import { createMergedPrHints } from "./useMergedPrHints";
 import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
@@ -472,6 +475,40 @@ const archiver = createTaskArchive({
 });
 const removal = archiver.removal;
 
+// ─── Merged-PR hints and the agent lock ──────────────────────────────
+const windowFocused = ref(typeof document === "undefined" ? true : document.hasFocus());
+const syncFocus = () => (windowFocused.value = document.hasFocus());
+onMounted(() => {
+  window.addEventListener("focus", syncFocus);
+  window.addEventListener("blur", syncFocus);
+  document.addEventListener("visibilitychange", syncFocus);
+});
+const mergedPrs = createMergedPrHints({
+  groups,
+  branchPr: ghBranchPr,
+  isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
+  focused: windowFocused,
+  now: () => Date.now(),
+  setTimer: (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    return () => clearTimeout(id);
+  },
+});
+const agentLock = createAgentLock({
+  tasks: () => groups.value.flatMap((g) => g.tasks),
+  tabsFor: tabsOf,
+  setLock: worktreeAgentLock,
+  removalPath: () => removal.value?.path ?? null,
+  debounceMs: 1500,
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("focus", syncFocus);
+  window.removeEventListener("blur", syncFocus);
+  document.removeEventListener("visibilitychange", syncFocus);
+  mergedPrs.stop();
+  agentLock.stop();
+});
+
 /**
  * The removal sequence's terminal host (ruling, 2026-12-03): the workspace
  * registers its own on mount, replacing App.vue's. The classic interface and
@@ -624,6 +661,7 @@ async function backToClassic() {
       :requests-open="showRequests"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
+      :pr-hint="mergedPrs.hintFor"
       @toggle-waiting-first="waitingFirst.toggle"
       @requests="perm.toggle"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
@@ -634,6 +672,7 @@ async function backToClassic() {
       @classic="backToClassic"
       @rename="(task, name) => tasks.rename(task, name)"
       @archive="archiver.archive"
+      @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       @restore="archiver.restore"
       @forget="archiver.forget"
     />

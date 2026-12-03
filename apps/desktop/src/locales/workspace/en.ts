@@ -56,6 +56,8 @@ const en = {
   "row.waitedMinutes": "{0} min",
   "row.rename": "Rename",
   "row.archive": "Archive",
+  "row.prMerged": "Pull request #{0} merged",
+  "row.prDismiss": "Dismiss",
   "row.actions": "Task actions",
   "row.renamePlaceholder": "Task name (empty for none)",
   "archive.title": "Archive {0}?",

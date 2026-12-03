@@ -19,6 +19,8 @@ const props = defineProps<{
   summary: SessionSummary;
   /** The clock the waiting minutes are read against. */
   now: number;
+  /** The task's branch has a merged pull request (and its number was not dismissed). */
+  prMerged?: { number: number; url: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -26,6 +28,8 @@ const emit = defineEmits<{
   /** The new name; null clears it (an empty field). */
   rename: [name: string | null];
   archive: [];
+  /** Hides the merged-PR hint for this PR number. */
+  dismissPr: [number: number];
 }>();
 
 const { t } = useI18n();
@@ -296,6 +300,15 @@ function onRenameKey(e: KeyboardEvent) {
         </button>
       </li>
     </ul>
+    <div v-if="prMerged && !renaming" class="ws-row__pr" role="group" :aria-label="tw('row.prMerged', prMerged.number)">
+      <span class="ws-row__pr-text">{{ tw("row.prMerged", prMerged.number) }}</span>
+      <button v-if="canArchive" type="button" class="btn btn--sm" data-action="pr-archive" @click="emit('archive')">
+        {{ tw("row.archive") }}
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" data-action="pr-dismiss" @click="emit('dismissPr', prMerged.number)">
+        {{ tw("row.prDismiss") }}
+      </button>
+    </div>
   </div>
 </template>
 
@@ -304,6 +317,20 @@ function onRenameKey(e: KeyboardEvent) {
   position: relative;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ws-row__pr {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-2) var(--space-4);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+.ws-row__pr-text {
+  flex: 1;
   min-width: 0;
 }
 .ws-row {

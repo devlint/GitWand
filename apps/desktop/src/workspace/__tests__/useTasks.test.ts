@@ -683,6 +683,14 @@ describe("registry", () => {
     expect(g.registryError).toBeNull();
   });
 
+  it("the_registry_dismissed_pr_reaches_the_task", async () => {
+    const { tasks } = setup(repos, listing, undefined, [], async () =>
+      snap([reg("/r"), reg("/r-wt", { dismissedPr: 42 })]),
+    );
+    await tasks.refreshAll();
+    expect(tasks.groups.value[0].tasks.map((t) => t.dismissedPr)).toEqual([null, 42]);
+  });
+
   it("archived_entries_are_left_out_of_tasks_and_listed_in_archived", async () => {
     const { tasks } = setup(repos, listing, undefined, [], async () =>
       snap([

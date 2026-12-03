@@ -19,6 +19,7 @@ function task(over: Partial<Task> = {}): Task {
     id: "t1",
     name: "Fix PDF export",
     owned: true,
+    dismissedPr: null,
     ...over,
   };
 }

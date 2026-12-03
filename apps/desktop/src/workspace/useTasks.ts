@@ -29,6 +29,8 @@ export interface Task {
   name: string | null;
   /** A worktree GitWand created. */
   owned: boolean;
+  /** The merged PR number whose hint the user dismissed (registry), else null. */
+  dismissedPr: number | null;
 }
 
 /** A registry entry the sidebar hides (shown as its name, else its folder name). */
@@ -77,13 +79,14 @@ export function tasksFromWorktrees(repoPath: string, entries: WorktreeEntry[]): 
       id: null,
       name: null,
       owned: false,
+      dismissedPr: null,
     }));
   return [...tasks.filter((t) => t.isMain), ...tasks.filter((t) => !t.isMain)];
 }
 
 /** Pure. The task shown for a repository whose listing failed or is empty. */
 export function fallbackTask(repoPath: string, error: string | null): Task {
-  return { repoPath, path: repoPath, branch: "", head: "", isMain: true, isLocked: false, error, id: null, name: null, owned: false };
+  return { repoPath, path: repoPath, branch: "", head: "", isMain: true, isLocked: false, error, id: null, name: null, owned: false, dismissedPr: null };
 }
 
 function isFallback(t: Task): boolean {
@@ -381,7 +384,7 @@ export function createTasks(deps: {
         .map((t) => {
           const e = entryOf(t.path);
           const owned = snap.owned.some((o) => samePath(o, t.path));
-          return e ? { ...t, id: e.id, name: e.name, owned } : { ...t, owned };
+          return e ? { ...t, id: e.id, name: e.name, owned, dismissedPr: e.dismissedPr ?? null } : { ...t, owned };
         });
       archived = snap.tasks
         .filter((e) => e.state === "archived")

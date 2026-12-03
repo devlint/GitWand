@@ -49,6 +49,8 @@ const dict: Record<WorkspaceKey, string> = {
   "row.waitedMinutes": "{0} min",
   "row.rename": "Renombrar",
   "row.archive": "Archivar",
+  "row.prMerged": "Pull request #{0} fusionada",
+  "row.prDismiss": "Descartar",
   "row.actions": "Acciones de la tarea",
   "row.renamePlaceholder": "Nombre de la tarea (vacío para ninguno)",
   "archive.title": "¿Archivar {0}?",

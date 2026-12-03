@@ -17,10 +17,11 @@ function task(over: Partial<Task> = {}): Task {
     id: "t1",
     name: "Fix",
     owned: true,
+    dismissedPr: null,
     ...over,
   };
 }
-const MAIN = task({ path: "/r", branch: "main", isMain: true, id: "t0", name: null, owned: false });
+const MAIN = task({ path: "/r", branch: "main", isMain: true, id: "t0", name: null, owned: false, dismissedPr: null });
 
 function group(tasks: Task[], archived: ArchivedTask[] = []): TaskGroup {
   return {
@@ -133,7 +134,7 @@ describe("useTaskArchive", () => {
   });
 
   it("archiving_a_foreign_task_with_sessions_asks_then_closes_them", async () => {
-    const foreign = task({ owned: false });
+    const foreign = task({ owned: false, dismissedPr: null });
     const tabs = { "/r.worktrees/fix": [tab(), tab({ id: 2 }), tab({ id: 3, alive: false })] };
     const { archive, calls, deps } = setup({ groups: [group([MAIN, foreign])], tabs });
     await archive.archive(foreign);
@@ -151,7 +152,7 @@ describe("useTaskArchive", () => {
   });
 
   it("a foreign task with sessions: Cancel keeps everything", async () => {
-    const foreign = task({ owned: false });
+    const foreign = task({ owned: false, dismissedPr: null });
     const { archive, calls } = setup({
       groups: [group([MAIN, foreign])],
       tabs: { "/r.worktrees/fix": [tab()] },
@@ -162,7 +163,7 @@ describe("useTaskArchive", () => {
   });
 
   it("a foreign task whose sessions cannot be closed is reported and not hidden", async () => {
-    const foreign = task({ owned: false });
+    const foreign = task({ owned: false, dismissedPr: null });
     const { archive, calls, deps } = setup({ groups: [group([MAIN, foreign])] });
     vi.mocked(deps.disposeScope).mockRejectedValue(new Error("pty stuck"));
     await archive.archive(foreign);
@@ -182,7 +183,7 @@ describe("useTaskArchive", () => {
   });
 
   it("archiving_a_foreign_task_without_sessions_hides_it_at_once", async () => {
-    const foreign = task({ owned: false });
+    const foreign = task({ owned: false, dismissedPr: null });
     const { archive, calls } = setup({ groups: [group([MAIN, foreign])] });
     await archive.archive(foreign);
     expect(calls).toEqual(["dispose /r.worktrees/fix", "archiveHidden t1"]);

@@ -29,6 +29,8 @@ const props = defineProps<{
   requestsOpen?: boolean;
   /** Archived ids whose restore failed (Forget only). */
   archiveFailed?: ReadonlySet<string>;
+  /** The merged-PR hint of a task (null for none). */
+  prHint?: (task: Task) => { number: number; url: string } | null;
   /** Archived ids being restored or forgotten. */
   archiveBusy?: ReadonlySet<string>;
 }>();
@@ -46,6 +48,7 @@ const emit = defineEmits<{
   requests: [];
   rename: [task: Task, name: string | null];
   archive: [task: Task];
+  dismissPr: [task: Task, number: number];
   restore: [group: TaskGroup, archived: ArchivedTask];
   forget: [group: TaskGroup, archived: ArchivedTask];
 }>();
@@ -128,7 +131,9 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :now="now"
               @select="emit('select', task.path, group.repoPath)"
               @rename="(name) => emit('rename', task, name)"
+              :pr-merged="prHint?.(task) ?? null"
               @archive="emit('archive', task)"
+              @dismiss-pr="(n) => emit('dismissPr', task, n)"
             />
           </li>
         </ul>
