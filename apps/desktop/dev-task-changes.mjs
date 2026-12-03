@@ -10,7 +10,7 @@
 // import, so this module cannot import it.
 
 import { spawnSync } from "node:child_process";
-import { closeSync, lstatSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
@@ -398,11 +398,12 @@ function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
   const kept = [];
   for (const f of changes.files) {
     if (restored.has(f.path)) {
-      const c = restoredCounts(root, base, f.path);
-      if (c === null) continue;
-      f.additions = c.additions;
-      f.deletions = c.deletions;
-      f.binary = c.binary;
+      const r = restoredCounts(root, base, f.path);
+      if (r === null) continue;
+      f.additions = r.counts.additions;
+      f.deletions = r.counts.deletions;
+      f.binary = r.counts.binary;
+      if (r.typechange) f.status = "T";
     }
     kept.push(f);
   }
@@ -440,18 +441,49 @@ function workingObjectId(root, path) {
   } catch (e) {
     throw new Error(`read link ${path}: ${e.message}`);
   }
-  if (process.platform === "win32") target = Buffer.from(target.toString("utf-8").replaceAll("\\", "/"), "utf-8");
+  if (process.platform === "win32") target = Buffer.from(windowsLinkText(target.toString("utf-8")), "utf-8");
   const r = spawnSync(GIT, ["hash-object", "--stdin"], { cwd: root, input: target, maxBuffer: Infinity });
   if (r.error) throw new Error(`git hash-object: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`git hash-object failed: ${text(r.stderr).trim()}`);
   return r.stdout;
 }
 
+/**
+ * Mirror of `windows_link_text`: a Windows link target as git stores it, the
+ * `\\?\` verbatim prefix dropped (`\\?\UNC\srv\x` is `\\srv\x`), then `\` as `/`.
+ */
+export function windowsLinkText(target) {
+  let t = target;
+  if (t.startsWith("\\\\?\\UNC\\")) t = `\\\\${t.slice(8)}`;
+  else if (t.startsWith("\\\\?\\")) t = t.slice(4);
+  return t.replaceAll("\\", "/");
+}
+
+/** Mirror of `symlinks_enabled`: `core.symlinks`, true when unset. */
+function symlinksEnabled(root) {
+  const out = gitTry(root, ["config", "--bool", "core.symlinks"]);
+  return out === null ? true : text(out).trim() !== "false";
+}
+
+/** Mirror of `base_is_symlink`: the entry of `path` at `base` has mode 120000. */
+function baseIsSymlink(root, base, path) {
+  return text(gitRun(root, ["--literal-pathspecs", "ls-tree", "-z", base, "--", path])).startsWith("120000 ");
+}
+
 function withRestoredBase(root, base, path, use) {
   const spec = `${base}:${path}`;
   const want = text(gitRun(root, ["rev-parse", "--verify", spec])).trim();
   const have = text(workingObjectId(root, path)).trim();
-  if (want === have) return null;
+  const enabled = symlinksEnabled(root);
+  const baseLink = enabled && baseIsSymlink(root, base, path);
+  let diskLink = false;
+  try {
+    diskLink = lstatSync(join(root, path)).isSymbolicLink();
+  } catch {
+    /* absent */
+  }
+  const typechange = enabled && baseLink !== diskLink;
+  if (!typechange && want === have) return null;
   const blob = gitRun(root, ["cat-file", "blob", spec]);
   let dir;
   try {
@@ -463,11 +495,14 @@ function withRestoredBase(root, base, path, use) {
   try {
     const tmp = join(dir, "base");
     try {
-      writeFileSync(tmp, blob, { flag: "wx" });
+      // A link holding the link text when the base entry is a link and the
+      // platform can make one, so `diff --no-index` compares link to link.
+      if (baseLink && process.platform !== "win32") symlinkSync(blob, tmp);
+      else writeFileSync(tmp, blob, { flag: "wx" });
     } catch (e) {
       throw new Error(`base blob of ${path}: ${e.message}`);
     }
-    return use(tmp);
+    return use(tmp, typechange);
   } finally {
     // Like Rust's `PrivateTempDir::drop`: a cleanup failure (a Windows
     // scanner holding the file) never replaces the answer.
@@ -481,21 +516,22 @@ function withRestoredBase(root, base, path, use) {
 
 /** Mirror of `restored_counts`: `+a -d` of the file on disk against its blob at `base`; `null` when same content. */
 function restoredCounts(root, base, path) {
-  const run = (tmp) => {
+  const run = (tmp, typechange) => {
     const r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", tmp, path]);
-    if (r.status === 0) return { same: true };
+    if (r.status === 0) return typechange ? { counts: counts(), typechange } : null;
     if (r.status === 1) {
       // Rust reads a BTreeMap: the record with the smallest path, in bytes.
       const c = [...parseNumstat(r.stdout).entries()].sort((a, b) => byBytes(a[0], b[0]))[0]?.[1];
+      // Listed whatever the numbers for a type change (a link and a file of
+      // the same text are 0 0, as `git diff` says).
+      if (typechange) return { counts: c ?? counts(), typechange };
       // No numbers, or a text file with none changed (a mode-only difference):
       // nothing differs in content.
-      return { same: false, counts: c && (c.binary || c.additions > 0 || c.deletions > 0) ? c : null };
+      return c && (c.binary || c.additions > 0 || c.deletions > 0) ? { counts: c, typechange } : null;
     }
     throw new Error(`git diff failed: ${text(r.stderr).trim()}`);
   };
-  const out = withRestoredBase(root, base, path, run);
-  if (out === null || out.same) return null;
-  return out.counts;
+  return withRestoredBase(root, base, path, run);
 }
 
 // ── task_changes ────────────────────────────────────────────────────────────
@@ -626,9 +662,16 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
     untracked && gitTry(root, ["rev-parse", "--verify", "--quiet", `${mergeBase}:${gitPath}`]) !== null;
 
   let raw;
+  // The restored path's type change, known from the types (null: same as the base).
+  let restoredType = null;
   if (restored) {
+    const r = withRestoredBase(root, mergeBase, gitPath, (tmp, typechange) => ({
+      raw: noIndexDiff(root, tmp, gitPath, deps),
+      typechange,
+    }));
     // Same content as at the merge-base: nothing changed.
-    raw = withRestoredBase(root, mergeBase, gitPath, (tmp) => noIndexDiff(root, tmp, gitPath, deps)) ?? Buffer.alloc(0);
+    raw = r === null ? Buffer.alloc(0) : r.raw;
+    restoredType = r;
   } else if (untracked) {
     raw = noIndexDiff(root, "/dev/null", gitPath, deps);
   } else {
@@ -659,7 +702,12 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
   const header = scanHeader(patch);
   let status;
   let oldOut = null;
-  if (header.deleted && header.added) {
+  if (restoredType !== null) {
+    // A restored path: the types are known, not read off the patch (a link
+    // against a link is one `modified` section, a file against a link a
+    // deletion and an addition). The list's `T` / `M` row.
+    status = restoredType.typechange ? "typechange" : "modified";
+  } else if (header.deleted && header.added) {
     // File to symlink or back: git prints a deletion and an addition of the
     // same path, both kept (old side first). The list's `T` row.
     status = "typechange";

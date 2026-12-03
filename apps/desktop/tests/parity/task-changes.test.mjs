@@ -79,6 +79,26 @@ function diffCall(cwd, path, mergeBase, oldPath) {
   return { command: "task-file-diff", args, httpPath: `/api/task-file-diff?${params}` };
 }
 
+/**
+ * `f` is `base` at the merge-base, the task deletes it in a commit, and `back`
+ * is on disk, untracked. An entry starting with `>` is a link to what follows.
+ */
+function restoredTyped(cwd, base, back) {
+  const put = (what) => {
+    if (what.startsWith(">")) symlinkSync(what.slice(1), join(cwd, "f"));
+    else write(cwd, "f", what);
+  };
+  put(base);
+  git(cwd, "add", "f");
+  git(cwd, "commit", "-q", "-m", "f");
+  const mb = git(cwd, "rev-parse", "HEAD");
+  git(cwd, "checkout", "-q", "-b", "task");
+  git(cwd, "rm", "-q", "f");
+  git(cwd, "commit", "-q", "-m", "drop f");
+  put(back);
+  return mb;
+}
+
 const row = (c, path) => {
   const r = c.files.find((f) => f.path === path);
   expect(r, `${path} not listed in ${JSON.stringify(c.files)}`).toBeTruthy();
@@ -330,6 +350,37 @@ describe("parity: task-changes", () => {
     const dir = restored("d", "d");
     mkdirSync(join(dir, "d"));
     expect(paths(await changes(dir))).not.toContain("l");
+  });
+
+  it.skipIf(WINDOWS)("a restored path that changed type is a typechange", async () => {
+    // Same text, other type: same object id, still a `T` row.
+    let cwd = repo();
+    restoredTyped(cwd, "target", ">target");
+    expect(row(await changes(cwd), "f")).toMatchObject({ status: "T", additions: 0, deletions: 0 });
+    cwd = repo();
+    restoredTyped(cwd, ">target", "target");
+    expect(row(await changes(cwd), "f").status).toBe("T");
+    cwd = repo();
+    restoredTyped(cwd, ">a", ">b");
+    expect(row(await changes(cwd), "f")).toMatchObject({ status: "M", additions: 1, deletions: 1 });
+    cwd = repo();
+    restoredTyped(cwd, "one\n", ">b");
+    expect(row(await changes(cwd), "f").status).toBe("T");
+    cwd = repo();
+    restoredTyped(cwd, ">a", "two\n");
+    expect(row(await changes(cwd), "f").status).toBe("T");
+    cwd = repo();
+    restoredTyped(cwd, "one\n", "two\n");
+    expect(row(await changes(cwd), "f").status).toBe("M");
+  });
+
+  it.skipIf(WINDOWS)("core.symlinks off: a restored link back as a plain file is not a typechange", async () => {
+    const cwd = repo();
+    restoredTyped(cwd, ">target", "target");
+    git(cwd, "config", "core.symlinks", "false");
+    expect(paths(await changes(cwd))).not.toContain("f");
+    write(cwd, "f", "other");
+    expect(row(await changes(cwd), "f").status).toBe("M");
   });
 
   it("a file named like the base id does not break the list", async () => {
@@ -940,8 +991,36 @@ describe("parity: task-file-diff", () => {
     git(cwd, "commit", "-q", "-m", "drop link");
     symlinkSync("gone", join(cwd, "l"));
     const d = await diff(cwd, mb, "l");
+    expect(d.status).toBe("modified");
     expect(linesOf(d, "delete")).toEqual(["missing"]);
     expect(linesOf(d, "add")).toEqual(["gone"]);
+  });
+
+  it.skipIf(WINDOWS)("a restored path that changed type is a typechange, a link against a link is modified", async () => {
+    const cases = [
+      [">a", ">b", "modified", "M"],
+      ["one\n", ">b", "typechange", "T"],
+      [">a", "two\n", "typechange", "T"],
+      ["target", ">target", "typechange", "T"],
+      [">target", "target", "typechange", "T"],
+      ["one\n", "two\n", "modified", "M"],
+    ];
+    for (const [base, back, status, letter] of cases) {
+      const cwd = baseRepo();
+      made.push(cwd);
+      const mb = restoredTyped(cwd, base, back);
+      const d = await diff(cwd, mb, "f");
+      expect(d.status, `${base} -> ${back}`).toBe(status);
+      const c = (await assertParity(dev, changesCall(cwd))).node;
+      expect(row(c, "f").status, `${base} -> ${back}`).toBe(letter);
+    }
+    // Link to link: one modified section, no regular-file mode anywhere.
+    const cwd = baseRepo();
+    made.push(cwd);
+    const mb = restoredTyped(cwd, ">a", ">b");
+    const d = await diff(cwd, mb, "f");
+    expect(linesOf(d, "delete")).toEqual(["a"]);
+    expect(linesOf(d, "add")).toEqual(["b"]);
   });
 
   it("both refuse a merge base that is not a full object id", async () => {

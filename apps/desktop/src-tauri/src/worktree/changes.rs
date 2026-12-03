@@ -631,10 +631,13 @@ fn changes_since(
         if restored.contains(&f.path) {
             match restored_counts(root, base, &f.path)? {
                 None => continue,
-                Some(c) => {
+                Some((c, typechange)) => {
                     f.additions = c.additions;
                     f.deletions = c.deletions;
                     f.binary = c.binary;
+                    if typechange {
+                        f.status = "T".to_string();
+                    }
                 }
             }
         }
@@ -717,7 +720,7 @@ fn working_object_id(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     #[cfg(unix)]
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(target.as_os_str()).to_vec();
     #[cfg(not(unix))]
-    let bytes = target.to_string_lossy().replace('\\', "/").into_bytes();
+    let bytes = windows_link_text(&target.to_string_lossy()).into_bytes();
     let mut child = crate::git::git_cmd()
         .args(["hash-object", "--stdin"])
         .current_dir(root)
@@ -726,45 +729,104 @@ fn working_object_id(root: &Path, path: &str) -> Result<Vec<u8>, String> {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("git hash-object: {e}"))?;
-    {
+    // A write error (EPIPE: git exited early) is not the answer: git's own
+    // message is, once it is waited for.
+    let written = {
         use std::io::Write;
         let mut stdin = child.stdin.take().ok_or("git hash-object: no stdin")?;
-        stdin
-            .write_all(&bytes)
-            .map_err(|e| format!("git hash-object: {e}"))?;
-    }
+        stdin.write_all(&bytes)
+    };
     let out = child
         .wait_with_output()
         .map_err(|e| format!("git hash-object: {e}"))?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
+    if !out.status.success() {
         Err(format!(
             "git hash-object failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ))
+    } else if let Err(e) = written {
+        Err(format!("git hash-object: {e}"))
+    } else {
+        Ok(out.stdout)
     }
 }
 
-/// The blob of `path` at `base`, written to a private temp file, for a file
-/// on disk that was deleted and recreated; `None` when the working file is the
-/// same content. Identity is decided by object id (the working file hashed
-/// through the repo's clean filters), so a mode difference or a line-ending
-/// filter cannot make an identical file look changed.
-fn restored_base_file(
-    root: &Path,
-    base: &str,
-    path: &str,
-) -> Result<Option<(PrivateTempDir, std::path::PathBuf)>, String> {
+/// A Windows link target as git stores it: the `\\?\` verbatim prefix
+/// `read_link` may add dropped (`\\?\UNC\srv\x` is `\\srv\x`), then `\` as `/`.
+#[cfg(any(not(unix), test))]
+fn windows_link_text(target: &str) -> String {
+    let t = match target.strip_prefix("\\\\?\\UNC\\") {
+        Some(rest) => format!("\\\\{rest}"),
+        None => target.strip_prefix("\\\\?\\").unwrap_or(target).to_string(),
+    };
+    t.replace('\\', "/")
+}
+
+/// Whether git on this repo makes symlinks as such (`core.symlinks`, true
+/// when unset). Off, a link in the base is checked out as a plain file, and
+/// a file against a link is not a type change.
+fn symlinks_enabled(root: &Path) -> Result<bool, String> {
+    Ok(git_try(root, &["config", "--bool", "core.symlinks"])?
+        .map(|o| String::from_utf8_lossy(&o).trim() != "false")
+        .unwrap_or(true))
+}
+
+/// Whether the entry of `path` at `base` is a symlink (mode 120000).
+fn base_is_symlink(root: &Path, base: &str, path: &str) -> Result<bool, String> {
+    let out = git_run(
+        root,
+        &["--literal-pathspecs", "ls-tree", "-z", base, "--", path],
+    )?;
+    Ok(out.starts_with(b"120000 "))
+}
+
+/// The base side of a restored path: its blob in a private temp file (a
+/// symlink holding the link text when the base entry is a link and the
+/// platform can make one, so `diff --no-index` compares link to link), and
+/// whether the path changed type (file <-> link) since the base.
+struct RestoredBase {
+    _dir: PrivateTempDir,
+    tmp: std::path::PathBuf,
+    typechange: bool,
+}
+
+/// The blob of `path` at `base`, for a file on disk that was deleted and
+/// recreated; `None` when the working file is the same content and the same
+/// type. Identity is decided by object id (the working file hashed through
+/// the repo's clean filters), so a mode difference or a line-ending filter
+/// cannot make an identical file look changed. A link against a file with the
+/// same text has the same id and still is a type change (when `core.symlinks`
+/// is on).
+fn restored_base_file(root: &Path, base: &str, path: &str) -> Result<Option<RestoredBase>, String> {
     let spec = format!("{base}:{path}");
     let want = git_run(root, &["rev-parse", "--verify", &spec])?;
     let have = working_object_id(root, path)?;
-    if String::from_utf8_lossy(&want).trim() == String::from_utf8_lossy(&have).trim() {
+    let enabled = symlinks_enabled(root)?;
+    let base_link = enabled && base_is_symlink(root, base, path)?;
+    let disk_link = std::fs::symlink_metadata(root.join(path))
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    let typechange = enabled && base_link != disk_link;
+    if !typechange && String::from_utf8_lossy(&want).trim() == String::from_utf8_lossy(&have).trim()
+    {
         return Ok(None);
     }
     let blob = git_run(root, &["cat-file", "blob", &spec])?;
     let dir = PrivateTempDir::new()?;
     let tmp = dir.0.join("base");
+    #[cfg(unix)]
+    if base_link {
+        std::os::unix::fs::symlink(
+            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&blob),
+            &tmp,
+        )
+        .map_err(|e| format!("base blob of {path}: {e}"))?;
+        return Ok(Some(RestoredBase {
+            _dir: dir,
+            tmp,
+            typechange,
+        }));
+    }
     {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new()
@@ -775,29 +837,39 @@ fn restored_base_file(
         f.write_all(&blob)
             .map_err(|e| format!("base blob of {path}: {e}"))?;
     }
-    Ok(Some((dir, tmp)))
+    Ok(Some(RestoredBase {
+        _dir: dir,
+        tmp,
+        typechange,
+    }))
 }
 
-/// `+a -d` of the file on disk against its blob at `base`; `None` when they
-/// are the same content.
-fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<Counts>, String> {
-    let Some((_dir, tmp)) = restored_base_file(root, base, path)? else {
+/// `+a -d` of the file on disk against its blob at `base`, and whether it is
+/// a type change; `None` when they are the same content and type.
+fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<(Counts, bool)>, String> {
+    let Some(rb) = restored_base_file(root, base, path)? else {
         return Ok(None);
     };
     let out = crate::git::git_cmd()
         .args(["diff", "--no-index", "--numstat", "-z", "--"])
-        .arg(&tmp)
+        .arg(&rb.tmp)
         .arg(path)
         .current_dir(root)
         .output()
         .map_err(|e| format!("git diff: {e}"))?;
     match out.status.code() {
-        Some(0) => Ok(None),
+        Some(0) => Ok(rb.typechange.then(|| (Counts::default(), true))),
         Some(1) => {
             let c = parse_numstat(&out.stdout).into_values().next();
+            if rb.typechange {
+                // Listed whatever the numbers (a link and a file of the same
+                // text are 0 0, as `git diff` says).
+                return Ok(Some((c.unwrap_or_default(), true)));
+            }
             // No numbers, or a text file with none changed (a mode-only
             // difference): nothing differs in content.
-            Ok(c.filter(|c| c.binary || c.additions > 0 || c.deletions > 0))
+            Ok(c.filter(|c| c.binary || c.additions > 0 || c.deletions > 0)
+                .map(|c| (c, false)))
         }
         _ => Err(format!(
             "git diff failed: {}",
@@ -1492,5 +1564,92 @@ mod tests {
         let c = task_changes_at(&repo.path).unwrap();
         assert!(c.files.iter().all(|f| f.path != "run.sh"), "{:?}", c.files);
         assert!(c.files.iter().any(|f| f.path == "other.txt"));
+    }
+
+    #[cfg(unix)]
+    #[derive(Clone, Copy)]
+    enum Entry {
+        File(&'static str),
+        Link(&'static str),
+    }
+
+    #[cfg(unix)]
+    fn put(repo: &TempRepo, e: Entry) {
+        match e {
+            Entry::File(t) => repo.write("f", t),
+            Entry::Link(t) => std::os::unix::fs::symlink(t, repo.path.join("f")).unwrap(),
+        }
+    }
+
+    /// `f` is `base` at the merge-base, the task deletes it in a commit, and
+    /// `back` is on disk, untracked.
+    #[cfg(unix)]
+    fn restored_typed(base: Entry, back: Entry) -> TempRepo {
+        let repo = TempRepo::new();
+        put(&repo, base);
+        repo.git(&["add", "f"]);
+        repo.git(&["commit", "-q", "-m", "f"]);
+        on_branch(&repo, "task");
+        repo.git(&["rm", "-q", "f"]);
+        repo.git(&["commit", "-q", "-m", "drop f"]);
+        put(&repo, back);
+        repo
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_file_back_as_a_link_of_the_same_text_is_a_typechange() {
+        let repo = restored_typed(Entry::File("target"), Entry::Link("target"));
+        let c = task_changes_at(&repo.path).unwrap();
+        let f = row(&c, "f");
+        assert_eq!((f.status.as_str(), f.additions, f.deletions), ("T", 0, 0));
+        assert!(f.uncommitted);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_link_back_as_a_file_of_the_same_text_is_a_typechange() {
+        let repo = restored_typed(Entry::Link("target"), Entry::File("target"));
+        let c = task_changes_at(&repo.path).unwrap();
+        assert_eq!(row(&c, "f").status, "T");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_link_with_other_text_is_modified_and_file_link_swaps_are_typechanges() {
+        let c = task_changes_at(&restored_typed(Entry::Link("a"), Entry::Link("b")).path).unwrap();
+        let f = row(&c, "f");
+        assert_eq!((f.status.as_str(), f.additions, f.deletions), ("M", 1, 1));
+        let c =
+            task_changes_at(&restored_typed(Entry::File("one\n"), Entry::Link("b")).path).unwrap();
+        assert_eq!(row(&c, "f").status, "T");
+        let c =
+            task_changes_at(&restored_typed(Entry::Link("a"), Entry::File("two\n")).path).unwrap();
+        assert_eq!(row(&c, "f").status, "T");
+        let c = task_changes_at(&restored_typed(Entry::File("one\n"), Entry::File("two\n")).path)
+            .unwrap();
+        assert_eq!(row(&c, "f").status, "M");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_link_as_a_file_with_core_symlinks_off_is_not_a_typechange() {
+        let repo = restored_typed(Entry::Link("target"), Entry::File("target"));
+        repo.git(&["config", "core.symlinks", "false"]);
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.files.iter().all(|f| f.path != "f"), "{:?}", c.files);
+        std::fs::write(repo.path.join("f"), "other").unwrap();
+        let c = task_changes_at(&repo.path).unwrap();
+        assert_eq!(row(&c, "f").status, "M");
+    }
+
+    #[test]
+    fn windows_link_targets_lose_the_verbatim_prefix() {
+        assert_eq!(windows_link_text("\\\\?\\C:\\x\\y"), "C:/x/y");
+        assert_eq!(
+            windows_link_text("\\\\?\\UNC\\srv\\share\\y"),
+            "//srv/share/y"
+        );
+        assert_eq!(windows_link_text("..\\a\\b"), "../a/b");
     }
 }

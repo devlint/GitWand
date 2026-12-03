@@ -138,7 +138,7 @@ pub(crate) fn task_file_diff_at(
     };
     let raw: Vec<u8> = if restored {
         match &base_file {
-            Some((_dir, tmp)) => no_index_diff(&root, tmp.as_os_str(), OsStr::new(&git_path))?,
+            Some(rb) => no_index_diff(&root, rb.tmp.as_os_str(), OsStr::new(&git_path))?,
             // Same content as at the merge-base: nothing changed.
             None => Vec::new(),
         }
@@ -174,7 +174,17 @@ pub(crate) fn task_file_diff_at(
     let patch = String::from_utf8_lossy(kept);
     let (hunks, parsed_status) = parse_diff_hunks(&patch);
     let header = scan_header(&patch);
-    let (status, old_path) = if header.deleted && header.added {
+    let (status, old_path) = if let Some(rb) = &base_file {
+        // A restored path: the types are known, not read off the patch (a
+        // link against a link is one `modified` section, a file against a
+        // link a deletion and an addition). The list's `T` / `M` row.
+        let s = if rb.typechange {
+            "typechange"
+        } else {
+            "modified"
+        };
+        (s.to_string(), None)
+    } else if header.deleted && header.added {
         // File to symlink or back: git prints a deletion and an addition of
         // the same path, both kept (old side first). The list's `T` row.
         ("typechange".to_string(), None)
@@ -365,6 +375,7 @@ mod tests {
         repo.git(&["commit", "-q", "-m", "drop link"]);
         std::os::unix::fs::symlink("gone", repo.path.join("l")).unwrap();
         let d = diff(&repo, &mb, "l");
+        assert_eq!(d.status.as_deref(), Some("modified"));
         assert_eq!(lines_of(&d, "delete"), vec!["missing"]);
         assert_eq!(lines_of(&d, "add"), vec!["gone"]);
     }
@@ -477,5 +488,61 @@ mod tests {
             serde_json::to_value(&hostile).unwrap(),
             serde_json::to_value(&clean).unwrap()
         );
+    }
+
+    #[cfg(unix)]
+    fn restored_typed(base: Option<&str>, back: Option<&str>) -> (TempRepo, String) {
+        // `Some("-> t")`-style: a leading `>` marks a link to what follows.
+        let put = |repo: &TempRepo, what: &str| match what.strip_prefix('>') {
+            Some(t) => std::os::unix::fs::symlink(t, repo.path.join("f")).unwrap(),
+            None => repo.write("f", what),
+        };
+        let repo = TempRepo::new();
+        put(&repo, base.unwrap());
+        repo.git(&["add", "f"]);
+        repo.git(&["commit", "-q", "-m", "f"]);
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "-b", "task"]);
+        repo.git(&["rm", "-q", "f"]);
+        repo.git(&["commit", "-q", "-m", "drop f"]);
+        put(&repo, back.unwrap());
+        (repo, mb)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_link_to_link_is_modified_and_compares_links() {
+        let (repo, mb) = restored_typed(Some(">a"), Some(">b"));
+        let d = diff(&repo, &mb, "f");
+        assert_eq!(d.status.as_deref(), Some("modified"));
+        assert_eq!(lines_of(&d, "delete"), vec!["a"]);
+        assert_eq!(lines_of(&d, "add"), vec!["b"]);
+        // The patch itself: one section, link mode on both sides.
+        let rb = restored_base_file(&repo.path, &mb, "f").unwrap().unwrap();
+        let raw = no_index_diff(&repo.path, rb.tmp.as_os_str(), OsStr::new("f")).unwrap();
+        let raw = String::from_utf8_lossy(&raw);
+        assert!(raw.contains("120000"), "{raw}");
+        assert!(!raw.contains("100644"), "{raw}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_diff_status_agrees_with_the_list_row() {
+        let cases: [(&str, &str, &str, &str); 6] = [
+            (">a", ">b", "modified", "M"),
+            ("one\n", ">b", "typechange", "T"),
+            (">a", "two\n", "typechange", "T"),
+            ("target", ">target", "typechange", "T"),
+            (">target", "target", "typechange", "T"),
+            ("one\n", "two\n", "modified", "M"),
+        ];
+        for (base, back, want, letter) in cases {
+            let (repo, mb) = restored_typed(Some(base), Some(back));
+            let d = diff(&repo, &mb, "f");
+            assert_eq!(d.status.as_deref(), Some(want), "{base:?} -> {back:?}");
+            let c = crate::worktree::changes::task_changes_at(&repo.path).unwrap();
+            let row = c.files.iter().find(|f| f.path == "f").unwrap();
+            assert_eq!(row.status, letter, "{base:?} -> {back:?}");
+        }
     }
 }
