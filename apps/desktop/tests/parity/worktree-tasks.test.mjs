@@ -16,7 +16,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
@@ -27,6 +27,7 @@ import {
   devTasksArchiveRemoved,
   devTasksForgetActiveAt,
   devTasksForgetSnapshot,
+  devTasksPutBack,
   devTasksUpsertCreated,
 } from "../../dev-worktree-tasks.mjs";
 
@@ -45,20 +46,25 @@ function seed(cwd, text) {
   writeFileSync(registryFile(cwd), text);
 }
 
-/** Replaces the repo path, generated ids and the clocks of generated entries. */
+/** How far a clock read during the run may be from the test's own clock, in seconds. */
+const CLOCK_WINDOW = 120;
+
+/** Pure. A clock read during the run: within `CLOCK_WINDOW` of `now` (seconds). */
+const isRunClock =(v, now) => typeof v === "number" && Math.abs(v - now) <= CLOCK_WINDOW;
+
+/**
+ * Replaces the repo path, generated ids and the clocks read during the run
+ * (only those: a seeded timestamp, however large, is compared as it is).
+ */
 function norm(value, cwd) {
   const text = JSON.stringify(value).split(cwd).join("<R>");
   const v = JSON.parse(text);
+  const now = Date.now() / 1000;
   const visit = (x) => {
     if (Array.isArray(x)) return x.forEach(visit);
     if (!x || typeof x !== "object") return;
-    if (typeof x.id === "string" && GENERATED_ID.test(x.id)) {
-      x.id = "<new>";
-      if (typeof x.createdAt === "number") x.createdAt = "<now>";
-      if (typeof x.archivedAt === "number") x.archivedAt = "<now>";
-    }
-    // A clock read during the run (seeds use small values).
-    for (const k of ["createdAt", "archivedAt"]) if (typeof x[k] === "number" && x[k] > 1_000_000_000) x[k] = "<now>";
+    if (typeof x.id === "string" && GENERATED_ID.test(x.id)) x.id = "<new>";
+    for (const k of ["createdAt", "archivedAt"]) if (isRunClock(x[k], now)) x[k] = "<now>";
     Object.values(x).forEach(visit);
   };
   visit(v);
@@ -165,6 +171,36 @@ describe("parity: tasks-sync", () => {
     });
     const { rust } = await check({ template: seedTemplate, names: ["a"], listing: (cwd, wt) => [wt.a] });
     expect(rust.tasks.map((t) => t.id)).toEqual(["ka"]);
+  });
+
+  it("a worktree re-created at a removed task's path is a new task; a hidden one stays hidden", async () => {
+    const seedTemplate = JSON.stringify({
+      version: 1,
+      tasks: [
+        { id: "ka", path: "<R>.wt/a", name: "A", state: "archived", createdAt: 5, archivedAt: 6, removed: true, snapshotId: "s1", dismissedPr: null },
+        { id: "kb", path: "<R>.wt/b", name: "B", state: "archived", createdAt: 5, archivedAt: 6, removed: false, snapshotId: null, dismissedPr: null },
+      ],
+    });
+    const { rust } = await check({ template: seedTemplate, listing: all });
+    const at = (p) => rust.tasks.filter((t) => t.path === p);
+    expect(at("<R>.wt/a").map((t) => [t.id, t.state])).toEqual([["ka", "archived"], ["<new>", "active"]]);
+    expect(at("<R>.wt/b").map((t) => t.id)).toEqual(["kb"]);
+  });
+
+  it("a seeded timestamp far from now is compared as it is, not as a clock", async () => {
+    // 2_000_000_000 is in 2033: a clock rule on "any value > 1e9" would hide a mismatch.
+    const seedTemplate = JSON.stringify({
+      version: 1,
+      tasks: [{ id: "kb", path: "<R>.wt/b", name: null, state: "archived", createdAt: 2_000_000_000, archivedAt: 2_000_000_001, removed: false, snapshotId: null, dismissedPr: null }],
+    });
+    const { rust } = await check({ template: seedTemplate, listing: all });
+    expect(rust.tasks.find((t) => t.id === "kb")).toMatchObject({ createdAt: 2_000_000_000, archivedAt: 2_000_000_001 });
+    expect(rust.tasks.filter((t) => t.id === "<new>").every((t) => t.createdAt === "<now>")).toBe(true);
+    const now = Date.now() / 1000;
+    expect(isRunClock(now - 100, now)).toBe(true);
+    expect(isRunClock(now + 100, now)).toBe(true);
+    expect(isRunClock(now - 200, now)).toBe(false);
+    expect(isRunClock(2_000_000_000, now)).toBe(false);
   });
 
   it("keeps top-level and per-entry fields it does not know", async () => {
@@ -314,6 +350,29 @@ describe("parity: tasks-sync", () => {
       expect(lockedReason(cwd, wt.alive)).toBe(reasons.alive);
       expect(lockedReason(cwd, wt.foreign)).toBe("busy");
       expect(lockedReason(cwd, wt.lookalike)).toBe(reasons.lookalike);
+    }
+  });
+
+  it("the guard lifts a dead instance's lock before its verdict, keeps a foreign one", async () => {
+    const dead = deadPid();
+    const reasons = { dead: devLockReason(dead), foreign: "busy" };
+    const [rustCwd, nodeCwd, rustWt, nodeWt] = twins(Object.keys(reasons));
+    for (const [cwd, wt] of [[rustCwd, rustWt], [nodeCwd, nodeWt]]) {
+      for (const [n, r] of Object.entries(reasons)) execFileSync("git", ["-C", cwd, "worktree", "lock", "--reason", r, wt[n]]);
+    }
+    for (const n of Object.keys(reasons)) {
+      const probe = runProbe("worktree-guard", { cwd: rustCwd, path: rustWt[n] });
+      expect(probe.ok, JSON.stringify(probe)).toBe(true);
+      const res = await dev.fetch("/api/worktree-guard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd: nodeCwd, path: nodeWt[n] }),
+      });
+      expect(await res.json()).toEqual(probe.value);
+    }
+    for (const [cwd, wt] of [[rustCwd, rustWt], [nodeCwd, nodeWt]]) {
+      expect(lockedReason(cwd, wt.dead)).toBeNull();
+      expect(lockedReason(cwd, wt.foreign)).toBe("busy");
     }
   });
 });
@@ -470,6 +529,7 @@ describe("parity: task mutations", () => {
     forgetActiveAt: (common, a) => devTasksForgetActiveAt(common, a.path),
     forgetSnapshot: (common, a) => devTasksForgetSnapshot(common, a.snapshotId),
     upsertCreated: (common, a) => devTasksUpsertCreated(common, a.path, a.name ?? null),
+    putBack: (common, a) => devTasksPutBack(common, a.entries),
   };
 
   const entry = (id, path, state, extra = {}) => ({
@@ -485,10 +545,13 @@ describe("parity: task mutations", () => {
     ...extra,
   });
 
-  /** Runs `action` on both sides over `tasks`; returns what the file looks like (or the error). */
-  async function run(tasks, action, args) {
-    const rustCwd = fixtureClean();
-    const nodeCwd = fixtureClean();
+  /**
+   * Runs `action` on both sides over `tasks`; returns what the file looks like
+   * (or the error). `names`: linked worktrees made in both repos first, at
+   * `<R>.wt/<name>`.
+   */
+  async function run(tasks, action, args, { names = [] } = {}) {
+    const [rustCwd, nodeCwd] = twins(names);
     const template = JSON.stringify({ version: 1, tasks });
     seed(rustCwd, spell(template, rustCwd));
     seed(nodeCwd, spell(template, nodeCwd));
@@ -545,10 +608,54 @@ describe("parity: task mutations", () => {
   });
 
   it("restore brings a hidden task back, refuses a removed one, ignores an active one", async () => {
-    const ok = await run(base(), "restore", { id: "b" });
+    const ok = await run(base(), "restore", { id: "b" }, { names: ["b"] });
     expect(ok.file.tasks[1]).toMatchObject({ state: "active", archivedAt: null });
     expect((await run(base(), "restore", { id: "r" })).error).toBe("this task's worktree was removed; it cannot be restored");
     expect((await run(base(), "restore", { id: "a" })).error).toBeNull();
+  });
+
+  it("restore refuses a hidden task whose worktree git no longer lists", async () => {
+    const r = await run(base(), "restore", { id: "b" });
+    expect(r.error).toBe("this task's worktree is gone; it cannot be restored");
+    expect(r.file.tasks[1]).toMatchObject({ state: "archived", archivedAt: 9 });
+  });
+
+  it("archive of a removal takes the entry still claiming the path", async () => {
+    const tasks = [
+      entry("old", "<R>.wt/same", "archived", { removed: true, snapshotId: "s1", name: "Old" }),
+      entry("new", "<R>.wt/same", "active", { name: "New" }),
+    ];
+    const r = await run(tasks, "archiveRemoved", { path: "<R>.wt/same", snapshotId: "s2" });
+    expect(r.file.tasks.map((t) => [t.id, t.snapshotId, t.state])).toEqual([
+      ["old", "s1", "archived"],
+      ["new", "s2", "archived"],
+    ]);
+  });
+
+  it("put_back adds the missing entries as they were, and only those", async () => {
+    const held = entry("h", "<R>.wt/h", "archived", { removed: true, snapshotId: "s5", name: "Held", futureField: 1 });
+    const r = await run(base(), "putBack", { entries: [base()[0], held] });
+    expect(r.file.tasks.map((t) => t.id)).toEqual(["a", "b", "r", "h"]);
+    expect(r.file.tasks[3]).toEqual(held);
+  });
+
+  it("a stale registry lock is taken over on both; the lock is gone after the write", async () => {
+    const [rustCwd, nodeCwd] = twins([]);
+    for (const cwd of [rustCwd, nodeCwd]) {
+      seed(cwd, spell(JSON.stringify({ version: 1, tasks: base() }), cwd));
+      const lock = join(cwd, ".git", "gitwand", "tasks.lock");
+      writeFileSync(lock, "1");
+      const old = new Date(Date.now() - 120_000);
+      utimesSync(lock, old, old);
+    }
+    const probe = runProbe("tasks-mutate", { action: "rename", cwd: rustCwd, id: "a", name: "Z" });
+    expect(probe.ok, JSON.stringify(probe)).toBe(true);
+    const res = await dev.fetch("/api/task-rename", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: nodeCwd, id: "a", name: "Z" }) });
+    expect(res.status).toBe(200);
+    for (const cwd of [rustCwd, nodeCwd]) {
+      expect(fileOf(cwd).tasks[0].name).toBe("Z");
+      expect(existsSync(join(cwd, ".git", "gitwand", "tasks.lock"))).toBe(false);
+    }
   });
 
   it("forget drops the entry; dismiss-pr records the number", async () => {
@@ -630,14 +737,20 @@ describe("parity: task mutations", () => {
     }
   });
 
-  it("an empty cwd is refused on both", async () => {
+  it("an empty cwd is refused on both, as a 400 by the dev route", async () => {
     const probe = runProbe("tasks-sync", { cwd: "", listed: [] });
     expect(probe.ok).toBe(false);
     const res = await dev.fetch("/api/tasks-sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: "", listed: [] }) });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(400);
     expect((await res.json()).error).toContain("invalid cwd");
-    const missing = await dev.fetch("/api/task-archive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "x" }) });
-    expect((await missing.json()).error).toContain("invalid cwd");
+    for (const route of ["task-archive", "task-restore", "worktree-agent-lock"]) {
+      const missing = await dev.fetch(`/api/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "x", path: "/x" }) });
+      expect(missing.status, route).toBe(400);
+      expect((await missing.json()).error).toContain("invalid cwd");
+    }
+    const cwd = fixtureClean();
+    const noPath = await dev.fetch("/api/worktree-agent-lock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, path: " ", active: true }) });
+    expect(noPath.status).toBe(400);
   });
 
   it("a non-string id is a 400", async () => {

@@ -7,9 +7,9 @@
 
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
-import { devCommonDir, devFindRecord, devListedWorktree } from "./dev-worktree-service.mjs";
+import { devCommonDir, devFindRecord, devListedWorktree, devListLinked } from "./dev-worktree-service.mjs";
 
 const VERSION = 1;
 const MAX_ARCHIVED = 100;
@@ -137,11 +137,11 @@ function readDisk(common) {
   return { version: VERSION, tasks, extra };
 }
 
-/** Mirror of `tasks::write`: atomic temp + rename. */
+/** Mirror of `tasks::write`: atomic temp (its own, never shared) + rename. */
 function writeDisk(common, disk) {
   const path = registryFile(common);
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
+  const tmp = `${path}.${process.pid}.${newId()}.tmp`;
   const text = JSON.stringify({ version: disk.version, tasks: disk.tasks, ...disk.extra }, null, 2);
   try {
     writeFileSync(tmp, text);
@@ -158,12 +158,66 @@ export function devTasksLoad(common) {
   return readDisk(common).tasks;
 }
 
-/** Read-modify-write; writes only when `f` reports a change. */
+/** Mirror of `tasks::LOCK_WAIT` / `LOCK_STALE` (milliseconds). */
+export const LOCK_WAIT_MS = 5_000;
+export const LOCK_STALE_MS = 30_000;
+
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Mirror of `tasks::acquire`: `gitwand/tasks.lock` created exclusively, removed
+ * when done — the same protocol as the app, so `dev:web` and the desktop app
+ * can write one repository's registry. A lock older than `staleMs` was left by
+ * a writer that died: taken over. Returns the release function.
+ */
+export function devAcquireTasksLock(path, waitMs = LOCK_WAIT_MS, staleMs = LOCK_STALE_MS) {
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+  } catch (e) {
+    throw new Error(`cannot create ${dirname(path)}: ${e.message}`);
+  }
+  const start = Date.now();
+  for (;;) {
+    let fd;
+    try {
+      fd = openSync(path, "wx");
+    } catch (e) {
+      if (e.code !== "EEXIST") throw new Error(`cannot lock ${path}: ${e.message}`);
+      let old = false;
+      try {
+        old = Date.now() - statSync(path).mtimeMs > staleMs;
+      } catch {
+        /* gone meanwhile: try again */
+      }
+      if (old) {
+        try { rmSync(path, { force: true }); } catch { /* another writer took it over */ }
+        continue;
+      }
+      if (Date.now() - start >= waitMs) {
+        throw new Error(`the task registry is busy: ${path} is held by another process`);
+      }
+      pause(10);
+      continue;
+    }
+    try { writeSync(fd, String(process.pid)); } catch { /* the pid is informative only */ }
+    closeSync(fd);
+    return () => {
+      try { rmSync(path, { force: true }); } catch { /* best effort */ }
+    };
+  }
+}
+
+/** Read-modify-write under the registry's file lock; writes only when `f` reports a change. */
 function mutate(common, f) {
-  const disk = readDisk(common);
-  const [changed, out] = f(disk.tasks);
-  if (changed) writeDisk(common, disk);
-  return out;
+  const release = devAcquireTasksLock(join(common, "gitwand", "tasks.lock"));
+  try {
+    const disk = readDisk(common);
+    const [changed, out] = f(disk.tasks);
+    if (changed) writeDisk(common, disk);
+    return out;
+  } finally {
+    release();
+  }
 }
 
 // ── Registry operations ─────────────────────────────────────────────────────
@@ -201,7 +255,9 @@ export function devTasksReconcile(entries, listed, now) {
   for (const e of entries) {
     const k = key(e.path);
     if (e.state === "archived" || listedKeys.includes(k)) {
-      known.push(k);
+      // A removed task no longer claims its path: a worktree listed there now
+      // is a new task. The archived entry stays for its snapshot.
+      if (!(e.state === "archived" && e.removed)) known.push(k);
       kept.push(e);
     }
   }
@@ -243,24 +299,53 @@ export function devTasksRename(common, id, name) {
 
 /**
  * Archives the entry at `path`; creates an archived one when none exists
- * (a worktree made before the registry). Mirror of `tasks::archive`.
+ * (a worktree made before the registry). Among several entries at that path,
+ * the one still claiming it (not removed). Mirror of `tasks::archive`; returns
+ * what `devTasksUnarchive` needs to undo it.
  */
 export function devTasksArchiveRemoved(common, path, snapshotId = null, removed = true) {
   const shown = displayPath(devResolveTaskPath(path));
   const k = key(shown);
-  mutate(common, (tasks) => {
+  return mutate(common, (tasks) => {
     const at = nowSecs();
-    const e = tasks.find((t) => key(t.path) === k);
-    if (e) {
+    const keys = tasks.map((t) => key(t.path));
+    let i = tasks.findIndex((t, j) => keys[j] === k && !t.removed);
+    if (i < 0) i = keys.indexOf(k);
+    let done;
+    if (i >= 0) {
+      const e = tasks[i];
+      done = { id: e.id, before: structuredClone(e) };
       e.state = "archived";
       e.archivedAt = at;
       e.removed = removed;
       e.snapshotId = snapshotId;
     } else {
-      tasks.push({ ...blank(shown, "archived", at), removed, snapshotId });
+      const e = { ...blank(shown, "archived", at), removed, snapshotId };
+      tasks.push(e);
+      done = { id: e.id, before: null };
     }
     capArchived(tasks);
+    return [true, done];
+  });
+}
+
+/** Mirror of `tasks::unarchive`: the entry back as it was, or gone if `archive` made it. */
+export function devTasksUnarchive(common, done) {
+  mutate(common, (tasks) => {
+    const i = tasks.findIndex((t) => t.id === done.id);
+    if (i < 0) return [false, undefined];
+    if (done.before) tasks[i] = structuredClone(done.before);
+    else tasks.splice(i, 1);
     return [true, undefined];
+  });
+}
+
+/** Mirror of `tasks::put_back`: the entries missing (by id) come back as they were. */
+export function devTasksPutBack(common, entries) {
+  mutate(common, (tasks) => {
+    const missing = entries.filter((e) => !tasks.some((t) => t.id === e.id));
+    tasks.push(...missing.map((e) => structuredClone(e)));
+    return [missing.length > 0, undefined];
   });
 }
 
@@ -276,12 +361,20 @@ export function devTasksArchiveId(common, id) {
   });
 }
 
-/** Hidden to active. A removed task has no worktree to come back to. */
-export function devTasksRestore(common, id) {
+/**
+ * Hidden to active. A removed task has no worktree to come back to, nor does
+ * one whose worktree `listed` (git's current listing) no longer has, or whose
+ * folder is gone. Mirror of `tasks::restore`.
+ */
+export function devTasksRestore(common, id, listed) {
+  const listedKeys = listed.map(key);
   mutate(common, (tasks) => {
     const e = findEntry(tasks, id);
     if (e.removed) throw new Error("this task's worktree was removed; it cannot be restored");
     if (e.state === "active") return [false, undefined];
+    if (!listedKeys.includes(key(e.path)) || !existsSync(e.path)) {
+      throw new Error("this task's worktree is gone; it cannot be restored");
+    }
     e.state = "active";
     e.archivedAt = null;
     return [true, undefined];
@@ -427,23 +520,33 @@ export function devAgentLock(root, worktree, active, me = process.pid) {
 }
 
 /**
- * Mirror of `agent_lock::cleanup_stale`: lifts the locks of dead GitWand
- * instances among `listed`. A lock of this very process is left alone.
+ * Mirror of `agent_lock::lift_if_stale`: lifts `entry`'s lock when a dead
+ * GitWand instance left it (a lock of this very process is left alone); true
+ * once lifted.
  */
-export function devCleanupStaleLocks(root, listed, me = process.pid) {
-  for (const p of listed) {
-    let entry;
-    try {
-      entry = devListedWorktree(root, p);
-    } catch {
-      continue;
-    }
-    const pid = entry.locked === null ? null : devParsePid(entry.locked);
-    if (pid === null) continue;
-    if (pid !== me && !devPidAlive(pid)) {
-      try { gitWorktree(root, ["unlock"], entry.path); } catch { /* best effort */ }
-    }
+export function devLiftIfStale(root, entry, me = process.pid) {
+  const pid = entry.locked === null ? null : devParsePid(entry.locked);
+  if (pid === null || pid === me || devPidAlive(pid)) return false;
+  try {
+    gitWorktree(root, ["unlock"], entry.path);
+    return true;
+  } catch {
+    return false;
   }
+}
+
+/**
+ * Mirror of `agent_lock::cleanup_stale`: lifts the locks of dead GitWand
+ * instances on every linked worktree, read from one `git worktree list`.
+ */
+export function devCleanupStaleLocks(root, me = process.pid) {
+  let all;
+  try {
+    all = devListLinked(root);
+  } catch {
+    return;
+  }
+  for (const entry of all) devLiftIfStale(root, entry, me);
 }
 
 // ── Commands ────────────────────────────────────────────────────────────────
@@ -459,9 +562,12 @@ function defaultBranch(root) {
   return name ? name : null;
 }
 
+/** A request the command refuses before running: the dev route answers 400. */
+const invalid = (message) => Object.assign(new Error(message), { status: 400 });
+
 function canonicalRoot(cwd) {
   const c = String(cwd ?? "").trim();
-  if (!c) throw new Error("invalid cwd: empty");
+  if (!c) throw invalid("invalid cwd: empty");
   return devResolveTaskPath(c);
 }
 
@@ -470,7 +576,7 @@ export function devTasksSync(cwd, listed) {
   const root = canonicalRoot(cwd);
   const common = devCommonDir(root);
   const paths = (listed ?? []).map(String);
-  devCleanupStaleLocks(root, paths);
+  devCleanupStaleLocks(root);
   const owned = paths.filter((p) => devFindRecord(common, p) !== null);
   let tasks = [];
   let readonlyError = null;
@@ -484,7 +590,7 @@ export function devTasksSync(cwd, listed) {
 
 /** A task id from a payload: a string, as the Tauri command takes it. */
 function taskId(id) {
-  if (typeof id !== "string") throw Object.assign(new Error("invalid id: expected a string"), { status: 400 });
+  if (typeof id !== "string") throw invalid("invalid id: expected a string");
   return id;
 }
 
@@ -499,15 +605,19 @@ export function devTaskRename(cwd, id, name) {
 /** Mirror of `task_archive`. */
 export const devTaskArchive = (cwd, id) => withCommon(cwd, (c) => devTasksArchiveId(c, taskId(id)));
 
-/** Mirror of `task_restore`. */
-export const devTaskRestore = (cwd, id) => withCommon(cwd, (c) => devTasksRestore(c, taskId(id)));
+/** Mirror of `task_restore`: a hidden task comes back only while git still lists its worktree. */
+export function devTaskRestore(cwd, id) {
+  const root = canonicalRoot(cwd);
+  const listed = devListLinked(root).map((l) => l.path);
+  devTasksRestore(devCommonDir(root), taskId(id), listed);
+}
 
 /** Mirror of `task_forget`. */
 export const devTaskForget = (cwd, id) => withCommon(cwd, (c) => devTasksForget(c, taskId(id)));
 
 /** Mirror of `task_dismiss_pr`. */
 export function devTaskDismissPr(cwd, id, number) {
-  if (!isU64(number)) throw Object.assign(new Error("invalid number: expected a non-negative integer"), { status: 400 });
+  if (!isU64(number)) throw invalid("invalid number: expected a non-negative integer");
   withCommon(cwd, (c) => devTasksDismissPr(c, taskId(id), number));
 }
 
@@ -515,6 +625,6 @@ export function devTaskDismissPr(cwd, id, number) {
 export function devWorktreeAgentLock(cwd, path, active, me = process.pid) {
   const root = canonicalRoot(cwd);
   const p = String(path ?? "").trim();
-  if (!p) throw new Error("invalid path: empty");
+  if (!p) throw invalid("invalid path: empty");
   return devAgentLock(root, p, active === true, me);
 }

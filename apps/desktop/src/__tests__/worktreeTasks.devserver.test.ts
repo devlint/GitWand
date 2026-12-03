@@ -6,18 +6,21 @@
  */
 import { describe, it, expect, afterEach, afterAll, beforeAll } from "vitest";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   devCreateWorktree,
   devRemoveWorktree,
   devRestoreAsWorktree,
   devCommonDir,
+  devWorktreeGuard,
   // @ts-expect-error — plain ESM module without types, shared with dev-server.mjs
 } from "../../dev-worktree-service.mjs";
 import {
+  devAcquireTasksLock,
   devAgentLock,
+  devTasksArchiveRemoved,
   devCleanupStaleLocks,
   devLostRace,
   devLockReason,
@@ -185,6 +188,80 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
     expect(back.tasks).toHaveLength(3);
   });
 
+  it("a hidden task whose worktree was removed from a terminal cannot be restored", () => {
+    const { path, common } = repo();
+    const c = task(path, "fix");
+    const id = devTasksLoad(common)[0].id;
+    devTaskArchive(path, id);
+    execFileSync("git", ["-C", path, "worktree", "remove", "--force", c.path]);
+    expect(() => devTaskRestore(path, id)).toThrow("this task's worktree is gone; it cannot be restored");
+    expect(devTasksLoad(common)[0]).toMatchObject({ state: "archived", name: "fix" });
+  });
+
+  it("a worktree re-created at a removed task's path is a new task", () => {
+    const { path, common } = repo();
+    const c = task(path, "fix");
+    devRemoveWorktree(path, c.path, { snapshotId: "s1", deleteBranch: true, teardownCode: 0 });
+    execFileSync("git", ["-C", path, "worktree", "add", "-q", "-b", "again", c.path]);
+    const snap = devTasksSync(path, [path, c.path]);
+    const at = snap.tasks.filter((t: { path: string }) => t.path === c.path);
+    expect(at.map((t: { state: string }) => t.state)).toEqual(["archived", "active"]);
+    expect(at[1].name).toBeNull();
+    expect(devTasksSync(path, [path, c.path]).tasks).toHaveLength(snap.tasks.length);
+  });
+
+  it("a failed removal leaves the task as it was", () => {
+    const { path, common } = repo();
+    const c = task(path, "fix");
+    writeFileSync(join(c.path, "README.md"), "dirty\n");
+    const before = devTasksLoad(common);
+    expect(() => devRemoveWorktree(path, c.path, { teardownCode: 0 })).toThrow(/git worktree remove failed/);
+    expect(devTasksLoad(common)).toEqual(before);
+  });
+
+  it("an unnamed task is restored unnamed", () => {
+    const { path, common } = repo();
+    const c = task(path, "fix");
+    devTaskRename(path, devTasksLoad(common)[0].id, null);
+    devRemoveWorktree(path, c.path, { snapshotId: "1-abc", deleteBranch: true, teardownCode: 0 });
+    const prims = { listSnapshots: () => [snapshotFor(path, "1-abc")], applySnapshotState: () => {} };
+    const r = devRestoreAsWorktree(path, "1-abc", null, prims);
+    expect(devTasksLoad(common)).toEqual([expect.objectContaining({ path: r.path, state: "active", name: null })]);
+  });
+
+  it("a failed restore onto its own archived path gives the snapshot's entry back", () => {
+    const { path, common } = repo();
+    const c = task(path, "fix");
+    const target = join(dirname(c.path), "fix-restored");
+    // An archived entry holding the snapshot, at the very path the restore creates.
+    devRemoveWorktree(path, c.path, { deleteBranch: true, teardownCode: 0 });
+    devTasksArchiveRemoved(common, target, "2-def", true);
+    const held = devTasksLoad(common).find((e: { snapshotId: string | null }) => e.snapshotId === "2-def");
+    const snap = { ...snapshotFor(path, "2-def"), worktree: { path: target, branch: "restore/fix", name: "fix" } };
+    const failing = { listSnapshots: () => [snap], applySnapshotState: () => { throw new Error("boom"); } };
+    expect(() => devRestoreAsWorktree(path, "2-def", "fix", failing)).toThrow(/could not be restored/);
+    expect(devTasksLoad(common).find((e: { snapshotId: string | null }) => e.snapshotId === "2-def")).toEqual(held);
+  });
+
+  it("a write waits for the registry lock, takes over a stale one and uses its own temp file", () => {
+    const { path, common } = repo();
+    task(path, "fix");
+    const lock = join(common, "gitwand", "tasks.lock");
+    // A fresh lock is held: a busy writer gives up.
+    const release = devAcquireTasksLock(lock);
+    expect(() => devAcquireTasksLock(lock, 30)).toThrow(/task registry is busy/);
+    release();
+    // Old enough to be a dead writer's.
+    writeFileSync(lock, "1");
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(lock, old, old);
+    mkdirSync(join(common, "gitwand", "tasks.json.tmp"));
+    devTaskRename(path, devTasksLoad(common)[0].id, "Taken");
+    expect(devTasksLoad(common)[0].name).toBe("Taken");
+    expect(existsSync(lock)).toBe(false);
+    expect(readdirSync(join(common, "gitwand")).filter((n) => n.endsWith(".tmp"))).toEqual(["tasks.json.tmp"]);
+  });
+
   it("a removed task cannot be restored", () => {
     const { path, common } = repo();
     const c = task(path, "fix");
@@ -245,9 +322,21 @@ describe("dev-server agent lock", { timeout: 30_000 }, () => {
     const dead = spawnSync(process.execPath, ["-e", "0"]).pid as number;
     execFileSync("git", ["-C", path, "worktree", "lock", "--reason", devLockReason(dead), a.path]);
     execFileSync("git", ["-C", path, "worktree", "lock", "--reason", devLockReason(process.pid), b.path]);
-    devCleanupStaleLocks(path, [a.path, b.path]);
+    devCleanupStaleLocks(path);
     expect(lockReason(path, a.path)).toBeNull();
     expect(lockReason(path, b.path)).toBe(devLockReason(process.pid));
+  });
+
+  it("the guard lifts a dead instance's lock before its verdict, like guard.rs", () => {
+    const { path } = repo();
+    const a = task(path, "dead");
+    const b = task(path, "foreign");
+    const dead = spawnSync(process.execPath, ["-e", "0"]).pid as number;
+    execFileSync("git", ["-C", path, "worktree", "lock", "--reason", devLockReason(dead), a.path]);
+    execFileSync("git", ["-C", path, "worktree", "lock", "--reason", "busy", b.path]);
+    expect(devWorktreeGuard(path, a.path)).toMatchObject({ untouchable: false, reasons: [], lock_reason: null });
+    expect(lockReason(path, a.path)).toBeNull();
+    expect(devWorktreeGuard(path, b.path)).toMatchObject({ untouchable: true, reasons: ["locked"], lock_reason: "busy" });
   });
 
   describe("liveness", () => {

@@ -10054,6 +10054,7 @@ async function handleRequest(req, res) {
         }
         return jsonResponse(req, res, value);
       } catch (err) {
+        // A request refused before running (invalid cwd, id, path or number) is a 400.
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
       }
     }
