@@ -505,7 +505,11 @@ const agentLock = createAgentLock({
 // Settings) lifts our locks first, and a page going away tries to.
 const releaseLocks = () => agentLock.stop();
 const offBeforeSwitch = onBeforeInterfaceSwitch(releaseLocks);
-const onPageHide = () => void releaseLocks();
+// A page kept in the back-forward cache (`persisted`) comes back running:
+// its watcher must still be alive then.
+const onPageHide = (e: PageTransitionEvent) => {
+  if (!e.persisted) void releaseLocks();
+};
 onMounted(() => window.addEventListener("pagehide", onPageHide));
 onBeforeUnmount(() => {
   window.removeEventListener("focus", syncFocus);

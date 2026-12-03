@@ -184,6 +184,37 @@ describe("createAgentLock", () => {
     s.lock.stop();
   });
 
+  it("a lock call that lands after its timeout is undone when the lock is no longer wanted", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    let land: () => void = () => {};
+    s.setLock.mockImplementationOnce(() => new Promise((res) => (land = () => res("locked" as never))));
+    await vi.advanceTimersByTimeAsync(1500 + 15_000 + 10); // debounce, then the call's timeout
+    s.tabs[A] = []; // the agent ends meanwhile
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.setLock.mock.calls).toEqual([["/r", A, true]]);
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, false],
+    ]);
+    s.lock.stop();
+  });
+
+  it("a lock call that lands after its timeout, once stopped, is undone too", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    let land: () => void = () => {};
+    s.setLock.mockImplementationOnce(() => new Promise((res) => (land = () => res("locked" as never))));
+    await vi.advanceTimersByTimeAsync(1500 + 15_000 + 10);
+    void s.lock.stop();
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, false],
+    ]);
+  });
+
   it("a_lock_call_that_never_resolves_times_out_and_counts_as_a_failure", async () => {
     const s = setup([MAIN, task()], { [A]: [tab()] });
     s.setLock.mockImplementation(() => new Promise(() => {}));

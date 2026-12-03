@@ -312,6 +312,19 @@ describe("WorkspaceShell — archive and restore", () => {
     expect(worktreeAgentLock).toHaveBeenLastCalledWith("/r1", X, false);
   });
 
+  it("a page going away lifts the locks; one kept in the back-forward cache does not", async () => {
+    await mountShell();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await vi.waitFor(() => expect(worktreeAgentLock).toHaveBeenLastCalledWith("/r1", X, true), { timeout: 5000 });
+    const hide = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
+    hide(true);
+    await settle();
+    expect(worktreeAgentLock).toHaveBeenLastCalledWith("/r1", X, true);
+    hide(false);
+    await vi.waitFor(() => expect(worktreeAgentLock).toHaveBeenLastCalledWith("/r1", X, false), { timeout: 5000 });
+  });
+
   it("cancelling the removal sets our lock again while an agent runs in the task", async () => {
     await mountShell();
     const sessions = useTerminalSessions();

@@ -122,6 +122,18 @@ export function createAgentLock(deps: AgentLockDeps): {
       } catch {
         e.inFlight = false;
         e.call = null;
+        // A lock call that timed out may still land: a lock it takes after
+        // all is undone unless it is (still) wanted, else it counts as ours.
+        if (active) {
+          void promise.then(
+            (outcome) => {
+              if (outcome !== "locked") return;
+              if (stopped || !e.wanted) void deps.setLock(e.cwd, path, false).catch(() => {});
+              else if (!e.inFlight) e.applied = true;
+            },
+            () => {},
+          );
+        }
         if (++e.tries < MAX_TRIES) schedule(path, e);
         return;
       }
