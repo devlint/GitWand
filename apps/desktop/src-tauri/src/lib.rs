@@ -2115,6 +2115,27 @@ pub fn tasks_sync_parity(
     tauri::async_runtime::block_on(commands::worktree_tasks::tasks_sync(cwd, listed))
 }
 
+/// Parity entry point for `task_changes`. Read-only: both backends can be
+/// pointed at the same fixture repo.
+///
+/// Returns the serialized value: `TaskChanges` stays crate-private.
+pub fn task_changes_parity(cwd: String) -> Result<serde_json::Value, String> {
+    let changes = tauri::async_runtime::block_on(commands::task_changes::task_changes(cwd))?;
+    serde_json::to_value(changes).map_err(|e| format!("serialize failure: {e}"))
+}
+
+/// Parity entry point for `task_file_diff`.
+pub fn task_file_diff_parity(
+    cwd: String,
+    path: String,
+    merge_base: String,
+    old_path: Option<String>,
+) -> Result<types::GitDiff, String> {
+    tauri::async_runtime::block_on(commands::task_changes::task_file_diff(
+        cwd, path, merge_base, old_path,
+    ))
+}
+
 /// Parity entry point for `worktree_agent_lock`. The lock reason carries the
 /// pid of the calling process, so the test normalizes it.
 pub fn worktree_agent_lock_parity(

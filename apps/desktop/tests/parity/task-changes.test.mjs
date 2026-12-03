@@ -1,0 +1,770 @@
+/**
+ * Parity tests — v4 Files mode: Rust (`task_changes`, `task_file_diff` through
+ * the parity probe) vs the dev-server (`/api/task-changes`,
+ * `/api/task-file-diff`, `dev-task-changes.mjs`).
+ *
+ * Both commands are read-only, so the probe and the dev-server are pointed at
+ * the same fixture repo and their normalized JSON must be equal. The scenarios
+ * are those of the Rust unit tests (`worktree/changes.rs`,
+ * `worktree/changes/diff.rs`), minus the 5,000-row cap (it would need 5,001
+ * files per backend; the Rust test pins the cap itself).
+ *
+ * Run: `pnpm --filter @gitwand/desktop test:parity task-changes`
+ * (needs `cargo build --example parity-probe` first, see README.md).
+ */
+import { describe, it, beforeAll, afterAll, expect } from "vitest";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { startDevServer } from "./dev-server-runner.mjs";
+import { assertParity } from "./harness.mjs";
+import { runProbe } from "./probe.mjs";
+import { commitFile, mkTempRepo } from "./fixtures.mjs";
+
+const WINDOWS = process.platform === "win32";
+
+/** Config-free git for building fixtures: no user or system config can reach a commit. */
+function git(cwd, ...args) {
+  return execFileSync("git", ["-C", cwd, ...args], {
+    encoding: "utf-8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+  }).trim();
+}
+
+const write = (cwd, rel, content) => {
+  const abs = join(cwd, rel);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, content);
+};
+
+const commitAll = (cwd, message) => {
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-q", "-m", message);
+};
+
+let tick = 0;
+/** A repo whose `main` holds `README.md` (and `files`), HEAD on `main`. */
+function baseRepo(files = {}) {
+  const cwd = mkTempRepo("gw-parity-task-changes-");
+  commitFile(cwd, "README.md", "# base\n", "base", tick++);
+  for (const [p, c] of Object.entries(files)) commitFile(cwd, p, c, `add ${p}`, tick++);
+  return cwd;
+}
+
+/** A bare clone as `origin`, `origin/HEAD` on `main`, like the Rust test support. */
+function addBareOrigin(cwd) {
+  const bare = join(mkdtempSync(join(tmpdir(), "gw-parity-origin-")), "remote.git");
+  git(cwd, "clone", "-q", "--bare", cwd, bare);
+  git(cwd, "remote", "add", "origin", bare);
+  git(cwd, "fetch", "-q", "origin");
+  git(cwd, "remote", "set-head", "origin", "main");
+  return bare;
+}
+
+const changesCall = (cwd) => ({
+  command: "task-changes",
+  args: { cwd },
+  httpPath: `/api/task-changes?${new URLSearchParams({ cwd })}`,
+});
+
+function diffCall(cwd, path, mergeBase, oldPath) {
+  const params = new URLSearchParams({ cwd, path, mergeBase });
+  const args = { cwd, path, mergeBase };
+  if (oldPath !== undefined) {
+    params.set("oldPath", oldPath);
+    args.oldPath = oldPath;
+  }
+  return { command: "task-file-diff", args, httpPath: `/api/task-file-diff?${params}` };
+}
+
+const row = (c, path) => {
+  const r = c.files.find((f) => f.path === path);
+  expect(r, `${path} not listed in ${JSON.stringify(c.files)}`).toBeTruthy();
+  return r;
+};
+const paths = (c) => c.files.map((f) => f.path);
+const linesOf = (d, kind) => d.hunks.flatMap((h) => h.lines).filter((l) => l.type === kind).map((l) => l.content);
+
+describe("parity: task-changes", () => {
+  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
+  let dev;
+  const made = [];
+
+  const repo = (files) => {
+    const cwd = baseRepo(files);
+    made.push(cwd);
+    return cwd;
+  };
+  const changes = async (cwd) => (await assertParity(dev, changesCall(cwd))).node;
+
+  beforeAll(async () => {
+    dev = await startDevServer();
+  }, 15_000);
+
+  afterAll(async () => {
+    await dev?.stop();
+    for (const cwd of made) rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("target: stack parent over created-from over the default branch", async () => {
+    const cwd = repo();
+    git(cwd, "branch", "parent");
+    git(cwd, "branch", "origin-ish");
+    git(cwd, "checkout", "-q", "-b", "task");
+    let c = await changes(cwd);
+    expect(c.target).toEqual({ ref: "main", source: "default-branch" });
+    git(cwd, "config", "branch.task.gitwandSource", "origin-ish");
+    c = await changes(cwd);
+    expect(c.target).toEqual({ ref: "origin-ish", source: "created-from" });
+    git(cwd, "config", "branch.task.gitwandParent", "parent");
+    c = await changes(cwd);
+    expect(c.target).toEqual({ ref: "parent", source: "stack-parent" });
+  });
+
+  it("default branch: origin/HEAD, then main, then master, then the remote-tracking ref", async () => {
+    // origin/HEAD names `trunk`, which wins over main.
+    let cwd = repo();
+    git(cwd, "branch", "trunk");
+    addBareOrigin(cwd);
+    git(cwd, "update-ref", "refs/remotes/origin/trunk", "main");
+    git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+    git(cwd, "checkout", "-q", "-b", "task");
+    expect((await changes(cwd)).target).toEqual({ ref: "trunk", source: "default-branch" });
+
+    // No main: master.
+    cwd = repo();
+    git(cwd, "branch", "-m", "main", "master");
+    git(cwd, "checkout", "-q", "-b", "task");
+    expect((await changes(cwd)).target).toEqual({ ref: "master", source: "default-branch" });
+
+    // Only a remote-tracking branch: its remote ref.
+    cwd = repo();
+    addBareOrigin(cwd);
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "branch", "-D", "main");
+    expect((await changes(cwd)).target).toEqual({ ref: "origin/main", source: "default-branch" });
+  });
+
+  it("upstream target: only for a branch that is its own target", async () => {
+    const cwd = repo();
+    addBareOrigin(cwd);
+    git(cwd, "branch", "--set-upstream-to=origin/main", "main");
+    commitFile(cwd, "unpushed.txt", "u1\nu2\n", "unpushed", tick++);
+    write(cwd, "dirty.txt", "d\n");
+    let c = await changes(cwd);
+    expect(c.target).toEqual({ ref: "origin/main", source: "upstream" });
+    expect(c.uncommittedOnly).toBe(false);
+    expect(paths(c)).toEqual(["dirty.txt", "unpushed.txt"]);
+    expect(row(c, "unpushed.txt").uncommitted).toBe(false);
+
+    // No upstream: nothing to compare with.
+    git(cwd, "branch", "--unset-upstream", "main");
+    c = await changes(cwd);
+    expect(c.target).toBeNull();
+    expect(c.reason).toBe("no-target");
+  });
+
+  it("a missing target ref falls through to the next rule", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "config", "branch.task.gitwandSource", "gone");
+    git(cwd, "config", "branch.task.gitwandParent", "also-gone");
+    expect((await changes(cwd)).target).toEqual({ ref: "main", source: "default-branch" });
+  });
+
+  it("a detached HEAD lists the uncommitted changes, with the reason", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "--detach");
+    write(cwd, "new.txt", "x\n");
+    const c = await changes(cwd);
+    expect(c.uncommittedOnly).toBe(true);
+    expect(c.reason).toBe("detached");
+    expect(c.target).toBeNull();
+    expect(row(c, "new.txt").status).toBe("A");
+  });
+
+  it("unrelated histories: no merge-base, the target is still reported", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "--orphan", "other");
+    git(cwd, "rm", "-rfq", ".");
+    commitFile(cwd, "o.txt", "o\n", "orphan", tick++);
+    write(cwd, "dirty.txt", "d\n");
+    git(cwd, "config", "branch.other.gitwandSource", "main");
+    const c = await changes(cwd);
+    expect(c.reason).toBe("no-merge-base");
+    expect(c.target.ref).toBe("main");
+    expect(c.mergeBase).toBeNull();
+    expect(paths(c)).toEqual(["dirty.txt"]);
+  });
+
+  it("no target at all: the uncommitted changes, with the reason", async () => {
+    const cwd = repo();
+    write(cwd, "dirty.txt", "d\n");
+    const c = await changes(cwd);
+    expect(c.reason).toBe("no-target");
+    expect(paths(c)).toEqual(["dirty.txt"]);
+  });
+
+  it("a branch tracking its upstream with no default branch is no-target", async () => {
+    const cwd = repo();
+    addBareOrigin(cwd);
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "push", "-q", "origin", "task");
+    git(cwd, "branch", "--set-upstream-to=origin/task", "task");
+    git(cwd, "branch", "-D", "main");
+    git(cwd, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+    git(cwd, "update-ref", "-d", "refs/remotes/origin/main");
+    write(cwd, "dirty.txt", "d\n");
+    const c = await changes(cwd);
+    expect(c.uncommittedOnly).toBe(true);
+    expect(c.reason).toBe("no-target");
+    expect(c.target).toBeNull();
+  });
+
+  it("an unborn HEAD with a staged and an untracked file is no-target", async () => {
+    const cwd = mkTempRepo("gw-parity-task-changes-unborn-");
+    made.push(cwd);
+    write(cwd, "staged.txt", "s\n");
+    git(cwd, "add", "staged.txt");
+    write(cwd, "loose.txt", "1\n2\n3\n");
+    const c = await changes(cwd);
+    expect(c.reason).toBe("no-target");
+    expect(paths(c)).toEqual(["loose.txt", "staged.txt"]);
+    expect([row(c, "loose.txt").status, row(c, "loose.txt").additions]).toEqual(["A", 3]);
+    expect([row(c, "staged.txt").status, row(c, "staged.txt").additions]).toEqual(["A", 0]);
+  });
+
+  it("committed, staged, unstaged, untracked and deleted files", async () => {
+    const cwd = repo({ "staged.txt": "1\n", "unstaged.txt": "1\n", "gone.txt": "1\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    commitFile(cwd, "committed.txt", "a\nb\n", "work", tick++);
+    write(cwd, "staged.txt", "1\n2\n");
+    git(cwd, "add", "staged.txt");
+    write(cwd, "unstaged.txt", "1\n2\n3\n");
+    rmSync(join(cwd, "gone.txt"));
+    write(cwd, "untracked.txt", "u\n");
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["committed.txt", "gone.txt", "staged.txt", "unstaged.txt", "untracked.txt"]);
+    expect(c.mergeBase).toBe(git(cwd, "rev-parse", "main"));
+    expect(row(c, "committed.txt")).toMatchObject({ status: "A", uncommitted: false, additions: 2 });
+    expect(row(c, "staged.txt")).toMatchObject({ status: "M", uncommitted: true, additions: 1 });
+    expect(row(c, "unstaged.txt")).toMatchObject({ uncommitted: true, additions: 2 });
+    expect(row(c, "gone.txt")).toMatchObject({ status: "D", uncommitted: true });
+    expect(row(c, "untracked.txt")).toMatchObject({ status: "A", uncommitted: true });
+  });
+
+  it("a rename is one row with its old path", async () => {
+    const cwd = repo({ "a.txt": "one\ntwo\nthree\nfour\nfive\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "mv", "a.txt", "b.txt");
+    write(cwd, "b.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+    commitAll(cwd, "rename");
+    const c = await changes(cwd);
+    expect(c.files).toHaveLength(1);
+    expect(c.files[0]).toMatchObject({ status: "R", path: "b.txt", oldPath: "a.txt", additions: 1, deletions: 0 });
+  });
+
+  it("a binary file is flagged with zero counts", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    writeFileSync(join(cwd, "img.bin"), Buffer.from([0, 159, 146, 150, 0, 1, 2]));
+    commitAll(cwd, "bin");
+    const f = row(await changes(cwd), "img.bin");
+    expect([f.binary, f.additions, f.deletions]).toEqual([true, 0, 0]);
+  });
+
+  it("a conflicted file is flagged, once", async () => {
+    const cwd = repo({ "c.txt": "base\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    commitFile(cwd, "c.txt", "task\n", "task side", tick++);
+    git(cwd, "checkout", "-q", "main");
+    commitFile(cwd, "c.txt", "main\n", "main side", tick++);
+    git(cwd, "checkout", "-q", "task");
+    expect(() => git(cwd, "merge", "main")).toThrow();
+    const c = await changes(cwd);
+    expect(row(c, "c.txt")).toMatchObject({ conflicted: true, uncommitted: true });
+    expect(c.files.filter((f) => f.path === "c.txt")).toHaveLength(1);
+  });
+
+  it("odd paths survive", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    const names = ["sp ace.txt", "é.txt", "dir with space/ü \"q\".txt"];
+    if (!WINDOWS) names.push("q\"uote.txt", "new\nline.txt", "tab\there.txt");
+    for (const n of names) write(cwd, n, "x\n");
+    commitAll(cwd, "odd");
+    write(cwd, "untracked é.txt", "y\n");
+    names.push("untracked é.txt");
+    const c = await changes(cwd);
+    for (const n of names) {
+      const hits = c.files.filter((f) => f.path === n);
+      expect(hits, n).toHaveLength(1);
+      expect(hits[0].status, n).toBe("A");
+    }
+  });
+
+  it("ignored files are not listed", async () => {
+    const cwd = repo({ ".gitignore": "*.log\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    write(cwd, "debug.log", "noise\n");
+    write(cwd, "real.txt", "x\n");
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["real.txt"]);
+  });
+
+  it("untracked files count their lines, in both modes", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    write(cwd, "three.txt", "a\nb\nc\n");
+    write(cwd, "unterminated.txt", "a\nb");
+    write(cwd, "empty.txt", "");
+    writeFileSync(join(cwd, "bin.dat"), Buffer.from([1, 0, 2]));
+    let c = await changes(cwd);
+    expect(row(c, "three.txt").additions).toBe(3);
+    expect(row(c, "unterminated.txt").additions).toBe(2);
+    expect(row(c, "empty.txt").additions).toBe(0);
+    expect(row(c, "bin.dat")).toMatchObject({ binary: true, additions: 0, deletions: 0 });
+
+    git(cwd, "checkout", "-q", "--detach");
+    c = await changes(cwd);
+    expect(c.uncommittedOnly).toBe(true);
+    expect(row(c, "three.txt").additions).toBe(3);
+    expect(row(c, "bin.dat").binary).toBe(true);
+  });
+
+  it("a NUL byte past the first 8000 bytes does not make a file binary", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    const late = Buffer.concat([Buffer.alloc(8000, 0x61), Buffer.from([0x0a, 0, 0x0a])]);
+    writeFileSync(join(cwd, "late-nul.dat"), late);
+    const early = Buffer.concat([Buffer.alloc(7999, 0x61), Buffer.from([0, 0x0a])]);
+    writeFileSync(join(cwd, "early-nul.dat"), early);
+    const c = await changes(cwd);
+    expect(row(c, "late-nul.dat").binary).toBe(false);
+    expect(row(c, "early-nul.dat").binary).toBe(true);
+  });
+
+  it("the list is capped at 5,000 rows, sorted first, and only those are counted", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    for (let i = 0; i < 5001; i++) write(cwd, `many/f${String(i).padStart(5, "0")}.txt`, "x\n");
+    const c = await changes(cwd);
+    expect(c.files).toHaveLength(5000);
+    expect(c.truncated).toBe(true);
+    expect(c.files[0]).toMatchObject({ path: "many/f00000.txt", additions: 1 });
+    expect(c.files.at(-1).path).toBe("many/f04999.txt");
+  }, 60_000);
+
+  it.skipIf(WINDOWS)("an untracked symlink counts one addition", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    symlinkSync("README.md", join(cwd, "link"));
+    const l = row(await changes(cwd), "link");
+    expect([l.status, l.additions, l.binary]).toEqual(["A", 1, false]);
+  });
+
+  it("a staged rename that git status pairs marks the old path uncommitted", async () => {
+    const cwd = repo({ "a.txt": "one\ntwo\nthree\nfour\nfive\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    commitFile(cwd, "a.txt", "x1\nx2\nx3\nx4\nx5\nx6\n", "rewrite", tick++);
+    git(cwd, "mv", "a.txt", "b.txt");
+    const c = await changes(cwd);
+    expect(row(c, "a.txt")).toMatchObject({ status: "D", uncommitted: true });
+    expect(row(c, "b.txt").uncommitted).toBe(true);
+  });
+
+  it("deleted by a task commit and untracked again is modified, with exact counts", async () => {
+    const cwd = repo({ "f.txt": "old\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "rm", "-q", "f.txt");
+    git(cwd, "commit", "-q", "-m", "drop f");
+    write(cwd, "f.txt", "new1\nnew2\nnew3\n");
+    const c = await changes(cwd);
+    expect(row(c, "f.txt")).toMatchObject({ status: "M", uncommitted: true, additions: 3, deletions: 1 });
+    expect(c.files.filter((f) => f.path === "f.txt")).toHaveLength(1);
+  });
+
+  it("deleted and restored identically: not listed", async () => {
+    const cwd = repo({ "f.txt": "same\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "rm", "-q", "f.txt");
+    git(cwd, "commit", "-q", "-m", "drop f");
+    write(cwd, "f.txt", "same\n");
+    write(cwd, "other.txt", "o\n");
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["other.txt"]);
+  });
+
+  it("deleted and restored edited: exact counts against the base blob", async () => {
+    const cwd = repo({ "f.txt": "a\nb\nc\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "rm", "-q", "f.txt");
+    git(cwd, "commit", "-q", "-m", "drop f");
+    write(cwd, "f.txt", "a\nB\nc\nd\n");
+    const f = row(await changes(cwd), "f.txt");
+    expect([f.status, f.uncommitted, f.additions, f.deletions, f.binary]).toEqual(["M", true, 2, 1, false]);
+  });
+
+  it.skipIf(WINDOWS)("deleted and restored identically but executable: not listed", async () => {
+    const cwd = repo({ "run.sh": "#!/bin/sh\necho hi\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "rm", "-q", "run.sh");
+    git(cwd, "commit", "-q", "-m", "drop script");
+    write(cwd, "run.sh", "#!/bin/sh\necho hi\n");
+    chmodSync(join(cwd, "run.sh"), 0o755);
+    write(cwd, "other.txt", "o\n");
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["other.txt"]);
+  });
+
+  it.skipIf(WINDOWS)("a file replaced by a symlink is a type change", async () => {
+    const cwd = repo({ "f.txt": "one\ntwo\nthree\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "rm", "-q", "f.txt");
+    symlinkSync("README.md", join(cwd, "f.txt"));
+    git(cwd, "add", "f.txt");
+    git(cwd, "commit", "-q", "-m", "link");
+    expect(row(await changes(cwd), "f.txt").status).toBe("T");
+  });
+
+  it("a plain repo with nothing changed: an empty list", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "-b", "task");
+    const c = await changes(cwd);
+    expect(c.files).toEqual([]);
+    expect(c.uncommittedOnly).toBe(false);
+  });
+
+  /** Both backends refuse, with the same message, and the dev route answers `status`. */
+  async function assertBothRefuse(call, messagePart, status) {
+    const probe = runProbe(call.command, call.args);
+    expect(probe.ok).toBe(false);
+    const res = await dev.fetch(call.httpPath);
+    expect(res.status).toBe(status);
+    const body = await res.json();
+    expect(body.error).toBe(probe.error);
+    expect(body.error).toContain(messagePart);
+  }
+
+  it("both refuse a cwd that is not a directory of a repository", async () => {
+    await assertBothRefuse(changesCall("relative/path"), "invalid cwd", 400);
+    await assertBothRefuse(changesCall("   "), "invalid cwd", 400);
+  });
+
+  it("both refuse a cwd that does not exist (the OS wording differs, the rest does not)", async () => {
+    const call = changesCall(join(tmpdir(), "gw-parity-no-such-dir-xyz"));
+    const probe = runProbe(call.command, call.args);
+    expect(probe.ok).toBe(false);
+    const res = await dev.fetch(call.httpPath);
+    expect(res.status).toBe(400);
+    const { error } = await res.json();
+    for (const message of [probe.error, error]) {
+      expect(message).toContain("invalid cwd: cwd does not resolve");
+    }
+  });
+
+  it("a directory that is not a repository is a git error in both", async () => {
+    const plain = realpathSync(mkdtempSync(join(tmpdir(), "gw-parity-task-changes-plain-")));
+    made.push(plain);
+    await assertBothRefuse(changesCall(plain), "git status failed", 500);
+  });
+});
+
+describe("parity: task-file-diff", () => {
+  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
+  let dev;
+  const made = [];
+
+  /** A repo whose `main` holds `f.txt`, on a `task` branch cut from it; `mb` is the fork point. */
+  function taskRepo() {
+    const cwd = baseRepo({ "f.txt": "one\ntwo\nthree\n" });
+    made.push(cwd);
+    const mb = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "checkout", "-q", "-b", "task");
+    return { cwd, mb };
+  }
+
+  const diff = async (cwd, mb, path, oldPath) => (await assertParity(dev, diffCall(cwd, path, mb, oldPath))).node;
+
+  beforeAll(async () => {
+    dev = await startDevServer();
+  }, 15_000);
+
+  afterAll(async () => {
+    await dev?.stop();
+    for (const cwd of made) rmSync(cwd, { recursive: true, force: true });
+  });
+
+  async function assertBothRefuse(call, messagePart, status) {
+    const probe = runProbe(call.command, call.args);
+    expect(probe.ok).toBe(false);
+    const res = await dev.fetch(call.httpPath);
+    expect(res.status).toBe(status);
+    const body = await res.json();
+    expect(body.error).toBe(probe.error);
+    expect(body.error).toContain(messagePart);
+  }
+
+  it("a committed-only file", async () => {
+    const { cwd, mb } = taskRepo();
+    commitFile(cwd, "f.txt", "one\nTWO\nthree\n", "edit", tick++);
+    const d = await diff(cwd, mb, "f.txt");
+    expect(linesOf(d, "add")).toEqual(["TWO"]);
+    expect(linesOf(d, "delete")).toEqual(["two"]);
+    expect(d.path).toBe("f.txt");
+  });
+
+  it("an uncommitted-only file", async () => {
+    const { cwd, mb } = taskRepo();
+    write(cwd, "f.txt", "one\ntwo\nthree\nfour\n");
+    const d = await diff(cwd, mb, "f.txt");
+    expect(linesOf(d, "add")).toEqual(["four"]);
+    expect(linesOf(d, "delete")).toEqual([]);
+  });
+
+  it("commits and the working tree are one patch", async () => {
+    const { cwd, mb } = taskRepo();
+    const tail = Array.from({ length: 17 }, (_, i) => `${i + 4}\n`).join("");
+    commitFile(cwd, "f.txt", `one\ntwo\nthree\n${tail}`, "commit", tick++);
+    write(cwd, "f.txt", `one\ntwo\nthree\n${tail}unsaved\n`);
+    const added = linesOf(await diff(cwd, mb, "f.txt"), "add");
+    expect(added).toContain("4");
+    expect(added).toContain("unsaved");
+  });
+
+  it("a renamed file carries its old path", async () => {
+    const cwd = baseRepo();
+    made.push(cwd);
+    const body = Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join("");
+    commitFile(cwd, "a", body, "a", tick++);
+    const mb = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "mv", "a", "b");
+    write(cwd, "b", `${body}extra\n`);
+    const d = await diff(cwd, mb, "b", "a");
+    expect(d.status).toBe("renamed");
+    expect(d.oldPath).toBe("a");
+    expect(linesOf(d, "add")).toEqual(["extra"]);
+  });
+
+  it("a deleted file is all removals", async () => {
+    const { cwd, mb } = taskRepo();
+    git(cwd, "rm", "-q", "f.txt");
+    git(cwd, "commit", "-q", "-m", "drop");
+    const d = await diff(cwd, mb, "f.txt");
+    expect(d.status).toBe("deleted");
+    expect(linesOf(d, "delete")).toEqual(["one", "two", "three"]);
+    expect(linesOf(d, "add")).toEqual([]);
+  });
+
+  it("an untracked file is a whole-file addition", async () => {
+    const { cwd, mb } = taskRepo();
+    write(cwd, "new.txt", "x\ny\n");
+    const d = await diff(cwd, mb, "new.txt");
+    expect(d.status).toBe("added");
+    expect(linesOf(d, "add")).toEqual(["x", "y"]);
+  });
+
+  it("a binary file is flagged, with no hunks", async () => {
+    const { cwd, mb } = taskRepo();
+    writeFileSync(join(cwd, "b.bin"), Buffer.from([0, 1, 2, 0, 3]));
+    git(cwd, "add", "b.bin");
+    const d = await diff(cwd, mb, "b.bin");
+    expect(d.binary).toBe(true);
+    expect(d.hunks).toEqual([]);
+  });
+
+  it("an untracked binary file is flagged too", async () => {
+    const { cwd, mb } = taskRepo();
+    writeFileSync(join(cwd, "u.bin"), Buffer.from([0, 1, 2, 0, 3]));
+    const d = await diff(cwd, mb, "u.bin");
+    expect(d.binary).toBe(true);
+  });
+
+  it("a diff over 5 MiB is truncated, tracked or not", async () => {
+    const { cwd, mb } = taskRepo();
+    const big = "0123456789abcdef\n".repeat((5 * 1024 * 1024) / 16 + 1000);
+    commitFile(cwd, "big.txt", big, "big", tick++);
+    let d = await diff(cwd, mb, "big.txt");
+    expect(d.truncatedFromBytes).toBeGreaterThan(5 * 1024 * 1024);
+    write(cwd, "big2.txt", big);
+    d = await diff(cwd, mb, "big2.txt");
+    expect(d.truncatedFromBytes).toBeGreaterThan(5 * 1024 * 1024);
+  }, 60_000);
+
+  it("awkward paths, and a directory is refused", async () => {
+    const { cwd, mb } = taskRepo();
+    commitFile(cwd, "dir with space/é \"q\".txt", "a\n", "odd", tick++);
+    write(cwd, "dir with space/é \"q\".txt", "a\nb\n");
+    write(cwd, "dir with space/new é.txt", "n\n");
+    expect(linesOf(await diff(cwd, mb, "dir with space/é \"q\".txt"), "add")).toEqual(["a", "b"]);
+    expect(linesOf(await diff(cwd, mb, "dir with space/new é.txt"), "add")).toEqual(["n"]);
+    await assertBothRefuse(diffCall(cwd, "dir with space/", mb), "directory", 400);
+  });
+
+  it("deleted by a task commit and back on disk: diffed against the base", async () => {
+    const { cwd, mb } = taskRepo();
+    git(cwd, "rm", "-q", "f.txt");
+    git(cwd, "commit", "-q", "-m", "drop");
+    write(cwd, "f.txt", "one\nTWO\nthree\nfour\n");
+    const d = await diff(cwd, mb, "f.txt");
+    expect(d.status).toBe("modified");
+    expect(linesOf(d, "add")).toEqual(["TWO", "four"]);
+    expect(linesOf(d, "delete")).toEqual(["two"]);
+    // Restored identically: nothing to show.
+    write(cwd, "f.txt", "one\ntwo\nthree\n");
+    expect((await diff(cwd, mb, "f.txt")).hunks).toEqual([]);
+  });
+
+  it("a restored file that is binary", async () => {
+    const cwd = baseRepo();
+    made.push(cwd);
+    writeFileSync(join(cwd, "r.bin"), Buffer.from([0, 1, 2, 3]));
+    git(cwd, "add", "r.bin");
+    git(cwd, "commit", "-q", "-m", "bin");
+    const mb = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "rm", "-q", "r.bin");
+    git(cwd, "commit", "-q", "-m", "drop");
+    writeFileSync(join(cwd, "r.bin"), Buffer.from([0, 9, 9, 9, 9]));
+    const d = await diff(cwd, mb, "r.bin");
+    expect(d.status).toBe("modified");
+    expect(d.binary).toBe(true);
+  });
+
+  it("glob characters in a name diff only that file", async () => {
+    const { cwd } = taskRepo();
+    commitFile(cwd, "[ab].txt", "x\n", "glob", tick++);
+    commitFile(cwd, "a.txt", "x\n", "a", tick++);
+    commitFile(cwd, "b.txt", "x\n", "b", tick++);
+    const base = git(cwd, "rev-parse", "HEAD");
+    for (const f of ["[ab].txt", "a.txt", "b.txt"]) write(cwd, f, `x\nchanged ${f}\n`);
+    expect(linesOf(await diff(cwd, base, "[ab].txt"), "add")).toEqual(["changed [ab].txt"]);
+  });
+
+  it("an untracked glob name is detected as untracked", async () => {
+    const { cwd } = taskRepo();
+    commitFile(cwd, "a.txt", "tracked\n", "a", tick++);
+    const mb = git(cwd, "rev-parse", "HEAD");
+    write(cwd, "[ab].txt", "new\n");
+    const d = await diff(cwd, mb, "[ab].txt");
+    expect(d.status).toBe("added");
+    expect(linesOf(d, "add")).toEqual(["new"]);
+  });
+
+  it("an old path git does not pair falls back to the path alone", async () => {
+    const { cwd } = taskRepo();
+    commitFile(cwd, "old.txt", "completely\ndifferent\ncontent\nhere\n", "old", tick++);
+    const mb = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "rm", "-q", "old.txt");
+    write(cwd, "new.txt", "nothing\nin\ncommon\nat all\n");
+    git(cwd, "add", "new.txt");
+    const d = await diff(cwd, mb, "new.txt", "old.txt");
+    expect(d.status).toBe("added");
+    expect(linesOf(d, "add")).toEqual(["nothing", "in", "common", "at all"]);
+    expect(linesOf(d, "delete")).toEqual([]);
+    expect(d.oldPath).toBeUndefined();
+  });
+
+  it.skipIf(WINDOWS)("a file replaced by a symlink is a typechange", async () => {
+    const { cwd, mb } = taskRepo();
+    git(cwd, "rm", "-q", "f.txt");
+    symlinkSync("README.md", join(cwd, "f.txt"));
+    git(cwd, "add", "f.txt");
+    git(cwd, "commit", "-q", "-m", "link");
+    const d = await diff(cwd, mb, "f.txt");
+    expect(d.status).toBe("typechange");
+    expect(linesOf(d, "delete")).toEqual(["one", "two", "three"]);
+    expect(linesOf(d, "add")).toEqual(["README.md"]);
+  });
+
+  it("an untracked directory without a slash is an error from git, in both", async () => {
+    const { cwd, mb } = taskRepo();
+    write(cwd, "dir/inner.txt", "x\n");
+    await assertBothRefuse(diffCall(cwd, "dir", mb), "git diff failed", 500);
+  });
+
+  it("odd paths: quotes, tabs, newlines and non-ASCII names", async () => {
+    const { cwd, mb } = taskRepo();
+    const names = ["sp ace.txt", "é.txt"];
+    if (!WINDOWS) names.push("q\"uote.txt", "new\nline.txt", "tab\there.txt");
+    for (const n of names) write(cwd, n, "x\n");
+    commitAll(cwd, "odd");
+    for (const n of names) write(cwd, n, "x\ny\n");
+    write(cwd, "untracked é.txt", "u\n");
+    for (const n of [...names, "untracked é.txt"]) {
+      const d = await diff(cwd, mb, n);
+      expect(d.path).toBe(n);
+      expect(linesOf(d, "add").length, n).toBeGreaterThan(0);
+    }
+  });
+
+  it("hostile patch config does not change the diff", async () => {
+    const { cwd, mb } = taskRepo();
+    commitFile(cwd, "f.txt", "one\nTWO\nthree\n", "edit", tick++);
+    write(cwd, "f.txt", "one\nTWO\nthree\nfour\n");
+    write(cwd, "é new.txt", "n\n");
+    const clean = [await diff(cwd, mb, "f.txt"), await diff(cwd, mb, "é new.txt")];
+    for (const [k, v] of [
+      ["diff.noprefix", "true"],
+      ["diff.mnemonicPrefix", "true"],
+      ["diff.srcPrefix", "SRC/"],
+      ["diff.dstPrefix", "DST/"],
+      ["color.ui", "always"],
+      ["color.diff", "always"],
+      ["core.quotePath", "true"],
+      ["diff.external", "echo EXTERNAL"],
+      ["diff.submodule", "log"],
+    ]) {
+      git(cwd, "config", k, v);
+    }
+    write(cwd, ".gitattributes", "*.txt diff=upper\n");
+    git(cwd, "config", "diff.upper.textconv", "tr a-z A-Z <");
+    const hostile = [await diff(cwd, mb, "f.txt"), await diff(cwd, mb, "é new.txt")];
+    expect(hostile).toEqual(clean);
+  });
+
+  it("both refuse a merge base that is not a full object id", async () => {
+    const { cwd } = taskRepo();
+    for (const bad of ["HEAD; rm", "HEAD", "--output=x", "abc", ""]) {
+      await assertBothRefuse(diffCall(cwd, "f.txt", bad), "invalid merge base", 400);
+    }
+  });
+
+  it("both refuse a path outside the repository, or the root itself", async () => {
+    const { cwd, mb } = taskRepo();
+    await assertBothRefuse(diffCall(cwd, "../x", mb), "", 400);
+    await assertBothRefuse(diffCall(cwd, "f.txt", mb, "../x"), "", 400);
+    await assertBothRefuse(diffCall(cwd, ".", mb), "repository root", 400);
+    await assertBothRefuse(diffCall(cwd, "f.txt", mb, ""), "path must not be empty", 400);
+  });
+
+  it("both refuse an unreadable merge base as a git error, not an empty diff", async () => {
+    const { cwd } = taskRepo();
+    const unknown = "0".repeat(40);
+    await assertBothRefuse(diffCall(cwd, "f.txt", unknown), "git diff failed", 500);
+  });
+
+  it("both refuse a cwd that is not a repository directory", async () => {
+    await assertBothRefuse(diffCall("relative/path", "f.txt", "0".repeat(40)), "invalid cwd", 400);
+  });
+
+  it("the diff of every row the list reports, listed like the viewer does", async () => {
+    const { cwd } = taskRepo();
+    commitFile(cwd, "keep.txt", "k1\nk2\nk3\nk4\nk5\nk6\n", "keep", tick++);
+    git(cwd, "checkout", "-q", "main");
+    git(cwd, "merge", "-q", "--ff-only", "task");
+    git(cwd, "checkout", "-q", "-b", "task2");
+    commitFile(cwd, "keep.txt", "k1\nK2\nk3\nk4\nk5\nk6\n", "edit", tick++);
+    write(cwd, "wip.txt", "w\n");
+    git(cwd, "mv", "f.txt", "g.txt");
+    const list = (await assertParity(dev, changesCall(cwd))).node;
+    expect(list.mergeBase).toMatch(/^[0-9a-f]{40}$/);
+    expect(list.files.length).toBeGreaterThan(1);
+    for (const f of list.files) {
+      const d = await diff(cwd, list.mergeBase, f.path, f.oldPath ?? undefined);
+      expect(d.path).toBe(f.path);
+    }
+  });
+});
