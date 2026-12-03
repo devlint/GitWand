@@ -2,6 +2,7 @@
 //! workspace's list of tasks, one per worktree. Thin: validate `cwd`, then
 //! run the registry off the UI thread.
 
+use crate::worktree::agent_lock::{self, LockOutcome};
 use crate::worktree::record;
 use crate::worktree::tasks::{self, TaskEntry};
 use serde::Serialize;
@@ -43,7 +44,7 @@ fn default_branch(root: &Path) -> Option<String> {
 pub(crate) fn sync_snapshot(cwd: &str, listed: &[String]) -> Result<TasksSnapshot, String> {
     let root = canonical_cwd(cwd)?;
     let common = record::common_dir(&root)?;
-    // Task 3: agent_lock::cleanup_stale(&root, &listed)
+    agent_lock::cleanup_stale(&root, listed);
     let owned = listed
         .iter()
         .filter(|p| record::find(&common, Path::new(p)).is_some())
@@ -79,6 +80,26 @@ pub(crate) async fn tasks_sync(cwd: String, listed: Vec<String>) -> Result<Tasks
     tauri::async_runtime::spawn_blocking(move || sync_snapshot(&cwd, &listed))
         .await
         .map_err(|e| format!("task sync failed: {e}"))?
+}
+
+/// Locks (`active`) or unlocks a linked worktree for this GitWand instance
+/// while an agent runs in it; never touches a lock someone else holds.
+#[tauri::command]
+pub(crate) async fn worktree_agent_lock(
+    cwd: String,
+    path: String,
+    active: bool,
+) -> Result<LockOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_cwd(&cwd)?;
+        let p = path.trim();
+        if p.is_empty() {
+            return Err("invalid path: empty".to_string());
+        }
+        agent_lock::set(&root, Path::new(p), active)
+    })
+    .await
+    .map_err(|e| format!("agent lock failed: {e}"))?
 }
 
 #[tauri::command]

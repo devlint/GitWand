@@ -1160,6 +1160,7 @@ pub fn run() {
             commands::worktree::snapshot_restore_as_worktree,
             commands::worktree_processes::worktree_stop_processes,
             commands::worktree_tasks::tasks_sync,
+            commands::worktree_tasks::worktree_agent_lock,
             commands::worktree_tasks::task_rename,
             commands::worktree_tasks::task_archive,
             commands::worktree_tasks::task_restore,
