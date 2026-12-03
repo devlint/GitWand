@@ -414,14 +414,6 @@ function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
 // ── The restored file ───────────────────────────────────────────────────────
 
 /**
- * Mirror of `restored_base_file`: the blob of `path` at `base`, written to a
- * private temp file, for a file on disk that was deleted and recreated; `null`
- * when the working file is the same content. Identity is decided by object id
- * (the working file hashed through the repo's clean filters), so a mode
- * difference or a line-ending filter cannot make an identical file look
- * changed. `use` gets the temp file's path; the directory is removed after.
- */
-/**
  * Mirror of `working_object_id`: the object id of `path` as git would store
  * it — a symlink is its link text (`hash-object -- <path>` follows it, and
  * fails on a dangling link or a link to a directory).
@@ -470,6 +462,17 @@ function baseIsSymlink(root, base, path) {
   return text(gitRun(root, ["--literal-pathspecs", "ls-tree", "-z", base, "--", path])).startsWith("120000 ");
 }
 
+/**
+ * Mirror of `restored_base_file`: the blob of `path` at `base`, written to a
+ * private temp file (a symlink when the base is one and the platform can make
+ * it), for a file on disk that was deleted and recreated; `null` when the
+ * working file is the same content and the same type. Identity is decided by
+ * object id (the working file hashed through the repo's clean filters), so a
+ * mode difference or a line-ending filter cannot make an identical file look
+ * changed; a link against a file with the same text is still a type change
+ * (when `core.symlinks` is on). `use` gets the temp path and whether it is a
+ * type change; the directory is removed after.
+ */
 function withRestoredBase(root, base, path, use) {
   const spec = `${base}:${path}`;
   const want = text(gitRun(root, ["rev-parse", "--verify", spec])).trim();
