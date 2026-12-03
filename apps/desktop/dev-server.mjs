@@ -305,7 +305,8 @@ function devParseDiffHunks(core, text) {
   let oldLineNo = 0;
   let newLineNo = 0;
 
-  for (const line of text.split("\n")) {
+  // Rust iterates `str::lines()`: a CRLF file's `\r` is not part of the line.
+  for (const line of rustLines(text)) {
     const kind = currentHunk ? classifyHunkLine(body, line) : null;
     if (kind) {
       const content = line.substring(1);
@@ -4923,7 +4924,8 @@ async function handleRequest(req, res) {
       const missing = ["cwd", ...(wantsDiff ? ["path", "mergeBase"] : [])].filter((name) => q(name) === null);
       if (missing.length > 0) return jsonResponse(req, res, { error: `Missing ${missing.join(", ")} param` }, 400);
       try {
-        const core = await loadDevCore();
+        // Only the diff parses hunks: the list must not need packages/core/dist.
+        const core = wantsDiff ? await loadDevCore() : null;
         const deps = {
           safeRepoPath,
           repoRelativePath,

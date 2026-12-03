@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, lstatSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveBin } from "./dev-bin.mjs";
 
 /** Rows beyond this are dropped and `truncated` is set. */
 const MAX_FILES = 5000;
@@ -27,9 +28,12 @@ const invalid = (message) => Object.assign(new Error(message), { status: 400 });
 
 const text = (buf) => buf.toString("utf-8");
 
+/** The git the rest of the dev-server runs (`dev-bin.mjs`). */
+const GIT = resolveBin("git");
+
 /** No output cap, like the Rust side: a status over a big repo passes 1 MB. */
 function spawnGit(root, args) {
-  const r = spawnSync("git", args, { cwd: root, maxBuffer: Infinity });
+  const r = spawnSync(GIT, args, { cwd: root, maxBuffer: Infinity });
   if (r.error) throw new Error(`git ${args[0] ?? ""}: ${r.error.message}`);
   return r;
 }
@@ -365,7 +369,13 @@ function withRestoredBase(root, base, path, use) {
     }
     return use(tmp);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // Like Rust's `PrivateTempDir::drop`: a cleanup failure (a Windows
+    // scanner holding the file) never replaces the answer.
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      /* leaked temp dir */
+    }
   }
 }
 
@@ -375,7 +385,8 @@ function restoredCounts(root, base, path) {
     const r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", tmp, path]);
     if (r.status === 0) return { same: true };
     if (r.status === 1) {
-      const c = parseNumstat(r.stdout).values().next().value;
+      // Rust reads a BTreeMap: the record with the smallest path, in bytes.
+      const c = [...parseNumstat(r.stdout).entries()].sort((a, b) => byBytes(a[0], b[0]))[0]?.[1];
       // No numbers, or a text file with none changed (a mode-only difference):
       // nothing differs in content.
       return { same: false, counts: c && (c.binary || c.additions > 0 || c.deletions > 0) ? c : null };

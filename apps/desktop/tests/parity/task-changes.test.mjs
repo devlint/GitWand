@@ -6,8 +6,9 @@
  * Both commands are read-only, so the probe and the dev-server are pointed at
  * the same fixture repo and their normalized JSON must be equal. The scenarios
  * are those of the Rust unit tests (`worktree/changes.rs`,
- * `worktree/changes/diff.rs`), minus the 5,000-row cap (it would need 5,001
- * files per backend; the Rust test pins the cap itself).
+ * `worktree/changes/diff.rs`). The 5,000-row cap is checked on the rows only:
+ * that just the kept rows get their lines counted is pinned by the Rust unit
+ * test, parity cannot see it.
  *
  * Run: `pnpm --filter @gitwand/desktop test:parity task-changes`
  * (needs `cargo build --example parity-probe` first, see README.md).
@@ -184,6 +185,44 @@ describe("parity: task-changes", () => {
     expect(row(c, "new.txt").status).toBe("A");
   });
 
+  it("a rename on a detached HEAD is one row with its old path", async () => {
+    const cwd = repo({ "a.txt": "one\ntwo\n" });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "mv", "a.txt", "b.txt");
+    write(cwd, "b.txt", "one\ntwo\nthree\n");
+    const c = await changes(cwd);
+    expect(c.uncommittedOnly).toBe(true);
+    expect(paths(c)).not.toContain("a.txt");
+    expect(row(c, "b.txt")).toMatchObject({ oldPath: "a.txt", additions: 1, deletions: 0 });
+  });
+
+  it("hostile config does not change the list", async () => {
+    const cwd = repo({ "a.txt": "one\n", "f.txt": "x\n" });
+    git(cwd, "checkout", "-q", "-b", "task");
+    git(cwd, "mv", "a.txt", "é b.txt");
+    commitAll(cwd, "rename");
+    write(cwd, "f.txt", "x\ny\n");
+    write(cwd, "new.txt", "n\n");
+    const clean = await changes(cwd);
+    for (const [k, v] of [
+      ["diff.noprefix", "true"],
+      ["diff.renames", "false"],
+      ["diff.relative", "true"],
+      ["color.ui", "always"],
+      ["core.quotePath", "true"],
+      ["diff.external", "echo EXTERNAL"],
+      ["status.showUntrackedFiles", "no"],
+      ["status.relativePaths", "true"],
+    ]) {
+      git(cwd, "config", k, v);
+    }
+    write(cwd, ".gitattributes", "*.txt diff=upper\n");
+    git(cwd, "config", "diff.upper.textconv", "tr a-z A-Z <");
+    const hostile = await changes(cwd);
+    const strip = (c) => ({ ...c, files: c.files.filter((f) => f.path !== ".gitattributes") });
+    expect(strip(hostile)).toEqual(strip(clean));
+  });
+
   it("unrelated histories: no merge-base, the target is still reported", async () => {
     const cwd = repo();
     git(cwd, "checkout", "-q", "--orphan", "other");
@@ -345,7 +384,7 @@ describe("parity: task-changes", () => {
     expect(row(c, "early-nul.dat").binary).toBe(true);
   });
 
-  it("the list is capped at 5,000 rows, sorted first, and only those are counted", async () => {
+  it("the list is capped at 5,000 rows, sorted before the cut", async () => {
     const cwd = repo();
     git(cwd, "checkout", "-q", "-b", "task");
     for (let i = 0; i < 5001; i++) write(cwd, `many/f${String(i).padStart(5, "0")}.txt`, "x\n");
@@ -725,6 +764,18 @@ describe("parity: task-file-diff", () => {
     expect(hostile).toEqual(clean);
   });
 
+  it("a CRLF file: lines carry no carriage return", async () => {
+    const cwd = baseRepo({ "w.txt": "a\r\nb\r\n" });
+    made.push(cwd);
+    const mb = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "checkout", "-q", "-b", "task");
+    write(cwd, "w.txt", "a\r\nB\r\n");
+    const d = await diff(cwd, mb, "w.txt");
+    expect(linesOf(d, "delete")).toEqual(["b"]);
+    expect(linesOf(d, "add")).toEqual(["B"]);
+    expect(linesOf(d, "context")).toEqual(["a"]);
+  });
+
   it("both refuse a merge base that is not a full object id", async () => {
     const { cwd } = taskRepo();
     for (const bad of ["HEAD; rm", "HEAD", "--output=x", "abc", ""]) {
@@ -734,8 +785,8 @@ describe("parity: task-file-diff", () => {
 
   it("both refuse a path outside the repository, or the root itself", async () => {
     const { cwd, mb } = taskRepo();
-    await assertBothRefuse(diffCall(cwd, "../x", mb), "", 400);
-    await assertBothRefuse(diffCall(cwd, "f.txt", mb, "../x"), "", 400);
+    await assertBothRefuse(diffCall(cwd, "../x", mb), "path escapes cwd", 400);
+    await assertBothRefuse(diffCall(cwd, "f.txt", mb, "../x"), "path escapes cwd", 400);
     await assertBothRefuse(diffCall(cwd, ".", mb), "repository root", 400);
     await assertBothRefuse(diffCall(cwd, "f.txt", mb, ""), "path must not be empty", 400);
   });
