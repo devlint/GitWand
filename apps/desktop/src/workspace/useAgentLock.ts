@@ -62,6 +62,8 @@ export function createAgentLock(deps: AgentLockDeps): {
   /** Timeouts of the calls in flight: cleared by `stop`. */
   const timeouts = new Set<ReturnType<typeof setTimeout>>();
   let stopped = false;
+  /** The entries as they were when `stop` ran (it empties `entries`). */
+  let atStop: ReadonlyMap<string, Entry> = new Map();
 
   /** Each linked worktree with the cwd to lock it from, and whether an agent runs in it. */
   function compute(): Map<string, { cwd: string; has: boolean; locked: boolean }> {
@@ -129,9 +131,11 @@ export function createAgentLock(deps: AgentLockDeps): {
             (outcome) => {
               if (outcome !== "locked") return;
               // The path is someone else's to manage now: this entry was
-              // dropped and a new one (which may want the lock) took over.
-              const current = entries.get(path);
-              if (!stopped && current !== undefined && current !== e) return;
+              // dropped and a new one took over (which may want the lock, or,
+              // once stopped, lifts it itself). As it was at stop, since
+              // `stop` empties the map.
+              const current = (stopped ? atStop : entries).get(path);
+              if (current !== undefined && current !== e) return;
               if (stopped || !e.wanted) void deps.setLock(e.cwd, path, false).catch(() => {});
               else if (!e.inFlight) e.applied = true;
             },
@@ -207,6 +211,7 @@ export function createAgentLock(deps: AgentLockDeps): {
         }
         return e.applied ? [unlock(path, e)] : [];
       });
+      atStop = new Map(entries);
       entries.clear();
       // Best effort, bounded: the interface switch and unmount go on after it.
       return new Promise<void>((resolve) => {

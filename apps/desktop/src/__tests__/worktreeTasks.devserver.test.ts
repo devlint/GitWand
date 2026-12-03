@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, afterEach, afterAll, beforeAll } from "vitest";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -281,6 +281,28 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
       release();
       expect(existsSync(lock)).toBe(false);
     } finally {
+      __setLinkForTests(null);
+    }
+  });
+
+  it("a token written in short chunks is written whole; a write making no progress fails cleanly", () => {
+    const { common } = repo();
+    const lock = join(common, "gitwand", "tasks.lock");
+    __setLinkForTests(() => {
+      throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" });
+    });
+    try {
+      // One byte per call, as a short write may do.
+      __setTokenWriteForTests((fd: number, buf: Buffer, off: number) => writeSync(fd, buf, off, 1));
+      const release = devAcquireTasksLock(lock, 50);
+      expect(readFileSync(lock, "utf-8")).toMatch(new RegExp(`^${process.pid} [0-9a-f]{32}$`));
+      release();
+      expect(existsSync(lock)).toBe(false);
+      __setTokenWriteForTests(() => 0);
+      expect(() => devAcquireTasksLock(lock, 50)).toThrow(/cannot lock/);
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      __setTokenWriteForTests(null);
       __setLinkForTests(null);
     }
   });

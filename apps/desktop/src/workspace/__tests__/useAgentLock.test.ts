@@ -201,6 +201,27 @@ describe("createAgentLock", () => {
     s.lock.stop();
   });
 
+  it("once stopped, a late-landing lock call still leaves a new entry's path to that entry's release", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    let land: () => void = () => {};
+    s.setLock.mockImplementationOnce(() => new Promise((res) => (land = () => res("locked" as never))));
+    await vi.advanceTimersByTimeAsync(1500 + 15_000 + 10);
+    s.tasks.value = [MAIN];
+    await vi.advanceTimersByTimeAsync(2000);
+    s.tasks.value = [MAIN, task()];
+    await vi.advanceTimersByTimeAsync(2000);
+    await s.lock.stop();
+    // The new entry's lock was lifted by stop, once.
+    expect(s.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, true],
+      ["/r", A, false],
+    ]);
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.setLock).toHaveBeenCalledTimes(3);
+  });
+
   it("a late-landing lock call leaves alone a path a new entry has locked since", async () => {
     const s = setup([MAIN, task()], { [A]: [tab()] });
     let land: () => void = () => {};

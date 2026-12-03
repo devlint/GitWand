@@ -182,12 +182,21 @@ export function __setLinkForTests(fn) {
   link = fn ?? linkSync;
 }
 
-const defaultWriteToken = (fd, token) => void writeSync(fd, token);
-/** Writes the token into a lock created exclusively; replaceable by tests (disk full). */
-let writeToken = defaultWriteToken;
-/** Tests only: `fn` stands in for the token write; null puts it back. */
+/** `writeSync(fd, buffer, offset, length)`, replaceable by tests (short writes, disk full). */
+let writeChunk = writeSync;
+/** Tests only: `fn(fd, buffer, offset, length)` stands in for `writeSync`; null puts it back. */
 export function __setTokenWriteForTests(fn) {
-  writeToken = fn ?? defaultWriteToken;
+  writeChunk = fn ?? writeSync;
+}
+
+/** Writes the whole token, however many calls it takes; a write that makes no progress throws. */
+function writeToken(fd, token) {
+  const buf = Buffer.from(token, "utf-8");
+  for (let off = 0; off < buf.length; ) {
+    const n = writeChunk(fd, buf, off, buf.length - off);
+    if (!(n > 0)) throw Object.assign(new Error("cannot write the lock token"), { code: "EIO" });
+    off += n;
+  }
 }
 
 /**
@@ -203,15 +212,17 @@ function createLock(tmp, path, token) {
   } catch (e) {
     if (e.code === "EEXIST") throw e;
     const fd = openSync(path, "wx");
+    let open = true;
     try {
       writeToken(fd, token);
-    } catch (err) {
+      open = false;
       closeSync(fd);
+    } catch (err) {
+      if (open) try { closeSync(fd); } catch { /* already failing */ }
       // Ours: created exclusively just above.
       try { rmSync(path, { force: true }); } catch { /* best effort */ }
       throw err;
     }
-    closeSync(fd);
   }
 }
 
