@@ -1,7 +1,7 @@
 //! v4 Files mode — one file's diff since the task started: the working tree
 //! against the merge-base, so committed and unsaved edits show as one patch.
 
-use super::{base_mode, git_run, git_try, restored_base_file};
+use super::{base_mode, git_run, link_text, restored_base_file, write_private, PrivateTempDir};
 use crate::commands::read::{repo_relative_path, truncate_diff_output};
 use crate::git::{git_cmd, parse::parse_diff_hunks, safe_repo_path, PATCH_CONFIG, PATCH_FLAGS};
 use crate::types::GitDiff;
@@ -103,20 +103,24 @@ pub(crate) fn task_file_diff_at(
     let git_path = guarded_rel(&root, &cwd, path)?;
     let git_old = old_path.map(|p| guarded_rel(&root, &cwd, p)).transpose()?;
 
-    // Untracked: on disk but not in the index. A file gone from both (a
-    // committed file the task deleted) is a deletion, diffed against the blob.
+    // Untracked: on disk and listed by git status, so not ignored (an ignored
+    // file the task untracked is a deletion in the list). A file gone from
+    // both (a committed file the task deleted) is a deletion too, diffed
+    // against the blob.
     let untracked = root.join(&git_path).symlink_metadata().is_ok()
-        && git_try(
+        && !git_run(
             &root,
             &[
                 "--literal-pathspecs",
                 "ls-files",
-                "--error-unmatch",
+                "-o",
+                "--exclude-standard",
+                "-z",
                 "--",
                 &git_path,
             ],
         )?
-        .is_none();
+        .is_empty();
     // Deleted by a task commit, then recreated: the list shows it against its
     // blob at the merge-base, so the diff does too. The temp file only names
     // the old side; hunks carry no paths.
@@ -142,7 +146,22 @@ pub(crate) fn task_file_diff_at(
             None => Vec::new(),
         }
     } else if untracked {
-        no_index_diff(&root, OsStr::new("/dev/null"), OsStr::new(&git_path))?
+        let abs = root.join(&git_path);
+        let is_link = abs
+            .symlink_metadata()
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_link {
+            // `--no-index` follows a link (to a directory it fails): diff its
+            // text, as a copy in a private temp dir.
+            let bytes = link_text(&abs).map_err(|e| format!("read link {git_path}: {e}"))?;
+            let dir = PrivateTempDir::new()?;
+            let work = dir.0.join("work");
+            write_private(&work, &bytes, &git_path, "working copy")?;
+            no_index_diff(&root, OsStr::new("/dev/null"), work.as_os_str())?
+        } else {
+            no_index_diff(&root, OsStr::new("/dev/null"), OsStr::new(&git_path))?
+        }
     } else {
         // Both paths when the list reported a rename. If git does not pair
         // them the output would carry the old file's section too: ask again
@@ -643,5 +662,89 @@ mod tests {
         assert_eq!(row.status, "M");
         assert!(task_file_diff_at(&repo.path, "f", &mb, None).is_err());
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    fn list_row(repo: &TempRepo, path: &str) -> crate::worktree::changes::TaskChangedFile {
+        let c = crate::worktree::changes::task_changes_at(&repo.path).unwrap();
+        c.files.into_iter().find(|f| f.path == path).unwrap()
+    }
+
+    #[test]
+    fn a_committed_file_the_task_untracked_and_ignored_is_a_deletion() {
+        let repo = TempRepo::new();
+        repo.commit("fa", "one\ntwo\n", "fa");
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "-b", "task"]);
+        repo.git(&["rm", "-q", "--cached", "fa"]);
+        repo.write(".gitignore", "fa\n");
+        repo.git(&["add", ".gitignore"]);
+        repo.git(&["commit", "-q", "-m", "ignore fa"]);
+        let row = list_row(&repo, "fa");
+        assert_eq!((row.status.as_str(), row.deletions), ("D", 2));
+        let d = diff(&repo, &mb, "fa");
+        assert_eq!(d.status.as_deref(), Some("deleted"));
+        assert_eq!(lines_of(&d, "delete"), vec!["one", "two"]);
+    }
+
+    /// `f` renamed to `g` in a commit, then a new untracked `f`.
+    fn rename_source_recreated() -> (TempRepo, String) {
+        let repo = TempRepo::new();
+        repo.commit("f", "1\n2\n3\n4\n5\n", "f");
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "-b", "task"]);
+        repo.git(&["mv", "f", "g"]);
+        repo.git(&["commit", "-q", "-m", "mv"]);
+        repo.write("f", "new\n");
+        (repo, mb)
+    }
+
+    fn assert_row_matches_diff(repo: &TempRepo, mb: &str) {
+        let row = list_row(repo, "f");
+        let d = diff(repo, mb, "f");
+        assert_eq!(d.status.as_deref(), Some("modified"));
+        assert_eq!(row.status, "M");
+        assert_eq!(row.additions as usize, lines_of(&d, "add").len());
+        assert_eq!(row.deletions as usize, lines_of(&d, "delete").len());
+        assert_eq!((row.additions, row.deletions), (1, 5));
+        let g = list_row(repo, "g");
+        assert_eq!((g.status.as_str(), g.old_path.as_deref()), ("R", Some("f")));
+    }
+
+    #[test]
+    fn a_recreated_rename_source_is_listed_as_the_diff_shows_it() {
+        let (repo, mb) = rename_source_recreated();
+        assert_row_matches_diff(&repo, &mb);
+    }
+
+    #[test]
+    fn a_recreated_rename_source_on_a_detached_head() {
+        let repo = TempRepo::new();
+        repo.commit("f", "1\n2\n3\n4\n5\n", "f");
+        repo.git(&["checkout", "-q", "--detach"]);
+        repo.git(&["mv", "f", "g"]);
+        repo.write("f", "new\n");
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        assert_row_matches_diff(&repo, &mb);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_untracked_link_to_a_directory_is_added_with_its_text() {
+        let (repo, mb) = task_repo();
+        repo.write("d/x.txt", "x\n");
+        repo.git(&["add", "d"]);
+        repo.git(&["commit", "-q", "-m", "d"]);
+        std::os::unix::fs::symlink("d", repo.path.join("lnk")).unwrap();
+        let row = list_row(&repo, "lnk");
+        assert_eq!((row.status.as_str(), row.additions), ("A", 1));
+        let d = diff(&repo, &mb, "lnk");
+        assert_eq!(d.status.as_deref(), Some("added"));
+        assert_eq!(d.path, "lnk");
+        assert_eq!(lines_of(&d, "add"), vec!["d"]);
+        // A link to a regular file reads the same way.
+        std::os::unix::fs::symlink("f.txt", repo.path.join("lf")).unwrap();
+        let d = diff(&repo, &mb, "lf");
+        assert_eq!(d.status.as_deref(), Some("added"));
+        assert_eq!(lines_of(&d, "add"), vec!["f.txt"]);
     }
 }

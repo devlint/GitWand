@@ -1224,4 +1224,67 @@ describe("parity: task-file-diff", () => {
       expect(d.path).toBe(f.path);
     }
   });
+
+  const listRow = async (cwd, path) => {
+    const list = (await assertParity(dev, changesCall(cwd))).node;
+    return list.files.find((f) => f.path === path);
+  };
+
+  it("a committed file the task untracked and gitignored is a deletion, in the list and the diff", async () => {
+    const { cwd, mb } = taskRepo();
+    git(cwd, "rm", "-q", "--cached", "f.txt");
+    write(cwd, ".gitignore", "f.txt\n");
+    git(cwd, "add", ".gitignore");
+    git(cwd, "commit", "-q", "-m", "ignore f");
+    const row = await listRow(cwd, "f.txt");
+    expect([row.status, row.deletions]).toEqual(["D", 3]);
+    const d = await diff(cwd, mb, "f.txt");
+    expect(d.status).toBe("deleted");
+    expect(linesOf(d, "delete")).toEqual(["one", "two", "three"]);
+  });
+
+  describe("a rename source recreated", () => {
+    const check = async (cwd, mb) => {
+      const row = await listRow(cwd, "f.txt");
+      const d = await diff(cwd, mb, "f.txt");
+      expect(d.status).toBe("modified");
+      expect(row.status).toBe("M");
+      expect([row.additions, row.deletions]).toEqual([linesOf(d, "add").length, linesOf(d, "delete").length]);
+      expect([row.additions, row.deletions]).toEqual([1, 3]);
+      const g = await listRow(cwd, "g.txt");
+      expect([g.status, g.oldPath]).toEqual(["R", "f.txt"]);
+    };
+
+    it("on a branch", async () => {
+      const { cwd, mb } = taskRepo();
+      git(cwd, "mv", "f.txt", "g.txt");
+      git(cwd, "commit", "-q", "-m", "mv");
+      write(cwd, "f.txt", "new\n");
+      await check(cwd, mb);
+    });
+
+    it("on a detached HEAD", async () => {
+      const cwd = baseRepo({ "f.txt": "one\ntwo\nthree\n" });
+      made.push(cwd);
+      git(cwd, "checkout", "-q", "--detach");
+      git(cwd, "mv", "f.txt", "g.txt");
+      write(cwd, "f.txt", "new\n");
+      await check(cwd, git(cwd, "rev-parse", "HEAD"));
+    });
+  });
+
+  it.skipIf(WINDOWS)("an untracked link to a directory is added with its text, not an error", async () => {
+    const { cwd, mb } = taskRepo();
+    write(cwd, "d/x.txt", "x\n");
+    commitAll(cwd, "d");
+    symlinkSync("d", join(cwd, "lnk"));
+    const row = await listRow(cwd, "lnk");
+    expect([row.status, row.additions]).toEqual(["A", 1]);
+    const d = await diff(cwd, mb, "lnk");
+    expect(d.status).toBe("added");
+    expect(d.path).toBe("lnk");
+    expect(linesOf(d, "add")).toEqual(["d"]);
+    symlinkSync("f.txt", join(cwd, "lf"));
+    expect(linesOf(await diff(cwd, mb, "lf"), "add")).toEqual(["f.txt"]);
+  });
 });

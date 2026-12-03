@@ -584,6 +584,13 @@ fn changes_since(
         let cf = conflicted.contains(path.as_str());
         rows.insert(path.clone(), changed_file(path, old, &st, c, d, cf));
     }
+    // The source of a rename: the base had it, `diff -M` has no row for it.
+    // An untracked file at that path is the source recreated.
+    let rename_sources: BTreeSet<String> = rows
+        .values()
+        .filter(|r| r.status == "R")
+        .filter_map(|r| r.old_path.clone())
+        .collect();
     for e in &entries {
         if e.x == '?' {
             match rows.get_mut(&e.path) {
@@ -595,6 +602,15 @@ fn changes_since(
                         restored.insert(e.path.clone());
                     }
                     r.uncommitted = true;
+                }
+                // A rename source recreated: the base had a blob there, so it
+                // is a modification against it, as the diff of the path says.
+                None if rename_sources.contains(&e.path) => {
+                    rows.insert(
+                        e.path.clone(),
+                        changed_file(e.path.clone(), None, "M", Counts::default(), true, false),
+                    );
+                    restored.insert(e.path.clone());
                 }
                 None => {
                     rows.insert(

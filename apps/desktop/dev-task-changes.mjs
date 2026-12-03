@@ -371,10 +371,18 @@ function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
     const d = allUncommitted || dirty.has(path) || (old !== null && dirty.has(old));
     rows.set(path, changedFile(path, old, st, byPath.get(path) ?? counts(), d, conflicted.has(path)));
   }
+  // The source of a rename: the base had it, `diff -M` has no row for it. An
+  // untracked file at that path is the source recreated.
+  const renameSources = new Set([...rows.values()].filter((r) => r.status === "R" && r.oldPath !== null).map((r) => r.oldPath));
   for (const e of entries) {
     if (e.x === "?") {
       const r = rows.get(e.path);
-      if (r === undefined) {
+      if (r === undefined && renameSources.has(e.path)) {
+        // The base had a blob there: a modification against it, as the diff
+        // of the path says.
+        rows.set(e.path, changedFile(e.path, null, "M", counts(), true, false));
+        restored.add(e.path);
+      } else if (r === undefined) {
         rows.set(e.path, changedFile(e.path, null, "A", counts(), true, false));
       } else {
         // Deleted since the base, back on disk as an untracked file: `diff
@@ -579,7 +587,13 @@ class DiffFailed extends Error {}
 function restoredCountsStep(root, base, path) {
   const run = ({ old, newSide, typechange, opaque }) => {
     if (opaque) return { counts: counts(), typechange };
-    const r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", old, newSide]);
+    let r;
+    try {
+      r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", old, newSide]);
+    } catch (e) {
+      // Rust fails the list here (`git diff: <io error>`): not a 0/0 row.
+      throw new DiffFailed(e.message);
+    }
     if (r.status === 0) return typechange ? { counts: counts(), typechange } : null;
     if (r.status === 1 && r.stdout.length === 0 && r.stderr.length > 0) return { counts: counts(), typechange };
     if (r.status === 1) {
@@ -717,7 +731,10 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
   } catch {
     onDisk = false;
   }
-  const untracked = onDisk && gitTry(root, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", gitPath]) === null;
+  // Untracked: on disk and listed by git status, so not ignored (an ignored
+  // file the task untracked is a deletion in the list).
+  const untracked =
+    onDisk && gitRun(root, ["--literal-pathspecs", "ls-files", "-o", "--exclude-standard", "-z", "--", gitPath]).length > 0;
   // Deleted by a task commit, then recreated: the list shows it against its
   // blob at the merge-base, so the diff does too. The temp file only names the
   // old side; hunks carry no paths.
@@ -739,7 +756,41 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
     raw = r === null ? Buffer.alloc(0) : r.raw;
     restoredType = r;
   } else if (untracked) {
-    raw = noIndexDiff(root, "/dev/null", gitPath, deps);
+    let isLink = false;
+    try {
+      isLink = lstatSync(join(root, gitPath)).isSymbolicLink();
+    } catch {
+      /* gone */
+    }
+    if (isLink) {
+      // `--no-index` follows a link (to a directory it fails): diff its text,
+      // as a copy in a private temp dir.
+      let bytes;
+      try {
+        bytes = linkText(join(root, gitPath));
+      } catch (e) {
+        throw new Error(`read link ${gitPath}: ${e.message}`);
+      }
+      let dir;
+      try {
+        dir = mkdtempSync(join(tmpdir(), "gitwand-base-"));
+      } catch (e) {
+        throw new Error(`temp dir: ${e.message}`);
+      }
+      try {
+        const work = join(dir, "work");
+        writePrivate(work, bytes, gitPath, "working copy");
+        raw = noIndexDiff(root, "/dev/null", work, deps);
+      } finally {
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+        } catch {
+          /* leaked temp dir */
+        }
+      }
+    } else {
+      raw = noIndexDiff(root, "/dev/null", gitPath, deps);
+    }
   } else {
     // Both paths when the list reported a rename. If git does not pair them the
     // output would carry the old file's section too: ask again for the file alone.
