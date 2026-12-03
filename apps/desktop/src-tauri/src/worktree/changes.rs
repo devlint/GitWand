@@ -551,6 +551,7 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
         .collect();
 
     let mut rows: BTreeMap<String, TaskChangedFile> = BTreeMap::new();
+    let mut restored: BTreeSet<String> = BTreeSet::new();
     for (st, path, old) in parse_name_status(&name_status) {
         let c = counts.get(&path).copied().unwrap_or_default();
         let d = dirty.contains(path.as_str()) || old.as_deref().is_some_and(|o| dirty.contains(o));
@@ -565,6 +566,7 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
                 Some(r) => {
                     if r.status == "D" {
                         r.status = "M".to_string();
+                        restored.insert(e.path.clone());
                     }
                     r.uncommitted = true;
                 }
@@ -583,14 +585,69 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
             );
         }
     }
-    Ok(finish(
+    let untracked: BTreeSet<String> = untracked_paths(&entries)
+        .difference(&restored)
+        .cloned()
+        .collect();
+    let mut changes = finish(
         root,
         Some(target),
-        Some(base),
+        Some(base.clone()),
         rows.into_values().collect(),
-        &untracked_paths(&entries),
+        &untracked,
         None,
-    ))
+    );
+    // After the cap, like the untracked counts: exact numbers for the files
+    // the task deleted and that are back on disk, and no row when the file
+    // is identical to the base's.
+    let mut kept = Vec::with_capacity(changes.files.len());
+    for mut f in changes.files {
+        if restored.contains(&f.path) {
+            match restored_counts(root, &base, &f.path)? {
+                None => continue,
+                Some(c) => {
+                    f.additions = c.additions;
+                    f.deletions = c.deletions;
+                    f.binary = c.binary;
+                }
+            }
+        }
+        kept.push(f);
+    }
+    changes.files = kept;
+    Ok(changes)
+}
+
+static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `+a -d` of the file on disk against its blob at `base`; `None` when they
+/// are identical. The blob goes to a temp file for `git diff --no-index`.
+fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<Counts>, String> {
+    let blob = git_run(root, &["cat-file", "blob", &format!("{base}:{path}")])?;
+    let n = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let tmp = std::env::temp_dir().join(format!("gitwand-base-{}-{n}", std::process::id()));
+    std::fs::write(&tmp, &blob).map_err(|e| format!("base blob of {path}: {e}"))?;
+    let out = crate::git::git_cmd()
+        .args(["diff", "--no-index", "--numstat", "-z", "--"])
+        .arg(&tmp)
+        .arg(path)
+        .current_dir(root)
+        .output();
+    let _ = std::fs::remove_file(&tmp);
+    let out = out.map_err(|e| format!("git diff: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(None),
+        Some(1) => Ok(Some(
+            parse_numstat(&out.stdout)
+                .into_values()
+                .next()
+                .unwrap_or_default(),
+        )),
+        _ => Err(format!(
+            "git diff failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -980,7 +1037,7 @@ mod tests {
         let f = row(&c, "f.txt");
         assert_eq!(f.status, "M");
         assert!(f.uncommitted);
-        assert_eq!(f.additions, 3);
+        assert_eq!((f.additions, f.deletions), (3, 1));
         assert_eq!(c.files.iter().filter(|f| f.path == "f.txt").count(), 1);
     }
 
@@ -1015,5 +1072,34 @@ mod tests {
         let c = task_changes_at(&repo.path).unwrap();
         let l = row(&c, "link");
         assert_eq!((l.status.as_str(), l.additions, l.binary), ("A", 1, false));
+    }
+
+    #[test]
+    fn deleted_then_restored_identical_is_not_listed() {
+        let repo = TempRepo::new();
+        repo.commit("f.txt", "same\n", "f");
+        on_branch(&repo, "task");
+        repo.git(&["rm", "-q", "f.txt"]);
+        repo.git(&["commit", "-q", "-m", "drop f"]);
+        repo.write("f.txt", "same\n");
+        repo.write("other.txt", "o\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.files.iter().all(|f| f.path != "f.txt"), "{:?}", c.files);
+        assert!(c.files.iter().any(|f| f.path == "other.txt"));
+    }
+
+    #[test]
+    fn deleted_then_restored_edited_counts_exactly() {
+        let repo = TempRepo::new();
+        repo.commit("f.txt", "a\nb\nc\n", "f");
+        on_branch(&repo, "task");
+        repo.git(&["rm", "-q", "f.txt"]);
+        repo.git(&["commit", "-q", "-m", "drop f"]);
+        repo.write("f.txt", "a\nB\nc\nd\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        let f = row(&c, "f.txt");
+        assert_eq!(f.status, "M");
+        assert!(f.uncommitted);
+        assert_eq!((f.additions, f.deletions, f.binary), (2, 1, false));
     }
 }
