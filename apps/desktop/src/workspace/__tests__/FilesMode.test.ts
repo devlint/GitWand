@@ -1,0 +1,356 @@
+// @vitest-environment jsdom
+/**
+ * FilesMode — the task's changes list, the tree switch and the editor area,
+ * wired together. As FileExplorerPanel.test.ts does, `utils/backend` and
+ * `utils/backend-task-changes` are replaced (the Rust and parity tests hold
+ * the git behaviour; here only the wiring is under test), the virtualizer is
+ * a UI-library stand-in that renders every row, and DiffViewer is a stub that
+ * shows which diff it got.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import en from "../../locales/en";
+import type { RepoChangeEvent } from "../../utils/backend";
+import type { RepoChangeKind } from "../../composables/useRepoWatcher";
+import type { TaskChangedFile, TaskChanges } from "../../utils/backend-task-changes";
+
+const HUNK = { header: "@@ -1 +1 @@", oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: [] };
+
+const disk: Record<string, string> = { "a.ts": "const a = 1;\n", "s.ts": "const s = 1;\n", "other.ts": "o\n" };
+const state = {
+  changes: null as unknown as TaskChanges,
+  status: { staged: [], unstaged: [], untracked: [], conflicted: [] } as {
+    staged: Array<{ path: string; status: string }>;
+    unstaged: Array<{ path: string; status: string }>;
+    untracked: string[];
+    conflicted: string[];
+  },
+};
+
+vi.mock("../../utils/backend", () => ({
+  readFile: vi.fn(async (_cwd: string, path: string) => {
+    const c = disk[path];
+    if (c === undefined) throw new Error(`no such file: ${path}`);
+    return c;
+  }),
+  writeFile: vi.fn(async () => {}),
+  listRepoDir: vi.fn(async () => ({
+    entries: Object.keys(disk).map((name) => ({ name, path: name, kind: "file", ignored: false, size: 5 })),
+    truncated: false,
+  })),
+  getGitStatus: vi.fn(async () => ({ ...state.status })),
+  getGitBlame: vi.fn(async () => []),
+  getGitDiff: vi.fn(async (_cwd: string, path: string, staged: boolean) => ({
+    path: staged ? `${path}@index` : `${path}@worktree`,
+    hunks: [HUNK],
+  })),
+  readFileAtRevision: vi.fn(async () => ({ bytesBase64: "", byteLength: 0, mime: "text/plain", absent: false })),
+  openInEditor: vi.fn(async () => {}),
+  revealInFileManager: vi.fn(async () => {}),
+  clipboardWriteText: vi.fn(async () => {}),
+  pathExists: vi.fn(async () => false),
+  workspaceRead: vi.fn(async () => {
+    throw new Error("no workspace file");
+  }),
+  workspaceWrite: vi.fn(async () => {}),
+}));
+vi.mock("../../utils/backend-task-changes", () => ({
+  taskChanges: vi.fn(async () => state.changes),
+  taskFileDiff: vi.fn(async (_cwd: string, path: string, mergeBase: string) => ({
+    path: `${path}@since-${mergeBase}`,
+    hunks: [HUNK],
+  })),
+}));
+vi.mock("@tanstack/vue-virtual", async () => {
+  const { shallowRef, triggerRef } = await import("vue");
+  return {
+    useVirtualizer: (options: { count: number }) => {
+      const inst = {
+        options,
+        setOptions(next: { count: number }) {
+          Object.assign(inst.options, next);
+          triggerRef(r);
+        },
+        getVirtualItems: () =>
+          Array.from({ length: inst.options.count }, (_, i) => ({ index: i, key: i, start: i * 24, size: 24 })),
+        getTotalSize: () => inst.options.count * 24,
+        measureElement: () => {},
+        scrollToIndex: () => {},
+      };
+      const r = shallowRef(inst);
+      return r;
+    },
+  };
+});
+vi.mock("../../components/DiffViewer.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    default: defineComponent({
+      props: { diff: Object, filePath: String, diffMode: String },
+      emits: ["open-file-history", "open-in-editor", "update:diffMode"],
+      setup: (p) => () => h("div", { class: "stub-diff", "data-path": (p.diff as { path?: string } | undefined)?.path ?? "" }),
+    }),
+  };
+});
+
+import FilesMode from "../FilesMode.vue";
+import { useFileExplorer } from "../../composables/useFileExplorer";
+import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
+import { getGitDiff } from "../../utils/backend";
+import { taskFileDiff } from "../../utils/backend-task-changes";
+import { tw } from "../../utils/workspaceStrings";
+
+const TASK = "/task";
+const BASE = "b".repeat(40);
+
+const row = (path: string, over: Partial<TaskChangedFile> = {}): TaskChangedFile => ({
+  path,
+  oldPath: null,
+  status: "M",
+  additions: 1,
+  deletions: 0,
+  binary: false,
+  uncommitted: false,
+  conflicted: false,
+  ...over,
+});
+const list = (files: TaskChangedFile[], over: Partial<TaskChanges> = {}): TaskChanges => ({
+  target: { ref: "main", source: "default-branch" },
+  mergeBase: BASE,
+  diffBase: BASE,
+  files,
+  truncated: false,
+  uncommittedOnly: false,
+  reason: null,
+  ...over,
+});
+
+function fakeWatcher() {
+  const handlers: Array<{ kinds: RepoChangeKind[]; handler: (ev: RepoChangeEvent) => void }> = [];
+  return {
+    on: (kinds: RepoChangeKind[], handler: (ev: RepoChangeEvent) => void) => {
+      const h = { kinds, handler };
+      handlers.push(h);
+      return () => void handlers.splice(handlers.indexOf(h), 1);
+    },
+    emit(kind: RepoChangeKind) {
+      for (const h of [...handlers]) if (h.kinds.includes(kind)) h.handler({ kinds: [kind], paths: [], truncated: false });
+    },
+  };
+}
+
+let app: App | null = null;
+let host: HTMLElement;
+let editorRef: InstanceType<typeof FilesMode> | null = null;
+
+async function settle(rounds = 15) {
+  for (let i = 0; i < rounds; i++) {
+    await nextTick();
+    await new Promise((r) => setTimeout(r, 1));
+  }
+}
+
+async function mountMode(shown = true) {
+  const watcher = fakeWatcher();
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  app = createApp(
+    defineComponent({
+      setup: () => () =>
+        h(FilesMode, {
+          ref: (r: unknown) => {
+            editorRef = r as InstanceType<typeof FilesMode> | null;
+          },
+          taskPath: TASK,
+          shown,
+          watcher,
+        }),
+    }),
+  );
+  app.mount(host);
+  await settle();
+  return watcher;
+}
+
+const rows = () => [...host.querySelectorAll<HTMLElement>("[role=option]")];
+const radio = (label: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent?.trim() === label)!;
+const tabs = () => useFileExplorer().tabsFor(TASK);
+const diffPaths = () => [...host.querySelectorAll<HTMLElement>(".stub-diff")].map((d) => d.dataset.path);
+const editButton = () =>
+  [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarEdit)!;
+
+async function openFromList(path: string) {
+  rows().find((r) => r.dataset.path === path)!.click();
+  await settle();
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  useFileExplorer().disposeRepo(TASK);
+  disk["a.ts"] = "const a = 1;\n";
+  state.changes = list([row("a.ts")]);
+  state.status = { staged: [], unstaged: [{ path: "a.ts", status: "modified" }], untracked: [], conflicted: [] };
+  vi.mocked(getGitDiff).mockClear();
+  vi.mocked(taskFileDiff).mockClear();
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  editorRef = null;
+  host?.remove();
+});
+
+describe("FilesMode", () => {
+  it("lists_the_changes_and_opens_a_row_on_its_diff_since_start", async () => {
+    await mountMode();
+    expect(rows().map((r) => r.dataset.path)).toEqual(["a.ts"]);
+    await openFromList("a.ts");
+    expect(taskFileDiff).toHaveBeenCalledWith(TASK, "a.ts", BASE, undefined);
+    expect(diffPaths()).toEqual([`a.ts@since-${BASE}`]);
+    expect(radio(en.filesView.preview.sideSinceStart).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("uncommitted_only_rows_open_since_start_against_head", async () => {
+    const head = "c".repeat(40);
+    state.changes = list([row("a.ts", { uncommitted: true })], { target: null, mergeBase: null, diffBase: head, uncommittedOnly: true, reason: "detached" });
+    await mountMode();
+    await openFromList("a.ts");
+    expect(taskFileDiff).toHaveBeenCalledWith(TASK, "a.ts", head, undefined);
+  });
+
+  it("unborn_head_and_files_outside_the_list_use_the_classic_diff", async () => {
+    state.changes = list([row("a.ts", { uncommitted: true })], { target: null, mergeBase: null, diffBase: null, uncommittedOnly: true, reason: "no-target" });
+    state.status.unstaged.push({ path: "other.ts", status: "modified" });
+    await mountMode();
+    await openFromList("a.ts");
+    expect(taskFileDiff).not.toHaveBeenCalled();
+    expect(getGitDiff).toHaveBeenCalledWith(TASK, "a.ts", false);
+    // A file only the tree knows (All files) has no row either.
+    state.changes = list([row("a.ts")]);
+    radio(tw("filesModeAllFiles")).click();
+    await settle();
+    const item = [...host.querySelectorAll<HTMLElement>("[role=treeitem]")].find((i) => i.textContent?.includes("other.ts"))!;
+    item.click();
+    await settle();
+    expect(getGitDiff).toHaveBeenCalledWith(TASK, "other.ts", false);
+    expect(taskFileDiff).not.toHaveBeenCalledWith(TASK, "other.ts", expect.anything(), undefined);
+  });
+
+  it("agent_write_to_dirty_tab_keeps_buffer_and_refuses_diff", async () => {
+    const watcher = await mountMode();
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    const tab = tabs()[0]!;
+    useFileExplorer().updateContent(TASK, tab.id, "my unsaved edit\n");
+    await settle();
+    // The agent writes the same file.
+    disk["a.ts"] = "written by the agent\n";
+    watcher.emit("worktree");
+    await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
+    await settle();
+    expect(tab.content).toBe("my unsaved edit\n");
+    expect(useFileExplorer().isDirty(tab)).toBe(true);
+    // The diff reads the disk: refused until the buffer is saved.
+    const diffRadio = radio(en.filesView.viewDiff);
+    expect(diffRadio.getAttribute("aria-disabled")).toBe("true");
+    expect(diffRadio.title).toBe(en.filesView.diffNeedsSave);
+    diffRadio.click();
+    await settle();
+    expect(radio(en.filesView.viewFile).getAttribute("aria-checked")).toBe("true");
+    expect(editorRef!.dirtyCount()).toBe(1);
+  });
+
+  it("clean_tab_reloads_after_agent_write", async () => {
+    const watcher = await mountMode();
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    const tab = tabs()[0]!;
+    expect(tab.content).toBe("const a = 1;\n");
+    disk["a.ts"] = "written by the agent\n";
+    watcher.emit("worktree");
+    await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
+    await settle();
+    expect(tab.content).toBe("written by the agent\n");
+    expect(useFileExplorer().isDirty(tab)).toBe(false);
+  });
+
+  it("switch_to_all_files_keeps_open_tabs", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    radio(tw("filesModeAllFiles")).click();
+    await settle();
+    expect(host.querySelector("[role=tree]")).not.toBeNull();
+    expect(host.querySelector("[role=listbox]")).toBeNull();
+    expect(tabs().map((t) => t.path)).toEqual(["a.ts"]);
+    expect(host.querySelectorAll(".fe__tab")).toHaveLength(1);
+    radio(tw("filesModeChanges")).click();
+    await settle();
+    expect(rows()).toHaveLength(1);
+    expect(host.querySelectorAll(".fe__tab")).toHaveLength(1);
+  });
+
+  it("deleted_file_opens_on_diff_and_cannot_be_edited", async () => {
+    state.changes = list([row("gone.ts", { status: "D", uncommitted: true })]);
+    state.status = { staged: [], unstaged: [{ path: "gone.ts", status: "deleted" }], untracked: [], conflicted: [] };
+    await mountMode();
+    await openFromList("gone.ts");
+    // It opens on its diff since start.
+    expect(diffPaths()).toEqual([`gone.ts@since-${BASE}`]);
+    expect(editButton().disabled).toBe(true);
+    // The File side shows the deleted placeholder, and Edit stays off.
+    radio(en.filesView.viewFile).click();
+    await settle();
+    expect(host.textContent).toContain(en.filesView.preview.gone);
+    expect(host.textContent).not.toContain(en.files.binaryPlaceholder);
+    expect(editButton().disabled).toBe(true);
+  });
+
+  it("deleted_file_committed_only_also_opens_on_diff", async () => {
+    state.changes = list([row("gone.ts", { status: "D" })]);
+    state.status = { staged: [], unstaged: [], untracked: [], conflicted: [] };
+    await mountMode();
+    await openFromList("gone.ts");
+    expect(diffPaths()).toEqual([`gone.ts@since-${BASE}`]);
+    expect(editButton().disabled).toBe(true);
+  });
+
+  it("staged_only_file_uncommitted_side_is_index", async () => {
+    state.changes = list([row("s.ts", { uncommitted: true })]);
+    state.status = { staged: [{ path: "s.ts", status: "modified" }], unstaged: [], untracked: [], conflicted: [] };
+    await mountMode();
+    await openFromList("s.ts");
+    radio(en.filesView.preview.sideUncommitted).click();
+    await settle();
+    expect(getGitDiff).toHaveBeenCalledWith(TASK, "s.ts", true);
+    expect(diffPaths()).toEqual(["s.ts@index"]);
+  });
+
+  it("conflicted_file_points_to_the_classic_interface", async () => {
+    state.changes = list([row("a.ts", { conflicted: true, uncommitted: true })]);
+    state.status = { staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] };
+    await mountMode();
+    await openFromList("a.ts");
+    expect(host.textContent).toContain(en.filesView.preview.conflicted);
+    expect(host.textContent).toContain(tw("filesModeResolveInClassic"));
+    // No merge editor, no history from here.
+    expect(host.textContent).not.toContain(en.filesView.preview.openMergeEditor);
+  });
+
+  it("closeActiveTab_is_false_without_a_tab_and_dirtyCount_counts_unsaved_tabs", async () => {
+    await mountMode();
+    expect(editorRef!.closeActiveTab()).toBe(false);
+    expect(editorRef!.dirtyCount()).toBe(0);
+    await openFromList("a.ts");
+    expect(editorRef!.closeActiveTab()).toBe(true);
+    await settle();
+    expect(tabs()).toHaveLength(0);
+  });
+
+  it("hidden_mode_is_not_displayed", async () => {
+    await mountMode(false);
+    expect(host.querySelector<HTMLElement>(".fm")!.style.display).toBe("none");
+  });
+});

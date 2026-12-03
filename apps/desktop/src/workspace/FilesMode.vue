@@ -1,0 +1,266 @@
+<script setup lang="ts">
+/**
+ * FilesMode — a task's second mode (v4): what the task changed since it left
+ * its target branch (Changes) or the whole tree (All files) on the left, the
+ * File Explorer's editor and diff (FileEditorArea) on the right. Mounted once
+ * per task, kept alive, so each task keeps its tabs: the tab store is keyed by
+ * the task's path.
+ *
+ * Read and small fixes only: no commit form, no merge editor, no file history
+ * (the conflicted placeholder points to the classic interface). Loaded lazily
+ * (`defineAsyncComponent`); nothing in the main chunk imports it.
+ */
+import { computed, onBeforeUnmount, ref, toRef, watch } from "vue";
+import FileEditorArea from "../components/FileEditorArea.vue";
+import FileTreePane from "../components/FileTreePane.vue";
+import ChangesList from "./ChangesList.vue";
+import { useTaskChanges, useWatchedLoad, statusToEntries } from "./useTaskChanges";
+import { useFilesModeWidth } from "./useFilesModeWidth";
+import { useFileExplorer } from "../composables/useFileExplorer";
+import { useLazyRepoTree, WATCH_DEBOUNCE_MS, type TreeWatcher, type FileStatusInfo } from "../composables/useLazyRepoTree";
+import { useI18n } from "../composables/useI18n";
+import { useLogs } from "../composables/useLogs";
+import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFileAtRevision, revealInFileManager } from "../utils/backend";
+import { taskFileDiff } from "../utils/backend-task-changes";
+import type { TaskChangeRef } from "../composables/useFilePreview";
+import { tw } from "../utils/workspaceStrings";
+
+const props = defineProps<{
+  /** The task's worktree (or checkout) path: where git and the disk are read from. */
+  taskPath: string;
+  /** Files mode is the one on screen: a list refreshed while hidden is refreshed again on show. */
+  shown: boolean;
+  watcher: TreeWatcher | null;
+}>();
+
+const emit = defineEmits<{
+  /** A dirty tab's close: the host asks before it is lost. */
+  "request-close-tab": [tabId: number];
+  "open-in-editor": [path: string];
+}>();
+
+const { t } = useI18n();
+const { pushLog } = useLogs();
+const explorer = useFileExplorer();
+const taskPath = toRef(props, "taskPath");
+
+// ── Data: the task's changes, and git status (the tree's badges and the
+// uncommitted side of each tab). Both follow the watcher.
+const { changes, error: changesError, refresh: refreshChanges, byPath } = useTaskChanges(taskPath, props.watcher);
+const status = useWatchedLoad(taskPath, props.watcher, (p) => getGitStatus(p));
+const repoFiles = computed(() => (status.data.value ? statusToEntries(status.data.value) : []));
+
+const treeRoot = ref("");
+const tree = useLazyRepoTree({
+  repoPath: taskPath,
+  root: treeRoot,
+  repoFiles,
+  listDir: (dir, includeIgnored) => listRepoDir(props.taskPath, dir, includeIgnored),
+  watcher: props.watcher,
+});
+const taskName = computed(() => props.taskPath.split(/[\\/]/).filter(Boolean).pop() ?? props.taskPath);
+
+// ── The editor area's inputs.
+const editor = ref<InstanceType<typeof FileEditorArea> | null>(null);
+const editorLoaders = {
+  readFile: (cwd: string, path: string) => readFileAtRevision(cwd, "", path),
+  getDiff: getGitDiff,
+};
+const handoffs = { mergeEditor: false, fileHistory: false };
+const statusOf = (path: string): FileStatusInfo | null => tree.statusByPath.value.get(path) ?? null;
+const sizeOf = (path: string): number => {
+  const row = tree.rows.value.find((r) => r.kind === "file" && r.path === path);
+  return row?.kind === "file" ? row.size : 0;
+};
+/**
+ * A file the list has a row for opens on its diff since start, against the
+ * commit the rows were diffed against (the merge-base, or HEAD when only the
+ * uncommitted changes are listed). No row, or an unborn HEAD: the classic diff.
+ */
+const taskChanges = {
+  of(path: string): TaskChangeRef | null {
+    const row = byPath.value.get(path);
+    const base = changes.value?.diffBase ?? null;
+    if (!row || base === null) return null;
+    return { mergeBase: base, oldPath: row.oldPath ?? undefined, deleted: row.status === "D" };
+  },
+  loadDiff: taskFileDiff,
+};
+// Until both lists have answered, a tab does not record its first side.
+const statusPending = computed(
+  () =>
+    (status.data.value === null && status.error.value === null) ||
+    (changes.value === null && changesError.value === null),
+);
+
+// ── Left pane.
+const leftView = ref<"changes" | "all">("changes");
+const activePath = ref<string | null>(null);
+const { width, startDrag, onKeydown: onResizeKey } = useFilesModeWidth();
+
+function onActivePath(path: string | null) {
+  activePath.value = path;
+  if (path) tree.selected.value = path;
+}
+
+async function onActivate(path: string, pinned: boolean) {
+  tree.selected.value = path;
+  await editor.value?.openPath(path, pinned);
+}
+
+async function onCopyPath(path: string) {
+  try {
+    await clipboardWriteText(path);
+  } catch (err) {
+    pushLog("error", t("filesView.copyPathFailed", path, err instanceof Error ? err.message : String(err)));
+  }
+}
+async function onReveal(path: string) {
+  try {
+    await revealInFileManager(props.taskPath, path);
+  } catch (err) {
+    pushLog("error", t("filesView.revealFailed", path, err instanceof Error ? err.message : String(err)));
+  }
+}
+
+// ── An agent writes files: clean tabs are re-read (a dirty buffer is never
+// touched), and what was hidden catches up when Files mode comes back.
+let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleReload() {
+  if (reloadTimer !== null) clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => {
+    reloadTimer = null;
+    void editor.value?.reloadCleanTabs();
+  }, WATCH_DEBOUNCE_MS);
+}
+const offReload = props.watcher?.on(["worktree"], scheduleReload) ?? null;
+onBeforeUnmount(() => {
+  offReload?.();
+  if (reloadTimer !== null) clearTimeout(reloadTimer);
+});
+watch(
+  () => props.shown,
+  (shown) => {
+    if (!shown) return;
+    void refreshChanges();
+    void status.refresh();
+    void editor.value?.reloadCleanTabs();
+  },
+);
+
+defineExpose({
+  /** Close the active file tab; false when there is none (the caller then does nothing). */
+  closeActiveTab(): boolean {
+    if (explorer.tabsFor(props.taskPath).length === 0) return false;
+    editor.value?.closeActiveTab();
+    return true;
+  },
+  /** Tabs with unsaved edits. */
+  dirtyCount(): number {
+    return explorer.tabsFor(props.taskPath).filter((tab) => explorer.isDirty(tab)).length;
+  },
+});
+</script>
+
+<template>
+  <div v-show="shown" class="fm" @keydown="(e: KeyboardEvent) => editor?.onKeyDown(e)">
+    <div class="fm__left" :style="{ width: `${width}px` }">
+      <div class="fm__seg" role="radiogroup" :aria-label="tw('filesModeViewLabel')">
+        <button
+          type="button"
+          role="radio"
+          class="fm__seg-btn"
+          :aria-checked="leftView === 'changes'"
+          @click="leftView = 'changes'"
+        >{{ tw("filesModeChanges") }}</button>
+        <button
+          type="button"
+          role="radio"
+          class="fm__seg-btn"
+          :aria-checked="leftView === 'all'"
+          @click="leftView = 'all'"
+        >{{ tw("filesModeAllFiles") }}</button>
+      </div>
+      <ChangesList
+        v-if="leftView === 'changes'"
+        :changes="changes"
+        :selected="activePath"
+        :error="changesError"
+        @activate="onActivate"
+        @retry="refreshChanges"
+      />
+      <div v-else class="fm__tree">
+        <div v-if="treeRoot" class="fm__scope" role="group" :aria-label="t('scope.picker')">
+          <span class="fm__scope-path" :title="treeRoot">{{ t('scope.active', treeRoot) }}</span>
+          <button type="button" class="btn btn--ghost btn--sm" @click="treeRoot = ''">{{ t('scope.wholeRepo') }}</button>
+        </div>
+        <!-- Rows are measured: the pane is not mounted while Files mode is hidden. -->
+        <FileTreePane
+          v-if="shown"
+          class="fm__tree-pane"
+          :rows="tree.rows.value"
+          :selected-path="tree.selected.value"
+          :show-ignored="tree.showIgnored.value"
+          :label="treeRoot || taskName"
+          @select="(p: string) => { tree.selected.value = p; }"
+          @activate="onActivate"
+          @toggle="(p: string) => void tree.toggle(p)"
+          @expand="(p: string) => void tree.expand(p)"
+          @collapse="(p: string) => tree.collapse(p)"
+          @retry="(d: string) => void tree.retry(d)"
+          @update:show-ignored="(v: boolean) => { tree.showIgnored.value = v; }"
+          @scope-here="(p: string) => { treeRoot = p; }"
+          @copy-path="onCopyPath"
+          @reveal="onReveal"
+          @open-in-editor="(p: string) => emit('open-in-editor', p)"
+        />
+      </div>
+    </div>
+    <div
+      class="fm__resize"
+      role="separator"
+      aria-orientation="vertical"
+      tabindex="0"
+      :aria-label="tw('filesModeResize')"
+      :aria-valuenow="width"
+      @pointerdown="startDrag"
+      @keydown="onResizeKey"
+    />
+    <FileEditorArea
+      ref="editor"
+      class="fm__area"
+      :store-key="taskPath"
+      :cwd="taskPath"
+      :status-of="statusOf"
+      :size-of="sizeOf"
+      :status-pending="statusPending"
+      :task-changes="taskChanges"
+      :loaders="editorLoaders"
+      :watcher="watcher"
+      :handoffs="handoffs"
+      @request-close-tab="(id: number) => emit('request-close-tab', id)"
+      @open-in-editor="(p: string) => emit('open-in-editor', p)"
+      @active-path="onActivePath"
+    >
+      <template #conflicted>
+        <span class="fm__hint">{{ tw("filesModeResolveInClassic") }}</span>
+      </template>
+    </FileEditorArea>
+  </div>
+</template>
+
+<style scoped>
+.fm { display: flex; flex: 1; min-height: 0; min-width: 0; height: 100%; background: var(--color-bg); }
+.fm__left { display: flex; flex-direction: column; min-height: 0; flex-shrink: 0; border-right: 1px solid var(--color-border); }
+.fm__seg { display: inline-flex; margin: 6px 10px; align-self: flex-start; border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; }
+.fm__seg-btn { padding: var(--space-1) var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-muted); background: transparent; white-space: nowrap; }
+.fm__seg-btn[aria-checked="true"] { color: var(--color-text); background: var(--color-bg-tertiary); }
+.fm__tree { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.fm__tree-pane { flex: 1; min-height: 0; border-right: 0; }
+.fm__scope { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
+.fm__scope-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.fm__resize { width: 5px; margin-left: -3px; cursor: col-resize; flex-shrink: 0; z-index: 1; }
+.fm__resize:hover, .fm__resize:focus-visible { background: var(--color-accent); outline: none; opacity: 0.5; }
+.fm__area { flex: 1; min-width: 0; }
+.fm__hint { color: var(--color-text-muted); font-size: 12px; }
+</style>

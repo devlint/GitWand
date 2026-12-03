@@ -331,6 +331,9 @@ const activeStatus = computed(() => (activeTab.value ? props.statusOf(activeTab.
 const activeTaskChange = computed(() =>
   activeTab.value ? (props.taskChanges?.of(activeTab.value.path) ?? null) : null,
 );
+// A task's deleted file: nothing to edit on disk. Its File side shows the
+// "deleted" notice (the diff since start is the useful side).
+const activeDeleted = computed(() => activeTaskChange.value?.deleted === true);
 const activeDiffable = computed(() => isDiffable(activeStatus.value, activeTaskChange.value));
 const showDiff = computed(
   () =>
@@ -528,6 +531,25 @@ watch(
   (path) => emit("active-path", path),
 );
 
+/**
+ * Re-read every clean tab from disk, after something else wrote files (the
+ * agent in Files mode). A dirty tab is never touched (`reloadTab` refuses it),
+ * a read that lands after the user typed is dropped, and a failed read keeps
+ * the buffer. A buffer that changed loses its cached editor state and blame.
+ */
+async function reloadCleanTabs(): Promise<void> {
+  const repo = props.storeKey;
+  const cwd = props.cwd;
+  for (const tab of [...tabs.value]) {
+    if (tab.loading || tab.binary) continue;
+    if (!(await explorer.reloadTab(repo, cwd, tab.id))) continue;
+    if (props.storeKey !== repo) return;
+    docStates.delete(tab.id);
+    blameModels.delete(tab.id);
+    if (activeTab.value?.id === tab.id) await mountTab(tab);
+  }
+}
+
 defineExpose({
   /** Open `path` as a tab (pinned: a double click); a preview tab is replaced by the next one. */
   async openPath(path: string, pinned: boolean): Promise<void> {
@@ -542,6 +564,7 @@ defineExpose({
   },
   /** The host forwards its keydown: save, close and switch tab. */
   onKeyDown,
+  reloadCleanTabs,
 });
 </script>
 
@@ -552,7 +575,7 @@ defineExpose({
         <button
           class="fe__action-btn"
           :class="{ 'fe__action-btn--active': !editLocked }"
-          :disabled="showDiff || editorPending"
+          :disabled="showDiff || editorPending || activeDeleted"
           :title="editLocked ? t('files.toolbarEdit') : t('files.toolbarLock')"
           @click="toggleLock"
         >
@@ -654,10 +677,10 @@ defineExpose({
         <span class="fe__tab-close" @click.stop="onTabClose(tab.id)">✕</span>
       </button>
     </div>
-    <p v-if="activeTab && activeStatus?.deletedOnDisk" class="fe__notice" role="status">{{ t('filesView.preview.gone') }}</p>
+    <p v-if="activeTab && (activeStatus?.deletedOnDisk || activeDeleted)" class="fe__notice" role="status">{{ t('filesView.preview.gone') }}</p>
     <div v-show="activeTab && !activeTab.binary && !showDiff && !editorPending" class="fe__content" ref="editorHost"></div>
     <p v-if="activeTab && !showDiff && editorPending" class="fe__empty" aria-busy="true">{{ t('filesView.loading') }}</p>
-    <div v-if="activeTab && activeTab.binary && !showDiff" class="fe__empty">{{ t("files.binaryPlaceholder") }}</div>
+    <div v-if="activeTab && activeTab.binary && !showDiff && !activeDeleted" class="fe__empty">{{ t("files.binaryPlaceholder") }}</div>
     <div v-if="activeTab && showDiff" class="fe__diff">
       <p v-if="diffBody.kind === 'idle' || diffBody.kind === 'loading'" class="fe__empty" aria-busy="true">{{ t('filesView.loading') }}</p>
       <div v-else-if="diffBody.kind === 'error'" class="fe__empty fe__empty--stack fe__empty--error" role="alert">
@@ -666,6 +689,8 @@ defineExpose({
       </div>
       <div v-else-if="diffBody.kind === 'conflicted'" class="fe__empty fe__empty--stack">
         <span>{{ t('filesView.preview.conflicted') }}</span>
+        <!-- Files mode adds what to do instead of the merge-editor button. -->
+        <slot name="conflicted" :path="activeTab.path" />
         <button
           v-if="handoffs.mergeEditor"
           type="button"

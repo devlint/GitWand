@@ -720,6 +720,11 @@ export const DOMAINS = {
       // its own lazy chunk, imported only by main.ts.
       "workspace/ArchivedSection.vue",
       "workspace/ClaudeHooksBanner.vue",
+      // Files mode (v4): lazy, mounted per task; the task's changes list and its live data.
+      "workspace/ChangesList.vue",
+      "workspace/FilesMode.vue",
+      "workspace/useFilesModeWidth.ts",
+      "workspace/useTaskChanges.ts",
       "workspace/NewTaskDialog.vue",
       // A permission request's card (above the tab that asked) and the panel listing them all.
       "workspace/PermissionCard.vue",
@@ -1085,6 +1090,8 @@ export const FATES = {
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
   "workspace/ArchivedSection.vue": { fate: "keep", note: "Archived tasks, restorable, under the task list.", reviewed: false },
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
+  "workspace/ChangesList.vue": { fate: "keep", note: "Files mode: what the task changed since its target, virtualized.", reviewed: false },
+  "workspace/FilesMode.vue": { fate: "keep", note: "A task's Files mode: changes list or tree, plus the editor area (lazy).", reviewed: false },
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
