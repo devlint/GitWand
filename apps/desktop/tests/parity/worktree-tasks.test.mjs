@@ -21,7 +21,14 @@ import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
 import { fixtureClean } from "./fixtures.mjs";
-import { devLockReason, devParsePid } from "../../dev-worktree-tasks.mjs";
+import {
+  devLockReason,
+  devParsePid,
+  devTasksArchiveRemoved,
+  devTasksForgetActiveAt,
+  devTasksForgetSnapshot,
+  devTasksUpsertCreated,
+} from "../../dev-worktree-tasks.mjs";
 
 const GENERATED_ID = /^[0-9a-f]{32}$/;
 
@@ -50,6 +57,8 @@ function norm(value, cwd) {
       if (typeof x.createdAt === "number") x.createdAt = "<now>";
       if (typeof x.archivedAt === "number") x.archivedAt = "<now>";
     }
+    // A clock read during the run (seeds use small values).
+    for (const k of ["createdAt", "archivedAt"]) if (typeof x[k] === "number" && x[k] > 1_000_000_000) x[k] = "<now>";
     Object.values(x).forEach(visit);
   };
   visit(v);
@@ -438,6 +447,206 @@ describe("dev-server task routes", () => {
     const r = await post("task-archive", { cwd, id: "nope" });
     expect(r.status).toBe(500);
     expect(r.json).toEqual({ error: "unknown task nope" });
+  });
+});
+
+// ── Mutations: same seed, same call, same file (or same error) ──────────────
+
+describe("parity: task mutations", () => {
+  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
+  let dev;
+
+  beforeAll(async () => {
+    dev = await startDevServer();
+  }, 15_000);
+
+  afterAll(async () => {
+    await dev?.stop();
+  });
+
+  const ROUTES = { rename: "task-rename", archive: "task-archive", restore: "task-restore", forget: "task-forget", dismissPr: "task-dismiss-pr" };
+  const INTERNAL = {
+    archiveRemoved: (common, a) => devTasksArchiveRemoved(common, a.path, a.snapshotId ?? null, true),
+    forgetActiveAt: (common, a) => devTasksForgetActiveAt(common, a.path),
+    forgetSnapshot: (common, a) => devTasksForgetSnapshot(common, a.snapshotId),
+    upsertCreated: (common, a) => devTasksUpsertCreated(common, a.path, a.name ?? null),
+  };
+
+  const entry = (id, path, state, extra = {}) => ({
+    id,
+    path,
+    name: null,
+    state,
+    createdAt: 1,
+    archivedAt: state === "archived" ? 7 : null,
+    removed: false,
+    snapshotId: null,
+    dismissedPr: null,
+    ...extra,
+  });
+
+  /** Runs `action` on both sides over `tasks`; returns what the file looks like (or the error). */
+  async function run(tasks, action, args) {
+    const rustCwd = fixtureClean();
+    const nodeCwd = fixtureClean();
+    const template = JSON.stringify({ version: 1, tasks });
+    seed(rustCwd, spell(template, rustCwd));
+    seed(nodeCwd, spell(template, nodeCwd));
+    const fill = (a, cwd) => JSON.parse(spell(JSON.stringify(a), cwd));
+
+    const probe = runProbe("tasks-mutate", { action, cwd: rustCwd, ...fill(args, rustCwd) });
+    let nodeError = null;
+    if (ROUTES[action]) {
+      const res = await dev.fetch(`/api/${ROUTES[action]}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd: nodeCwd, ...fill(args, nodeCwd) }),
+      });
+      if (!res.ok) nodeError = (await res.json()).error;
+    } else {
+      try {
+        INTERNAL[action](join(nodeCwd, ".git"), fill(args, nodeCwd));
+      } catch (e) {
+        nodeError = e.message;
+      }
+    }
+    expect(nodeError).toBe(probe.ok ? null : probe.error);
+    const rust = norm(fileOf(rustCwd), rustCwd);
+    expect(norm(fileOf(nodeCwd), nodeCwd)).toEqual(rust);
+    return { file: rust, error: nodeError };
+  }
+
+  const base = () => [
+    entry("a", "<R>.wt/a", "active", { name: "A" }),
+    entry("b", "<R>.wt/b", "archived", { archivedAt: 9 }),
+    entry("r", "<R>.wt/r", "archived", { removed: true, snapshotId: "s1" }),
+  ];
+
+  it("rename sets, trims and clears the name", async () => {
+    expect((await run(base(), "rename", { id: "a", name: "  New  " })).file.tasks[0].name).toBe("New");
+    expect((await run(base(), "rename", { id: "a", name: "   " })).file.tasks[0].name).toBeNull();
+    expect((await run(base(), "rename", { id: "a" })).file.tasks[0].name).toBeNull();
+    expect((await run(base(), "rename", { id: "a", name: "A" })).file.tasks[0].name).toBe("A");
+  });
+
+  it("an unknown task is the same error everywhere", async () => {
+    for (const action of ["rename", "archive", "restore", "forget", "dismissPr"]) {
+      const r = await run(base(), action, { id: "nope", number: 3 });
+      // forget of an unknown id is not an error; the others are.
+      expect(r.error).toBe(action === "forget" ? null : "unknown task nope");
+    }
+  });
+
+  it("archive hides an active task and leaves an archived one alone", async () => {
+    const r = await run(base(), "archive", { id: "a" });
+    expect(r.file.tasks[0].state).toBe("archived");
+    expect(r.file.tasks[0].archivedAt).toBe("<now>");
+    expect((await run(base(), "archive", { id: "b" })).file.tasks[1].archivedAt).toBe(9);
+  });
+
+  it("restore brings a hidden task back, refuses a removed one, ignores an active one", async () => {
+    const ok = await run(base(), "restore", { id: "b" });
+    expect(ok.file.tasks[1]).toMatchObject({ state: "active", archivedAt: null });
+    expect((await run(base(), "restore", { id: "r" })).error).toBe("this task's worktree was removed; it cannot be restored");
+    expect((await run(base(), "restore", { id: "a" })).error).toBeNull();
+  });
+
+  it("forget drops the entry; dismiss-pr records the number", async () => {
+    expect((await run(base(), "forget", { id: "b" })).file.tasks.map((t) => t.id)).toEqual(["a", "r"]);
+    expect((await run(base(), "dismissPr", { id: "a", number: 42 })).file.tasks[0].dismissedPr).toBe(42);
+    expect((await run(base(), "dismissPr", { id: "a", number: 0 })).file.tasks[0].dismissedPr).toBe(0);
+  });
+
+  it("archive of a removal marks an entry, or creates one, with the snapshot", async () => {
+    const hit = await run(base(), "archiveRemoved", { path: "<R>.wt/a", snapshotId: "s9" });
+    expect(hit.file.tasks[0]).toMatchObject({ state: "archived", removed: true, snapshotId: "s9", name: "A" });
+    const created = await run(base(), "archiveRemoved", { path: "<R>.wt/new/../fresh", snapshotId: "s2" });
+    expect(created.file.tasks).toHaveLength(4);
+    expect(created.file.tasks[3]).toMatchObject({ path: "<R>.wt/fresh", state: "archived", removed: true, snapshotId: "s2" });
+  });
+
+  const archived = (n, at) => Array.from({ length: n }, (_, i) => entry(`o${i}`, `<R>.wt/o${i}`, "archived", { archivedAt: at(i) }));
+
+  it("the cap applies to archive of a removal: the oldest goes", async () => {
+    const r = await run(archived(100, (i) => 10 + ((i * 7) % 100)), "archiveRemoved", { path: "<R>.wt/last" });
+    expect(r.file.tasks).toHaveLength(100);
+    expect(r.file.tasks.some((t) => t.id === "o0")).toBe(false); // archivedAt 10: the oldest
+    expect(r.file.tasks.some((t) => t.path === "<R>.wt/last")).toBe(true);
+  });
+
+  it("the cap applies to archiving by id", async () => {
+    const tasks = [...archived(100, (i) => 10 + i), entry("act", "<R>.wt/act", "active")];
+    const r = await run(tasks, "archive", { id: "act" });
+    expect(r.file.tasks.filter((t) => t.state === "archived")).toHaveLength(100);
+    expect(r.file.tasks.some((t) => t.id === "o0")).toBe(false);
+  });
+
+  it("a cap tie on archivedAt drops the earliest listed, in sync and in archive", async () => {
+    const tied = archived(101, () => 5);
+    const [rustCwd, nodeCwd] = twins([]);
+    for (const cwd of [rustCwd, nodeCwd]) seed(cwd, spell(JSON.stringify({ version: 1, tasks: tied }), cwd));
+    const probe = runProbe("tasks-sync", { cwd: rustCwd, listed: [] });
+    const res = await dev.fetch("/api/tasks-sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: nodeCwd, listed: [] }) });
+    const node = norm(await res.json(), nodeCwd);
+    expect(node).toEqual(norm(probe.value, rustCwd));
+    expect(node.tasks).toHaveLength(100);
+    expect(node.tasks[0].id).toBe("o1");
+
+    const r = await run(archived(100, () => 5), "archiveRemoved", { path: "<R>.wt/x" });
+    expect(r.file.tasks[0].id).toBe("o1");
+  });
+
+  it("forget_active_at drops the active entry only; forget_snapshot the archived holders", async () => {
+    const tasks = [
+      entry("act", "<R>.wt/same", "active"),
+      entry("arc", "<R>.wt/same", "archived", { snapshotId: "s1" }),
+      entry("other", "<R>.wt/other", "archived", { snapshotId: "s2" }),
+    ];
+    expect((await run(tasks, "forgetActiveAt", { path: "<R>.wt/same/../same" })).file.tasks.map((t) => t.id)).toEqual(["arc", "other"]);
+    expect((await run(tasks, "forgetSnapshot", { snapshotId: "s1" })).file.tasks.map((t) => t.id)).toEqual(["act", "other"]);
+  });
+
+  it("upsert_created replaces any entry at the path with a new active one", async () => {
+    const tasks = [entry("old", "<R>.wt/same", "archived", { snapshotId: "s1" }), entry("keep", "<R>.wt/k", "active")];
+    const r = await run(tasks, "upsertCreated", { path: "<R>.wt/same", name: "Fix" });
+    expect(r.file.tasks.map((t) => t.id)).toEqual(["keep", "<new>"]);
+    expect(r.file.tasks[1]).toMatchObject({ name: "Fix", state: "active", snapshotId: null, removed: false });
+  });
+
+  it("keeps a field named __proto__ like Rust does", async () => {
+    const [rustCwd, nodeCwd, rustWt, nodeWt] = twins(["a"]);
+    const text = '{"version":1,"__proto__":{"top":1},"tasks":[{"__proto__":{"each":2},"id":"ka","path":"<R>.wt/a","state":"active","createdAt":5}]}';
+    for (const cwd of [rustCwd, nodeCwd]) seed(cwd, spell(text, cwd));
+    // `b` is new, so both sides rewrite.
+    const bR = linked(rustCwd, "b");
+    const bN = linked(nodeCwd, "b");
+    runProbe("tasks-sync", { cwd: rustCwd, listed: [rustWt.a, bR] });
+    await dev.fetch("/api/tasks-sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: nodeCwd, listed: [nodeWt.a, bN] }) });
+    for (const cwd of [rustCwd, nodeCwd]) {
+      const f = fileOf(cwd);
+      expect(Object.getOwnPropertyDescriptor(f, "__proto__")?.value).toEqual({ top: 1 });
+      expect(Object.getOwnPropertyDescriptor(f.tasks[0], "__proto__")?.value).toEqual({ each: 2 });
+      expect(f.tasks).toHaveLength(2);
+    }
+  });
+
+  it("an empty cwd is refused on both", async () => {
+    const probe = runProbe("tasks-sync", { cwd: "", listed: [] });
+    expect(probe.ok).toBe(false);
+    const res = await dev.fetch("/api/tasks-sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd: "", listed: [] }) });
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toContain("invalid cwd");
+    const missing = await dev.fetch("/api/task-archive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "x" }) });
+    expect((await missing.json()).error).toContain("invalid cwd");
+  });
+
+  it("a non-string id is a 400", async () => {
+    const cwd = fixtureClean();
+    for (const route of ["task-rename", "task-archive", "task-restore", "task-forget", "task-dismiss-pr"]) {
+      const res = await dev.fetch(`/api/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cwd, number: 1 }) });
+      expect(res.status, route).toBe(400);
+      expect((await res.json()).error).toBe("invalid id: expected a string");
+    }
   });
 });
 

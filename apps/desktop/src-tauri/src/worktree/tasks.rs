@@ -535,6 +535,31 @@ mod tests {
     }
 
     #[test]
+    fn a_cap_tie_on_archived_at_drops_the_earliest_listed() {
+        let mut entries: Vec<TaskEntry> = (0..101)
+            .map(|i| entry(&format!("/gone/{i}"), TaskState::Archived, Some(5)))
+            .collect();
+        let first = entries[0].id.clone();
+        reconcile(&mut entries, &[], 5000);
+        assert_eq!(entries.len(), 100);
+        assert!(!entries.iter().any(|e| e.id == first));
+        assert_eq!(entries[0].path, "/gone/1");
+    }
+
+    #[test]
+    fn archiving_past_the_cap_drops_the_oldest() {
+        let (_repo, common) = setup();
+        for i in 0..101 {
+            archive(&common, Path::new(&format!("/gone/{i}")), true, None).unwrap();
+        }
+        let all = load(&common).unwrap();
+        assert_eq!(all.len(), 100);
+        // Same second for all: the tie drops the earliest listed.
+        assert!(!all.iter().any(|e| e.path == "/gone/0"));
+        assert!(all.iter().any(|e| e.path == "/gone/100"));
+    }
+
+    #[test]
     fn unknown_fields_survive_a_rewrite() {
         let (_repo, common) = setup();
         std::fs::create_dir_all(common.join("gitwand")).unwrap();

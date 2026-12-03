@@ -2134,3 +2134,49 @@ pub fn agent_lock_reason_parity(pid: u32) -> String {
 pub fn agent_lock_parse_pid_parity(reason: &str) -> Option<u32> {
     worktree::agent_lock::parse_pid(reason)
 }
+
+/// Parity entry point for the task mutations. `rename`, `archive` (by id),
+/// `restore`, `forget` and `dismissPr` run the Tauri commands; `archiveRemoved`,
+/// `forgetActiveAt`, `forgetSnapshot` and `upsertCreated` run the registry
+/// functions the worktree service calls.
+pub fn tasks_mutation_parity(
+    action: String,
+    cwd: String,
+    args: serde_json::Value,
+) -> Result<(), String> {
+    use commands::worktree_tasks as t;
+    use worktree::tasks as reg;
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let id = || s("id").ok_or_else(|| "missing id".to_string());
+    let path = || s("path").ok_or_else(|| "missing path".to_string());
+    let common = || -> Result<std::path::PathBuf, String> {
+        worktree::record::common_dir(std::path::Path::new(&cwd))
+    };
+    match action.as_str() {
+        "rename" => tauri::async_runtime::block_on(t::task_rename(cwd.clone(), id()?, s("name"))),
+        "archive" => tauri::async_runtime::block_on(t::task_archive(cwd.clone(), id()?)),
+        "restore" => tauri::async_runtime::block_on(t::task_restore(cwd.clone(), id()?)),
+        "forget" => tauri::async_runtime::block_on(t::task_forget(cwd.clone(), id()?)),
+        "dismissPr" => {
+            let n = args
+                .get("number")
+                .and_then(|v| v.as_u64())
+                .ok_or("missing number")?;
+            tauri::async_runtime::block_on(t::task_dismiss_pr(cwd.clone(), id()?, n))
+        }
+        "archiveRemoved" => reg::archive(
+            &common()?,
+            std::path::Path::new(&path()?),
+            true,
+            s("snapshotId"),
+        ),
+        "forgetActiveAt" => reg::forget_active_at(&common()?, std::path::Path::new(&path()?)),
+        "forgetSnapshot" => {
+            reg::forget_snapshot(&common()?, &s("snapshotId").ok_or("missing snapshotId")?)
+        }
+        "upsertCreated" => {
+            reg::upsert_created(&common()?, std::path::Path::new(&path()?), s("name"))
+        }
+        other => Err(format!("unknown tasks mutation: {other}")),
+    }
+}

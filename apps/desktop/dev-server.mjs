@@ -10039,7 +10039,9 @@ async function handleRequest(req, res) {
     if (req.method === "POST" && /^\/api\/(tasks-sync|task-rename|task-archive|task-restore|task-forget|task-dismiss-pr|worktree-agent-lock)$/.test(url.pathname)) {
       try {
         const b = await readBody(req);
-        const cwd = resolve(String(b.cwd ?? ""));
+        // `cwd` goes in raw: the mirror resolves it and rejects an empty one,
+        // where `resolve("")` would silently become the dev-server's own cwd.
+        const cwd = b.cwd;
         let value = {};
         switch (url.pathname) {
           case "/api/tasks-sync": value = devTasksSync(cwd, Array.isArray(b.listed) ? b.listed : []); break;
@@ -10052,7 +10054,7 @@ async function handleRequest(req, res) {
         }
         return jsonResponse(req, res, value);
       } catch (err) {
-        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
       }
     }
 

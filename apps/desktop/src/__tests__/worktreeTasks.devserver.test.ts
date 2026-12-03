@@ -19,6 +19,7 @@ import {
 import {
   devAgentLock,
   devCleanupStaleLocks,
+  devLostRace,
   devLockReason,
   devParsePid,
   devPidAlive,
@@ -136,7 +137,7 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
 
   it("rename, archive, restore, forget and dismiss work by id", () => {
     const { path, common } = repo();
-    const c = task(path, "fix");
+    task(path, "fix");
     const id = devTasksLoad(common)[0].id;
     devTaskRename(path, id, "  New name ");
     expect(devTasksLoad(common)[0].name).toBe("New name");
@@ -152,7 +153,36 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
     expect(() => devTaskRename(path, "nope", "x")).toThrow("unknown task nope");
     devTaskForget(path, id);
     expect(devTasksLoad(common)).toEqual([]);
-    expect(c.path).toBeTruthy();
+  });
+
+  it("refuses an empty cwd and a non-string id", () => {
+    const { path } = repo();
+    task(path, "fix");
+    expect(() => devTasksSync("", [])).toThrow("invalid cwd: empty");
+    expect(() => devTasksSync("  ", [])).toThrow("invalid cwd: empty");
+    for (const bad of [undefined, null, 7, {}]) {
+      expect(() => devTaskRename(path, bad, "x")).toThrow("invalid id: expected a string");
+      expect(() => devTaskDismissPr(path, bad, 1)).toThrow("invalid id: expected a string");
+      expect(() => devTaskArchive(path, bad)).toThrow("invalid id: expected a string");
+    }
+  });
+
+  it("keeps a field named __proto__, top-level and per entry, through a rewrite", () => {
+    const { path, common } = repo();
+    const c = task(path, "fix");
+    const file = join(common, "gitwand", "tasks.json");
+    const raw = JSON.parse(readFileSync(file, "utf-8"));
+    const text = JSON.stringify(raw).replace('"tasks"', '"__proto__":{"top":1},"tasks"').replace('"id"', '"__proto__":{"each":2},"id"');
+    writeFileSync(file, text);
+    // A listed worktree that is new forces a rewrite.
+    const other = join(path, "..", "other");
+    execFileSync("git", ["-C", path, "worktree", "add", "-q", "-b", "other", other]);
+    devTasksSync(path, [path, c.path, other]);
+    const back = JSON.parse(readFileSync(file, "utf-8"));
+    expect(Object.hasOwn(back, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(back, "__proto__")?.value).toEqual({ top: 1 });
+    expect(Object.getOwnPropertyDescriptor(back.tasks[0], "__proto__")?.value).toEqual({ each: 2 });
+    expect(back.tasks).toHaveLength(3);
   });
 
   it("a removed task cannot be restored", () => {
@@ -233,6 +263,14 @@ describe("dev-server agent lock", { timeout: 30_000 }, () => {
       expect(devPidAlive(process.pid)).toBe(true);
       for (const p of [0, -1, 1.5, 2 ** 31, Number.NaN]) expect(devPidAlive(p)).toBe(false);
     });
+  });
+
+  it("a lost lock race maps to the holder", () => {
+    expect(devLostRace("busy", 7)).toBe("alreadyLockedByOther");
+    expect(devLostRace("", 7)).toBe("alreadyLockedByOther");
+    expect(devLostRace(devLockReason(8), 7)).toBe("alreadyLockedByOther");
+    expect(devLostRace(devLockReason(7), 7)).toBe("unchanged");
+    expect(devLostRace(null, 7)).toBeNull();
   });
 
   it("parses only the exact reason shape", () => {

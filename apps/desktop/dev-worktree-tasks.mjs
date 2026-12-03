@@ -69,6 +69,9 @@ const key = (raw) => recordKey(devResolveTaskPath(raw));
 
 // ── File ────────────────────────────────────────────────────────────────────
 
+/** Own data property: unlike `o[k] = v`, keeps a key named `__proto__`. */
+const setOwn = (o, k, value) => Object.defineProperty(o, k, { value, enumerable: true, writable: true, configurable: true });
+
 const isU64 = (v) => Number.isSafeInteger(v) && v >= 0;
 const optional = (v, ok) => v === undefined || v === null || ok(v);
 
@@ -99,7 +102,7 @@ function parseEntry(raw, where) {
     dismissedPr: raw.dismissedPr ?? null,
   };
   // Fields a newer GitWand wrote: kept through a rewrite.
-  for (const [k, v] of Object.entries(raw)) if (!KNOWN.includes(k)) entry[k] = v;
+  for (const [k, v] of Object.entries(raw)) if (!KNOWN.includes(k)) setOwn(entry, k, v);
   return entry;
 }
 
@@ -130,7 +133,7 @@ function readDisk(common) {
     throw new Error(`task registry ${path} has version ${v.version}, this GitWand reads version ${VERSION}`);
   }
   const extra = {};
-  for (const [k, val] of Object.entries(v)) if (k !== "version" && k !== "tasks") extra[k] = val;
+  for (const [k, val] of Object.entries(v)) if (k !== "version" && k !== "tasks") setOwn(extra, k, val);
   return { version: VERSION, tasks, extra };
 }
 
@@ -384,6 +387,15 @@ const lockedOf = (root, path) => {
 };
 
 /**
+ * Mirror of `agent_lock::lost_race`: the outcome of a failed `lock` once the
+ * lock is re-read (`null` when nobody holds it: the failure has another cause).
+ */
+export function devLostRace(now, me) {
+  if (now === null) return null;
+  return devParsePid(now) === me ? "unchanged" : "alreadyLockedByOther";
+}
+
+/**
  * Mirror of `agent_lock::set`: locks (`active`) or unlocks `worktree` for this
  * process. Never touches a lock somebody else took, whatever its reason.
  */
@@ -401,9 +413,9 @@ export function devAgentLock(root, worktree, active, me = process.pid) {
       gitWorktree(root, ["lock", "--reason", devLockReason(me)], entry.path);
     } catch (e) {
       // Another instance may have locked between the read and the lock.
-      const now = lockedOf(root, entry.path);
-      if (now === null) throw e;
-      return devParsePid(now) === me ? "unchanged" : "alreadyLockedByOther";
+      const outcome = devLostRace(lockedOf(root, entry.path), me);
+      if (outcome === null) throw e;
+      return outcome;
     }
     return "locked";
   }
@@ -470,27 +482,33 @@ export function devTasksSync(cwd, listed) {
   return { tasks, owned, defaultBranch: defaultBranch(root), commonDir: common, readonlyError };
 }
 
+/** A task id from a payload: a string, as the Tauri command takes it. */
+function taskId(id) {
+  if (typeof id !== "string") throw Object.assign(new Error("invalid id: expected a string"), { status: 400 });
+  return id;
+}
+
 const withCommon = (cwd, f) => f(devCommonDir(canonicalRoot(cwd)));
 
 /** Mirror of `task_rename`: a blank name clears it. */
 export function devTaskRename(cwd, id, name) {
   const n = typeof name === "string" && name.trim() !== "" ? name.trim() : null;
-  withCommon(cwd, (c) => devTasksRename(c, String(id), n));
+  withCommon(cwd, (c) => devTasksRename(c, taskId(id), n));
 }
 
 /** Mirror of `task_archive`. */
-export const devTaskArchive = (cwd, id) => withCommon(cwd, (c) => devTasksArchiveId(c, String(id)));
+export const devTaskArchive = (cwd, id) => withCommon(cwd, (c) => devTasksArchiveId(c, taskId(id)));
 
 /** Mirror of `task_restore`. */
-export const devTaskRestore = (cwd, id) => withCommon(cwd, (c) => devTasksRestore(c, String(id)));
+export const devTaskRestore = (cwd, id) => withCommon(cwd, (c) => devTasksRestore(c, taskId(id)));
 
 /** Mirror of `task_forget`. */
-export const devTaskForget = (cwd, id) => withCommon(cwd, (c) => devTasksForget(c, String(id)));
+export const devTaskForget = (cwd, id) => withCommon(cwd, (c) => devTasksForget(c, taskId(id)));
 
 /** Mirror of `task_dismiss_pr`. */
 export function devTaskDismissPr(cwd, id, number) {
-  if (!isU64(number)) throw new Error("invalid number: expected a non-negative integer");
-  withCommon(cwd, (c) => devTasksDismissPr(c, String(id), number));
+  if (!isU64(number)) throw Object.assign(new Error("invalid number: expected a non-negative integer"), { status: 400 });
+  withCommon(cwd, (c) => devTasksDismissPr(c, taskId(id), number));
 }
 
 /** Mirror of `worktree_agent_lock`. */
