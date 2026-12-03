@@ -655,12 +655,16 @@ impl Drop for PrivateTempDir {
     }
 }
 
-/// `+a -d` of the file on disk against its blob at `base`; `None` when they
-/// are the same content. Identity is decided by object id (the working file
-/// hashed through the repo's clean filters), so a mode difference or a
-/// line-ending filter cannot make an identical file look changed; only then
-/// is the blob written to a temp file for `git diff --no-index`.
-fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<Counts>, String> {
+/// The blob of `path` at `base`, written to a private temp file, for a file
+/// on disk that was deleted and recreated; `None` when the working file is the
+/// same content. Identity is decided by object id (the working file hashed
+/// through the repo's clean filters), so a mode difference or a line-ending
+/// filter cannot make an identical file look changed.
+fn restored_base_file(
+    root: &Path,
+    base: &str,
+    path: &str,
+) -> Result<Option<(PrivateTempDir, std::path::PathBuf)>, String> {
     let spec = format!("{base}:{path}");
     let want = git_run(root, &["rev-parse", "--verify", &spec])?;
     let have = git_run(root, &["hash-object", "--", path])?;
@@ -680,6 +684,15 @@ fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<Counts>
         f.write_all(&blob)
             .map_err(|e| format!("base blob of {path}: {e}"))?;
     }
+    Ok(Some((dir, tmp)))
+}
+
+/// `+a -d` of the file on disk against its blob at `base`; `None` when they
+/// are the same content.
+fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<Counts>, String> {
+    let Some((_dir, tmp)) = restored_base_file(root, base, path)? else {
+        return Ok(None);
+    };
     let out = crate::git::git_cmd()
         .args(["diff", "--no-index", "--numstat", "-z", "--"])
         .arg(&tmp)

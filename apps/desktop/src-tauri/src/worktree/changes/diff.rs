@@ -1,7 +1,7 @@
 //! v4 Files mode — one file's diff since the task started: the working tree
 //! against the merge-base, so committed and unsaved edits show as one patch.
 
-use super::{git_run, git_try};
+use super::{git_run, git_try, restored_base_file};
 use crate::commands::read::{repo_relative_path, truncate_diff_output};
 use crate::git::{git_cmd, parse::parse_diff_hunks, safe_repo_path, PATCH_CONFIG, PATCH_FLAGS};
 use crate::types::GitDiff;
@@ -75,7 +75,45 @@ pub(crate) fn task_file_diff_at(
     // committed file the task deleted) is a deletion, diffed against the blob.
     let untracked = root.join(&git_path).symlink_metadata().is_ok()
         && git_try(&root, &["ls-files", "--error-unmatch", "--", &git_path])?.is_none();
-    let raw: Vec<u8> = if untracked {
+    // Deleted by a task commit, then recreated: the list shows it against its
+    // blob at the merge-base, so the diff does too. The temp file only names
+    // the old side; hunks carry no paths.
+    let restored = untracked
+        && git_try(
+            &root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{merge_base}:{git_path}"),
+            ],
+        )?
+        .is_some();
+    let base_file = if restored {
+        restored_base_file(&root, merge_base, &git_path)?
+    } else {
+        None
+    };
+    let raw: Vec<u8> = if restored {
+        match &base_file {
+            // `--no-index` exits 1 when the files differ: only stdout matters.
+            Some((_dir, tmp)) => {
+                git_cmd()
+                    .args(PATCH_CONFIG)
+                    .args(["diff", "--no-index", "--no-textconv"])
+                    .args(PATCH_FLAGS)
+                    .arg("--")
+                    .arg(tmp)
+                    .arg(&git_path)
+                    .current_dir(&root)
+                    .output()
+                    .map_err(|e| format!("git diff: {e}"))?
+                    .stdout
+            }
+            // Same content as at the merge-base: nothing changed.
+            None => Vec::new(),
+        }
+    } else if untracked {
         // `--no-index` exits 1 when the files differ: only stdout matters.
         git_cmd()
             .args(PATCH_CONFIG)
@@ -106,6 +144,8 @@ pub(crate) fn task_file_diff_at(
         ("renamed".to_string(), git_old)
     } else if header.deleted {
         ("deleted".to_string(), None)
+    } else if restored {
+        ("modified".to_string(), None)
     } else if let Some(s) = parsed_status {
         (s, None)
     } else {
@@ -273,5 +313,28 @@ mod tests {
         assert_eq!(lines_of(&d, "add"), vec!["n"]);
         let e = task_file_diff_at(&repo.path, "dir with space/", &mb, None).unwrap_err();
         assert!(e.contains("directory"), "{e}");
+    }
+
+    #[test]
+    fn deleted_then_restored_diff_is_against_base() {
+        let (repo, mb) = task_repo();
+        repo.git(&["rm", "-q", "f.txt"]);
+        repo.git(&["commit", "-q", "-m", "drop"]);
+        repo.write("f.txt", "one\nTWO\nthree\nfour\n");
+        let d = diff(&repo, &mb, "f.txt");
+        assert_eq!(d.status.as_deref(), Some("modified"));
+        assert_eq!(lines_of(&d, "add"), vec!["TWO", "four"]);
+        assert_eq!(lines_of(&d, "delete"), vec!["two"]);
+        // Same numbers as the row the list shows for it.
+        let c = crate::worktree::changes::task_changes_at(&repo.path).unwrap();
+        let row = c.files.iter().find(|f| f.path == "f.txt").unwrap();
+        assert_eq!(row.status, "M");
+        assert_eq!(
+            (row.additions as usize, row.deletions as usize),
+            (lines_of(&d, "add").len(), lines_of(&d, "delete").len())
+        );
+        // Restored identically: nothing to show.
+        repo.write("f.txt", "one\ntwo\nthree\n");
+        assert!(diff(&repo, &mb, "f.txt").hunks.is_empty());
     }
 }
