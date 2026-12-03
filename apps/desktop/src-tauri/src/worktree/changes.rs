@@ -555,8 +555,8 @@ fn changes_since(
     reason: Option<String>,
     all_uncommitted: bool,
 ) -> Result<TaskChanges, String> {
-    // `base` is a commit id; `--` still keeps any revision from being read
-    // as a path (a tracked file named `HEAD` made `diff HEAD` ambiguous).
+    // `--`: `base` is a revision, never a path, even with a file named like
+    // the id on disk (`git diff <id>` would call it ambiguous).
     let name_status = git_run(root, &["diff", "-M", "-z", "--name-status", base, "--"])?;
     let numstat = git_run(root, &["diff", "-M", "-z", "--numstat", base, "--"])?;
     let entries = parse_status(&git_run(root, &STATUS_ARGS)?);
@@ -702,6 +702,50 @@ impl Drop for PrivateTempDir {
     }
 }
 
+/// The object id of `path` as git would store it: a symlink is its link text
+/// (`hash-object -- <path>` follows it, and fails on a dangling link or a link
+/// to a directory), a file its content through the clean filters.
+fn working_object_id(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let abs = root.join(path);
+    let is_link = std::fs::symlink_metadata(&abs)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if !is_link {
+        return git_run(root, &["hash-object", "--", path]);
+    }
+    let target = std::fs::read_link(&abs).map_err(|e| format!("read link {path}: {e}"))?;
+    #[cfg(unix)]
+    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(target.as_os_str()).to_vec();
+    #[cfg(not(unix))]
+    let bytes = target.to_string_lossy().replace('\\', "/").into_bytes();
+    let mut child = crate::git::git_cmd()
+        .args(["hash-object", "--stdin"])
+        .current_dir(root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git hash-object: {e}"))?;
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().ok_or("git hash-object: no stdin")?;
+        stdin
+            .write_all(&bytes)
+            .map_err(|e| format!("git hash-object: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("git hash-object: {e}"))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(format!(
+            "git hash-object failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
 /// The blob of `path` at `base`, written to a private temp file, for a file
 /// on disk that was deleted and recreated; `None` when the working file is the
 /// same content. Identity is decided by object id (the working file hashed
@@ -714,7 +758,7 @@ fn restored_base_file(
 ) -> Result<Option<(PrivateTempDir, std::path::PathBuf)>, String> {
     let spec = format!("{base}:{path}");
     let want = git_run(root, &["rev-parse", "--verify", &spec])?;
-    let have = git_run(root, &["hash-object", "--", path])?;
+    let have = working_object_id(root, path)?;
     if String::from_utf8_lossy(&want).trim() == String::from_utf8_lossy(&have).trim() {
         return Ok(None);
     }
@@ -1339,6 +1383,54 @@ mod tests {
         let staged = row(&c, "staged.txt");
         assert_eq!((staged.status.as_str(), staged.additions), ("A", 0));
         assert!(c.files.iter().all(|f| f.uncommitted));
+    }
+
+    /// A task deleted `l` (a symlink to `target`) and it is back on disk,
+    /// untracked: a restored row, whatever the link points at.
+    #[cfg(unix)]
+    fn restored_symlink(target: &str, back_to: &str) -> TempRepo {
+        let repo = TempRepo::new();
+        std::os::unix::fs::symlink(target, repo.path.join("l")).unwrap();
+        repo.git(&["add", "l"]);
+        repo.git(&["commit", "-q", "-m", "link"]);
+        on_branch(&repo, "task");
+        repo.git(&["rm", "-q", "l"]);
+        repo.git(&["commit", "-q", "-m", "drop link"]);
+        std::os::unix::fs::symlink(back_to, repo.path.join("l")).unwrap();
+        repo
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_dangling_symlink_does_not_break_the_list() {
+        // Identical link, dangling: same object id, so no row.
+        let c = task_changes_at(&restored_symlink("missing", "missing").path).unwrap();
+        assert!(c.files.iter().all(|f| f.path != "l"), "{:?}", c.files);
+        // Another dangling target: one modified row.
+        let c = task_changes_at(&restored_symlink("missing", "gone").path).unwrap();
+        let l = row(&c, "l");
+        assert_eq!((l.status.as_str(), l.additions, l.deletions), ("M", 1, 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_symlink_to_a_directory_does_not_break_the_list() {
+        let repo = restored_symlink("d", "d");
+        std::fs::create_dir(repo.path.join("d")).unwrap();
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.files.iter().all(|f| f.path != "l"), "{:?}", c.files);
+    }
+
+    #[test]
+    fn a_file_named_like_the_base_id_does_not_break_the_list() {
+        let repo = TempRepo::new();
+        repo.git(&["checkout", "-q", "--detach"]);
+        let head = repo.git(&["rev-parse", "HEAD"]);
+        repo.write(&head, "x\n");
+        repo.write("README.md", "hello\nmore\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        assert_eq!(row(&c, "README.md").additions, 1);
+        assert_eq!(row(&c, &head).status, "A");
     }
 
     #[cfg(unix)]

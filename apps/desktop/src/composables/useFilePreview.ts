@@ -36,7 +36,11 @@ export type PreviewTarget =
 export interface TaskChangeRef {
   mergeBase: string;
   oldPath?: string;
-  /** Gone from the working tree; its diff since start is still shown. */
+  /**
+   * Gone from the working tree; its diff since start is still shown. Not read
+   * by the plan: Files mode (Task 6) uses it for the File side's deleted
+   * placeholder and to disable editing.
+   */
   deleted: boolean;
 }
 

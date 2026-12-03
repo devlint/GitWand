@@ -10,7 +10,7 @@
 // import, so this module cannot import it.
 
 import { spawnSync } from "node:child_process";
-import { closeSync, lstatSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
@@ -353,8 +353,8 @@ function uncommittedOnly(target, mergeBase, reason, root) {
  * `target`, `mergeBase` and `reason` are reported as given.
  */
 function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
-  // `base` is a commit id; `--` still keeps any revision from being read as a
-  // path (a tracked file named `HEAD` made `diff HEAD` ambiguous).
+  // `--`: `base` is a revision, never a path, even with a file named like the
+  // id on disk (`git diff <id>` would call it ambiguous).
   const nameStatus = gitRun(root, ["diff", "-M", "-z", "--name-status", base, "--"]);
   const numstat = gitRun(root, ["diff", "-M", "-z", "--numstat", base, "--"]);
   const entries = parseStatus(gitRun(root, STATUS_ARGS));
@@ -420,10 +420,37 @@ function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
  * difference or a line-ending filter cannot make an identical file look
  * changed. `use` gets the temp file's path; the directory is removed after.
  */
+/**
+ * Mirror of `working_object_id`: the object id of `path` as git would store
+ * it — a symlink is its link text (`hash-object -- <path>` follows it, and
+ * fails on a dangling link or a link to a directory).
+ */
+function workingObjectId(root, path) {
+  const abs = join(root, path);
+  let isLink = false;
+  try {
+    isLink = lstatSync(abs).isSymbolicLink();
+  } catch {
+    /* absent: hash-object reports it */
+  }
+  if (!isLink) return gitRun(root, ["hash-object", "--", path]);
+  let target;
+  try {
+    target = readlinkSync(abs, { encoding: "buffer" });
+  } catch (e) {
+    throw new Error(`read link ${path}: ${e.message}`);
+  }
+  if (process.platform === "win32") target = Buffer.from(target.toString("utf-8").replaceAll("\\", "/"), "utf-8");
+  const r = spawnSync(GIT, ["hash-object", "--stdin"], { cwd: root, input: target, maxBuffer: Infinity });
+  if (r.error) throw new Error(`git hash-object: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(`git hash-object failed: ${text(r.stderr).trim()}`);
+  return r.stdout;
+}
+
 function withRestoredBase(root, base, path, use) {
   const spec = `${base}:${path}`;
   const want = text(gitRun(root, ["rev-parse", "--verify", spec])).trim();
-  const have = text(gitRun(root, ["hash-object", "--", path])).trim();
+  const have = text(workingObjectId(root, path)).trim();
   if (want === have) return null;
   const blob = gitRun(root, ["cat-file", "blob", spec]);
   let dir;

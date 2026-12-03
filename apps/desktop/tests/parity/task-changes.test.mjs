@@ -313,6 +313,36 @@ describe("parity: task-changes", () => {
     expect(row(await changes(cwd), "HEAD").additions).toBe(1);
   });
 
+  it.skipIf(WINDOWS)("a restored dangling symlink, or one to a directory, does not break the list", async () => {
+    const restored = (target, backTo) => {
+      const cwd = repo();
+      symlinkSync(target, join(cwd, "l"));
+      git(cwd, "add", "l");
+      git(cwd, "commit", "-q", "-m", "link");
+      git(cwd, "checkout", "-q", "-b", "task");
+      git(cwd, "rm", "-q", "l");
+      git(cwd, "commit", "-q", "-m", "drop link");
+      symlinkSync(backTo, join(cwd, "l"));
+      return cwd;
+    };
+    expect(paths(await changes(restored("missing", "missing")))).not.toContain("l");
+    expect(row(await changes(restored("missing", "gone")), "l")).toMatchObject({ status: "M", additions: 1, deletions: 1 });
+    const dir = restored("d", "d");
+    mkdirSync(join(dir, "d"));
+    expect(paths(await changes(dir))).not.toContain("l");
+  });
+
+  it("a file named like the base id does not break the list", async () => {
+    const cwd = repo();
+    git(cwd, "checkout", "-q", "--detach");
+    const head = git(cwd, "rev-parse", "HEAD");
+    write(cwd, head, "x\n");
+    write(cwd, "README.md", "# base\nmore\n");
+    const c = await changes(cwd);
+    expect(row(c, "README.md").additions).toBe(1);
+    expect(row(c, head).status).toBe("A");
+  });
+
   it("hostile config does not change the list", async () => {
     const cwd = repo({ "a.txt": "one\n", "f.txt": "x\n" });
     git(cwd, "checkout", "-q", "-b", "task");
@@ -898,6 +928,20 @@ describe("parity: task-file-diff", () => {
     expect(linesOf(d, "delete")).toEqual(["b"]);
     expect(linesOf(d, "add")).toEqual(["B"]);
     expect(linesOf(d, "context")).toEqual(["a"]);
+  });
+
+  it.skipIf(WINDOWS)("a restored dangling symlink is diffed against the base", async () => {
+    const { cwd } = taskRepo();
+    symlinkSync("missing", join(cwd, "l"));
+    git(cwd, "add", "l");
+    git(cwd, "commit", "-q", "-m", "link");
+    const mb = git(cwd, "rev-parse", "HEAD");
+    git(cwd, "rm", "-q", "l");
+    git(cwd, "commit", "-q", "-m", "drop link");
+    symlinkSync("gone", join(cwd, "l"));
+    const d = await diff(cwd, mb, "l");
+    expect(linesOf(d, "delete")).toEqual(["missing"]);
+    expect(linesOf(d, "add")).toEqual(["gone"]);
   });
 
   it("both refuse a merge base that is not a full object id", async () => {

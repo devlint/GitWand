@@ -353,6 +353,22 @@ mod tests {
         assert!(e.contains("directory"), "{e}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn restored_dangling_symlink_diff_is_against_base() {
+        let (repo, _) = task_repo();
+        std::os::unix::fs::symlink("missing", repo.path.join("l")).unwrap();
+        repo.git(&["add", "l"]);
+        repo.git(&["commit", "-q", "-m", "link"]);
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["rm", "-q", "l"]);
+        repo.git(&["commit", "-q", "-m", "drop link"]);
+        std::os::unix::fs::symlink("gone", repo.path.join("l")).unwrap();
+        let d = diff(&repo, &mb, "l");
+        assert_eq!(lines_of(&d, "delete"), vec!["missing"]);
+        assert_eq!(lines_of(&d, "add"), vec!["gone"]);
+    }
+
     #[test]
     fn deleted_then_restored_diff_is_against_base() {
         let (repo, mb) = task_repo();
