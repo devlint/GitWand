@@ -128,6 +128,10 @@ export function createAgentLock(deps: AgentLockDeps): {
           void promise.then(
             (outcome) => {
               if (outcome !== "locked") return;
+              // The path is someone else's to manage now: this entry was
+              // dropped and a new one (which may want the lock) took over.
+              const current = entries.get(path);
+              if (!stopped && current !== undefined && current !== e) return;
               if (stopped || !e.wanted) void deps.setLock(e.cwd, path, false).catch(() => {});
               else if (!e.inFlight) e.applied = true;
             },

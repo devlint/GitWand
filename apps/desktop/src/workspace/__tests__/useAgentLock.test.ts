@@ -201,6 +201,27 @@ describe("createAgentLock", () => {
     s.lock.stop();
   });
 
+  it("a late-landing lock call leaves alone a path a new entry has locked since", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    let land: () => void = () => {};
+    s.setLock.mockImplementationOnce(() => new Promise((res) => (land = () => res("locked" as never))));
+    await vi.advanceTimersByTimeAsync(1500 + 15_000 + 10);
+    // The repository closes (the entry is dropped), then opens again with the agent still there.
+    s.tasks.value = [MAIN];
+    await vi.advanceTimersByTimeAsync(2000);
+    s.tasks.value = [MAIN, task()];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, true],
+    ]);
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    // The old call's lock is the new entry's lock now: not undone.
+    expect(s.setLock).toHaveBeenCalledTimes(2);
+    s.lock.stop();
+  });
+
   it("a lock call that lands after its timeout, once stopped, is undone too", async () => {
     const s = setup([MAIN, task()], { [A]: [tab()] });
     let land: () => void = () => {};

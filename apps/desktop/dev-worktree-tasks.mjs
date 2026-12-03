@@ -7,7 +7,7 @@
 
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, writeSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, parse } from "node:path";
 import { devCommonDir, devFindRecord, devListedWorktree, devListLinked } from "./dev-worktree-service.mjs";
 
@@ -182,17 +182,36 @@ export function __setLinkForTests(fn) {
   link = fn ?? linkSync;
 }
 
+const defaultWriteToken = (fd, token) => void writeSync(fd, token);
+/** Writes the token into a lock created exclusively; replaceable by tests (disk full). */
+let writeToken = defaultWriteToken;
+/** Tests only: `fn` stands in for the token write; null puts it back. */
+export function __setTokenWriteForTests(fn) {
+  writeToken = fn ?? defaultWriteToken;
+}
+
 /**
  * Mirror of `tasks::create_lock`: the lock holding `token`, a hard link of the
  * filled temp file, or (no hard links on that filesystem) an exclusive create
- * then the token. Throws EEXIST when a lock is there.
+ * then the token; a token that cannot be written removes that file again, so
+ * no empty lock blocks writers until it goes stale. Throws EEXIST when a lock
+ * is there.
  */
 function createLock(tmp, path, token) {
   try {
     link(tmp, path);
   } catch (e) {
     if (e.code === "EEXIST") throw e;
-    writeFileSync(path, token, { flag: "wx" });
+    const fd = openSync(path, "wx");
+    try {
+      writeToken(fd, token);
+    } catch (err) {
+      closeSync(fd);
+      // Ours: created exclusively just above.
+      try { rmSync(path, { force: true }); } catch { /* best effort */ }
+      throw err;
+    }
+    closeSync(fd);
   }
 }
 
@@ -229,7 +248,8 @@ const olderThan = (path, ms) => {
 /**
  * Mirror of `tasks::take_over`: a stale lock dropped one contender at a time,
  * under `tasks.lock.takeover`, and only if what was moved aside is that same
- * stale lock (else given back).
+ * stale lock (else given back). The remaining give-back window is described on
+ * `tasks::take_over`.
  */
 function takeOver(path, staleMs) {
   const guard = `${path}.takeover`;
@@ -291,8 +311,9 @@ function releaseLock(path, token) {
 
 /**
  * Mirror of `tasks::acquire`: `gitwand/tasks.lock` holding its owner's token
- * (`<pid> <random>`), made whole at once (a hard link of a filled temp file,
- * which fails if the lock exists) and removed only by its owner — the same
+ * (`<pid> <random>`), created only if no lock exists (a hard link of a filled
+ * temp file, or without hard links an exclusive create then the token: see
+ * `createLock`) and removed only by its owner — the same
  * protocol as the app, so `dev:web` and the desktop app can write one
  * repository's registry. A lock older than `staleMs` was left by a writer that
  * died: one contender moves it aside and drops it. Returns the release function.

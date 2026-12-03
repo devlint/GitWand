@@ -20,6 +20,7 @@ import {
 import {
   devAcquireTasksLock,
   __setLinkForTests,
+  __setTokenWriteForTests,
   devAgentLock,
   devTasksArchiveRemoved,
   devTasksUnarchive,
@@ -280,6 +281,27 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
       release();
       expect(existsSync(lock)).toBe(false);
     } finally {
+      __setLinkForTests(null);
+    }
+  });
+
+  it("a token that cannot be written leaves no empty lock behind", () => {
+    const { common } = repo();
+    const lock = join(common, "gitwand", "tasks.lock");
+    __setLinkForTests(() => {
+      throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" });
+    });
+    try {
+      __setTokenWriteForTests(() => {
+        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      });
+      expect(() => devAcquireTasksLock(lock, 50)).toThrow(/cannot lock/);
+      __setTokenWriteForTests(null);
+      expect(existsSync(lock)).toBe(false);
+      // The next writer gets the lock at once, not after the stale delay.
+      devAcquireTasksLock(lock, 50)();
+    } finally {
+      __setTokenWriteForTests(null);
       __setLinkForTests(null);
     }
   });

@@ -68,8 +68,10 @@ fn file(common: &Path) -> PathBuf {
 }
 
 /// `gitwand/tasks.lock`, held by the process writing the registry: a file
-/// holding its owner's token (`<pid> <random>`), made whole at once (a hard
-/// link of a filled temp file, which fails if the lock exists), and removed
+/// holding its owner's token (`<pid> <random>`), created only if no lock
+/// exists — made whole at once as a hard link of a filled temp file, or, where
+/// the filesystem has no hard links, created exclusively and then filled (for
+/// an instant it is empty, which no reader takes for its own) — and removed
 /// only by its owner. The dev server uses the same protocol, so `dev:web` and
 /// the app can share a repository.
 struct FileLock {
@@ -128,6 +130,17 @@ fn release(path: &Path, token: &str) {
 thread_local! {
     /// Tests: hard links fail as on exFAT, FAT32 and some network mounts.
     static NO_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: writing the token into a freshly created lock fails (disk full).
+    static TOKEN_WRITE_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn write_token(f: &mut std::fs::File, token: &str) -> std::io::Result<()> {
+    #[cfg(test)]
+    if TOKEN_WRITE_FAILS.with(|c| c.get()) {
+        return Err(std::io::Error::other("no space left on device"));
+    }
+    use std::io::Write;
+    f.write_all(token.as_bytes())
 }
 
 fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -143,17 +156,23 @@ fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Creates the lock holding `token`: a hard link of the filled temp file
 /// (the lock appears whole), or, on a filesystem without hard links (exFAT,
-/// FAT32, some network mounts), an exclusive create then the token. Fails
-/// with `AlreadyExists` when a lock is there.
+/// FAT32, some network mounts), an exclusive create then the token; a token
+/// that cannot be written removes that file again, so no empty lock blocks
+/// writers until it goes stale. Fails with `AlreadyExists` when a lock is there.
 fn create_lock(tmp: &Path, path: &Path, token: &str) -> std::io::Result<()> {
     match hard_link(tmp, path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            use std::io::Write;
             let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(path)?;
-            f.write_all(token.as_bytes())
+            let written = write_token(&mut f, token);
+            if written.is_err() {
+                drop(f);
+                // Ours: created exclusively just above.
+                let _ = std::fs::remove_file(path);
+            }
+            written
         }
         other => other,
     }
@@ -191,6 +210,12 @@ fn older_than(path: &Path, stale: Duration) -> bool {
 /// stale again and removed only if what was moved aside is that same stale
 /// lock, else given back. Without this, two contenders judging one dead lock
 /// stale could each remove what the other then created.
+///
+/// Remaining window, as in `release`: when what was moved aside is not that
+/// stale lock (it was replaced between the read and the claim), `give_back`
+/// leaves the path empty for an instant in which a third contender can create
+/// a lock of its own; the given-back one is then lost and two processes
+/// believe they hold the registry.
 fn take_over(path: &Path, stale: Duration) {
     let guard = path.with_extension("lock.takeover");
     match std::fs::OpenOptions::new()
@@ -1117,6 +1142,22 @@ mod tests {
             "{token}"
         );
         assert!(busy);
+        assert!(!lock.exists());
+    }
+
+    #[test]
+    fn a_token_that_cannot_be_written_leaves_no_empty_lock() {
+        let (_repo, common) = setup();
+        let lock = common.join("gitwand").join("tasks.lock");
+        NO_HARD_LINKS.with(|c| c.set(true));
+        TOKEN_WRITE_FAILS.with(|c| c.set(true));
+        let failed = acquire(&lock, Duration::from_millis(50), Duration::from_secs(60)).is_err();
+        TOKEN_WRITE_FAILS.with(|c| c.set(false));
+        let after = acquire(&lock, Duration::from_millis(50), Duration::from_secs(60));
+        NO_HARD_LINKS.with(|c| c.set(false));
+        assert!(failed);
+        // Nothing left to wait 30 s for: the next writer gets the lock at once.
+        drop(after.unwrap());
         assert!(!lock.exists());
     }
 
