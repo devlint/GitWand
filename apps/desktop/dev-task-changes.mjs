@@ -337,7 +337,10 @@ const untrackedPaths = (entries) => new Set(entries.filter((e) => e.x === "?").m
  * `status.renameLimit` says); without a commit the status is the whole answer.
  */
 function uncommittedOnly(target, mergeBase, reason, root) {
-  if (commitOf(root, "HEAD") !== null) return changesSince(root, "HEAD", target, mergeBase, reason, true);
+  // Resolved once: a commit landing between the git calls cannot make them
+  // read different trees, nor `HEAD:<path>` of a newer commit.
+  const head = commitOf(root, "HEAD");
+  if (head !== null) return changesSince(root, head, target, mergeBase, reason, true);
   const entries = parseStatus(gitRun(root, STATUS_ARGS));
   const files = entries.map((e) => changedFile(e.path, e.oldPath, statusLetter(e), counts(), true, e.conflicted));
   return finish(root, target, mergeBase, files, untrackedPaths(entries), reason);
@@ -350,8 +353,10 @@ function uncommittedOnly(target, mergeBase, reason, root) {
  * `target`, `mergeBase` and `reason` are reported as given.
  */
 function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
-  const nameStatus = gitRun(root, ["diff", "-M", "-z", "--name-status", base]);
-  const numstat = gitRun(root, ["diff", "-M", "-z", "--numstat", base]);
+  // `base` is a commit id; `--` still keeps any revision from being read as a
+  // path (a tracked file named `HEAD` made `diff HEAD` ambiguous).
+  const nameStatus = gitRun(root, ["diff", "-M", "-z", "--name-status", base, "--"]);
+  const numstat = gitRun(root, ["diff", "-M", "-z", "--numstat", base, "--"]);
   const entries = parseStatus(gitRun(root, STATUS_ARGS));
 
   const byPath = parseNumstat(numstat);

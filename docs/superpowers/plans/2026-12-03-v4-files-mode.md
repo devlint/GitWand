@@ -63,7 +63,7 @@
   - `ignored_files_are_not_listed`.
   - `list_is_capped_at_5000` (5,001 untracked files → 5,000 rows, `truncated: true`).
 - [ ] **Step 2: Run** `cd apps/desktop/src-tauri && cargo test --lib worktree::changes` — expected: FAIL (module missing).
-- [ ] **Step 3: Implement.** `git merge-base HEAD <target>`; `git diff -M -z --name-status <mb>` and `git diff -M -z --numstat <mb>` (binary = `-\t-`); `git status --porcelain=v2 -z --untracked-files=all` for untracked (`?`), conflicted (`u`) and the `uncommitted` mark; rows sorted by path; uncommitted-only mode lists only what status reports, with `+/-` from `git diff -z --numstat HEAD` (unborn HEAD: untracked + staged from status, counts 0).
+- [ ] **Step 3: Implement.** `git merge-base HEAD <target>`; `git diff -M -z --name-status <mb>` and `git diff -M -z --numstat <mb>` (binary = `-\t-`); `git status --porcelain=v2 -z --untracked-files=all` for untracked (`?`), conflicted (`u`) and the `uncommitted` mark; rows sorted by path; uncommitted-only mode lists the changes since `HEAD` (resolved once to its id) built exactly like the normal mode with that base — `diff -M` against it, status only for untracked and conflicted files — every row marked uncommitted (unborn HEAD: untracked + staged from status, counts 0). Status, whose rename pairing follows its own config and the index, never supplies rows or counts there (fixed during Task 4 review).
 - [ ] **Step 4: Run** the tests — PASS; `cargo fmt && cargo clippy --lib -- -D warnings`.
 - [ ] **Step 5: Commit** `feat(files-mode): task_changes lists a task's changes since its target`.
 

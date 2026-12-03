@@ -283,6 +283,36 @@ describe("parity: task-changes", () => {
     expect(hostile).toEqual(clean);
   });
 
+  it("detached: removed from the index and edited on disk is modified, with counts", async () => {
+    const cwd = repo({ "f.txt": "one\ntwo\n" });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "rm", "-q", "--cached", "f.txt");
+    write(cwd, "f.txt", "one\ntwo\nthree\n");
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["f.txt"]);
+    expect(row(c, "f.txt")).toMatchObject({ status: "M", additions: 1, deletions: 0, uncommitted: true });
+  });
+
+  it("detached: a conflicted file is flagged, once", async () => {
+    const cwd = repo({ "f.txt": "base\n" });
+    git(cwd, "checkout", "-q", "-b", "other");
+    commitFile(cwd, "f.txt", "theirs\n", "theirs", tick++);
+    git(cwd, "checkout", "-q", "--detach", "main");
+    commitFile(cwd, "f.txt", "ours\n", "ours", tick++);
+    expect(() => git(cwd, "merge", "other")).toThrow();
+    const c = await changes(cwd);
+    expect(c.uncommittedOnly).toBe(true);
+    expect(c.files.filter((f) => f.path === "f.txt")).toHaveLength(1);
+    expect(row(c, "f.txt").conflicted).toBe(true);
+  });
+
+  it("detached: a tracked file named HEAD does not break the list", async () => {
+    const cwd = repo({ HEAD: "h\n" });
+    git(cwd, "checkout", "-q", "--detach");
+    write(cwd, "HEAD", "h\nh2\n");
+    expect(row(await changes(cwd), "HEAD").additions).toBe(1);
+  });
+
   it("hostile config does not change the list", async () => {
     const cwd = repo({ "a.txt": "one\n", "f.txt": "x\n" });
     git(cwd, "checkout", "-q", "-b", "task");

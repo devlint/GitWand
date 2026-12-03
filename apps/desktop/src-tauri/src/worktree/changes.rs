@@ -507,10 +507,12 @@ fn uncommitted_only(
     reason: &str,
     root: &Path,
 ) -> Result<TaskChanges, String> {
-    if commit_of(root, "HEAD")?.is_some() {
+    // Resolved once: a commit landing between the git calls cannot make
+    // them read different trees, nor `HEAD:<path>` of a newer commit.
+    if let Some(head) = commit_of(root, "HEAD")? {
         return changes_since(
             root,
-            "HEAD",
+            &head,
             target,
             merge_base,
             Some(reason.to_string()),
@@ -553,8 +555,10 @@ fn changes_since(
     reason: Option<String>,
     all_uncommitted: bool,
 ) -> Result<TaskChanges, String> {
-    let name_status = git_run(root, &["diff", "-M", "-z", "--name-status", base])?;
-    let numstat = git_run(root, &["diff", "-M", "-z", "--numstat", base])?;
+    // `base` is a commit id; `--` still keeps any revision from being read
+    // as a path (a tracked file named `HEAD` made `diff HEAD` ambiguous).
+    let name_status = git_run(root, &["diff", "-M", "-z", "--name-status", base, "--"])?;
+    let numstat = git_run(root, &["diff", "-M", "-z", "--numstat", base, "--"])?;
     let entries = parse_status(&git_run(root, &STATUS_ARGS)?);
 
     let counts = parse_numstat(&numstat);
@@ -1001,6 +1005,51 @@ mod tests {
         let c = task_changes_at(&repo.path).unwrap();
         assert!(c.uncommitted_only);
         assert!(c.files.is_empty(), "{:?}", c.files);
+    }
+
+    #[test]
+    fn removed_from_index_and_edited_on_disk_is_modified_on_detached_head() {
+        let repo = TempRepo::new();
+        repo.commit("f.txt", "one\ntwo\n", "f");
+        repo.git(&["checkout", "-q", "--detach"]);
+        repo.git(&["rm", "-q", "--cached", "f.txt"]);
+        repo.write("f.txt", "one\ntwo\nthree\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        let f = row(&c, "f.txt");
+        assert_eq!(c.files.len(), 1, "{:?}", c.files);
+        assert_eq!((f.status.as_str(), f.additions, f.deletions), ("M", 1, 0));
+        assert!(f.uncommitted);
+    }
+
+    #[test]
+    fn conflict_on_detached_head_is_flagged() {
+        let repo = TempRepo::new();
+        repo.commit("f.txt", "base\n", "f");
+        repo.git(&["checkout", "-q", "-b", "other"]);
+        repo.commit("f.txt", "theirs\n", "theirs");
+        repo.git(&["checkout", "-q", "--detach", "main"]);
+        repo.commit("f.txt", "ours\n", "ours");
+        let out = std::process::Command::new(crate::git::git_binary())
+            .args(["merge", "other"])
+            .current_dir(&repo.path)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "merge should conflict");
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.uncommitted_only);
+        let f = row(&c, "f.txt");
+        assert!(f.conflicted, "{:?}", c.files);
+        assert_eq!(c.files.iter().filter(|r| r.path == "f.txt").count(), 1);
+    }
+
+    #[test]
+    fn a_tracked_file_named_head_does_not_break_the_list() {
+        let repo = TempRepo::new();
+        repo.commit("HEAD", "h\n", "a file named HEAD");
+        repo.git(&["checkout", "-q", "--detach"]);
+        repo.write("HEAD", "h\nh2\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        assert_eq!(row(&c, "HEAD").additions, 1);
     }
 
     #[test]
