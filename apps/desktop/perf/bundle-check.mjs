@@ -181,7 +181,8 @@ const BUDGETS = {
   //
   //   2026-12-03 (v4 tasks slice) 5011 KB — the task rows, the worktree lock
   //   and the merged-PR hint pushed the lazy workspace chunks and their
-  //   strings past 5000; raised to the measured figure.
+  //   strings past 5000; raised to the measured figure. No headroom is left at 5011:
+  //   the next addition raises it again or trims a lazy chunk.
   //
   // Kept at 5011. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
