@@ -186,11 +186,15 @@ const BUDGETS = {
   //   2026-12-03 (v4 tasks slice, review fixes) 5012 KB — the registry lock,
   //   restore checks and lock release on interface switch added 1 KB; raised
   //   to the measured figure with the maintainer's approval. No headroom left.
+  //   2026-12-03 (v4 Files mode, FileEditorArea extracted) 5014 KB — the
+  //   editor area split out of the lazy FileExplorerPanel chunk added 2 KB
+  //   after trimming; raised to the measured figure with the maintainer's
+  //   approval, to be decided again at each overshoot. No headroom left.
   //
-  // Kept at 5012. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5014. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_012,
+  total_max_kb: 5_014,
 };
 
 if (!safeStatDir(DIST)) {
