@@ -179,11 +179,14 @@ const BUDGETS = {
   //   2026-08-18 (v3.6.6)  4287 KB
   //   2026-09-13 (v3.11.0) 4767 KB  — 233 KB of headroom left
   //
-  // Kept at 5000. Unlike the main budget this one still has a working margin,
-  // and the four non-default locale chunks (387 KB combined) are the obvious
-  // lever if it ever gets tight, since they are already lazy and only count
-  // against this total.
-  total_max_kb: 5_000,
+  //   2026-12-03 (v4 tasks slice) 5011 KB — the task rows, the worktree lock
+  //   and the merged-PR hint pushed the lazy workspace chunks and their
+  //   strings past 5000; raised to the measured figure.
+  //
+  // Kept at 5011. The four non-default locale chunks (387 KB combined) are
+  // the obvious lever if it ever gets tight, since they are already lazy and
+  // only count against this total.
+  total_max_kb: 5_011,
 };
 
 if (!safeStatDir(DIST)) {

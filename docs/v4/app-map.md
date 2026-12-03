@@ -1,6 +1,6 @@
 # GitWand — app map, by domain
 
-_Generated from commit `84919083` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
+_Generated from commit `e389f549-dirty` by `pnpm app-map` (string and import matching, no build). It counts, locates and groups; fates are proposals until marked reviewed. Known limits: a command is "called" when its name appears as a string literal in non-test frontend code; importers are found by import path; a file counts as tested when a test named after it sits in its directory or that directory's `__tests__`; bundle weight is not measured here (it needs a build with stats) and, when present, is a separate snapshot. Regenerate with `cd apps/desktop && pnpm app-map`; the declaration is `apps/desktop/map/domains.mjs`._
 
 ## Summary
 
@@ -10,17 +10,19 @@ _Generated from commit `84919083` by `pnpm app-map` (string and import matching,
 | history | 10 | 18 | 25 | 0 | 17 | 14.5 + 141.2 KB |
 | diff | 9 | 12 | 12 | 0 | 4 | 6.1 + 105.7 KB |
 | merge | 11 | 13 | 12 | 1 | 7 | 30.8 + 84.2 KB |
-| forges | 15 | 38 | 160 | 97 | 20 | 101.8 + 211.6 KB |
+| forges | 15 | 39 | 160 | 97 | 20 | 101.8 + 211.6 KB |
 | ai | 6 | 17 | 24 | 4 | 6 | 42.9 + 24.9 KB |
-| worktrees | 7 | 6 | 27 | 2 | 7 | 9.1 + 38.7 KB |
-| terminal | 2 | 1 | 4 | 0 | 1 | 3.5 + 58.6 KB |
+| worktrees | 7 | 6 | 42 | 2 | 7 | 9.1 + 38.7 KB |
+| terminal | 3 | 3 | 4 | 0 | 1 | 3.5 + 58.6 KB |
 | settings | 3 | 2 | 11 | 1 | 4 | 5.1 + 131.3 KB |
-| shell | 12 | 9 | 1 | 0 | 18 | 181 + 25 KB |
+| shell | 22 | 12 | 1 | 0 | 23 | 181 + 25 KB |
 | shared | 4 | 9 | 1 | 0 | 8 | 151.5 + 539 KB |
 
 _Commands without route: no dev-server route yet (`GAP`) or absent from the registry; desktop-only commands are not counted. Files without test: views and composables with no test file._
 
 _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
+
+_Weights were measured at `84919083`; the map was generated from `e389f549-dirty` — a file re-filed since then still counts under its old domain._
 
 ## Repository & status (`repository`)
 
@@ -87,7 +89,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | `composables/useIdentity.ts` | 175 | 4 | — |
 | `composables/usePinnedBranches.ts` | 91 | 3 | — |
 | `composables/useRepoPoller.ts` | 233 | 1 | yes |
-| `composables/useRepoWatcher.ts` | 139 | 2 | yes |
+| `composables/useRepoWatcher.ts` | 139 | 3 | yes |
 | `composables/useRestackHost.ts` | 99 | 1 | yes |
 | `composables/useSecretsScanner.ts` | 221 | 1 | yes |
 | `composables/useSnapshotLabels.ts` | 109 | 1 | yes |
@@ -450,7 +452,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 ## Forges & PRs (`forges`)
 
-15 views, 38 composables, 14 other modules, 160 commands (97 without route), 29343 lines.
+15 views, 39 composables, 14 other modules, 160 commands (97 without route), 29430 lines.
 
 **Tests**
 
@@ -512,6 +514,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | `composables/useLaunchpadScope.ts` | 72 | 1 | yes |
 | `composables/useLaunchpadTeam.ts` | 126 | 1 | yes |
 | `composables/useLaunchpadWip.ts` | 34 | 1 | yes |
+| `composables/usePrActivityNotifications.ts` | 87 | 2 | yes |
 | `composables/usePrAttachments.ts` | 328 | 2 | yes |
 | `composables/usePrCache.ts` | 371 | 2 | yes |
 | `composables/usePrDescription.ts` | 457 | 2 | yes |
@@ -530,7 +533,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | `utils/backend-bitbucket.ts` | 208 | 1 | — |
 | `utils/backend-gitea.ts` | 173 | 1 | yes |
 | `utils/backend-gitlab.ts` | 455 | 2 | yes |
-| `utils/backend-pr.ts` | 1628 | 7 | yes |
+| `utils/backend-pr.ts` | 1628 | 9 | yes |
 | `utils/ciChecks.ts` | 121 | 2 | yes |
 | `utils/forgeNames.ts` | 18 | 2 | — |
 | `utils/forgeUrls.ts` | 188 | 2 | yes |
@@ -791,7 +794,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 ## Worktrees & agents (`worktrees`)
 
-7 views, 6 composables, 2 other modules, 27 commands (2 without route), 3594 lines.
+7 views, 6 composables, 5 other modules, 42 commands (2 without route), 3967 lines.
 
 **Tests**
 
@@ -809,9 +812,9 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | `components/AiTaskCloseModal.vue` | 153 | 1 | — | replace → closing a task from the task sidebar (proposed) | Guess: an AI task is a v4 task; its close flow joins the worktree removal of the sidebar. |
 | `components/AiTaskNameModal.vue` | 130 | 1 | — | replace → task creation (from a branch, a PR or an issue) (proposed) | Guess: naming an AI task becomes the first step of creating a task. |
 | `components/MergeBackDialog.vue` | 262 | 1 | — | replace → the merge surface (v4.1) (proposed) |  |
-| `components/WorktreeHookTrustModal.vue` | 112 | 1 | — | rehome → instrument (proposed) | Trusting a repository's worktree commands is a guardrail; asked and revisited from the guardrails instrument. |
-| `components/WorktreeManager.vue` | 922 | 1 | — | replace → the worktrees view (proposed) |  |
-| `components/WorktreeRemoveDialog.vue` | 236 | 2 | — | keep (proposed) |  |
+| `components/WorktreeHookTrustModal.vue` | 112 | 2 | — | rehome → instrument (proposed) | Trusting a repository's worktree commands is a guardrail; asked and revisited from the guardrails instrument. |
+| `components/WorktreeManager.vue` | 919 | 1 | — | replace → the worktrees view (proposed) |  |
+| `components/WorktreeRemoveDialog.vue` | 236 | 3 | — | keep (proposed) |  |
 
 ### Composables
 
@@ -819,24 +822,34 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | --- | --- | --- | --- |
 | `composables/useAiTasks.ts` | 117 | 1 | yes |
 | `composables/useScratchWorktree.ts` | 96 | 1 | yes |
-| `composables/useWorktreeCreation.ts` | 164 | 2 | yes |
-| `composables/useWorktreeHookTrust.ts` | 121 | 4 | yes |
+| `composables/useWorktreeCreation.ts` | 171 | 4 | yes |
+| `composables/useWorktreeHookTrust.ts` | 121 | 6 | yes |
 | `composables/useWorktreeMergeBack.ts` | 315 | 2 | yes |
-| `composables/useWorktreeRemoval.ts` | 292 | 2 | yes |
+| `composables/useWorktreeRemoval.ts` | 292 | 3 | yes |
 
 ### Other modules
 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
-| `utils/worktreeBase.ts` | 52 | 2 | yes |
+| `utils/backend-agent.ts` | 271 | 7 | — |
+| `utils/backend-tasks.ts` | 82 | 4 | — |
+| `utils/worktreeBase.ts` | 52 | 3 | yes |
+| `utils/worktreeBaseLine.ts` | 16 | 2 | — |
 | `utils/worktreeParser.ts` | 161 | 0 | — |
 
 ### Commands
 
 | Command | Module | dev:web | Frontend callers |
 | --- | --- | --- | --- |
+| `agent_permission_answer` | `commands/agent_permissions.rs` | route | 1 |
+| `agent_permissions_attach` | `commands/agent_permissions.rs` | route | 1 |
+| `agent_permissions_detach` | `commands/agent_permissions.rs` | route | 1 |
+| `agent_permissions_pending` | `commands/agent_permissions.rs` | route | 1 |
 | `agent_session_launch` | `commands/ops.rs` | route | 1 |
 | `agent_session_list` | `commands/ops.rs` | route | 1 |
+| `claude_hooks_install` | `commands/claude_hooks.rs` | route | 1 |
+| `claude_hooks_remove` | `commands/claude_hooks.rs` | route | 1 |
+| `claude_hooks_status` | `commands/claude_hooks.rs` | route | 1 |
 | `git_worktree_add` | `commands/ops.rs` | route | 1 |
 | `git_worktree_list` | `commands/ops.rs` | route | 1 |
 | `git_worktree_prune` | `commands/ops.rs` | route | 1 |
@@ -847,6 +860,14 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | `scratch_worktree_discard` | `commands/scratch.rs` | GAP (no route) | 1 |
 | `scratch_worktree_merge_back` | `commands/scratch.rs` | GAP (no route) | 1 |
 | `snapshot_restore_as_worktree` | `commands/worktree.rs` | route | 1 |
+| `task_archive` | `commands/worktree_tasks.rs` | route | 1 |
+| `task_dismiss_pr` | `commands/worktree_tasks.rs` | route | 1 |
+| `task_forget` | `commands/worktree_tasks.rs` | route | 1 |
+| `task_rename` | `commands/worktree_tasks.rs` | route | 1 |
+| `task_restore` | `commands/worktree_tasks.rs` | route | 1 |
+| `tasks_sync` | `commands/worktree_tasks.rs` | route | 1 |
+| `tray_set_tasks` | `commands/agent_tray.rs` | route | 1 |
+| `worktree_agent_lock` | `commands/worktree_tasks.rs` | route | 1 |
 | `worktree_create` | `commands/worktree.rs` | route | 1 |
 | `worktree_guard` | `commands/worktree.rs` | route | 1 |
 | `worktree_hooks_trust` | `commands/worktree_trust.rs` | route | 1 |
@@ -865,11 +886,11 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 ## Terminal (`terminal`)
 
-2 views, 1 composable, 6 other modules, 4 commands (0 without route), 4023 lines.
+3 views, 3 composables, 8 other modules, 4 commands (0 without route), 4862 lines.
 
 **Tests**
 
-- Unit: DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalEvents, terminalShortcuts, AgentIcon, paths.
+- Unit: DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths.
 - Parity: None.
 - `dev:web` proves: A real PTY session through the dev-server's terminal routes: rendering, input, resize.
 - `dev:web` cannot prove: The Rust PTY and its exit events; long sessions and recovery after a freeze, v4.0's largest risk.
@@ -879,19 +900,24 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
-| `components/AgentIcon.vue` | 43 | 1 | yes | keep (proposed) | Follows the terminal into the Session mode and the task rows. |
-| `components/TerminalPanel.vue` | 1256 | 1 | — | rehome → session (proposed) |  |
+| `components/AgentIcon.vue` | 43 | 3 | yes | keep (proposed) | Follows the terminal into the Session mode and the task rows. |
+| `components/TerminalPanel.vue` | 374 | 1 | yes | rehome → session (proposed) |  |
+| `components/terminal/TerminalSurface.vue` | 1109 | 2 | — | keep (proposed) | Already the Session mode's surface in the workspace preview. |
 
 ### Composables
 
 | Composable | Lines | Importers | Test |
 | --- | --- | --- | --- |
-| `composables/useTerminalSessions.ts` | 356 | 3 | yes |
+| `composables/terminalOutput.ts` | 121 | 3 | yes |
+| `composables/useAgentStatus.ts` | 168 | 3 | yes |
+| `composables/useTerminalSessions.ts` | 458 | 19 | yes |
 
 ### Other modules
 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
+| `utils/agentPermissions.ts` | 75 | 4 | yes |
+| `utils/agentStatus.ts` | 146 | 5 | yes |
 | `utils/paths.ts` | 12 | 1 | yes |
 | `utils/terminalEvents.ts` | 12 | 1 | yes |
 | `utils/vt/DomTerminal.ts` | 963 | 1 | yes |
@@ -910,7 +936,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 ## Settings (`settings`)
 
-3 views, 2 composables, 2 other modules, 11 commands (1 without route), 7718 lines.
+3 views, 2 composables, 2 other modules, 11 commands (1 without route), 7820 lines.
 
 **Tests**
 
@@ -926,14 +952,14 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | --- | --- | --- | --- | --- | --- |
 | `components/AutomationsPanel.vue` | 692 | 1 | — | rehome → settings (proposed) |  |
 | `components/HooksPanel.vue` | 716 | 1 | — | rehome → settings (proposed) |  |
-| `components/SettingsPanel.vue` | 5161 | 1 | — | rehome → settings (proposed) | Cut by domain on the way (ROADMAP, 'The largest files'). |
+| `components/SettingsPanel.vue` | 5256 | 2 | — | rehome → settings (proposed) | Cut by domain on the way (ROADMAP, 'The largest files'). |
 
 ### Composables
 
 | Composable | Lines | Importers | Test |
 | --- | --- | --- | --- |
 | `composables/useScheduler.ts` | 196 | 1 | — |
-| `composables/useSettings.ts` | 770 | 43 | yes |
+| `composables/useSettings.ts` | 777 | 50 | yes |
 
 ### Other modules
 
@@ -960,32 +986,42 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 ## Shell (`shell`)
 
-12 views, 9 composables, 1 other module, 1 command (0 without route), 14434 lines.
+22 views, 12 composables, 30 other modules, 1 command (0 without route), 20375 lines.
 
 **Tests**
 
-- Unit: RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src.
+- Unit: RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi.
 - Parity: None.
 - `dev:web` proves: The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.
-- `dev:web` cannot prove: The native macOS menu (useAppMenu), the native folder dialog, OS notifications, the updater.
+- `dev:web` cannot prove: The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.
 - Packaged app only: The updater and its manifest, the native menu, the folder dialog (#314), OS notifications.
 
 ### Views
 
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
-| `App.vue` | 6733 | 1 | — | replace → the workspace shell (proposed) |  |
+| `App.vue` | 6510 | 1 | — | replace → the workspace shell (proposed) |  |
 | `components/AppDock.vue` | 885 | 1 | — | replace → the task sidebar (proposed) |  |
 | `components/AppHeader.vue` | 1343 | 1 | — | replace → the task sidebar (proposed) |  |
 | `components/EmptyState.vue` | 425 | 1 | — | replace → the workspace's no-repository screen (proposed) | The no-repository welcome survives in v4: open folder / path and clone move to the task sidebar (with FolderPicker and CloneModal), recent folders with them, fork to the palette (ForkModal). |
-| `components/FolderPicker.vue` | 586 | 1 | yes | rehome → sidebar (proposed) | Guess: opening a repository adds it to the task sidebar. |
+| `components/FolderPicker.vue` | 586 | 2 | yes | rehome → sidebar (proposed) | Guess: opening a repository adds it to the task sidebar. |
 | `components/HelpView.vue` | 585 | 1 | — | rehome → palette (proposed) | Guess: help opens from the palette rather than the dock. |
 | `components/RepoTabBar.vue` | 194 | 0 | — | replace → the task sidebar (proposed) | Nothing imports it today. |
-| `components/UpdateModal.vue` | 357 | 1 | — | keep (proposed) |  |
+| `components/UpdateModal.vue` | 357 | 2 | — | keep (proposed) |  |
 | `components/header/HeaderLogo.vue` | 49 | 1 | — | remove (proposed) | Guess: the header it sits in goes; the task sidebar carries no logo. |
 | `components/header/RepoTabStrip.vue` | 1203 | 1 | — | replace → the task sidebar (proposed) |  |
 | `components/header/SearchPalette.vue` | 436 | 1 | — | rehome → palette (proposed) | It is the palette; it gains stash, tags, submodules, bisect, release notes, new issue. |
 | `components/header/SearchTrigger.vue` | 110 | 1 | — | rehome → sidebar (proposed) | Guess: the palette's visible entry point moves to the sidebar. |
+| `workspace/ArchivedSection.vue` | 164 | 1 | yes | keep (proposed) | Archived tasks, restorable, under the task list. |
+| `workspace/ClaudeHooksBanner.vue` | 82 | 1 | yes | keep (proposed) |  |
+| `workspace/NewTaskDialog.vue` | 131 | 1 | — | keep (proposed) |  |
+| `workspace/PermissionCard.vue` | 267 | 2 | yes | keep (proposed) | Allow / Deny a held permission request, above the tab that asked. |
+| `workspace/RequestsPanel.vue` | 160 | 1 | yes | keep (proposed) | Every pending permission request, from the sidebar's Requests button. |
+| `workspace/TaskLauncher.vue` | 84 | 1 | — | keep (proposed) |  |
+| `workspace/TaskRow.vue` | 478 | 1 | — | keep (proposed) |  |
+| `workspace/TaskSidebar.vue` | 274 | 1 | — | keep (proposed) | The task sidebar's first slice. |
+| `workspace/WorkspaceBody.vue` | 942 | 1 | — | keep (proposed) |  |
+| `workspace/WorkspaceShell.vue` | 78 | 1 | yes | keep (proposed) | The workspace shell's first slice; App.vue's replacement. |
 
 ### Composables
 
@@ -993,19 +1029,51 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | --- | --- | --- | --- |
 | `composables/branchPickerBridge.ts` | 59 | 11 | — |
 | `composables/useAppMenu.ts` | 402 | 1 | — |
+| `composables/useClaudeHooksRow.ts` | 67 | 1 | yes |
 | `composables/useCollapseOnOverflow.ts` | 154 | 1 | yes |
 | `composables/useConnectivity.ts` | 273 | 2 | — |
 | `composables/useFolderHistory.ts` | 122 | 7 | — |
 | `composables/useHeaderAlign.ts` | 63 | 1 | — |
-| `composables/useNetworkStatus.ts` | 74 | 1 | — |
-| `composables/useOsNotification.ts` | 87 | 1 | — |
-| `composables/useRepoTabs.ts` | 288 | 5 | yes |
+| `composables/useNetworkStatus.ts` | 74 | 2 | — |
+| `composables/useOsNotification.ts` | 87 | 2 | — |
+| `composables/useRepoTabs.ts` | 288 | 7 | yes |
+| `composables/useUpdateCheck.ts` | 50 | 2 | yes |
+| `composables/useWorkspacePreviewRow.ts` | 57 | 1 | yes |
 
 ### Other modules
 
 | Module | Lines | Importers | Test |
 | --- | --- | --- | --- |
-| `main.ts` | 6 | 0 | — |
+| `bootstrap.ts` | 27 | 1 | — |
+| `locales/workspace/en.ts` | 120 | 5 | — |
+| `locales/workspace/es.ts` | 111 | 1 | — |
+| `locales/workspace/fr.ts` | 111 | 1 | — |
+| `locales/workspace/pt-BR.ts` | 111 | 1 | — |
+| `locales/workspace/zh-CN.ts` | 111 | 1 | — |
+| `main.ts` | 15 | 0 | — |
+| `utils/interfaceSwitch.ts` | 13 | 1 | yes |
+| `utils/interfaceSwitchAction.ts` | 20 | 3 | — |
+| `utils/workspaceStrings.ts` | 120 | 18 | yes |
+| `workspace/agentAttention.ts` | 61 | 2 | yes |
+| `workspace/paths.ts` | 21 | 5 | yes |
+| `workspace/permissionAnswers.ts` | 123 | 2 | yes |
+| `workspace/taskLabel.ts` | 44 | 5 | yes |
+| `workspace/taskSummary.ts` | 70 | 6 | yes |
+| `workspace/useAgentAttention.ts` | 138 | 1 | yes |
+| `workspace/useAgentLock.ts` | 162 | 1 | yes |
+| `workspace/useClaudeHooksConsent.ts` | 172 | 2 | yes |
+| `workspace/useConfirmDialog.ts` | 52 | 2 | — |
+| `workspace/useMergedPrHints.ts` | 147 | 1 | yes |
+| `workspace/useNewTask.ts` | 129 | 1 | — |
+| `workspace/usePermissionRequests.ts` | 171 | 5 | yes |
+| `workspace/usePermissionUi.ts` | 96 | 1 | yes |
+| `workspace/useSidebarWidth.ts` | 76 | 1 | yes |
+| `workspace/useTaskArchive.ts` | 240 | 2 | yes |
+| `workspace/useTasks.ts` | 568 | 14 | yes |
+| `workspace/useWaitingClock.ts` | 33 | 1 | yes |
+| `workspace/useWaitingFirst.ts` | 41 | 1 | yes |
+| `workspace/useWorkspaceKeymap.ts` | 106 | 1 | yes |
+| `workspace/workspaceMenu.ts` | 127 | 1 | yes |
 
 ### Commands
 
@@ -1015,7 +1083,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 
 ## Shared (`shared`)
 
-4 views, 9 composables, 25 other modules, 1 command (0 without route), 27244 lines.
+4 views, 9 composables, 25 other modules, 1 command (0 without route), 27263 lines.
 
 **Tests**
 
@@ -1030,7 +1098,7 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | View | Lines | Importers | Test | v4 fate | Note |
 | --- | --- | --- | --- | --- | --- |
 | `components/Avatar.vue` | 112 | 12 | — | keep (proposed) |  |
-| `components/BaseModal.vue` | 470 | 40 | yes | keep (proposed) |  |
+| `components/BaseModal.vue` | 470 | 42 | yes | keep (proposed) |  |
 | `components/ModalCloseButton.vue` | 48 | 2 | — | keep (proposed) |  |
 | `components/RemoteImagesNotice.vue` | 75 | 4 | — | keep (proposed) |  |
 
@@ -1040,12 +1108,12 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | --- | --- | --- | --- |
 | `composables/useAvatar.ts` | 106 | 6 | — |
 | `composables/useDraggableResizable.ts` | 309 | 2 | — |
-| `composables/useI18n.ts` | 150 | 128 | yes |
-| `composables/useLogs.ts` | 125 | 6 | — |
+| `composables/useI18n.ts` | 150 | 143 | yes |
+| `composables/useLogs.ts` | 125 | 8 | — |
 | `composables/useRemoteImages.ts` | 99 | 3 | yes |
 | `composables/useResizeObserver.ts` | 34 | 2 | — |
 | `composables/useSafeHtml.ts` | 321 | 13 | yes |
-| `composables/useTheme.ts` | 50 | 6 | — |
+| `composables/useTheme.ts` | 50 | 7 | — |
 | `composables/useVirtualRows.ts` | 77 | 2 | yes |
 
 ### Other modules
@@ -1059,10 +1127,10 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | `locales/index.ts` | 102 | 16 | — |
 | `locales/pt-BR.ts` | 3305 | 1 | — |
 | `locales/zh-CN.ts` | 3314 | 1 | — |
-| `utils/backend-core.ts` | 327 | 8 | — |
-| `utils/backend.ts` | 5334 | 175 | yes |
-| `utils/commandRegistry.ts` | 873 | 0 | yes |
-| `utils/commandRegistryParse.ts` | 261 | 0 | — |
+| `utils/backend-core.ts` | 327 | 10 | — |
+| `utils/backend.ts` | 5334 | 185 | yes |
+| `utils/commandRegistry.ts` | 888 | 0 | yes |
+| `utils/commandRegistryParse.ts` | 265 | 0 | — |
 | `utils/concurrentMap.ts` | 63 | 2 | yes |
 | `utils/contextMenu.ts` | 13 | 2 | — |
 | `utils/editableTarget.ts` | 30 | 6 | yes |
@@ -1074,8 +1142,8 @@ _Weight: main chunk + lazy chunks, in KB, measured at commit `84919083`._
 | `utils/markdown.ts` | 1064 | 1 | yes |
 | `utils/networkGuard.ts` | 57 | 6 | — |
 | `utils/patchArgs.ts` | 38 | 6 | yes |
-| `utils/platform.ts` | 17 | 7 | — |
-| `utils/relativeTime.ts` | 31 | 5 | yes |
+| `utils/platform.ts` | 17 | 9 | — |
+| `utils/relativeTime.ts` | 31 | 6 | yes |
 | `utils/urlSafety.ts` | 31 | 2 | yes |
 
 ### Commands
@@ -1094,12 +1162,12 @@ _Per domain, how many of its files import at least one file of another domain, b
 | history | repository 4, diff 5, forges 3, ai 12, settings 7, shell 1, shared 27 |
 | diff | repository 3, history 2, forges 1, ai 2, settings 1, shell 1, shared 30 |
 | merge | repository 2, diff 1, forges 2, ai 6, settings 2, shell 1, shared 21 |
-| forges | repository 1, diff 4, merge 2, ai 9, settings 4, shell 2, shared 54 |
+| forges | repository 1, diff 4, merge 2, ai 9, settings 5, shell 3, shared 55 |
 | ai | diff 1, terminal 1, settings 4, shell 1, shared 16 |
-| worktrees | merge 2, settings 2, shared 14 |
-| terminal | ai 1, settings 1, shared 3 |
+| worktrees | merge 2, terminal 1, settings 2, shared 17 |
+| terminal | ai 1, worktrees 1, settings 3, shell 1, shared 5 |
 | settings | repository 2, diff 2, merge 2, forges 1, ai 2, shell 1, shared 4 |
-| shell | repository 3, history 2, diff 1, merge 2, forges 2, ai 4, worktrees 1, terminal 1, settings 2, shared 15 |
+| shell | repository 4, history 2, diff 1, merge 2, forges 4, ai 4, worktrees 12, terminal 17, settings 6, shared 30 |
 | shared | forges 2, ai 1, terminal 1, settings 3, shell 1 |
 
 ## Unregistered `#[tauri::command]` functions

@@ -34,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Status and notifications** now come from the request itself, and the notification names the command or file on one line. The installed hook entries are refreshed to include it and `PostToolUseFailure`.
   - **Not there yet:** "Allow and don't ask again", editing the command before allowing, permission requests for Codex, opencode and Antigravity, a request that survives an app restart.
 
+- **Tasks in the workspace preview.** A task now has a name, can be archived and restored, and survives a restart.
+  - **Names.** The New task dialog's text is the task's name; any task can be renamed from its row. The branch shows under the name when it differs.
+  - **Archive and restore.** Archive from the row: a worktree GitWand created goes through the usual removal sequence (guards, trust prompt, teardown, snapshot) and can be restored later; any other worktree is only hidden and never touched. The main checkout cannot be archived. An Archived section per repository lists them with Restore and Forget. Names and archived state are kept in `tasks.json` in the repository's git directory.
+  - **Merged PR.** A task whose branch has a merged GitHub PR shows "PR #N merged" with Archive and Dismiss. Nothing is archived on its own.
+  - **Worktree lock.** While an agent runs in a linked worktree, GitWand locks it (`git worktree lock`, with its pid in the reason) and unlocks it when the last agent ends. A lock it did not set is left alone; a stale one of its own is lifted.
+  - **Not there yet:** archive after N days or in batch, merged-PR hints for GitLab, Azure, Bitbucket and Gitea, a restored task on its original branch.
+
 ### Changed
 
 - **A terminal tab keeps what it received while its repository is not shown.** Output that arrived while you were in another repository tab is shown when you come back (the last 4 Mi characters of each tab), instead of being lost.
