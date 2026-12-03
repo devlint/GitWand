@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { branchUnderName, slugify, taskTitle } from "../taskLabel";
+
+describe("slugify (port of devSlugify / worktree/slug.rs)", () => {
+  it("matches the spec charset on the same cases", () => {
+    expect(slugify("Fix Login!")).toBe("fix-login");
+    expect(slugify("--a--b--")).toBe("a-b");
+    expect(slugify("ÉtÉ")).toBe("t");
+    expect(slugify("!!!")).toBeNull();
+    expect(slugify("")).toBeNull();
+    expect(slugify("a".repeat(80))).toHaveLength(63);
+    // A cut that lands on a dash never leaves it trailing.
+    expect(slugify(`${"a".repeat(62)}-b`)).toBe("a".repeat(62));
+    for (const s of ["Fix Login!", "--a--b--", "x".repeat(70)]) {
+      const v = slugify(s)!;
+      expect(v[0]).toMatch(/[a-z0-9]/);
+      expect(v).toMatch(/^[a-z0-9-]+$/);
+    }
+  });
+});
+
+describe("taskTitle / branchUnderName", () => {
+  const base = { branch: "task/fix-pdf-export", head: "abcdef0123", path: "/r.worktrees/fix-pdf-export" };
+
+  it("is the name, else today's label", () => {
+    expect(taskTitle({ ...base, name: "Fix PDF export" })).toBe("Fix PDF export");
+    expect(taskTitle({ ...base, name: null })).toBe("task/fix-pdf-export");
+  });
+
+  it("shows the branch only when it is not what the name gives", () => {
+    expect(branchUnderName({ ...base, name: null })).toBeNull();
+    expect(branchUnderName({ ...base, name: "Fix PDF export" })).toBeNull();
+    expect(branchUnderName({ ...base, branch: "fix-pdf-export", name: "Fix PDF export" })).toBeNull();
+    expect(branchUnderName({ ...base, name: "Export to PDF" })).toBe("task/fix-pdf-export");
+    expect(branchUnderName({ ...base, branch: "restore/fix-pdf-export", name: "Fix PDF export" })).toBe(
+      "restore/fix-pdf-export",
+    );
+    // Detached: nothing to show under the name.
+    expect(branchUnderName({ ...base, branch: "", name: "Fix PDF export" })).toBeNull();
+  });
+});

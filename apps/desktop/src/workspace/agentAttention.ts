@@ -1,6 +1,6 @@
 import type { AgentStatus, StatusSource } from "../utils/agentStatus";
 import type { TrayTask } from "../utils/backend-agent";
-import { taskLabel } from "./taskLabel";
+import { taskTitle } from "./taskLabel";
 import type { SessionSummary } from "./taskSummary";
 import type { TaskGroup } from "./useTasks";
 
@@ -30,7 +30,7 @@ export function trayTasks(
         task: {
           taskPath: t.path,
           tabId: s.tabId,
-          label: `${taskLabel(t)} · ${g.name} · ${agentName(s.tabId, t.path)}`,
+          label: `${taskTitle(t)} · ${g.name} · ${agentName(s.tabId, t.path)}`,
           section: s.status,
         },
         since: s.since ?? 0,

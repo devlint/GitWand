@@ -7,3 +7,38 @@ export function taskLabel(task: Pick<Task, "branch" | "head" | "path">): string 
   const trimmed = task.path.replace(/[\\/]+$/, "");
   return trimmed.split(/[\\/]/).pop() || task.path;
 }
+
+/** Pure. What a row and the centre's header show: the task's name, else its label. */
+export function taskTitle(task: Pick<Task, "branch" | "head" | "path" | "name">): string {
+  return task.name || taskLabel(task);
+}
+
+/**
+ * Pure. The worktree name of `name` (spec §4, `[a-z0-9][a-z0-9-]{0,62}`): a
+ * port of `devSlugify` (dev-worktree-service.mjs) and `worktree/slug.rs`,
+ * keep the three in step. Lowercase ASCII letters and digits; every run of
+ * anything else becomes one `-`; no leading or trailing dash; at most 63
+ * characters. Null when nothing usable remains.
+ */
+export function slugify(name: string): string | null {
+  let slug = "";
+  for (const ch of name) {
+    if (/^[A-Za-z0-9]$/.test(ch)) slug += ch.toLowerCase();
+    else if (slug && !slug.endsWith("-")) slug += "-";
+  }
+  slug = slug.slice(0, 63).replace(/-+$/, "");
+  return slug || null;
+}
+
+/**
+ * Pure. The branch a row shows under the task's name: null when the task has
+ * no name, is detached, or is on the branch its name gives — the slug, or the
+ * `task/<slug>` a creation derives from it. A renamed task, a restored one
+ * (`restore/<slug>`) or one switched in a terminal shows its branch.
+ */
+export function branchUnderName(task: Pick<Task, "branch" | "name">): string | null {
+  if (!task.name || !task.branch) return null;
+  const slug = slugify(task.name);
+  if (slug !== null && (task.branch === slug || task.branch === `task/${slug}`)) return null;
+  return task.branch;
+}
