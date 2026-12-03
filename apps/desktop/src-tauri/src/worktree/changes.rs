@@ -216,13 +216,17 @@ struct StatusEntry {
     conflicted: bool,
 }
 
-/// The one argument list of the status every mode reads.
-const STATUS_ARGS: [&str; 5] = [
+/// The one argument list of the status every mode reads. `--renames` pairs
+/// like the `diff -M` the counts come from, whatever `status.renames` or
+/// `diff.renames` say: `false` would split a rename the numstat pairs, and
+/// `copies` would report a copy `diff -M` lists as an addition.
+const STATUS_ARGS: [&str; 6] = [
     "--no-optional-locks",
     "status",
     "--porcelain=v2",
     "-z",
     "--untracked-files=all",
+    "--renames",
 ];
 
 fn parse_status(raw: &[u8]) -> Vec<StatusEntry> {
@@ -298,9 +302,7 @@ fn status_letter(e: &StatusEntry) -> &'static str {
     match (e.x, e.y) {
         ('?', _) | ('A', _) | ('.', 'A') => "A",
         ('D', _) | (_, 'D') => "D",
-        // A copy (`status.renames=copies`) keeps its source as `old_path`:
-        // listed like a rename, as `parse_name_status` does.
-        ('R', _) | (_, 'R') | ('C', _) | (_, 'C') => "R",
+        ('R', _) | (_, 'R') => "R",
         ('T', _) | (_, 'T') => "T",
         _ => "M",
     }
@@ -876,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn copy_on_detached_head_is_listed_as_a_rename() {
+    fn copy_on_detached_head_is_an_addition() {
         let repo = TempRepo::new();
         repo.commit("a.txt", "one\ntwo\nthree\nfour\nfive\n", "a");
         repo.git(&["checkout", "-q", "--detach"]);
@@ -887,9 +889,30 @@ mod tests {
         repo.git(&["add", "-A"]);
         let c = task_changes_at(&repo.path).unwrap();
         assert!(c.uncommitted_only);
+        // Like `diff -M` in the other mode: an addition with no old path.
         let copy = row(&c, "c.txt");
-        assert_eq!(copy.old_path.as_deref(), Some("a.txt"), "{:?}", c.files);
-        assert_eq!(copy.status, "R");
+        assert_eq!(copy.old_path, None, "{:?}", c.files);
+        assert_eq!(copy.status, "A");
+        assert_eq!(copy.additions, 5);
+    }
+
+    #[test]
+    fn renames_off_in_config_still_pairs_on_detached_head() {
+        let repo = TempRepo::new();
+        repo.commit("a.txt", "one\ntwo\nthree\nfour\nfive\n", "a");
+        repo.git(&["checkout", "-q", "--detach"]);
+        repo.git(&["config", "status.renames", "false"]);
+        repo.git(&["config", "diff.renames", "false"]);
+        repo.git(&["mv", "a.txt", "b.txt"]);
+        repo.write("b.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+        repo.git(&["add", "-A"]);
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.uncommitted_only);
+        assert_eq!(c.files.len(), 1, "{:?}", c.files);
+        let b = row(&c, "b.txt");
+        assert_eq!(b.status, "R");
+        assert_eq!(b.old_path.as_deref(), Some("a.txt"));
+        assert_eq!((b.additions, b.deletions), (1, 0));
     }
 
     #[test]

@@ -150,7 +150,8 @@ function statusXy(tok) {
 }
 
 /** The one argument list of the status every mode reads. */
-const STATUS_ARGS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all"];
+// `--renames`: paired like the `diff -M` the counts come from, whatever the config says.
+const STATUS_ARGS = ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--renames"];
 
 /** Mirror of `parse_status`: one entry per `git status --porcelain=v2 -z` record. */
 function parseStatus(raw) {
@@ -192,8 +193,7 @@ function statusLetter({ x, y, conflicted }) {
   if (conflicted) return "M";
   if (x === "?" || x === "A" || (x === "." && y === "A")) return "A";
   if (x === "D" || y === "D") return "D";
-  // A copy (`status.renames=copies`) keeps its source as `oldPath`: listed like a rename.
-  if (x === "R" || y === "R" || x === "C" || y === "C") return "R";
+  if (x === "R" || y === "R") return "R";
   if (x === "T" || y === "T") return "T";
   return "M";
 }

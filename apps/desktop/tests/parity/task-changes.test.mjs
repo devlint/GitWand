@@ -196,7 +196,7 @@ describe("parity: task-changes", () => {
     expect(row(c, "b.txt")).toMatchObject({ oldPath: "a.txt", additions: 1, deletions: 0 });
   });
 
-  it("a copy on a detached HEAD is listed as a rename", async () => {
+  it("a copy on a detached HEAD is an addition, as diff -M lists it", async () => {
     const five = "one\ntwo\nthree\nfour\nfive\n";
     const cwd = repo({ "a.txt": five });
     git(cwd, "checkout", "-q", "--detach");
@@ -206,7 +206,20 @@ describe("parity: task-changes", () => {
     write(cwd, "a.txt", `${five}six\n`);
     git(cwd, "add", "-A");
     const c = await changes(cwd);
-    expect(row(c, "c.txt")).toMatchObject({ status: "R", oldPath: "a.txt" });
+    expect(row(c, "c.txt")).toMatchObject({ status: "A", oldPath: null, additions: 5 });
+  });
+
+  it("renames off in config: a rename on a detached HEAD is still paired", async () => {
+    const cwd = repo({ "a.txt": "one\ntwo\nthree\nfour\nfive\n" });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "config", "status.renames", "false");
+    git(cwd, "config", "diff.renames", "false");
+    git(cwd, "mv", "a.txt", "b.txt");
+    write(cwd, "b.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+    git(cwd, "add", "-A");
+    const c = await changes(cwd);
+    expect(paths(c)).toEqual(["b.txt"]);
+    expect(row(c, "b.txt")).toMatchObject({ status: "R", oldPath: "a.txt", additions: 1, deletions: 0 });
   });
 
   it("hostile config does not change the list", async () => {
