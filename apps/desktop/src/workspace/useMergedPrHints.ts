@@ -35,7 +35,7 @@ export interface MergedPrDeps {
 export function createMergedPrHints(deps: MergedPrDeps) {
   const hints = shallowRef<ReadonlyMap<string, MergedPrHint>>(new Map());
   const lastChecked = new Map<string, number>();
-  const github = new Map<string, Promise<boolean>>();
+  const github = new Map<string, { at: number; answer: Promise<boolean> }>();
   let inFlight = 0;
   let stopped = false;
   let cancel: (() => void) | null = null;
@@ -53,21 +53,24 @@ export function createMergedPrHints(deps: MergedPrDeps) {
   }
 
   function isGithub(repoPath: string): Promise<boolean> {
-    let p = github.get(repoPath);
-    if (!p) {
-      p = deps.isGithub(repoPath).catch(() => {
-        github.delete(repoPath); // asked again at the next interval
-        return false;
-      });
-      github.set(repoPath, p);
-    }
-    return p;
+    // A "no" (or a failed lookup: dev:web reports a network error as an unknown
+    // provider) is asked again after an interval; a "yes" stays.
+    const known = github.get(repoPath);
+    if (known && deps.now() - known.at < CHECK_INTERVAL_MS) return known.answer;
+    const answer = deps.isGithub(repoPath).catch(() => false);
+    github.set(repoPath, { at: deps.now(), answer });
+    void answer.then((yes) => {
+      if (yes && github.get(repoPath)?.answer === answer) github.set(repoPath, { at: Infinity, answer });
+    });
+    return answer;
   }
 
-  function setHint(id: string, hint: MergedPrHint | null) {
+  const keyOf = (t: Task) => `${t.id}\n${t.branch}`;
+
+  function setHint(key: string, hint: MergedPrHint | null) {
     const next = new Map(hints.value);
-    if (hint) next.set(id, hint);
-    else next.delete(id);
+    if (hint) next.set(key, hint);
+    else next.delete(key);
     hints.value = next;
   }
 
@@ -75,7 +78,7 @@ export function createMergedPrHints(deps: MergedPrDeps) {
     try {
       if (!(await isGithub(cwd))) return;
       const pr = await deps.branchPr(cwd, task.branch, "merged");
-      if (!stopped) setHint(task.id!, pr ? { number: pr.number, url: pr.url } : null);
+      if (!stopped) setHint(keyOf(task), pr ? { number: pr.number, url: pr.url } : null);
     } catch {
       /* silent until the next interval */
     }
@@ -87,9 +90,9 @@ export function createMergedPrHints(deps: MergedPrDeps) {
     const now = deps.now();
     for (const { task, cwd } of candidates()) {
       if (inFlight >= MAX_IN_FLIGHT) break;
-      const last = lastChecked.get(task.id!);
+      const last = lastChecked.get(keyOf(task));
       if (last !== undefined && now - last < CHECK_INTERVAL_MS) continue;
-      lastChecked.set(task.id!, now);
+      lastChecked.set(keyOf(task), now);
       inFlight++;
       void check(task, cwd).finally(() => {
         inFlight--;
@@ -121,7 +124,7 @@ export function createMergedPrHints(deps: MergedPrDeps) {
   return {
     hintFor(task: Task): MergedPrHint | null {
       if (task.id === null) return null;
-      const h = hints.value.get(task.id);
+      const h = hints.value.get(keyOf(task));
       return h && task.dismissedPr !== h.number ? h : null;
     },
     tick,

@@ -49,14 +49,82 @@ const A = "/r.worktrees/a";
 describe("createAgentLock", () => {
   it("lock_set_once_for_a_flapping_agent", async () => {
     const s = setup([MAIN, task()], { [A]: [tab()] });
-    s.tabs[A][0].status = "idle" as never;
-    await vi.advanceTimersByTimeAsync(300);
-    s.tabs[A][0].status = "yourTurn" as never;
-    await vi.advanceTimersByTimeAsync(300);
+    // The agent blinks out and back inside the debounce: nothing is sent for the blink.
+    s.tabs[A][0].status = "exited" as never;
+    await vi.advanceTimersByTimeAsync(400);
     s.tabs[A][0].status = "working" as never;
     await vi.advanceTimersByTimeAsync(2000);
     expect(s.setLock).toHaveBeenCalledTimes(1);
     expect(s.setLock).toHaveBeenCalledWith("/r", A, true);
+    // Once locked, a blink shorter than the debounce sends nothing more.
+    s.tabs[A][0].alive = false;
+    await vi.advanceTimersByTimeAsync(400);
+    s.tabs[A][0].alive = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.setLock).toHaveBeenCalledTimes(1);
+    s.lock.stop();
+  });
+
+  it("a_blink_before_the_first_lock_sends_nothing", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab({ status: "exited" })] });
+    s.tabs[A][0].status = "working" as never;
+    await vi.advanceTimersByTimeAsync(500);
+    s.tabs[A][0].status = "exited" as never;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(s.setLock).not.toHaveBeenCalled();
+    s.lock.stop();
+  });
+
+  it("lifts_a_lock_left_by_an_earlier_page_life", async () => {
+    const s = setup([MAIN, task({ isLocked: true })], {});
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock.mock.calls).toEqual([["/r", A, false]]);
+    s.lock.stop();
+  });
+
+  it("keeps_a_listed_lock_while_an_agent_runs", async () => {
+    const s = setup([MAIN, task({ isLocked: true })], { [A]: [tab()] });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock).not.toHaveBeenCalled();
+    s.lock.stop();
+  });
+
+  it("an_agent_that_ends_while_the_lock_call_is_in_flight_is_unlocked_after", async () => {
+    let release: () => void = () => {};
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    s.setLock.mockImplementationOnce(() => new Promise((res) => (release = () => res("locked" as never))));
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(s.setLock).toHaveBeenCalledTimes(1);
+    s.tabs[A] = [];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock).toHaveBeenCalledTimes(1); // one call at a time
+    release();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(s.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, false],
+    ]);
+    s.lock.stop();
+  });
+
+  it("a_failed_call_is_retried_a_few_times", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    s.setLock.mockRejectedValueOnce(new Error("x")).mockRejectedValueOnce(new Error("x"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(s.setLock).toHaveBeenCalledTimes(3);
+    s.lock.stop();
+
+    const never = setup([MAIN, task()], { [A]: [tab()] });
+    never.setLock.mockRejectedValue(new Error("x"));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(never.setLock).toHaveBeenCalledTimes(3);
+    never.lock.stop();
+  });
+
+  it("a_worktree_listed_under_two_spellings_is_one_path", async () => {
+    const s = setup([MAIN, task(), task({ path: A + "/" })], { [A]: [tab()] });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock).toHaveBeenCalledTimes(1);
     s.lock.stop();
   });
 

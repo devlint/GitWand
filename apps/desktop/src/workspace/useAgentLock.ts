@@ -13,6 +13,7 @@
 import { watch, type WatchHandle } from "vue";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import type { AgentLockResult } from "../utils/backend-tasks";
+import { samePath } from "./paths";
 import { hasAgent } from "./useTaskArchive";
 import type { Task } from "./useTasks";
 
@@ -29,59 +30,100 @@ export interface AgentLockDeps {
 
 interface Entry {
   cwd: string;
-  /** What the last successful call left. */
+  /** What the last successful call left (the listing's flag for a path first seen locked). */
   applied: boolean;
   wanted: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+  inFlight: boolean;
+  /** Consecutive failed calls since the state last changed. */
+  tries: number;
+  /** The task is gone from the listing. */
+  gone: boolean;
 }
+
+/** A failed call is retried at the debounce interval, this many times. */
+const MAX_TRIES = 3;
 
 export function createAgentLock(deps: AgentLockDeps): { stop(): void } {
   const entries = new Map<string, Entry>();
 
   /** Each linked worktree with the cwd to lock it from, and whether an agent runs in it. */
-  function compute(): Map<string, { cwd: string; has: boolean }> {
-    const out = new Map<string, { cwd: string; has: boolean }>();
+  function compute(): Map<string, { cwd: string; has: boolean; locked: boolean }> {
+    const out = new Map<string, { cwd: string; has: boolean; locked: boolean }>();
     const removing = deps.removalPath?.() ?? null;
     for (const t of deps.tasks()) {
-      if (t.isMain || out.has(t.path)) continue;
-      out.set(t.path, { cwd: t.repoPath, has: t.path !== removing && hasAgent(deps.tabsFor(t.path)) });
+      if (t.isMain || [...out.keys()].some((p) => samePath(p, t.path))) continue;
+      out.set(t.path, {
+        cwd: t.repoPath,
+        has: !(removing !== null && samePath(t.path, removing)) && hasAgent(deps.tabsFor(t.path)),
+        locked: t.isLocked,
+      });
     }
     return out;
   }
 
-  async function apply(path: string, e: Entry) {
-    e.timer = null;
-    if (e.wanted === e.applied) return;
-    const active = e.wanted;
-    try {
-      await deps.setLock(e.cwd, path, active);
-      e.applied = active;
-    } catch {
-      // Left as it was: the next change retries.
+  function drop(path: string, e: Entry) {
+    if (e.gone && !e.applied && !e.wanted && !e.timer && !e.inFlight) entries.delete(path);
+  }
+
+  function schedule(path: string, e: Entry) {
+    if (e.timer) clearTimeout(e.timer);
+    e.timer = setTimeout(() => {
+      e.timer = null;
+      void run(path, e);
+    }, deps.debounceMs);
+  }
+
+  /** Brings the lock to what is wanted; one call at a time, again if the want changed meanwhile. */
+  async function run(path: string, e: Entry) {
+    if (e.inFlight) return;
+    while (e.wanted !== e.applied) {
+      const active = e.wanted;
+      e.inFlight = true;
+      try {
+        await deps.setLock(e.cwd, path, active);
+        e.applied = active;
+        e.tries = 0;
+      } catch {
+        e.inFlight = false;
+        if (++e.tries < MAX_TRIES) schedule(path, e);
+        return;
+      }
+      e.inFlight = false;
     }
+    drop(path, e);
   }
 
   function update(path: string, e: Entry, has: boolean) {
     if (e.wanted === has) return;
     e.wanted = has;
-    if (e.timer) clearTimeout(e.timer);
-    e.timer = setTimeout(() => void apply(path, e), deps.debounceMs);
+    e.tries = 0;
+    schedule(path, e);
   }
 
   function reconcile() {
     const now = compute();
-    for (const [path, { cwd, has }] of now) {
+    for (const [path, { cwd, has, locked }] of now) {
       let e = entries.get(path);
       if (!e) {
-        if (!has) continue;
-        e = { cwd, applied: false, wanted: false, timer: null };
+        // A path first seen already locked may hold a lock of ours from an
+        // earlier page life (the backend leaves our own pid's locks to this
+        // watcher): lift it unless an agent runs. The backend lifts only our own.
+        if (!has && !locked) continue;
+        e = { cwd, applied: locked, wanted: locked, timer: null, inFlight: false, tries: 0, gone: false };
         entries.set(path, e);
       }
       e.cwd = cwd;
+      e.gone = false;
       update(path, e, has);
     }
     // Tasks that are gone (repository closed): our lock, if held, comes off.
-    for (const [path, e] of entries) if (!now.has(path)) update(path, e, false);
+    for (const [path, e] of entries) {
+      if (now.has(path)) continue;
+      e.gone = true;
+      update(path, e, false);
+      drop(path, e);
+    }
   }
 
   const handle: WatchHandle = watch(

@@ -154,6 +154,40 @@ describe("createMergedPrHints", () => {
     s.hints.stop();
   });
 
+  it("a_branch_switch_drops_the_old_hint", async () => {
+    const s = setup();
+    await s.hints.tick();
+    await flush();
+    const t = s.groups.value[0].tasks[1];
+    expect(s.hints.hintFor(t)).toEqual(PR);
+    expect(s.hints.hintFor({ ...t, branch: "task/other" })).toBeNull();
+    s.hints.stop();
+  });
+
+  it("a_not_github_answer_is_asked_again_after_an_interval", async () => {
+    let github = false;
+    const groups = ref<TaskGroup[]>([group([MAIN, task()])]);
+    let clock = 1_000_000;
+    const branchPr = vi.fn(async () => PR as never);
+    const hints = createMergedPrHints({
+      groups,
+      branchPr,
+      isGithub: async () => github,
+      focused: ref(true),
+      now: () => clock,
+      setTimer: () => () => {},
+    });
+    await hints.tick();
+    await flush();
+    expect(branchPr).not.toHaveBeenCalled();
+    github = true;
+    clock += 11 * 60_000;
+    await hints.tick();
+    await flush();
+    expect(branchPr).toHaveBeenCalledTimes(1);
+    hints.stop();
+  });
+
   it("a_failed_check_is_silent_and_retried_at_the_next_interval", async () => {
     let fail = true;
     const s = setup({
