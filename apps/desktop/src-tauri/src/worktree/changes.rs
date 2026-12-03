@@ -791,10 +791,9 @@ fn base_mode(root: &Path, base: &str, path: &str) -> Result<String, String> {
 
 /// The base side of a restored path. A link is never handed to `git diff
 /// --no-index` (it follows links to decide whether a side is a directory, and
-/// fails when only one side is): when the base entry or the disk entry is a
-/// link, both sides are regular files in a private temp dir, the base blob
-/// and the disk's content (the link text for a link), so links are compared
-/// as text. Otherwise `old` is diffed against the real working path.
+/// fails when only one side is): the base blob is always a regular file in a
+/// private temp dir, and a link on disk is copied there too as its text, so
+/// links are compared as text. A regular file on disk is diffed in place.
 struct RestoredBase {
     _dir: Option<PrivateTempDir>,
     /// The base blob, in a temp file; empty for an `opaque` base.
@@ -841,8 +840,9 @@ fn write_private(file: &Path, bytes: &[u8], path: &str, what: &str) -> Result<()
 fn restored_base_file(root: &Path, base: &str, path: &str) -> Result<Option<RestoredBase>, String> {
     let mode = base_mode(root, base, path)?;
     if !matches!(mode.as_str(), "" | "100644" | "100755" | "120000") {
-        // A gitlink or a tree: nothing to read, whatever is on disk now is a
-        // different kind of entry.
+        // A gitlink: nothing to read, whatever is on disk now is a different
+        // kind of entry. (A tree is never restored: the list is name-status,
+        // which only lists blobs, and `task_file_diff` checks the mode first.)
         return Ok(Some(RestoredBase {
             _dir: None,
             old: std::path::PathBuf::new(),
@@ -869,12 +869,11 @@ fn restored_base_file(root: &Path, base: &str, path: &str) -> Result<Option<Rest
     let dir = PrivateTempDir::new()?;
     let old = dir.0.join("base");
     write_private(&old, &blob, path, "base blob")?;
-    let new = if base_link || disk_link {
-        let bytes = if disk_link {
-            link_text(&abs).map_err(|e| format!("read link {path}: {e}"))?
-        } else {
-            std::fs::read(&abs).map_err(|e| format!("working file {path}: {e}"))?
-        };
+    // Only a link on disk needs a copy (its text). A regular file is diffed
+    // in place, whatever the base entry: git sees no link on either side, so
+    // nothing is read into memory.
+    let new = if disk_link {
+        let bytes = link_text(&abs).map_err(|e| format!("read link {path}: {e}"))?;
         let new = dir.0.join("work");
         write_private(&new, &bytes, path, "working copy")?;
         Some(new)
@@ -895,8 +894,13 @@ fn restored_base_file(root: &Path, base: &str, path: &str) -> Result<Option<Rest
 /// diff` that failed (exit 1, nothing on stdout, a message on stderr) is not
 /// "same content": the row stays, with no numbers.
 fn restored_counts(root: &Path, base: &str, path: &str) -> Result<Option<(Counts, bool)>, String> {
-    let Some(rb) = restored_base_file(root, base, path)? else {
-        return Ok(None);
+    // An error of the restored-base step (a file the process cannot read) keeps
+    // the row with no numbers, like an unreadable untracked file: it must not
+    // fail the whole list. `task_file_diff` still reports it.
+    let rb = match restored_base_file(root, base, path) {
+        Ok(Some(rb)) => rb,
+        Ok(None) => return Ok(None),
+        Err(_) => return Ok(Some((Counts::default(), false))),
     };
     if rb.opaque {
         return Ok(Some((Counts::default(), true)));

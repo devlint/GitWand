@@ -15,7 +15,7 @@
  */
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -128,6 +128,30 @@ function restoredGitlink(cwd) {
   git(cwd, "commit", "-q", "-m", "drop sub");
   write(cwd, "sub", "now a file\n");
   return mb;
+}
+
+/** `docs/x` is in the base, the task removes the directory, a regular file `docs` is on disk. */
+function restoredTree(cwd) {
+  write(cwd, "docs/x", "x\n");
+  commitAll(cwd, "docs");
+  const mb = git(cwd, "rev-parse", "HEAD");
+  git(cwd, "checkout", "-q", "-b", "task");
+  git(cwd, "rm", "-q", "-r", "docs");
+  git(cwd, "commit", "-q", "-m", "drop docs");
+  write(cwd, "docs", "one\ntwo\n");
+  return mb;
+}
+
+/** Whether the process still reads a file with mode 000 (root does). */
+function readsUnreadable(cwd) {
+  const f = join(cwd, "f");
+  chmodSync(f, 0o000);
+  try {
+    readFileSync(f);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const row = (c, path) => {
@@ -429,6 +453,29 @@ describe("parity: task-changes", () => {
       restoredDirLink(cwd, t, ">shared2");
       expect(row(await changes(cwd), "docs").status, t).toBe("M");
     }
+  });
+
+  it("a directory replaced by a file is an addition, not a restored path", async () => {
+    const cwd = repo();
+    restoredTree(cwd);
+    expect(row(await changes(cwd), "docs")).toMatchObject({ status: "A", additions: 2, deletions: 0 });
+  });
+
+  it.skipIf(WINDOWS)("an unreadable restored file keeps its row with no numbers", async () => {
+    const cwd = repo();
+    restoredTyped(cwd, "one\n", "two\n");
+    if (readsUnreadable(cwd)) return;
+    try {
+      expect(row(await changes(cwd), "f")).toMatchObject({ status: "M", additions: 0, deletions: 0 });
+    } finally {
+      chmodSync(join(cwd, "f"), 0o644);
+    }
+  });
+
+  it.skipIf(WINDOWS)("a regular file over a base link is the same typechange as before", async () => {
+    const cwd = repo();
+    restoredTyped(cwd, ">a", "one\ntwo\n");
+    expect(row(await changes(cwd), "f")).toMatchObject({ status: "T", additions: 2, deletions: 1 });
   });
 
   it("a gitlink replaced by a file is a typechange, the list does not fail", async () => {
@@ -1092,6 +1139,38 @@ describe("parity: task-file-diff", () => {
     expect(d.status).toBe("modified");
     expect(linesOf(d, "delete")).toEqual(["shared"]);
     expect(linesOf(d, "add")).toEqual(["shared2"]);
+  });
+
+  it("a directory replaced by a file is a whole-file addition, as the list says", async () => {
+    const cwd = baseRepo();
+    made.push(cwd);
+    const mb = restoredTree(cwd);
+    const d = await diff(cwd, mb, "docs");
+    expect(d.status).toBe("added");
+    expect(linesOf(d, "add")).toEqual(["one", "two"]);
+    expect(linesOf(d, "delete")).toEqual([]);
+  });
+
+  it.skipIf(WINDOWS)("a regular file over a base link is a typechange against the link text", async () => {
+    const cwd = baseRepo();
+    made.push(cwd);
+    const mb = restoredTyped(cwd, ">a", "one\ntwo\n");
+    const d = await diff(cwd, mb, "f");
+    expect(d.status).toBe("typechange");
+    expect(linesOf(d, "delete")).toEqual(["a"]);
+    expect(linesOf(d, "add")).toEqual(["one", "two"]);
+  });
+
+  it.skipIf(WINDOWS)("an unreadable restored file is an error in the diff, the same in both", async () => {
+    const cwd = baseRepo();
+    made.push(cwd);
+    const mb = restoredTyped(cwd, "one\n", "two\n");
+    if (readsUnreadable(cwd)) return;
+    try {
+      await assertBothRefuse(diffCall(cwd, "f", mb), "hash-object", 500);
+    } finally {
+      chmodSync(join(cwd, "f"), 0o644);
+    }
   });
 
   it("a restored gitlink is a typechange with no hunks", async () => {

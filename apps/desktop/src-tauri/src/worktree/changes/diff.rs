@@ -1,7 +1,7 @@
 //! v4 Files mode — one file's diff since the task started: the working tree
 //! against the merge-base, so committed and unsaved edits show as one patch.
 
-use super::{git_run, git_try, restored_base_file};
+use super::{base_mode, git_run, git_try, restored_base_file};
 use crate::commands::read::{repo_relative_path, truncate_diff_output};
 use crate::git::{git_cmd, parse::parse_diff_hunks, safe_repo_path, PATCH_CONFIG, PATCH_FLAGS};
 use crate::types::GitDiff;
@@ -120,17 +120,14 @@ pub(crate) fn task_file_diff_at(
     // Deleted by a task commit, then recreated: the list shows it against its
     // blob at the merge-base, so the diff does too. The temp file only names
     // the old side; hunks carry no paths.
+    // A tree at the base (a directory the task removed, a file now at its
+    // path) is not restored: the list is name-status, which lists blobs only,
+    // and calls it an addition.
     let restored = untracked
-        && git_try(
-            &root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{merge_base}:{git_path}"),
-            ],
-        )?
-        .is_some();
+        && matches!(
+            base_mode(&root, merge_base, &git_path)?.as_str(),
+            "100644" | "100755" | "120000" | "160000"
+        );
     let base_file = if restored {
         restored_base_file(&root, merge_base, &git_path)?
     } else {
@@ -138,7 +135,7 @@ pub(crate) fn task_file_diff_at(
     };
     let raw: Vec<u8> = if restored {
         match &base_file {
-            // A gitlink or a tree at the base: nothing to compare, only a type change.
+            // A gitlink at the base: nothing to compare, only a type change.
             Some(rb) if rb.opaque => Vec::new(),
             Some(rb) => no_index_diff(&root, rb.old.as_os_str(), &rb.new_side(&git_path))?,
             // Same content as at the merge-base: nothing changed.
@@ -588,5 +585,63 @@ mod tests {
         let d = diff(&repo, &mb, "sub");
         assert_eq!(d.status.as_deref(), Some("typechange"));
         assert!(d.hunks.is_empty());
+    }
+
+    #[test]
+    fn a_tree_at_the_base_is_not_restored() {
+        let repo = TempRepo::new();
+        repo.write("docs/x", "x\n");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "docs"]);
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "-b", "task"]);
+        repo.git(&["rm", "-q", "-r", "docs"]);
+        repo.git(&["commit", "-q", "-m", "drop docs"]);
+        repo.write("docs", "one\ntwo\n");
+        let d = diff(&repo, &mb, "docs");
+        // Whatever the untracked path returns, and what the list says: an addition.
+        assert_eq!(d.status.as_deref(), Some("added"));
+        assert_eq!(lines_of(&d, "add"), vec!["one", "two"]);
+        let c = crate::worktree::changes::task_changes_at(&repo.path).unwrap();
+        let row = c.files.iter().find(|f| f.path == "docs").unwrap();
+        assert_eq!(
+            (row.status.as_str(), row.additions, row.deletions),
+            ("A", 2, 0)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_regular_file_over_a_base_link_is_not_copied() {
+        let (repo, mb) = restored_typed(Some(">a"), Some("one\ntwo\n"));
+        let rb = restored_base_file(&repo.path, &mb, "f").unwrap().unwrap();
+        assert!(rb.new.is_none(), "the real working path is diffed");
+        assert!(rb.typechange);
+        let d = diff(&repo, &mb, "f");
+        assert_eq!(d.status.as_deref(), Some("typechange"));
+        assert_eq!(lines_of(&d, "delete"), vec!["a"]);
+        assert_eq!(lines_of(&d, "add"), vec!["one", "two"]);
+        // A link on disk still is copied, as text.
+        let (repo, mb) = restored_typed(Some("one\n"), Some(">b"));
+        let rb = restored_base_file(&repo.path, &mb, "f").unwrap().unwrap();
+        assert!(rb.new.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_restored_file_fails_the_diff_not_the_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let (repo, mb) = restored_typed(Some("one\n"), Some("two\n"));
+        let f = repo.path.join("f");
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&f).is_ok() {
+            return; // root reads anything
+        }
+        let c = crate::worktree::changes::task_changes_at(&repo.path).unwrap();
+        let row = c.files.iter().find(|f| f.path == "f").unwrap();
+        assert_eq!((row.additions, row.deletions), (0, 0));
+        assert_eq!(row.status, "M");
+        assert!(task_file_diff_at(&repo.path, "f", &mb, None).is_err());
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
     }
 }

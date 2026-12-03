@@ -486,17 +486,16 @@ function writePrivate(file, bytes, path, what) {
  * on disk that was deleted and recreated; `null` when the working file is the
  * same content and the same type. A link is never handed to `git diff
  * --no-index` (it follows links to decide whether a side is a directory, and
- * fails when only one side is): when the base entry or the disk entry is a
- * link, both sides are regular files in a private temp dir, the base blob and
- * the disk's content (the link text for a link), so links are compared as
- * text. Otherwise the base temp is diffed against the real working path.
+ * fails when only one side is): the base blob is always a regular file in a
+ * private temp dir, and a link on disk is copied there too as its text, so
+ * links are compared as text. A regular file on disk is diffed in place.
  * Identity is decided by object id (the working file hashed through the
  * repo's clean filters), so a mode difference or a line-ending filter cannot
  * make an identical file look changed; a link against a file with the same
  * text is still a type change. A link on disk is a link even when
  * `core.symlinks` is off (git stores it as 120000); only a base link checked
- * out as a plain file is excused then. A gitlink or a tree at the base has no
- * blob: `opaque`, always a type change.
+ * out as a plain file is excused then. A gitlink at the base has no blob:
+ * `opaque`, always a type change.
  *
  * `use` gets `{ old, newSide, typechange, opaque }`; the directory is removed
  * after.
@@ -532,12 +531,14 @@ function withRestoredBase(root, base, path, use) {
     const old = join(dir, "base");
     writePrivate(old, blob, path, "base blob");
     let newSide = path;
-    if (baseLink || diskLink) {
+    // Only a link on disk needs a copy (its text); a regular file is diffed in
+    // place, whatever the base entry.
+    if (diskLink) {
       let bytes;
       try {
-        bytes = diskLink ? linkText(abs) : readFileSync(abs);
+        bytes = linkText(abs);
       } catch (e) {
-        throw new Error(diskLink ? `read link ${path}: ${e.message}` : `working file ${path}: ${e.message}`);
+        throw new Error(`read link ${path}: ${e.message}`);
       }
       newSide = join(dir, "work");
       writePrivate(newSide, bytes, path, "working copy");
@@ -561,6 +562,21 @@ function withRestoredBase(root, base, path, use) {
  * no numbers.
  */
 function restoredCounts(root, base, path) {
+  // Like Rust: an error of the restored-base step (a file the process cannot
+  // read) keeps the row with no numbers instead of failing the list.
+  let step;
+  try {
+    step = restoredCountsStep(root, base, path);
+  } catch (e) {
+    if (e instanceof DiffFailed) throw e;
+    return { counts: counts(), typechange: false };
+  }
+  return step;
+}
+
+class DiffFailed extends Error {}
+
+function restoredCountsStep(root, base, path) {
   const run = ({ old, newSide, typechange, opaque }) => {
     if (opaque) return { counts: counts(), typechange };
     const r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", old, newSide]);
@@ -576,7 +592,7 @@ function restoredCounts(root, base, path) {
       // nothing differs in content.
       return c && (c.binary || c.additions > 0 || c.deletions > 0) ? { counts: c, typechange } : null;
     }
-    throw new Error(`git diff failed: ${text(r.stderr).trim()}`);
+    throw new DiffFailed(`git diff failed: ${text(r.stderr).trim()}`);
   };
   return withRestoredBase(root, base, path, run);
 }
@@ -705,15 +721,17 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
   // Deleted by a task commit, then recreated: the list shows it against its
   // blob at the merge-base, so the diff does too. The temp file only names the
   // old side; hunks carry no paths.
-  const restored =
-    untracked && gitTry(root, ["rev-parse", "--verify", "--quiet", `${mergeBase}:${gitPath}`]) !== null;
+  // A tree at the base (a directory the task removed, a file now at its path)
+  // is not restored: the list is name-status, which lists blobs only, and
+  // calls it an addition.
+  const restored = untracked && ["100644", "100755", "120000", "160000"].includes(baseMode(root, mergeBase, gitPath));
 
   let raw;
   // The restored path's type change, known from the types (null: same as the base).
   let restoredType = null;
   if (restored) {
     const r = withRestoredBase(root, mergeBase, gitPath, ({ old, newSide, typechange, opaque }) => ({
-      // A gitlink or a tree at the base: nothing to compare, only a type change.
+      // A gitlink at the base: nothing to compare, only a type change.
       raw: opaque ? Buffer.alloc(0) : noIndexDiff(root, old, newSide, deps),
       typechange,
     }));
