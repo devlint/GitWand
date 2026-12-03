@@ -10,7 +10,7 @@ const PREFIX: &str = "GitWand: agent running (pid ";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum LockOutcome {
+pub enum LockOutcome {
     Locked,
     Unlocked,
     AlreadyLockedByOther,
@@ -23,7 +23,7 @@ pub(crate) fn reason(pid: u32) -> String {
 }
 
 /// The pid of a reason of exactly `reason()`'s shape; anything else is not ours.
-fn parse_pid(reason: &str) -> Option<u32> {
+pub(crate) fn parse_pid(reason: &str) -> Option<u32> {
     let digits = reason.strip_prefix(PREFIX)?.strip_suffix(')')?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;

@@ -1,0 +1,502 @@
+// v4 — Dev-server mirror of the Rust task registry and agent lock
+// (`src-tauri/src/worktree/tasks.rs`, `agent_lock.rs`, and the commands of
+// `commands/worktree_tasks.rs`). `$GIT_COMMON_DIR/gitwand/tasks.json` holds one
+// entry per worktree the workspace shows as a task (active) or keeps out of
+// sight (archived). Same rules, same error strings, same file bytes' meaning:
+// held to the Rust side by `tests/parity/worktree-tasks.test.mjs`.
+
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, parse } from "node:path";
+import { devCommonDir, devFindRecord, devListedWorktree } from "./dev-worktree-service.mjs";
+
+const VERSION = 1;
+const MAX_ARCHIVED = 100;
+const STATES = ["active", "archived"];
+const KNOWN = ["id", "path", "name", "state", "createdAt", "archivedAt", "removed", "snapshotId", "dismissedPr"];
+const WINDOWS = process.platform === "win32";
+
+const nowSecs = () => Math.floor(Date.now() / 1000);
+const newId = () => randomUUID().replaceAll("-", "");
+const registryFile = (common) => join(common, "gitwand", "tasks.json");
+
+// ── Paths ───────────────────────────────────────────────────────────────────
+
+/**
+ * Mirror of `tasks::resolve`: symlinks resolved. A folder that is gone is
+ * resolved through its nearest existing ancestor, the missing tail normalized
+ * lexically (`.` dropped, `..` pops).
+ */
+export function devResolveTaskPath(path) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    /* gone: through an ancestor */
+  }
+  const root = parse(path).root;
+  const comps = [...(root ? [root] : []), ...path.slice(root.length).split(/[\\/]+/).filter((c) => c && c !== ".")];
+  for (let n = comps.length - 1; n >= 1; n--) {
+    let base;
+    try {
+      base = realpathSync.native(comps.slice(0, n).reduce((acc, c) => join(acc, c)));
+    } catch {
+      continue;
+    }
+    const tail = [];
+    for (const c of comps.slice(n)) {
+      if (c === "..") {
+        if (tail.pop() === undefined) base = dirname(base);
+      } else tail.push(c);
+    }
+    return tail.reduce((acc, c) => join(acc, c), base);
+  }
+  return path;
+}
+
+/** Mirror of `hooks::strip_verbatim`. */
+function stripVerbatim(p) {
+  if (p.startsWith("\\\\?\\UNC\\")) return `\\\\${p.slice("\\\\?\\UNC\\".length)}`;
+  if (p.startsWith("\\\\?\\") && p[5] === ":") return p.slice(4);
+  return p;
+}
+
+const displayPath = (p) => (WINDOWS ? stripVerbatim(p) : p);
+
+/** Mirror of `record::record_key`. */
+const recordKey = (raw) => (WINDOWS ? stripVerbatim(raw).replaceAll("/", "\\").toLowerCase() : raw);
+const key = (raw) => recordKey(devResolveTaskPath(raw));
+
+// ── File ────────────────────────────────────────────────────────────────────
+
+const isU64 = (v) => Number.isSafeInteger(v) && v >= 0;
+const optional = (v, ok) => v === undefined || v === null || ok(v);
+
+/** One entry as serde reads it: required fields checked, defaults filled. */
+function parseEntry(raw, where) {
+  const bad = () => new Error(`unreadable task registry ${where}: invalid task entry`);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw bad();
+  if (typeof raw.id !== "string" || typeof raw.path !== "string") throw bad();
+  if (!STATES.includes(raw.state) || !isU64(raw.createdAt)) throw bad();
+  if (
+    !optional(raw.name, (v) => typeof v === "string") ||
+    !optional(raw.archivedAt, isU64) ||
+    !optional(raw.snapshotId, (v) => typeof v === "string") ||
+    !optional(raw.dismissedPr, isU64) ||
+    !(raw.removed === undefined || typeof raw.removed === "boolean")
+  ) {
+    throw bad();
+  }
+  const entry = {
+    id: raw.id,
+    path: raw.path,
+    name: raw.name ?? null,
+    state: raw.state,
+    createdAt: raw.createdAt,
+    archivedAt: raw.archivedAt ?? null,
+    removed: raw.removed ?? false,
+    snapshotId: raw.snapshotId ?? null,
+    dismissedPr: raw.dismissedPr ?? null,
+  };
+  // Fields a newer GitWand wrote: kept through a rewrite.
+  for (const [k, v] of Object.entries(raw)) if (!KNOWN.includes(k)) entry[k] = v;
+  return entry;
+}
+
+/** Mirror of `tasks::read`: a missing file is empty; corrupt or unknown version throws. */
+function readDisk(common) {
+  const path = registryFile(common);
+  let text;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    if (e.code === "ENOENT") return { version: VERSION, tasks: [], extra: {} };
+    throw new Error(`cannot read ${path}: ${e.message}`);
+  }
+  let v;
+  try {
+    v = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`unreadable task registry ${path}: ${e.message}`);
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v) || !isU64(v.version)) {
+    throw new Error(`unreadable task registry ${path}: invalid registry`);
+  }
+  if (v.tasks !== undefined && !Array.isArray(v.tasks)) {
+    throw new Error(`unreadable task registry ${path}: invalid registry`);
+  }
+  const tasks = (v.tasks ?? []).map((e) => parseEntry(e, path));
+  if (v.version !== VERSION) {
+    throw new Error(`task registry ${path} has version ${v.version}, this GitWand reads version ${VERSION}`);
+  }
+  const extra = {};
+  for (const [k, val] of Object.entries(v)) if (k !== "version" && k !== "tasks") extra[k] = val;
+  return { version: VERSION, tasks, extra };
+}
+
+/** Mirror of `tasks::write`: atomic temp + rename. */
+function writeDisk(common, disk) {
+  const path = registryFile(common);
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp`;
+  const text = JSON.stringify({ version: disk.version, tasks: disk.tasks, ...disk.extra }, null, 2);
+  try {
+    writeFileSync(tmp, text);
+    renameSync(tmp, path);
+  } catch (e) {
+    // A failed write (disk full) can leave a partial file behind.
+    try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
+    throw new Error(`cannot write ${path}: ${e.message}`);
+  }
+}
+
+/** Mirror of `tasks::load`. */
+export function devTasksLoad(common) {
+  return readDisk(common).tasks;
+}
+
+/** Read-modify-write; writes only when `f` reports a change. */
+function mutate(common, f) {
+  const disk = readDisk(common);
+  const [changed, out] = f(disk.tasks);
+  if (changed) writeDisk(common, disk);
+  return out;
+}
+
+// ── Registry operations ─────────────────────────────────────────────────────
+
+function capArchived(entries) {
+  const archived = entries
+    .map((e, i) => [i, e.archivedAt ?? 0, e.state])
+    .filter(([, , s]) => s === "archived")
+    .map(([i, at]) => [i, at]);
+  if (archived.length <= MAX_ARCHIVED) return;
+  archived.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const drop = new Set(archived.slice(0, archived.length - MAX_ARCHIVED).map(([i]) => i));
+  const kept = entries.filter((_, i) => !drop.has(i));
+  entries.length = 0;
+  entries.push(...kept);
+}
+
+const blank = (path, state, at) => ({
+  id: newId(),
+  path,
+  name: null,
+  state,
+  createdAt: at,
+  archivedAt: state === "archived" ? at : null,
+  removed: false,
+  snapshotId: null,
+  dismissedPr: null,
+});
+
+/** Mirror of `tasks::reconcile` (pure on `entries`). */
+export function devTasksReconcile(entries, listed, now) {
+  const listedKeys = listed.map(key);
+  const known = [];
+  const kept = [];
+  for (const e of entries) {
+    const k = key(e.path);
+    if (e.state === "archived" || listedKeys.includes(k)) {
+      known.push(k);
+      kept.push(e);
+    }
+  }
+  entries.length = 0;
+  entries.push(...kept);
+  listed.forEach((path, i) => {
+    const k = listedKeys[i];
+    if (known.includes(k)) return;
+    known.push(k);
+    entries.push(blank(path, "active", now));
+  });
+  capArchived(entries);
+}
+
+export function devTasksSyncRegistry(common, listed) {
+  return mutate(common, (tasks) => {
+    const before = JSON.stringify(tasks);
+    devTasksReconcile(tasks, listed, nowSecs());
+    // Also write on first sight, so the file exists with its version.
+    const changed = JSON.stringify(tasks) !== before || !existsSync(registryFile(common));
+    return [changed, structuredClone(tasks)];
+  });
+}
+
+function findEntry(tasks, id) {
+  const e = tasks.find((t) => t.id === id);
+  if (!e) throw new Error(`unknown task ${id}`);
+  return e;
+}
+
+export function devTasksRename(common, id, name) {
+  mutate(common, (tasks) => {
+    const e = findEntry(tasks, id);
+    const changed = e.name !== name;
+    e.name = name;
+    return [changed, undefined];
+  });
+}
+
+/**
+ * Archives the entry at `path`; creates an archived one when none exists
+ * (a worktree made before the registry). Mirror of `tasks::archive`.
+ */
+export function devTasksArchiveRemoved(common, path, snapshotId = null, removed = true) {
+  const shown = displayPath(devResolveTaskPath(path));
+  const k = key(shown);
+  mutate(common, (tasks) => {
+    const at = nowSecs();
+    const e = tasks.find((t) => key(t.path) === k);
+    if (e) {
+      e.state = "archived";
+      e.archivedAt = at;
+      e.removed = removed;
+      e.snapshotId = snapshotId;
+    } else {
+      tasks.push({ ...blank(shown, "archived", at), removed, snapshotId });
+    }
+    capArchived(tasks);
+    return [true, undefined];
+  });
+}
+
+/** Hides a still-existing worktree. Mirror of `tasks::archive_id`. */
+export function devTasksArchiveId(common, id) {
+  mutate(common, (tasks) => {
+    const e = findEntry(tasks, id);
+    if (e.state === "archived") return [false, undefined];
+    e.state = "archived";
+    e.archivedAt = nowSecs();
+    capArchived(tasks);
+    return [true, undefined];
+  });
+}
+
+/** Hidden to active. A removed task has no worktree to come back to. */
+export function devTasksRestore(common, id) {
+  mutate(common, (tasks) => {
+    const e = findEntry(tasks, id);
+    if (e.removed) throw new Error("this task's worktree was removed; it cannot be restored");
+    if (e.state === "active") return [false, undefined];
+    e.state = "active";
+    e.archivedAt = null;
+    return [true, undefined];
+  });
+}
+
+export function devTasksForget(common, id) {
+  mutate(common, (tasks) => {
+    const kept = tasks.filter((e) => e.id !== id);
+    const changed = kept.length !== tasks.length;
+    tasks.length = 0;
+    tasks.push(...kept);
+    return [changed, undefined];
+  });
+}
+
+/** Drops the active entry at `path` (a worktree created, then rolled back). */
+export function devTasksForgetActiveAt(common, path) {
+  const k = key(displayPath(devResolveTaskPath(path)));
+  mutate(common, (tasks) => {
+    const kept = tasks.filter((e) => !(e.state === "active" && key(e.path) === k));
+    const changed = kept.length !== tasks.length;
+    tasks.length = 0;
+    tasks.push(...kept);
+    return [changed, undefined];
+  });
+}
+
+/** Drops the archived entries that hold `snapshotId`. */
+export function devTasksForgetSnapshot(common, snapshotId) {
+  mutate(common, (tasks) => {
+    const kept = tasks.filter((e) => e.snapshotId !== snapshotId);
+    const changed = kept.length !== tasks.length;
+    tasks.length = 0;
+    tasks.push(...kept);
+    return [changed, undefined];
+  });
+}
+
+export function devTasksDismissPr(common, id, number) {
+  mutate(common, (tasks) => {
+    const e = findEntry(tasks, id);
+    const changed = e.dismissedPr !== number;
+    e.dismissedPr = number;
+    return [changed, undefined];
+  });
+}
+
+/**
+ * A worktree GitWand just created: a new active entry, replacing any at that
+ * path. Mirror of `tasks::upsert_created`.
+ */
+export function devTasksUpsertCreated(common, path, name = null) {
+  const shown = displayPath(devResolveTaskPath(path));
+  const k = key(shown);
+  mutate(common, (tasks) => {
+    const kept = tasks.filter((e) => key(e.path) !== k);
+    tasks.length = 0;
+    tasks.push(...kept, { ...blank(shown, "active", nowSecs()), name });
+    return [true, undefined];
+  });
+}
+
+// ── Agent lock ──────────────────────────────────────────────────────────────
+
+const PREFIX = "GitWand: agent running (pid ";
+
+/** Mirror of `agent_lock::reason`. */
+export const devLockReason = (pid) => `${PREFIX}${pid})`;
+
+/** The pid of a reason of exactly `devLockReason`'s shape; anything else is not ours. */
+export function devParsePid(reason) {
+  if (typeof reason !== "string" || !reason.startsWith(PREFIX) || !reason.endsWith(")")) return null;
+  const digits = reason.slice(PREFIX.length, -1);
+  if (!/^[0-9]+$/.test(digits)) return null;
+  const n = BigInt(digits);
+  return n <= 0xffffffffn ? Number(n) : null;
+}
+
+/** Signal 0 only checks that the process exists; EPERM means it does. */
+export function devPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+function gitWorktree(root, args, path) {
+  const r = spawnSync("git", ["worktree", ...args, path], { cwd: root, encoding: "utf-8" });
+  if (r.error) throw new Error(`cannot run git: ${r.error.message}`);
+  if (r.status !== 0) throw new Error((r.stderr ?? "").trim());
+}
+
+const lockedOf = (root, path) => {
+  try {
+    return devListedWorktree(root, path).locked;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Mirror of `agent_lock::set`: locks (`active`) or unlocks `worktree` for this
+ * process. Never touches a lock somebody else took, whatever its reason.
+ */
+export function devAgentLock(root, worktree, active, me = process.pid) {
+  let entry;
+  try {
+    entry = devListedWorktree(root, worktree);
+  } catch {
+    return "notLinked";
+  }
+  const mine = entry.locked !== null && devParsePid(entry.locked) === me;
+  if (active) {
+    if (entry.locked !== null) return mine ? "unchanged" : "alreadyLockedByOther";
+    try {
+      gitWorktree(root, ["lock", "--reason", devLockReason(me)], entry.path);
+    } catch (e) {
+      // Another instance may have locked between the read and the lock.
+      const now = lockedOf(root, entry.path);
+      if (now === null) throw e;
+      return devParsePid(now) === me ? "unchanged" : "alreadyLockedByOther";
+    }
+    return "locked";
+  }
+  if (mine) {
+    gitWorktree(root, ["unlock"], entry.path);
+    return "unlocked";
+  }
+  return "unchanged";
+}
+
+/**
+ * Mirror of `agent_lock::cleanup_stale`: lifts the locks of dead GitWand
+ * instances among `listed`. A lock of this very process is left alone.
+ */
+export function devCleanupStaleLocks(root, listed, me = process.pid) {
+  for (const p of listed) {
+    let entry;
+    try {
+      entry = devListedWorktree(root, p);
+    } catch {
+      continue;
+    }
+    const pid = entry.locked === null ? null : devParsePid(entry.locked);
+    if (pid === null) continue;
+    if (pid !== me && !devPidAlive(pid)) {
+      try { gitWorktree(root, ["unlock"], entry.path); } catch { /* best effort */ }
+    }
+  }
+}
+
+// ── Commands ────────────────────────────────────────────────────────────────
+
+/** `origin/HEAD`'s target without the remote (`origin/main` -> `main`). */
+function defaultBranch(root) {
+  const r = spawnSync("git", ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], { cwd: root, encoding: "utf-8" });
+  if (r.status !== 0) return null;
+  const text = r.stdout.trim();
+  const i = text.indexOf("/");
+  if (i < 0) return null;
+  const name = text.slice(i + 1);
+  return name ? name : null;
+}
+
+function canonicalRoot(cwd) {
+  const c = String(cwd ?? "").trim();
+  if (!c) throw new Error("invalid cwd: empty");
+  return devResolveTaskPath(c);
+}
+
+/** Mirror of `tasks_sync`. */
+export function devTasksSync(cwd, listed) {
+  const root = canonicalRoot(cwd);
+  const common = devCommonDir(root);
+  const paths = (listed ?? []).map(String);
+  devCleanupStaleLocks(root, paths);
+  const owned = paths.filter((p) => devFindRecord(common, p) !== null);
+  let tasks = [];
+  let readonlyError = null;
+  try {
+    tasks = devTasksSyncRegistry(common, paths);
+  } catch (e) {
+    readonlyError = e.message;
+  }
+  return { tasks, owned, defaultBranch: defaultBranch(root), commonDir: common, readonlyError };
+}
+
+const withCommon = (cwd, f) => f(devCommonDir(canonicalRoot(cwd)));
+
+/** Mirror of `task_rename`: a blank name clears it. */
+export function devTaskRename(cwd, id, name) {
+  const n = typeof name === "string" && name.trim() !== "" ? name.trim() : null;
+  withCommon(cwd, (c) => devTasksRename(c, String(id), n));
+}
+
+/** Mirror of `task_archive`. */
+export const devTaskArchive = (cwd, id) => withCommon(cwd, (c) => devTasksArchiveId(c, String(id)));
+
+/** Mirror of `task_restore`. */
+export const devTaskRestore = (cwd, id) => withCommon(cwd, (c) => devTasksRestore(c, String(id)));
+
+/** Mirror of `task_forget`. */
+export const devTaskForget = (cwd, id) => withCommon(cwd, (c) => devTasksForget(c, String(id)));
+
+/** Mirror of `task_dismiss_pr`. */
+export function devTaskDismissPr(cwd, id, number) {
+  if (!isU64(number)) throw new Error("invalid number: expected a non-negative integer");
+  withCommon(cwd, (c) => devTasksDismissPr(c, String(id), number));
+}
+
+/** Mirror of `worktree_agent_lock`. */
+export function devWorktreeAgentLock(cwd, path, active, me = process.pid) {
+  const root = canonicalRoot(cwd);
+  const p = String(path ?? "").trim();
+  if (!p) throw new Error("invalid path: empty");
+  return devAgentLock(root, p, active === true, me);
+}

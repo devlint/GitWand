@@ -20,6 +20,12 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
+import {
+  devTasksArchiveRemoved,
+  devTasksForgetActiveAt,
+  devTasksForgetSnapshot,
+  devTasksUpsertCreated,
+} from "./dev-worktree-tasks.mjs";
 
 export const FETCH_TIMEOUT_MS = 20_000;
 export const URL_TIMEOUT_MS = 10_000;
@@ -336,8 +342,8 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
   }
   path = real(path);
   const createdAt = nowSecs();
+  const common = devCommonDir(main);
   try {
-    const common = devCommonDir(main);
     devUpsertRecord(common, {
       path,
       branch,
@@ -357,7 +363,14 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
     if (!checkout) try { git(main, ["branch", "-D", branch]); } catch { /* best effort */ }
     throw e;
   }
+  // The registry is the workspace's view of the worktree; a failure there
+  // (a newer or damaged file) must not undo a worktree that exists.
   const warnings = devApplyInclude(main, path, settings.include);
+  try {
+    devTasksUpsertCreated(common, path, String(req.name).trim());
+  } catch (e) {
+    warnings.push({ path: "tasks.json", reason: "registry", detail: `task registry not updated: ${e.message}` });
+  }
   return {
     path,
     branch,
@@ -620,6 +633,13 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
       outcome.warnings.push(`record kept: ${e.message}`);
     }
   }
+  // The registry keeps the task as archived, with the snapshot to restore it
+  // from. A failure there never fails a removal that happened.
+  try {
+    devTasksArchiveRemoved(common, path, typeof opts.snapshotId === "string" ? opts.snapshotId : null, true);
+  } catch (e) {
+    outcome.warnings.push(`task registry not updated: ${e.message}`);
+  }
   return outcome;
 }
 
@@ -861,7 +881,18 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
     gitOk(main, ["worktree", "prune"]);
     gitOk(main, ["branch", "-D", branch]);
     saveRecords(common, devLoadRecords(common).filter((r) => real(r.path) !== real(created.path)));
+    // The entry `devCreateWorktree` added; the archived one that holds the
+    // snapshot stays, so the user can retry.
+    try { devTasksForgetActiveAt(common, created.path); } catch { /* best effort */ }
     throw new Error(`The snapshot could not be restored: ${e.message}`);
+  }
+  // The task comes back under the name it had; the archived entry that held
+  // this snapshot is replaced by the new one.
+  try {
+    devTasksUpsertCreated(common, created.path, wanted);
+    devTasksForgetSnapshot(common, id);
+  } catch (e) {
+    created.warnings.push({ path: "tasks.json", reason: "registry", detail: `task registry not updated: ${e.message}` });
   }
   return { ...created, base: { base_ref: baseRef, commit: baseCommit, fetched_at: null, fallback_reason: null, fallback_detail: null } };
 }

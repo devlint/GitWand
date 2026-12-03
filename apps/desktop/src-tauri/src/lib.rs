@@ -2103,3 +2103,34 @@ mod command_parity_tests {
         assert!(err.contains("branch"), "error names the missing arg: {err}");
     }
 }
+
+/// Parity entry point for `tasks_sync`. `tasks.json` is rewritten, so the
+/// parity test drives two independent fixture repos with the same seed file.
+pub fn tasks_sync_parity(
+    cwd: String,
+    listed: Vec<String>,
+) -> Result<commands::worktree_tasks::TasksSnapshot, String> {
+    tauri::async_runtime::block_on(commands::worktree_tasks::tasks_sync(cwd, listed))
+}
+
+/// Parity entry point for `worktree_agent_lock`. The lock reason carries the
+/// pid of the calling process, so the test normalizes it.
+pub fn worktree_agent_lock_parity(
+    cwd: String,
+    path: String,
+    active: bool,
+) -> Result<worktree::agent_lock::LockOutcome, String> {
+    tauri::async_runtime::block_on(commands::worktree_tasks::worktree_agent_lock(
+        cwd, path, active,
+    ))
+}
+
+/// Parity entry point for `agent_lock::reason`.
+pub fn agent_lock_reason_parity(pid: u32) -> String {
+    worktree::agent_lock::reason(pid)
+}
+
+/// Parity entry point for `agent_lock::parse_pid`.
+pub fn agent_lock_parse_pid_parity(reason: &str) -> Option<u32> {
+    worktree::agent_lock::parse_pid(reason)
+}
