@@ -8,6 +8,7 @@ const dict: Record<WorkspaceKey, string> = {
   "preview.sessionsWarningOther": "将关闭 {0} 个终端会话。",
   "preview.reload": "关闭并重新加载",
   "task.listEmpty": "未列出任何工作树",
+  "task.registryError": "无法读取任务：{0}",
   tasks: "任务",
   modes: "模式",
   modeSession: "会话",

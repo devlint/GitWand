@@ -1,10 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { ref, nextTick } from "vue";
 import type { WorktreeEntry } from "../../utils/backend";
+import type { TasksSnapshot, TaskEntry } from "../../utils/backend-tasks";
 import {
   createTasks,
   tasksFromWorktrees,
   fallbackTask,
+  taskGroup,
   resolveSelection,
   goneTasks,
   SELECTED_TASK_KEY,
@@ -42,6 +44,9 @@ function setup(
   listing: Record<string, WorktreeEntry[] | Error>,
   stored?: string,
   withSessions: string[] = [],
+  sync: (repoPath: string, listed: string[]) => Promise<TasksSnapshot> = async () => {
+    throw new Error("no registry");
+  },
 ) {
   const storage = memoryStorage();
   if (stored) storage.map.set(SELECTED_TASK_KEY, stored);
@@ -54,10 +59,30 @@ function setup(
   const disposeScope = vi.fn(async (_p: string) => {});
   const sessions = new Set(withSessions);
   const hasSessions = (p: string) => sessions.has(p);
-  const tasks = createTasks({ repos: reposRef, list, disposeScope, hasSessions, storage, emptyMessage: () => "EMPTY" });
-  return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions };
+  const report = vi.fn((_text: string) => {});
+  const syncSpy = vi.fn(sync);
+  const registry = {
+    rename: vi.fn(async (_cwd: string, _id: string, _name: string | null) => {}),
+    archive: vi.fn(async (_cwd: string, _id: string) => {}),
+    restore: vi.fn(async (_cwd: string, _id: string) => {}),
+    forget: vi.fn(async (_cwd: string, _id: string) => {}),
+    dismissPr: vi.fn(async (_cwd: string, _id: string, _n: number) => {}),
+  };
+  const tasks = createTasks({
+    repos: reposRef,
+    list,
+    disposeScope,
+    hasSessions,
+    storage,
+    emptyMessage: () => "EMPTY",
+    sync: syncSpy,
+    report,
+    registry,
+  });
+  return { tasks, repos: reposRef, list, disposeScope, storage, listing, sessions, report, syncSpy, registry };
 }
 
+const noRegistry = { rename: async () => {}, archive: async () => {}, restore: async () => {}, forget: async () => {}, dismissPr: async () => {} };
 const paths = (g: TaskGroup) => g.tasks.map((t) => t.path);
 
 describe("pure helpers", () => {
@@ -82,8 +107,8 @@ describe("pure helpers", () => {
 
   it("resolveSelection and goneTasks", () => {
     const g: TaskGroup[] = [
-      { repoPath: "/a", name: "a", tasks: [fallbackTask("/a", null)] },
-      { repoPath: "/b", name: "b", tasks: [fallbackTask("/b", null)] },
+      taskGroup("/a", "a", [fallbackTask("/a", null)]),
+      taskGroup("/b", "b", [fallbackTask("/b", null)]),
     ];
     expect(resolveSelection(g, "/b", null)).toBe("/b");
     expect(resolveSelection(g, "/x", "/b")).toBe("/b");
@@ -277,6 +302,10 @@ describe("createTasks", () => {
       hasSessions: () => false,
       storage,
       emptyMessage: () => "EMPTY",
+      sync: async () => {
+        throw new Error("no registry");
+      },
+      registry: noRegistry,
     });
     const first = tasks.refresh("/r");
     await tasks.refresh("/r");
@@ -300,6 +329,10 @@ describe("createTasks", () => {
         hasSessions: () => false,
         storage: memoryStorage(),
         emptyMessage: () => "EMPTY",
+        sync: async () => {
+          throw new Error("no registry");
+        },
+        registry: noRegistry,
       });
       return { tasks, calls, repos: reposRef };
     }
@@ -578,6 +611,10 @@ describe("createTasks", () => {
       hasSessions: () => false,
       storage,
       emptyMessage: () => "EMPTY",
+      sync: async () => {
+        throw new Error("no registry");
+      },
+      registry: noRegistry,
     });
     const first = tasks.refresh("/r");
     await tasks.refresh("/r");
@@ -605,5 +642,150 @@ describe("createTasks", () => {
     await tasks.refreshAll();
     tasks.select("/a");
     expect(storage.setItem.mock.calls.every((c) => c[0] !== "gitwand-open-tabs")).toBe(true);
+  });
+});
+
+function reg(path: string, over: Partial<TaskEntry> = {}): TaskEntry {
+  return {
+    id: `id-${path}`,
+    path,
+    name: null,
+    state: "active",
+    createdAt: 1,
+    archivedAt: null,
+    removed: false,
+    snapshotId: null,
+    dismissedPr: null,
+    ...over,
+  };
+}
+
+function snap(entries: TaskEntry[], over: Partial<TasksSnapshot> = {}): TasksSnapshot {
+  return { tasks: entries, owned: [], defaultBranch: "main", commonDir: "/common", readonlyError: null, ...over };
+}
+
+describe("registry", () => {
+  const repos = [{ path: "/r", name: "r" }];
+  const listing = { "/r": [entry("/r", { is_main: true, branch: "main" }), entry("/r-wt", { branch: "x" })] };
+
+  it("names_from_the_registry_show_on_tasks", async () => {
+    const { tasks, syncSpy } = setup(repos, listing, undefined, [], async () =>
+      snap([reg("/r"), reg("/r-wt", { name: "Fix login" })], { owned: ["/r-wt/"] }),
+    );
+    await tasks.refreshAll();
+    expect(syncSpy).toHaveBeenCalledWith("/r", ["/r", "/r-wt"]);
+    const g = tasks.groups.value[0];
+    expect(g.tasks.map((t) => [t.id, t.name, t.owned])).toEqual([
+      ["id-/r", null, false],
+      ["id-/r-wt", "Fix login", true],
+    ]);
+    expect(g.defaultBranch).toBe("main");
+    expect(g.registryError).toBeNull();
+  });
+
+  it("archived_entries_are_left_out_of_tasks_and_listed_in_archived", async () => {
+    const { tasks } = setup(repos, listing, undefined, [], async () =>
+      snap([
+        reg("/r"),
+        reg("/r-wt", { state: "archived", archivedAt: 9, name: "Old", snapshotId: "s1" }),
+        reg("/gone", { state: "archived", archivedAt: 5, removed: true }),
+      ]),
+    );
+    await tasks.refreshAll();
+    const g = tasks.groups.value[0];
+    expect(paths(g)).toEqual(["/r"]);
+    expect(g.archived).toEqual([
+      { id: "id-/r-wt", path: "/r-wt", name: "Old", archivedAt: 9, removed: false, snapshotId: "s1" },
+      { id: "id-/gone", path: "/gone", name: null, archivedAt: 5, removed: true, snapshotId: null },
+    ]);
+  });
+
+  it("sync_failure_falls_back_to_the_listing_with_one_error", async () => {
+    const { tasks, report } = setup(repos, listing, undefined, [], async () => {
+      throw new Error("disk full");
+    });
+    await tasks.refresh("/r");
+    await tasks.refresh("/r");
+    const g = tasks.groups.value[0];
+    expect(paths(g)).toEqual(["/r", "/r-wt"]);
+    expect(g.tasks.every((t) => t.id === null && t.name === null)).toBe(true);
+    expect(g.registryError).toBe("disk full");
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0]).toContain("disk full");
+
+    const ro = setup(repos, listing, undefined, [], async () => snap([reg("/r")], { readonlyError: "read-only" }));
+    await ro.tasks.refresh("/r");
+    expect(ro.tasks.groups.value[0].tasks.every((t) => t.id === null)).toBe(true);
+    expect(ro.tasks.groups.value[0].registryError).toBe("read-only");
+  });
+
+  it("selection_survives_by_id_and_reads_an_old_path_value", async () => {
+    const sync = async () => snap([reg("/r"), reg("/r-wt")]);
+    const byId = setup(repos, listing, "id-/r-wt", [], sync);
+    await byId.tasks.refreshAll();
+    expect(byId.tasks.selected.value?.path).toBe("/r-wt");
+
+    const byPath = setup(repos, listing, "/r-wt", [], sync);
+    await byPath.tasks.refreshAll();
+    expect(byPath.tasks.selected.value?.path).toBe("/r-wt");
+    // Re-stored as the id.
+    expect(byPath.storage.map.get(SELECTED_TASK_KEY)).toBe("id-/r-wt");
+  });
+
+  it("only_one_group_per_repository_shows_the_archive", async () => {
+    const s = setup(
+      [
+        { path: "/r-wt", name: "wt" },
+        { path: "/r", name: "r" },
+        { path: "/other", name: "other" },
+      ],
+      {
+        "/r": [entry("/r", { is_main: true }), entry("/r-wt")],
+        "/r-wt": [entry("/r", { is_main: true }), entry("/r-wt")],
+        "/other": [entry("/other", { is_main: true })],
+      },
+      undefined,
+      [],
+      async (repo) =>
+        repo === "/other"
+          ? snap([reg("/other")], { commonDir: "/other/.git" })
+          : snap([reg("/r"), reg("/r-wt")], { commonDir: "/r/.git" }),
+    );
+    await s.tasks.refreshAll();
+    const shows = Object.fromEntries(s.tasks.groups.value.map((g) => [g.repoPath, g.showsArchive]));
+    expect(shows).toEqual({ "/r-wt": false, "/r": true, "/other": true });
+
+    // Main checkout not open: the first group of that repository.
+    s.repos.value = [
+      { path: "/r-wt", name: "wt" },
+      { path: "/other", name: "other" },
+    ];
+    await nextTick();
+    expect(s.tasks.groups.value.map((g) => g.showsArchive)).toEqual([true, true]);
+  });
+
+  it("rename_calls_task_rename_then_refreshes", async () => {
+    let name: string | null = null;
+    const calls: string[] = [];
+    const s = setup(repos, listing, undefined, [], async () => {
+      calls.push("sync");
+      return snap([reg("/r"), reg("/r-wt", { name })]);
+    });
+    await s.tasks.refreshAll();
+    s.registry.rename.mockImplementation(async (_c, _i, n) => {
+      calls.push("rename");
+      name = n;
+    });
+    await s.tasks.rename(s.tasks.groups.value[0].tasks[1], "Better");
+    expect(s.registry.rename).toHaveBeenCalledWith("/r", "id-/r-wt", "Better");
+    expect(calls).toEqual(["sync", "rename", "sync"]);
+    expect(s.tasks.groups.value[0].tasks[1].name).toBe("Better");
+  });
+
+  it("mutations are no-ops without a registry id", async () => {
+    const s = setup(repos, listing);
+    await s.tasks.refreshAll();
+    await s.tasks.rename(s.tasks.groups.value[0].tasks[0], "x");
+    expect(s.registry.rename).not.toHaveBeenCalled();
   });
 });

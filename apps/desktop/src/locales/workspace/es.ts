@@ -8,6 +8,7 @@ const dict: Record<WorkspaceKey, string> = {
   "preview.sessionsWarningOther": "Se cerrarán {0} sesiones de terminal.",
   "preview.reload": "Cerrar las sesiones y recargar",
   "task.listEmpty": "Ningún worktree listado",
+  "task.registryError": "No se pudieron leer las tareas: {0}",
   tasks: "Tareas",
   modes: "Modos",
   modeSession: "Sesión",

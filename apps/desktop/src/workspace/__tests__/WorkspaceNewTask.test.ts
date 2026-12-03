@@ -39,6 +39,15 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     worktreeUrl: vi.fn(async () => null),
   };
 });
+vi.mock("../../utils/backend-tasks", () => ({
+  tasksSync: vi.fn(async () => ({ tasks: [], owned: [], defaultBranch: null, commonDir: "", readonlyError: null })),
+  taskRename: vi.fn(async () => {}),
+  taskArchive: vi.fn(async () => {}),
+  taskRestore: vi.fn(async () => {}),
+  taskForget: vi.fn(async () => {}),
+  taskDismissPr: vi.fn(async () => {}),
+  worktreeAgentLock: vi.fn(async () => "unchanged"),
+}));
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { computed, nextTick, ref, shallowRef } from "vue";
 import { usePermissionUi } from "../usePermissionUi";
 import type { PendingRequest } from "../usePermissionRequests";
-import type { TaskGroup } from "../useTasks";
+import { taskGroup, type TaskGroup } from "../useTasks";
 
 const req = (id: string, scope: string | null, tabId: number | null, receivedAt = 1): PendingRequest => ({
   requestId: id,
@@ -21,12 +21,15 @@ const task = (repoPath: string, path: string, branch: string) => ({
   isMain: path === repoPath,
   isLocked: false,
   error: null,
+  id: null,
+  name: null,
+  owned: false,
 });
 
 /** Two repositories; the worktree `/shared` is listed under both. */
 const GROUPS: TaskGroup[] = [
-  { repoPath: "/r1", name: "r1", tasks: [task("/r1", "/r1", "main"), task("/r1", "/shared", "shared")] },
-  { repoPath: "/r2", name: "r2", tasks: [task("/r2", "/r2", "main"), task("/r2", "/shared", "shared")] },
+  taskGroup("/r1", "r1", [task("/r1", "/r1", "main"), task("/r1", "/shared", "shared")]),
+  taskGroup("/r2", "r2", [task("/r2", "/r2", "main"), task("/r2", "/shared", "shared")]),
 ];
 
 function setup(initial: PendingRequest[]) {

@@ -46,7 +46,7 @@ import { useNewTask } from "./useNewTask";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { samePath } from "./paths";
-import { useTasks, type TaskGroup } from "./useTasks";
+import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
@@ -86,7 +86,7 @@ const noRepo = computed(() => repoTabs.tabs.value.length === 0);
  */
 const sidebarGroups = computed<TaskGroup[]>(() =>
   repoTabs.tabs.value.map(
-    (r) => groups.value.find((g) => g.repoPath === r.path) ?? { repoPath: r.path, name: r.name, tasks: [] },
+    (r) => groups.value.find((g) => g.repoPath === r.path) ?? taskGroup(r.path, r.name, []),
   ),
 );
 const loadingRepos = computed(() =>
@@ -170,6 +170,8 @@ function reportError(text: string) {
 function dismissError(text: string) {
   errorLines.value = errorLines.value.filter((e) => e !== text);
 }
+setTasksReport(reportError);
+onBeforeUnmount(() => setTasksReport(null));
 const errorText = (err: unknown) => (err as { message?: string })?.message ?? String(err);
 const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   claude: () => t("terminal.menuClaude"),

@@ -15,6 +15,7 @@ const en = {
   "preview.sessionsWarningOther": "{0} terminal sessions will be closed.",
   "preview.reload": "Close sessions and reload",
   "task.listEmpty": "No worktree listed",
+  "task.registryError": "Tasks could not be read: {0}",
   tasks: "Tasks",
   modes: "Modes",
   modeSession: "Session",

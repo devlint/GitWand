@@ -2,14 +2,14 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
 import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
-import type { Task, TaskGroup } from "../useTasks";
+import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 
 const task = (path: string) => ({ path }) as unknown as Task;
 const groups: TaskGroup[] = [
-  { repoPath: "/r1", name: "r1", tasks: [task("a"), task("b")] },
-  { repoPath: "/r2", name: "r2", tasks: [task("c")] },
+  taskGroup("/r1", "r1", [task("a"), task("b")]),
+  taskGroup("/r2", "r2", [task("c")]),
 ];
 
 describe("resolveTaskShortcut", () => {
@@ -51,8 +51,8 @@ describe("adjacentTask", () => {
 
   // A worktree two open repositories list has a row in each: every row is reached.
   const shared: TaskGroup[] = [
-    { repoPath: "/r1", name: "r1", tasks: [task("/r1"), task("F")] },
-    { repoPath: "/r2", name: "r2", tasks: [task("/r2"), task("F")] },
+    taskGroup("/r1", "r1", [task("/r1"), task("F")]),
+    taskGroup("/r2", "r2", [task("/r2"), task("F")]),
   ];
   const walk = (dir: "next" | "prev") => {
     const seen = [];

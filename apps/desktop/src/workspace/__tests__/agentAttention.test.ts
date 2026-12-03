@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { notificationFor, trayTasks } from "../agentAttention";
 import type { SessionSummary } from "../taskSummary";
-import type { Task, TaskGroup } from "../useTasks";
+import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import type { AgentStatus } from "../../utils/agentStatus";
 
 const hook = (prev: AgentStatus, next: AgentStatus) => ({ prev, next, source: "hook" as const });
@@ -36,6 +36,9 @@ describe("trayTasks", () => {
     isMain: false,
     isLocked: false,
     error: null,
+    id: null,
+    name: null,
+    owned: false,
   });
   const sum = (status: SessionSummary["status"], since: number, tabId: number): SessionSummary => ({
     live: 1,
@@ -46,8 +49,8 @@ describe("trayTasks", () => {
     tabId,
   });
   const groups: TaskGroup[] = [
-    { repoPath: "/r", name: "GitWand", tasks: [mk("/r", "a"), mk("/r", "b"), mk("/r", "c"), mk("/r", "d")] },
-    { repoPath: "/r2", name: "Other", tasks: [mk("/r2", "d")] },
+    taskGroup("/r", "GitWand", [mk("/r", "a"), mk("/r", "b"), mk("/r", "c"), mk("/r", "d")]),
+    taskGroup("/r2", "Other", [mk("/r2", "d")]),
   ];
   const sums: Record<string, SessionSummary> = {
     "/wt/a": sum("idle", 1, 1),
