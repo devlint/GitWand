@@ -161,6 +161,29 @@ describe("TaskRow name and actions", () => {
     expect(events).toEqual([["rename", "Export to PDF"], ["rename", null]]);
   });
 
+  it("leaving the rename field saves what was typed", async () => {
+    const events = render(task());
+    await openMenu();
+    items()[0].click();
+    await nextTick();
+    const input = q<HTMLInputElement>(".ws-row__rename")!;
+    input.value = "Export to PDF";
+    input.dispatchEvent(new Event("input"));
+    input.dispatchEvent(new FocusEvent("blur"));
+    await nextTick();
+    expect(events).toEqual([["rename", "Export to PDF"]]);
+    expect(q(".ws-row__rename")).toBeNull();
+  });
+
+  it("the actions button has room of its own at the row's end", () => {
+    render(task());
+    expect(q(".ws-row-wrap")!.classList.contains("ws-row-wrap--actions")).toBe(true);
+    app!.unmount();
+    host.remove();
+    render(task({ id: null }));
+    expect(q(".ws-row-wrap")!.classList.contains("ws-row-wrap--actions")).toBe(false);
+  });
+
   it("archive emits archive", async () => {
     const events = render(task());
     await openMenu();

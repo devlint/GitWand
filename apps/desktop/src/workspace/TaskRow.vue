@@ -164,6 +164,7 @@ function chooseArchive() {
 }
 
 // ─── Rename: an inline field in place of the row ─────────────────────
+// Enter or leaving the field saves what was typed (empty clears the name); Escape cancels.
 const renaming = ref(false);
 const draft = ref("");
 const renameInput = useTemplateRef<HTMLInputElement>("renameInput");
@@ -204,7 +205,7 @@ function onRenameKey(e: KeyboardEvent) {
 <template>
   <div
     class="ws-row-wrap"
-    :class="{ 'ws-row-wrap--open': menuOpen, 'ws-row-wrap--selected': selected }"
+    :class="{ 'ws-row-wrap--open': menuOpen, 'ws-row-wrap--selected': selected, 'ws-row-wrap--actions': hasActions }"
     @contextmenu="onContextMenu"
   >
     <input
@@ -219,7 +220,7 @@ function onRenameKey(e: KeyboardEvent) {
       :aria-label="tw('row.rename')"
       :placeholder="tw('row.renamePlaceholder')"
       @keydown="onRenameKey"
-      @blur="endRename(false)"
+      @blur="endRename(true)"
     />
     <button
       v-else
@@ -338,7 +339,11 @@ function onRenameKey(e: KeyboardEvent) {
   font-size: var(--font-size-xs);
   color: var(--color-text-subtle);
 }
-/* Over the row's right edge: shown on hover, on focus, while its menu is open. */
+/* The "…" button's room at the row's end, so it never covers the live count or the unread dot. */
+.ws-row-wrap--actions .ws-row {
+  padding-inline-end: calc(22px + var(--space-2));
+}
+/* In the room above: shown on hover, on focus, while its menu is open. */
 .ws-row__more {
   position: absolute;
   right: var(--space-1);

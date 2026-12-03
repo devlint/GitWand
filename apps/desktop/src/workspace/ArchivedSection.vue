@@ -28,6 +28,8 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const open = ref(false);
 const listId = useId();
+/** The id of an item's name: its buttons are described by it. */
+const nameId = (a: ArchivedTask) => `${listId}-${a.id}`;
 
 function nameOf(a: ArchivedTask): string {
   if (a.name) return a.name;
@@ -77,7 +79,7 @@ function problemOf(a: ArchivedTask): string | null {
     <ul v-if="open" :id="listId" class="ws-archived__list">
       <li v-for="a in archived" :key="a.id" class="ws-archived__item" :data-archived="a.id">
         <span class="ws-archived__text">
-          <span class="ws-archived__name">{{ nameOf(a) }}</span>
+          <span :id="nameId(a)" class="ws-archived__name">{{ nameOf(a) }}</span>
           <span class="ws-archived__date">{{ problemOf(a) ?? dateOf(a) }}</span>
         </span>
         <button
@@ -85,6 +87,7 @@ function problemOf(a: ArchivedTask): string | null {
           type="button"
           class="btn btn--ghost btn--xs"
           :disabled="busy.has(a.id)"
+          :aria-describedby="nameId(a)"
           @click="emit('restore', a)"
         >
           {{ tw("archived.restore") }}
@@ -94,6 +97,7 @@ function problemOf(a: ArchivedTask): string | null {
           type="button"
           class="btn btn--ghost btn--xs"
           :disabled="busy.has(a.id)"
+          :aria-describedby="nameId(a)"
           @click="emit('forget', a)"
         >
           {{ tw("archived.forget") }}

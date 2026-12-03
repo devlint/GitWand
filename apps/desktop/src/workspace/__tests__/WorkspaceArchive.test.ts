@@ -262,6 +262,8 @@ describe("WorkspaceShell — archive and restore", () => {
     await settle();
     expect(row(X)).toBeNull();
     expect(selectedPath()).toBe("/r1");
+    // No session is left under the removed task's path.
+    expect(useTerminalSessions().activeTabId(X)).toBeNull();
     // Closed with `done`: no lock set again.
     expect(worktreeAgentLock).toHaveBeenCalledTimes(1);
 

@@ -136,7 +136,14 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
         });
         if (!ok) return;
       }
-      await deps.disposeScope(task.path);
+      // Sessions first, then the registry. Sessions that could not be closed
+      // leave the task as it is: it is not hidden with sessions still running.
+      try {
+        await deps.disposeScope(task.path);
+      } catch (e) {
+        deps.report(tw("task.actionFailed", message(e)));
+        return;
+      }
       await deps.tasks.archiveHidden(task);
     } finally {
       archiving = false;
@@ -148,6 +155,13 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     const target = removal.value;
     removal.value = null;
     if (!target) return;
+    // The teardown tab (and anything opened meanwhile) has no row left to show it.
+    // Only on success: after a failed teardown the dialog stays and "Open the log" needs it.
+    try {
+      await deps.disposeScope(target.path);
+    } catch (e) {
+      console.warn("[workspace] could not close the removed task's sessions:", e);
+    }
     await refreshRepository(target.repoPath);
     const group = deps.groups.value.find((g) => g.repoPath === target.repoPath);
     const main = group?.tasks.find((t) => t.isMain) ?? group?.tasks[0];
@@ -177,9 +191,11 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     try {
       if (!a.removed) {
         await deps.tasks.restore(group, a);
-        // Still archived: the registry refused (reported in the shell), e.g. its worktree is gone.
+        // Still archived: the registry refused (reported in the shell), e.g. its
+        // worktree is gone. A listing that could not read the registry back (or
+        // a group gone) says nothing either way: not a success.
         const now = deps.groups.value.find((g) => g.repoPath === group.repoPath);
-        if (now?.archived.some((x) => x.id === a.id)) withId(failed, a.id, true);
+        if (!now || now.registryError !== null || now.archived.some((x) => x.id === a.id)) withId(failed, a.id, true);
         return;
       }
       let result: Awaited<ReturnType<TaskArchiveDeps["restoreSnapshot"]>>;

@@ -99,7 +99,8 @@ describe("useTaskArchive", () => {
     calls.length = 0;
     await archive.removalDone();
     expect(archive.removal.value).toBeNull();
-    expect(calls).toEqual(["refresh /r", "select /r"]);
+    // The teardown tab has no row left: the removed task's scope is closed.
+    expect(calls).toEqual(["dispose /r.worktrees/fix", "refresh /r", "select /r"]);
   });
 
   it("the dialog closed without removing: our lock is set again while an agent still runs", async () => {
@@ -158,6 +159,26 @@ describe("useTaskArchive", () => {
     });
     await archive.archive(foreign);
     expect(calls).toEqual([`confirm ${tw("archive.closesSessions", 1)}`]);
+  });
+
+  it("a foreign task whose sessions cannot be closed is reported and not hidden", async () => {
+    const foreign = task({ owned: false });
+    const { archive, calls, deps } = setup({ groups: [group([MAIN, foreign])] });
+    vi.mocked(deps.disposeScope).mockRejectedValue(new Error("pty stuck"));
+    await archive.archive(foreign);
+    expect(calls).toEqual([`report ${tw("task.actionFailed", "pty stuck")}`]);
+    expect(deps.tasks.archiveHidden).not.toHaveBeenCalled();
+  });
+
+  it("a hidden task's restore whose listing cannot read the registry back is not a success", async () => {
+    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: null, archivedAt: 1, removed: false, snapshotId: null };
+    const g = group([MAIN], [hidden]);
+    const { archive, deps, groups } = setup({ groups: [g] });
+    vi.mocked(deps.tasks.restore).mockImplementation(async () => {
+      groups.value = [{ ...groups.value[0], archived: [], registryError: "unreadable" }];
+    });
+    await archive.restore(g, hidden);
+    expect(archive.failed.value.has("h")).toBe(true);
   });
 
   it("archiving_a_foreign_task_without_sessions_hides_it_at_once", async () => {

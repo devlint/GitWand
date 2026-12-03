@@ -65,6 +65,12 @@ describe("ArchivedSection", () => {
       const buttons = [...item(id).querySelectorAll("button")].map((b) => b.textContent?.trim());
       expect(buttons).toEqual([tw("archived.restore")]);
     }
+    // Each button is described by its task's name.
+    for (const id of ["h", "d", "g"]) {
+      const name = item(id).querySelector(".ws-archived__name")!;
+      expect(name.id).not.toBe("");
+      expect(item(id).querySelector("button")!.getAttribute("aria-describedby")).toBe(name.id);
+    }
     item("h").querySelector("button")!.click();
     item("d").querySelector("button")!.click();
     expect(events).toEqual([["restore", "h"], ["restore", "d"]]);
