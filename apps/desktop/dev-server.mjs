@@ -339,11 +339,16 @@ function devParseDiffHunks(core, text) {
   return { hunks, status };
 }
 
-/** Rust `str::lines()`: split on `\n`, drop one trailing empty line, strip `\r`. */
+/**
+ * Rust `str::lines()`: split on `\n`, drop one trailing empty line, strip the
+ * `\r` of a `\r\n` — not of an unterminated last line, which keeps it.
+ */
 function rustLines(s) {
   const parts = s.split("\n");
-  if (parts.length && parts[parts.length - 1] === "") parts.pop();
-  return parts.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  const terminated = parts[parts.length - 1] === "";
+  if (terminated) parts.pop();
+  const last = parts.length - 1;
+  return parts.map((l, i) => (l.endsWith("\r") && (i < last || terminated) ? l.slice(0, -1) : l));
 }
 
 /**

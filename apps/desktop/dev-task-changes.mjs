@@ -32,9 +32,9 @@ const text = (buf) => buf.toString("utf-8");
 const GIT = resolveBin("git");
 
 /** No output cap, like the Rust side: a status over a big repo passes 1 MB. */
-function spawnGit(root, args) {
+function spawnGit(root, args, label = `git ${args[0] ?? ""}`) {
   const r = spawnSync(GIT, args, { cwd: root, maxBuffer: Infinity });
-  if (r.error) throw new Error(`git ${args[0] ?? ""}: ${r.error.message}`);
+  if (r.error) throw new Error(`${label}: ${r.error.message}`);
   return r;
 }
 
@@ -531,7 +531,7 @@ function noIndexDiff(root, oldSide, newSide, deps) {
     "--",
     oldSide,
     newSide,
-  ]);
+  ], "git diff");
   const failed = r.status === 0 ? false : r.status === 1 ? r.stdout.length === 0 && r.stderr.length > 0 : true;
   if (failed) throw new Error(`git diff failed: ${text(r.stderr).trim()}`);
   return r.stdout;
