@@ -59,29 +59,52 @@ pub(crate) struct TaskChanges {
     pub(crate) reason: Option<String>,
 }
 
-fn git_raw(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+/// Runs git: `Err` when it cannot be spawned, `Ok(None)` when it exits
+/// non-zero (an absent ref or config key: a normal answer), `Ok(Some(stdout))`.
+fn git_try(root: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, String> {
     let out = crate::git::git_cmd()
         .args(args)
         .current_dir(root)
         .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
+        .map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or("")))?;
+    Ok(out.status.success().then_some(out.stdout))
 }
 
-fn git_ok(root: &Path, args: &[&str]) -> Option<String> {
-    let text = String::from_utf8_lossy(&git_raw(root, args)?)
-        .trim()
-        .to_string();
-    (!text.is_empty()).then_some(text)
+/// Runs git, `Err` carrying its trimmed stderr when it fails.
+fn git_run(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = crate::git::git_cmd()
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or("")))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        let name = args
+            .iter()
+            .find(|a| !a.starts_with('-'))
+            .copied()
+            .unwrap_or("");
+        Err(format!(
+            "git {name} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
-fn current_branch(root: &Path) -> Option<String> {
+fn git_ok(root: &Path, args: &[&str]) -> Result<Option<String>, String> {
+    Ok(git_try(root, args)?
+        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+        .filter(|t| !t.is_empty()))
+}
+
+fn current_branch(root: &Path) -> Result<Option<String>, String> {
     git_ok(root, &["symbolic-ref", "--short", "-q", "HEAD"])
 }
 
-fn commit_of(root: &Path, rev: &str) -> Option<String> {
+fn commit_of(root: &Path, rev: &str) -> Result<Option<String>, String> {
     if rev.is_empty() || rev.starts_with('-') {
-        return None;
+        return Ok(None);
     }
     git_ok(
         root,
@@ -94,33 +117,33 @@ fn commit_of(root: &Path, rev: &str) -> Option<String> {
     )
 }
 
-fn ref_exists(root: &Path, full: &str) -> bool {
-    git_raw(root, &["show-ref", "--verify", "--quiet", full]).is_some()
+fn ref_exists(root: &Path, full: &str) -> Result<bool, String> {
+    Ok(git_try(root, &["show-ref", "--verify", "--quiet", full])?.is_some())
 }
 
 /// The repository's default branch as a ref usable here: the local branch
 /// when there is one, else its remote-tracking ref. `origin/HEAD`'s target,
 /// else `main`, else `master`.
-fn default_branch_ref(root: &Path) -> Option<String> {
-    let from_head = git_ok(root, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])
+fn default_branch_ref(root: &Path) -> Result<Option<String>, String> {
+    let from_head = git_ok(root, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?
         .and_then(|t| t.strip_prefix("refs/remotes/origin/").map(str::to_string))
         .filter(|n| !n.is_empty());
     let names = from_head
         .into_iter()
         .chain(["main", "master"].map(str::to_string));
     for name in names {
-        if ref_exists(root, &format!("refs/heads/{name}")) {
-            return Some(name);
+        if ref_exists(root, &format!("refs/heads/{name}"))? {
+            return Ok(Some(name));
         }
-        if ref_exists(root, &format!("refs/remotes/origin/{name}")) {
-            return Some(format!("origin/{name}"));
+        if ref_exists(root, &format!("refs/remotes/origin/{name}"))? {
+            return Ok(Some(format!("origin/{name}")));
         }
     }
-    None
+    Ok(None)
 }
 
-fn upstream_of(root: &Path) -> Option<String> {
-    git_ok(
+fn upstream_of(root: &Path) -> Result<Option<String>, String> {
+    let Some(up) = git_ok(
         root,
         &[
             "rev-parse",
@@ -128,33 +151,37 @@ fn upstream_of(root: &Path) -> Option<String> {
             "--symbolic-full-name",
             "@{upstream}",
         ],
-    )
-    .filter(|u| commit_of(root, u).is_some())
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(commit_of(root, &up)?.map(|_| up))
 }
 
 /// The branch the task is compared with, and the rule that chose it. `None`
-/// when no rule yields an existing ref.
+/// when no rule yields an existing ref. The upstream is only the target of a
+/// task that sits on its own target (the main checkout on `main`).
 pub(crate) fn resolve_target(root: &Path) -> Result<Option<TaskTarget>, String> {
-    let branch = current_branch(root);
-    let config = |key: &str| {
-        branch
-            .as_deref()
-            .and_then(|b| git_ok(root, &["config", "--get", &format!("branch.{b}.{key}")]))
+    let branch = current_branch(root)?;
+    let config = |key: &str| -> Result<Option<String>, String> {
+        match branch.as_deref() {
+            Some(b) => git_ok(root, &["config", "--get", &format!("branch.{b}.{key}")]),
+            None => Ok(None),
+        }
     };
     let candidates = [
-        (TargetSource::StackParent, config("gitwandParent")),
-        (TargetSource::CreatedFrom, config("gitwandSource")),
-        (TargetSource::DefaultBranch, default_branch_ref(root)),
+        (TargetSource::StackParent, config("gitwandParent")?),
+        (TargetSource::CreatedFrom, config("gitwandSource")?),
+        (TargetSource::DefaultBranch, default_branch_ref(root)?),
     ];
     for (source, name) in candidates {
         let Some(name) = name else { continue };
-        if commit_of(root, &name).is_none() {
+        if commit_of(root, &name)?.is_none() {
             continue;
         }
         if branch.as_deref() == Some(name.as_str()) {
-            // The task is on its own target (the main checkout on `main`):
-            // what is not pushed yet is what it changed.
-            return Ok(upstream_of(root).map(|u| TaskTarget {
+            // What is not pushed yet is what the task changed.
+            return Ok(upstream_of(root)?.map(|u| TaskTarget {
                 ref_name: u,
                 source: TargetSource::Upstream,
             }));
@@ -164,10 +191,7 @@ pub(crate) fn resolve_target(root: &Path) -> Result<Option<TaskTarget>, String> 
             source,
         }));
     }
-    Ok(upstream_of(root).map(|u| TaskTarget {
-        ref_name: u,
-        source: TargetSource::Upstream,
-    }))
+    Ok(None)
 }
 
 /// One `git status --porcelain=v2` entry.
@@ -179,6 +203,15 @@ struct StatusEntry {
     y: char,
     conflicted: bool,
 }
+
+/// The one argument list of the status every mode reads.
+const STATUS_ARGS: [&str; 5] = [
+    "--no-optional-locks",
+    "status",
+    "--porcelain=v2",
+    "-z",
+    "--untracked-files=all",
+];
 
 fn parse_status(raw: &[u8]) -> Vec<StatusEntry> {
     let text = String::from_utf8_lossy(raw);
@@ -247,6 +280,9 @@ fn parse_status(raw: &[u8]) -> Vec<StatusEntry> {
 
 /// The status letter of a status entry, relative to `HEAD`.
 fn status_letter(e: &StatusEntry) -> &'static str {
+    if e.conflicted {
+        return "M";
+    }
     match (e.x, e.y) {
         ('?', _) | ('A', _) | ('.', 'A') => "A",
         ('D', _) | (_, 'D') => "D",
@@ -320,32 +356,125 @@ fn parse_name_status(raw: &[u8]) -> Vec<(String, String, Option<String>)> {
 /// Untracked files above this size are listed with 0 lines.
 const MAX_COUNT_BYTES: u64 = 5 * 1024 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    /// How many untracked files `count_untracked` looked at, on this thread.
+    static COUNT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Lines of an untracked file as `git diff` would count them: every line is
 /// an addition. A NUL byte in the first 8000 bytes (git's own test) makes it
-/// binary. Not a regular file, unreadable or over 5 MiB: 0.
+/// binary. A symlink is one line (its target), as git has it. Anything that
+/// is not a regular file, is unreadable or is over 5 MiB: 0. Streamed, never
+/// loaded whole.
 fn count_untracked(root: &Path, rel: &str) -> Counts {
+    use std::io::Read;
+    #[cfg(test)]
+    COUNT_CALLS.with(|c| c.set(c.get() + 1));
     let path = root.join(rel);
     let Ok(meta) = std::fs::symlink_metadata(&path) else {
         return Counts::default();
     };
-    if !meta.is_file() || meta.len() > MAX_COUNT_BYTES {
-        return Counts::default();
-    }
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Counts::default();
-    };
-    if bytes[..bytes.len().min(8000)].contains(&0) {
+    if meta.file_type().is_symlink() {
         return Counts {
-            binary: true,
+            additions: 1,
             ..Counts::default()
         };
     }
-    let newlines = bytes.iter().filter(|b| **b == b'\n').count();
-    let unterminated = bytes.last().is_some_and(|b| *b != b'\n');
+    if !meta.is_file() || meta.len() > MAX_COUNT_BYTES {
+        return Counts::default();
+    }
+    let Ok(file) = std::fs::File::open(&path) else {
+        return Counts::default();
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let mut buf = [0u8; 8192];
+    let mut seen = 0usize;
+    let mut newlines = 0usize;
+    let mut last = None;
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Counts::default(),
+        };
+        let chunk = &buf[..n];
+        let sniff = 8000usize.saturating_sub(seen).min(n);
+        if chunk[..sniff].contains(&0) {
+            return Counts {
+                binary: true,
+                ..Counts::default()
+            };
+        }
+        seen += n;
+        newlines += chunk.iter().filter(|b| **b == b'\n').count();
+        last = chunk.last().copied();
+    }
+    let unterminated = last.is_some_and(|b| b != b'\n');
     Counts {
         additions: (newlines + usize::from(unterminated)) as u32,
         ..Counts::default()
     }
+}
+
+fn changed_file(
+    path: String,
+    old_path: Option<String>,
+    status: &str,
+    c: Counts,
+    uncommitted: bool,
+    conflicted: bool,
+) -> TaskChangedFile {
+    TaskChangedFile {
+        path,
+        old_path,
+        status: status.to_string(),
+        additions: c.additions,
+        deletions: c.deletions,
+        binary: c.binary,
+        uncommitted,
+        conflicted,
+    }
+}
+
+/// Sorts, caps, then (only for the rows kept) counts the lines of the
+/// untracked files: the cap limits the work as well as the result.
+fn finish(
+    root: &Path,
+    target: Option<TaskTarget>,
+    merge_base: Option<String>,
+    mut files: Vec<TaskChangedFile>,
+    untracked: &BTreeSet<String>,
+    reason: Option<String>,
+) -> TaskChanges {
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let truncated = files.len() > MAX_FILES;
+    files.truncate(MAX_FILES);
+    for f in files.iter_mut().filter(|f| untracked.contains(&f.path)) {
+        let c = count_untracked(root, &f.path);
+        f.additions = c.additions;
+        f.binary = c.binary;
+        if c.binary {
+            f.deletions = 0;
+        }
+    }
+    TaskChanges {
+        target,
+        merge_base,
+        files,
+        truncated,
+        uncommitted_only: reason.is_some(),
+        reason,
+    }
+}
+
+fn untracked_paths(entries: &[StatusEntry]) -> BTreeSet<String> {
+    entries
+        .iter()
+        .filter(|e| e.x == '?')
+        .map(|e| e.path.clone())
+        .collect()
 }
 
 fn uncommitted_only(
@@ -354,116 +483,67 @@ fn uncommitted_only(
     reason: &str,
     root: &Path,
 ) -> Result<TaskChanges, String> {
-    let status = git_raw(
-        root,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=all",
-        ],
-    )
-    .ok_or("git status failed")?;
-    let entries = parse_status(&status);
-    let counts = if commit_of(root, "HEAD").is_some() {
-        git_raw(root, &["diff", "-M", "-z", "--numstat", "HEAD"])
-            .map(|o| parse_numstat(&o))
-            .unwrap_or_default()
+    let entries = parse_status(&git_run(root, &STATUS_ARGS)?);
+    let counts = if commit_of(root, "HEAD")?.is_some() {
+        parse_numstat(&git_run(root, &["diff", "-M", "-z", "--numstat", "HEAD"])?)
     } else {
         BTreeMap::new()
     };
     let files = entries
         .iter()
         .map(|e| {
-            let c = if e.x == '?' {
-                count_untracked(root, &e.path)
-            } else {
-                counts.get(&e.path).copied().unwrap_or_default()
-            };
-            TaskChangedFile {
-                path: e.path.clone(),
-                old_path: e.old_path.clone(),
-                status: if e.conflicted {
-                    "M".to_string()
-                } else {
-                    status_letter(e).to_string()
-                },
-                additions: c.additions,
-                deletions: c.deletions,
-                binary: c.binary,
-                uncommitted: true,
-                conflicted: e.conflicted,
-            }
+            changed_file(
+                e.path.clone(),
+                e.old_path.clone(),
+                status_letter(e),
+                counts.get(&e.path).copied().unwrap_or_default(),
+                true,
+                e.conflicted,
+            )
         })
         .collect();
     Ok(finish(
+        root,
         target,
         merge_base,
         files,
+        &untracked_paths(&entries),
         Some(reason.to_string()),
-        true,
     ))
-}
-
-fn finish(
-    target: Option<TaskTarget>,
-    merge_base: Option<String>,
-    mut files: Vec<TaskChangedFile>,
-    reason: Option<String>,
-    uncommitted_only: bool,
-) -> TaskChanges {
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    let truncated = files.len() > MAX_FILES;
-    files.truncate(MAX_FILES);
-    TaskChanges {
-        target,
-        merge_base,
-        files,
-        truncated,
-        uncommitted_only,
-        reason,
-    }
 }
 
 /// Every file the task changed since the merge-base with its target, the
 /// uncommitted ones marked; the uncommitted changes alone, with the reason,
 /// when no target or merge-base can be found.
 pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
-    if commit_of(root, "HEAD").is_none() {
+    if commit_of(root, "HEAD")?.is_none() {
         return uncommitted_only(None, None, "no-target", root);
     }
-    if current_branch(root).is_none() {
+    if current_branch(root)?.is_none() {
         return uncommitted_only(None, None, "detached", root);
     }
     let Some(target) = resolve_target(root)? else {
         return uncommitted_only(None, None, "no-target", root);
     };
-    let Some(base) = commit_of(root, &target.ref_name)
-        .and_then(|_| git_ok(root, &["merge-base", "HEAD", &target.ref_name]))
-    else {
+    let base = match commit_of(root, &target.ref_name)? {
+        Some(_) => git_ok(root, &["merge-base", "HEAD", &target.ref_name])?,
+        None => None,
+    };
+    let Some(base) = base else {
         return uncommitted_only(Some(target), None, "no-merge-base", root);
     };
 
-    let name_status =
-        git_raw(root, &["diff", "-M", "-z", "--name-status", &base]).ok_or("git diff failed")?;
-    let numstat =
-        git_raw(root, &["diff", "-M", "-z", "--numstat", &base]).ok_or("git diff failed")?;
-    let status = git_raw(
-        root,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=all",
-        ],
-    )
-    .ok_or("git status failed")?;
+    let name_status = git_run(root, &["diff", "-M", "-z", "--name-status", &base])?;
+    let numstat = git_run(root, &["diff", "-M", "-z", "--numstat", &base])?;
+    let entries = parse_status(&git_run(root, &STATUS_ARGS)?);
 
     let counts = parse_numstat(&numstat);
-    let entries = parse_status(&status);
-    let dirty: BTreeSet<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    // A path or the old path of a rename git status pairs is uncommitted,
+    // even when `diff <base>` does not pair them.
+    let dirty: BTreeSet<&str> = entries
+        .iter()
+        .flat_map(|e| std::iter::once(e.path.as_str()).chain(e.old_path.as_deref()))
+        .collect();
     let conflicted: BTreeSet<&str> = entries
         .iter()
         .filter(|e| e.conflicted)
@@ -471,43 +551,45 @@ pub(crate) fn task_changes_at(root: &Path) -> Result<TaskChanges, String> {
         .collect();
 
     let mut rows: BTreeMap<String, TaskChangedFile> = BTreeMap::new();
-    let mut add =
-        |path: String, old_path: Option<String>, st: String, c: Counts, dirty_now: bool| {
-            let conflicted = conflicted.contains(path.as_str());
-            rows.entry(path.clone()).or_insert(TaskChangedFile {
-                path,
-                old_path,
-                status: st,
-                additions: c.additions,
-                deletions: c.deletions,
-                binary: c.binary,
-                uncommitted: dirty_now,
-                conflicted,
-            });
-        };
     for (st, path, old) in parse_name_status(&name_status) {
         let c = counts.get(&path).copied().unwrap_or_default();
         let d = dirty.contains(path.as_str()) || old.as_deref().is_some_and(|o| dirty.contains(o));
-        add(path, old, st, c, d);
+        let cf = conflicted.contains(path.as_str());
+        rows.insert(path.clone(), changed_file(path, old, &st, c, d, cf));
     }
-    // Untracked files are not in the diff; an unmerged path may be missing.
     for e in &entries {
-        if e.x == '?' || e.conflicted {
-            let st = if e.conflicted { "M" } else { "A" };
-            let c = if e.x == '?' {
-                count_untracked(root, &e.path)
-            } else {
-                Counts::default()
-            };
-            add(e.path.clone(), None, st.to_string(), c, true);
+        if e.x == '?' {
+            match rows.get_mut(&e.path) {
+                // Deleted since the base, back on disk as an untracked file:
+                // `diff <base>` calls it deleted, but it exists.
+                Some(r) => {
+                    if r.status == "D" {
+                        r.status = "M".to_string();
+                    }
+                    r.uncommitted = true;
+                }
+                None => {
+                    rows.insert(
+                        e.path.clone(),
+                        changed_file(e.path.clone(), None, "A", Counts::default(), true, false),
+                    );
+                }
+            }
+        } else if e.conflicted && !rows.contains_key(&e.path) {
+            // An unmerged path the diff left out.
+            rows.insert(
+                e.path.clone(),
+                changed_file(e.path.clone(), None, "M", Counts::default(), true, true),
+            );
         }
     }
     Ok(finish(
+        root,
         Some(target),
         Some(base),
         rows.into_values().collect(),
+        &untracked_paths(&entries),
         None,
-        false,
     ))
 }
 
@@ -569,23 +651,32 @@ mod tests {
             "refs/remotes/origin/trunk",
         ]);
         on_branch(&repo, "task");
-        assert_eq!(default_branch_ref(&repo.path), Some("trunk".into()));
+        assert_eq!(
+            default_branch_ref(&repo.path).unwrap(),
+            Some("trunk".into())
+        );
 
         // No origin/HEAD: main.
         let repo = TempRepo::new();
-        assert_eq!(default_branch_ref(&repo.path), Some("main".into()));
+        assert_eq!(default_branch_ref(&repo.path).unwrap(), Some("main".into()));
 
         // No main: master.
         let repo = TempRepo::new();
         repo.git(&["branch", "-m", "main", "master"]);
-        assert_eq!(default_branch_ref(&repo.path), Some("master".into()));
+        assert_eq!(
+            default_branch_ref(&repo.path).unwrap(),
+            Some("master".into())
+        );
 
         // Only a remote-tracking branch: its remote ref.
         let repo = TempRepo::new();
         repo.add_bare_origin();
         on_branch(&repo, "task");
         repo.git(&["branch", "-D", "main"]);
-        assert_eq!(default_branch_ref(&repo.path), Some("origin/main".into()));
+        assert_eq!(
+            default_branch_ref(&repo.path).unwrap(),
+            Some("origin/main".into())
+        );
     }
 
     #[test]
@@ -768,8 +859,9 @@ mod tests {
     fn odd_paths_survive() {
         let repo = TempRepo::new();
         on_branch(&repo, "task");
-        let mut names = vec!["sp ace.txt", "é.txt", "q\"uote.txt"];
+        let mut names = vec!["sp ace.txt", "é.txt"];
         if cfg!(unix) {
+            names.push("q\"uote.txt");
             names.push("new\nline.txt");
         }
         for n in &names {
@@ -779,14 +871,12 @@ mod tests {
         repo.git(&["commit", "-q", "-m", "odd"]);
         repo.write("untracked é.txt", "y\n");
         let c = task_changes_at(&repo.path).unwrap();
+        names.push("untracked é.txt");
         for n in &names {
-            assert!(
-                c.files.iter().any(|f| f.path == *n),
-                "{n:?} in {:?}",
-                c.files
-            );
+            let hits: Vec<_> = c.files.iter().filter(|f| f.path == *n).collect();
+            assert_eq!(hits.len(), 1, "{n:?} in {:?}", c.files);
+            assert_eq!(hits[0].status, "A", "{n:?}");
         }
-        assert!(c.files.iter().any(|f| f.path == "untracked é.txt"));
     }
 
     #[test]
@@ -810,9 +900,13 @@ mod tests {
         for i in 0..5001 {
             std::fs::write(dir.join(format!("f{i:05}.txt")), "x").unwrap();
         }
+        COUNT_CALLS.with(|n| n.set(0));
         let c = task_changes_at(&repo.path).unwrap();
         assert_eq!(c.files.len(), 5000);
         assert!(c.truncated);
+        // Only the rows kept are read, not the 5,001 untracked files.
+        assert_eq!(COUNT_CALLS.with(|n| n.get()), 5000);
+        assert_eq!(c.files[0].additions, 1);
     }
 
     #[test]
@@ -838,5 +932,88 @@ mod tests {
         assert!(c.uncommitted_only);
         assert_eq!(row(&c, "three.txt").additions, 3);
         assert!(row(&c, "bin.dat").binary);
+    }
+
+    #[test]
+    fn branch_tracking_upstream_with_no_default_is_no_target() {
+        let repo = TempRepo::new();
+        repo.add_bare_origin();
+        on_branch(&repo, "task");
+        repo.git(&["push", "-q", "origin", "task"]);
+        repo.git(&["branch", "--set-upstream-to=origin/task", "task"]);
+        repo.git(&["branch", "-D", "main"]);
+        repo.git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+        repo.git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        assert_eq!(target(&repo), None);
+        repo.write("dirty.txt", "d\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.uncommitted_only);
+        assert_eq!(c.reason.as_deref(), Some("no-target"));
+        assert!(c.target.is_none());
+    }
+
+    #[test]
+    fn staged_rename_git_status_pairs_marks_the_old_path_uncommitted() {
+        let repo = TempRepo::new();
+        repo.commit("a.txt", "one\ntwo\nthree\nfour\nfive\n", "a");
+        on_branch(&repo, "task");
+        // Rewritten and committed: against the base, a.txt and b.txt are
+        // unrelated; against HEAD the staged move is a pure rename.
+        repo.commit("a.txt", "x1\nx2\nx3\nx4\nx5\nx6\n", "rewrite");
+        repo.git(&["mv", "a.txt", "b.txt"]);
+        let c = task_changes_at(&repo.path).unwrap();
+        let old = row(&c, "a.txt");
+        assert_eq!(old.status, "D");
+        assert!(old.uncommitted, "{:?}", c.files);
+        assert!(row(&c, "b.txt").uncommitted);
+    }
+
+    #[test]
+    fn deleted_then_untracked_again_is_modified() {
+        let repo = TempRepo::new();
+        repo.commit("f.txt", "old\n", "f");
+        on_branch(&repo, "task");
+        repo.git(&["rm", "-q", "f.txt"]);
+        repo.git(&["commit", "-q", "-m", "drop f"]);
+        repo.write("f.txt", "new1\nnew2\nnew3\n");
+        let c = task_changes_at(&repo.path).unwrap();
+        let f = row(&c, "f.txt");
+        assert_eq!(f.status, "M");
+        assert!(f.uncommitted);
+        assert_eq!(f.additions, 3);
+        assert_eq!(c.files.iter().filter(|f| f.path == "f.txt").count(), 1);
+    }
+
+    #[test]
+    fn unborn_head_with_staged_and_untracked_is_no_target() {
+        let repo = TempRepo::new();
+        let fresh = repo.sandbox.join("unborn");
+        std::fs::create_dir_all(&fresh).unwrap();
+        crate::worktree::test_support::git_at(&fresh, &["init", "-q", "-b", "main"]);
+        std::fs::write(fresh.join("staged.txt"), "s\n").unwrap();
+        crate::worktree::test_support::git_at(&fresh, &["add", "staged.txt"]);
+        std::fs::write(fresh.join("loose.txt"), "1\n2\n3\n").unwrap();
+        let c = task_changes_at(&fresh).unwrap();
+        assert!(c.uncommitted_only);
+        assert_eq!(c.reason.as_deref(), Some("no-target"));
+        assert!(c.target.is_none());
+        let paths: Vec<_> = c.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["loose.txt", "staged.txt"]);
+        let loose = row(&c, "loose.txt");
+        assert_eq!((loose.status.as_str(), loose.additions), ("A", 3));
+        let staged = row(&c, "staged.txt");
+        assert_eq!((staged.status.as_str(), staged.additions), ("A", 0));
+        assert!(c.files.iter().all(|f| f.uncommitted));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn untracked_symlink_counts_one_addition() {
+        let repo = TempRepo::new();
+        on_branch(&repo, "task");
+        std::os::unix::fs::symlink("README.md", repo.path.join("link")).unwrap();
+        let c = task_changes_at(&repo.path).unwrap();
+        let l = row(&c, "link");
+        assert_eq!((l.status.as_str(), l.additions, l.binary), ("A", 1, false));
     }
 }
