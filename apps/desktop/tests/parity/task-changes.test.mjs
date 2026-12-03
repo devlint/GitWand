@@ -99,6 +99,37 @@ function restoredTyped(cwd, base, back) {
   return mb;
 }
 
+/**
+ * `docs` is a link to `baseText` (a directory) at the merge-base, the task
+ * deletes it in a commit, and `back` (`>` for a link) is on disk, untracked.
+ */
+function restoredDirLink(cwd, baseText, back) {
+  write(cwd, "shared/a.txt", "a\n");
+  write(cwd, "shared2/b.txt", "b\n");
+  symlinkSync(baseText, join(cwd, "docs"));
+  commitAll(cwd, "docs");
+  const mb = git(cwd, "rev-parse", "HEAD");
+  git(cwd, "checkout", "-q", "-b", "task");
+  git(cwd, "rm", "-q", "docs");
+  git(cwd, "commit", "-q", "-m", "drop docs");
+  if (back.startsWith(">")) symlinkSync(back.slice(1), join(cwd, "docs"));
+  else write(cwd, "docs", back);
+  return mb;
+}
+
+/** `sub` is a gitlink at the merge-base, removed by the task, a regular file now. */
+function restoredGitlink(cwd) {
+  const id = git(cwd, "rev-parse", "HEAD");
+  git(cwd, "update-index", "--add", "--cacheinfo", `160000,${id},sub`);
+  git(cwd, "commit", "-q", "-m", "gitlink");
+  const mb = git(cwd, "rev-parse", "HEAD");
+  git(cwd, "checkout", "-q", "-b", "task");
+  git(cwd, "update-index", "--force-remove", "sub");
+  git(cwd, "commit", "-q", "-m", "drop sub");
+  write(cwd, "sub", "now a file\n");
+  return mb;
+}
+
 const row = (c, path) => {
   const r = c.files.find((f) => f.path === path);
   expect(r, `${path} not listed in ${JSON.stringify(c.files)}`).toBeTruthy();
@@ -381,6 +412,36 @@ describe("parity: task-changes", () => {
     expect(paths(await changes(cwd))).not.toContain("f");
     write(cwd, "f", "other");
     expect(row(await changes(cwd), "f").status).toBe("M");
+  });
+
+  it.skipIf(WINDOWS)("a restored link to a directory, relative or absolute, is compared as text", async () => {
+    let cwd = repo();
+    restoredDirLink(cwd, "shared", ">shared2");
+    expect(row(await changes(cwd), "docs")).toMatchObject({ status: "M", additions: 1, deletions: 1 });
+    cwd = repo();
+    restoredDirLink(cwd, join(cwd, "shared"), ">shared2");
+    expect(row(await changes(cwd), "docs")).toMatchObject({ status: "M", additions: 1, deletions: 1 });
+    cwd = repo();
+    restoredDirLink(cwd, join(cwd, "shared"), "plain\n");
+    expect(row(await changes(cwd), "docs").status).toBe("T");
+    for (const t of [".", ".."]) {
+      cwd = repo();
+      restoredDirLink(cwd, t, ">shared2");
+      expect(row(await changes(cwd), "docs").status, t).toBe("M");
+    }
+  });
+
+  it("a gitlink replaced by a file is a typechange, the list does not fail", async () => {
+    const cwd = repo();
+    restoredGitlink(cwd);
+    expect(row(await changes(cwd), "sub")).toMatchObject({ status: "T", additions: 0, deletions: 0 });
+  });
+
+  it.skipIf(WINDOWS)("core.symlinks off: a real link replacing a file is a typechange", async () => {
+    const cwd = repo();
+    restoredTyped(cwd, "target", ">target");
+    git(cwd, "config", "core.symlinks", "false");
+    expect(row(await changes(cwd), "f").status).toBe("T");
   });
 
   it("a file named like the base id does not break the list", async () => {
@@ -1014,13 +1075,32 @@ describe("parity: task-file-diff", () => {
       const c = (await assertParity(dev, changesCall(cwd))).node;
       expect(row(c, "f").status, `${base} -> ${back}`).toBe(letter);
     }
-    // Link to link: one modified section, no regular-file mode anywhere.
+    // Link to link: one modified section, the link texts compared.
     const cwd = baseRepo();
     made.push(cwd);
     const mb = restoredTyped(cwd, ">a", ">b");
     const d = await diff(cwd, mb, "f");
     expect(linesOf(d, "delete")).toEqual(["a"]);
     expect(linesOf(d, "add")).toEqual(["b"]);
+  });
+
+  it.skipIf(WINDOWS)("a restored link to a directory is diffed as link text", async () => {
+    const cwd = baseRepo();
+    made.push(cwd);
+    const mb = restoredDirLink(cwd, "shared", ">shared2");
+    const d = await diff(cwd, mb, "docs");
+    expect(d.status).toBe("modified");
+    expect(linesOf(d, "delete")).toEqual(["shared"]);
+    expect(linesOf(d, "add")).toEqual(["shared2"]);
+  });
+
+  it("a restored gitlink is a typechange with no hunks", async () => {
+    const cwd = baseRepo();
+    made.push(cwd);
+    const mb = restoredGitlink(cwd);
+    const d = await diff(cwd, mb, "sub");
+    expect(d.status).toBe("typechange");
+    expect(d.hunks).toEqual([]);
   });
 
   it("both refuse a merge base that is not a full object id", async () => {

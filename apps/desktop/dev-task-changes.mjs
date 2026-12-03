@@ -10,7 +10,7 @@
 // import, so this module cannot import it.
 
 import { spawnSync } from "node:child_process";
-import { closeSync, lstatSync, mkdtempSync, openSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveBin } from "./dev-bin.mjs";
@@ -429,15 +429,24 @@ function workingObjectId(root, path) {
   if (!isLink) return gitRun(root, ["hash-object", "--", path]);
   let target;
   try {
-    target = readlinkSync(abs, { encoding: "buffer" });
+    target = linkText(abs);
   } catch (e) {
     throw new Error(`read link ${path}: ${e.message}`);
   }
-  if (process.platform === "win32") target = Buffer.from(windowsLinkText(target.toString("utf-8")), "utf-8");
   const r = spawnSync(GIT, ["hash-object", "--stdin"], { cwd: root, input: target, maxBuffer: Infinity });
-  if (r.error) throw new Error(`git hash-object: ${r.error.message}`);
+  // Like Rust: a write error (EPIPE: git exited early) is not the answer, git's
+  // own message is. Only a git that never ran reports its spawn error first.
+  if (r.error && r.status === null) throw new Error(`git hash-object: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`git hash-object failed: ${text(r.stderr).trim()}`);
+  if (r.error) throw new Error(`git hash-object: ${r.error.message}`);
   return r.stdout;
+}
+
+/** Mirror of `link_text`: the text of the symlink at `abs` as git stores it. */
+function linkText(abs) {
+  const target = readlinkSync(abs, { encoding: "buffer" });
+  if (process.platform === "win32") return Buffer.from(windowsLinkText(target.toString("utf-8")), "utf-8");
+  return target;
 }
 
 /**
@@ -457,35 +466,59 @@ function symlinksEnabled(root) {
   return out === null ? true : text(out).trim() !== "false";
 }
 
-/** Mirror of `base_is_symlink`: the entry of `path` at `base` has mode 120000. */
-function baseIsSymlink(root, base, path) {
-  return text(gitRun(root, ["--literal-pathspecs", "ls-tree", "-z", base, "--", path])).startsWith("120000 ");
+/** Mirror of `base_mode`: the mode of the entry of `path` at `base`, empty when `ls-tree` lists nothing. */
+function baseMode(root, base, path) {
+  const out = gitRun(root, ["--literal-pathspecs", "ls-tree", "-z", base, "--", path]);
+  const end = out.indexOf(0x20);
+  return text(end < 0 ? Buffer.alloc(0) : out.subarray(0, end));
+}
+
+function writePrivate(file, bytes, path, what) {
+  try {
+    writeFileSync(file, bytes, { flag: "wx" });
+  } catch (e) {
+    throw new Error(`${what} of ${path}: ${e.message}`);
+  }
 }
 
 /**
- * Mirror of `restored_base_file`: the blob of `path` at `base`, written to a
- * private temp file (a symlink when the base is one and the platform can make
- * it), for a file on disk that was deleted and recreated; `null` when the
- * working file is the same content and the same type. Identity is decided by
- * object id (the working file hashed through the repo's clean filters), so a
- * mode difference or a line-ending filter cannot make an identical file look
- * changed; a link against a file with the same text is still a type change
- * (when `core.symlinks` is on). `use` gets the temp path and whether it is a
- * type change; the directory is removed after.
+ * Mirror of `restored_base_file`: the base side of a restored path, for a file
+ * on disk that was deleted and recreated; `null` when the working file is the
+ * same content and the same type. A link is never handed to `git diff
+ * --no-index` (it follows links to decide whether a side is a directory, and
+ * fails when only one side is): when the base entry or the disk entry is a
+ * link, both sides are regular files in a private temp dir, the base blob and
+ * the disk's content (the link text for a link), so links are compared as
+ * text. Otherwise the base temp is diffed against the real working path.
+ * Identity is decided by object id (the working file hashed through the
+ * repo's clean filters), so a mode difference or a line-ending filter cannot
+ * make an identical file look changed; a link against a file with the same
+ * text is still a type change. A link on disk is a link even when
+ * `core.symlinks` is off (git stores it as 120000); only a base link checked
+ * out as a plain file is excused then. A gitlink or a tree at the base has no
+ * blob: `opaque`, always a type change.
+ *
+ * `use` gets `{ old, newSide, typechange, opaque }`; the directory is removed
+ * after.
  */
 function withRestoredBase(root, base, path, use) {
+  const mode = baseMode(root, base, path);
+  if (!["", "100644", "100755", "120000"].includes(mode)) {
+    return use({ old: "", newSide: path, typechange: true, opaque: true });
+  }
   const spec = `${base}:${path}`;
   const want = text(gitRun(root, ["rev-parse", "--verify", spec])).trim();
   const have = text(workingObjectId(root, path)).trim();
   const enabled = symlinksEnabled(root);
-  const baseLink = enabled && baseIsSymlink(root, base, path);
+  const baseLink = mode === "120000";
+  const abs = join(root, path);
   let diskLink = false;
   try {
-    diskLink = lstatSync(join(root, path)).isSymbolicLink();
+    diskLink = lstatSync(abs).isSymbolicLink();
   } catch {
     /* absent */
   }
-  const typechange = enabled && baseLink !== diskLink;
+  const typechange = baseLink !== diskLink && !(baseLink && !diskLink && !enabled);
   if (!typechange && want === have) return null;
   const blob = gitRun(root, ["cat-file", "blob", spec]);
   let dir;
@@ -496,16 +529,20 @@ function withRestoredBase(root, base, path, use) {
     throw new Error(`temp dir: ${e.message}`);
   }
   try {
-    const tmp = join(dir, "base");
-    try {
-      // A link holding the link text when the base entry is a link and the
-      // platform can make one, so `diff --no-index` compares link to link.
-      if (baseLink && process.platform !== "win32") symlinkSync(blob, tmp);
-      else writeFileSync(tmp, blob, { flag: "wx" });
-    } catch (e) {
-      throw new Error(`base blob of ${path}: ${e.message}`);
+    const old = join(dir, "base");
+    writePrivate(old, blob, path, "base blob");
+    let newSide = path;
+    if (baseLink || diskLink) {
+      let bytes;
+      try {
+        bytes = diskLink ? linkText(abs) : readFileSync(abs);
+      } catch (e) {
+        throw new Error(diskLink ? `read link ${path}: ${e.message}` : `working file ${path}: ${e.message}`);
+      }
+      newSide = join(dir, "work");
+      writePrivate(newSide, bytes, path, "working copy");
     }
-    return use(tmp, typechange);
+    return use({ old, newSide, typechange, opaque: false });
   } finally {
     // Like Rust's `PrivateTempDir::drop`: a cleanup failure (a Windows
     // scanner holding the file) never replaces the answer.
@@ -517,11 +554,18 @@ function withRestoredBase(root, base, path, use) {
   }
 }
 
-/** Mirror of `restored_counts`: `+a -d` of the file on disk against its blob at `base`; `null` when same content. */
+/**
+ * Mirror of `restored_counts`: `+a -d` of the file on disk against its blob at
+ * `base`; `null` when same content. A `git diff` that failed (exit 1, nothing
+ * on stdout, a message on stderr) is not "same content": the row stays, with
+ * no numbers.
+ */
 function restoredCounts(root, base, path) {
-  const run = (tmp, typechange) => {
-    const r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", tmp, path]);
+  const run = ({ old, newSide, typechange, opaque }) => {
+    if (opaque) return { counts: counts(), typechange };
+    const r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", old, newSide]);
     if (r.status === 0) return typechange ? { counts: counts(), typechange } : null;
+    if (r.status === 1 && r.stdout.length === 0 && r.stderr.length > 0) return { counts: counts(), typechange };
     if (r.status === 1) {
       // Rust reads a BTreeMap: the record with the smallest path, in bytes.
       const c = [...parseNumstat(r.stdout).entries()].sort((a, b) => byBytes(a[0], b[0]))[0]?.[1];
@@ -668,8 +712,9 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
   // The restored path's type change, known from the types (null: same as the base).
   let restoredType = null;
   if (restored) {
-    const r = withRestoredBase(root, mergeBase, gitPath, (tmp, typechange) => ({
-      raw: noIndexDiff(root, tmp, gitPath, deps),
+    const r = withRestoredBase(root, mergeBase, gitPath, ({ old, newSide, typechange, opaque }) => ({
+      // A gitlink or a tree at the base: nothing to compare, only a type change.
+      raw: opaque ? Buffer.alloc(0) : noIndexDiff(root, old, newSide, deps),
       typechange,
     }));
     // Same content as at the merge-base: nothing changed.

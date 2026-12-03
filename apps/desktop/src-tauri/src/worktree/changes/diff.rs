@@ -138,7 +138,9 @@ pub(crate) fn task_file_diff_at(
     };
     let raw: Vec<u8> = if restored {
         match &base_file {
-            Some(rb) => no_index_diff(&root, rb.tmp.as_os_str(), OsStr::new(&git_path))?,
+            // A gitlink or a tree at the base: nothing to compare, only a type change.
+            Some(rb) if rb.opaque => Vec::new(),
+            Some(rb) => no_index_diff(&root, rb.old.as_os_str(), &rb.new_side(&git_path))?,
             // Same content as at the merge-base: nothing changed.
             None => Vec::new(),
         }
@@ -517,12 +519,12 @@ mod tests {
         assert_eq!(d.status.as_deref(), Some("modified"));
         assert_eq!(lines_of(&d, "delete"), vec!["a"]);
         assert_eq!(lines_of(&d, "add"), vec!["b"]);
-        // The patch itself: one section, link mode on both sides.
+        // The patch itself: one section, both sides regular files holding the link texts.
         let rb = restored_base_file(&repo.path, &mb, "f").unwrap().unwrap();
-        let raw = no_index_diff(&repo.path, rb.tmp.as_os_str(), OsStr::new("f")).unwrap();
+        let raw = no_index_diff(&repo.path, rb.old.as_os_str(), &rb.new_side("f")).unwrap();
         let raw = String::from_utf8_lossy(&raw);
-        assert!(raw.contains("120000"), "{raw}");
-        assert!(!raw.contains("100644"), "{raw}");
+        assert!(!raw.contains("120000"), "{raw}");
+        assert!(raw.contains("100644"), "{raw}");
     }
 
     #[cfg(unix)]
@@ -544,5 +546,47 @@ mod tests {
             let row = c.files.iter().find(|f| f.path == "f").unwrap();
             assert_eq!(row.status, letter, "{base:?} -> {back:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_link_to_a_directory_is_diffed_as_link_text() {
+        let repo = TempRepo::new();
+        repo.write("shared/a.txt", "a\n");
+        repo.write("shared2/b.txt", "b\n");
+        std::os::unix::fs::symlink("shared", repo.path.join("docs")).unwrap();
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "docs"]);
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "-b", "task"]);
+        repo.git(&["rm", "-q", "docs"]);
+        repo.git(&["commit", "-q", "-m", "drop docs"]);
+        std::os::unix::fs::symlink("shared2", repo.path.join("docs")).unwrap();
+        let d = diff(&repo, &mb, "docs");
+        assert_eq!(d.status.as_deref(), Some("modified"));
+        assert_eq!(d.path, "docs");
+        assert_eq!(lines_of(&d, "delete"), vec!["shared"]);
+        assert_eq!(lines_of(&d, "add"), vec!["shared2"]);
+    }
+
+    #[test]
+    fn restored_gitlink_diff_is_a_typechange_with_no_hunks() {
+        let repo = TempRepo::new();
+        let id = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{id},sub"),
+        ]);
+        repo.git(&["commit", "-q", "-m", "gitlink"]);
+        let mb = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "-b", "task"]);
+        repo.git(&["update-index", "--force-remove", "sub"]);
+        repo.git(&["commit", "-q", "-m", "drop sub"]);
+        repo.write("sub", "now a file\n");
+        let d = diff(&repo, &mb, "sub");
+        assert_eq!(d.status.as_deref(), Some("typechange"));
+        assert!(d.hunks.is_empty());
     }
 }
