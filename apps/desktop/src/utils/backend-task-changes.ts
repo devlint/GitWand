@@ -28,6 +28,11 @@ export interface TaskChangedFile {
 export interface TaskChanges {
   target: TaskTarget | null;
   mergeBase: string | null;
+  /**
+   * The commit the rows were diffed against: the merge-base, or `HEAD` when only
+   * the uncommitted changes are listed; null for an unborn `HEAD`.
+   */
+  diffBase: string | null;
   files: TaskChangedFile[];
   /** The list was cut at the 5,000-file cap. */
   truncated: boolean;

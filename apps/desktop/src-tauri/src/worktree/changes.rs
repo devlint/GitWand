@@ -54,6 +54,10 @@ pub(crate) struct TaskChangedFile {
 pub(crate) struct TaskChanges {
     pub(crate) target: Option<TaskTarget>,
     pub(crate) merge_base: Option<String>,
+    /// The commit the rows were diffed against: the merge-base in the normal
+    /// mode, the resolved `HEAD` in the uncommitted-only mode, `None` for an
+    /// unborn `HEAD`. Always serialized (`null`), never skipped.
+    pub(crate) diff_base: Option<String>,
     pub(crate) files: Vec<TaskChangedFile>,
     pub(crate) truncated: bool,
     pub(crate) uncommitted_only: bool,
@@ -464,6 +468,7 @@ fn finish(
     root: &Path,
     target: Option<TaskTarget>,
     merge_base: Option<String>,
+    diff_base: Option<String>,
     mut files: Vec<TaskChangedFile>,
     untracked: &BTreeSet<String>,
     reason: Option<String>,
@@ -482,6 +487,7 @@ fn finish(
     TaskChanges {
         target,
         merge_base,
+        diff_base,
         files,
         truncated,
         uncommitted_only: reason.is_some(),
@@ -537,6 +543,7 @@ fn uncommitted_only(
         root,
         target,
         merge_base,
+        None,
         files,
         &untracked_paths(&entries),
         Some(reason.to_string()),
@@ -635,6 +642,7 @@ fn changes_since(
         root,
         target,
         merge_base,
+        Some(base.to_string()),
         rows.into_values().collect(),
         &untracked,
         reason,
@@ -1097,6 +1105,9 @@ mod tests {
         assert!(c.uncommitted_only);
         assert_eq!(c.reason.as_deref(), Some("detached"));
         assert!(c.target.is_none());
+        assert!(c.merge_base.is_none());
+        // Rows are diffed against the resolved HEAD.
+        assert_eq!(c.diff_base, Some(repo.git(&["rev-parse", "HEAD"])));
         assert_eq!(row(&c, "new.txt").status, "A");
     }
 
@@ -1255,6 +1266,7 @@ mod tests {
         assert_eq!(c.reason.as_deref(), Some("no-merge-base"));
         assert_eq!(c.target.as_ref().map(|t| t.ref_name.as_str()), Some("main"));
         assert!(c.merge_base.is_none());
+        assert_eq!(c.diff_base, Some(repo.git(&["rev-parse", "HEAD"])));
         assert_eq!(c.files.len(), 1);
         assert_eq!(c.files[0].path, "dirty.txt");
     }
@@ -1266,6 +1278,8 @@ mod tests {
         repo.write("dirty.txt", "d\n");
         let c = task_changes_at(&repo.path).unwrap();
         assert_eq!(c.reason.as_deref(), Some("no-target"));
+        assert!(c.merge_base.is_none());
+        assert_eq!(c.diff_base, Some(repo.git(&["rev-parse", "HEAD"])));
         assert_eq!(c.files.len(), 1);
     }
 
@@ -1293,6 +1307,7 @@ mod tests {
             })
         );
         assert_eq!(c.merge_base, Some(repo.git(&["rev-parse", "main"])));
+        assert_eq!(c.diff_base, c.merge_base);
         let paths: Vec<_> = c.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(
             paths,
@@ -1522,6 +1537,10 @@ mod tests {
         assert!(c.uncommitted_only);
         assert_eq!(c.reason.as_deref(), Some("no-target"));
         assert!(c.target.is_none());
+        // Nothing to diff against: null, serialized as such.
+        assert!(c.merge_base.is_none() && c.diff_base.is_none());
+        let json = serde_json::to_value(&c).unwrap();
+        assert!(json.get("diffBase").is_some_and(|v| v.is_null()));
         let paths: Vec<_> = c.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["loose.txt", "staged.txt"]);
         let loose = row(&c, "loose.txt");

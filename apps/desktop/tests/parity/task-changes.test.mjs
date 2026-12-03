@@ -257,6 +257,8 @@ describe("parity: task-changes", () => {
     expect(c.uncommittedOnly).toBe(true);
     expect(c.reason).toBe("detached");
     expect(c.target).toBeNull();
+    expect(c.mergeBase).toBeNull();
+    expect(c.diffBase).toBe(git(cwd, "rev-parse", "HEAD"));
     expect(row(c, "new.txt").status).toBe("A");
   });
 
@@ -540,6 +542,7 @@ describe("parity: task-changes", () => {
     expect(c.reason).toBe("no-merge-base");
     expect(c.target.ref).toBe("main");
     expect(c.mergeBase).toBeNull();
+    expect(c.diffBase).toBe(git(cwd, "rev-parse", "HEAD"));
     expect(paths(c)).toEqual(["dirty.txt"]);
   });
 
@@ -548,6 +551,8 @@ describe("parity: task-changes", () => {
     write(cwd, "dirty.txt", "d\n");
     const c = await changes(cwd);
     expect(c.reason).toBe("no-target");
+    expect(c.mergeBase).toBeNull();
+    expect(c.diffBase).toBe(git(cwd, "rev-parse", "HEAD"));
     expect(paths(c)).toEqual(["dirty.txt"]);
   });
 
@@ -575,6 +580,9 @@ describe("parity: task-changes", () => {
     write(cwd, "loose.txt", "1\n2\n3\n");
     const c = await changes(cwd);
     expect(c.reason).toBe("no-target");
+    expect(c.mergeBase).toBeNull();
+    expect(c.diffBase).toBeNull();
+    expect("diffBase" in c).toBe(true);
     expect(paths(c)).toEqual(["loose.txt", "staged.txt"]);
     expect([row(c, "loose.txt").status, row(c, "loose.txt").additions]).toEqual(["A", 3]);
     expect([row(c, "staged.txt").status, row(c, "staged.txt").additions]).toEqual(["A", 0]);
@@ -592,6 +600,7 @@ describe("parity: task-changes", () => {
     const c = await changes(cwd);
     expect(paths(c)).toEqual(["committed.txt", "gone.txt", "staged.txt", "unstaged.txt", "untracked.txt"]);
     expect(c.mergeBase).toBe(git(cwd, "rev-parse", "main"));
+    expect(c.diffBase).toBe(c.mergeBase);
     expect(row(c, "committed.txt")).toMatchObject({ status: "A", uncommitted: false, additions: 2 });
     expect(row(c, "staged.txt")).toMatchObject({ status: "M", uncommitted: true, additions: 1 });
     expect(row(c, "unstaged.txt")).toMatchObject({ uncommitted: true, additions: 2 });

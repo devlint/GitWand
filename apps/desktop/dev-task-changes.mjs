@@ -315,7 +315,7 @@ const byBytes = (a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, 
  * Mirror of `finish`: sorts, caps, then (only for the rows kept) counts the
  * lines of the untracked files: the cap limits the work as well as the result.
  */
-function finish(root, target, mergeBase, files, untracked, reason) {
+function finish(root, target, mergeBase, diffBase, files, untracked, reason) {
   files.sort((a, b) => byBytes(a.path, b.path));
   const truncated = files.length > MAX_FILES;
   files.length = Math.min(files.length, MAX_FILES);
@@ -326,7 +326,7 @@ function finish(root, target, mergeBase, files, untracked, reason) {
     f.binary = c.binary;
     if (c.binary) f.deletions = 0;
   }
-  return { target, mergeBase, files, truncated, uncommittedOnly: reason !== null, reason };
+  return { target, mergeBase, diffBase, files, truncated, uncommittedOnly: reason !== null, reason };
 }
 
 const untrackedPaths = (entries) => new Set(entries.filter((e) => e.x === "?").map((e) => e.path));
@@ -343,7 +343,7 @@ function uncommittedOnly(target, mergeBase, reason, root) {
   if (head !== null) return changesSince(root, head, target, mergeBase, reason, true);
   const entries = parseStatus(gitRun(root, STATUS_ARGS));
   const files = entries.map((e) => changedFile(e.path, e.oldPath, statusLetter(e), counts(), true, e.conflicted));
-  return finish(root, target, mergeBase, files, untrackedPaths(entries), reason);
+  return finish(root, target, mergeBase, null, files, untrackedPaths(entries), reason);
 }
 
 /**
@@ -399,7 +399,7 @@ function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
     }
   }
   const untracked = new Set([...untrackedPaths(entries)].filter((p) => !restored.has(p)));
-  const changes = finish(root, target, mergeBase, [...rows.values()], untracked, reason);
+  const changes = finish(root, target, mergeBase, base, [...rows.values()], untracked, reason);
   // After the cap, like the untracked counts: exact numbers for the files the
   // task deleted and that are back on disk, and no row when the file is
   // identical to the base's.
