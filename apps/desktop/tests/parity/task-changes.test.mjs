@@ -765,7 +765,12 @@ describe("parity: task-file-diff", () => {
   });
 
   it("a CRLF file: lines carry no carriage return", async () => {
-    const cwd = baseRepo({ "w.txt": "a\r\nb\r\n" });
+    // No line-ending conversion, whatever the user's or system config
+    // (Git for Windows sets `core.autocrlf`): the `\r` must reach the parser.
+    const cwd = mkTempRepo("gw-parity-task-changes-");
+    mkdirSync(join(cwd, ".git", "info"), { recursive: true });
+    writeFileSync(join(cwd, ".git", "info", "attributes"), "* -text\n");
+    commitFile(cwd, "w.txt", "a\r\nb\r\n", "w", tick++);
     made.push(cwd);
     const mb = git(cwd, "rev-parse", "HEAD");
     git(cwd, "checkout", "-q", "-b", "task");
