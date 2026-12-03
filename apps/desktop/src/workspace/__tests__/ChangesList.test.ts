@@ -7,7 +7,7 @@
  * what the virtualizer hands it.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, type App } from "vue";
+import { createApp, h, nextTick, type App, reactive } from "vue";
 import type { TaskChangedFile, TaskChanges } from "../../utils/backend-task-changes";
 
 vi.mock("@tanstack/vue-virtual", async () => {
@@ -61,9 +61,13 @@ function changes(files: TaskChangedFile[], over: Partial<TaskChanges> = {}): Tas
 }
 
 let app: App | null = null;
+let current: { changes: TaskChanges | null; selected?: string | null } | null = null;
 let host: HTMLElement;
 
 function render(props: { changes: TaskChanges | null; selected?: string | null; error?: string | null }) {
+  // Reactive: a test can hand the list a refreshed set of rows.
+  props = reactive(props) as typeof props;
+  current = props;
   host = document.createElement("div");
   document.body.appendChild(host);
   const events: Array<[string, ...unknown[]]> = [];
@@ -156,6 +160,43 @@ describe("ChangesList", () => {
     expect(rows()).toHaveLength(1);
     host.querySelector<HTMLButtonElement>("[role=alert] button")!.click();
     expect(events).toEqual([["retry"]]);
+  });
+
+  it("keyboard_cursor_stays_on_its_file_when_rows_change", async () => {
+    const events = render({ changes: changes([file("a.ts"), file("c.ts"), file("d.ts")]) });
+    await nextTick();
+    const list = host.querySelector<HTMLElement>("[role=listbox]")!;
+    const key = (k: string) => list.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    key("ArrowDown");
+    key("ArrowDown");
+    await nextTick();
+    expect(host.querySelector(".cl__row--cursor")!.getAttribute("data-path")).toBe("c.ts");
+    // The agent adds a file above it: the cursor stays on c.ts.
+    current!.changes = changes([file("a.ts"), file("b.ts"), file("c.ts"), file("d.ts")]);
+    await nextTick();
+    expect(host.querySelector(".cl__row--cursor")!.getAttribute("data-path")).toBe("c.ts");
+    expect(list.getAttribute("aria-activedescendant")).toBe(host.querySelector(".cl__row--cursor")!.id);
+    key("Enter");
+    expect(events[events.length - 1]).toEqual(["activate", "c.ts", false]);
+    // c.ts goes away: the cursor falls back to the selected row, never to a missing id.
+    current!.selected = "d.ts";
+    current!.changes = changes([file("a.ts"), file("d.ts")]);
+    await nextTick();
+    expect(host.querySelector(".cl__row--cursor")!.getAttribute("data-path")).toBe("d.ts");
+    current!.selected = null;
+    current!.changes = changes([file("a.ts")]);
+    await nextTick();
+    expect(host.querySelector(".cl__row--cursor")).toBeNull();
+    expect(list.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+
+  it("arrow_keys_start_from_the_selected_row", async () => {
+    render({ changes: changes([file("a.ts"), file("b.ts"), file("c.ts")]), selected: "b.ts" });
+    await nextTick();
+    const list = host.querySelector<HTMLElement>("[role=listbox]")!;
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await nextTick();
+    expect(host.querySelector(".cl__row--cursor")!.getAttribute("data-path")).toBe("c.ts");
   });
 
   it("marks_the_selected_path_and_binary_and_conflicted_rows", async () => {

@@ -140,6 +140,7 @@ const en = {
   filesModeStatusD: "Deleted",
   filesModeStatusR: "Renamed",
   filesModeStatusT: "Type changed",
+  filesModeSideSinceHead: "Since last commit",
   filesModeConflictMark: "Conflicted",
   filesModeBinary: "binary",
   filesModeRenamedFrom: "renamed from {0}",

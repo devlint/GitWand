@@ -8,7 +8,7 @@
  * shows which diff it got.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import en from "../../locales/en";
 import type { RepoChangeEvent } from "../../utils/backend";
 import type { RepoChangeKind } from "../../composables/useRepoWatcher";
@@ -96,8 +96,8 @@ vi.mock("../../components/DiffViewer.vue", async () => {
 import FilesMode from "../FilesMode.vue";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
-import { getGitDiff } from "../../utils/backend";
-import { taskFileDiff } from "../../utils/backend-task-changes";
+import { getGitDiff, getGitStatus, writeFile } from "../../utils/backend";
+import { taskChanges, taskFileDiff } from "../../utils/backend-task-changes";
 import { tw } from "../../utils/workspaceStrings";
 
 const TASK = "/task";
@@ -133,9 +133,10 @@ function fakeWatcher() {
       handlers.push(h);
       return () => void handlers.splice(handlers.indexOf(h), 1);
     },
-    emit(kind: RepoChangeKind) {
-      for (const h of [...handlers]) if (h.kinds.includes(kind)) h.handler({ kinds: [kind], paths: [], truncated: false });
+    emit(kind: RepoChangeKind, paths: string[] = []) {
+      for (const h of [...handlers]) if (h.kinds.includes(kind)) h.handler({ kinds: [kind], paths, truncated: false });
     },
+    count: () => handlers.length,
   };
 }
 
@@ -150,8 +151,12 @@ async function settle(rounds = 15) {
   }
 }
 
-async function mountMode(shown = true) {
-  const watcher = fakeWatcher();
+type FakeWatcher = ReturnType<typeof fakeWatcher>;
+/** The host's props, reactive: a test can hide the mode or hand it another watcher. */
+let hostProps: { shown: boolean; watcher: FakeWatcher | null };
+
+async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher()) {
+  hostProps = reactive({ shown, watcher }) as typeof hostProps;
   host = document.createElement("div");
   document.body.appendChild(host);
   app = createApp(
@@ -162,15 +167,19 @@ async function mountMode(shown = true) {
             editorRef = r as InstanceType<typeof FilesMode> | null;
           },
           taskPath: TASK,
-          shown,
-          watcher,
+          shown: hostProps.shown,
+          watcher: hostProps.watcher,
         }),
     }),
   );
   app.mount(host);
   await settle();
-  return watcher;
+  return watcher!;
 }
+const afterDebounce = async () => {
+  await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
+  await settle();
+};
 
 const rows = () => [...host.querySelectorAll<HTMLElement>("[role=option]")];
 const radio = (label: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent?.trim() === label)!;
@@ -192,6 +201,9 @@ beforeEach(() => {
   state.status = { staged: [], unstaged: [{ path: "a.ts", status: "modified" }], untracked: [], conflicted: [] };
   vi.mocked(getGitDiff).mockClear();
   vi.mocked(taskFileDiff).mockClear();
+  vi.mocked(taskChanges).mockClear();
+  vi.mocked(getGitStatus).mockClear();
+  vi.mocked(writeFile).mockClear();
 });
 
 afterEach(() => {
@@ -247,7 +259,7 @@ describe("FilesMode", () => {
     await settle();
     // The agent writes the same file.
     disk["a.ts"] = "written by the agent\n";
-    watcher.emit("worktree");
+    watcher.emit("worktree", ["a.ts"]);
     await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
     await settle();
     expect(tab.content).toBe("my unsaved edit\n");
@@ -270,7 +282,7 @@ describe("FilesMode", () => {
     const tab = tabs()[0]!;
     expect(tab.content).toBe("const a = 1;\n");
     disk["a.ts"] = "written by the agent\n";
-    watcher.emit("worktree");
+    watcher.emit("worktree", ["a.ts"]);
     await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
     await settle();
     expect(tab.content).toBe("written by the agent\n");
@@ -283,7 +295,7 @@ describe("FilesMode", () => {
     radio(tw("filesModeAllFiles")).click();
     await settle();
     expect(host.querySelector("[role=tree]")).not.toBeNull();
-    expect(host.querySelector("[role=listbox]")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".cl")!.style.display).toBe("none");
     expect(tabs().map((t) => t.path)).toEqual(["a.ts"]);
     expect(host.querySelectorAll(".fe__tab")).toHaveLength(1);
     radio(tw("filesModeChanges")).click();
@@ -347,6 +359,98 @@ describe("FilesMode", () => {
     expect(editorRef!.closeActiveTab()).toBe(true);
     await settle();
     expect(tabs()).toHaveLength(0);
+  });
+
+  it("hidden_mode_ignores_watcher_and_focus_then_catches_up_on_show", async () => {
+    const watcher = await mountMode(false);
+    expect(taskChanges).toHaveBeenCalledTimes(1);
+    vi.mocked(taskChanges).mockClear();
+    vi.mocked(getGitStatus).mockClear();
+    // Another task's events (the watcher follows the task on screen) and focus.
+    watcher.emit("worktree", ["a.ts"]);
+    watcher.emit("refs");
+    window.dispatchEvent(new Event("focus"));
+    await afterDebounce();
+    expect(taskChanges).not.toHaveBeenCalled();
+    expect(getGitStatus).not.toHaveBeenCalled();
+    // Shown again: everything is read once more.
+    hostProps.shown = true;
+    await afterDebounce();
+    expect(taskChanges).toHaveBeenCalledTimes(1);
+    expect(getGitStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_watcher_handed_after_mount_is_followed", async () => {
+    await mountMode(true, null);
+    const watcher = fakeWatcher();
+    hostProps.watcher = watcher;
+    await settle();
+    expect(watcher.count()).toBeGreaterThan(0);
+    vi.mocked(taskChanges).mockClear();
+    watcher.emit("refs");
+    await afterDebounce();
+    expect(taskChanges).toHaveBeenCalledTimes(1);
+    // Replaced: the first one is let go.
+    const next = fakeWatcher();
+    hostProps.watcher = next;
+    await settle();
+    expect(watcher.count()).toBe(0);
+    expect(next.count()).toBeGreaterThan(0);
+  });
+
+  it("an_agent_write_reloads_only_the_tabs_it_touched", async () => {
+    const watcher = await mountMode();
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    const tab = tabs()[0]!;
+    disk["a.ts"] = "written by the agent\n";
+    watcher.emit("worktree", ["other.ts"]);
+    await afterDebounce();
+    expect(tab.content).toBe("const a = 1;\n");
+    watcher.emit("worktree", ["a.ts"]);
+    await afterDebounce();
+    expect(tab.content).toBe("written by the agent\n");
+  });
+
+  it("a_tab_whose_file_the_task_deletes_is_read_only_and_not_saved", async () => {
+    const watcher = await mountMode();
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    editButton().click();
+    await settle();
+    const tab = tabs()[0]!;
+    useFileExplorer().updateContent(TASK, tab.id, "typed before the delete\n");
+    // The agent deletes the file: its row becomes D.
+    delete disk["a.ts"];
+    state.changes = list([row("a.ts", { status: "D", uncommitted: true })]);
+    state.status = { staged: [], unstaged: [{ path: "a.ts", status: "deleted" }], untracked: [], conflicted: [] };
+    watcher.emit("worktree", ["a.ts"]);
+    watcher.emit("index");
+    await afterDebounce();
+    if (radio(en.filesView.viewFile).getAttribute("aria-checked") !== "true") {
+      radio(en.filesView.viewFile).click();
+      await settle();
+    }
+    expect(host.textContent).toContain(en.filesView.preview.gone);
+    const undo = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarUndo)!;
+    expect(undo.disabled).toBe(true);
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarSave)!;
+    expect(save.disabled).toBe(true);
+    host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
+    await settle();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(tab.content).toBe("typed before the delete\n");
+  });
+
+  it("uncommitted_only_side_is_since_last_commit", async () => {
+    const head = "c".repeat(40);
+    state.changes = list([row("a.ts", { uncommitted: true })], { target: null, mergeBase: null, diffBase: head, uncommittedOnly: true, reason: "detached" });
+    await mountMode();
+    await openFromList("a.ts");
+    expect(radio(tw("filesModeSideSinceHead")).getAttribute("aria-checked")).toBe("true");
+    expect(radio(en.filesView.preview.sideSinceStart)).toBeUndefined();
   });
 
   it("hidden_mode_is_not_displayed", async () => {

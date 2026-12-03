@@ -133,6 +133,7 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeStatusD: "Supprimé",
   filesModeStatusR: "Renommé",
   filesModeStatusT: "Type modifié",
+  filesModeSideSinceHead: "Depuis le dernier commit",
   filesModeConflictMark: "En conflit",
   filesModeBinary: "binaire",
   filesModeRenamedFrom: "renommé depuis {0}",

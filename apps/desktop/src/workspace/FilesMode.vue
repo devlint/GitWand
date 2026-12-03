@@ -10,16 +10,18 @@
  * (the conflicted placeholder points to the classic interface). Loaded lazily
  * (`defineAsyncComponent`); nothing in the main chunk imports it.
  */
-import { computed, onBeforeUnmount, ref, toRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, toRef } from "vue";
 import FileEditorArea from "../components/FileEditorArea.vue";
 import FileTreePane from "../components/FileTreePane.vue";
 import ChangesList from "./ChangesList.vue";
 import { useTaskChanges, useWatchedLoad, statusToEntries } from "./useTaskChanges";
-import { useFilesModeWidth } from "./useFilesModeWidth";
+import { useFilesModeWidth, FILES_LEFT_MIN, FILES_LEFT_MAX } from "./useFilesModeWidth";
+import { useGatedWatcher } from "./useGatedWatcher";
 import { useFileExplorer } from "../composables/useFileExplorer";
 import { useLazyRepoTree, WATCH_DEBOUNCE_MS, type TreeWatcher, type FileStatusInfo } from "../composables/useLazyRepoTree";
 import { useI18n } from "../composables/useI18n";
 import { useLogs } from "../composables/useLogs";
+import type { RepoChangeEvent } from "../utils/backend";
 import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFileAtRevision, revealInFileManager } from "../utils/backend";
 import { taskFileDiff } from "../utils/backend-task-changes";
 import type { TaskChangeRef } from "../composables/useFilePreview";
@@ -28,8 +30,9 @@ import { tw } from "../utils/workspaceStrings";
 const props = defineProps<{
   /** The task's worktree (or checkout) path: where git and the disk are read from. */
   taskPath: string;
-  /** Files mode is the one on screen: a list refreshed while hidden is refreshed again on show. */
+  /** Files mode is the one on screen. While hidden nothing refreshes; on show everything is read again. */
   shown: boolean;
+  /** The workspace watcher (it follows the task on screen; it may change or arrive after mount). */
   watcher: TreeWatcher | null;
 }>();
 
@@ -45,9 +48,12 @@ const explorer = useFileExplorer();
 const taskPath = toRef(props, "taskPath");
 
 // ── Data: the task's changes, and git status (the tree's badges and the
-// uncommitted side of each tab). Both follow the watcher.
-const { changes, error: changesError, refresh: refreshChanges, byPath } = useTaskChanges(taskPath, props.watcher);
-const status = useWatchedLoad(taskPath, props.watcher, (p) => getGitStatus(p));
+// uncommitted side of each tab). Both follow the watcher, gated: a hidden
+// Files mode ignores it and reads everything again when shown.
+const shown = toRef(props, "shown");
+const gatedWatcher = useGatedWatcher(toRef(props, "watcher"), shown);
+const { changes, error: changesError, refresh: refreshChanges, byPath } = useTaskChanges(taskPath, gatedWatcher, { active: shown });
+const status = useWatchedLoad(taskPath, gatedWatcher, (p) => getGitStatus(p), { active: shown });
 const repoFiles = computed(() => (status.data.value ? statusToEntries(status.data.value) : []));
 
 const treeRoot = ref("");
@@ -56,7 +62,7 @@ const tree = useLazyRepoTree({
   root: treeRoot,
   repoFiles,
   listDir: (dir, includeIgnored) => listRepoDir(props.taskPath, dir, includeIgnored),
-  watcher: props.watcher,
+  watcher: gatedWatcher,
 });
 const taskName = computed(() => props.taskPath.split(/[\\/]/).filter(Boolean).pop() ?? props.taskPath);
 
@@ -75,7 +81,9 @@ const sizeOf = (path: string): number => {
 /**
  * A file the list has a row for opens on its diff since start, against the
  * commit the rows were diffed against (the merge-base, or HEAD when only the
- * uncommitted changes are listed). No row, or an unborn HEAD: the classic diff.
+ * uncommitted changes are listed: that side is then "Since last commit", and
+ * renamed and deleted rows still get their diff). No row, or an unborn HEAD:
+ * the classic diff.
  */
 const taskChanges = {
   of(path: string): TaskChangeRef | null {
@@ -85,6 +93,7 @@ const taskChanges = {
     return { mergeBase: base, oldPath: row.oldPath ?? undefined, deleted: row.status === "D" };
   },
   loadDiff: taskFileDiff,
+  sinceStartLabel: () => (changes.value?.uncommittedOnly ? tw("filesModeSideSinceHead") : null),
 };
 // Until both lists have answered, a tab does not record its first side.
 const statusPending = computed(
@@ -123,30 +132,28 @@ async function onReveal(path: string) {
   }
 }
 
-// ── An agent writes files: clean tabs are re-read (a dirty buffer is never
-// touched), and what was hidden catches up when Files mode comes back.
+// ── An agent writes files: the clean tabs it wrote are re-read (a dirty
+// buffer is never touched); a truncated batch, or coming back on screen (the
+// gated watcher's catch-up event), re-reads them all.
 let reloadTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleReload() {
+/** Paths to re-read at the next flush; null: every tab. */
+let reloadPaths: Set<string> | null = new Set();
+function scheduleReload(ev: RepoChangeEvent) {
+  if (ev.truncated) reloadPaths = null;
+  else if (reloadPaths) for (const p of ev.paths) reloadPaths.add(p);
   if (reloadTimer !== null) clearTimeout(reloadTimer);
   reloadTimer = setTimeout(() => {
     reloadTimer = null;
-    void editor.value?.reloadCleanTabs();
+    const paths = reloadPaths;
+    reloadPaths = new Set();
+    void editor.value?.reloadCleanTabs(paths);
   }, WATCH_DEBOUNCE_MS);
 }
-const offReload = props.watcher?.on(["worktree"], scheduleReload) ?? null;
+const offReload = gatedWatcher.on(["worktree"], scheduleReload);
 onBeforeUnmount(() => {
-  offReload?.();
+  offReload();
   if (reloadTimer !== null) clearTimeout(reloadTimer);
 });
-watch(
-  () => props.shown,
-  (shown) => {
-    if (!shown) return;
-    void refreshChanges();
-    void status.refresh();
-    void editor.value?.reloadCleanTabs();
-  },
-);
 
 defineExpose({
   /** Close the active file tab; false when there is none (the caller then does nothing). */
@@ -181,15 +188,16 @@ defineExpose({
           @click="leftView = 'all'"
         >{{ tw("filesModeAllFiles") }}</button>
       </div>
+      <!-- v-show: the list keeps its scroll and cursor across All files and back. -->
       <ChangesList
-        v-if="leftView === 'changes'"
+        v-show="leftView === 'changes'"
         :changes="changes"
         :selected="activePath"
         :error="changesError"
         @activate="onActivate"
         @retry="refreshChanges"
       />
-      <div v-else class="fm__tree">
+      <div v-if="leftView === 'all'" class="fm__tree">
         <div v-if="treeRoot" class="fm__scope" role="group" :aria-label="t('scope.picker')">
           <span class="fm__scope-path" :title="treeRoot">{{ t('scope.active', treeRoot) }}</span>
           <button type="button" class="btn btn--ghost btn--sm" @click="treeRoot = ''">{{ t('scope.wholeRepo') }}</button>
@@ -223,6 +231,8 @@ defineExpose({
       tabindex="0"
       :aria-label="tw('filesModeResize')"
       :aria-valuenow="width"
+      :aria-valuemin="FILES_LEFT_MIN"
+      :aria-valuemax="FILES_LEFT_MAX"
       @pointerdown="startDrag"
       @keydown="onResizeKey"
     />
@@ -236,7 +246,7 @@ defineExpose({
       :status-pending="statusPending"
       :task-changes="taskChanges"
       :loaders="editorLoaders"
-      :watcher="watcher"
+      :watcher="gatedWatcher"
       :handoffs="handoffs"
       @request-close-tab="(id: number) => emit('request-close-tab', id)"
       @open-in-editor="(p: string) => emit('open-in-editor', p)"

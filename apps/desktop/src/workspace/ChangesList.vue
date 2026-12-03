@@ -100,12 +100,20 @@ const noChanges = computed(() => {
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
-// Keyboard: one tab stop, the cursor is `aria-activedescendant`.
-const cursor = ref(-1);
+// Keyboard: one tab stop, the cursor is `aria-activedescendant`. It is kept
+// as a path, so a refresh that adds or removes rows above it does not move it
+// to another file; a path no longer listed falls back to the selected row.
+const cursorPath = ref<string | null>(null);
+const indexByPath = computed(() => new Map(files.value.map((f, i) => [f.path, i])));
+const cursor = computed(() => {
+  const at = (p: string | null) => (p === null ? undefined : indexByPath.value.get(p));
+  return at(cursorPath.value) ?? at(props.selected) ?? -1;
+});
 function move(to: number) {
   if (files.value.length === 0) return;
-  cursor.value = Math.max(0, Math.min(files.value.length - 1, to));
-  virtualizer.value?.scrollToIndex(cursor.value);
+  const i = Math.max(0, Math.min(files.value.length - 1, to));
+  cursorPath.value = files.value[i].path;
+  virtualizer.value?.scrollToIndex(i);
 }
 function onKeydown(e: KeyboardEvent) {
   if (e.key === "ArrowDown") move(cursor.value + 1);
@@ -120,9 +128,10 @@ function onKeydown(e: KeyboardEvent) {
   e.preventDefault();
 }
 function onClick(i: number) {
-  cursor.value = i;
   const f = files.value[i];
-  if (f) emit("activate", f.path, false);
+  if (!f) return;
+  cursorPath.value = f.path;
+  emit("activate", f.path, false);
 }
 function onDblClick(i: number) {
   const f = files.value[i];
@@ -166,7 +175,7 @@ function onDblClick(i: number) {
           :data-path="file.path"
           role="option"
           class="cl__row"
-          :class="{ 'cl__row--active': file.path === selected || vr.index === cursor }"
+          :class="{ 'cl__row--active': file.path === selected, 'cl__row--cursor': vr.index === cursor }"
           :aria-selected="file.path === selected"
           :style="{ transform: `translateY(${vr.start}px)` }"
           @click="onClick(vr.index)"
@@ -210,6 +219,7 @@ function onDblClick(i: number) {
 .cl__row { position: absolute; top: 0; left: 0; width: 100%; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px; white-space: nowrap; cursor: default; }
 .cl__row:hover { background: var(--color-bg-hover, rgba(127, 127, 127, 0.08)); }
 .cl__row--active { background: var(--color-bg-selected, rgba(127, 127, 127, 0.16)); }
+.cl__scroll:focus-visible .cl__row--cursor { box-shadow: inset 2px 0 0 var(--color-accent); }
 .cl__status { width: 12px; font-size: 10px; font-weight: 600; text-align: center; flex-shrink: 0; }
 .cl__status--A, .cl__status--R { color: var(--color-status-added); }
 .cl__status--M, .cl__status--T { color: var(--color-status-modified, var(--color-accent)); }

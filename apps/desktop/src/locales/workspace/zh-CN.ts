@@ -133,6 +133,7 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeStatusD: "已删除",
   filesModeStatusR: "已重命名",
   filesModeStatusT: "类型已更改",
+  filesModeSideSinceHead: "自上次提交以来",
   filesModeConflictMark: "有冲突",
   filesModeBinary: "二进制",
   filesModeRenamedFrom: "重命名自 {0}",

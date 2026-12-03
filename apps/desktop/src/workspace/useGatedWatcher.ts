@@ -1,0 +1,63 @@
+/**
+ * useGatedWatcher — the repo watcher as one task's Files mode sees it (v4).
+ *
+ * Each task keeps its Files mode mounted, and all of them are handed the same
+ * workspace watcher, which follows the task on screen. A hidden Files mode
+ * must not refresh on that watcher's events: they are another worktree's, and
+ * every refresh spawns git (apps/desktop/CLAUDE.md, performance invariants).
+ *
+ * The returned watcher forwards the source's events while `active` is true and
+ * drops them otherwise. The source is followed (it may arrive after mount, or
+ * change): handlers are moved to the new one. When `active` turns true again,
+ * every handler gets one `truncated` event for its kinds, so whatever it
+ * keeps (list, status, tree, open tabs) is read again — events from this
+ * task's folder were never seen while it was hidden.
+ */
+import { onScopeDispose, getCurrentScope, watch, type Ref } from "vue";
+import type { TreeWatcher } from "../composables/useLazyRepoTree";
+import type { RepoChangeKind } from "../composables/useRepoWatcher";
+import type { RepoChangeEvent } from "../utils/backend";
+
+interface Reg {
+  kinds: RepoChangeKind[];
+  handler: (ev: RepoChangeEvent) => void;
+  off: (() => void) | null;
+}
+
+export function useGatedWatcher(source: Readonly<Ref<TreeWatcher | null>>, active: Readonly<Ref<boolean>>): TreeWatcher {
+  const regs = new Set<Reg>();
+
+  function subscribe(reg: Reg, w: TreeWatcher | null) {
+    reg.off?.();
+    reg.off = w ? w.on(reg.kinds, (ev) => { if (active.value) reg.handler(ev); }) : null;
+  }
+
+  const stopSource = watch(source, (w) => {
+    for (const reg of regs) subscribe(reg, w);
+  });
+  const stopActive = watch(active, (now, before) => {
+    if (!now || before) return;
+    for (const reg of [...regs]) reg.handler({ kinds: [...reg.kinds], paths: [], truncated: true });
+  });
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      stopSource();
+      stopActive();
+      for (const reg of regs) reg.off?.();
+      regs.clear();
+    });
+  }
+
+  return {
+    on(kinds, handler) {
+      const reg: Reg = { kinds, handler, off: null };
+      regs.add(reg);
+      subscribe(reg, source.value);
+      return () => {
+        reg.off?.();
+        regs.delete(reg);
+      };
+    },
+  };
+}

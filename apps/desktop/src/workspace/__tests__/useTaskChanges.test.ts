@@ -113,6 +113,23 @@ describe("useTaskChanges", () => {
     expect(w.handlers).toHaveLength(0);
   });
 
+  it("window_focus_does_not_refresh_while_inactive", async () => {
+    vi.useFakeTimers();
+    const active = ref(false);
+    const scope = effectScope();
+    scope.run(() => useTaskChanges(ref("/task"), null, { active }));
+    calls[0]!.resolve(list("b", []));
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS);
+    expect(calls).toHaveLength(1);
+    active.value = true;
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS);
+    expect(calls).toHaveLength(2);
+    scope.stop();
+  });
+
   it("older_response_is_dropped", async () => {
     const scope = effectScope();
     const t = scope.run(() => useTaskChanges(ref("/task"), null))!;

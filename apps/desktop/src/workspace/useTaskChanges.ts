@@ -4,7 +4,9 @@
  *
  * `useWatchedLoad` is the shared mechanism: one loader run for a path at
  * setup, again on the watcher's worktree / index / refs / head events
- * (debounced like the tree) and on window focus. A response for an older
+ * (debounced like the tree) and on window focus while `active` (Files mode
+ * on screen: a hidden one catches up through its gated watcher when shown,
+ * see `useGatedWatcher`). A response for an older
  * request is dropped, and the last good value stays on screen when a refresh
  * fails. The value is a shallow ref: a 5,000-row list is never deep-proxied
  * (apps/desktop/CLAUDE.md, performance invariants).
@@ -15,12 +17,19 @@ import type { RepoFileEntry } from "../composables/useGitRepo";
 import type { GitStatus } from "../utils/backend";
 import { taskChanges, type TaskChangedFile, type TaskChanges } from "../utils/backend-task-changes";
 
+export interface WatchedLoadOptions {
+  /** False while hidden: window focus does not refresh. Defaults to always active. */
+  active?: Readonly<Ref<boolean>>;
+  debounceMs?: number;
+}
+
 export function useWatchedLoad<T>(
   path: Readonly<Ref<string>>,
   watcher: TreeWatcher | null,
   load: (path: string) => Promise<T>,
-  debounceMs: number = WATCH_DEBOUNCE_MS,
+  opts: WatchedLoadOptions = {},
 ) {
+  const debounceMs = opts.debounceMs ?? WATCH_DEBOUNCE_MS;
   const data = shallowRef<T | null>(null);
   const error = ref<string | null>(null);
   const loading = ref(false);
@@ -52,7 +61,9 @@ export function useWatchedLoad<T>(
   }
 
   const off = watcher?.on(["worktree", "index", "refs", "head"], schedule) ?? null;
-  const onFocus = () => schedule();
+  const onFocus = () => {
+    if (opts.active?.value !== false) schedule();
+  };
   if (typeof window !== "undefined") window.addEventListener("focus", onFocus);
 
   watch(
@@ -78,8 +89,8 @@ export function useWatchedLoad<T>(
   return { data, error, loading, refresh };
 }
 
-export function useTaskChanges(path: Readonly<Ref<string>>, watcher: TreeWatcher | null) {
-  const { data, error, loading, refresh } = useWatchedLoad<TaskChanges>(path, watcher, taskChanges);
+export function useTaskChanges(path: Readonly<Ref<string>>, watcher: TreeWatcher | null, opts: WatchedLoadOptions = {}) {
+  const { data, error, loading, refresh } = useWatchedLoad<TaskChanges>(path, watcher, taskChanges, opts);
   const byPath = computed(() => new Map<string, TaskChangedFile>((data.value?.files ?? []).map((f) => [f.path, f])));
   return { changes: data, error, loading, refresh, byPath };
 }

@@ -42,6 +42,12 @@ const props = defineProps<{
   taskChanges?: {
     of: (path: string) => TaskChangeRef | null;
     loadDiff: (cwd: string, path: string, mergeBase: string, oldPath?: string) => Promise<GitDiff>;
+    /**
+     * The "since start" side's label when the host's base is not where the
+     * task started (Files mode listing the uncommitted changes alone, diffed
+     * against HEAD); null keeps the default label.
+     */
+    sinceStartLabel?: () => string | null;
   };
   loaders: Pick<PreviewLoaders, "readFile" | "getDiff">;
   watcher?: TreeWatcher | null;
@@ -95,7 +101,17 @@ function onTabClose(tabId: number) {
 const editorHost = ref<HTMLElement | null>(null);
 const docStates = new Map<number, EditorStateType>();
 const editLocked = ref(true);
-const editable = computed(() => !editLocked.value);
+// Files mode: the active file as part of what the task changed since start.
+const activeTaskChange = computed(() =>
+  activeTab.value ? (props.taskChanges?.of(activeTab.value.path) ?? null) : null,
+);
+// A task's deleted file: nothing to edit on disk. Its File side shows the
+// "deleted" notice (the diff since start is the useful side).
+const activeDeleted = computed(() => activeTaskChange.value?.deleted === true);
+// A deleted file stays read-only even when the area is unlocked: saving it
+// would recreate a file the task deleted (an open tab whose file the agent
+// deletes keeps its buffer, see `reloadCleanTabs`).
+const editable = computed(() => !editLocked.value && !activeDeleted.value);
 
 const cm = useCodeMirror({ host: editorHost, editable });
 
@@ -299,14 +315,14 @@ function toggleLock() {
 
 function onUndo() {
   const libs = peekCodeMirror();
-  if (editLocked.value || editorPending.value || !cm.view.value || !libs) return;
+  if (!editable.value || editorPending.value || !cm.view.value || !libs) return;
   libs.undo(cm.view.value); // dispatches internally; the existing updateListener
   // (see updateListenerFor) picks up the resulting docChanged transaction
   // and syncs it into useFileExplorer's tab.content, same as any keystroke.
 }
 
 function onToolbarSave() {
-  if (!activeTab.value || activeTab.value.binary || editorPending.value) return;
+  if (!activeTab.value || activeTab.value.binary || activeDeleted.value || editorPending.value) return;
   explorer.saveTab(props.storeKey, props.cwd, activeTab.value.id);
 }
 
@@ -327,13 +343,6 @@ const tabViews = reactive(new Map<string, TabView>());
 // arrives, no side is recorded and the tab resolves from the live status.
 const statusPending = computed(() => props.statusPending === true);
 const activeStatus = computed(() => (activeTab.value ? props.statusOf(activeTab.value.path) : null));
-// Files mode: the active file as part of what the task changed since start.
-const activeTaskChange = computed(() =>
-  activeTab.value ? (props.taskChanges?.of(activeTab.value.path) ?? null) : null,
-);
-// A task's deleted file: nothing to edit on disk. Its File side shows the
-// "deleted" notice (the diff since start is the useful side).
-const activeDeleted = computed(() => activeTaskChange.value?.deleted === true);
 const activeDiffable = computed(() => isDiffable(activeStatus.value, activeTaskChange.value));
 const showDiff = computed(
   () =>
@@ -390,7 +399,7 @@ const sideSwitches = computed(() => {
   const groups: Array<Array<ReturnType<typeof option>>> = [];
   if (activeTaskChange.value !== null && activeStatus.value !== null) {
     groups.push([
-      option("since-start", t('filesView.preview.sideSinceStart'), diffSide.value === "since-start"),
+      option("since-start", props.taskChanges?.sinceStartLabel?.() ?? t('filesView.preview.sideSinceStart'), diffSide.value === "since-start"),
       option("worktree", t('filesView.preview.sideUncommitted'), diffSide.value !== "since-start"),
     ]);
   }
@@ -517,7 +526,7 @@ function onKeyDown(e: KeyboardEvent) {
   if (!shortcut || !activeTab.value) return;
   if (shortcut === "save") {
     e.preventDefault();
-    if (!activeTab.value.binary && !editorPending.value) explorer.saveTab(props.storeKey, props.cwd, activeTab.value.id);
+    if (!activeTab.value.binary && !activeDeleted.value && !editorPending.value) explorer.saveTab(props.storeKey, props.cwd, activeTab.value.id);
   } else if (shortcut === "close") {
     e.preventDefault();
     onTabClose(activeTab.value.id);
@@ -532,21 +541,33 @@ watch(
 );
 
 /**
- * Re-read every clean tab from disk, after something else wrote files (the
- * agent in Files mode). A dirty tab is never touched (`reloadTab` refuses it),
- * a read that lands after the user typed is dropped, and a failed read keeps
- * the buffer. A buffer that changed loses its cached editor state and blame.
+ * Re-read clean tabs from disk, after something else wrote files (the agent
+ * in Files mode): the tabs on `paths` (repo-relative), or all of them when
+ * `paths` is null. A dirty tab is never touched (`reloadTab` refuses it), a
+ * read that lands after the user typed is dropped, and a failed read keeps
+ * the buffer. A buffer that changed loses its cached editor state and blame;
+ * the active one keeps its cursor and scroll position.
  */
-async function reloadCleanTabs(): Promise<void> {
+async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promise<void> {
   const repo = props.storeKey;
   const cwd = props.cwd;
   for (const tab of [...tabs.value]) {
     if (tab.loading || tab.binary) continue;
+    if (paths && !paths.has(tab.path)) continue;
     if (!(await explorer.reloadTab(repo, cwd, tab.id))) continue;
     if (props.storeKey !== repo) return;
     docStates.delete(tab.id);
     blameModels.delete(tab.id);
-    if (activeTab.value?.id === tab.id) await mountTab(tab);
+    if (activeTab.value?.id !== tab.id) continue;
+    const view = cm.view.value;
+    const head = view ? view.state.selection.main.head : 0;
+    const scrollTop = view ? view.scrollDOM.scrollTop : 0;
+    await mountTab(tab);
+    const now = cm.view.value;
+    if (!now || activeTab.value?.id !== tab.id) continue;
+    now.dispatch({ selection: { anchor: Math.min(head, now.state.doc.length) } });
+    now.scrollDOM.scrollTop = scrollTop;
+    docStates.set(tab.id, now.state);
   }
 }
 
@@ -591,7 +612,7 @@ defineExpose({
         </button>
         <button
           class="fe__action-btn"
-          :disabled="!activeTab || activeTab.binary || !explorer.isDirty(activeTab) || editorPending"
+          :disabled="!activeTab || activeTab.binary || activeDeleted || !explorer.isDirty(activeTab) || editorPending"
           :title="t('files.toolbarSave')"
           @click="onToolbarSave"
         >
@@ -603,7 +624,7 @@ defineExpose({
           <span>{{ t("files.toolbarSave") }}</span>
         </button>
         <span class="fe__header-divider" aria-hidden="true" />
-        <button class="fe__action-btn" :disabled="editLocked || showDiff || editorPending" :title="t('files.toolbarUndo')" @click="onUndo">
+        <button class="fe__action-btn" :disabled="!editable || showDiff || editorPending" :title="t('files.toolbarUndo')" @click="onUndo">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7v6h6"/>
             <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>

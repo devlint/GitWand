@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref } from "vue";
+import { onBeforeUnmount, ref, type Ref } from "vue";
 
 export const FILES_LEFT_WIDTH_KEY = "gitwand-files-mode-left-width";
 export const FILES_LEFT_MIN = 200;
@@ -15,14 +15,22 @@ export function clampLeftWidth(value: unknown): number {
 /**
  * The width of Files mode's left pane: stored (clamped), changed by dragging
  * its right edge or with the arrow keys on that edge, stored when a change ends.
+ * Shared by every task's Files mode.
  */
+// One width for every task's Files mode: resizing in one task resizes the
+// others, which are mounted (hidden) too. Read from storage once.
+let shared: Ref<number> | null = null;
+
 export function useFilesModeWidth() {
-  const width = ref(FILES_LEFT_DEFAULT);
-  try {
-    width.value = clampLeftWidth(localStorage.getItem(FILES_LEFT_WIDTH_KEY));
-  } catch {
-    /* storage unavailable: default width */
+  if (!shared) {
+    shared = ref(FILES_LEFT_DEFAULT);
+    try {
+      shared.value = clampLeftWidth(localStorage.getItem(FILES_LEFT_WIDTH_KEY));
+    } catch {
+      /* storage unavailable: default width */
+    }
   }
+  const width = shared;
 
   function persist() {
     try {
@@ -72,4 +80,9 @@ export function useFilesModeWidth() {
   onBeforeUnmount(() => stopDrag?.());
 
   return { width, startDrag, onKeydown };
+}
+
+/** Tests only: forget the shared width, so the next use reads storage again. */
+export function resetFilesModeWidthForTests(): void {
+  shared = null;
 }
