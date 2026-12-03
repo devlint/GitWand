@@ -3,10 +3,11 @@
  * The task sidebar: one group per open repository, one row per worktree, and
  * the footer actions. Presentational: every action goes up as an event.
  */
+import ArchivedSection from "./ArchivedSection.vue";
 import TaskRow from "./TaskRow.vue";
 import { tw } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
-import type { TaskGroup } from "./useTasks";
+import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
 
 const props = defineProps<{
   /** One per open repository; a repository not listed yet has no tasks and is in `loading`. */
@@ -26,6 +27,12 @@ const props = defineProps<{
   requestCount: number;
   /** The Requests panel (`#ws-requests-panel`) is open. */
   requestsOpen?: boolean;
+  /** Archived ids whose restore failed (Forget only). */
+  archiveFailed?: ReadonlySet<string>;
+  /** The merged-PR hint of a task (null for none). */
+  prHint?: (task: Task) => { number: number; url: string } | null;
+  /** Archived ids being restored or forgotten. */
+  archiveBusy?: ReadonlySet<string>;
 }>();
 
 const emit = defineEmits<{
@@ -39,7 +46,14 @@ const emit = defineEmits<{
   "toggle-waiting-first": [];
   /** The Requests button: opens (or closes) the Requests panel. */
   requests: [];
+  rename: [task: Task, name: string | null];
+  archive: [task: Task];
+  dismissPr: [task: Task, number: number];
+  restore: [group: TaskGroup, archived: ArchivedTask];
+  forget: [group: TaskGroup, archived: ArchivedTask];
 }>();
+
+const NONE: ReadonlySet<string> = new Set();
 
 const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [], status: null, since: null, tabId: null };
 
@@ -115,10 +129,22 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :selected="task.path === selected && group.repoPath === selectedRepo"
               :summary="summaries[task.path] ?? NO_SESSION"
               :now="now"
-              @click="emit('select', task.path, group.repoPath)"
+              @select="emit('select', task.path, group.repoPath)"
+              @rename="(name) => emit('rename', task, name)"
+              :pr-merged="prHint?.(task) ?? null"
+              @archive="emit('archive', task)"
+              @dismiss-pr="(n) => emit('dismissPr', task, n)"
             />
           </li>
         </ul>
+        <ArchivedSection
+          v-if="group.showsArchive && group.archived.length > 0 && !loading.includes(group.repoPath)"
+          :archived="group.archived"
+          :failed="archiveFailed ?? NONE"
+          :busy="archiveBusy ?? NONE"
+          @restore="(a) => emit('restore', group, a)"
+          @forget="(a) => emit('forget', group, a)"
+        />
       </section>
     </div>
 

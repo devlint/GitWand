@@ -28,6 +28,7 @@ import { devPrNumber } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
+import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
 // output, resize, and control sequences without any manual workarounds.
@@ -10025,6 +10026,36 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, {});
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // v4 task registry and agent lock — mirror src-tauri/src/commands/worktree_tasks.rs.
+    // Bodies are the Tauri payloads verbatim; the lock's pid is this process.
+    // POST /api/tasks-sync  { cwd, listed } — mirrors tasks_sync
+    // POST /api/task-rename  { cwd, id, name? } — mirrors task_rename
+    // POST /api/task-archive | /api/task-restore | /api/task-forget  { cwd, id }
+    // POST /api/task-dismiss-pr  { cwd, id, number } — mirrors task_dismiss_pr
+    // POST /api/worktree-agent-lock  { cwd, path, active } — mirrors worktree_agent_lock
+    if (req.method === "POST" && /^\/api\/(tasks-sync|task-rename|task-archive|task-restore|task-forget|task-dismiss-pr|worktree-agent-lock)$/.test(url.pathname)) {
+      try {
+        const b = await readBody(req);
+        // `cwd` goes in raw: the mirror resolves it and rejects an empty one,
+        // where `resolve("")` would silently become the dev-server's own cwd.
+        const cwd = b.cwd;
+        let value = {};
+        switch (url.pathname) {
+          case "/api/tasks-sync": value = devTasksSync(cwd, Array.isArray(b.listed) ? b.listed : []); break;
+          case "/api/task-rename": devTaskRename(cwd, b.id, b.name); break;
+          case "/api/task-archive": devTaskArchive(cwd, b.id); break;
+          case "/api/task-restore": devTaskRestore(cwd, b.id); break;
+          case "/api/task-forget": devTaskForget(cwd, b.id); break;
+          case "/api/task-dismiss-pr": devTaskDismissPr(cwd, b.id, b.number); break;
+          default: value = devWorktreeAgentLock(cwd, b.path, b.active === true);
+        }
+        return jsonResponse(req, res, value);
+      } catch (err) {
+        // A request refused before running (invalid cwd, id, path or number) is a 400.
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
       }
     }
 

@@ -229,6 +229,27 @@ describe("useTerminalSessions", () => {
     expect(terminalClose).toHaveBeenCalled();
   });
 
+  it("disposeScope keeps a tab whose session could not be closed listed, and fails", async () => {
+    const s = useTerminalSessions();
+    const gone: number[] = [];
+    onTabRemoved((id) => gone.push(id));
+    vi.mocked(terminalOpen).mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    const ok = await s.openTab("/wt/a", "/wt/a", () => {});
+    const stuck = await s.openTab("/wt/a", "/wt/a", () => {});
+    vi.mocked(terminalClose).mockImplementation(async (id: number) => {
+      if (id === 2) throw new Error("pty stuck");
+    });
+    await expect(s.disposeScope("/wt/a")).rejects.toThrow("pty stuck");
+    // The closed one is gone; the stuck one still runs, so it is still listed.
+    expect(s.tabsFor("/wt/a")).toEqual([stuck]);
+    expect(s.activeTabId("/wt/a")).toBe(stuck.id);
+    expect(gone).toEqual([ok.id]);
+    vi.mocked(terminalClose).mockImplementation(async () => {});
+    await s.disposeScope("/wt/a");
+    expect(s.tabsFor("/wt/a")).toEqual([]);
+    expect(gone).toEqual([ok.id, stuck.id]);
+  });
+
   it("disposeScope attend et ferme un onglet dont le PTY s'ouvre encore", async () => {
     const s = useTerminalSessions();
     let spawned!: (id: number) => void;

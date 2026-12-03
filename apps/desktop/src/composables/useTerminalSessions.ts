@@ -326,12 +326,20 @@ export function useTerminalSessions() {
     // PTY is up, and closes it when gone (openTab's Fix 3) — we wait for that.
     const tabs = list.splice(0);
     activeByScope.set(scope, null);
-    for (const tab of tabs) emitRemoved(tab.id);
     // Independent IPC calls — close all sessions concurrently.
-    await Promise.all([
-      ...tabs.filter((tab) => tab.sessionId >= 0).map((tab) => terminalClose(tab.sessionId)),
-      ...tabs.map((tab) => opening.get(tab.id)?.catch(() => {})),
-    ]);
+    const closed = await Promise.allSettled(
+      tabs.map((tab) => (tab.sessionId >= 0 ? terminalClose(tab.sessionId) : undefined)),
+    );
+    await Promise.all(tabs.map((tab) => opening.get(tab.id)?.catch(() => {})));
+    // A session that could not be closed stays listed: it still runs, and
+    // whoever disposed the scope must not act as if it were gone.
+    const kept = tabs.filter((_, i) => closed[i].status === "rejected");
+    for (const tab of tabs) if (!kept.includes(tab)) emitRemoved(tab.id);
+    if (kept.length > 0) {
+      list.push(...kept.filter((tab) => !list.includes(tab)));
+      activeByScope.set(scope, list[list.length - 1].id);
+      throw (closed.find((r) => r.status === "rejected") as PromiseRejectedResult).reason;
+    }
   }
 
   /**

@@ -4,6 +4,15 @@ import { tw } from "../utils/workspaceStrings";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { samePath } from "./paths";
+import {
+  tasksSync,
+  taskRename,
+  taskArchive,
+  taskRestore,
+  taskForget,
+  taskDismissPr,
+  type TasksSnapshot,
+} from "../utils/backend-tasks";
 
 export interface Task {
   repoPath: string;
@@ -14,12 +23,40 @@ export interface Task {
   isMain: boolean;
   isLocked: boolean;
   error: string | null;
+  /** Registry id; null when the registry could not be read (fallback to the listing). */
+  id: string | null;
+  /** The name the user gave the task, if any. */
+  name: string | null;
+  /** A worktree GitWand created. */
+  owned: boolean;
+  /** The merged PR number whose hint the user dismissed (registry), else null. */
+  dismissedPr: number | null;
+}
+
+/** A registry entry the sidebar hides (shown as its name, else its folder name). */
+export interface ArchivedTask {
+  id: string;
+  path: string;
+  name: string | null;
+  archivedAt: number | null;
+  removed: boolean;
+  snapshotId: string | null;
+  /** Hidden (not removed) and its worktree is no longer listed: nothing to restore. */
+  gone: boolean;
 }
 
 export interface TaskGroup {
   repoPath: string;
   name: string;
   tasks: Task[];
+  archived: ArchivedTask[];
+  defaultBranch: string | null;
+  /** Why the registry could not be read, else null. */
+  registryError: string | null;
+  /** The one group per repository that owns the Archived section and the PR checks. */
+  showsArchive: boolean;
+  /** The repository's git common dir (null while the registry is unread). */
+  commonDir: string | null;
 }
 
 export const SELECTED_TASK_KEY = "gitwand-workspace-selected-task";
@@ -41,13 +78,17 @@ export function tasksFromWorktrees(repoPath: string, entries: WorktreeEntry[]): 
       isMain: e.is_main,
       isLocked: e.is_locked,
       error: null,
+      id: null,
+      name: null,
+      owned: false,
+      dismissedPr: null,
     }));
   return [...tasks.filter((t) => t.isMain), ...tasks.filter((t) => !t.isMain)];
 }
 
 /** Pure. The task shown for a repository whose listing failed or is empty. */
 export function fallbackTask(repoPath: string, error: string | null): Task {
-  return { repoPath, path: repoPath, branch: "", head: "", isMain: true, isLocked: false, error };
+  return { repoPath, path: repoPath, branch: "", head: "", isMain: true, isLocked: false, error, id: null, name: null, owned: false, dismissedPr: null };
 }
 
 function isFallback(t: Task): boolean {
@@ -64,7 +105,8 @@ export function resolveSelection(
   wantedRepo: string | null,
 ): string | null {
   const all = groups.flatMap((g) => g.tasks);
-  if (wanted && all.some((t) => t.path === wanted)) return wanted;
+  const match = wanted ? all.find((t) => t.path === wanted) ?? all.find((t) => t.id === wanted) : undefined;
+  if (match) return match.path;
   if (wantedRepo) {
     const group = groups.find((g) => g.repoPath === wantedRepo);
     const main = group?.tasks.find((t) => t.isMain) ?? group?.tasks[0];
@@ -79,6 +121,11 @@ export function goneTasks(before: TaskGroup[], after: TaskGroup[]): string[] {
   return before.flatMap((g) => g.tasks.map((t) => t.path)).filter((p) => !kept.has(p));
 }
 
+/** Pure. A group with no registry data. */
+export function taskGroup(repoPath: string, name: string, tasks: Task[]): TaskGroup {
+  return { repoPath, name, tasks, archived: [], defaultBranch: null, registryError: null, showsArchive: false, commonDir: null };
+}
+
 export function createTasks(deps: {
   repos: Ref<readonly { path: string; name: string }[]>;
   list: (repoPath: string) => Promise<WorktreeEntry[]>;
@@ -88,6 +135,22 @@ export function createTasks(deps: {
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   /** Shown as the main task's error when a listing has no usable entry (translated by the caller). */
   emptyMessage: () => string;
+  /** Merges the registry with the listing (the registry commands' `tasks_sync`). */
+  sync: (repoPath: string, listed: string[]) => Promise<TasksSnapshot>;
+  /** Shows an error line in the shell. */
+  report?: (text: string) => void;
+  /** Wraps a registry error (translated by the caller). */
+  registryMessage?: (message: string) => string;
+  /** Wraps the error of a registry write (translated by the caller). */
+  actionMessage?: (message: string) => string;
+  /** The registry's write commands. */
+  registry: {
+    rename(cwd: string, id: string, name: string | null): Promise<void>;
+    archive(cwd: string, id: string): Promise<void>;
+    restore(cwd: string, id: string): Promise<void>;
+    forget(cwd: string, id: string): Promise<void>;
+    dismissPr(cwd: string, id: string, number: number): Promise<void>;
+  };
 }): {
   groups: Ref<TaskGroup[]>;
   selected: ComputedRef<Task | null>;
@@ -105,10 +168,21 @@ export function createTasks(deps: {
    */
   refresh(repoPath: string): Promise<void>;
   refreshAll(): Promise<void>;
+  /** Each calls the registry, then lists the repository again. No-ops for a task without an id. */
+  rename(task: Task, name: string | null): Promise<void>;
+  archiveHidden(task: Task): Promise<void>;
+  restore(group: TaskGroup, archived: ArchivedTask): Promise<void>;
+  forget(group: TaskGroup, archived: ArchivedTask): Promise<void>;
+  dismissPr(task: Task, number: number): Promise<void>;
   /** Stops following `deps.repos` (tests, teardown). */
   stop(): void;
 } {
-  const { repos, list, disposeScope, hasSessions, storage, emptyMessage } = deps;
+  const { repos, list, disposeScope, hasSessions, storage, emptyMessage, sync, registry } = deps;
+  const report = deps.report ?? (() => {});
+  const actionMessage = deps.actionMessage ?? ((m: string) => m);
+  const registryMessage = deps.registryMessage ?? ((m: string) => m);
+  /** The registry error last reported per repository: one line, not one per refresh. */
+  const reported = new Map<string, string>();
   // Detached: the singleton outlives the component that happens to build it first.
   const scope = effectScope(true);
 
@@ -150,10 +224,16 @@ export function createTasks(deps: {
     }
   }
 
-  function persist(path: string | null) {
+  /**
+   * Stored as the task id (the path while the task has none). A task that lost
+   * its id to a registry outage is stored under the id it had when the
+   * registry was last read: it is the better key.
+   */
+  function persist(task: Task | null) {
+    const known = task && task.id === null ? [...idToPath].find(([, e]) => e.path === task.path)?.[0] : undefined;
     try {
-      if (path === null) storage.removeItem(SELECTED_TASK_KEY);
-      else storage.setItem(SELECTED_TASK_KEY, path);
+      if (task === null) storage.removeItem(SELECTED_TASK_KEY);
+      else storage.setItem(SELECTED_TASK_KEY, task.id ?? known ?? task.path);
     } catch {
       /* storage unavailable: the selection just does not survive a restart */
     }
@@ -165,9 +245,28 @@ export function createTasks(deps: {
     return groups.value.find((g) => g.repoPath === repo && lists(g)) ?? groups.value.find(lists);
   }
 
+  /**
+   * Task id -> path (and the repository it was read in) as last read from the
+   * registry: it outlives a registry outage, and is rebuilt per repository at
+   * each successful sync.
+   */
+  const idToPath = new Map<string, { path: string; repo: string }>();
+
+  /**
+   * The stored choice as something the listing can match: itself while a task
+   * has that path or id, else (the registry unreadable, tasks without ids) the
+   * path the id had when the registry was last read.
+   */
+  function effectiveWanted(): string | null {
+    const w = wanted.value;
+    if (w === null) return null;
+    if (groups.value.some((g) => g.tasks.some((t) => t.path === w || t.id === w))) return w;
+    return idToPath.get(w)?.path ?? w;
+  }
+
   const selected = scope.run(() =>
     computed<Task | null>(() => {
-      const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
+      const path = resolveSelection(groups.value, effectiveWanted(), wantedRepo.value);
       if (path === null) return null;
       return groupOf(path, wantedRepo.value)?.tasks.find((t) => t.path === path) ?? null;
     }),
@@ -180,21 +279,34 @@ export function createTasks(deps: {
     // A stored choice that is not listed (yet) while a repository has only a
     // fallback task (its listing failed): keep the stored path, it may come back.
     const gs = groups.value;
-    const wantedListed = wanted.value !== null && gs.some((g) => g.tasks.some((t) => t.path === wanted.value));
-    if (wanted.value !== null && !wantedListed && gs.some((g) => g.tasks.every(isFallback))) return;
+    const eff = effectiveWanted();
+    const wantedListed = eff !== null && gs.some((g) => g.tasks.some((t) => t.path === eff || t.id === eff));
+    // Likewise while the registry is unreadable: a stored id (no path separator) cannot be matched.
+    if (wanted.value !== null && !wantedListed && gs.some((g) => g.tasks.every(isFallback) || (g.registryError !== null && !/[\\/]/.test(wanted.value!))))
+      return;
+    // An id the listing only matches through the last known mapping (registry
+    // unreadable): keep the stored id and persist nothing, `selected` follows it.
+    if (wanted.value !== null && eff !== wanted.value && wantedListed) return;
     const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
     if (path === null) return;
     const repo = groupOf(path, wantedRepo.value)?.repoPath ?? null;
     wanted.value = path;
     wantedRepo.value = repo;
-    persist(path);
+    persist(groupOf(path, repo)?.tasks.find((t) => t.path === path) ?? null);
   }
 
   /** Puts `byRepo` in the order of the open repositories. */
   function setGroups(byRepo: Map<string, TaskGroup>) {
-    groups.value = repos.value.flatMap((r) => {
+    const named = repos.value.flatMap((r) => {
       const g = byRepo.get(r.path);
       return g ? [{ ...g, name: r.name }] : [];
+    });
+    // One group per repository owns the archive: the main checkout's when open, else the first.
+    const ownsOwn = (g: TaskGroup) => g.tasks.some((t) => t.isMain && samePath(t.path, g.repoPath));
+    groups.value = named.map((g) => {
+      if (g.commonDir === null) return { ...g, showsArchive: false };
+      const same = named.filter((o) => o.commonDir !== null && samePath(o.commonDir, g.commonDir!));
+      return { ...g, showsArchive: g === (same.find(ownsOwn) ?? same[0]) };
     });
   }
 
@@ -210,11 +322,25 @@ export function createTasks(deps: {
     const mine = ++counter;
     latest.set(repoPath, mine);
     let tasks: Task[];
+    let snapshot: TasksSnapshot | null = null;
+    let registryError: string | null = null;
     /** Set when the listing failed (message) or had no usable entry (null). */
     let failure: string | null | undefined;
     try {
       tasks = tasksFromWorktrees(repoPath, await list(repoPath));
       if (tasks.length === 0) failure = null;
+      else {
+        try {
+          const s = await sync(
+            repoPath,
+            tasks.map((t) => t.path),
+          );
+          if (s.readonlyError) registryError = s.readonlyError;
+          else snapshot = s;
+        } catch (e) {
+          registryError = e instanceof Error ? e.message : String(e);
+        }
+      }
     } catch (e) {
       tasks = [];
       failure = e instanceof Error ? e.message : String(e);
@@ -247,10 +373,50 @@ export function createTasks(deps: {
         tasks = existing.map((t) => (t === flagged ? { ...t, error: message } : t));
       }
       const byRepo = new Map(groups.value.map((g) => [g.repoPath, g]));
-      byRepo.set(repoPath, { repoPath, name: "", tasks });
+      const old = groups.value.find((g) => g.repoPath === repoPath);
+      byRepo.set(repoPath, { ...(old ?? taskGroup(repoPath, "", [])), repoPath, name: "", tasks });
       setGroups(byRepo);
       settled(repoPath);
       return;
+    }
+
+    // The registry on top of the listing: ids, names, ownership; archived
+    // entries leave the list (the main checkout never does).
+    let archived: ArchivedTask[] = [];
+    if (snapshot) {
+      const snap: TasksSnapshot = snapshot;
+      // A path can have a removed task's archived entry and the active one of
+      // a worktree re-created there since: the active one is the listed task.
+      const entryOf = (path: string) =>
+        snap.tasks.find((e) => e.state === "active" && samePath(e.path, path)) ??
+        snap.tasks.find((e) => samePath(e.path, path));
+      const listed = tasks.map((t) => t.path);
+      tasks = tasks
+        .filter((t) => t.isMain || entryOf(t.path)?.state !== "archived")
+        .map((t) => {
+          const e = entryOf(t.path);
+          const owned = snap.owned.some((o) => samePath(o, t.path));
+          return e ? { ...t, id: e.id, name: e.name, owned, dismissedPr: e.dismissedPr ?? null } : { ...t, owned };
+        });
+      archived = snap.tasks
+        .filter((e) => e.state === "archived")
+        .map((e) => ({
+          id: e.id,
+          path: e.path,
+          name: e.name,
+          archivedAt: e.archivedAt,
+          removed: e.removed,
+          snapshotId: e.snapshotId,
+          gone: !e.removed && !listed.some((p) => samePath(p, e.path)),
+        }));
+      // Rebuilt from this sync: ids the registry no longer has do not linger.
+      for (const [id, e] of idToPath) if (e.repo === repoPath) idToPath.delete(id);
+      for (const t of tasks) if (t.id !== null) idToPath.set(t.id, { path: t.path, repo: repoPath });
+    }
+    if (registryError === null) reported.delete(repoPath);
+    else if (reported.get(repoPath) !== registryError) {
+      reported.set(repoPath, registryError);
+      report(registryMessage(registryError));
     }
 
     // The main worktree listed under another spelling than the task that has
@@ -264,7 +430,16 @@ export function createTasks(deps: {
       tasks = tasks.map((t) => (t === main ? { ...t, path: was.path } : t));
     }
     const byRepo = new Map(before.map((g) => [g.repoPath, g]));
-    byRepo.set(repoPath, { repoPath, name: "", tasks });
+    byRepo.set(repoPath, {
+      repoPath,
+      name: "",
+      tasks,
+      archived,
+      defaultBranch: snapshot?.defaultBranch ?? null,
+      registryError,
+      showsArchive: false,
+      commonDir: snapshot?.commonDir ?? null,
+    });
     setGroups(byRepo);
     commitSelection();
     settled(repoPath);
@@ -280,12 +455,48 @@ export function createTasks(deps: {
     await Promise.all(repos.value.map((r) => refresh(r.path)));
   }
 
+  /** Calls a registry command for a task, then lists its repository again. */
+  async function mutate(repoPath: string, run: () => Promise<void>): Promise<void> {
+    const g = groups.value.find((x) => x.repoPath === repoPath);
+    if (!g || g.registryError !== null) return;
+    try {
+      await run();
+    } catch (e) {
+      report(actionMessage(e instanceof Error ? e.message : String(e)));
+    }
+    // Every open group of the same repository (main checkout, linked worktrees) shows the change.
+    const dir = g.commonDir;
+    const same = groups.value.filter(
+      (x) => x.repoPath === repoPath || (dir !== null && x.commonDir !== null && samePath(x.commonDir, dir)),
+    );
+    await Promise.all(same.map((x) => refresh(x.repoPath)));
+  }
+
+  async function rename(task: Task, name: string | null): Promise<void> {
+    const id = task.id;
+    if (id) await mutate(task.repoPath, () => registry.rename(task.repoPath, id, name));
+  }
+  async function archiveHidden(task: Task): Promise<void> {
+    const id = task.id;
+    if (id) await mutate(task.repoPath, () => registry.archive(task.repoPath, id));
+  }
+  async function restore(group: TaskGroup, archived: ArchivedTask): Promise<void> {
+    await mutate(group.repoPath, () => registry.restore(group.repoPath, archived.id));
+  }
+  async function forgetArchived(group: TaskGroup, archived: ArchivedTask): Promise<void> {
+    await mutate(group.repoPath, () => registry.forget(group.repoPath, archived.id));
+  }
+  async function dismissPr(task: Task, number: number): Promise<void> {
+    const id = task.id;
+    if (id) await mutate(task.repoPath, () => registry.dismissPr(task.repoPath, id, number));
+  }
+
   function select(path: string, opts?: { refresh?: boolean; repoPath?: string }): void {
     const group = groupOf(path, opts?.repoPath);
     if (!group) return; // not a task we know: nothing changes, nothing is stored
     wanted.value = path;
     wantedRepo.value = group.repoPath;
-    persist(path);
+    persist(group.tasks.find((t) => t.path === path) ?? null);
     if (opts?.refresh !== false) void refresh(group.repoPath);
   }
 
@@ -313,7 +524,26 @@ export function createTasks(deps: {
   );
   const stop = () => scope.stop();
 
-  return { groups, selected, select, refresh, refreshAll, stop };
+  return {
+    groups,
+    selected,
+    select,
+    refresh,
+    refreshAll,
+    rename,
+    archiveHidden,
+    restore,
+    forget: forgetArchived,
+    dismissPr,
+    stop,
+  };
+}
+
+let reportSink: ((text: string) => void) | null = null;
+
+/** The shell's error line; the singleton reports through it. */
+export function setTasksReport(fn: ((text: string) => void) | null): void {
+  reportSink = fn;
 }
 
 let singleton: ReturnType<typeof createTasks> | null = null;
@@ -325,6 +555,17 @@ export function useTasks(): ReturnType<typeof createTasks> {
       repos: useRepoTabs().tabs,
       list: gitWorktreeList,
       emptyMessage: () => tw("task.listEmpty"),
+      sync: tasksSync,
+      report: (text) => reportSink?.(text),
+      registryMessage: (m) => tw("task.registryError", m),
+      actionMessage: (m) => tw("task.actionFailed", m),
+      registry: {
+        rename: taskRename,
+        archive: taskArchive,
+        restore: taskRestore,
+        forget: taskForget,
+        dismissPr: taskDismissPr,
+      },
       disposeScope: (path) => useTerminalSessions().disposeScope(path),
       // A scope has an active tab exactly when it has tabs (and this does not
       // create an entry, as `tabsFor` does).

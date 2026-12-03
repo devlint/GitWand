@@ -20,6 +20,16 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { devAssertTrusted, devHooksFromRcText, mainWorktreeRoot, readRcText } from "./dev-worktree-trust.mjs";
+import {
+  devLiftIfStale,
+  devTasksArchiveRemoved,
+  devTasksForgetActiveAt,
+  devTasksForgetSnapshot,
+  devTasksLoad,
+  devTasksPutBack,
+  devTasksUnarchive,
+  devTasksUpsertCreated,
+} from "./dev-worktree-tasks.mjs";
 
 export const FETCH_TIMEOUT_MS = 20_000;
 export const URL_TIMEOUT_MS = 10_000;
@@ -336,8 +346,8 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
   }
   path = real(path);
   const createdAt = nowSecs();
+  const common = devCommonDir(main);
   try {
-    const common = devCommonDir(main);
     devUpsertRecord(common, {
       path,
       branch,
@@ -357,7 +367,14 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
     if (!checkout) try { git(main, ["branch", "-D", branch]); } catch { /* best effort */ }
     throw e;
   }
+  // The registry is the workspace's view of the worktree; a failure there
+  // (a newer or damaged file) must not undo a worktree that exists.
   const warnings = devApplyInclude(main, path, settings.include);
+  try {
+    devTasksUpsertCreated(common, path, String(req.name).trim());
+  } catch (e) {
+    warnings.push({ path: "tasks.json", reason: "registry", detail: `task registry not updated: ${e.message}` });
+  }
   return {
     path,
     branch,
@@ -485,27 +502,38 @@ export function devWorktreeUrl(cwd, path, hash, { storePath, shell, timeoutMs = 
 export const OTHER_TOOL_DIRS = [[".claude", "worktrees"], ["conductor", "workspaces"], [".superset", "worktrees"]];
 export const KEEP_FILE = ".worktree-keep";
 
-/** Mirror of `guard::listed`: the linked worktree's porcelain entry, or throws. */
-export function devListedWorktree(repo, worktree) {
-  const refuse = () => new Error(`Not a linked worktree of this repository: ${worktree}`);
-  const exists = existsSync(worktree);
-  const wanted = exists ? real(worktree) : worktree;
+/**
+ * Mirror of `guard::linked`: every linked worktree (never the main one) from
+ * one `git worktree list --porcelain`, paths as git spells them.
+ */
+export function devListLinked(repo) {
   const text = git(repo, ["worktree", "list", "--porcelain"]);
+  const all = [];
   for (const block of text.split("\n\n").slice(1)) {
     let path = null;
     let branch = null;
     let locked = null;
     for (const line of block.split("\n")) {
-      if (line.startsWith("worktree ")) {
-        const p = line.slice("worktree ".length);
-        path = exists ? real(p) : p;
-      } else if (line.startsWith("branch ")) {
+      if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+      else if (line.startsWith("branch ")) {
         const b = line.slice("branch ".length);
         branch = b.startsWith("refs/heads/") ? b.slice("refs/heads/".length) : b;
       } else if (line === "locked") locked = "";
       else if (line.startsWith("locked ")) locked = line.slice("locked ".length);
     }
-    if (path === wanted) return { path: wanted, branch, locked };
+    if (path !== null) all.push({ path, branch, locked });
+  }
+  return all;
+}
+
+/** Mirror of `guard::listed`: the linked worktree's porcelain entry, or throws. */
+export function devListedWorktree(repo, worktree) {
+  const refuse = () => new Error(`Not a linked worktree of this repository: ${worktree}`);
+  const exists = existsSync(worktree);
+  const wanted = exists ? real(worktree) : worktree;
+  for (const l of devListLinked(repo)) {
+    const path = exists ? real(l.path) : l.path;
+    if (path === wanted) return { path: wanted, branch: l.branch, locked: l.locked };
   }
   throw refuse();
 }
@@ -525,6 +553,9 @@ function legacyOwned(repo, path, branch) {
 /** Mirror of `guard::guard`. */
 export function devWorktreeGuard(repo, worktree) {
   const entry = devListedWorktree(repo, worktree);
+  // A lock a crashed GitWand left (its pid is dead) is lifted before the
+  // verdict: a stale GitWand lock never outlives a launch.
+  if (devLiftIfStale(repo, entry)) entry.locked = null;
   const recorded = devFindRecord(devCommonDir(repo), entry.path) !== null;
   const owned = recorded || legacyOwned(repo, entry.path, entry.branch);
   const reasons = [];
@@ -591,6 +622,16 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
   const common = devCommonDir(repo);
   const rec = devFindRecord(common, path);
   const main = mainWorktreeRoot(repo);
+  // Archived (removed, with the snapshot) before the worktree goes, so a sync
+  // landing mid-removal keeps the task and its name; put back if the removal
+  // fails. A registry failure never fails a removal. Mirror of remove.rs.
+  let archived = null;
+  let registryError = null;
+  try {
+    archived = devTasksArchiveRemoved(common, path, typeof opts.snapshotId === "string" ? opts.snapshotId : null, true);
+  } catch (e) {
+    registryError = e;
+  }
   if (existsSync(path)) {
     const id = opts.snapshotId;
     const force =
@@ -598,7 +639,10 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
       /^[0-9a-f-]+$/i.test(id) &&
       gitOk(main, ["rev-parse", "--verify", "--quiet", `refs/gitwand/snapshots/${id}`]) !== null;
     const r = spawnSync("git", ["worktree", "remove", ...(force ? ["--force"] : []), path], { cwd: main, encoding: "utf-8" });
-    if (r.status !== 0) throw new Error(`git worktree remove failed: ${(r.stderr ?? "").trim()}`);
+    if (r.status !== 0) {
+      if (archived) try { devTasksUnarchive(common, archived); } catch { /* best effort */ }
+      throw new Error(`git worktree remove failed: ${(r.stderr ?? "").trim()}`);
+    }
   }
   gitOk(main, ["worktree", "prune"]);
   const outcome = { branch_deleted: null, warnings: [] };
@@ -620,6 +664,7 @@ export function devRemoveWorktree(repo, worktree, opts = {}) {
       outcome.warnings.push(`record kept: ${e.message}`);
     }
   }
+  if (registryError) outcome.warnings.push(`task registry not updated: ${registryError.message}`);
   return outcome;
 }
 
@@ -833,13 +878,24 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
   if (!snap.worktree || !RESTORABLE_KINDS.includes(snap.kind)) {
     throw new Error("This snapshot was not taken from a worktree GitWand removed.");
   }
-  const wanted = typeof name === "string" && name.trim() ? name.trim() : snap.worktree.name;
+  const given = typeof name === "string" && name.trim() ? name.trim() : null;
+  const wanted = given ?? snap.worktree.name;
   const slug = devSlugify(wanted);
   if (!slug) throw new Error("The name needs at least one letter or digit.");
+  const common = devCommonDir(main);
+  // The archived entries holding this snapshot: creation may replace one, a
+  // failed restore gives them back; their name is the task's when none is
+  // given (an unnamed task stays unnamed). Mirror of restore.rs.
+  let holders = [];
+  try {
+    holders = devTasksLoad(common).filter((e) => e.snapshotId === id);
+  } catch {
+    /* unreadable registry: nothing to give back */
+  }
+  const taskName = given ?? holders.find((e) => e.name !== null)?.name ?? null;
   let branch = `restore/${slug}`;
   for (let n = 2; branchExists(main, branch); n++) branch = `restore/${slug}-${n}`;
   const created = devCreateWorktree(main, { name: `${slug}-restored`, base: snap.headSha, branch, kind: "task" });
-  const common = devCommonDir(main);
   // Mirror of the base fallback in `restore::restore_as_worktree`.
   let baseRef;
   let baseCommit;
@@ -861,7 +917,19 @@ export function devRestoreAsWorktree(repo, id, name, { listSnapshots, applySnaps
     gitOk(main, ["worktree", "prune"]);
     gitOk(main, ["branch", "-D", branch]);
     saveRecords(common, devLoadRecords(common).filter((r) => real(r.path) !== real(created.path)));
+    // The entry `devCreateWorktree` added goes; the archived ones that held the
+    // snapshot are back, so the user can retry.
+    try { devTasksForgetActiveAt(common, created.path); } catch { /* best effort */ }
+    try { devTasksPutBack(common, holders); } catch { /* best effort */ }
     throw new Error(`The snapshot could not be restored: ${e.message}`);
+  }
+  // The task comes back under the name it had (none if it had none); the
+  // archived entry that held this snapshot is replaced by the new one.
+  try {
+    devTasksUpsertCreated(common, created.path, taskName);
+    devTasksForgetSnapshot(common, id);
+  } catch (e) {
+    created.warnings.push({ path: "tasks.json", reason: "registry", detail: `task registry not updated: ${e.message}` });
   }
   return { ...created, base: { base_ref: baseRef, commit: baseCommit, fetched_at: null, fallback_reason: null, fallback_detail: null } };
 }

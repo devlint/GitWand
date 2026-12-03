@@ -11,8 +11,10 @@
 
 use crate::git::snapshot::{apply_snapshot_state, list_snapshots_inner};
 use crate::worktree::create::{create_worktree, CreateRequest, CreatedWorktree};
+use crate::worktree::include::IncludeWarning;
 use crate::worktree::record::{self, Kind};
 use crate::worktree::slug;
+use crate::worktree::tasks;
 use std::path::Path;
 use std::time::Duration;
 
@@ -49,12 +51,25 @@ pub(crate) fn restore_as_worktree(
         (Some(wt), true) => wt.clone(),
         _ => return Err("This snapshot was not taken from a worktree GitWand removed.".into()),
     };
-    let wanted = name
-        .map(str::trim)
-        .filter(|n| !n.is_empty())
-        .unwrap_or(&wt.name);
+    let given = name.map(str::trim).filter(|n| !n.is_empty());
+    let wanted = given.unwrap_or(&wt.name);
     let slug = slug::slugify(wanted)
         .ok_or_else(|| "The name needs at least one letter or digit.".to_string())?;
+    let common = record::common_dir(&main)?;
+    // The archived entries holding this snapshot: creating the worktree may
+    // replace one (a restore landing on that entry's own path), and a failed
+    // restore gives them back. Their name is the task's when none is given;
+    // an unnamed task stays unnamed.
+    let holders: Vec<tasks::TaskEntry> = tasks::load(&common)
+        .map(|all| {
+            all.into_iter()
+                .filter(|e| e.snapshot_id.as_deref() == Some(id))
+                .collect()
+        })
+        .unwrap_or_default();
+    let task_name = given
+        .map(str::to_string)
+        .or_else(|| holders.iter().find_map(|e| e.name.clone()));
 
     // `restore/<name>`, or the smallest free suffix.
     let free = |b: &str| {
@@ -88,7 +103,6 @@ pub(crate) fn restore_as_worktree(
         fetch_timeout,
     )?;
     let path = Path::new(&created.path).to_path_buf();
-    let common = record::common_dir(&main)?;
 
     // The original base, so merge-back and the "merged" rule see the task as
     // it was, not as starting from its own last state. A snapshot without one
@@ -134,7 +148,25 @@ pub(crate) fn restore_as_worktree(
         let _ = git(&main, &["worktree", "prune"]);
         let _ = git(&main, &["branch", "-D", &branch]);
         let _ = record::remove(&common, &path);
+        // The entry `create_worktree` added goes; the archived ones that held
+        // the snapshot are back (creation replaced any at this path), so the
+        // user can retry.
+        let _ = tasks::forget_active_at(&common, &path);
+        let _ = tasks::put_back(&common, &holders);
         return Err(format!("The snapshot could not be restored: {e}"));
+    }
+    // The task comes back under the name it had (none if it had none); the
+    // archived entry that held this snapshot is replaced by the new one.
+    let mut registry = tasks::upsert_created(&common, &path, task_name);
+    if registry.is_ok() {
+        registry = tasks::forget_snapshot(&common, id);
+    }
+    if let Err(e) = registry {
+        created.warnings.push(IncludeWarning {
+            path: "tasks.json".into(),
+            reason: "registry".into(),
+            detail: Some(format!("task registry not updated: {e}")),
+        });
     }
     created.base.base_ref = base_ref;
     created.base.commit = base_commit;
@@ -318,5 +350,95 @@ mod tests {
         assert!(restore_as_worktree(&repo.path, &snap.id, None, T).is_err());
         assert!(restore_as_worktree(&repo.path, "123-nope", None, T).is_err());
         assert_eq!(repo.git(&["worktree", "list"]).lines().count(), 1);
+    }
+
+    /// Deletes the snapshot's index-info blob: applying its state then fails.
+    fn break_snapshot(repo: &TempRepo, id: &str) {
+        let snap_ref = format!("refs/gitwand/snapshots/{id}");
+        let blob = repo.git(&["rev-parse", &format!("{snap_ref}^2:index-info")]);
+        let obj = repo
+            .path
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]);
+        std::fs::remove_file(&obj).unwrap();
+    }
+
+    #[test]
+    fn an_unnamed_task_comes_back_unnamed_and_a_named_one_named() {
+        use crate::worktree::tasks::{self, TaskState};
+        let repo = TempRepo::new();
+        let common = record::common_dir(&repo.path).unwrap();
+        let wt = task(&repo, "fix");
+        let entry = tasks::load(&common).unwrap()[0].id.clone();
+        tasks::rename(&common, &entry, None).unwrap();
+        let id = remove(&repo, &wt);
+        let c = restore_as_worktree(&repo.path, &id, None, T).unwrap();
+        let all = tasks::load(&common).unwrap();
+        let e = all.iter().find(|e| e.path == c.path).unwrap();
+        assert_eq!((e.state, e.name.as_deref()), (TaskState::Active, None));
+        // A name given at restore is the task's.
+        let wt2 = task(&repo, "other");
+        let id2 = remove(&repo, &wt2);
+        let c2 = restore_as_worktree(&repo.path, &id2, Some("Picked"), T).unwrap();
+        let all = tasks::load(&common).unwrap();
+        let e = all.iter().find(|e| e.path == c2.path).unwrap();
+        assert_eq!(e.name.as_deref(), Some("Picked"));
+    }
+
+    #[test]
+    fn a_failed_restore_onto_its_own_archived_path_keeps_the_snapshot_entry() {
+        use crate::worktree::tasks::{self, TaskState};
+        let repo = TempRepo::new();
+        let common = record::common_dir(&repo.path).unwrap();
+        let wt = task(&repo, "fix");
+        let first = remove(&repo, &wt);
+        // Restored at `fix-restored`, then removed again: its archived entry
+        // sits at the very path the next restore creates.
+        let c = restore_as_worktree(&repo.path, &first, None, T).unwrap();
+        let again = remove(&repo, Path::new(&c.path));
+        let held = tasks::load(&common).unwrap();
+        assert!(held
+            .iter()
+            .any(|e| e.snapshot_id.as_deref() == Some(again.as_str()) && e.path == c.path));
+        break_snapshot(&repo, &again);
+        // Under its name, as the workspace asks: `fix-restored` again.
+        let err = restore_as_worktree(&repo.path, &again, Some("fix"), T).unwrap_err();
+        assert!(err.contains("could not be restored"), "{err}");
+        let all = tasks::load(&common).unwrap();
+        let e = all
+            .iter()
+            .find(|e| e.snapshot_id.as_deref() == Some(again.as_str()))
+            .expect("the archived entry holding the snapshot is back");
+        assert_eq!(e.state, TaskState::Archived);
+        assert_eq!(e.name.as_deref(), Some("fix"));
+        assert!(!all
+            .iter()
+            .any(|e| e.state == TaskState::Active && e.path == c.path));
+    }
+
+    #[test]
+    fn a_failed_restore_leaves_no_active_task_and_keeps_the_archived_one() {
+        use crate::worktree::tasks::{self, TaskState};
+        let repo = TempRepo::new();
+        let wt = task(&repo, "fix");
+        let id = remove(&repo, &wt);
+        // Break the snapshot after the worktree is created: its index
+        // info blob is gone, so applying the state fails.
+        let snap_ref = format!("refs/gitwand/snapshots/{id}");
+        let blob = repo.git(&["rev-parse", &format!("{snap_ref}^2:index-info")]);
+        let obj = repo
+            .path
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]);
+        std::fs::remove_file(&obj).unwrap();
+        let err = restore_as_worktree(&repo.path, &id, None, T).unwrap_err();
+        assert!(err.contains("could not be restored"), "{err}");
+        let common = record::common_dir(&repo.path).unwrap();
+        let all = tasks::load(&common).unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].state, TaskState::Archived);
+        assert_eq!(all[0].snapshot_id.as_deref(), Some(id.as_str()));
     }
 }

@@ -43,7 +43,7 @@ vi.mock("../WorkspaceBody.vue", async () => {
     },
   };
 });
-vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { vTooltip } from "../../directives/tooltip";

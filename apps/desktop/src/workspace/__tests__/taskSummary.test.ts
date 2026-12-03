@@ -93,7 +93,7 @@ describe("status of a row", () => {
 });
 
 describe("orderWaitingFirst", () => {
-  const mk = (path: string): Task => ({ repoPath: "/r", path, branch: path, head: "", isMain: false, isLocked: false, error: null });
+  const mk = (path: string): Task => ({ repoPath: "/r", path, branch: path, head: "", isMain: false, isLocked: false, error: null, id: null, name: null, owned: false, dismissedPr: null });
   const tasks = ["a", "b", "c", "d", "e"].map(mk);
   const sum = (status: SessionSummary["status"], since: number | null): SessionSummary => ({
     live: 1, unread: false, agents: [], status, since, tabId: 1,

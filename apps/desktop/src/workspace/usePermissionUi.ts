@@ -4,7 +4,7 @@
 // request is labelled, and Go to tab. Lazy (workspace chunk).
 import { computed, ref, watch } from "vue";
 import { trackPermissionAnswers } from "./permissionAnswers";
-import { taskLabel } from "./taskLabel";
+import { taskTitle } from "./taskLabel";
 import type { PendingRequest, PermissionRequestsApi } from "./usePermissionRequests";
 import type { TaskGroup } from "./useTasks";
 
@@ -61,7 +61,7 @@ export function usePermissionUi(deps: PermissionUiDeps) {
   function labelOf(r: PendingRequest): { task: string; repo: string; agent: string } {
     const group = groupOf(r.scope);
     const task = group?.tasks.find((t) => t.path === r.scope);
-    return { task: task ? taskLabel(task) : "", repo: group?.name ?? "", agent: deps.agentName(r) };
+    return { task: task ? taskTitle(task) : "", repo: group?.name ?? "", agent: deps.agentName(r) };
   }
 
   function send(r: PendingRequest, decision: "allow" | "deny", reason?: string): Promise<void> {

@@ -1,12 +1,17 @@
 <script setup lang="ts">
-/** One task (a worktree) in the sidebar. Presentational: the parent selects. */
-import { computed } from "vue";
+/**
+ * One task (a worktree) in the sidebar: its name (or label) and, when it is
+ * not what the name gives, its branch; a "…" menu button (also the row's
+ * context menu) with Rename and Archive. Presentational: selecting, renaming
+ * and archiving go up as events.
+ */
+import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import { tw, twJoin } from "../utils/workspaceStrings";
 import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
-import { taskLabel } from "./taskLabel";
+import { branchUnderName, taskTitle } from "./taskLabel";
 
 const props = defineProps<{
   task: Task;
@@ -14,6 +19,17 @@ const props = defineProps<{
   summary: SessionSummary;
   /** The clock the waiting minutes are read against. */
   now: number;
+  /** The task's branch has a merged pull request (and its number was not dismissed). */
+  prMerged?: { number: number; url: string } | null;
+}>();
+
+const emit = defineEmits<{
+  select: [];
+  /** The new name; null clears it (an empty field). */
+  rename: [name: string | null];
+  archive: [];
+  /** Hides the merged-PR hint for this PR number. */
+  dismissPr: [number: number];
 }>();
 
 const { t } = useI18n();
@@ -25,7 +41,23 @@ const AGENT_NAMES: Record<AgentType, () => string> = {
   antigravity: () => t("terminal.menuAntigravity"),
 };
 
-const label = computed(() => taskLabel(props.task));
+const label = computed(() => taskTitle(props.task));
+const branch = computed(() => branchUnderName(props.task));
+/**
+ * The row's tooltip: the listing's error when there is one, else the label in
+ * full while the ellipsis cuts it (checked on hover, against the row's label).
+ */
+const rowTooltip = computed(() =>
+  props.task.error
+    ? props.task.error
+    : {
+        text: label.value,
+        when: (el: HTMLElement) => {
+          const text = el.querySelector<HTMLElement>(".ws-row__label");
+          return !!text && text.scrollWidth > text.clientWidth;
+        },
+      },
+);
 const liveText = computed(() =>
   props.summary.live === 1 ? tw("liveOne") : tw("liveOther", props.summary.live),
 );
@@ -51,43 +83,271 @@ const spokenSessions = computed(() => {
   if (items.length === 0) return "";
   return twJoin(items);
 });
+
+// ─── Actions: a menu button (WAI-ARIA menu button pattern) ───────────
+/** Without a registry id (the registry is unreadable) nothing can be renamed or archived. */
+const hasActions = computed(() => props.task.id !== null);
+/** Never on the main checkout. */
+const canArchive = computed(() => hasActions.value && !props.task.isMain);
+
+const menuId = useId();
+const menuOpen = ref(false);
+const more = useTemplateRef<HTMLButtonElement>("more");
+const menu = useTemplateRef<HTMLUListElement>("menu");
+const rowButton = useTemplateRef<HTMLButtonElement>("rowButton");
+
+function menuItems(): HTMLElement[] {
+  return [...(menu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+}
+
+function onOutside(e: MouseEvent) {
+  const target = e.target as Node;
+  if (more.value?.contains(target) || menu.value?.contains(target)) return;
+  closeMenu(false);
+}
+
+async function openMenu(focus: "first" | "last" = "first") {
+  if (!hasActions.value) return;
+  if (!menuOpen.value) {
+    menuOpen.value = true;
+    document.addEventListener("mousedown", onOutside, true);
+  }
+  await nextTick();
+  const items = menuItems();
+  (focus === "first" ? items[0] : items[items.length - 1])?.focus();
+}
+
+function closeMenu(refocus: boolean) {
+  if (!menuOpen.value) return;
+  menuOpen.value = false;
+  document.removeEventListener("mousedown", onOutside, true);
+  if (refocus) more.value?.focus();
+}
+
+onBeforeUnmount(() => document.removeEventListener("mousedown", onOutside, true));
+
+function toggleMenu() {
+  if (menuOpen.value) closeMenu(true);
+  else void openMenu("first");
+}
+
+function onMoreKey(e: KeyboardEvent) {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    void openMenu(e.key === "ArrowDown" ? "first" : "last");
+  }
+}
+
+function onMenuKey(e: KeyboardEvent) {
+  const items = menuItems();
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const move = (i: number) => items[(i + items.length) % items.length]?.focus();
+  switch (e.key) {
+    case "ArrowDown":
+      e.preventDefault();
+      move(at + 1);
+      break;
+    case "ArrowUp":
+      e.preventDefault();
+      move(at - 1);
+      break;
+    case "Home":
+      e.preventDefault();
+      move(0);
+      break;
+    case "End":
+      e.preventDefault();
+      move(items.length - 1);
+      break;
+    case "Escape":
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu(true);
+      break;
+    case "Tab":
+      closeMenu(false);
+      break;
+  }
+}
+
+/** The row's context menu is the same menu, anchored to its "…" button. */
+function onContextMenu(e: MouseEvent) {
+  if (!hasActions.value || renaming.value) return;
+  e.preventDefault();
+  void openMenu("first");
+}
+
+function chooseArchive() {
+  closeMenu(true);
+  emit("archive");
+}
+
+// ─── Rename: an inline field in place of the row ─────────────────────
+// Enter or leaving the field saves what was typed (empty clears the name); Escape cancels.
+const renaming = ref(false);
+const draft = ref("");
+const renameInput = useTemplateRef<HTMLInputElement>("renameInput");
+
+async function startRename() {
+  closeMenu(false);
+  draft.value = props.task.name ?? "";
+  renaming.value = true;
+  await nextTick();
+  renameInput.value?.focus();
+  renameInput.value?.select();
+}
+
+async function endRename(save: boolean) {
+  if (!renaming.value) return;
+  renaming.value = false;
+  if (save) {
+    const name = draft.value.trim();
+    // Saving the name it already has changes nothing.
+    if ((name || null) !== (props.task.name ?? null)) emit("rename", name || null);
+  }
+  await nextTick();
+  rowButton.value?.focus();
+}
+
+function onRenameKey(e: KeyboardEvent) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    void endRename(true);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    void endRename(false);
+  }
+}
 </script>
 
 <template>
-  <button
-    type="button"
-    class="btn btn--ghost btn--sm ws-row"
-    :class="{ 'ws-row--selected': selected }"
-    :data-path="task.path"
-    :aria-current="selected ? 'true' : undefined"
-    v-tooltip="task.error ?? ''"
+  <div
+    class="ws-row-wrap"
+    :class="{ 'ws-row-wrap--open': menuOpen, 'ws-row-wrap--selected': selected, 'ws-row-wrap--actions': hasActions }"
+    @contextmenu="onContextMenu"
   >
-    <span v-if="task.error" class="ws-row__warn" aria-hidden="true">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-      </svg>
-    </span>
-    <span class="ws-row__label">{{ label }}</span>
-    <span
-      v-if="waiting"
-      class="ws-row__wait"
-      :class="'ws-row__wait--' + waiting.status"
-      aria-hidden="true"
-      v-tooltip="waiting.text"
+    <input
+      v-if="renaming"
+      ref="renameInput"
+      v-model="draft"
+      type="text"
+      class="ws-row__rename"
+      maxlength="64"
+      autocomplete="off"
+      spellcheck="false"
+      :aria-label="tw('row.rename')"
+      :placeholder="tw('row.renamePlaceholder')"
+      @keydown="onRenameKey"
+      @blur="endRename(true)"
+    />
+    <button
+      v-else
+      ref="rowButton"
+      type="button"
+      class="btn btn--ghost btn--sm ws-row"
+      :class="{ 'ws-row--selected': selected }"
+      :data-path="task.path"
+      :aria-current="selected ? 'true' : undefined"
+      v-tooltip="rowTooltip"
+      @click="emit('select')"
     >
-      <svg v-if="waiting.status === 'blocked'" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 22 12 12 22 2 12z" /></svg>
-      <svg v-else width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="8" /></svg>
-      {{ waiting.minutes }}
-    </span>
-    <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="12" />
-    <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
-    <!-- The leading space keeps it a separate word from the label. -->
-    <span v-if="spokenSessions" class="ws-row__sr">{{ " " + spokenSessions }}</span>
-    <span v-if="summary.unread && !selected" class="ws-row__unread" role="img" :aria-label="tw('unread')" />
-  </button>
+      <span v-if="task.error" class="ws-row__warn" aria-hidden="true">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+        </svg>
+      </span>
+      <span class="ws-row__text">
+        <span class="ws-row__label">{{ label }}</span>
+        <span v-if="branch" class="ws-row__branch">{{ branch }}</span>
+      </span>
+      <span
+        v-if="waiting"
+        class="ws-row__wait"
+        :class="'ws-row__wait--' + waiting.status"
+        aria-hidden="true"
+        v-tooltip="waiting.text"
+      >
+        <svg v-if="waiting.status === 'blocked'" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 22 12 12 22 2 12z" /></svg>
+        <svg v-else width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="8" /></svg>
+        {{ waiting.minutes }}
+      </span>
+      <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="12" />
+      <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
+      <!-- The leading space keeps it a separate word from the label. -->
+      <span v-if="spokenSessions" class="ws-row__sr">{{ " " + spokenSessions }}</span>
+      <span v-if="summary.unread && !selected" class="ws-row__unread" role="img" :aria-label="tw('unread')" />
+    </button>
+    <button
+      v-if="hasActions && !renaming"
+      ref="more"
+      type="button"
+      class="btn btn--icon ws-row__more"
+      aria-haspopup="menu"
+      :aria-expanded="menuOpen"
+      :aria-controls="menuOpen ? menuId : undefined"
+      :aria-label="tw('row.actions')"
+      v-tooltip="tw('row.actions')"
+      @click="toggleMenu"
+      @keydown="onMoreKey"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+      </svg>
+    </button>
+    <ul
+      v-if="menuOpen"
+      :id="menuId"
+      ref="menu"
+      class="ws-row__menu"
+      role="menu"
+      :aria-label="tw('row.actions')"
+      @keydown="onMenuKey"
+    >
+      <li role="none">
+        <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="rename" @click="startRename">
+          {{ tw("row.rename") }}
+        </button>
+      </li>
+      <li v-if="canArchive" role="none">
+        <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="archive" @click="chooseArchive">
+          {{ tw("row.archive") }}
+        </button>
+      </li>
+    </ul>
+    <div v-if="prMerged && !renaming" class="ws-row__pr" role="group" :aria-label="tw('row.prMerged', prMerged.number)">
+      <span class="ws-row__pr-text">{{ tw("row.prMerged", prMerged.number) }}</span>
+      <button v-if="canArchive" type="button" class="btn btn--sm" data-action="pr-archive" @click="emit('archive')">
+        {{ tw("row.archive") }}
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm" data-action="pr-dismiss" @click="emit('dismissPr', prMerged.number)">
+        {{ tw("row.prDismiss") }}
+      </button>
+    </div>
+  </div>
 </template>
 
 <style scoped>
+.ws-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ws-row__pr {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-2) var(--space-4);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+.ws-row__pr-text {
+  flex: 1;
+  min-width: 0;
+}
 .ws-row {
   position: relative;
   width: 100%;
@@ -102,12 +362,79 @@ const spokenSessions = computed(() => {
   background: var(--color-accent-soft);
   color: var(--color-text);
 }
-.ws-row__label {
+.ws-row__text {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+.ws-row__label,
+.ws-row__branch {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: left;
+  white-space: nowrap;
+}
+.ws-row__branch {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-subtle);
+}
+/* The "…" button's room at the row's end, so it never covers the live count or the unread dot. */
+.ws-row-wrap--actions .ws-row {
+  padding-inline-end: calc(22px + var(--space-2));
+}
+/* In the room above: shown on hover, on focus, while its menu is open. */
+.ws-row__more {
+  position: absolute;
+  right: var(--space-1);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  /* The row's own background under it: hovered, or selected (a translucent tint). */
+  background: var(--color-bg-tertiary);
+  opacity: 0;
+}
+.ws-row-wrap--selected .ws-row__more {
+  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg-secondary);
+}
+.ws-row-wrap:hover .ws-row__more,
+.ws-row-wrap--open .ws-row__more,
+.ws-row__more:focus-visible {
+  opacity: 1;
+}
+.ws-row__menu {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  right: 0;
+  min-width: 140px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1);
+  list-style: none;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+}
+.ws-row__item {
+  width: 100%;
+  justify-content: flex-start;
+}
+.ws-row__rename {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-base);
+  color: var(--color-text);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  outline: none;
 }
 .ws-row__warn {
   display: inline-flex;

@@ -562,6 +562,7 @@ export const DOMAINS = {
       "composables/useWorktree*.ts",
       // Agent status (v4): Claude hooks wrappers and the hook event stream.
       "utils/backend-agent.ts",
+      "utils/backend-tasks.ts",
       "utils/worktreeBase.ts",
       // The base line of a creation form, shared by the worktree manager and the
       // workspace's new-task dialog.
@@ -575,6 +576,7 @@ export const DOMAINS = {
       "commands/scratch.rs",
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
+      "commands/worktree_tasks.rs",
       "commands/worktree_trust.rs",
     ],
     commands: [
@@ -713,6 +715,7 @@ export const DOMAINS = {
       "utils/workspaceStrings.ts",
       // The workspace shell (v4 preview, behind the workspacePreview setting):
       // its own lazy chunk, imported only by main.ts.
+      "workspace/ArchivedSection.vue",
       "workspace/ClaudeHooksBanner.vue",
       "workspace/NewTaskDialog.vue",
       // A permission request's card (above the tab that asked) and the panel listing them all.
@@ -729,6 +732,9 @@ export const DOMAINS = {
       "workspace/taskLabel.ts",
       "workspace/taskSummary.ts",
       "workspace/useAgentAttention.ts",
+      "workspace/useAgentLock.ts",
+      "workspace/useMergedPrHints.ts",
+      "workspace/useTaskArchive.ts",
       "workspace/usePermissionRequests.ts",
       "workspace/usePermissionUi.ts",
       "workspace/useClaudeHooksConsent.ts",
@@ -1073,6 +1079,7 @@ export const FATES = {
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
+  "workspace/ArchivedSection.vue": { fate: "keep", note: "Archived tasks, restorable, under the task list.", reviewed: false },
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },

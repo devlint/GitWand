@@ -23,14 +23,20 @@ import {
   type TerminalTabType,
 } from "../composables/useTerminalSessions";
 import { openSession, runHookTab } from "../composables/terminalOutput";
-import { registerSetupRunner } from "../composables/useWorktreeCreation";
+import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
+import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
-import { isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
-import { switchInterface } from "../utils/interfaceSwitchAction";
+import { gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
+import { worktreeAgentLock } from "../utils/backend-tasks";
+import { ghBranchPr } from "../utils/backend-pr";
+import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
 import { tw } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
-import { taskLabel } from "./taskLabel";
+import { taskTitle } from "./taskLabel";
+import { createTaskArchive } from "./useTaskArchive";
+import { createAgentLock } from "./useAgentLock";
+import { createMergedPrHints } from "./useMergedPrHints";
 import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
@@ -46,7 +52,7 @@ import { useNewTask } from "./useNewTask";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { samePath } from "./paths";
-import { useTasks, type TaskGroup } from "./useTasks";
+import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
@@ -57,6 +63,7 @@ const FolderPicker = defineAsyncComponent(() => import("../components/FolderPick
 const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
+const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 
 const { t } = useI18n();
 const { settings } = useSettings();
@@ -86,7 +93,7 @@ const noRepo = computed(() => repoTabs.tabs.value.length === 0);
  */
 const sidebarGroups = computed<TaskGroup[]>(() =>
   repoTabs.tabs.value.map(
-    (r) => groups.value.find((g) => g.repoPath === r.path) ?? { repoPath: r.path, name: r.name, tasks: [] },
+    (r) => groups.value.find((g) => g.repoPath === r.path) ?? taskGroup(r.path, r.name, []),
   ),
 );
 const loadingRepos = computed(() =>
@@ -170,6 +177,8 @@ function reportError(text: string) {
 function dismissError(text: string) {
   errorLines.value = errorLines.value.filter((e) => e !== text);
 }
+setTasksReport(reportError);
+onBeforeUnmount(() => setTasksReport(null));
 const errorText = (err: unknown) => (err as { message?: string })?.message ?? String(err);
 const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   claude: () => t("terminal.menuClaude"),
@@ -451,6 +460,105 @@ registerSetupRunner(async (scope, cwd, path, name, hash) => {
   }
 });
 
+// ─── Archive and restore ─────────────────────────────────────────────
+const creation = useWorktreeCreation();
+const archiver = createTaskArchive({
+  groups,
+  tasks,
+  tabsOf,
+  disposeScope: (path) => sessions.disposeScope(path),
+  confirm,
+  agentLock: worktreeAgentLock,
+  restoreSnapshot: (cwd, id, name) => creation.restore(cwd, id, name),
+  runSetup: (scope, cwd, created, decision) => creation.runSetup(scope, cwd, created, decision),
+  report: reportError,
+});
+const removal = archiver.removal;
+
+// ─── Merged-PR hints and the agent lock ──────────────────────────────
+const windowFocused = ref(typeof document === "undefined" ? true : document.hasFocus());
+const syncFocus = () => (windowFocused.value = document.hasFocus());
+onMounted(() => {
+  window.addEventListener("focus", syncFocus);
+  window.addEventListener("blur", syncFocus);
+  document.addEventListener("visibilitychange", syncFocus);
+});
+const mergedPrs = createMergedPrHints({
+  groups,
+  branchPr: ghBranchPr,
+  isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
+  focused: windowFocused,
+  now: () => Date.now(),
+  setTimer: (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    return () => clearTimeout(id);
+  },
+});
+const agentLock = createAgentLock({
+  tasks: () => groups.value.flatMap((g) => g.tasks),
+  tabsFor: tabsOf,
+  setLock: worktreeAgentLock,
+  removalPath: () => removal.value?.path ?? null,
+  debounceMs: 1500,
+});
+// A reload does not unmount: every interface switch (this shell's button,
+// Settings) lifts our locks first, and a page going away tries to.
+const releaseLocks = () => agentLock.stop();
+const offBeforeSwitch = onBeforeInterfaceSwitch(releaseLocks);
+// A page kept in the back-forward cache (`persisted`) comes back running:
+// its watcher must still be alive then.
+const onPageHide = (e: PageTransitionEvent) => {
+  if (!e.persisted) void releaseLocks();
+};
+onMounted(() => window.addEventListener("pagehide", onPageHide));
+onBeforeUnmount(() => {
+  window.removeEventListener("focus", syncFocus);
+  window.removeEventListener("blur", syncFocus);
+  document.removeEventListener("visibilitychange", syncFocus);
+  window.removeEventListener("pagehide", onPageHide);
+  offBeforeSwitch();
+  mergedPrs.stop();
+  // Lifts the locks it applied, best effort (a no-op after an interface switch).
+  void agentLock.stop();
+});
+
+/**
+ * The removal sequence's terminal host (ruling, 2026-12-03): the workspace
+ * registers its own on mount, replacing App.vue's. The classic interface and
+ * the workspace never run in the same window session (switching reloads the
+ * window), so neither has to be put back. The teardown runs in a read-only
+ * tab of the task's own surface (its scope is the worktree's path, as a
+ * setup's); the worktree's tabs are closed by scope and by directory; there
+ * are no classic repository tabs to close.
+ */
+onMounted(() =>
+  registerRemovalHost({
+    runTeardown: async (_repoPath, cwd, path, name, hash) => {
+      try {
+        return await runHookTab("teardown", path, cwd, path, name, hash);
+      } catch (err) {
+        reportError(errorText(err));
+        throw err;
+      }
+    },
+    disposeTabs: async (path) => {
+      await sessions.disposeScope(path).catch(() => {});
+      await sessions.disposeCwd(path).catch(() => {});
+    },
+    closeRepoTabs: () => {},
+  }),
+);
+
+/** "Open the log" of a failed teardown: its tab, in the task's surface. */
+function openRemovalLog(payload: { repoPath: string; tabId: number }) {
+  const target = removal.value;
+  if (!target) return;
+  tasks.select(target.path, { repoPath: target.repoPath });
+  if (!tabsOf(target.path).some((x) => x.id === payload.tabId)) return;
+  sessions.setActive(target.path, payload.tabId);
+  sessions.markRead(target.path, payload.tabId);
+}
+
 // ─── Settings, back to classic ───────────────────────────────────────
 const showSettings = ref(false);
 
@@ -493,7 +601,7 @@ const stopAgentNotifications = startAgentNotifications({
   label: (scope) => {
     for (const g of groups.value) {
       const task = g.tasks.find((t) => t.path === scope);
-      if (task) return taskLabel(task);
+      if (task) return taskTitle(task);
     }
     return null;
   },
@@ -547,6 +655,8 @@ async function backToClassic() {
     });
     if (!ok) return;
   }
+  // The reload does not unmount: our agent locks come off first.
+  // Our agent locks come off in the switch itself (onBeforeInterfaceSwitch).
   await switchInterface(false);
 }
 </script>
@@ -564,6 +674,9 @@ async function backToClassic() {
       :now="waitingNow"
       :request-count="perm.requestCount.value"
       :requests-open="showRequests"
+      :archive-failed="archiver.failed.value"
+      :archive-busy="archiver.busy.value"
+      :pr-hint="mergedPrs.hintFor"
       @toggle-waiting-first="waitingFirst.toggle"
       @requests="perm.toggle"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
@@ -572,6 +685,11 @@ async function backToClassic() {
       @open-repo="openRepo"
       @settings="showSettings = true"
       @classic="backToClassic"
+      @rename="(task, name) => tasks.rename(task, name)"
+      @archive="archiver.archive"
+      @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
+      @restore="archiver.restore"
+      @forget="archiver.forget"
     />
     <div
       class="ws-resizer"
@@ -604,7 +722,7 @@ async function backToClassic() {
       </div>
       <template v-else>
         <header class="ws-centre__head">
-          <span class="ws-centre__branch">{{ taskLabel(selected) }}</span>
+          <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
           <!-- One mode for now: shown as the current one, nothing to switch to. -->
           <div class="ws-modes" :aria-label="tw('modes')" role="group">
             <span class="ws-mode ws-mode--current" aria-current="true">{{ tw("modeSession") }}</span>
@@ -686,6 +804,16 @@ async function backToClassic() {
       :error="newTask.error.value"
       @create="newTask.create"
       @cancel="newTask.cancel"
+    />
+    <WorktreeRemoveDialog
+      v-if="removal"
+      :key="removal.path"
+      :cwd="removal.cwd"
+      :repo-path="removal.repoPath"
+      :path="removal.path"
+      @close="archiver.removalClosed"
+      @done="archiver.removalDone"
+      @open-log="openRemovalLog"
     />
     <WorktreeHookTrustModal
       v-if="hookTrust.pending.value"
