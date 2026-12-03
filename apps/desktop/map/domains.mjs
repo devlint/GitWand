@@ -574,6 +574,7 @@ export const DOMAINS = {
       "commands/agent_tray.rs",
       "commands/claude_hooks.rs",
       "commands/scratch.rs",
+      "commands/task_changes.rs",
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
       "commands/worktree_tasks.rs",

@@ -8,6 +8,7 @@
 
 pub(crate) mod agent_lock;
 pub(crate) mod base;
+pub(crate) mod changes;
 pub(crate) mod create;
 pub(crate) mod guard;
 pub(crate) mod hooks;
