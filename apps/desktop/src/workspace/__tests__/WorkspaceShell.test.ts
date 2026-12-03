@@ -67,7 +67,7 @@ vi.mock("../../utils/backend-tasks", () => ({
   taskDismissPr: vi.fn(async () => {}),
   worktreeAgentLock: vi.fn(async () => "unchanged"),
 }));
-vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, cb: () => void) => {
     h.listeners.set(name, cb);

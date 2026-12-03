@@ -48,7 +48,7 @@ vi.mock("../../utils/backend-tasks", () => ({
   taskDismissPr: vi.fn(async () => {}),
   worktreeAgentLock: vi.fn(async () => "unchanged"),
 }));
-vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";

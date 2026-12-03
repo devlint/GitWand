@@ -29,7 +29,7 @@ import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import { gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
-import { switchInterface } from "../utils/interfaceSwitchAction";
+import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
 import { tw } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
@@ -501,10 +501,18 @@ const agentLock = createAgentLock({
   removalPath: () => removal.value?.path ?? null,
   debounceMs: 1500,
 });
+// A reload does not unmount: every interface switch (this shell's button,
+// Settings) lifts our locks first, and a page going away tries to.
+const releaseLocks = () => agentLock.stop();
+const offBeforeSwitch = onBeforeInterfaceSwitch(releaseLocks);
+const onPageHide = () => void releaseLocks();
+onMounted(() => window.addEventListener("pagehide", onPageHide));
 onBeforeUnmount(() => {
   window.removeEventListener("focus", syncFocus);
   window.removeEventListener("blur", syncFocus);
   document.removeEventListener("visibilitychange", syncFocus);
+  window.removeEventListener("pagehide", onPageHide);
+  offBeforeSwitch();
   mergedPrs.stop();
   // Lifts the locks it applied, best effort (a no-op after an interface switch).
   void agentLock.stop();
@@ -644,7 +652,7 @@ async function backToClassic() {
     if (!ok) return;
   }
   // The reload does not unmount: our agent locks come off first.
-  await agentLock.stop();
+  // Our agent locks come off in the switch itself (onBeforeInterfaceSwitch).
   await switchInterface(false);
 }
 </script>

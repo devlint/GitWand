@@ -28,6 +28,8 @@ export interface AgentLockDeps {
   debounceMs: number;
   /** A lock call that takes longer counts as failed (default 15 s). */
   callTimeoutMs?: number;
+  /** How long `stop` waits for the locks to come off before giving up (default 2 s). */
+  releaseTimeoutMs?: number;
 }
 
 interface Entry {
@@ -37,6 +39,8 @@ interface Entry {
   wanted: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: boolean;
+  /** The call in flight and what it asked for (`stop` undoes a lock it lands). */
+  call: { promise: Promise<unknown>; active: boolean } | null;
   /** Consecutive failed calls since the state last changed. */
   tries: number;
   /** The task is gone from the listing. */
@@ -109,18 +113,20 @@ export function createAgentLock(deps: AgentLockDeps): {
     while (e.wanted !== e.applied && !stopped) {
       const active = e.wanted;
       e.inFlight = true;
+      const promise = deps.setLock(e.cwd, path, active);
+      e.call = { promise, active };
       try {
-        await bounded(deps.setLock(e.cwd, path, active));
+        await bounded(promise);
         e.applied = active;
         e.tries = 0;
-        // Stopped while this lock was being taken: it comes off at once.
-        if (stopped && active) void deps.setLock(e.cwd, path, false).catch(() => {});
       } catch {
         e.inFlight = false;
+        e.call = null;
         if (++e.tries < MAX_TRIES) schedule(path, e);
         return;
       }
       e.inFlight = false;
+      e.call = null;
     }
     drop(path, e);
   }
@@ -141,7 +147,7 @@ export function createAgentLock(deps: AgentLockDeps): {
         // earlier page life (the backend leaves our own pid's locks to this
         // watcher): lift it unless an agent runs. The backend lifts only our own.
         if (!has && !locked) continue;
-        e = { cwd, applied: locked, wanted: locked, timer: null, inFlight: false, tries: 0, gone: false };
+        e = { cwd, applied: locked, wanted: locked, timer: null, inFlight: false, call: null, tries: 0, gone: false };
         entries.set(path, e);
       }
       e.cwd = cwd;
@@ -175,11 +181,22 @@ export function createAgentLock(deps: AgentLockDeps): {
       for (const e of entries.values()) if (e.timer) clearTimeout(e.timer);
       for (const t of timeouts) clearTimeout(t);
       timeouts.clear();
-      // Ours, or being made ours by a call still running (that one is undone
-      // when it lands): the backend unlocks only a lock carrying our pid.
-      const held = [...entries].filter(([, e]) => e.applied && !e.inFlight);
+      // Ours, or being made ours by a call still running (undone once it
+      // lands): the backend unlocks only a lock carrying our pid.
+      const unlock = (path: string, e: Entry) => deps.setLock(e.cwd, path, false);
+      const releases = [...entries].flatMap(([path, e]): Promise<unknown>[] => {
+        if (e.call) {
+          const { promise, active } = e.call;
+          return [promise.then(() => (active ? unlock(path, e) : undefined))];
+        }
+        return e.applied ? [unlock(path, e)] : [];
+      });
       entries.clear();
-      return Promise.allSettled(held.map(([path, e]) => bounded(deps.setLock(e.cwd, path, false)))).then(() => {});
+      // Best effort, bounded: the interface switch and unmount go on after it.
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, deps.releaseTimeoutMs ?? 2_000);
+        void Promise.allSettled(releases).then(() => (clearTimeout(timer), resolve()));
+      });
     },
   };
 }

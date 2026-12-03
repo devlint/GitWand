@@ -238,8 +238,42 @@ describe("createAgentLock", () => {
     await vi.advanceTimersByTimeAsync(1600);
     expect(s.setLock).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(1); // the call's timeout
-    void s.lock.stop();
+    let done = false;
+    void s.lock.stop().then(() => (done = true));
+    // Only the release's own bound is left; it ends the wait after 2 s.
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(done).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("stop waits for a lock call in flight and undoes it, within its bound", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    let land: () => void = () => {};
+    s.setLock.mockImplementationOnce(() => new Promise((res) => (land = () => res("locked" as never))));
+    await vi.advanceTimersByTimeAsync(1600);
+    let done = false;
+    const stopping = s.lock.stop().then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(done).toBe(false);
+    land();
+    await stopping;
+    expect(s.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, false],
+    ]);
+  });
+
+  it("stop gives up after its bound when the backend does not answer", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    await vi.advanceTimersByTimeAsync(2000);
+    s.setLock.mockImplementation(() => new Promise(() => {}));
+    let done = false;
+    void s.lock.stop().then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(done).toBe(true);
   });
 
   it("a_task_first_listed_unlocked_then_locked_is_reconciled", async () => {

@@ -50,7 +50,7 @@ vi.mock("../../utils/backend-tasks", () => ({
   taskDismissPr: vi.fn(async () => {}),
   worktreeAgentLock: vi.fn(async () => "unchanged"),
 }));
-vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
@@ -71,6 +71,7 @@ import {
   type WorktreeEntry,
 } from "../../utils/backend";
 import { tasksSync, taskRename, worktreeAgentLock, type TaskEntry } from "../../utils/backend-tasks";
+import { onBeforeInterfaceSwitch } from "../../utils/interfaceSwitchAction";
 import { t } from "../../composables/useI18n";
 import { tw } from "../../utils/workspaceStrings";
 
@@ -297,6 +298,18 @@ describe("WorkspaceShell — archive and restore", () => {
     await vi.waitFor(() => expect(worktreeRunHook).toHaveBeenCalled(), { timeout: 5000 });
     expect(useTerminalSessions().tabsFor(RESTORED)[0]?.type).toBe("setup");
     expect(container.querySelector(".ws-archived__head")).toBeNull();
+  });
+
+  it("any interface switch (Settings too) lifts the agent locks the workspace set", async () => {
+    await mountShell();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await vi.waitFor(() => expect(worktreeAgentLock).toHaveBeenLastCalledWith("/r1", X, true), { timeout: 5000 });
+    // The work the workspace registered with switchInterface, whichever caller switches.
+    const calls = vi.mocked(onBeforeInterfaceSwitch).mock.calls;
+    const hook = calls[calls.length - 1][0];
+    await hook();
+    expect(worktreeAgentLock).toHaveBeenLastCalledWith("/r1", X, false);
   });
 
   it("cancelling the removal sets our lock again while an agent runs in the task", async () => {
