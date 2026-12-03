@@ -183,11 +183,14 @@ const BUDGETS = {
   //   and the merged-PR hint pushed the lazy workspace chunks and their
   //   strings past 5000; raised to the measured figure. No headroom is left at 5011:
   //   the next addition raises it again or trims a lazy chunk.
+  //   2026-12-03 (v4 tasks slice, review fixes) 5012 KB — the registry lock,
+  //   restore checks and lock release on interface switch added 1 KB; raised
+  //   to the measured figure with the maintainer's approval. No headroom left.
   //
-  // Kept at 5011. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5012. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_011,
+  total_max_kb: 5_012,
 };
 
 if (!safeStatDir(DIST)) {
