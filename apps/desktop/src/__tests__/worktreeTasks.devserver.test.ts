@@ -19,6 +19,7 @@ import {
 } from "../../dev-worktree-service.mjs";
 import {
   devAcquireTasksLock,
+  __setLinkForTests,
   devAgentLock,
   devTasksArchiveRemoved,
   devTasksUnarchive,
@@ -261,6 +262,37 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
     expect(devTasksLoad(common)[0].name).toBe("Taken");
     expect(existsSync(lock)).toBe(false);
     expect(readdirSync(join(common, "gitwand")).filter((n) => n.endsWith(".tmp"))).toEqual(["tasks.json.tmp"]);
+  });
+
+  it("without hard links (exFAT, some network mounts) the registry still locks", () => {
+    const { path, common } = repo();
+    task(path, "fix");
+    const lock = join(common, "gitwand", "tasks.lock");
+    __setLinkForTests(() => {
+      throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" });
+    });
+    try {
+      devTaskRename(path, devTasksLoad(common)[0].id, "Still");
+      expect(devTasksLoad(common)[0].name).toBe("Still");
+      const release = devAcquireTasksLock(lock, 50);
+      expect(readFileSync(lock, "utf-8")).toMatch(new RegExp(`^${process.pid} `));
+      expect(() => devAcquireTasksLock(lock, 30)).toThrow(/busy/);
+      release();
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      __setLinkForTests(null);
+    }
+  });
+
+  it("crash leftovers are swept once stale", () => {
+    const { common } = repo();
+    const dir = join(common, "gitwand");
+    mkdirSync(dir, { recursive: true });
+    const old = new Date(Date.now() - 120_000);
+    for (const n of ["tasks.lock.old1.tmp", "tasks.lock.old2.claim", "tasks.lock.fresh.tmp", "other.tmp"]) writeFileSync(join(dir, n), "x");
+    for (const n of ["tasks.lock.old1.tmp", "tasks.lock.old2.claim", "other.tmp"]) utimesSync(join(dir, n), old, old);
+    devAcquireTasksLock(join(dir, "tasks.lock"), 50)();
+    expect(readdirSync(dir).sort()).toEqual(["other.tmp", "tasks.lock.fresh.tmp"]);
   });
 
   it("a release never removes a successor's lock", () => {

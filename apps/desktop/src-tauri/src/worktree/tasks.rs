@@ -91,20 +91,89 @@ fn claim(path: &Path) -> Option<PathBuf> {
 }
 
 /// Gives a claimed file back as the lock, unless a lock exists again (never
-/// clobbers one), then drops the claim.
+/// clobbers one), then drops the claim. Without hard links, a copy of its
+/// content created exclusively.
 fn give_back(aside: &Path, path: &Path) {
-    let _ = std::fs::hard_link(aside, path);
+    if let Ok(token) = std::fs::read_to_string(aside) {
+        let _ = create_lock(aside, path, &token);
+    }
     let _ = std::fs::remove_file(aside);
 }
 
 /// Removes the lock only if it still holds `token`: a holder that outlived
-/// the stale delay never removes the lock its successor took.
+/// the stale delay never removes the lock its successor took. It reads first
+/// and leaves someone else's lock alone without touching it.
+///
+/// Remaining window: if the lock is replaced between that read and the claim
+/// (a takeover in those microseconds, only for a holder that stalled past the
+/// stale delay), the claimed lock is given back, and `give_back` leaves the
+/// path empty for an instant in which a third contender can link a lock of
+/// its own; the given-back one is then lost and two processes believe they
+/// hold the registry. A no-clobber rename would close it, but it is not
+/// portable.
 fn release(path: &Path, token: &str) {
+    if !std::fs::read_to_string(path).is_ok_and(|t| t == token) {
+        return;
+    }
     if let Some(aside) = claim(path) {
         if std::fs::read_to_string(&aside).is_ok_and(|t| t == token) {
             let _ = std::fs::remove_file(&aside);
         } else {
             give_back(&aside, path);
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: hard links fail as on exFAT, FAT32 and some network mounts.
+    static NO_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if NO_HARD_LINKS.with(|c| c.get()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "hard links not supported",
+        ));
+    }
+    std::fs::hard_link(from, to)
+}
+
+/// Creates the lock holding `token`: a hard link of the filled temp file
+/// (the lock appears whole), or, on a filesystem without hard links (exFAT,
+/// FAT32, some network mounts), an exclusive create then the token. Fails
+/// with `AlreadyExists` when a lock is there.
+fn create_lock(tmp: &Path, path: &Path, token: &str) -> std::io::Result<()> {
+    match hard_link(tmp, path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)?;
+            f.write_all(token.as_bytes())
+        }
+        other => other,
+    }
+}
+
+/// Drops what crashed writers left in `gitwand/` (`tasks.lock.<id>.tmp`,
+/// `tasks.lock.<id>.claim`) once older than the stale delay.
+fn sweep_leftovers(path: &Path, stale: Duration) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.", name.to_string_lossy());
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let n = entry.file_name().to_string_lossy().to_string();
+        let leftover = n.starts_with(&prefix) && (n.ends_with(".tmp") || n.ends_with(".claim"));
+        if leftover && older_than(&entry.path(), stale) {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -158,12 +227,13 @@ fn acquire(path: &Path, wait: Duration, stale: Duration) -> Result<FileLock, Str
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
+    sweep_leftovers(path, stale);
     let token = format!("{} {}", std::process::id(), new_id());
     let tmp = path.with_extension(format!("lock.{}.tmp", new_id()));
     std::fs::write(&tmp, &token).map_err(|e| format!("cannot lock {}: {e}", path.display()))?;
     let start = Instant::now();
     let result = loop {
-        match std::fs::hard_link(&tmp, path) {
+        match create_lock(&tmp, path, &token) {
             Ok(()) => {
                 break Ok(FileLock {
                     path: path.to_path_buf(),
@@ -1024,6 +1094,70 @@ mod tests {
             .filter(|n| n.starts_with("tasks.lock."))
             .collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn without_hard_links_the_registry_still_locks() {
+        let (_repo, common) = setup();
+        NO_HARD_LINKS.with(|c| c.set(true));
+        let lock = common.join("gitwand").join("tasks.lock");
+        let res = (|| {
+            archive(&common, Path::new("/gone/a"), true, None)?;
+            let held = acquire(&lock, Duration::from_millis(50), Duration::from_secs(60))?;
+            let token = std::fs::read_to_string(&lock).map_err(|e| e.to_string())?;
+            let busy = acquire(&lock, Duration::from_millis(30), Duration::from_secs(60)).is_err();
+            drop(held);
+            Ok::<_, String>((token, busy))
+        })();
+        NO_HARD_LINKS.with(|c| c.set(false));
+        let (token, busy) = res.unwrap();
+        assert_eq!(load(&common).unwrap().len(), 1);
+        assert!(
+            token.starts_with(&format!("{} ", std::process::id())),
+            "{token}"
+        );
+        assert!(busy);
+        assert!(!lock.exists());
+    }
+
+    #[test]
+    fn crash_leftovers_are_swept_once_stale() {
+        let (_repo, common) = setup();
+        let dir = common.join("gitwand");
+        std::fs::create_dir_all(&dir).unwrap();
+        let age = |p: &Path| {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(120))
+                .unwrap()
+        };
+        for n in [
+            "tasks.lock.old1.tmp",
+            "tasks.lock.old2.claim",
+            "tasks.lock.fresh.tmp",
+            "other.tmp",
+        ] {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        age(&dir.join("tasks.lock.old1.tmp"));
+        age(&dir.join("tasks.lock.old2.claim"));
+        age(&dir.join("other.tmp"));
+        drop(
+            acquire(
+                &dir.join("tasks.lock"),
+                Duration::from_millis(50),
+                Duration::from_secs(60),
+            )
+            .unwrap(),
+        );
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        left.sort();
+        assert_eq!(left, vec!["other.tmp", "tasks.lock.fresh.tmp"]);
     }
 
     #[test]

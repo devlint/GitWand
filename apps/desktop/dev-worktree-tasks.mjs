@@ -7,8 +7,8 @@
 
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, parse } from "node:path";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, parse } from "node:path";
 import { devCommonDir, devFindRecord, devListedWorktree, devListLinked } from "./dev-worktree-service.mjs";
 
 const VERSION = 1;
@@ -175,10 +175,47 @@ function claimLock(path) {
   }
 }
 
+/** Hard links, replaceable by tests (a filesystem without them: exFAT, FAT32, some network mounts). */
+let link = linkSync;
+/** Tests only: `fn` stands in for `linkSync`; null puts it back. */
+export function __setLinkForTests(fn) {
+  link = fn ?? linkSync;
+}
+
+/**
+ * Mirror of `tasks::create_lock`: the lock holding `token`, a hard link of the
+ * filled temp file, or (no hard links on that filesystem) an exclusive create
+ * then the token. Throws EEXIST when a lock is there.
+ */
+function createLock(tmp, path, token) {
+  try {
+    link(tmp, path);
+  } catch (e) {
+    if (e.code === "EEXIST") throw e;
+    writeFileSync(path, token, { flag: "wx" });
+  }
+}
+
 /** Mirror of `tasks::give_back`: back as the lock unless one exists again (never clobbers). */
 function giveBack(aside, path) {
-  try { linkSync(aside, path); } catch { /* a lock exists again */ }
+  try { createLock(aside, path, readFileSync(aside, "utf-8")); } catch { /* a lock exists again */ }
   try { rmSync(aside, { force: true }); } catch { /* best effort */ }
+}
+
+/** Mirror of `tasks::sweep_leftovers`: crashed writers' `tasks.lock.<id>.tmp` / `.claim`, once stale. */
+function sweepLeftovers(path, staleMs) {
+  const prefix = `${basename(path)}.`;
+  let names;
+  try {
+    names = readdirSync(dirname(path));
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    if (!n.startsWith(prefix) || !(n.endsWith(".tmp") || n.endsWith(".claim"))) continue;
+    const p = join(dirname(path), n);
+    if (olderThan(p, staleMs)) try { rmSync(p, { force: true }); } catch { /* best effort */ }
+  }
 }
 
 const olderThan = (path, ms) => {
@@ -228,8 +265,17 @@ function takeOver(path, staleMs) {
   }
 }
 
-/** Mirror of `tasks::release`: removed only while it still holds `token`. */
+/**
+ * Mirror of `tasks::release`: removed only while it still holds `token`; read
+ * first, someone else's lock is never touched. (The remaining window is
+ * described on `tasks::release`.)
+ */
 function releaseLock(path, token) {
+  try {
+    if (readFileSync(path, "utf-8") !== token) return;
+  } catch {
+    return;
+  }
   const aside = claimLock(path);
   if (aside === null) return;
   let mine = false;
@@ -257,6 +303,7 @@ export function devAcquireTasksLock(path, waitMs = LOCK_WAIT_MS, staleMs = LOCK_
   } catch (e) {
     throw new Error(`cannot create ${dirname(path)}: ${e.message}`);
   }
+  sweepLeftovers(path, staleMs);
   const token = `${process.pid} ${newId()}`;
   const tmp = `${path}.${newId()}.tmp`;
   try {
@@ -268,7 +315,7 @@ export function devAcquireTasksLock(path, waitMs = LOCK_WAIT_MS, staleMs = LOCK_
   try {
     for (;;) {
       try {
-        linkSync(tmp, path);
+        createLock(tmp, path, token);
         return () => releaseLock(path, token);
       } catch (e) {
         if (e.code !== "EEXIST") throw new Error(`cannot lock ${path}: ${e.message}`);
