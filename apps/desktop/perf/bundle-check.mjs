@@ -190,11 +190,15 @@ const BUDGETS = {
   //   editor area split out of the lazy FileExplorerPanel chunk added 2 KB
   //   after trimming; raised to the measured figure with the maintainer's
   //   approval, to be decided again at each overshoot. No headroom left.
+  //   2026-12-03 (v4 Files mode, Files mode and its changes list) 5034 KB —
+  //   the 30 workspace strings in the 5 lazy dictionaries (+6 KB) and the lazy
+  //   FilesMode chunk once mounted (measured 5034 with it); raised once for
+  //   Tasks 6 and 7 with the maintainer's approval. Ask again beyond it.
   //
-  // Kept at 5014. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5034. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_014,
+  total_max_kb: 5_034,
 };
 
 if (!safeStatDir(DIST)) {
