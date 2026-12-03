@@ -211,6 +211,9 @@ describe("createAgentLock", () => {
     s.tasks.value = [MAIN, task()];
     await vi.advanceTimersByTimeAsync(2000);
     await s.lock.stop();
+    // A second stop (unmount after an interface switch) changes nothing: it
+    // keeps what the first one saw.
+    await s.lock.stop();
     // The new entry's lock was lifted by stop, once.
     expect(s.setLock.mock.calls).toEqual([
       ["/r", A, true],

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, afterEach, afterAll, beforeAll } from "vitest";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -21,6 +21,7 @@ import {
   devAcquireTasksLock,
   __setLinkForTests,
   __setTokenWriteForTests,
+  __setCloseForTests,
   devAgentLock,
   devTasksArchiveRemoved,
   devTasksUnarchive,
@@ -305,6 +306,27 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
       __setTokenWriteForTests(null);
       __setLinkForTests(null);
     }
+  });
+
+  it("a lock whose close fails is removed and the error reported", () => {
+    const { common } = repo();
+    const lock = join(common, "gitwand", "tasks.lock");
+    __setLinkForTests(() => {
+      throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" });
+    });
+    __setCloseForTests((fd: number) => {
+      closeSync(fd);
+      throw Object.assign(new Error("EIO: i/o error, close"), { code: "EIO" });
+    });
+    try {
+      expect(() => devAcquireTasksLock(lock, 50)).toThrow(/cannot lock .*EIO: i\/o error, close/);
+      expect(existsSync(lock)).toBe(false);
+    } finally {
+      __setCloseForTests(null);
+      __setLinkForTests(null);
+    }
+    // Nothing left behind: the next writer gets it at once.
+    devAcquireTasksLock(lock, 50)();
   });
 
   it("a token that cannot be written leaves no empty lock behind", () => {

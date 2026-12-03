@@ -189,6 +189,13 @@ export function __setTokenWriteForTests(fn) {
   writeChunk = fn ?? writeSync;
 }
 
+/** `closeSync`, replaceable by tests (a close that fails: some network mounts report write errors there). */
+let closeFd = closeSync;
+/** Tests only: `fn(fd)` stands in for `closeSync`; null puts it back. */
+export function __setCloseForTests(fn) {
+  closeFd = fn ?? closeSync;
+}
+
 /** Writes the whole token, however many calls it takes; a write that makes no progress throws. */
 function writeToken(fd, token) {
   const buf = Buffer.from(token, "utf-8");
@@ -216,7 +223,7 @@ function createLock(tmp, path, token) {
     try {
       writeToken(fd, token);
       open = false;
-      closeSync(fd);
+      closeFd(fd);
     } catch (err) {
       if (open) try { closeSync(fd); } catch { /* already failing */ }
       // Ours: created exclusively just above.
