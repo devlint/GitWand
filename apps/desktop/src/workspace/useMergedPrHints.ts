@@ -6,7 +6,8 @@
  * registry id, not the main checkout, on a branch that is not the default one,
  * in a GitHub repository. Each is checked at most every 10 minutes, at most 2
  * checks at a time, only while the window has focus. A failed check is silent:
- * the next one is an interval away.
+ * the next one is an interval away. The hint shows only while the task's HEAD
+ * is the merged PR's head commit (a reused branch name is new work).
  */
 import { effectScope, shallowRef, watch, type Ref } from "vue";
 import type { BranchPr } from "../utils/backend-pr";
@@ -20,11 +21,17 @@ export const TICK_MS = 60_000;
 export interface MergedPrHint {
   number: number;
   url: string;
+  /** The PR's head commit: the hint is for the task only while its HEAD is that commit. */
+  headOid: string;
 }
 
 export interface MergedPrDeps {
   groups: { readonly value: readonly TaskGroup[] };
-  branchPr(cwd: string, branch: string, state: "merged"): Promise<Pick<BranchPr, "number" | "url"> | null>;
+  branchPr(
+    cwd: string,
+    branch: string,
+    state: "merged",
+  ): Promise<Pick<BranchPr, "number" | "url" | "head_ref_oid"> | null>;
   isGithub(repoPath: string): Promise<boolean>;
   focused: Ref<boolean>;
   now(): number;
@@ -75,14 +82,29 @@ export function createMergedPrHints(deps: MergedPrDeps) {
   }
 
   async function check(task: Task, cwd: string) {
+    const key = keyOf(task);
     try {
       if (!(await isGithub(cwd))) return;
       const pr = await deps.branchPr(cwd, task.branch, "merged");
-      if (!stopped) setHint(keyOf(task), pr ? { number: pr.number, url: pr.url } : null);
+      // Kept only while the task is still a candidate: one archived or renamed
+      // meanwhile must not get a hint back that the prune just dropped.
+      if (stopped || !candidates().some((c) => keyOf(c.task) === key)) return;
+      setHint(key, pr ? { number: pr.number, url: pr.url, headOid: pr.head_ref_oid } : null);
     } catch {
       /* silent until the next interval */
     }
   }
+
+  /**
+   * The PR is this task's work: its head is the task's HEAD. A branch name
+   * reused after an archive (`task/<slug>` again) has an old merged PR whose
+   * head is not the new work's.
+   */
+  const sameHead = (hint: MergedPrHint, task: Task) => {
+    const a = hint.headOid.toLowerCase();
+    const b = task.head.toLowerCase();
+    return a !== "" && b !== "" && (a.startsWith(b) || b.startsWith(a));
+  };
 
   /** Forgets what was kept for a task or branch that is no longer a candidate. */
   function prune(live: Set<string>) {
@@ -135,7 +157,7 @@ export function createMergedPrHints(deps: MergedPrDeps) {
     hintFor(task: Task): MergedPrHint | null {
       if (task.id === null) return null;
       const h = hints.value.get(keyOf(task));
-      return h && task.dismissedPr !== h.number ? h : null;
+      return h && task.dismissedPr !== h.number && sameHead(h, task) ? h : null;
     },
     tick,
     stop() {

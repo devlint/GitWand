@@ -41,6 +41,8 @@ export interface ArchivedTask {
   archivedAt: number | null;
   removed: boolean;
   snapshotId: string | null;
+  /** Hidden (not removed) and its worktree is no longer listed: nothing to restore. */
+  gone: boolean;
 }
 
 export interface TaskGroup {
@@ -224,13 +226,14 @@ export function createTasks(deps: {
 
   /**
    * Stored as the task id (the path while the task has none). A task that lost
-   * its id to a registry outage leaves the stored id alone: it is the better key.
+   * its id to a registry outage is stored under the id it had when the
+   * registry was last read: it is the better key.
    */
   function persist(task: Task | null) {
-    if (task && task.id === null && [...idToPath.values()].some((p) => p === task.path)) return;
+    const known = task && task.id === null ? [...idToPath].find(([, e]) => e.path === task.path)?.[0] : undefined;
     try {
       if (task === null) storage.removeItem(SELECTED_TASK_KEY);
-      else storage.setItem(SELECTED_TASK_KEY, task.id ?? task.path);
+      else storage.setItem(SELECTED_TASK_KEY, task.id ?? known ?? task.path);
     } catch {
       /* storage unavailable: the selection just does not survive a restart */
     }
@@ -242,8 +245,12 @@ export function createTasks(deps: {
     return groups.value.find((g) => g.repoPath === repo && lists(g)) ?? groups.value.find(lists);
   }
 
-  /** Task id -> path as last read from the registry: it outlives a registry outage. */
-  const idToPath = new Map<string, string>();
+  /**
+   * Task id -> path (and the repository it was read in) as last read from the
+   * registry: it outlives a registry outage, and is rebuilt per repository at
+   * each successful sync.
+   */
+  const idToPath = new Map<string, { path: string; repo: string }>();
 
   /**
    * The stored choice as something the listing can match: itself while a task
@@ -254,7 +261,7 @@ export function createTasks(deps: {
     const w = wanted.value;
     if (w === null) return null;
     if (groups.value.some((g) => g.tasks.some((t) => t.path === w || t.id === w))) return w;
-    return idToPath.get(w) ?? w;
+    return idToPath.get(w)?.path ?? w;
   }
 
   const selected = scope.run(() =>
@@ -378,7 +385,12 @@ export function createTasks(deps: {
     let archived: ArchivedTask[] = [];
     if (snapshot) {
       const snap: TasksSnapshot = snapshot;
-      const entryOf = (path: string) => snap.tasks.find((e) => samePath(e.path, path));
+      // A path can have a removed task's archived entry and the active one of
+      // a worktree re-created there since: the active one is the listed task.
+      const entryOf = (path: string) =>
+        snap.tasks.find((e) => e.state === "active" && samePath(e.path, path)) ??
+        snap.tasks.find((e) => samePath(e.path, path));
+      const listed = tasks.map((t) => t.path);
       tasks = tasks
         .filter((t) => t.isMain || entryOf(t.path)?.state !== "archived")
         .map((t) => {
@@ -395,9 +407,12 @@ export function createTasks(deps: {
           archivedAt: e.archivedAt,
           removed: e.removed,
           snapshotId: e.snapshotId,
+          gone: !e.removed && !listed.some((p) => samePath(p, e.path)),
         }));
+      // Rebuilt from this sync: ids the registry no longer has do not linger.
+      for (const [id, e] of idToPath) if (e.repo === repoPath) idToPath.delete(id);
+      for (const t of tasks) if (t.id !== null) idToPath.set(t.id, { path: t.path, repo: repoPath });
     }
-    for (const t of tasks) if (t.id !== null) idToPath.set(t.id, t.path);
     if (registryError === null) reported.delete(repoPath);
     else if (reported.get(repoPath) !== registryError) {
       reported.set(repoPath, registryError);

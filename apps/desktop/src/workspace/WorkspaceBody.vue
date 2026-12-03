@@ -506,7 +506,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("blur", syncFocus);
   document.removeEventListener("visibilitychange", syncFocus);
   mergedPrs.stop();
-  agentLock.stop();
+  // Lifts the locks it applied, best effort (a no-op after an interface switch).
+  void agentLock.stop();
 });
 
 /**
@@ -642,6 +643,8 @@ async function backToClassic() {
     });
     if (!ok) return;
   }
+  // The reload does not unmount: our agent locks come off first.
+  await agentLock.stop();
   await switchInterface(false);
 }
 </script>

@@ -35,7 +35,9 @@ function group(tasks: Task[], over: Partial<TaskGroup> = {}): TaskGroup {
   };
 }
 
-const PR = { number: 7, url: "https://github.com/o/r/pull/7" };
+/** What `gh_branch_pr` answers: its head is the task's HEAD ("abc"). */
+const PR = { number: 7, url: "https://github.com/o/r/pull/7", head_ref_oid: "abc" };
+const HINT = { number: 7, url: "https://github.com/o/r/pull/7", headOid: "abc" };
 
 function setup(opts: { groups?: TaskGroup[]; github?: boolean; branchPr?: (b: string) => Promise<unknown> } = {}) {
   const groups = ref<TaskGroup[]>(opts.groups ?? [group([MAIN, task()])]);
@@ -63,7 +65,7 @@ describe("createMergedPrHints", () => {
     await flush();
     expect(s.branchPr).toHaveBeenCalledTimes(1);
     expect(s.branchPr).toHaveBeenCalledWith("/r", "task/a", "merged");
-    expect(s.hints.hintFor(s.groups.value[0].tasks[1])).toEqual(PR);
+    expect(s.hints.hintFor(s.groups.value[0].tasks[1])).toEqual(HINT);
     s.advance(9 * 60_000);
     await s.hints.tick();
     await flush();
@@ -148,9 +150,9 @@ describe("createMergedPrHints", () => {
     await s.hints.tick();
     await flush();
     const t = s.groups.value[0].tasks[1];
-    expect(s.hints.hintFor(t)).toEqual(PR);
+    expect(s.hints.hintFor(t)).toEqual(HINT);
     expect(s.hints.hintFor({ ...t, dismissedPr: 7 })).toBeNull();
-    expect(s.hints.hintFor({ ...t, dismissedPr: 6 })).toEqual(PR);
+    expect(s.hints.hintFor({ ...t, dismissedPr: 6 })).toEqual(HINT);
     s.hints.stop();
   });
 
@@ -159,7 +161,7 @@ describe("createMergedPrHints", () => {
     await s.hints.tick();
     await flush();
     const t = s.groups.value[0].tasks[1];
-    expect(s.hints.hintFor(t)).toEqual(PR);
+    expect(s.hints.hintFor(t)).toEqual(HINT);
     expect(s.hints.hintFor({ ...t, branch: "task/other" })).toBeNull();
     s.hints.stop();
   });
@@ -169,7 +171,7 @@ describe("createMergedPrHints", () => {
     await s.hints.tick();
     await flush();
     const t = s.groups.value[0].tasks[1];
-    expect(s.hints.hintFor(t)).toEqual(PR);
+    expect(s.hints.hintFor(t)).toEqual(HINT);
     s.groups.value = [group([MAIN, { ...t, branch: "task/b" }])];
     s.advance(60_000);
     await s.hints.tick();
@@ -181,6 +183,35 @@ describe("createMergedPrHints", () => {
     await s.hints.tick();
     await flush();
     expect(s.branchPr).toHaveBeenCalledTimes(3);
+    s.hints.stop();
+  });
+
+  it("a merged PR whose head is not the task's HEAD is not this task's (a reused branch name)", async () => {
+    const s = setup({ branchPr: async () => ({ ...PR, head_ref_oid: "0ld0ld" }) });
+    await s.hints.tick();
+    await flush();
+    const t = s.groups.value[0].tasks[1];
+    expect(s.hints.hintFor(t)).toBeNull();
+    // The task's HEAD at that commit (short or full spelling): the hint shows.
+    expect(s.hints.hintFor({ ...t, head: "0ld0ld" })).toEqual({ ...HINT, headOid: "0ld0ld" });
+    expect(s.hints.hintFor({ ...t, head: "0LD0" })).toEqual({ ...HINT, headOid: "0ld0ld" });
+    expect(s.hints.hintFor({ ...t, head: "" })).toBeNull();
+    s.hints.stop();
+  });
+
+  it("an answer for a task that stopped being a candidate meanwhile is dropped", async () => {
+    let answer!: (v: unknown) => void;
+    const s = setup({ branchPr: () => new Promise((r) => (answer = r)) });
+    await s.hints.tick();
+    await flush();
+    const t = s.groups.value[0].tasks[1];
+    // Archived while the check runs: no longer listed.
+    s.groups.value = [group([MAIN])];
+    answer(PR);
+    await flush();
+    // Back (restored): no stale hint from the check that ran while it was away.
+    s.groups.value = [group([MAIN, t])];
+    expect(s.hints.hintFor(t)).toBeNull();
     s.hints.stop();
   });
 
@@ -223,7 +254,7 @@ describe("createMergedPrHints", () => {
     s.advance(11 * 60_000);
     await s.hints.tick();
     await flush();
-    expect(s.hints.hintFor(s.groups.value[0].tasks[1])).toEqual(PR);
+    expect(s.hints.hintFor(s.groups.value[0].tasks[1])).toEqual(HINT);
     s.hints.stop();
   });
 });

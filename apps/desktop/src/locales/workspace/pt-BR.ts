@@ -60,6 +60,7 @@ const dict: Record<WorkspaceKey, string> = {
   "archived.restore": "Restaurar",
   "archived.forget": "Esquecer",
   "archived.noSnapshot": "O snapshot dela não existe mais: não é possível restaurá-la.",
+  "archived.worktreeGone": "O worktree dela não existe mais: não é possível restaurá-la.",
   "archived.restoreFailed": "Não foi possível restaurar.",
   waitingFirst: "Em espera primeiro",
   "notify.blocked": "{0} — Claude Code precisa de uma resposta",

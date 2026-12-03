@@ -2,9 +2,10 @@
 /**
  * A repository's archived tasks, at the end of its group in the sidebar:
  * collapsed under "Archived (N)"; each line has the task's name (or its
- * folder name), when it was archived, and Restore. A removed task whose
- * snapshot is gone, or one whose restore failed, says so and offers Forget
- * only. Presentational: Restore and Forget go up as events.
+ * folder name, in full on hover when cut), when it was archived, Restore and
+ * Forget. A removed task whose snapshot is gone, a hidden one whose worktree
+ * is gone, or one whose restore failed, says so and offers Forget only.
+ * Presentational: Restore and Forget go up as events.
  */
 import { ref, useId } from "vue";
 import { useI18n } from "../composables/useI18n";
@@ -46,8 +47,12 @@ function dateOf(a: ArchivedTask): string {
 function problemOf(a: ArchivedTask): string | null {
   if (props.failed.has(a.id)) return tw("archived.restoreFailed");
   if (a.removed && a.snapshotId === null) return tw("archived.noSnapshot");
+  if (a.gone) return tw("archived.worktreeGone");
   return null;
 }
+
+/** The ellipsis cut the text: its tooltip gives it in full. */
+const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
 </script>
 
 <template>
@@ -79,7 +84,7 @@ function problemOf(a: ArchivedTask): string | null {
     <ul v-if="open" :id="listId" class="ws-archived__list">
       <li v-for="a in archived" :key="a.id" class="ws-archived__item" :data-archived="a.id">
         <span class="ws-archived__text">
-          <span :id="nameId(a)" class="ws-archived__name">{{ nameOf(a) }}</span>
+          <span :id="nameId(a)" v-tooltip="{ text: nameOf(a), when: truncated }" class="ws-archived__name">{{ nameOf(a) }}</span>
           <span class="ws-archived__date">{{ problemOf(a) ?? dateOf(a) }}</span>
         </span>
         <button
@@ -93,7 +98,6 @@ function problemOf(a: ArchivedTask): string | null {
           {{ tw("archived.restore") }}
         </button>
         <button
-          v-else
           type="button"
           class="btn btn--ghost btn--xs"
           :disabled="busy.has(a.id)"

@@ -703,9 +703,71 @@ describe("registry", () => {
     const g = tasks.groups.value[0];
     expect(paths(g)).toEqual(["/r"]);
     expect(g.archived).toEqual([
-      { id: "id-/r-wt", path: "/r-wt", name: "Old", archivedAt: 9, removed: false, snapshotId: "s1" },
-      { id: "id-/gone", path: "/gone", name: null, archivedAt: 5, removed: true, snapshotId: null },
+      { id: "id-/r-wt", path: "/r-wt", name: "Old", archivedAt: 9, removed: false, snapshotId: "s1", gone: false },
+      { id: "id-/gone", path: "/gone", name: null, archivedAt: 5, removed: true, snapshotId: null, gone: false },
     ]);
+  });
+
+  it("a hidden task whose worktree is no longer listed is gone", async () => {
+    const { tasks } = setup(repos, { "/r": [entry("/r", { is_main: true }), entry("/r-wt", { is_prunable: true })] }, undefined, [], async () =>
+      snap([reg("/r"), reg("/r-wt", { state: "archived", archivedAt: 9 }), reg("/elsewhere", { state: "archived", archivedAt: 3 })]),
+    );
+    await tasks.refreshAll();
+    // Prunable counts as gone: its folder is.
+    expect(tasks.groups.value[0].archived.map((a) => [a.id, a.gone])).toEqual([
+      ["id-/r-wt", true],
+      ["id-/elsewhere", true],
+    ]);
+  });
+
+  it("a worktree re-created at a removed task's path shows as the active task", async () => {
+    const { tasks } = setup(repos, listing, undefined, [], async () =>
+      snap([
+        reg("/r"),
+        reg("/r-wt", { id: "old", state: "archived", archivedAt: 9, removed: true, snapshotId: "s1", name: "Old" }),
+        reg("/r-wt", { id: "new" }),
+      ]),
+    );
+    await tasks.refreshAll();
+    const g = tasks.groups.value[0];
+    expect(g.tasks.map((t) => [t.path, t.id, t.name])).toEqual([
+      ["/r", "id-/r", null],
+      ["/r-wt", "new", null],
+    ]);
+    expect(g.archived.map((a) => a.id)).toEqual(["old"]);
+  });
+
+  it("a task picked while the registry is unreadable is stored under its last known id", async () => {
+    let fail = false;
+    const s = setup(repos, listing, "id-/r", [], async () => {
+      if (fail) throw new Error("disk full");
+      return snap([reg("/r"), reg("/r-wt")]);
+    });
+    await s.tasks.refreshAll();
+    fail = true;
+    await s.tasks.refresh("/r");
+    s.tasks.select("/r-wt", { refresh: false });
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("id-/r-wt");
+  });
+
+  it("ids the registry no longer has are not followed after a successful sync", async () => {
+    let entries = [reg("/r"), reg("/r-wt", { id: "first" })];
+    let fail = false;
+    const s = setup(repos, listing, "first", [], async () => {
+      if (fail) throw new Error("disk full");
+      return snap(entries);
+    });
+    await s.tasks.refreshAll();
+    expect(s.tasks.selected.value?.path).toBe("/r-wt");
+    // The registry re-created the entry under another id (forgotten, then synced).
+    entries = [reg("/r"), reg("/r-wt", { id: "second" })];
+    await s.tasks.refresh("/r");
+    // Then an outage: picking the task stores the id it has now, never "first".
+    fail = true;
+    await s.tasks.refresh("/r");
+    s.tasks.select("/r", { refresh: false });
+    s.tasks.select("/r-wt", { refresh: false });
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("second");
   });
 
   it("sync_failure_falls_back_to_the_listing_with_one_error", async () => {

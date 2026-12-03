@@ -67,6 +67,7 @@ const en = {
   "archived.restore": "Restore",
   "archived.forget": "Forget",
   "archived.noSnapshot": "Its snapshot is gone: it cannot be restored.",
+  "archived.worktreeGone": "Its worktree is gone: it cannot be restored.",
   "archived.restoreFailed": "Could not be restored.",
   waitingFirst: "Waiting first",
   "notify.blocked": "{0} — Claude Code needs an answer",

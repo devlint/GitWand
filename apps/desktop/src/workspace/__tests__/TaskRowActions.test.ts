@@ -26,10 +26,13 @@ function task(over: Partial<Task> = {}): Task {
 
 let app: App | null = null;
 let host: HTMLElement;
+/** What each element's v-tooltip was given. */
+let tooltips: Map<Element, unknown>;
 
 function render(t: Task) {
   host = document.createElement("div");
   document.body.appendChild(host);
+  tooltips = new Map();
   const events: Array<[string, ...unknown[]]> = [];
   app = createApp({
     render: () =>
@@ -43,7 +46,10 @@ function render(t: Task) {
         onArchive: () => events.push(["archive"]),
       } as never),
   });
-  app.directive("tooltip", {});
+  app.directive("tooltip", {
+    mounted: (el, b) => void tooltips.set(el, b.value),
+    updated: (el, b) => void tooltips.set(el, b.value),
+  });
   app.mount(host);
   return events;
 }
@@ -174,6 +180,38 @@ describe("TaskRow name and actions", () => {
     await nextTick();
     expect(events).toEqual([["rename", "Export to PDF"]]);
     expect(q(".ws-row__rename")).toBeNull();
+  });
+
+  it("Escape then leaving the field saves nothing", async () => {
+    const events = render(task());
+    await openMenu();
+    items()[0].click();
+    await nextTick();
+    const input = q<HTMLInputElement>(".ws-row__rename")!;
+    input.value = "Other";
+    input.dispatchEvent(new Event("input"));
+    key(input, "Escape");
+    // The blur the field's removal (or a click elsewhere) sends right after.
+    input.dispatchEvent(new FocusEvent("blur"));
+    await nextTick();
+    expect(events).toEqual([]);
+    expect(q(".ws-row__rename")).toBeNull();
+  });
+
+  it("a label cut by the ellipsis is given in full by the row's tooltip; an error wins", async () => {
+    render(task({ name: "A very long task name that the sidebar cuts" }));
+    const row = q(".ws-row")!;
+    const tip = tooltips.get(row) as { text: string; when: (el: HTMLElement) => boolean };
+    expect(tip.text).toBe("A very long task name that the sidebar cuts");
+    const label = row.querySelector<HTMLElement>(".ws-row__label")!;
+    Object.defineProperties(label, { scrollWidth: { value: 300, configurable: true }, clientWidth: { value: 120, configurable: true } });
+    expect(tip.when(row)).toBe(true);
+    Object.defineProperties(label, { scrollWidth: { value: 100 } });
+    expect(tip.when(row)).toBe(false);
+    app!.unmount();
+    host.remove();
+    render(task({ error: "listing failed" }));
+    expect(tooltips.get(q(".ws-row")!)).toBe("listing failed");
   });
 
   it("the actions button has room of its own at the row's end", () => {

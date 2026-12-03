@@ -3,8 +3,9 @@
  *
  * - A worktree GitWand created (`owned`): the v3.13 removal sequence, through
  *   `WorktreeRemoveDialog` (the shell mounts it while `removal` is set). Our
- *   own agent lock is lifted first: the dialog's guard runs as it opens and
- *   would refuse a locked worktree. Rust's `remove_worktree` archives the task
+ *   own agent lock is lifted right before the dialog opens, not once the user
+ *   confirmed: the dialog's guard runs as it opens and would refuse a locked
+ *   worktree (ruling, 2026-12-03). Rust's `remove_worktree` archives the task
  *   itself (removed, with the snapshot id): on `done` the repository is listed
  *   again and its main task selected. Closed without removing: our lock comes
  *   back while an agent still runs there.
@@ -14,8 +15,9 @@
  *
  * Restore: a hidden task through the registry; a removed one recreated from
  * its snapshot (trust prompt, `snapshot_restore_as_worktree` under its name),
- * listed, selected, then set up as after a creation. A restore that fails, or
- * a removed task whose snapshot is gone, offers Forget only.
+ * listed, selected, then set up as after a creation. Every line offers Forget;
+ * a restore that fails, a removed task whose snapshot is gone, or a hidden one
+ * whose worktree is gone offers Forget only.
  */
 import { ref, type Ref } from "vue";
 import type { TerminalTab } from "../composables/useTerminalSessions";
@@ -180,9 +182,12 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     }
   }
 
-  /** Whether Restore is offered: not for a removed task without a snapshot, nor after a failure. */
+  /**
+   * Whether Restore is offered: not for a removed task without a snapshot,
+   * nor a hidden one whose worktree is gone, nor after a failure.
+   */
   function canRestore(a: ArchivedTask): boolean {
-    return !failed.value.has(a.id) && (!a.removed || a.snapshotId !== null);
+    return !failed.value.has(a.id) && !a.gone && (!a.removed || a.snapshotId !== null);
   }
 
   async function restore(group: TaskGroup, a: ArchivedTask): Promise<void> {
@@ -191,11 +196,12 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     try {
       if (!a.removed) {
         await deps.tasks.restore(group, a);
-        // Still archived: the registry refused (reported in the shell), e.g. its
-        // worktree is gone. A listing that could not read the registry back (or
-        // a group gone) says nothing either way: not a success.
+        // A success is the task back among the listed ones. Anything else is
+        // not: the registry refused (reported in the shell, e.g. its worktree
+        // is gone), the listing could not read the registry back, the group is
+        // gone, or the entry vanished.
         const now = deps.groups.value.find((g) => g.repoPath === group.repoPath);
-        if (!now || now.registryError !== null || now.archived.some((x) => x.id === a.id)) withId(failed, a.id, true);
+        if (!now || now.registryError !== null || !now.tasks.some((x) => x.id === a.id)) withId(failed, a.id, true);
         return;
       }
       let result: Awaited<ReturnType<TaskArchiveDeps["restoreSnapshot"]>>;

@@ -172,7 +172,7 @@ describe("useTaskArchive", () => {
   });
 
   it("a hidden task's restore whose listing cannot read the registry back is not a success", async () => {
-    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: null, archivedAt: 1, removed: false, snapshotId: null };
+    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: null, archivedAt: 1, removed: false, snapshotId: null, gone: false };
     const g = group([MAIN], [hidden]);
     const { archive, deps, groups } = setup({ groups: [g] });
     vi.mocked(deps.tasks.restore).mockImplementation(async () => {
@@ -198,15 +198,16 @@ describe("useTaskArchive", () => {
   });
 
   it("archived_section_restore_hidden_and_removed", async () => {
-    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: "Hidden", archivedAt: 1, removed: false, snapshotId: null };
-    const removed: ArchivedTask = { id: "d", path: "/x/d", name: "Done", archivedAt: 1, removed: true, snapshotId: "s1" };
+    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: "Hidden", archivedAt: 1, removed: false, snapshotId: null, gone: false };
+    const removed: ArchivedTask = { id: "d", path: "/x/d", name: "Done", archivedAt: 1, removed: true, snapshotId: "s1", gone: false };
     const g = group([MAIN], [hidden, removed]);
     const { archive, calls, deps, groups } = setup({ groups: [g] });
 
-    // Hidden: the registry brings it back.
+    // Hidden: the registry brings it back among the listed tasks.
     vi.mocked(deps.tasks.restore).mockImplementation(async (_g, a) => {
       calls.push(`restore ${a.id}`);
-      groups.value = [{ ...groups.value[0], archived: groups.value[0].archived.filter((x) => x.id !== a.id) }];
+      const g0 = groups.value[0];
+      groups.value = [{ ...g0, archived: g0.archived.filter((x) => x.id !== a.id), tasks: [...g0.tasks, task({ id: a.id, path: a.path })] }];
     });
     await archive.restore(g, hidden);
     expect(calls).toEqual(["restore h"]);
@@ -228,8 +229,8 @@ describe("useTaskArchive", () => {
   });
 
   it("a restore that fails offers Forget", async () => {
-    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: null, archivedAt: 1, removed: false, snapshotId: null };
-    const removed: ArchivedTask = { id: "d", path: "/x/d", name: null, archivedAt: 1, removed: true, snapshotId: "s1" };
+    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: null, archivedAt: 1, removed: false, snapshotId: null, gone: false };
+    const removed: ArchivedTask = { id: "d", path: "/x/d", name: null, archivedAt: 1, removed: true, snapshotId: "s1", gone: false };
     const g = group([MAIN], [hidden, removed]);
     const { archive, deps, calls } = setup({ groups: [g] });
     // Hidden: still archived after the registry call (its worktree is gone).
@@ -247,8 +248,29 @@ describe("useTaskArchive", () => {
     expect(calls).toContain("forget d");
   });
 
+  it("a hidden task that leaves the archive without being listed is not a success", async () => {
+    const hidden: ArchivedTask = { id: "h", path: "/x/h", name: "Hidden", archivedAt: 1, removed: false, snapshotId: null, gone: false };
+    const g = group([MAIN], [hidden]);
+    const { archive, deps, groups } = setup({ groups: [g] });
+    // Made active, then dropped by the sync (its worktree is not listed): it vanished.
+    vi.mocked(deps.tasks.restore).mockImplementation(async () => {
+      groups.value = [{ ...groups.value[0], archived: [] }];
+    });
+    await archive.restore(g, hidden);
+    expect(archive.failed.value.has("h")).toBe(true);
+  });
+
+  it("a hidden task whose worktree is gone offers Forget only", async () => {
+    const gone: ArchivedTask = { id: "h", path: "/x/h", name: "Hidden", archivedAt: 1, removed: false, snapshotId: null, gone: true };
+    const g = group([MAIN], [gone]);
+    const { archive, deps } = setup({ groups: [g] });
+    expect(archive.canRestore(gone)).toBe(false);
+    await archive.restore(g, gone);
+    expect(deps.tasks.restore).not.toHaveBeenCalled();
+  });
+
   it("removed_task_without_snapshot_offers_forget_only", async () => {
-    const gone: ArchivedTask = { id: "d", path: "/x/d", name: "Done", archivedAt: 1, removed: true, snapshotId: null };
+    const gone: ArchivedTask = { id: "d", path: "/x/d", name: "Done", archivedAt: 1, removed: true, snapshotId: null, gone: false };
     const g = group([MAIN], [gone]);
     const { archive, deps, calls } = setup({ groups: [g] });
     expect(archive.canRestore(gone)).toBe(false);

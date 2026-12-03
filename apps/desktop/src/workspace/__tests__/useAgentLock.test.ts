@@ -208,7 +208,38 @@ describe("createAgentLock", () => {
     t.lock.stop();
     release();
     await vi.advanceTimersByTimeAsync(5000);
-    expect(t.setLock).toHaveBeenCalledTimes(1);
+    // The lock that landed after stop comes straight off; nothing else runs.
+    expect(t.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, false],
+    ]);
+  });
+
+  it("stop lifts the locks it applied and resolves once they are off", async () => {
+    const s = setup([MAIN, task(), task({ path: "/r.worktrees/b", id: "b" })], { [A]: [tab()] });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(s.setLock.mock.calls).toEqual([["/r", A, true]]);
+    let done = false;
+    const stopping = s.lock.stop().then(() => (done = true));
+    // Only the path it locked; a second stop does nothing more.
+    expect(s.setLock.mock.calls).toEqual([
+      ["/r", A, true],
+      ["/r", A, false],
+    ]);
+    await s.lock.stop();
+    await stopping;
+    expect(done).toBe(true);
+    expect(s.setLock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stop clears the timeout of a call still in flight", async () => {
+    const s = setup([MAIN, task()], { [A]: [tab()] });
+    s.setLock.mockImplementation(() => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(s.setLock).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1); // the call's timeout
+    void s.lock.stop();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("a_task_first_listed_unlocked_then_locked_is_reconciled", async () => {

@@ -43,6 +43,21 @@ const AGENT_NAMES: Record<AgentType, () => string> = {
 
 const label = computed(() => taskTitle(props.task));
 const branch = computed(() => branchUnderName(props.task));
+/**
+ * The row's tooltip: the listing's error when there is one, else the label in
+ * full while the ellipsis cuts it (checked on hover, against the row's label).
+ */
+const rowTooltip = computed(() =>
+  props.task.error
+    ? props.task.error
+    : {
+        text: label.value,
+        when: (el: HTMLElement) => {
+          const text = el.querySelector<HTMLElement>(".ws-row__label");
+          return !!text && text.scrollWidth > text.clientWidth;
+        },
+      },
+);
 const liveText = computed(() =>
   props.summary.live === 1 ? tw("liveOne") : tw("liveOther", props.summary.live),
 );
@@ -234,7 +249,7 @@ function onRenameKey(e: KeyboardEvent) {
       :class="{ 'ws-row--selected': selected }"
       :data-path="task.path"
       :aria-current="selected ? 'true' : undefined"
-      v-tooltip="task.error ?? ''"
+      v-tooltip="rowTooltip"
       @click="emit('select')"
     >
       <span v-if="task.error" class="ws-row__warn" aria-hidden="true">
