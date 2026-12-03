@@ -22,9 +22,25 @@ const BINARY_SNIFF_BYTES = 8000;
 
 export type PreviewTarget =
   | { kind: "folder"; path: string }
-  | { kind: "file"; path: string; size: number; symlink: boolean; status: FileStatusInfo | null };
+  | {
+      kind: "file";
+      path: string;
+      size: number;
+      symlink: boolean;
+      status: FileStatusInfo | null;
+      /** Set in Files mode: the file is part of what the task changed since its merge-base. */
+      taskChange?: TaskChangeRef;
+    };
 
-export type DiffSide = "worktree" | "index";
+/** What a preview needs of a task change: the base to diff against, and where it came from. */
+export interface TaskChangeRef {
+  mergeBase: string;
+  oldPath?: string;
+  /** Gone from the working tree; its diff since start is still shown. */
+  deleted: boolean;
+}
+
+export type DiffSide = "worktree" | "index" | "since-start";
 
 export type PreviewPlan =
   | { kind: "folder" }
@@ -32,7 +48,9 @@ export type PreviewPlan =
   | { kind: "symlink" }
   | { kind: "too-large"; size: number }
   | { kind: "content" }
-  | { kind: "diff"; staged: boolean; canSwitch: boolean };
+  | { kind: "diff"; staged: boolean; canSwitch: boolean }
+  /** Diff against the task's merge-base; `canUncommitted` when a Since start | Uncommitted switch applies. */
+  | { kind: "since-start"; mergeBase: string; oldPath?: string; canUncommitted: boolean };
 
 export type PreviewBody =
   | { kind: "idle" }
@@ -49,6 +67,8 @@ export type PreviewBody =
 export interface PreviewLoaders {
   readFile: (cwd: string, path: string) => Promise<FileAtRevision>;
   getDiff: (cwd: string, path: string, staged: boolean) => Promise<GitDiff>;
+  /** Files mode only: the diff of a file against the task's merge-base. */
+  getSinceStart?: (cwd: string, path: string, mergeBase: string, oldPath?: string) => Promise<GitDiff>;
 }
 
 export interface UseFilePreviewOptions {
@@ -63,6 +83,11 @@ export function planPreview(target: PreviewTarget, side: DiffSide): PreviewPlan 
   if (target.kind === "folder") return { kind: "folder" };
   const s = target.status;
   if (s?.conflicted) return { kind: "conflicted" };
+  const tc = target.taskChange;
+  // Without anything uncommitted there is no other side to show.
+  if (tc && (side === "since-start" || !s)) {
+    return { kind: "since-start", mergeBase: tc.mergeBase, oldPath: tc.oldPath, canUncommitted: s !== null };
+  }
   if (!s) {
     if (target.symlink) return { kind: "symlink" };
     if (target.size > PREVIEW_MAX_BYTES) return { kind: "too-large", size: target.size };
@@ -99,7 +124,8 @@ export function formatBytes(n: number): string {
 
 export function useFilePreview(opts: UseFilePreviewOptions) {
   const debounceMs = opts.debounceMs ?? WATCH_DEBOUNCE_MS;
-  const side = ref<DiffSide>("worktree");
+  const defaultSide = (): DiffSide => (opts.target.value?.kind === "file" && opts.target.value.taskChange ? "since-start" : "worktree");
+  const side = ref<DiffSide>(defaultSide());
   const body = shallowRef<PreviewBody>({ kind: "idle" });
   let requestId = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -162,7 +188,13 @@ export function useFilePreview(opts: UseFilePreviewOptions) {
         );
         return;
       }
-      const diff = await opts.loaders.getDiff(opts.cwd.value, t.path, p.staged);
+      let diff: GitDiff;
+      if (p.kind === "since-start") {
+        if (!opts.loaders.getSinceStart) throw new Error("No loader for the diff since the start of the task");
+        diff = await opts.loaders.getSinceStart(opts.cwd.value, t.path, p.mergeBase, p.oldPath);
+      } else {
+        diff = await opts.loaders.getDiff(opts.cwd.value, t.path, p.staged);
+      }
       if (id !== requestId) return;
       if (diff.truncatedFromBytes) {
         commit({ kind: "placeholder", reason: "too-large", size: diff.truncatedFromBytes });
@@ -177,11 +209,16 @@ export function useFilePreview(opts: UseFilePreviewOptions) {
     }
   }
 
-  // Declared before the load watcher so a new selection loads once, on the working tree.
+  // Declared before the load watcher so a new selection loads once, on its default side
+  // (the working tree; since start for a task change).
   watch(
-    [() => opts.cwd.value, () => opts.target.value?.path ?? null],
+    [
+      () => opts.cwd.value,
+      () => opts.target.value?.path ?? null,
+      () => (opts.target.value?.kind === "file" ? !!opts.target.value.taskChange : false),
+    ],
     () => {
-      side.value = "worktree";
+      side.value = defaultSide();
     },
   );
   watch(loadKey, () => void load(), { immediate: true });
