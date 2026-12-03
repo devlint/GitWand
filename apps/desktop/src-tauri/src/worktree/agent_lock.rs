@@ -80,6 +80,17 @@ fn git_worktree(root: &Path, args: &[&str], path: &Path) -> Result<(), String> {
     }
 }
 
+/// The outcome of a failed `lock` once the lock is re-read: someone else
+/// holds it (or we do), or `None` when the failure has another cause.
+fn lost_race(now: Option<&str>, me: u32) -> Option<LockOutcome> {
+    let r = now?;
+    Some(if parse_pid(r) == Some(me) {
+        LockOutcome::Unchanged
+    } else {
+        LockOutcome::AlreadyLockedByOther
+    })
+}
+
 /// Locks (`active`) or unlocks `worktree` for this process. Never touches a
 /// lock somebody else took, whatever its reason.
 pub(crate) fn set(root: &Path, worktree: &Path, active: bool) -> Result<LockOutcome, String> {
@@ -97,14 +108,10 @@ pub(crate) fn set(root: &Path, worktree: &Path, active: bool) -> Result<LockOutc
             });
         }
         let r = reason(me);
-        let out = crate::git::git_cmd()
-            .args(["worktree", "lock", "--reason", &r])
-            .arg(&entry.path)
-            .current_dir(root)
-            .output()
-            .map_err(|e| format!("cannot run git: {e}"))?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        if let Err(e) = git_worktree(root, &["lock", "--reason", &r], &entry.path) {
+            // Another instance may have locked between the read and the lock.
+            let now = guard::listed(root, &entry.path).ok().and_then(|l| l.locked);
+            return lost_race(now.as_deref(), me).ok_or(e);
         }
         Ok(LockOutcome::Locked)
     } else if mine {
@@ -247,5 +254,29 @@ mod tests {
             set(&repo.path, &repo.path, true).unwrap(),
             LockOutcome::NotLinked
         );
+        let wt = linked(&repo, "a");
+        assert_eq!(set(&repo.path, &wt, true).unwrap(), LockOutcome::Locked);
+    }
+
+    #[test]
+    fn a_lost_lock_race_maps_to_the_holder() {
+        let me = std::process::id();
+        assert_eq!(
+            lost_race(Some("busy"), me),
+            Some(LockOutcome::AlreadyLockedByOther)
+        );
+        assert_eq!(
+            lost_race(Some(""), me),
+            Some(LockOutcome::AlreadyLockedByOther)
+        );
+        assert_eq!(
+            lost_race(Some(&reason(me.wrapping_add(1))), me),
+            Some(LockOutcome::AlreadyLockedByOther)
+        );
+        assert_eq!(
+            lost_race(Some(&reason(me)), me),
+            Some(LockOutcome::Unchanged)
+        );
+        assert_eq!(lost_race(None, me), None);
     }
 }
