@@ -280,6 +280,7 @@ export const DOMAINS = {
       "components/CombinedDiff*.vue",
       "components/CommitDiffViewer.vue",
       "components/DiffViewer.vue",
+      "components/FileEditorArea.vue",
       "components/FileExplorerPanel.vue",
       "components/FileTreePane.vue",
       "components/FolderDiffTree.vue",
@@ -916,6 +917,7 @@ export const FATES = {
     note: "The no-repository welcome survives in v4: open folder / path and clone move to the task sidebar (with FolderPicker and CloneModal), recent folders with them, fork to the palette (ForkModal).",
     reviewed: false,
   },
+  "components/FileEditorArea.vue": { fate: "rehome", to: "files", reviewed: false },
   "components/FileExplorerPanel.vue": { fate: "rehome", to: "files", reviewed: false },
   "components/FileHistoryViewer.vue": {
     fate: "rehome",

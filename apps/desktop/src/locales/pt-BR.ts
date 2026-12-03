@@ -3186,6 +3186,8 @@ const ptBR: Locale = {
       sideLabel: "Comparar",
       sideWorktree: "Árvore de trabalho",
       sideIndex: "Índice",
+      sideSinceStart: "Desde o início",
+      sideUncommitted: "Não commitado",
       conflicted: "Este arquivo tem conflitos de merge.",
       openMergeEditor: "Abrir no editor de merge",
       tooLarge: "Grande demais para visualizar ({0})",

@@ -3196,6 +3196,8 @@ const fr: Locale = {
       sideLabel: "Comparer",
       sideWorktree: "Copie de travail",
       sideIndex: "Index",
+      sideSinceStart: "Depuis le début",
+      sideUncommitted: "Non commité",
       conflicted: "Ce fichier contient des conflits de fusion.",
       openMergeEditor: "Ouvrir dans l'éditeur de fusion",
       tooLarge: "Trop volumineux pour l'aperçu ({0})",

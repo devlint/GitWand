@@ -51,8 +51,13 @@ const props = withDefaults(
    * MergeEditor.
    */
   editable?: boolean;
+  /**
+   * Show the file-history button. Default true; a host that cannot open a file
+   * history (Files mode of a workspace) turns it off.
+   */
+  fileHistory?: boolean;
   }>(),
-  { findings: () => [] },
+  { findings: () => [], fileHistory: true },
 );
 
 const emit = defineEmits<{
@@ -698,7 +703,7 @@ function onDiffScroll() {
         </button>
         <!-- File history button -->
         <button
-          v-if="filePath"
+          v-if="filePath && fileHistory"
           class="diff-history-btn"
           @click="emit('open-file-history', filePath!)"
           :title="t('diff.fileHistory')"

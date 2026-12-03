@@ -3186,6 +3186,8 @@ const es: Locale = {
       sideLabel: "Comparar",
       sideWorktree: "Árbol de trabajo",
       sideIndex: "Índice",
+      sideSinceStart: "Desde el inicio",
+      sideUncommitted: "Sin confirmar",
       conflicted: "Este archivo tiene conflictos de fusión.",
       openMergeEditor: "Abrir en el editor de fusión",
       tooLarge: "Demasiado grande para previsualizar ({0})",
