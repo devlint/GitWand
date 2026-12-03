@@ -9,6 +9,7 @@ const dict: Record<WorkspaceKey, string> = {
   "preview.reload": "关闭并重新加载",
   "task.listEmpty": "未列出任何工作树",
   "task.registryError": "无法读取任务：{0}",
+  "task.actionFailed": "任务操作失败：{0}",
   tasks: "任务",
   modes: "模式",
   modeSession: "会话",

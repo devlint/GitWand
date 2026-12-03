@@ -16,6 +16,7 @@ const en = {
   "preview.reload": "Close sessions and reload",
   "task.listEmpty": "No worktree listed",
   "task.registryError": "Tasks could not be read: {0}",
+  "task.actionFailed": "Task action failed: {0}",
   tasks: "Tasks",
   modes: "Modes",
   modeSession: "Session",

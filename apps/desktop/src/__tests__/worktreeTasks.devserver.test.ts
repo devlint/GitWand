@@ -179,7 +179,7 @@ describe("dev-server task registry", { timeout: 30_000 }, () => {
     execFileSync("git", ["-C", path, "worktree", "add", "-q", "-b", "other", other]);
     devTasksSync(path, [path, c.path, other]);
     const back = JSON.parse(readFileSync(file, "utf-8"));
-    expect(Object.hasOwn(back, "__proto__")).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(back, "__proto__")).toBe(true);
     expect(Object.getOwnPropertyDescriptor(back, "__proto__")?.value).toEqual({ top: 1 });
     expect(Object.getOwnPropertyDescriptor(back.tasks[0], "__proto__")?.value).toEqual({ each: 2 });
     expect(back.tasks).toHaveLength(3);

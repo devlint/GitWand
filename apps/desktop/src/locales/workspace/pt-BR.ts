@@ -9,6 +9,7 @@ const dict: Record<WorkspaceKey, string> = {
   "preview.reload": "Fechar e recarregar",
   "task.listEmpty": "Nenhum worktree listado",
   "task.registryError": "Não foi possível ler as tarefas: {0}",
+  "task.actionFailed": "A ação na tarefa falhou: {0}",
   tasks: "Tarefas",
   modes: "Modos",
   modeSession: "Sessão",

@@ -136,6 +136,8 @@ export function createTasks(deps: {
   report?: (text: string) => void;
   /** Wraps a registry error (translated by the caller). */
   registryMessage?: (message: string) => string;
+  /** Wraps the error of a registry write (translated by the caller). */
+  actionMessage?: (message: string) => string;
   /** The registry's write commands. */
   registry: {
     rename(cwd: string, id: string, name: string | null): Promise<void>;
@@ -172,6 +174,7 @@ export function createTasks(deps: {
 } {
   const { repos, list, disposeScope, hasSessions, storage, emptyMessage, sync, registry } = deps;
   const report = deps.report ?? (() => {});
+  const actionMessage = deps.actionMessage ?? ((m: string) => m);
   const registryMessage = deps.registryMessage ?? ((m: string) => m);
   /** The registry error last reported per repository: one line, not one per refresh. */
   const reported = new Map<string, string>();
@@ -216,8 +219,12 @@ export function createTasks(deps: {
     }
   }
 
-  /** Stored as the task id (the path while the task has none). */
+  /**
+   * Stored as the task id (the path while the task has none). A task that lost
+   * its id to a registry outage leaves the stored id alone: it is the better key.
+   */
   function persist(task: Task | null) {
+    if (task && task.id === null && [...idToPath.values()].some((p) => p === task.path)) return;
     try {
       if (task === null) storage.removeItem(SELECTED_TASK_KEY);
       else storage.setItem(SELECTED_TASK_KEY, task.id ?? task.path);
@@ -232,9 +239,24 @@ export function createTasks(deps: {
     return groups.value.find((g) => g.repoPath === repo && lists(g)) ?? groups.value.find(lists);
   }
 
+  /** Task id -> path as last read from the registry: it outlives a registry outage. */
+  const idToPath = new Map<string, string>();
+
+  /**
+   * The stored choice as something the listing can match: itself while a task
+   * has that path or id, else (the registry unreadable, tasks without ids) the
+   * path the id had when the registry was last read.
+   */
+  function effectiveWanted(): string | null {
+    const w = wanted.value;
+    if (w === null) return null;
+    if (groups.value.some((g) => g.tasks.some((t) => t.path === w || t.id === w))) return w;
+    return idToPath.get(w) ?? w;
+  }
+
   const selected = scope.run(() =>
     computed<Task | null>(() => {
-      const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
+      const path = resolveSelection(groups.value, effectiveWanted(), wantedRepo.value);
       if (path === null) return null;
       return groupOf(path, wantedRepo.value)?.tasks.find((t) => t.path === path) ?? null;
     }),
@@ -247,11 +269,14 @@ export function createTasks(deps: {
     // A stored choice that is not listed (yet) while a repository has only a
     // fallback task (its listing failed): keep the stored path, it may come back.
     const gs = groups.value;
-    const wantedListed =
-      wanted.value !== null && gs.some((g) => g.tasks.some((t) => t.path === wanted.value || t.id === wanted.value));
+    const eff = effectiveWanted();
+    const wantedListed = eff !== null && gs.some((g) => g.tasks.some((t) => t.path === eff || t.id === eff));
     // Likewise while the registry is unreadable: a stored id (no path separator) cannot be matched.
     if (wanted.value !== null && !wantedListed && gs.some((g) => g.tasks.every(isFallback) || (g.registryError !== null && !/[\\/]/.test(wanted.value!))))
       return;
+    // An id the listing only matches through the last known mapping (registry
+    // unreadable): keep the stored id and persist nothing, `selected` follows it.
+    if (wanted.value !== null && eff !== wanted.value && wantedListed) return;
     const path = resolveSelection(groups.value, wanted.value, wantedRepo.value);
     if (path === null) return;
     const repo = groupOf(path, wantedRepo.value)?.repoPath ?? null;
@@ -262,21 +287,17 @@ export function createTasks(deps: {
 
   /** Puts `byRepo` in the order of the open repositories. */
   function setGroups(byRepo: Map<string, TaskGroup>) {
-    const next = repos.value.flatMap((r) => {
+    const named = repos.value.flatMap((r) => {
       const g = byRepo.get(r.path);
       return g ? [{ ...g, name: r.name }] : [];
     });
     // One group per repository owns the archive: the main checkout's when open, else the first.
     const ownsOwn = (g: TaskGroup) => g.tasks.some((t) => t.isMain && samePath(t.path, g.repoPath));
-    for (const g of next) {
-      if (g.commonDir === null) {
-        g.showsArchive = false;
-        continue;
-      }
-      const same = next.filter((o) => o.commonDir !== null && samePath(o.commonDir, g.commonDir!));
-      g.showsArchive = g === (same.find(ownsOwn) ?? same[0]);
-    }
-    groups.value = next;
+    groups.value = named.map((g) => {
+      if (g.commonDir === null) return { ...g, showsArchive: false };
+      const same = named.filter((o) => o.commonDir !== null && samePath(o.commonDir, g.commonDir!));
+      return { ...g, showsArchive: g === (same.find(ownsOwn) ?? same[0]) };
+    });
   }
 
   async function disposeAll(paths: string[]) {
@@ -373,6 +394,7 @@ export function createTasks(deps: {
           snapshotId: e.snapshotId,
         }));
     }
+    for (const t of tasks) if (t.id !== null) idToPath.set(t.id, t.path);
     if (registryError === null) reported.delete(repoPath);
     else if (reported.get(repoPath) !== registryError) {
       reported.set(repoPath, registryError);
@@ -422,9 +444,14 @@ export function createTasks(deps: {
     try {
       await run();
     } catch (e) {
-      report(e instanceof Error ? e.message : String(e));
+      report(actionMessage(e instanceof Error ? e.message : String(e)));
     }
-    await refresh(repoPath);
+    // Every open group of the same repository (main checkout, linked worktrees) shows the change.
+    const dir = g.commonDir;
+    const same = groups.value.filter(
+      (x) => x.repoPath === repoPath || (dir !== null && x.commonDir !== null && samePath(x.commonDir, dir)),
+    );
+    await Promise.all(same.map((x) => refresh(x.repoPath)));
   }
 
   async function rename(task: Task, name: string | null): Promise<void> {
@@ -513,6 +540,7 @@ export function useTasks(): ReturnType<typeof createTasks> {
       sync: tasksSync,
       report: (text) => reportSink?.(text),
       registryMessage: (m) => tw("task.registryError", m),
+      actionMessage: (m) => tw("task.actionFailed", m),
       registry: {
         rename: taskRename,
         archive: taskArchive,

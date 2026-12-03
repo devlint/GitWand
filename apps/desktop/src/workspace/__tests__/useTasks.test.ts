@@ -788,4 +788,43 @@ describe("registry", () => {
     await s.tasks.rename(s.tasks.groups.value[0].tasks[0], "x");
     expect(s.registry.rename).not.toHaveBeenCalled();
   });
+
+  it("selection keeps following the last known id while the registry is unreadable", async () => {
+    let fail = false;
+    const s = setup(repos, listing, "id-/r-wt", [], async () => {
+      if (fail) throw new Error("disk full");
+      return snap([reg("/r"), reg("/r-wt")]);
+    });
+    await s.tasks.refreshAll();
+    fail = true;
+    await s.tasks.refresh("/r");
+    expect(s.tasks.groups.value[0].registryError).toBe("disk full");
+    expect(s.tasks.selected.value?.path).toBe("/r-wt");
+    // Nothing persisted over the id.
+    expect(s.storage.map.get(SELECTED_TASK_KEY)).toBe("id-/r-wt");
+  });
+
+  it("a mutation refreshes every open group of the same repository and reports failures translated", async () => {
+    const s = setup(
+      [
+        { path: "/r", name: "r" },
+        { path: "/r-wt", name: "wt" },
+      ],
+      {
+        "/r": [entry("/r", { is_main: true }), entry("/r-wt")],
+        "/r-wt": [entry("/r", { is_main: true }), entry("/r-wt")],
+      },
+      undefined,
+      [],
+      async () => snap([reg("/r"), reg("/r-wt")], { commonDir: "/r/.git" }),
+    );
+    await s.tasks.refreshAll();
+    s.syncSpy.mockClear();
+    await s.tasks.rename(s.tasks.groups.value[1].tasks[1], "X");
+    expect(s.syncSpy.mock.calls.map((c) => c[0]).sort()).toEqual(["/r", "/r-wt"]);
+
+    s.registry.rename.mockRejectedValueOnce(new Error("nope"));
+    await s.tasks.rename(s.tasks.groups.value[0].tasks[0], "Y");
+    expect(s.report).toHaveBeenCalledWith("nope");
+  });
 });
