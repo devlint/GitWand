@@ -2137,8 +2137,8 @@ pub fn agent_lock_parse_pid_parity(reason: &str) -> Option<u32> {
 
 /// Parity entry point for the task mutations. `rename`, `archive` (by id),
 /// `restore`, `forget` and `dismissPr` run the Tauri commands; `archiveRemoved`,
-/// `forgetActiveAt`, `forgetSnapshot` and `upsertCreated` run the registry
-/// functions the worktree service calls.
+/// `forgetActiveAt`, `forgetSnapshot`, `upsertCreated` and `putBack` run the
+/// registry functions the worktree service calls.
 pub fn tasks_mutation_parity(
     action: String,
     cwd: String,
@@ -2169,7 +2169,17 @@ pub fn tasks_mutation_parity(
             std::path::Path::new(&path()?),
             true,
             s("snapshotId"),
-        ),
+        )
+        .map(|_| ()),
+        "putBack" => {
+            let entries: Vec<reg::TaskEntry> = serde_json::from_value(
+                args.get("entries")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
+            )
+            .map_err(|e| format!("invalid entries: {e}"))?;
+            reg::put_back(&common()?, &entries)
+        }
         "forgetActiveAt" => reg::forget_active_at(&common()?, std::path::Path::new(&path()?)),
         "forgetSnapshot" => {
             reg::forget_snapshot(&common()?, &s("snapshotId").ok_or("missing snapshotId")?)

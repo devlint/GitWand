@@ -44,7 +44,7 @@ fn default_branch(root: &Path) -> Option<String> {
 pub(crate) fn sync_snapshot(cwd: &str, listed: &[String]) -> Result<TasksSnapshot, String> {
     let root = canonical_cwd(cwd)?;
     let common = record::common_dir(&root)?;
-    agent_lock::cleanup_stale(&root, listed);
+    agent_lock::cleanup_stale(&root);
     let owned = listed
         .iter()
         .filter(|p| record::find(&common, Path::new(p)).is_some())
@@ -118,9 +118,19 @@ pub(crate) async fn task_archive(cwd: String, id: String) -> Result<(), String> 
     with_common(cwd, move |c| tasks::archive_id(c, &id)).await
 }
 
+/// A hidden task comes back only while git still lists its worktree.
 #[tauri::command]
 pub(crate) async fn task_restore(cwd: String, id: String) -> Result<(), String> {
-    with_common(cwd, move |c| tasks::restore(c, &id)).await
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_cwd(&cwd)?;
+        let listed: Vec<String> = crate::worktree::guard::linked(&root)?
+            .into_iter()
+            .map(|l| l.path.to_string_lossy().to_string())
+            .collect();
+        tasks::restore(&record::common_dir(&root)?, &id, &listed)
+    })
+    .await
+    .map_err(|e| format!("task registry failed: {e}"))?
 }
 
 #[tauri::command]
@@ -197,6 +207,46 @@ mod tests {
         assert_eq!(e.name.as_deref(), Some("fix"));
     }
 
+    #[test]
+    fn a_sync_landing_mid_removal_keeps_the_name() {
+        let repo = TempRepo::new();
+        let wt = make(&repo, "Fix login");
+        let c = common(&repo);
+        let main_only = vec![repo.path.to_string_lossy().to_string()];
+        // A refresh while the removal runs, with the worktree already out of
+        // git's listing: the task is archived by then, so it is kept.
+        remove_worktree(&repo.path, &wt, &RemoveOptions::default(), |_| {
+            tasks::sync(&c, &main_only).unwrap();
+            vec![]
+        })
+        .unwrap();
+        let all = tasks::load(&c).unwrap();
+        let e = all.iter().find(|e| e.state == TaskState::Archived).unwrap();
+        assert_eq!(e.name.as_deref(), Some("Fix login"));
+        assert!(e.removed);
+    }
+
+    #[test]
+    fn a_failed_removal_leaves_the_task_as_it_was() {
+        let repo = TempRepo::new();
+        let wt = make(&repo, "fix");
+        std::fs::write(wt.join("README.md"), "dirty\n").unwrap();
+        let before = tasks::load(&common(&repo)).unwrap();
+        // Dirty, no snapshot: git refuses.
+        assert!(remove_worktree(&repo.path, &wt, &RemoveOptions::default(), |_| vec![]).is_err());
+        assert_eq!(tasks::load(&common(&repo)).unwrap(), before);
+        // Refused for running processes: the same.
+        let busy = |_: &Path| {
+            vec![crate::process_tree::ProcInfo {
+                pid: 1,
+                ppid: 0,
+                name: "vite".into(),
+            }]
+        };
+        assert!(remove_worktree(&repo.path, &wt, &RemoveOptions::default(), busy).is_err());
+        assert_eq!(tasks::load(&common(&repo)).unwrap(), before);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_registry_failure_does_not_fail_the_removal() {
@@ -256,6 +306,35 @@ mod tests {
         assert_eq!(all[0].state, TaskState::Active);
         assert_eq!(all[0].name.as_deref(), Some("fix"));
         assert_eq!(all[0].path, c.path);
+    }
+
+    #[test]
+    fn restoring_a_hidden_task_whose_worktree_was_removed_outside_is_refused() {
+        let repo = TempRepo::new();
+        let wt = make(&repo, "fix");
+        let cwd = repo.path.to_string_lossy().to_string();
+        let listed = vec![cwd.clone(), wt.to_string_lossy().to_string()];
+        let snap = sync_snapshot(&cwd, &listed).unwrap();
+        let id = snap
+            .tasks
+            .iter()
+            .find(|t| Path::new(&t.path) == wt.as_path())
+            .unwrap()
+            .id
+            .clone();
+        use tauri::async_runtime::block_on;
+        block_on(task_archive(cwd.clone(), id.clone())).unwrap();
+        // Still listed: it comes back.
+        block_on(task_restore(cwd.clone(), id.clone())).unwrap();
+        block_on(task_archive(cwd.clone(), id.clone())).unwrap();
+        // `git worktree remove` from a terminal: nothing to come back to.
+        repo.git(&["worktree", "remove", "--force", wt.to_str().unwrap()]);
+        let err = block_on(task_restore(cwd.clone(), id.clone())).unwrap_err();
+        assert!(err.contains("is gone"), "{err}");
+        let all = tasks::load(&common(&repo)).unwrap();
+        let e = all.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(e.state, TaskState::Archived);
+        assert_eq!(e.name.as_deref(), Some("fix"));
     }
 
     #[test]

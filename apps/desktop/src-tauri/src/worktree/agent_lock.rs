@@ -46,9 +46,21 @@ fn pid_alive(pid: u32) -> bool {
     }
 }
 
+/// `OpenProcess` refused with this error: the process exists but belongs to
+/// someone we may not query (like EPERM on unix), so it is alive.
+#[cfg(any(windows, test))]
+const ERROR_ACCESS_DENIED_CODE: u32 = 5;
+
+/// What a failed `OpenProcess` says about the process: alive only when the
+/// refusal is an access denial.
+#[cfg(any(windows, test))]
+fn alive_after_open_error(code: u32) -> bool {
+    code == ERROR_ACCESS_DENIED_CODE
+}
+
 #[cfg(windows)]
 fn pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
@@ -56,7 +68,7 @@ fn pid_alive(pid: u32) -> bool {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return false;
+            return alive_after_open_error(GetLastError());
         }
         let mut code = 0u32;
         let ok = GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE as u32;
@@ -122,20 +134,32 @@ pub(crate) fn set(root: &Path, worktree: &Path, active: bool) -> Result<LockOutc
     }
 }
 
-/// Lifts the locks of dead GitWand instances among `listed`. A lock of this
-/// very process is left to the front's watcher; best effort.
-pub(crate) fn cleanup_stale(root: &Path, listed: &[String]) {
-    let me = std::process::id();
-    for p in listed {
-        let Ok(entry) = guard::listed(root, Path::new(p)) else {
-            continue;
-        };
-        let Some(pid) = entry.locked.as_deref().and_then(parse_pid) else {
-            continue;
-        };
-        if pid != me && !pid_alive(pid) {
-            let _ = git_worktree(root, &["unlock"], &entry.path);
-        }
+/// Whether `entry` holds the lock of a GitWand instance that is gone: the
+/// reason has `reason()`'s shape, the pid is not this process's, and it is
+/// not alive. Any other lock (a person's, a live instance's) is never ours
+/// to lift.
+fn stale(entry: &guard::Listed, me: u32) -> bool {
+    entry
+        .locked
+        .as_deref()
+        .and_then(parse_pid)
+        .is_some_and(|pid| pid != me && !pid_alive(pid))
+}
+
+/// Lifts `entry`'s lock when a dead GitWand instance left it; true once
+/// lifted. A lock of this very process is left to the front's watcher.
+pub(crate) fn lift_if_stale(root: &Path, entry: &guard::Listed) -> bool {
+    stale(entry, std::process::id()) && git_worktree(root, &["unlock"], &entry.path).is_ok()
+}
+
+/// Lifts the locks of dead GitWand instances on every linked worktree of the
+/// repository, read from one `git worktree list`. Best effort.
+pub(crate) fn cleanup_stale(root: &Path) {
+    let Ok(all) = guard::linked(root) else {
+        return;
+    };
+    for entry in &all {
+        lift_if_stale(root, entry);
     }
 }
 
@@ -238,11 +262,7 @@ mod tests {
             &reason(live),
             live_wt.to_str().unwrap(),
         ]);
-        let listed: Vec<String> = [&dead_wt, &live_wt]
-            .iter()
-            .map(|p| p.to_string_lossy().to_string())
-            .collect();
-        cleanup_stale(&repo.path, &listed);
+        cleanup_stale(&repo.path);
         assert_eq!(reason_of(&repo, &dead_wt), None);
         assert_eq!(reason_of(&repo, &live_wt), Some(reason(live)));
     }
@@ -254,8 +274,35 @@ mod tests {
             set(&repo.path, &repo.path, true).unwrap(),
             LockOutcome::NotLinked
         );
+        assert!(guard::linked(&repo.path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn linked_worktree_locks() {
+        let repo = TempRepo::new();
         let wt = linked(&repo, "a");
         assert_eq!(set(&repo.path, &wt, true).unwrap(), LockOutcome::Locked);
+    }
+
+    #[test]
+    fn an_access_denied_process_is_alive() {
+        assert!(alive_after_open_error(ERROR_ACCESS_DENIED_CODE));
+        // ERROR_INVALID_PARAMETER: no such process.
+        assert!(!alive_after_open_error(87));
+    }
+
+    #[test]
+    fn our_own_and_foreign_locks_are_never_stale() {
+        let me = std::process::id();
+        let at = |locked: Option<String>| guard::Listed {
+            path: PathBuf::from("/x"),
+            branch: None,
+            locked,
+        };
+        assert!(!stale(&at(Some(reason(me))), me));
+        assert!(!stale(&at(Some("busy".into())), me));
+        assert!(!stale(&at(Some(String::new())), me));
+        assert!(!stale(&at(None), me));
     }
 
     #[test]

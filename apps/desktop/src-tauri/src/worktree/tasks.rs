@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const VERSION: u64 = 1;
 const MAX_ARCHIVED: usize = 100;
@@ -56,8 +57,73 @@ struct Disk {
 /// Serializes read-modify-write of the file within this process.
 static LOCK: Mutex<()> = Mutex::new(());
 
+/// How long a writer waits for another process's `tasks.lock`.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+/// A `tasks.lock` older than this was left by a process that died while
+/// writing (a write holds it for milliseconds): it is taken over.
+const LOCK_STALE: Duration = Duration::from_secs(30);
+
 fn file(common: &Path) -> PathBuf {
     common.join("gitwand").join("tasks.json")
+}
+
+/// `gitwand/tasks.lock`, held by the process writing the registry: a file
+/// created exclusively and removed when done (the dev server uses the same
+/// protocol, so `dev:web` and the app can share a repository).
+struct FileLock(PathBuf);
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn acquire(path: &Path, wait: Duration, stale: Duration) -> Result<FileLock, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    let start = Instant::now();
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = write!(f, "{}", std::process::id());
+                return Ok(FileLock(path.to_path_buf()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let old = std::fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|m| m.elapsed().ok())
+                    .is_some_and(|age| age > stale);
+                if old {
+                    let _ = std::fs::remove_file(path);
+                    continue;
+                }
+                if start.elapsed() >= wait {
+                    return Err(format!(
+                        "the task registry is busy: {} is held by another process",
+                        path.display()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(format!("cannot lock {}: {e}", path.display())),
+        }
+    }
+}
+
+fn lock_registry(common: &Path) -> Result<FileLock, String> {
+    acquire(
+        &common.join("gitwand").join("tasks.lock"),
+        LOCK_WAIT,
+        LOCK_STALE,
+    )
 }
 
 fn now() -> u64 {
@@ -74,6 +140,10 @@ fn new_id() -> String {
 /// The path with symlinks resolved. A folder that is gone (a removed
 /// worktree) is resolved through its nearest existing ancestor, so it keeps
 /// the spelling it had while it existed.
+///
+/// Callers pass absolute paths (git's listing, the registry's entries, the
+/// worktree service's paths): a relative one would be resolved against the
+/// process's current directory.
 fn resolve(path: &Path) -> PathBuf {
     if let Ok(p) = path.canonicalize() {
         return p;
@@ -138,7 +208,8 @@ fn write(common: &Path, disk: &Disk) -> Result<(), String> {
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(disk).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
+    // Unique: two writers never share a temp file.
+    let tmp = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), new_id()));
     std::fs::write(&tmp, text).map_err(|e| {
         // A failed write (disk full) can leave a partial file behind.
         let _ = std::fs::remove_file(&tmp);
@@ -191,7 +262,12 @@ pub(crate) fn reconcile(entries: &mut Vec<TaskEntry>, listed: &[String], now: u6
     for e in entries.drain(..) {
         let k = key(&e.path);
         if e.state == TaskState::Archived || listed_keys.contains(&k) {
-            known.push(k);
+            // A removed task no longer claims its path: a worktree listed
+            // there now (re-created outside GitWand) is a new task. The
+            // archived entry stays for its snapshot.
+            if !(e.state == TaskState::Archived && e.removed) {
+                known.push(k);
+            }
             kept.push(e);
         }
     }
@@ -217,13 +293,15 @@ pub(crate) fn reconcile(entries: &mut Vec<TaskEntry>, listed: &[String], now: u6
     cap_archived(entries);
 }
 
-/// Read-modify-write under the lock; writes only when `f` reports a change.
+/// Read-modify-write under the lock (this process's mutex, then the file
+/// lock other processes honour); writes only when `f` reports a change.
 /// A file that cannot be read (unknown version, corrupt) is never written.
 fn mutate<T>(
     common: &Path,
     f: impl FnOnce(&mut Vec<TaskEntry>) -> Result<(bool, T), String>,
 ) -> Result<T, String> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file = lock_registry(common)?;
     let mut disk = read(common)?;
     let (changed, out) = f(&mut disk.tasks)?;
     if changed {
@@ -258,42 +336,80 @@ pub(crate) fn rename(common: &Path, id: &str, name: Option<String>) -> Result<()
     })
 }
 
+/// What `archive` changed, so a removal that then fails can put it back.
+#[derive(Debug, Clone)]
+pub(crate) struct Archived {
+    id: String,
+    /// The entry as it was; `None` when `archive` created it.
+    before: Option<TaskEntry>,
+}
+
 /// Archives the entry at `path`; creates an archived one when none exists
-/// (a worktree made before the registry).
+/// (a worktree made before the registry). Among several entries at that
+/// path, the one still claiming it (not removed) is the one archived.
 pub(crate) fn archive(
     common: &Path,
     path: &Path,
     removed: bool,
     snapshot_id: Option<String>,
-) -> Result<(), String> {
+) -> Result<Archived, String> {
     let resolved = resolve(path);
     let shown = crate::worktree::hooks::display_path(&resolved);
     let k = key(&shown);
     mutate(common, |tasks| {
         let at = now();
-        let found = tasks.iter().position(|e| key(&e.path) == k);
-        match found {
+        let keys: Vec<String> = tasks.iter().map(|e| key(&e.path)).collect();
+        let found = (0..tasks.len())
+            .find(|&i| keys[i] == k && !tasks[i].removed)
+            .or_else(|| keys.iter().position(|x| *x == k));
+        let done = match found {
             Some(i) => {
+                let before = tasks[i].clone();
                 let e = &mut tasks[i];
                 e.state = TaskState::Archived;
                 e.archived_at = Some(at);
                 e.removed = removed;
                 e.snapshot_id = snapshot_id;
+                Archived {
+                    id: e.id.clone(),
+                    before: Some(before),
+                }
             }
-            None => tasks.push(TaskEntry {
-                id: new_id(),
-                path: shown,
-                name: None,
-                state: TaskState::Archived,
-                created_at: at,
-                archived_at: Some(at),
-                removed,
-                snapshot_id,
-                dismissed_pr: None,
-                extra: Default::default(),
-            }),
-        }
+            None => {
+                let id = new_id();
+                tasks.push(TaskEntry {
+                    id: id.clone(),
+                    path: shown,
+                    name: None,
+                    state: TaskState::Archived,
+                    created_at: at,
+                    archived_at: Some(at),
+                    removed,
+                    snapshot_id,
+                    dismissed_pr: None,
+                    extra: Default::default(),
+                });
+                Archived { id, before: None }
+            }
+        };
         cap_archived(tasks);
+        Ok((true, done))
+    })
+}
+
+/// Undoes `archive`: the entry comes back as it was, or goes when `archive`
+/// created it. Later edits to that entry are lost with it.
+pub(crate) fn unarchive(common: &Path, done: &Archived) -> Result<(), String> {
+    mutate(common, |tasks| {
+        let Some(i) = tasks.iter().position(|e| e.id == done.id) else {
+            return Ok((false, ()));
+        };
+        match &done.before {
+            Some(before) => tasks[i] = before.clone(),
+            None => {
+                tasks.remove(i);
+            }
+        }
         Ok((true, ()))
     })
 }
@@ -313,8 +429,11 @@ pub(crate) fn archive_id(common: &Path, id: &str) -> Result<(), String> {
     })
 }
 
-/// Hidden to active. A removed task has no worktree to come back to.
-pub(crate) fn restore(common: &Path, id: &str) -> Result<(), String> {
+/// Hidden to active. A removed task has no worktree to come back to, nor
+/// does one whose worktree is no longer in `listed` (git's current listing)
+/// or on disk: made active, the next sync would drop it, name and all.
+pub(crate) fn restore(common: &Path, id: &str, listed: &[String]) -> Result<(), String> {
+    let listed_keys: Vec<String> = listed.iter().map(|p| key(p)).collect();
     mutate(common, |tasks| {
         let e = find_mut(tasks, id)?;
         if e.removed {
@@ -322,6 +441,9 @@ pub(crate) fn restore(common: &Path, id: &str) -> Result<(), String> {
         }
         if e.state == TaskState::Active {
             return Ok((false, ()));
+        }
+        if !listed_keys.contains(&key(&e.path)) || !Path::new(&e.path).exists() {
+            return Err("this task's worktree is gone; it cannot be restored".into());
         }
         e.state = TaskState::Active;
         e.archived_at = None;
@@ -356,6 +478,22 @@ pub(crate) fn forget_snapshot(common: &Path, snapshot_id: &str) -> Result<(), St
         let before = tasks.len();
         tasks.retain(|e| e.snapshot_id.as_deref() != Some(snapshot_id));
         Ok((tasks.len() != before, ()))
+    })
+}
+
+/// Puts back the entries of `entries` that are no longer in the registry
+/// (by id), as they were: a restore that failed gives back the archived
+/// entries holding its snapshot, whatever the attempt replaced.
+pub(crate) fn put_back(common: &Path, entries: &[TaskEntry]) -> Result<(), String> {
+    mutate(common, |tasks| {
+        let missing: Vec<TaskEntry> = entries
+            .iter()
+            .filter(|e| !tasks.iter().any(|t| t.id == e.id))
+            .cloned()
+            .collect();
+        let changed = !missing.is_empty();
+        tasks.extend(missing);
+        Ok((changed, ()))
     })
 }
 
@@ -628,7 +766,7 @@ mod tests {
         let a = dir(&repo, "a");
         archive(&common, &a, true, None).unwrap();
         let id = load(&common).unwrap()[0].id.clone();
-        assert!(restore(&common, &id).is_err());
+        assert!(restore(&common, &id, &[s(&a)]).is_err());
         assert_eq!(load(&common).unwrap()[0].state, TaskState::Archived);
     }
 
@@ -638,10 +776,142 @@ mod tests {
         let a = dir(&repo, "a");
         let all = sync(&common, &[s(&a)]).unwrap();
         archive_id(&common, &all[0].id).unwrap();
-        restore(&common, &all[0].id).unwrap();
+        restore(&common, &all[0].id, &[s(&a)]).unwrap();
         let t = &load(&common).unwrap()[0];
         assert_eq!(t.state, TaskState::Active);
         assert_eq!(t.archived_at, None);
+    }
+
+    #[test]
+    fn restore_refuses_a_hidden_task_whose_worktree_is_gone() {
+        let (repo, common) = setup();
+        let a = dir(&repo, "a");
+        let all = sync(&common, &[s(&a)]).unwrap();
+        archive_id(&common, &all[0].id).unwrap();
+        // No longer listed by git.
+        let err = restore(&common, &all[0].id, &[]).unwrap_err();
+        assert_eq!(err, "this task's worktree is gone; it cannot be restored");
+        // Listed, but its folder is gone.
+        std::fs::remove_dir_all(&a).unwrap();
+        assert!(restore(&common, &all[0].id, &[s(&a)]).is_err());
+        let t = &load(&common).unwrap()[0];
+        assert_eq!(t.state, TaskState::Archived);
+    }
+
+    #[test]
+    fn a_removed_task_no_longer_claims_its_path() {
+        let (repo, common) = setup();
+        let a = dir(&repo, "a");
+        let all = sync(&common, &[s(&a)]).unwrap();
+        rename(&common, &all[0].id, Some("Old".into())).unwrap();
+        archive(&common, &a, true, Some("snap".into())).unwrap();
+        // A worktree re-created at that path outside GitWand is a new task.
+        let all = sync(&common, &[s(&a)]).unwrap();
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!(all[0].state, TaskState::Archived);
+        assert_eq!(all[0].snapshot_id.as_deref(), Some("snap"));
+        assert_eq!(all[1].state, TaskState::Active);
+        assert_eq!(all[1].name, None);
+        // Stable: the next sync adds nothing.
+        assert_eq!(sync(&common, &[s(&a)]).unwrap(), all);
+        // Archiving that path again takes the new task, not the old one.
+        archive(&common, &a, true, Some("snap2".into())).unwrap();
+        let all = load(&common).unwrap();
+        assert_eq!(all[0].snapshot_id.as_deref(), Some("snap"));
+        assert_eq!(all[1].snapshot_id.as_deref(), Some("snap2"));
+    }
+
+    #[test]
+    fn a_hidden_task_still_claims_its_path() {
+        let (repo, common) = setup();
+        let a = dir(&repo, "a");
+        let all = sync(&common, &[s(&a)]).unwrap();
+        archive(&common, &a, false, None).unwrap();
+        assert_eq!(sync(&common, &[s(&a)]).unwrap().len(), all.len());
+    }
+
+    #[test]
+    fn unarchive_puts_the_entry_back_or_drops_the_one_it_made() {
+        let (repo, common) = setup();
+        let a = dir(&repo, "a");
+        let all = sync(&common, &[s(&a)]).unwrap();
+        rename(&common, &all[0].id, Some("Keep".into())).unwrap();
+        let before = load(&common).unwrap();
+        let done = archive(&common, &a, true, Some("s".into())).unwrap();
+        unarchive(&common, &done).unwrap();
+        assert_eq!(load(&common).unwrap(), before);
+        let made = archive(&common, Path::new("/gone/x"), true, None).unwrap();
+        assert_eq!(load(&common).unwrap().len(), 2);
+        unarchive(&common, &made).unwrap();
+        assert_eq!(load(&common).unwrap(), before);
+    }
+
+    #[test]
+    fn put_back_adds_only_the_missing_entries() {
+        let (_repo, common) = setup();
+        archive(&common, Path::new("/gone/a"), true, Some("s1".into())).unwrap();
+        let holders = load(&common).unwrap();
+        put_back(&common, &holders).unwrap();
+        assert_eq!(load(&common).unwrap(), holders);
+        forget_snapshot(&common, "s1").unwrap();
+        put_back(&common, &holders).unwrap();
+        assert_eq!(load(&common).unwrap(), holders);
+    }
+
+    #[test]
+    fn a_write_waits_for_another_process_lock() {
+        let (_repo, common) = setup();
+        let lock = common.join("gitwand").join("tasks.lock");
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        std::fs::write(&lock, "1").unwrap();
+        let held = lock.clone();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::remove_file(held).unwrap();
+        });
+        let start = Instant::now();
+        archive(&common, Path::new("/gone/a"), true, None).unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(150));
+        release.join().unwrap();
+        assert_eq!(load(&common).unwrap().len(), 1);
+        assert!(!lock.exists(), "released after the write");
+    }
+
+    #[test]
+    fn a_held_lock_is_busy_and_a_stale_one_is_taken_over() {
+        let (_repo, common) = setup();
+        let lock = common.join("gitwand").join("tasks.lock");
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        std::fs::write(&lock, "1").unwrap();
+        let err = acquire(&lock, Duration::from_millis(50), Duration::from_secs(60))
+            .err()
+            .unwrap();
+        assert!(err.contains("busy"), "{err}");
+        // Older than the stale delay: its writer died.
+        std::fs::File::options()
+            .write(true)
+            .open(&lock)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(120))
+            .unwrap();
+        let held = acquire(&lock, Duration::from_millis(50), Duration::from_secs(60)).unwrap();
+        drop(held);
+        assert!(!lock.exists());
+    }
+
+    #[test]
+    fn writes_use_their_own_temp_file() {
+        let (_repo, common) = setup();
+        // What a fixed temp name would collide with.
+        std::fs::create_dir_all(common.join("gitwand").join("tasks.json.tmp")).unwrap();
+        archive(&common, Path::new("/gone/a"), true, None).unwrap();
+        assert_eq!(load(&common).unwrap().len(), 1);
+        let left: Vec<String> = std::fs::read_dir(common.join("gitwand"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".tmp") && n != "tasks.json.tmp")
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]
@@ -727,6 +997,8 @@ mod tests {
         upsert_created(&common, &wt, None).unwrap();
         let id = load(&common).unwrap()[0].id.clone();
         std::fs::remove_dir_all(&wt).unwrap();
+        // `x` exists: `x/..` is a real traversal, resolved through it.
+        dir(&repo, "x");
         let odd = repo.sandbox.join("x").join("..").join(".").join("wt");
         archive(&common, &odd, true, None).unwrap();
         let tasks = load(&common).unwrap();
