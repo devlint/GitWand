@@ -15,8 +15,8 @@ export interface TaskChangedFile {
   path: string;
   /** Set for a rename (status `R`). */
   oldPath: string | null;
-  /** `A`, `M`, `D`, `R` or `T`. */
-  status: string;
+  /** Added, modified, deleted, renamed (a copy counts as one) or type-changed. */
+  status: "A" | "M" | "D" | "R" | "T";
   additions: number;
   deletions: number;
   binary: boolean;
@@ -57,7 +57,7 @@ export async function taskFileDiff(
   oldPath?: string,
 ): Promise<GitDiff> {
   if (isTauri()) {
-    return tauriInvoke<GitDiff>("task_file_diff", { cwd, path, mergeBase, oldPath: oldPath ?? null });
+    return tauriInvoke<GitDiff>("task_file_diff", { cwd, path, mergeBase, oldPath: oldPath || null });
   }
   const params: Record<string, string> = { cwd, path, mergeBase };
   if (oldPath) params.oldPath = oldPath;

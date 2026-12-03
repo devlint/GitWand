@@ -124,7 +124,24 @@ export function formatBytes(n: number): string {
 
 export function useFilePreview(opts: UseFilePreviewOptions) {
   const debounceMs = opts.debounceMs ?? WATCH_DEBOUNCE_MS;
-  const defaultSide = (): DiffSide => (opts.target.value?.kind === "file" && opts.target.value.taskChange ? "since-start" : "worktree");
+  let warnedNoLoader = false;
+  /**
+   * The target as planned: a task change without a since-start loader cannot be
+   * shown, so it is planned like a classic file (a wiring error, not for the user).
+   */
+  const effective = (t: PreviewTarget | null): PreviewTarget | null => {
+    if (!t || t.kind !== "file" || !t.taskChange || opts.loaders.getSinceStart) return t;
+    if (!warnedNoLoader) {
+      warnedNoLoader = true;
+      console.error("useFilePreview: a taskChange target needs loaders.getSinceStart; showing the classic diff");
+    }
+    return { ...t, taskChange: undefined };
+  };
+  const hasTaskChange = (): boolean => {
+    const t = effective(opts.target.value);
+    return t?.kind === "file" && !!t.taskChange;
+  };
+  const defaultSide = (): DiffSide => (hasTaskChange() ? "since-start" : "worktree");
   const side = ref<DiffSide>(defaultSide());
   const body = shallowRef<PreviewBody>({ kind: "idle" });
   let requestId = 0;
@@ -133,7 +150,7 @@ export function useFilePreview(opts: UseFilePreviewOptions) {
   let shownKey = "";
 
   const plan = computed<PreviewPlan | null>(() =>
-    opts.target.value ? planPreview(opts.target.value, side.value) : null,
+    opts.target.value ? planPreview(effective(opts.target.value)!, side.value) : null,
   );
   /** Primitive, so the load watcher never needs to be deep. */
   const loadKey = computed(() => {
@@ -190,8 +207,7 @@ export function useFilePreview(opts: UseFilePreviewOptions) {
       }
       let diff: GitDiff;
       if (p.kind === "since-start") {
-        if (!opts.loaders.getSinceStart) throw new Error("No loader for the diff since the start of the task");
-        diff = await opts.loaders.getSinceStart(opts.cwd.value, t.path, p.mergeBase, p.oldPath);
+        diff = await opts.loaders.getSinceStart!(opts.cwd.value, t.path, p.mergeBase, p.oldPath);
       } else {
         diff = await opts.loaders.getDiff(opts.cwd.value, t.path, p.staged);
       }
@@ -215,12 +231,17 @@ export function useFilePreview(opts: UseFilePreviewOptions) {
     [
       () => opts.cwd.value,
       () => opts.target.value?.path ?? null,
-      () => (opts.target.value?.kind === "file" ? !!opts.target.value.taskChange : false),
+      hasTaskChange,
     ],
     () => {
       side.value = defaultSide();
     },
   );
+  // A file the agent committed has nothing uncommitted left to switch to: a stale
+  // Uncommitted side must not come back when it is edited again.
+  watch(plan, (p) => {
+    if (p?.kind === "since-start" && !p.canUncommitted && side.value !== "since-start") side.value = "since-start";
+  });
   watch(loadKey, () => void load(), { immediate: true });
   // A reload queued for the previous file or repo must not fire on the next one.
   watch([() => opts.cwd.value, () => opts.target.value?.path ?? null], () => {

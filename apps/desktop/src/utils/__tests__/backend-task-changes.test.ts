@@ -45,13 +45,15 @@ describe("task changes wrappers", () => {
       mergeBase: "abc",
       oldPath: "a.ts",
     });
-    await taskFileDiff("/wt", "b.ts", "abc");
-    expect(tauriInvoke).toHaveBeenLastCalledWith("task_file_diff", {
-      cwd: "/wt",
-      path: "b.ts",
-      mergeBase: "abc",
-      oldPath: null,
-    });
+    for (const none of [undefined, ""]) {
+      await taskFileDiff("/wt", "b.ts", "abc", none);
+      expect(tauriInvoke).toHaveBeenLastCalledWith("task_file_diff", {
+        cwd: "/wt",
+        path: "b.ts",
+        mergeBase: "abc",
+        oldPath: null,
+      });
+    }
   });
 
   it("GETs /api/task-changes in the dev server", async () => {
@@ -72,6 +74,8 @@ describe("task changes wrappers", () => {
     await taskFileDiff("/wt", "b.ts", "abc");
     const q2 = new URL(devFetch.mock.calls[1][0] as string).searchParams;
     expect(q2.has("oldPath")).toBe(false);
+    await taskFileDiff("/wt", "b.ts", "abc", "");
+    expect(new URL(devFetch.mock.calls[2][0] as string).searchParams.has("oldPath")).toBe(false);
   });
 
   it("surfaces the dev server's own error message", async () => {
