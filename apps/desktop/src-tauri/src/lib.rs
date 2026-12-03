@@ -1167,6 +1167,7 @@ pub fn run() {
             commands::worktree_tasks::task_forget,
             commands::worktree_tasks::task_dismiss_pr,
             commands::task_changes::task_changes,
+            commands::task_changes::task_file_diff,
             commands::worktree_trust::worktree_hooks_trust,
             commands::worktree_trust::worktree_hooks_trust_set,
             commands::read::preview_merge,
