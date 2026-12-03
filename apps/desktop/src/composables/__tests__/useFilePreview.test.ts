@@ -377,14 +377,18 @@ describe("useFilePreview — since start (v4 Files mode)", () => {
 
   it("commit_then_edit_ends_on_since_start", async () => {
     const target = ref<PreviewTarget | null>(taskTarget(st({ unstaged: true })));
-    const p = run(target, loaders({ getSinceStart: vi.fn(async () => DIFF) }));
+    const getSinceStart = vi.fn(async () => DIFF);
+    const p = run(target, loaders({ getSinceStart }));
     await flush();
     p.side.value = "worktree"; // the user picks Uncommitted
     await flush();
     expect(p.plan.value).toMatchObject({ kind: "diff" });
+    const before = getSinceStart.mock.calls.length;
     target.value = taskTarget(null); // the agent commits
     await flush();
     expect(p.side.value).toBe("since-start");
+    // Forcing the side back gives the same plan: one load, not two.
+    expect(getSinceStart).toHaveBeenCalledTimes(before + 1);
     target.value = taskTarget(st({ unstaged: true })); // then edits again
     await flush();
     expect(p.side.value).toBe("since-start");

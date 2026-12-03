@@ -298,7 +298,9 @@ fn status_letter(e: &StatusEntry) -> &'static str {
     match (e.x, e.y) {
         ('?', _) | ('A', _) | ('.', 'A') => "A",
         ('D', _) | (_, 'D') => "D",
-        ('R', _) | (_, 'R') => "R",
+        // A copy (`status.renames=copies`) keeps its source as `old_path`:
+        // listed like a rename, as `parse_name_status` does.
+        ('R', _) | (_, 'R') | ('C', _) | (_, 'C') => "R",
         ('T', _) | (_, 'T') => "T",
         _ => "M",
     }
@@ -871,6 +873,23 @@ mod tests {
         assert_eq!(c.reason.as_deref(), Some("detached"));
         assert!(c.target.is_none());
         assert_eq!(row(&c, "new.txt").status, "A");
+    }
+
+    #[test]
+    fn copy_on_detached_head_is_listed_as_a_rename() {
+        let repo = TempRepo::new();
+        repo.commit("a.txt", "one\ntwo\nthree\nfour\nfive\n", "a");
+        repo.git(&["checkout", "-q", "--detach"]);
+        repo.git(&["config", "status.renames", "copies"]);
+        // Copy detection takes a modified file as a source.
+        repo.write("c.txt", "one\ntwo\nthree\nfour\nfive\n");
+        repo.write("a.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+        repo.git(&["add", "-A"]);
+        let c = task_changes_at(&repo.path).unwrap();
+        assert!(c.uncommitted_only);
+        let copy = row(&c, "c.txt");
+        assert_eq!(copy.old_path.as_deref(), Some("a.txt"), "{:?}", c.files);
+        assert_eq!(copy.status, "R");
     }
 
     #[test]

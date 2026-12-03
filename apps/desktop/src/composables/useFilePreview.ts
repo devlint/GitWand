@@ -238,7 +238,9 @@ export function useFilePreview(opts: UseFilePreviewOptions) {
     },
   );
   // A file the agent committed has nothing uncommitted left to switch to: a stale
-  // Uncommitted side must not come back when it is edited again.
+  // Uncommitted side must not come back when it is edited again. This trusts
+  // `status` to be null only when nothing is uncommitted: a status that went
+  // null for one refresh would drop the user's choice for good.
   watch(plan, (p) => {
     if (p?.kind === "since-start" && !p.canUncommitted && side.value !== "since-start") side.value = "since-start";
   });

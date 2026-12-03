@@ -196,6 +196,19 @@ describe("parity: task-changes", () => {
     expect(row(c, "b.txt")).toMatchObject({ oldPath: "a.txt", additions: 1, deletions: 0 });
   });
 
+  it("a copy on a detached HEAD is listed as a rename", async () => {
+    const five = "one\ntwo\nthree\nfour\nfive\n";
+    const cwd = repo({ "a.txt": five });
+    git(cwd, "checkout", "-q", "--detach");
+    git(cwd, "config", "status.renames", "copies");
+    // Copy detection takes a modified file as a source.
+    write(cwd, "c.txt", five);
+    write(cwd, "a.txt", `${five}six\n`);
+    git(cwd, "add", "-A");
+    const c = await changes(cwd);
+    expect(row(c, "c.txt")).toMatchObject({ status: "R", oldPath: "a.txt" });
+  });
+
   it("hostile config does not change the list", async () => {
     const cwd = repo({ "a.txt": "one\n", "f.txt": "x\n" });
     git(cwd, "checkout", "-q", "-b", "task");

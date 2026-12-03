@@ -192,7 +192,8 @@ function statusLetter({ x, y, conflicted }) {
   if (conflicted) return "M";
   if (x === "?" || x === "A" || (x === "." && y === "A")) return "A";
   if (x === "D" || y === "D") return "D";
-  if (x === "R" || y === "R") return "R";
+  // A copy (`status.renames=copies`) keeps its source as `oldPath`: listed like a rename.
+  if (x === "R" || y === "R" || x === "C" || y === "C") return "R";
   if (x === "T" || y === "T") return "T";
   return "M";
 }
