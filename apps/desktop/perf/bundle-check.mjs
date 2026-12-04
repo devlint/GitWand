@@ -206,11 +206,16 @@ const BUDGETS = {
   //   notice in the lazy FileEditorArea and its 7 strings in the 5 lazy
   //   dictionaries, none in main: measured 5051, raised to it with the
   //   maintainer's approval. No headroom left; ask again beyond it.
+  //   2026-12-04 (v4 Files mode, QA fixes) 5052 KB — Save re-reads the disk
+  //   and asks before overwriting an agent's write, in the lazy
+  //   FileEditorArea chunk (25 bytes over a rounding point), none in main:
+  //   measured 5052, raised to it with the maintainer's approval. No
+  //   headroom left; ask again beyond it.
   //
-  // Kept at 5051. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5052. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_051,
+  total_max_kb: 5_052,
 };
 
 if (!safeStatDir(DIST)) {
