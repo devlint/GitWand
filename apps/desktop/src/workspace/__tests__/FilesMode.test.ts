@@ -376,8 +376,8 @@ describe("FilesMode", () => {
     // Not closed: the host is asked (it confirms, then forces).
     expect(tabs()).toHaveLength(1);
     expect(requested).toEqual([tab.id]);
-    expect(editorRef!.tabName(tab.id)).toBe("a.ts");
-    expect(editorRef!.tabName(999)).toBe("");
+    expect(editorRef!.tabPath(tab.id)).toBe("a.ts");
+    expect(editorRef!.tabPath(999)).toBe("");
     editorRef!.forceCloseTab(tab.id);
     await settle();
     expect(tabs()).toHaveLength(0);

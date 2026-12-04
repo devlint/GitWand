@@ -42,3 +42,15 @@ export function branchUnderName(task: Pick<Task, "branch" | "name">): string | n
   if (slug !== null && (task.branch === slug || task.branch === `task/${slug}`)) return null;
   return task.branch;
 }
+
+/**
+ * Pure. A terminal tab's title, told apart from the tabs of the same task that
+ * share it: "Claude Code (2)" is the second of them (the tab strip itself
+ * shows the bare titles). Empty for an unknown tab.
+ */
+export function uniqueTabTitle(tabs: readonly { id: number; title: string }[], tabId: number): string {
+  const tab = tabs.find((t) => t.id === tabId);
+  if (!tab) return "";
+  const same = tabs.filter((t) => t.title === tab.title);
+  return same.length > 1 ? `${tab.title} (${same.indexOf(tab) + 1})` : tab.title;
+}

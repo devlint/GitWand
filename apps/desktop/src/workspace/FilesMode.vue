@@ -185,10 +185,9 @@ defineExpose({
   forceCloseTab(tabId: number): void {
     explorer.closeTab(props.taskPath, tabId);
   },
-  /** A tab's file name, for the host's question; "" for a tab that is gone. */
-  tabName(tabId: number): string {
-    const tab = explorer.tabsFor(props.taskPath).find((x) => x.id === tabId);
-    return tab ? (tab.path.split(/[\\/]/).filter(Boolean).pop() ?? tab.path) : "";
+  /** A tab's repository-relative path, for the host's question (two tabs can share a file name); "" for a tab that is gone. */
+  tabPath(tabId: number): string {
+    return explorer.tabsFor(props.taskPath).find((x) => x.id === tabId)?.path ?? "";
   },
   /** Tabs with unsaved edits. */
   dirtyCount(): number {

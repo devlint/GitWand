@@ -710,6 +710,7 @@ export const DOMAINS = {
       // Which interface main.ts mounts, and the switch between the two (the
       // switch is shown in Settings > General > Preview).
       "utils/interfaceSwitch.ts",
+      "utils/focusVisible.ts",
       "utils/interfaceSwitchAction.ts",
       // Settings > General > Preview, the row that switches (lazy: SettingsPanel only).
       "composables/useWorkspacePreviewRow.ts",

@@ -46,6 +46,18 @@ export function useFileExplorer() {
     return tabsByRepo.get(repoPath)!;
   }
 
+  /** Whether `repoPath` has file tabs. Unlike `tabsFor`, never creates an entry. */
+  function hasTabs(repoPath: string): boolean {
+    return (tabsByRepo.get(repoPath)?.length ?? 0) > 0;
+  }
+
+  /** Tabs with unsaved edits, across every repository / task. */
+  function unsavedCount(): number {
+    let n = 0;
+    for (const tabs of tabsByRepo.values()) for (const tab of tabs) if (isDirty(tab)) n++;
+    return n;
+  }
+
   function activeTabId(repoPath: string): number | null {
     return activeByRepo.get(repoPath) ?? null;
   }
@@ -198,6 +210,8 @@ export function useFileExplorer() {
 
   return {
     tabsFor,
+    hasTabs,
+    unsavedCount,
     activeTabId,
     setActive,
     isDirty,

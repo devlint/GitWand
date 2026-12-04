@@ -27,6 +27,23 @@ describe("useFileExplorer", () => {
     explorer.disposeRepo(REPO_B);
   });
 
+  it("hasTabs reads without creating an entry; unsavedCount counts dirty tabs of every repo", async () => {
+    const explorer = useFileExplorer();
+    expect(explorer.hasTabs("/repo/never")).toBe(false);
+    // Reading did not create an entry (tabsFor would).
+    expect(explorer.hasTabs("/repo/never")).toBe(false);
+    const before = explorer.unsavedCount();
+    await explorer.openTab(REPO_A, REPO_A, "a.ts", true);
+    await explorer.openTab(REPO_B, REPO_B, "b.ts", true);
+    expect(explorer.hasTabs(REPO_A)).toBe(true);
+    expect(explorer.unsavedCount()).toBe(before);
+    explorer.updateContent(REPO_A, explorer.tabsFor(REPO_A)[0].id, "edited");
+    explorer.updateContent(REPO_B, explorer.tabsFor(REPO_B)[0].id, "edited");
+    expect(explorer.unsavedCount()).toBe(before + 2);
+    explorer.disposeRepo(REPO_A);
+    expect(explorer.hasTabs(REPO_A)).toBe(false);
+  });
+
   it("keeps separate tab lists per repo", async () => {
     const explorer = useFileExplorer();
     await explorer.openTab(REPO_A, REPO_A, "a.ts", true);

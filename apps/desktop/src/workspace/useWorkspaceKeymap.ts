@@ -81,13 +81,17 @@ export function createCloseTab(
   close: () => void,
   now: () => number = () => performance.now(),
   blocked: () => boolean = dialogOpen,
-): { fromKey(): void; fromMenu(): void } {
+): { fromKey(): void; fromMenu(): void; noteKey(): void } {
   let keyAt = -Infinity;
   return {
     fromKey() {
       if (!focused()) return;
       keyAt = now();
       close();
+    },
+    /** A key press the host ignored (a held key's repeat): it still counts for the menu's echo. */
+    noteKey() {
+      keyAt = now();
     },
     fromMenu() {
       if (now() - keyAt < CLOSE_TAB_DEDUPE_MS) {
@@ -102,6 +106,19 @@ export function createCloseTab(
   };
 }
 
+/**
+ * A text field (input, textarea, select, contenteditable) holds the focus and
+ * is not inside `rootSelector`: Cmd+W there is not about the files shown (a
+ * sidebar rename, a permission card's reason). The editor, inside the root,
+ * is not such a field.
+ */
+export function foreignTextFieldFocused(rootSelector: string): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el) return false;
+  const field = el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable === true;
+  return field && el.closest(rootSelector) === null;
+}
+
 /** The one window-level key listener of the workspace shell. */
 export function useWorkspaceKeymap(handlers: {
   task(dir: "next" | "prev"): void;
@@ -112,6 +129,8 @@ export function useWorkspaceKeymap(handlers: {
   filesShown(): boolean;
   /** Cmd+W in Files mode (the host closes the active file tab, if any). */
   closeFile(): void;
+  /** Cmd+W repeat of a held key, ignored by the host (refreshes the menu dedupe). */
+  noteClose(): void;
 }): void {
   const { terminalFocused } = useTerminalSessions();
 
@@ -139,7 +158,8 @@ export function useWorkspaceKeymap(handlers: {
       // editor area), so one press closes exactly one file tab.
       e.stopPropagation();
       // A held key repeats: one press closes one tab, not all of them.
-      if (!e.repeat) handlers.closeFile();
+      if (e.repeat) handlers.noteClose();
+      else handlers.closeFile();
       return;
     }
     const dir = resolveTaskShortcut(e, IS_MAC);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
-import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, resolveModeShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, foreignTextFieldFocused, resolveModeShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
 import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
@@ -110,7 +110,46 @@ describe("adjacentTask", () => {
   });
 });
 
+describe("foreignTextFieldFocused", () => {
+  afterEach(() => (document.body.innerHTML = ""));
+  function focusIn(html: string, selector: string) {
+    document.body.innerHTML = html;
+    (document.querySelector(selector) as HTMLElement).focus();
+  }
+  it("is true for a text field outside the root, false inside it or on a non-field", () => {
+    focusIn('<input class="out"><div class="fm"><input class="in"></div><button class="b"></button>', ".out");
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+    (document.querySelector(".in") as HTMLElement).focus();
+    expect(foreignTextFieldFocused(".fm")).toBe(false);
+    (document.querySelector(".b") as HTMLElement).focus();
+    expect(foreignTextFieldFocused(".fm")).toBe(false);
+  });
+  it("covers textarea, select and contenteditable", () => {
+    focusIn("<textarea class='t'></textarea>", ".t");
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+    focusIn("<select class='t'><option>a</option></select>", ".t");
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+    document.body.innerHTML = "<div class='t' tabindex='0'></div>";
+    const div = document.querySelector<HTMLElement>(".t")!;
+    Object.defineProperty(div, "isContentEditable", { value: true });
+    div.focus();
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+  });
+});
+
 describe("createCloseTab", () => {
+  it("noteKey refreshes the dedupe window without closing: the menu echo of a held key's repeat is absorbed", () => {
+    const close = vi.fn();
+    let clock = 1000;
+    const closeTab = createCloseTab(() => true, close, () => clock);
+    closeTab.fromKey();
+    clock += 400; // a repeat, long after the first press
+    closeTab.noteKey();
+    clock += 20; // the menu's echo of that repeat
+    closeTab.fromMenu();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("closes only while a terminal has focus", () => {
     let focused = false;
     const close = vi.fn();
@@ -181,7 +220,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn() };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn() };
 
   function mount() {
     host = document.createElement("div");

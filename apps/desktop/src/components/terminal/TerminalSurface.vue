@@ -5,6 +5,7 @@
  * it in its overlay chrome; the workspace shell mounts one per task, hidden
  * (`shown: false`) when the task is not selected.
  */
+import { focusIsVisible } from "../../utils/focusVisible";
 import { ref, onBeforeUnmount, watch, nextTick, computed, onActivated, watchEffect } from "vue";
 import {
   useTerminalSessions,
@@ -458,7 +459,9 @@ function onFocusOut() {
 function mayTakeFocus(): boolean {
   if (document.querySelector("[role=dialog], [role=alertdialog]")) return false;
   const el = document.activeElement as HTMLElement | null;
-  if (el?.closest("[data-keeps-focus]")) return false;
+  // Only a keyboard-reached focus is kept: a mouse click on the group's button
+  // (it takes the focus on Windows / Linux) leaves the terminal free to type to.
+  if (el?.closest("[data-keeps-focus]") && focusIsVisible(el)) return false;
   if (!el || el.classList.contains("gw-vt-input")) return true;
   return !(el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
 }

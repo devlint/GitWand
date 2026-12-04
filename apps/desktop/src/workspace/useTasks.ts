@@ -3,6 +3,7 @@ import { gitWorktreeList, type WorktreeEntry } from "../utils/backend";
 import { tw } from "../utils/workspaceStrings";
 import { useRepoTabs } from "../composables/useRepoTabs";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
+import { useFileExplorer } from "../composables/useFileExplorer";
 import { samePath } from "./paths";
 import {
   tasksSync,
@@ -567,13 +568,20 @@ export function useTasks(): ReturnType<typeof createTasks> {
         dismissPr: taskDismissPr,
       },
       disposeScope: (path) => useTerminalSessions().disposeScope(path),
-      // A scope has an active tab exactly when it has tabs (and this does not
-      // create an entry, as `tabsFor` does).
-      hasSessions: (path) => useTerminalSessions().activeTabId(path) !== null,
+      hasSessions: hasOpenWork,
       storage: localStorage,
     });
   }
   return singleton;
+}
+
+/**
+ * Whether a task path holds anything a re-spelled listing must not orphan: a
+ * terminal tab, or a Files tab (a scope has an active terminal tab exactly
+ * when it has tabs; neither read creates an entry, as `tabsFor` does).
+ */
+export function hasOpenWork(path: string): boolean {
+  return useTerminalSessions().activeTabId(path) !== null || useFileExplorer().hasTabs(path);
 }
 
 /** Drops the singleton (it stops following the open repositories). Tests only. */

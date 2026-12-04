@@ -21,6 +21,7 @@ const fakeFiles = vi.hoisted(() => ({
   watchers: [] as unknown[],
   catchUps: [] as string[],
 }));
+const focusState = vi.hoisted(() => ({ visible: true }));
 const menu = vi.hoisted(() => ({ actions: null as null | { closeTab(): void } }));
 let permEmit: ((e: unknown) => void) | null = null;
 
@@ -92,13 +93,13 @@ vi.mock("../FilesMode.vue", async () => {
             fakeFiles.dirty[props.taskPath] = false;
             fakeFiles.closed.push(props.taskPath);
           },
-          tabName: () => "main.ts",
+          tabPath: () => "src/main.ts",
           catchUp: () => fakeFiles.catchUps.push(props.taskPath),
           dirtyCount: () => (fakeFiles.dirty[props.taskPath] ? 1 : 0),
         });
         return () =>
           h("div", {
-            class: "fm-stub",
+            class: "fm fm-stub",
             "data-scope": props.taskPath,
             "data-shown": String(props.shown),
             // As FilesMode's `@keydown` -> `editor.onKeyDown`: Cmd/Ctrl+W closes the active tab.
@@ -128,6 +129,7 @@ vi.mock("../../utils/backend-agent", async (importOriginal) => ({
     return () => {};
   }),
 }));
+vi.mock("../../utils/focusVisible", () => ({ focusIsVisible: () => focusState.visible }));
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import WorkspaceShell from "../WorkspaceShell.vue";
@@ -155,6 +157,7 @@ import { __resetTaskModesForTests } from "../useTaskMode";
 import { IS_MAC } from "../../utils/platform";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
+import { switchInterface } from "../../utils/interfaceSwitchAction";
 
 const X = "/r1.worktrees/fix";
 
@@ -217,6 +220,7 @@ beforeEach(() => {
   fakeFiles.dirty = {};
   fakeFiles.watchers = [];
   fakeFiles.catchUps = [];
+  focusState.visible = true;
   menu.actions = null;
   permEmit = null;
   __resetForTests();
@@ -571,19 +575,28 @@ describe("WorkspaceShell — Session | Files modes", () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
-  it("a restarted watch catches the Files mode on screen up; Session mode needs none", async () => {
+  it("a restarted watch catches the Files mode on screen up; entering Files mode on a fresh watch loads once", async () => {
+    let skew = 0;
+    const real = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => real() + skew);
     await mountShell();
     useTasks().select(X);
     await settle();
-    // First use: a FilesMode loads everything at mount, no catch-up is due.
+    // First use: a FilesMode loads everything at mount; the watch coming up right after adds no second load.
     await choose("files");
-    await settle();
-    fakeFiles.catchUps = [];
-    await choose("session");
     await settle();
     expect(fakeFiles.catchUps).toEqual([]);
-    // Back: the watch moves to the task's folder, and once it is up the mounted FilesMode reads again.
+    await choose("session");
+    await settle();
+    // Back: the watch moves to the task's folder; its own show catch-up is the one load.
     await choose("files");
+    await settle();
+    expect(fakeFiles.catchUps).toEqual([]);
+    // Much later, the live setting is toggled while shown: the new watch missed what happened in between.
+    skew += 5000;
+    useSettings().settings.value.liveRepoWatcher = false;
+    await settle();
+    useSettings().settings.value.liveRepoWatcher = true;
     await vi.waitFor(() => expect(fakeFiles.catchUps).toEqual([X]), { timeout: 5000 });
   });
 
@@ -687,7 +700,7 @@ describe("WorkspaceShell — Session | Files modes", () => {
       await inFiles(2, true);
       key(closeKey());
       await settle();
-      expect(dialog()?.textContent).toContain(tw("closeFileMessage", "main.ts"));
+      expect(dialog()?.textContent).toContain(tw("closeFileMessage", "src/main.ts"));
       expect(dialog()?.textContent).toContain(tw("closeFileConfirm"));
       expect(fakeFiles.tabs[X]).toBe(2);
       dialogButton("bm-btn--danger").click();
@@ -723,6 +736,34 @@ describe("WorkspaceShell — Session | Files modes", () => {
       expect(fakeFiles.tabs[X]).toBe(2);
     });
 
+    it("a held key's repeat refreshes the dedupe: the menu's echo of a late repeat closes nothing more", async () => {
+      await inFiles(3);
+      let now = 1000;
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+      key(closeKey());
+      now += 400;
+      key({ ...closeKey(), repeat: true });
+      now += 20;
+      menu.actions!.closeTab();
+      expect(fakeFiles.tabs[X]).toBe(2);
+    });
+
+    it("Cmd+W from an unrelated text field closes no file tab (the key is still swallowed); from inside Files mode it does", async () => {
+      await inFiles(3);
+      const field = document.createElement("input");
+      container.appendChild(field);
+      field.focus();
+      expect(document.activeElement).toBe(field);
+      const ev = key(closeKey(), field);
+      menu.actions!.closeTab();
+      expect(ev.defaultPrevented).toBe(true);
+      expect(fakeFiles.tabs[X]).toBe(3);
+      const inside = container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"] input`)!;
+      inside.focus();
+      key(closeKey(), inside);
+      expect(fakeFiles.tabs[X]).toBe(2);
+    });
+
     it("a held Cmd+W closes one file tab", async () => {
       await inFiles(3);
       key(closeKey());
@@ -730,6 +771,76 @@ describe("WorkspaceShell — Session | Files modes", () => {
       key({ ...closeKey(), repeat: true });
       expect(fakeFiles.tabs[X]).toBe(2);
     });
+  });
+
+  describe("back to the classic interface", () => {
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    const classicBtn = () => container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!;
+
+    it("back_to_classic_with_unsaved_tabs_asks_first", async () => {
+      await mountShell();
+      useTasks().select(X);
+      await settle();
+      await choose("files");
+      fakeFiles.dirty[X] = true;
+      classicBtn().click();
+      await settle();
+      expect(dialog()?.textContent).toContain(tw("leave.unsavedOne"));
+      expect(switchInterface).not.toHaveBeenCalled();
+      // Cancel keeps the workspace.
+      document.querySelector<HTMLElement>("[role=alertdialog] .bm-btn--ghost")!.click();
+      await settle();
+      expect(switchInterface).not.toHaveBeenCalled();
+      expect(dialog()).toBeNull();
+      // Confirm switches.
+      classicBtn().click();
+      await settle();
+      document.querySelector<HTMLElement>("[role=alertdialog] .bm-btn--danger")!.click();
+      await settle();
+      expect(switchInterface).toHaveBeenCalledWith(false);
+    });
+
+    it("with nothing live and nothing unsaved it switches at once; with sessions and unsaved tabs the message names both", async () => {
+      await mountShell();
+      useTasks().select(X);
+      await settle();
+      await choose("files");
+      classicBtn().click();
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(switchInterface).toHaveBeenCalledTimes(1);
+      await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+      fakeFiles.dirty[X] = true;
+      classicBtn().click();
+      await settle();
+      expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
+      expect(dialog()?.textContent).toContain(tw("leave.unsavedOne"));
+    });
+  });
+
+  it("a card in Files mode tells two tabs of the same title apart by position", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await settle();
+    const [, second] = sessions.tabsFor(X);
+    await vi.waitFor(() => expect(permEmit).not.toBeNull(), { timeout: 5000 });
+    permEmit!({
+      kind: "added",
+      request: {
+        requestId: "d".repeat(32),
+        sessionId: second.sessionId,
+        toolName: "Bash",
+        summary: { text: "ls", detail: null, lineCount: null, truncated: false },
+        receivedAt: 1,
+      },
+    });
+    await settle();
+    await choose("files");
+    expect(container.querySelector(".ws-perm__tab")?.textContent).toBe(tw("perm.inTab", `${second.title} (2)`));
   });
 
   it("a task that leaves the list and comes back opens in Session with no Files mode mounted", async () => {
@@ -786,5 +897,36 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await settle();
     expect(selectedMode()).toBe("session");
     expect(document.activeElement).toBe(radio("session"));
+  });
+
+  describe("the terminal and the mode bar's focus", () => {
+    async function ready() {
+      await mountShell();
+      useTasks().select(X);
+      await settle();
+      await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+      await choose("files");
+    }
+    const toSession = async () => {
+      radio("files").focus();
+      radio("files").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+      await settle();
+    };
+
+    it("a mode bar button focused by the keyboard keeps the focus", async () => {
+      focusState.visible = true;
+      await ready();
+      await toSession();
+      expect(selectedMode()).toBe("session");
+      expect(document.activeElement).toBe(radio("session"));
+    });
+
+    it("a mode bar button focused by a mouse click (no focus-visible) lets the terminal take it", async () => {
+      focusState.visible = false;
+      await ready();
+      await toSession();
+      expect(selectedMode()).toBe("session");
+      expect(document.activeElement).not.toBe(radio("session"));
+    });
   });
 });

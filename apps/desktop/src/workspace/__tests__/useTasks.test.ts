@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { ref, nextTick } from "vue";
+import { useFileExplorer } from "../../composables/useFileExplorer";
+import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import type { WorktreeEntry } from "../../utils/backend";
 import type { TasksSnapshot, TaskEntry } from "../../utils/backend-tasks";
 import {
@@ -10,6 +12,7 @@ import {
   resolveSelection,
   goneTasks,
   SELECTED_TASK_KEY,
+  hasOpenWork,
   type TaskGroup,
 } from "../useTasks";
 
@@ -496,6 +499,41 @@ describe("createTasks", () => {
     await tasks.refresh("/r");
     expect(paths(tasks.groups.value[0])).toEqual(["/r"]);
     expect(disposeScope).not.toHaveBeenCalled();
+  });
+
+  it("a main task with only Files tabs (no terminal) keeps its spelling too: hasOpenWork counts both", async () => {
+    const explorer = useFileExplorer();
+    expect(hasOpenWork("/only-files")).toBe(false);
+    // The read did not create an entry.
+    expect(explorer.hasTabs("/only-files")).toBe(false);
+    explorer.tabsFor("/only-files").push({ id: 1, path: "a.ts", content: "", originalContent: "", pinned: true, binary: false, loading: false });
+    try {
+      expect(hasOpenWork("/only-files")).toBe(true);
+      expect(useTerminalSessions().activeTabId("/only-files")).toBeNull();
+      const listing: Record<string, WorktreeEntry[]> = { "/only-files": [entry("/only-files", { is_main: true, branch: "main" })] };
+      const disposeScope = vi.fn(async (_p: string) => {});
+      // What `useTasks()` injects as `hasSessions`.
+      const wired = createTasks({
+        repos: ref([{ path: "/only-files", name: "r" }]),
+        list: async (p: string) => listing[p],
+        disposeScope,
+        hasSessions: hasOpenWork,
+        storage: memoryStorage(),
+        emptyMessage: () => "EMPTY",
+        sync: async () => {
+          throw new Error("no registry");
+        },
+        report: () => {},
+        registry: noRegistry,
+      });
+      await wired.refreshAll();
+      listing["/only-files"] = [entry("/private/only-files", { is_main: true, branch: "main" })];
+      await wired.refresh("/only-files");
+      expect(paths(wired.groups.value[0])).toEqual(["/only-files"]);
+      expect(disposeScope).not.toHaveBeenCalled();
+    } finally {
+      explorer.disposeRepo("/only-files");
+    }
   });
 
   it("without sessions, the main task takes the listing's spelling", async () => {
