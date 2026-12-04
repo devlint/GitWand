@@ -202,11 +202,15 @@ const BUDGETS = {
   //   (seven strings in the 5 lazy dictionaries) and their workspace code,
   //   none in main: measured 5048, raised to it with the maintainer's
   //   approval. No headroom left; ask again beyond it.
+  //   2026-12-04 (v4 Files mode, QA fixes) 5051 KB — the changed-on-disk
+  //   notice in the lazy FileEditorArea and its 7 strings in the 5 lazy
+  //   dictionaries, none in main: measured 5051, raised to it with the
+  //   maintainer's approval. No headroom left; ask again beyond it.
   //
-  // Kept at 5048. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5051. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_048,
+  total_max_kb: 5_051,
 };
 
 if (!safeStatDir(DIST)) {
