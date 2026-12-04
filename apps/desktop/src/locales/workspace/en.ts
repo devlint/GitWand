@@ -20,6 +20,7 @@ const en = {
   tasks: "Tasks",
   modes: "Modes",
   modeSession: "Session",
+  modeFiles: "Files",
   closeRepo: "Close repository",
   closeRepoConfirm: "Close {0}?",
   openRepo: "Open repository",

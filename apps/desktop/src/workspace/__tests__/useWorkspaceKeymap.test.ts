@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
-import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, resolveModeShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
 import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
@@ -24,6 +24,33 @@ describe("resolveTaskShortcut", () => {
     expect(resolveTaskShortcut({ key: "ArrowDown", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: true, ctrlKey: false, shiftKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: false, ctrlKey: false, shiftKey: false }, true)).toBeNull();
+  });
+});
+
+describe("resolveModeShortcut", () => {
+  const k = (code: string, over: Partial<Parameters<typeof resolveModeShortcut>[0]> = {}) => ({
+    code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over,
+  });
+  it("maps Ctrl+Cmd+1 / 2 on macOS", () => {
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), true)).toBe("mode-session");
+    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, metaKey: true }), true)).toBe("mode-files");
+  });
+  it("maps Ctrl+Alt+1 / 2 elsewhere", () => {
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, altKey: true }), false)).toBe("mode-session");
+    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, altKey: true }), false)).toBe("mode-files");
+  });
+  it("matches the physical key, whatever character Alt makes of it", () => {
+    expect(resolveModeShortcut({ ...k("Digit2", { ctrlKey: true, metaKey: true }), key: "™" } as never, true)).toBe("mode-files");
+  });
+  it("leaves plain Cmd/Ctrl+1-9 (tab switch) and the other platform's chord alone", () => {
+    for (let n = 1; n <= 9; n++) {
+      expect(resolveModeShortcut(k(`Digit${n}`, { metaKey: true }), true)).toBeNull();
+      expect(resolveModeShortcut(k(`Digit${n}`, { ctrlKey: true }), false)).toBeNull();
+    }
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, altKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), false)).toBeNull();
+    expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, metaKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true, shiftKey: true }), true)).toBeNull();
   });
 });
 
@@ -126,7 +153,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn() };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn() };
 
   function mount() {
     host = document.createElement("div");
@@ -160,6 +187,9 @@ describe("useWorkspaceKeymap", () => {
     useTerminalSessions().terminalFocused.value = false;
     handlers.task.mockReset();
     handlers.terminal.mockReset();
+    handlers.mode.mockReset();
+    handlers.closeFile.mockReset();
+    handlers.filesShown.mockReset().mockReturnValue(false);
   });
 
   it("catches a task shortcut and stops it before the target's own listener", () => {
@@ -184,6 +214,40 @@ describe("useWorkspaceKeymap", () => {
     child.dispatchEvent(ev);
     expect(handlers.terminal).toHaveBeenCalledWith("new");
     expect(ev.defaultPrevented).toBe(true);
+  });
+
+  const modeKey = (digit: 1 | 2): KeyboardEventInit =>
+    isMac
+      ? { key: String(digit), code: `Digit${digit}`, ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }
+      : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, altKey: true, bubbles: true, cancelable: true };
+
+  it("switches mode on the chord, before the terminal's own Cmd+digit", () => {
+    const child = mount();
+    useTerminalSessions().terminalFocused.value = true;
+    const bubble = vi.fn();
+    child.addEventListener("keydown", bubble);
+    const ev = new KeyboardEvent("keydown", modeKey(2));
+    child.dispatchEvent(ev);
+    expect(handlers.mode).toHaveBeenCalledWith("files");
+    expect(handlers.terminal).not.toHaveBeenCalled();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
+    child.dispatchEvent(new KeyboardEvent("keydown", modeKey(1)));
+    expect(handlers.mode).toHaveBeenLastCalledWith("session");
+  });
+
+  it("Cmd+W in Files mode goes to the file tab only, and stops before the target's listener", () => {
+    const child = mount();
+    handlers.filesShown.mockReturnValue(true);
+    useTerminalSessions().terminalFocused.value = true; // a stale flag must not route to a terminal
+    const bubble = vi.fn();
+    child.addEventListener("keydown", bubble);
+    const ev = new KeyboardEvent("keydown", { key: "w", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true });
+    child.dispatchEvent(ev);
+    expect(handlers.closeFile).toHaveBeenCalledTimes(1);
+    expect(handlers.terminal).not.toHaveBeenCalled();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
   });
 
   // Cmd/Ctrl+W never reaches the native menu (macOS: "Close Window", which

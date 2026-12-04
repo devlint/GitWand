@@ -54,6 +54,7 @@ import { useWaitingFirst } from "./useWaitingFirst";
 import { samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { modeOf, setMode, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
 const emit = defineEmits<{ ready: [] }>();
@@ -63,6 +64,7 @@ const FolderPicker = defineAsyncComponent(() => import("../components/FolderPick
 const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
+const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 
 const { t } = useI18n();
@@ -124,6 +126,43 @@ const waitingNow = useWaitingClock(() =>
 /** One surface per task that has tabs; it stays mounted (hidden) while another task is selected. */
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
+
+// ─── Modes: Session (terminals) or Files, per task ───────────────────
+const selectedMode = computed<TaskMode>(() => (selectedPath.value === null ? "session" : modeOf(selectedPath.value)));
+const sessionShown = computed(() => selectedMode.value === "session");
+const MODES: readonly TaskMode[] = ["session", "files"];
+function chooseMode(mode: TaskMode) {
+  if (selectedPath.value !== null) setMode(selectedPath.value, mode);
+}
+/** Arrow keys move between the two modes, as in any radio group. */
+function onModeKeydown(e: KeyboardEvent) {
+  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+  if (step === 0) return;
+  e.preventDefault();
+  const next = MODES[(MODES.indexOf(selectedMode.value) + step + MODES.length) % MODES.length];
+  chooseMode(next);
+  void nextTick(() => document.querySelector<HTMLElement>(`.ws-mode[data-mode="${next}"]`)?.focus());
+}
+/**
+ * The tasks whose Files mode has been shown once. A FilesMode loads its data
+ * at mount, shown or not, so it is mounted on first use only, then kept
+ * (hidden) so each task keeps its tabs. A task that leaves the list lets go.
+ */
+const filesSeen = ref<ReadonlySet<string>>(new Set());
+watch(
+  [selectedPath, selectedMode],
+  ([path, mode]) => {
+    if (path !== null && mode === "files" && !filesSeen.value.has(path)) filesSeen.value = new Set([...filesSeen.value, path]);
+  },
+  { immediate: true },
+);
+const filesPaths = computed(() => taskPaths.value.filter((p) => filesSeen.value.has(p)));
+type FilesModeHandle = { closeActiveTab(): boolean; dirtyCount(): number };
+const filesModes = new Map<string, FilesModeHandle>();
+function setFilesRef(path: string, el: unknown) {
+  if (el) filesModes.set(path, el as FilesModeHandle);
+  else filesModes.delete(path);
+}
 
 // ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
 const hooksConsent = useClaudeHooksConsent();
@@ -212,12 +251,16 @@ const perm = usePermissionUi({
   groups: () => groups.value,
   selectedRepo: () => selected.value?.repoPath ?? null,
   shownTab: () => (hooksTab.value ? { path: hooksTab.value.path, tabId: hooksTab.value.tab.id } : null),
+  // Files mode shows no terminal tab: every request of the task keeps its card.
+  wholeTask: () => (selectedMode.value === "files" ? selectedPath.value : null),
   agentName: agentNameOf,
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   activate(scope, tabId) {
     if (!tabsOf(scope).some((x) => x.id === tabId)) return;
     sessions.setActive(scope, tabId);
     sessions.markRead(scope, tabId);
+    // Go to tab: the terminal, not the files.
+    setMode(scope, "session");
   },
   defaultReason: () => tw("perm.defaultReason"),
   onError: () => reportError(tw("perm.failed")),
@@ -255,15 +298,18 @@ const offWatcher = repoWatcher.on(["refs", "head"], () => {
 });
 
 watch(
-  [selectedPath, () => selected.value?.repoPath ?? null, () => settings.value.liveRepoWatcher],
-  ([path, repoPath, live], old) => {
-    sessions.setShownScope(path);
-    if (path !== null && path !== old?.[0]) {
+  [selectedPath, () => selected.value?.repoPath ?? null, () => settings.value.liveRepoWatcher, selectedMode],
+  ([path, repoPath, live, mode], old) => {
+    // Files mode shows no terminal: output there is not seen (null: tracked, none shown).
+    sessions.setShownScope(mode === "files" ? null : path);
+    if (path !== null && mode === "session" && (path !== old?.[0] || old?.[3] !== "session")) {
       const active = sessions.activeTabId(path);
       if (active !== null) sessions.markRead(path, active);
     }
     // The classic setting that turns the live watcher off applies here too.
-    repoWatcher.setFolderPath(live ? repoPath : null);
+    // Files mode reads the task's own folder (a linked worktree's writes are
+    // seen there); Session keeps the repository.
+    repoWatcher.setFolderPath(live ? (mode === "files" && path !== null ? path : repoPath) : null);
   },
   { immediate: true },
 );
@@ -278,10 +324,18 @@ sessions.setMutationHandler((scope) => {
 
 const onWindowFocus = () => void tasks.refreshAll();
 
-/** Cmd+W (keymap and native menu): the selected task's active tab, only while a terminal has focus. */
+/**
+ * Cmd+W (keymap and native menu). Files mode: the selected task's active file
+ * tab, nothing when it has none (a terminal tab is never closed from there).
+ * Session mode: the active terminal tab, only while a terminal has focus.
+ */
+const filesShown = () => selectedMode.value === "files" && selectedPath.value !== null;
 const closeTab = createCloseTab(
-  () => sessions.terminalFocused.value,
-  () => dispatchTerminalShortcut("close", selectedPath.value, () => {}),
+  () => filesShown() || sessions.terminalFocused.value,
+  () => {
+    if (filesShown()) filesModes.get(selectedPath.value!)?.closeActiveTab();
+    else dispatchTerminalShortcut("close", selectedPath.value, () => {});
+  },
 );
 
 useWorkspaceKeymap({
@@ -293,6 +347,9 @@ useWorkspaceKeymap({
     if (action === "close") closeTab.fromKey();
     else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
   },
+  mode: chooseMode,
+  filesShown,
+  closeFile: () => closeTab.fromKey(),
 });
 
 onMounted(() => {
@@ -723,9 +780,19 @@ async function backToClassic() {
       <template v-else>
         <header class="ws-centre__head">
           <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
-          <!-- One mode for now: shown as the current one, nothing to switch to. -->
-          <div class="ws-modes" :aria-label="tw('modes')" role="group">
-            <span class="ws-mode ws-mode--current" aria-current="true">{{ tw("modeSession") }}</span>
+          <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" @keydown="onModeKeydown">
+            <button
+              v-for="m in MODES"
+              :key="m"
+              type="button"
+              role="radio"
+              class="ws-mode"
+              :class="{ 'ws-mode--current': selectedMode === m }"
+              :data-mode="m"
+              :aria-checked="selectedMode === m"
+              :tabindex="selectedMode === m ? 0 : -1"
+              @click="chooseMode(m)"
+            >{{ m === "session" ? tw("modeSession") : tw("modeFiles") }}</button>
           </div>
         </header>
         <ClaudeHooksBanner
@@ -751,8 +818,8 @@ async function backToClassic() {
             @answer="(decision, reason) => void perm.send(r, decision, reason)"
           />
         </div>
-        <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
-        <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">
+        <TaskLauncher v-if="sessionShown && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
+        <div v-show="selectedHasTabs && sessionShown" class="ws-centre__main ws-surfaces">
           <TerminalSurface
             v-for="path in surfacePaths"
             v-show="path === selectedPath"
@@ -761,11 +828,22 @@ async function backToClassic() {
             :data-scope="path"
             :scope="path"
             :cwd="path"
-            :shown="path === selectedPath"
+            :shown="path === selectedPath && sessionShown"
             keep-focus
             @launch-error="reportLaunchError"
           />
         </div>
+        <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
+        <FilesMode
+          v-for="path in filesPaths"
+          :key="path"
+          :ref="(el: unknown) => setFilesRef(path, el)"
+          class="ws-centre__main ws-files"
+          :data-scope="path"
+          :task-path="path"
+          :shown="path === selectedPath && selectedMode === 'files'"
+          :watcher="repoWatcher"
+        />
       </template>
       <RequestsPanel
         v-if="showRequests && panelRequests.length > 0"
@@ -927,7 +1005,9 @@ async function backToClassic() {
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-medium);
   color: var(--color-text-muted);
+  background: transparent;
 }
+.ws-mode:hover { color: var(--color-text); }
 .ws-mode--current {
   background: var(--color-bg-tertiary);
   color: var(--color-text);

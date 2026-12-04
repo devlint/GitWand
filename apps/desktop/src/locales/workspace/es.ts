@@ -13,6 +13,7 @@ const dict: Record<WorkspaceKey, string> = {
   tasks: "Tareas",
   modes: "Modos",
   modeSession: "Sesión",
+  modeFiles: "Archivos",
   closeRepo: "Cerrar repositorio",
   closeRepoConfirm: "¿Cerrar {0}?",
   openRepo: "Abrir repositorio",
