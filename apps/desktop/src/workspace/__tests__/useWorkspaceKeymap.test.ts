@@ -35,9 +35,20 @@ describe("resolveModeShortcut", () => {
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), true)).toBe("mode-session");
     expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, metaKey: true }), true)).toBe("mode-files");
   });
-  it("maps Ctrl+Alt+1 / 2 elsewhere", () => {
-    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, altKey: true }), false)).toBe("mode-session");
-    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, altKey: true }), false)).toBe("mode-files");
+  it("maps Ctrl+Shift+1 / 2 elsewhere", () => {
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, shiftKey: true }), false)).toBe("mode-session");
+    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, shiftKey: true }), false)).toBe("mode-files");
+  });
+  it("is not AltGr elsewhere: Ctrl+Alt+digit types a character (~ on AZERTY) and is left alone", () => {
+    expect(resolveModeShortcut({ ...k("Digit2", { ctrlKey: true, altKey: true }), key: "~" } as never, false)).toBeNull();
+    expect(resolveModeShortcut({ ...k("Digit1", { ctrlKey: true, altKey: true }), key: "~" } as never, false)).toBeNull();
+    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, shiftKey: true, altKey: true }), false)).toBeNull();
+  });
+  it("refuses a chord whose AltGraph modifier is on, even without altKey", () => {
+    const e = { ...k("Digit2", { ctrlKey: true, shiftKey: true }), getModifierState: (m: string) => m === "AltGraph" };
+    expect(resolveModeShortcut(e as never, false)).toBeNull();
+    const plain = { ...k("Digit2", { ctrlKey: true, shiftKey: true }), getModifierState: () => false };
+    expect(resolveModeShortcut(plain as never, false)).toBe("mode-files");
   });
   it("matches the physical key, whatever character Alt makes of it", () => {
     expect(resolveModeShortcut({ ...k("Digit2", { ctrlKey: true, metaKey: true }), key: "™" } as never, true)).toBe("mode-files");
@@ -48,6 +59,7 @@ describe("resolveModeShortcut", () => {
       expect(resolveModeShortcut(k(`Digit${n}`, { ctrlKey: true }), false)).toBeNull();
     }
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, altKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), false)).toBeNull();
     expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, metaKey: true }), true)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true, shiftKey: true }), true)).toBeNull();
@@ -110,6 +122,22 @@ describe("createCloseTab", () => {
     focused = true;
     clock = 1000;
     closeTab.fromKey();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("the menu's close does nothing while a dialog is open, in any mode; the key press still does what its host decides", () => {
+    const close = vi.fn();
+    const closeTab = createCloseTab(() => true, close, () => 0);
+    const dlg = document.createElement("div");
+    dlg.setAttribute("role", "alertdialog");
+    document.body.appendChild(dlg);
+    try {
+      closeTab.fromMenu();
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      dlg.remove();
+    }
+    closeTab.fromMenu();
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -219,7 +247,7 @@ describe("useWorkspaceKeymap", () => {
   const modeKey = (digit: 1 | 2): KeyboardEventInit =>
     isMac
       ? { key: String(digit), code: `Digit${digit}`, ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }
-      : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, altKey: true, bubbles: true, cancelable: true };
+      : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true };
 
   it("switches mode on the chord, before the terminal's own Cmd+digit", () => {
     const child = mount();
@@ -234,6 +262,39 @@ describe("useWorkspaceKeymap", () => {
     expect(bubble).not.toHaveBeenCalled();
     child.dispatchEvent(new KeyboardEvent("keydown", modeKey(1)));
     expect(handlers.mode).toHaveBeenLastCalledWith("session");
+  });
+
+  it("an AltGr digit (Ctrl+Alt+2 = ~ on AZERTY) is not swallowed on non-mac, and the chord matches only when it is a chord", () => {
+    const child = mount();
+    const altGr = new KeyboardEvent("keydown", { key: "~", code: "Digit2", ctrlKey: true, altKey: true, bubbles: true, cancelable: true });
+    child.dispatchEvent(altGr);
+    expect(handlers.mode).not.toHaveBeenCalled();
+    expect(altGr.defaultPrevented).toBe(false);
+    // Plain Ctrl+digit stays the terminal's / the tabs': nothing here, not prevented.
+    const plain = new KeyboardEvent("keydown", { key: "2", code: "Digit2", ctrlKey: true, bubbles: true, cancelable: true });
+    child.dispatchEvent(plain);
+    expect(handlers.mode).not.toHaveBeenCalled();
+    expect(plain.defaultPrevented).toBe(false);
+  });
+
+  it("the mode chord wins over the terminal when the key reads as Cmd/Ctrl+1 (AZERTY Ctrl+Shift+& reports key 1)", () => {
+    const child = mount();
+    useTerminalSessions().terminalFocused.value = true;
+    child.dispatchEvent(new KeyboardEvent("keydown", { ...modeKey(1), key: "1" }));
+    expect(handlers.mode).toHaveBeenCalledWith("session");
+    expect(handlers.terminal).not.toHaveBeenCalled();
+  });
+
+  it("a held Cmd+W in Files mode closes one file tab, not every one; the key stays swallowed", () => {
+    const child = mount();
+    handlers.filesShown.mockReturnValue(true);
+    const init = { key: "w", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true };
+    child.dispatchEvent(new KeyboardEvent("keydown", init));
+    const rep = new KeyboardEvent("keydown", { ...init, repeat: true });
+    child.dispatchEvent(rep);
+    child.dispatchEvent(new KeyboardEvent("keydown", { ...init, repeat: true }));
+    expect(handlers.closeFile).toHaveBeenCalledTimes(1);
+    expect(rep.defaultPrevented).toBe(true);
   });
 
   it("Cmd+W in Files mode goes to the file tab only, and stops before the target's listener", () => {

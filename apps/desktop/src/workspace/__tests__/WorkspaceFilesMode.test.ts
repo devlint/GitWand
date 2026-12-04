@@ -11,7 +11,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { nextTick, type App } from "vue";
 
-const fakeFiles = vi.hoisted(() => ({ mounts: [] as string[], tabs: {} as Record<string, number>, closed: [] as string[] }));
+const fakeFiles = vi.hoisted(() => ({
+  mounts: [] as string[],
+  tabs: {} as Record<string, number>,
+  /** Whether the active file tab of a task has unsaved edits. */
+  dirty: {} as Record<string, boolean>,
+  closed: [] as string[],
+  /** The `watcher` prop of every mounted FilesMode. */
+  watchers: [] as unknown[],
+  catchUps: [] as string[],
+}));
 const menu = vi.hoisted(() => ({ actions: null as null | { closeTab(): void } }));
 let permEmit: ((e: unknown) => void) | null = null;
 
@@ -62,16 +71,30 @@ vi.mock("../FilesMode.vue", async () => {
     __esModule: true,
     default: defineComponent({
       props: { taskPath: { type: String, required: true }, shown: Boolean, watcher: { type: Object, default: null } },
-      setup(props, { expose }) {
+      emits: ["request-close-tab"],
+      setup(props, { expose, emit }) {
         fakeFiles.mounts.push(props.taskPath);
-        expose({
-          closeActiveTab(): boolean {
-            if ((fakeFiles.tabs[props.taskPath] ?? 0) === 0) return false;
+        fakeFiles.watchers.push(props.watcher);
+        // As the real one: a dirty tab asks the host, a clean one closes.
+        function closeActive(): boolean {
+          if ((fakeFiles.tabs[props.taskPath] ?? 0) === 0) return false;
+          if (fakeFiles.dirty[props.taskPath]) emit("request-close-tab", 1);
+          else {
             fakeFiles.tabs[props.taskPath]--;
             fakeFiles.closed.push(props.taskPath);
-            return true;
+          }
+          return true;
+        }
+        expose({
+          closeActiveTab: closeActive,
+          forceCloseTab(): void {
+            fakeFiles.tabs[props.taskPath]--;
+            fakeFiles.dirty[props.taskPath] = false;
+            fakeFiles.closed.push(props.taskPath);
           },
-          dirtyCount: () => 0,
+          tabName: () => "main.ts",
+          catchUp: () => fakeFiles.catchUps.push(props.taskPath),
+          dirtyCount: () => (fakeFiles.dirty[props.taskPath] ? 1 : 0),
         });
         return () =>
           h("div", {
@@ -80,10 +103,7 @@ vi.mock("../FilesMode.vue", async () => {
             "data-shown": String(props.shown),
             // As FilesMode's `@keydown` -> `editor.onKeyDown`: Cmd/Ctrl+W closes the active tab.
             onKeydown: (e: KeyboardEvent) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "w" && (fakeFiles.tabs[props.taskPath] ?? 0) > 0) {
-                fakeFiles.tabs[props.taskPath]--;
-                fakeFiles.closed.push(props.taskPath);
-              }
+              if ((e.metaKey || e.ctrlKey) && e.key === "w") closeActive();
             },
           }, [h("input", { class: "fm-stub__input" })]);
       },
@@ -98,6 +118,7 @@ vi.mock("../workspaceMenu", async (importOriginal) => ({
 }));
 vi.mock("../../utils/backend-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/backend-agent")>()),
+  claudeHooksStatus: vi.fn(async () => ({ state: "absent", path: "/h/settings.json", planned: {} })),
   agentPermissionsAttach: vi.fn(async () => {}),
   agentPermissionsDetach: vi.fn(async () => {}),
   agentPermissionsDetachOnUnload: vi.fn(() => true),
@@ -120,6 +141,7 @@ import {
   snapshotRestoreAsWorktree,
   terminalOpen,
   watchRepoStart,
+  watchRepoStop,
   worktreeGuard,
   worktreeHooksTrust,
   worktreeRemove,
@@ -131,6 +153,7 @@ import {
 import { tasksSync, type TaskEntry } from "../../utils/backend-tasks";
 import { __resetTaskModesForTests } from "../useTaskMode";
 import { IS_MAC } from "../../utils/platform";
+import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
 
 const X = "/r1.worktrees/fix";
@@ -191,6 +214,9 @@ beforeEach(() => {
   fakeFiles.mounts = [];
   fakeFiles.tabs = {};
   fakeFiles.closed = [];
+  fakeFiles.dirty = {};
+  fakeFiles.watchers = [];
+  fakeFiles.catchUps = [];
   menu.actions = null;
   permEmit = null;
   __resetForTests();
@@ -257,6 +283,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useSettings().settings.value.liveRepoWatcher = true;
   app?.unmount();
   app = null;
   container?.remove();
@@ -305,7 +332,7 @@ const closeKey = (): KeyboardEventInit => ({ key: "w", metaKey: true, ctrlKey: t
 const modeChord = (digit: 1 | 2): KeyboardEventInit =>
   IS_MAC
     ? { key: String(digit), code: `Digit${digit}`, ctrlKey: true, metaKey: true }
-    : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, altKey: true };
+    : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, shiftKey: true };
 
 describe("WorkspaceShell — Session | Files modes", () => {
   it("shows a Session | Files radio group, Session checked", async () => {
@@ -525,12 +552,239 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await vi.waitFor(() => expect(last(starts())).toBe("/r1"), { timeout: 5000 });
   });
 
-  it("hands one shared watcher to every FilesMode", async () => {
+  it("hands the shell's one watcher to every FilesMode", async () => {
     await mountShell();
     await choose("files");
     useTasks().select(X);
     await settle();
     await choose("files");
     expect(fakeFiles.mounts).toHaveLength(2);
+    const [first, second] = fakeFiles.watchers as Array<{ on: (k: string[], h: (ev: unknown) => void) => () => void } | null>;
+    expect(first).not.toBeNull();
+    expect(second).toBe(first);
+    // It is the shell's: the events of the watch it started reach a handler registered on it.
+    await vi.waitFor(() => expect(watchRepoStart).toHaveBeenCalled(), { timeout: 5000 });
+    const seen = vi.fn();
+    first!.on(["worktree"], seen);
+    const dispatch = vi.mocked(watchRepoStart).mock.calls.slice(-1)[0][1] as (ev: unknown) => void;
+    dispatch({ kinds: ["worktree"], paths: ["a.ts"], truncated: false });
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("a restarted watch catches the Files mode on screen up; Session mode needs none", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    // First use: a FilesMode loads everything at mount, no catch-up is due.
+    await choose("files");
+    await settle();
+    fakeFiles.catchUps = [];
+    await choose("session");
+    await settle();
+    expect(fakeFiles.catchUps).toEqual([]);
+    // Back: the watch moves to the task's folder, and once it is up the mounted FilesMode reads again.
+    await choose("files");
+    await vi.waitFor(() => expect(fakeFiles.catchUps).toEqual([X]), { timeout: 5000 });
+  });
+
+  it("with the live watcher setting off, Files mode watches nothing", async () => {
+    await mountShell();
+    await choose("files");
+    await vi.waitFor(() => expect(watchRepoStart).toHaveBeenCalled(), { timeout: 5000 });
+    vi.mocked(watchRepoStart).mockClear();
+    vi.mocked(watchRepoStop).mockClear();
+    useSettings().settings.value.liveRepoWatcher = false;
+    await settle();
+    await vi.waitFor(() => expect(watchRepoStop).toHaveBeenCalled(), { timeout: 5000 });
+    await choose("session");
+    await choose("files");
+    expect(watchRepoStart).not.toHaveBeenCalled();
+  });
+
+  it("Go to tab from the Requests panel switches back to Session", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await settle();
+    const [asker] = sessions.tabsFor(X);
+    await vi.waitFor(() => expect(permEmit).not.toBeNull(), { timeout: 5000 });
+    permEmit!({
+      kind: "added",
+      request: {
+        requestId: "b".repeat(32),
+        sessionId: asker.sessionId,
+        toolName: "Bash",
+        summary: { text: "ls", detail: null, lineCount: null, truncated: false },
+        receivedAt: 1,
+      },
+    });
+    await settle();
+    await choose("files");
+    container.querySelector<HTMLElement>("[data-requests-toggle]")!.click();
+    await settle();
+    container.querySelector<HTMLElement>(".ws-requests__go")!.click();
+    await settle();
+    expect(selectedMode()).toBe("session");
+    expect(stubShown(X)).toBe("false");
+  });
+
+  it("a card in Files mode names the tab that asked; in Session it is above that tab and says nothing", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await settle();
+    const [asker] = sessions.tabsFor(X);
+    await vi.waitFor(() => expect(permEmit).not.toBeNull(), { timeout: 5000 });
+    permEmit!({
+      kind: "added",
+      request: {
+        requestId: "c".repeat(32),
+        sessionId: asker.sessionId,
+        toolName: "Bash",
+        summary: { text: "ls", detail: null, lineCount: null, truncated: false },
+        receivedAt: 1,
+      },
+    });
+    await settle();
+    expect(container.querySelectorAll(".ws-perm")).toHaveLength(1);
+    expect(container.querySelector(".ws-perm__tab")).toBeNull();
+    await choose("files");
+    expect(container.querySelector(".ws-perm__tab")?.textContent).toBe(tw("perm.inTab", asker.title));
+  });
+
+  it("the Claude Code hooks banner speaks of the shell tab: Session mode only", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "shell" });
+    sessions.tabsFor(X)[0].agentSeen = "claude";
+    await settle();
+    await vi.waitFor(() => expect(container.querySelector(".ws-hooks")).not.toBeNull(), { timeout: 5000 });
+    await choose("files");
+    expect(container.querySelector(".ws-hooks")).toBeNull();
+    await choose("session");
+    expect(container.querySelector(".ws-hooks")).not.toBeNull();
+  });
+
+  describe("Cmd+W and the file tabs", () => {
+    async function inFiles(tabs: number, dirty = false) {
+      await mountShell();
+      useTasks().select(X);
+      await settle();
+      await choose("files");
+      fakeFiles.tabs[X] = tabs;
+      fakeFiles.dirty[X] = dirty;
+    }
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    const dialogButton = (cls: string) => document.querySelector<HTMLElement>(`[role=alertdialog] .${cls}`)!;
+
+    it("a dirty tab asks first; the danger button closes it", async () => {
+      await inFiles(2, true);
+      key(closeKey());
+      await settle();
+      expect(dialog()?.textContent).toContain(tw("closeFileMessage", "main.ts"));
+      expect(dialog()?.textContent).toContain(tw("closeFileConfirm"));
+      expect(fakeFiles.tabs[X]).toBe(2);
+      dialogButton("bm-btn--danger").click();
+      await settle();
+      expect(fakeFiles.tabs[X]).toBe(1);
+      expect(dialog()).toBeNull();
+    });
+
+    it("cancelling keeps the dirty tab", async () => {
+      await inFiles(2, true);
+      menu.actions!.closeTab();
+      await settle();
+      expect(dialog()).not.toBeNull();
+      dialogButton("bm-btn--ghost").click();
+      await settle();
+      expect(fakeFiles.tabs[X]).toBe(2);
+      expect(fakeFiles.closed).toEqual([]);
+      expect(dialog()).toBeNull();
+    });
+
+    it("with a dialog open, the key and the menu's Close tab close no file tab", async () => {
+      await inFiles(3);
+      const dlg = document.createElement("div");
+      dlg.setAttribute("role", "dialog");
+      document.body.appendChild(dlg);
+      const ev = key(closeKey());
+      menu.actions!.closeTab();
+      await settle();
+      expect(ev.defaultPrevented).toBe(true);
+      expect(fakeFiles.tabs[X]).toBe(3);
+      dlg.remove();
+      menu.actions!.closeTab();
+      expect(fakeFiles.tabs[X]).toBe(2);
+    });
+
+    it("a held Cmd+W closes one file tab", async () => {
+      await inFiles(3);
+      key(closeKey());
+      key({ ...closeKey(), repeat: true });
+      key({ ...closeKey(), repeat: true });
+      expect(fakeFiles.tabs[X]).toBe(2);
+    });
+  });
+
+  it("a task that leaves the list and comes back opens in Session with no Files mode mounted", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("files");
+    expect(fakeFiles.mounts).toEqual([X]);
+    // The worktree is removed behind the app's back, then made again at the same path.
+    listings["/r1"] = [entry("/r1", "main", true)];
+    registry = [task("t0", "/r1")];
+    owned = [];
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(stubs()).toHaveLength(0), { timeout: 5000 });
+    listings["/r1"] = [entry("/r1", "main", true), entry(X, "task/fix", false)];
+    registry = [task("t0", "/r1"), task("t2", X, { name: "Fix again" })];
+    owned = [X];
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(row(X)).not.toBeNull(), { timeout: 5000 });
+    useTasks().select(X);
+    await settle();
+    expect(selectedMode()).toBe("session");
+    expect(stubs()).toHaveLength(0);
+    expect(fakeFiles.mounts).toEqual([X]);
+  });
+
+  it("the mode bar: arrows move, Home and End jump, modified arrows are left alone; the terminal does not take the focus back", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+    await choose("files");
+    const press = (init: KeyboardEventInit) => {
+      const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      radio(selectedMode() === "files" ? "files" : "session").dispatchEvent(ev);
+      return ev;
+    };
+    for (const mod of [{ altKey: true }, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      const ev = press({ key: "ArrowLeft", ...mod });
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    await settle();
+    expect(selectedMode()).toBe("files");
+    radio("files").focus();
+    press({ key: "ArrowLeft" });
+    await settle();
+    expect(selectedMode()).toBe("session");
+    expect(document.activeElement).toBe(radio("session"));
+    press({ key: "End" });
+    await settle();
+    expect(selectedMode()).toBe("files");
+    expect(document.activeElement).toBe(radio("files"));
+    press({ key: "Home" });
+    await settle();
+    expect(selectedMode()).toBe("session");
+    expect(document.activeElement).toBe(radio("session"));
   });
 });

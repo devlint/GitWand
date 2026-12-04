@@ -24,7 +24,10 @@ interface Reg {
   off: (() => void) | null;
 }
 
-export function useGatedWatcher(source: Readonly<Ref<TreeWatcher | null>>, active: Readonly<Ref<boolean>>): TreeWatcher {
+export function useGatedWatcher(
+  source: Readonly<Ref<TreeWatcher | null>>,
+  active: Readonly<Ref<boolean>>,
+): TreeWatcher & { catchUp(): void } {
   const regs = new Set<Reg>();
 
   function subscribe(reg: Reg, w: TreeWatcher | null) {
@@ -35,8 +38,7 @@ export function useGatedWatcher(source: Readonly<Ref<TreeWatcher | null>>, activ
   const stopSource = watch(source, (w) => {
     for (const reg of regs) subscribe(reg, w);
   });
-  const stopActive = watch(active, (now, before) => {
-    if (!now || before) return;
+  function catchUp() {
     for (const reg of [...regs]) {
       if (!regs.has(reg)) continue; // unsubscribed by an earlier handler
       try {
@@ -46,6 +48,9 @@ export function useGatedWatcher(source: Readonly<Ref<TreeWatcher | null>>, activ
         console.error("[useGatedWatcher] catch-up handler failed", err);
       }
     }
+  }
+  const stopActive = watch(active, (now, before) => {
+    if (now && !before) catchUp();
   });
 
   if (getCurrentScope()) {
@@ -58,6 +63,10 @@ export function useGatedWatcher(source: Readonly<Ref<TreeWatcher | null>>, activ
   }
 
   return {
+    /** Read everything again now (a new watch is up: events in between were missed). Only while active. */
+    catchUp() {
+      if (active.value) catchUp();
+    },
     on(kinds, handler) {
       const reg: Reg = { kinds, handler, off: null };
       regs.add(reg);

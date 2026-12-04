@@ -16,17 +16,20 @@ export function resolveTaskShortcut(e: KeyLike, isMac: boolean): "next" | "prev"
   return null;
 }
 
-type ModeKeyLike = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+type ModeKeyLike = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> &
+  Partial<Pick<KeyboardEvent, "getModifierState">>;
 
 /**
- * The mode chord: Ctrl+Cmd+1 / 2 on macOS, Ctrl+Alt+1 / 2 elsewhere. Matched
- * on `code` (the physical key: Alt changes `key` on macOS). Plain Cmd/Ctrl+1-9
- * stay the terminal's (and the file tabs') tab switch.
+ * The mode chord: Ctrl+Cmd+1 / 2 on macOS, Ctrl+Shift+1 / 2 elsewhere. Matched
+ * on `code` (the physical key: Alt changes `key` on macOS). Not Ctrl+Alt on
+ * Windows / Linux: that is AltGr, which types `~` (AZERTY AltGr+2, Czech AltGr+1)
+ * or `²` (German), so the chord refuses Alt and a live AltGraph state. Plain
+ * Cmd/Ctrl+1-9 stay the terminal's (and the file tabs') tab switch.
  */
 export function resolveModeShortcut(e: ModeKeyLike, isMac: boolean): "mode-session" | "mode-files" | null {
   const chord = isMac
     ? e.ctrlKey && e.metaKey && !e.altKey && !e.shiftKey
-    : e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey;
+    : e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && !e.getModifierState?.("AltGraph");
   if (!chord) return null;
   if (e.code === "Digit1") return "mode-session";
   if (e.code === "Digit2") return "mode-files";
@@ -54,6 +57,11 @@ export function adjacentTask(groups: TaskGroup[], selected: TaskRowRef | null, d
   return rows[(i + step + rows.length) % rows.length];
 }
 
+/** BaseModal renders role="dialog" (or "alertdialog" through its `role` prop). */
+export function dialogOpen(): boolean {
+  return typeof document !== "undefined" && document.querySelector("[role=dialog], [role=alertdialog]") !== null;
+}
+
 /** A menu "Close tab" this soon after the keymap closed one is the same key press. */
 export const CLOSE_TAB_DEDUPE_MS = 250;
 
@@ -64,13 +72,15 @@ export const CLOSE_TAB_DEDUPE_MS = 250;
  * `preventDefault` is expected to keep the key from the menu (the classic
  * interface relies on the same); should one press reach both anyway, the
  * key handler runs first and the menu call that follows within
- * CLOSE_TAB_DEDUPE_MS is ignored, once. Key presses are never dropped: two
+ * CLOSE_TAB_DEDUPE_MS is ignored, once. The menu's close also does nothing
+ * while a dialog is open. Key presses are never dropped: two
  * quick presses, or a held key's repeats, each close a tab.
  */
 export function createCloseTab(
   focused: () => boolean,
   close: () => void,
   now: () => number = () => performance.now(),
+  blocked: () => boolean = dialogOpen,
 ): { fromKey(): void; fromMenu(): void } {
   let keyAt = -Infinity;
   return {
@@ -84,6 +94,9 @@ export function createCloseTab(
         keyAt = -Infinity; // the menu echo of that press, absorbed once
         return;
       }
+      // The keymap refuses under a dialog; the menu, which has no key to
+      // look at, must too (a file tab would close behind it).
+      if (blocked()) return;
       if (focused()) close();
     },
   };
@@ -93,7 +106,7 @@ export function createCloseTab(
 export function useWorkspaceKeymap(handlers: {
   task(dir: "next" | "prev"): void;
   terminal(action: Exclude<TerminalShortcut, null>): void;
-  /** Ctrl+Cmd+1/2 (Ctrl+Alt+1/2): switch the selected task's mode. */
+  /** Ctrl+Cmd+1/2 (Ctrl+Shift+1/2): switch the selected task's mode. */
   mode(mode: "session" | "files"): void;
   /** The selected task shows Files mode: Cmd+W then belongs to its file tabs, never a terminal's. */
   filesShown(): boolean;
@@ -111,8 +124,7 @@ export function useWorkspaceKeymap(handlers: {
     // active file tab; it does nothing otherwise.
     const isClose = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w";
     if (isClose) e.preventDefault();
-    // BaseModal renders role="dialog" (or "alertdialog" through its `role` prop).
-    if (document.querySelector("[role=dialog], [role=alertdialog]")) return;
+    if (dialogOpen()) return;
     // Before the terminal shortcuts: Ctrl+Cmd+1 also reads as Cmd+1 there.
     const mode = resolveModeShortcut(e, IS_MAC);
     if (mode) {
@@ -126,7 +138,8 @@ export function useWorkspaceKeymap(handlers: {
       // never reaches FilesMode's own keydown (which forwards Cmd+W to the
       // editor area), so one press closes exactly one file tab.
       e.stopPropagation();
-      handlers.closeFile();
+      // A held key repeats: one press closes one tab, not all of them.
+      if (!e.repeat) handlers.closeFile();
       return;
     }
     const dir = resolveTaskShortcut(e, IS_MAC);

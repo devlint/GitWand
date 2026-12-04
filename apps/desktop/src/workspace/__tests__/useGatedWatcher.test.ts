@@ -48,6 +48,20 @@ describe("useGatedWatcher", () => {
     scope.stop();
   });
 
+  it("catchUp_gives_every_handler_one_truncated_event_on_demand, only while active", () => {
+    const src = fakeWatcher();
+    const active = ref(true);
+    const scope = effectScope();
+    const gated = scope.run(() => useGatedWatcher(ref(src.watcher), active))!;
+    const seen: RepoChangeEvent[] = [];
+    gated.on(["worktree", "refs"], (ev) => seen.push(ev));
+    gated.catchUp();
+    expect(seen).toEqual([{ kinds: ["worktree", "refs"], paths: [], truncated: true }]);
+    active.value = false;
+    gated.catchUp();
+    expect(seen).toHaveLength(1);
+  });
+
   it("follows_the_source_and_lets_everything_go_on_dispose", async () => {
     const first = fakeWatcher();
     const second = fakeWatcher();

@@ -163,6 +163,9 @@ watch(shown, (now) => {
   reloadPaths = new Set();
 });
 onBeforeUnmount(() => {
+  // Mounted once per listed task and unmounted only when it leaves the list
+  // (or the shell goes): its tabs go with it, a task later at the same path starts empty.
+  explorer.disposeRepo(props.taskPath);
   offReload();
   if (reloadTimer !== null) clearTimeout(reloadTimer);
 });
@@ -173,6 +176,19 @@ defineExpose({
     if (explorer.tabsFor(props.taskPath).length === 0) return false;
     editor.value?.closeActiveTab();
     return true;
+  },
+  /** A new watch is up: read the changes, status, tree and clean tabs again (nothing while hidden). */
+  catchUp(): void {
+    gatedWatcher.catchUp();
+  },
+  /** Close a tab whatever its state: the host asked the user first (`request-close-tab`). No-op when it is gone. */
+  forceCloseTab(tabId: number): void {
+    explorer.closeTab(props.taskPath, tabId);
+  },
+  /** A tab's file name, for the host's question; "" for a tab that is gone. */
+  tabName(tabId: number): string {
+    const tab = explorer.tabsFor(props.taskPath).find((x) => x.id === tabId);
+    return tab ? (tab.path.split(/[\\/]/).filter(Boolean).pop() ?? tab.path) : "";
   },
   /** Tabs with unsaved edits. */
   dirtyCount(): number {

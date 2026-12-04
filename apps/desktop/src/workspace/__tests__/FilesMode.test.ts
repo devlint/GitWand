@@ -144,6 +144,7 @@ function fakeWatcher() {
 let app: App | null = null;
 let host: HTMLElement;
 let editorRef: InstanceType<typeof FilesMode> | null = null;
+let requested: number[] = [];
 
 async function settle(rounds = 15) {
   for (let i = 0; i < rounds; i++) {
@@ -157,6 +158,7 @@ type FakeWatcher = ReturnType<typeof fakeWatcher>;
 let hostProps: { shown: boolean; watcher: FakeWatcher | null };
 
 async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher()) {
+  requested = [];
   hostProps = reactive({ shown, watcher }) as typeof hostProps;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -170,6 +172,7 @@ async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher
           taskPath: TASK,
           shown: hostProps.shown,
           watcher: hostProps.watcher,
+          onRequestCloseTab: (id: number) => requested.push(id),
         }),
     }),
   );
@@ -359,6 +362,49 @@ describe("FilesMode", () => {
     await openFromList("a.ts");
     expect(editorRef!.closeActiveTab()).toBe(true);
     await settle();
+    expect(tabs()).toHaveLength(0);
+  });
+
+  it("a_dirty_tab_asks_the_host_to_close_and_forceCloseTab_closes_it_for_good", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    const tab = tabs()[0]!;
+    useFileExplorer().updateContent(TASK, tab.id, "unsaved\n");
+    await settle();
+    expect(editorRef!.closeActiveTab()).toBe(true);
+    await settle();
+    // Not closed: the host is asked (it confirms, then forces).
+    expect(tabs()).toHaveLength(1);
+    expect(requested).toEqual([tab.id]);
+    expect(editorRef!.tabName(tab.id)).toBe("a.ts");
+    expect(editorRef!.tabName(999)).toBe("");
+    editorRef!.forceCloseTab(tab.id);
+    await settle();
+    expect(tabs()).toHaveLength(0);
+    // A tab that is gone: nothing to do.
+    editorRef!.forceCloseTab(tab.id);
+  });
+
+  it("catchUp_reads_everything_again_while_shown_and_not_while_hidden", async () => {
+    await mountMode();
+    vi.mocked(getGitStatus).mockClear();
+    editorRef!.catchUp();
+    await afterDebounce();
+    expect(getGitStatus).toHaveBeenCalledTimes(1);
+    hostProps.shown = false;
+    await settle();
+    vi.mocked(getGitStatus).mockClear();
+    editorRef!.catchUp();
+    await afterDebounce();
+    expect(getGitStatus).not.toHaveBeenCalled();
+  });
+
+  it("unmounting_lets_go_of_the_tabs_of_a_task_that_left", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    expect(tabs()).toHaveLength(1);
+    app!.unmount();
+    app = null;
     expect(tabs()).toHaveLength(0);
   });
 

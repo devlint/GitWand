@@ -157,7 +157,7 @@
 
 **Interfaces:**
 - Consumes: Task 6 `FilesMode` (lazy) and its exposed methods.
-- Produces: `type TaskMode = "session" | "files"`; `modeOf(path): TaskMode` / `setMode(path, mode)` (in-memory `Map`, default `session`); keymap action `"mode-session" | "mode-files"` on **`Ctrl+Cmd+1` / `Ctrl+Cmd+2`** on macOS and **`Ctrl+Alt+1` / `Ctrl+Alt+2`** elsewhere, matched on `e.code` (`Digit1`, `Digit2`).
+- Produces: `type TaskMode = "session" | "files"`; `modeOf(path): TaskMode` / `setMode(path, mode)` (in-memory `Map`, default `session`); keymap action `"mode-session" | "mode-files"` on **`Ctrl+Cmd+1` / `Ctrl+Cmd+2`** on macOS and **`Ctrl+Shift+1` / `Ctrl+Shift+2`** elsewhere (not Ctrl+Alt: that is AltGr on Windows, which types `~` on AZERTY / Czech and `²` on German; the chord also refuses `getModifierState("AltGraph")`), matched on `e.code` (`Digit1`, `Digit2`).
 
 - [ ] **Step 1: Write the failing tests:** keymap resolves the four combos and nothing for plain `Cmd+1–9`; `WorkspaceFilesMode.test.ts` — `mode_is_remembered_per_task`, `new_task_opens_in_session`, `switching_tasks_keeps_each_tasks_file_tabs`, `terminals_stay_mounted_in_files_mode` (the `TerminalSurface` is not unmounted), `cmd_w_closes_file_tab_in_files_mode` (window listener **and** the menu's Close tab; terminal tab count unchanged), `cmd_w_with_no_file_tab_does_nothing_in_files_mode`, `permission_cards_show_in_files_mode_for_any_tab_of_the_task`, `watcher_follows_task_path_in_files_mode_and_head_refresh_still_runs`.
 - [ ] **Step 2: Run** them — FAIL.

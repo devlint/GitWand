@@ -58,6 +58,13 @@ describe("PermissionCard", () => {
     expect(host.querySelector("pre")?.textContent).toBe("rm -rf build");
   });
 
+  it("names the tab that asked when given its label, and says nothing without one", () => {
+    const { host, state } = render({ request: request(), tabLabel: "Claude Code" });
+    expect(host.querySelector(".ws-perm__tab")?.textContent).toBe(tw("perm.inTab", "Claude Code"));
+    state.tabLabel = undefined;
+    return nextTick().then(() => expect(host.querySelector(".ws-perm__tab")).toBeNull());
+  });
+
   it("Allow emits answer(allow)", () => {
     const { host, answers } = ready({ request: request() });
     button(host, tw("perm.allow"))!.click();

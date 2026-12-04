@@ -54,7 +54,7 @@ import { useWaitingFirst } from "./useWaitingFirst";
 import { samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
-import { modeOf, setMode, type TaskMode } from "./useTaskMode";
+import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
 const emit = defineEmits<{ ready: [] }>();
@@ -134,12 +134,17 @@ const MODES: readonly TaskMode[] = ["session", "files"];
 function chooseMode(mode: TaskMode) {
   if (selectedPath.value !== null) setMode(selectedPath.value, mode);
 }
-/** Arrow keys move between the two modes, as in any radio group. */
+/** Arrow keys move between the two modes, Home / End jump to an end, as in any radio group. */
 function onModeKeydown(e: KeyboardEvent) {
-  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-  if (step === 0) return;
+  if (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
+  const i = MODES.indexOf(selectedMode.value);
+  let next: TaskMode;
+  if (e.key === "ArrowRight" || e.key === "ArrowDown") next = MODES[(i + 1) % MODES.length];
+  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = MODES[(i - 1 + MODES.length) % MODES.length];
+  else if (e.key === "Home") next = MODES[0];
+  else if (e.key === "End") next = MODES[MODES.length - 1];
+  else return;
   e.preventDefault();
-  const next = MODES[(MODES.indexOf(selectedMode.value) + step + MODES.length) % MODES.length];
   chooseMode(next);
   void nextTick(() => document.querySelector<HTMLElement>(`.ws-mode[data-mode="${next}"]`)?.focus());
 }
@@ -157,7 +162,19 @@ watch(
   { immediate: true },
 );
 const filesPaths = computed(() => taskPaths.value.filter((p) => filesSeen.value.has(p)));
-type FilesModeHandle = { closeActiveTab(): boolean; dirtyCount(): number };
+// A task that leaves the list lets go of its mode and of its Files mode: a new
+// task at the same path (or a restored one) opens in Session, nothing mounted.
+watch(taskPaths, (paths) => {
+  forgetTaskModesExcept(paths);
+  if ([...filesSeen.value].some((p) => !paths.includes(p))) filesSeen.value = new Set([...filesSeen.value].filter((p) => paths.includes(p)));
+});
+type FilesModeHandle = {
+  closeActiveTab(): boolean;
+  dirtyCount(): number;
+  forceCloseTab(tabId: number): void;
+  tabName(tabId: number): string;
+  catchUp(): void;
+};
 const filesModes = new Map<string, FilesModeHandle>();
 function setFilesRef(path: string, el: unknown) {
   if (el) filesModes.set(path, el as FilesModeHandle);
@@ -246,6 +263,11 @@ function agentNameOf(r: PendingRequest): string {
   const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
   return name ? name() : tw("perm.agent");
 }
+/** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
+function tabLabelOf(r: PendingRequest): string | undefined {
+  const tab = r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId);
+  return tab?.title || undefined;
+}
 const perm = usePermissionUi({
   store: permissions,
   groups: () => groups.value,
@@ -306,13 +328,20 @@ watch(
       const active = sessions.activeTabId(path);
       if (active !== null) sessions.markRead(path, active);
     }
-    // The classic setting that turns the live watcher off applies here too.
+    // The classic setting that turns the live watcher off applies here too:
+    // Files mode then refreshes only when shown and on window focus.
     // Files mode reads the task's own folder (a linked worktree's writes are
-    // seen there); Session keeps the repository.
-    repoWatcher.setFolderPath(live ? (mode === "files" && path !== null ? path : repoPath) : null);
+    // seen there); Session keeps the repository (watchedFolderFor).
+    repoWatcher.setFolderPath(watchedFolderFor(live, mode, path, repoPath));
   },
   { immediate: true },
 );
+
+// A restarted watch (mode or task changed) misses what happened before it was
+// up: once it is, the Files mode on screen reads everything again.
+watch(repoWatcher.healthy, (up) => {
+  if (up && filesShown()) filesModes.get(selectedPath.value!)?.catchUp();
+});
 
 // Output in a task's terminal may have changed its worktree list (a branch
 // switch, a worktree added): refresh the repositories that list it.
@@ -337,6 +366,19 @@ const closeTab = createCloseTab(
     else dispatchTerminalShortcut("close", selectedPath.value, () => {});
   },
 );
+
+/** A dirty file tab's close (Cmd+W, the tab's x): asked here, with the shell's own dialog. */
+async function onRequestCloseTab(path: string, tabId: number) {
+  const files = filesModes.get(path);
+  if (!files) return;
+  const ok = await confirm({
+    title: tw("closeFileConfirm"),
+    message: tw("closeFileMessage", files.tabName(tabId)),
+    confirmLabel: tw("closeFileLabel"),
+    danger: true,
+  });
+  if (ok) filesModes.get(path)?.forceCloseTab(tabId);
+}
 
 useWorkspaceKeymap({
   task(dir) {
@@ -780,7 +822,7 @@ async function backToClassic() {
       <template v-else>
         <header class="ws-centre__head">
           <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
-          <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" @keydown="onModeKeydown">
+          <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
             <button
               v-for="m in MODES"
               :key="m"
@@ -796,7 +838,7 @@ async function backToClassic() {
           </div>
         </header>
         <ClaudeHooksBanner
-          v-if="showHooksBanner && hooksConsent.status.value"
+          v-if="sessionShown && showHooksBanner && hooksConsent.status.value"
           :status="hooksConsent.status.value"
           :error="hooksConsent.error.value"
           :busy="hooksConsent.busy.value"
@@ -813,6 +855,7 @@ async function backToClassic() {
             :request="r"
             :position="i"
             :agent-name="agentNameOf(r)"
+            :tab-label="sessionShown ? undefined : tabLabelOf(r)"
             :busy="permAnswers.busy.value.has(r.requestId)"
             :stale="permAnswers.stale.value.has(r.requestId)"
             @answer="(decision, reason) => void perm.send(r, decision, reason)"
@@ -843,6 +886,7 @@ async function backToClassic() {
           :task-path="path"
           :shown="path === selectedPath && selectedMode === 'files'"
           :watcher="repoWatcher"
+          @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
         />
       </template>
       <RequestsPanel
