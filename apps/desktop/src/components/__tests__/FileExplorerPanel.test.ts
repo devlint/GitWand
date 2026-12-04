@@ -371,6 +371,31 @@ describe("FileExplorerPanel — editor wiring", () => {
     expect(after.view.state.facet(libs.EditorView.editable), "now unlocked").toBe(true);
   });
 
+  it("a repo with no tab shows a disabled Edit, and its first file opens locked", async () => {
+    const { state } = mountPanel();
+    await openTab("a.ts");
+    const button = (title: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".fe__action-btn")).find((b) => b.title === title);
+    button(en.files.toolbarEdit)!.click(); // unlocked: the button now reads Lock
+    await settle(5);
+    expect(button(en.files.toolbarLock)).toBeTruthy();
+
+    state.repoPath = OTHER; // no tab there
+    await settle(5);
+    expect(button(en.files.toolbarLock), "nothing to lock without a tab").toBeUndefined();
+    expect(button(en.files.toolbarEdit)?.disabled).toBe(true);
+    expect(button(en.files.toolbarUndo)?.disabled).toBe(true);
+
+    await useFileExplorer().openTab(OTHER, OTHER, "b.ts", true);
+    await loadCodeMirror();
+    await detectLanguageExtension("b.ts");
+    for (let i = 0; i < 200 && !editorDoc()?.includes("const b = 2;"); i++) await settle(1);
+    expect(editorDoc()).toContain("const b = 2;");
+    const { libs, view } = await liveView();
+    expect(view.state.facet(libs.EditorView.editable), "opens locked, as Edit said").toBe(false);
+    expect(button(en.files.toolbarEdit)?.disabled).toBe(false);
+  });
+
   it("a theme swap keeps the document and does not throw", async () => {
     // New in v3.11: the editor used to be oneDark regardless of app theme.
     mountPanel();

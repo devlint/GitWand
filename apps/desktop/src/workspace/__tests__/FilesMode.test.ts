@@ -1250,6 +1250,7 @@ describe("FilesMode", () => {
     radio(en.filesView.viewFile).click();
     await settle();
     expect(editButton()?.disabled).toBe(false);
+    expect(host.querySelector(".cm-content")?.getAttribute("contenteditable")).toBe("false");
   });
 
 });

@@ -147,7 +147,7 @@ const activeDeleted = computed(
 // would recreate a file the task deleted (an open tab whose file the agent
 // deletes keeps its buffer, see `reloadCleanTabs`). With no tab open nothing is
 // editable: the toolbar then offers Edit, not Lock (Undo is off too, see the toolbar),
-// and closing the last tab locks again (see the per-store tab watcher below).
+// and the next tab opened there opens locked (see the per-store tab watcher below).
 const editable = computed(() => !editLocked.value && !activeDeleted.value && !!activeTab.value);
 
 const cm = useCodeMirror({ host: editorHost, editable });
@@ -353,8 +353,9 @@ function toggleLock() {
 function onUndo() {
   const libs = peekCodeMirror();
   // Gated on the lock, not on deletion: on a file the task deleted, undoing the
-  // user's edits is the way back to a clean tab (undo cannot save). With no tab
-  // the view still holds the closed tab's state: nothing to undo.
+  // user's edits is the way back to a clean tab (undo cannot save). With no
+  // active tab the view holds a tab that is not shown (closed, or another
+  // store's): nothing to undo. The toolbar's Undo is disabled then too.
   if (editLocked.value || !activeTab.value || editorPending.value || !cm.view.value || !libs) return;
   libs.undo(cm.view.value); // dispatches internally; the existing updateListener
   // (see updateListenerFor) picks up the resulting docChanged transaction
@@ -676,10 +677,10 @@ watch(
   ([repo, ids], [oldRepo, oldIds]) => {
     if (repo !== oldRepo) return;
     for (const id of oldIds) if (!ids.includes(id)) tabViews.delete(`${repo}::${id}`);
-    // The last tab of this store closed: lock again, so the disabled Edit the
-    // toolbar shows matches the next file, which opens locked. A switch to a
-    // store with no tab keeps the lock as it was (it is not a close).
-    if (ids.length === 0 && oldIds.length > 0) editLocked.value = true;
+    // A store with no tab shows a disabled Edit (`editable` needs a tab), so the
+    // first tab opened into it opens locked, as Edit said: whether the store was
+    // emptied by a close or was already empty when the area switched to it.
+    if (ids.length > 0 && oldIds.length === 0) editLocked.value = true;
   },
 );
 
