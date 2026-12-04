@@ -179,6 +179,8 @@
 
 **Files:** `ROADMAP.md` (fifth slice paragraph under v4.0.0, like the fourth; "Three modes for a task": Files done), `CHANGELOG.md` (Unreleased).
 
+Note (maintainer's decision, Task 7 review): the classic interface now asks before the Settings switch to the workspace reloads over unsaved file tabs (`useWorkspacePreviewRow.ts`, `useFileExplorer().unsavedCount()`); it used to drop them silently. This is the one classic behaviour change of the slice: give it its own CHANGELOG line (Fixed).
+
 Note: the checkout's `ROADMAP.md` has the maintainer's uncommitted edits; edit the worktree's copy only and report the paragraph so it can be re-applied at merge.
 
 - [ ] **Step 1:** `cd apps/desktop && pnpm build && pnpm bundle-check` — record main and total; on failure stop and report (Global Constraints).
