@@ -194,11 +194,15 @@ const BUDGETS = {
   //   the 30 workspace strings in the 5 lazy dictionaries (+6 KB) and the lazy
   //   FilesMode chunk once mounted (measured 5034 with it); raised once for
   //   Tasks 6 and 7 with the maintainer's approval. Ask again beyond it.
+  //   2026-12-04 (v4 Files mode, mode bar) 5046 KB — Task 7 imports FilesMode
+  //   for the first time, so its lazy chunks and FileEditorArea's enter the
+  //   build: measured 5040. Raised with the maintainer's approval for Tasks 7
+  //   and 8 (about 6 KB for Task 8's dialogs). Ask again beyond it.
   //
-  // Kept at 5034. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5046. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_034,
+  total_max_kb: 5_046,
 };
 
 if (!safeStatDir(DIST)) {
