@@ -797,8 +797,9 @@ async function markIfChangedOnDisk(cwd: string, tab: FileTab): Promise<boolean> 
   return differs;
 }
 
+/** Files mode only, like `activeDeleted`: the classic explorer may save a deleted file back. */
 function fileGone(path: string): boolean {
-  return props.taskChanges?.of(path)?.deleted === true || props.statusOf(path)?.deletedOnDisk === true;
+  return props.taskChanges?.of(path)?.deleted === true || (props.taskChanges !== undefined && props.statusOf(path)?.deletedOnDisk === true);
 }
 watch(
   () => (activeTab.value?.binary && activeDeleted.value ? activeTab.value.id : null),

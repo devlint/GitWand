@@ -29,6 +29,7 @@ vi.mock("../../utils/backend", async (importOriginal) => ({
 
 import FileEditorArea from "../FileEditorArea.vue";
 import { useFileExplorer } from "../../composables/useFileExplorer";
+import { writeFile } from "../../utils/backend";
 
 const STORE = "/task";
 const MODIFIED: FileStatusInfo = {
@@ -173,5 +174,19 @@ describe("FileEditorArea", () => {
     await settle();
     const paths = m.events.filter(([n]) => n === "active-path").map(([, p]) => p);
     expect(paths[paths.length - 1]).toBe("a.ts");
+  });
+
+  it("classic_save_recreates_a_file_deleted_on_disk_from_the_buffer", async () => {
+    const m = mountArea();
+    await m.area().openPath("a.ts", true);
+    await settle();
+    const tab = useFileExplorer().tabsFor(STORE)[0]!;
+    useFileExplorer().updateContent(STORE, tab.id, "kept in the buffer\n");
+    m.state.status = { ...MODIFIED, status: "deleted", deletedOnDisk: true };
+    await settle();
+    vi.mocked(writeFile).mockClear();
+    [...container.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarSave)!.click();
+    await settle();
+    expect(writeFile).toHaveBeenCalledWith(STORE, "a.ts", "kept in the buffer\n");
   });
 });
