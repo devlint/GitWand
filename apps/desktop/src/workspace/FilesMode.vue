@@ -69,17 +69,30 @@ const tree = useLazyRepoTree({
   watcher: gatedWatcher,
 });
 const askConfirm = inject<((o: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>) | null>("askConfirm", null);
+// The shell's dialog holds one question at a time (a new one answers the open one "no").
+const askConfirmBusy = inject<(() => boolean) | null>("askConfirmBusy", null);
 // A dirty tab the agent rewrote: Save and "Reload" ask here (the shell's dialog).
+// `notice` and `reload` are getters, read at render: they follow the language
+// and the dictionary arriving.
 const diskChange = {
-  ask: async (kind: "overwrite" | "reload", path: string) =>
-    !!(await askConfirm?.({
+  ask: async (kind: "overwrite" | "reload", path: string) => {
+    // Another question is open: do not supersede it. Not asked means "no" (the
+    // save does not happen, the notice stays); so does no provider at all.
+    if (!askConfirm || askConfirmBusy?.()) return false;
+    return !!(await askConfirm({
       title: tw("filesModeDiskTitle"),
       message: kind === "overwrite" ? tw("filesModeOverwriteMsg", path) : tw("filesModeReloadMsg", path),
       confirmLabel: kind === "overwrite" ? tw("filesModeOverwrite") : tw("filesModeReload"),
       danger: true,
-    })),
-  notice: tw("filesModeDiskNotice"),
-  reload: tw("filesModeReload"),
+    }));
+  },
+  readFailed: (path: string, reason: string) => pushLog("error", tw("filesModeReloadFailed", path, reason)),
+  get notice() {
+    return tw("filesModeDiskNotice");
+  },
+  get reload() {
+    return tw("filesModeReload");
+  },
 };
 const taskName = computed(() => props.taskPath.split(/[\\/]/).filter(Boolean).pop() ?? props.taskPath);
 
@@ -301,7 +314,7 @@ defineExpose({
       :watcher="gatedWatcher"
       :handoffs="handoffs"
       :disk-change="diskChange"
-      :empty-hint="leftView === 'changes' ? tw('filesModeEmptyChanges') : undefined"
+      :empty-hint="leftView === 'changes' && changes?.files.length ? tw('filesModeEmptyChanges') : undefined"
       @request-close-tab="(id: number) => emit('request-close-tab', id)"
       @open-in-editor="(p: string) => emit('open-in-editor', p)"
       @active-path="onActivePath"

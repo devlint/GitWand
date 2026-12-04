@@ -99,7 +99,9 @@ import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
 import { clipboardWriteText, getGitDiff, getGitStatus, readFile, writeFile } from "../../utils/backend";
 import { useLogs } from "../../composables/useLogs";
 import { taskChanges, taskFileDiff } from "../../utils/backend-task-changes";
-import { tw } from "../../utils/workspaceStrings";
+import { tw, loadWorkspaceStrings } from "../../utils/workspaceStrings";
+import { useI18n } from "../../composables/useI18n";
+import fr from "../../locales/workspace/fr";
 import { loadCodeMirror } from "../../utils/codemirrorLibs";
 
 const TASK = "/task";
@@ -148,6 +150,7 @@ let editorRef: InstanceType<typeof FilesMode> | null = null;
 let requested: number[] = [];
 let asked: Array<{ message: string; confirmLabel?: string }> = [];
 let answer = true;
+let confirmBusy = false;
 
 async function settle(rounds = 15) {
   for (let i = 0; i < rounds; i++) {
@@ -183,6 +186,7 @@ async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher
     asked.push(o);
     return answer;
   });
+  app.provide("askConfirmBusy", () => confirmBusy);
   app.mount(host);
   await settle();
   return watcher!;
@@ -217,6 +221,7 @@ beforeEach(() => {
   vi.mocked(writeFile).mockClear();
   asked = [];
   answer = true;
+  confirmBusy = false;
 });
 
 afterEach(() => {
@@ -732,11 +737,14 @@ describe("FilesMode", () => {
     expect(host.querySelector<HTMLElement>(".fm")!.style.display).toBe("none");
   });
   describe("changed on disk", () => {
-    const notice = () => host.querySelector(".fe__notice")?.textContent ?? "";
+    // The "changed on disk" notice is the one with a Reload button (the deleted notice has none).
+    const notice = () =>
+      [...host.querySelectorAll(".fe__notice")].find((n) => n.querySelector("button"))?.textContent ?? "";
     const saveButton = () =>
       [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarSave)!;
+    let lastWatcher: FakeWatcher;
     async function dirtyThenAgentWrites(agent: string) {
-      const watcher = await mountMode();
+      const watcher = (lastWatcher = await mountMode());
       await openFromList("a.ts");
       radio(en.filesView.viewFile).click();
       await settle();
@@ -803,6 +811,106 @@ describe("FilesMode", () => {
       expect(notice()).not.toContain(tw("filesModeDiskNotice"));
       expect(asked).toEqual([]);
     });
+
+    it("the_notice_and_reload_button_follow_the_language", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      try {
+        useI18n().setLocale("fr");
+        await loadWorkspaceStrings("fr");
+        await settle();
+        expect(notice()).toContain(fr.filesModeDiskNotice);
+        const btn = [...host.querySelectorAll<HTMLButtonElement>(".fe__notice button")][0]!;
+        expect(btn.textContent).toContain(fr.filesModeReload);
+      } finally {
+        useI18n().setLocale("en");
+      }
+    });
+
+    it("a_keystroke_typed_during_the_clean_reload_read_does_not_hide_the_agent_write", async () => {
+      const watcher = await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      const tab = tabs()[0]!;
+      let land!: (v: string) => void;
+      vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => { land = r; }));
+      watcher.emit("worktree", ["a.ts"]);
+      await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
+      useFileExplorer().updateContent(TASK, tab.id, "typed during the read\n");
+      land("written by the agent\n");
+      await settle();
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+      saveButton().click();
+      await settle();
+      expect(asked.map((a) => a.message)).toEqual([tw("filesModeOverwriteMsg", "a.ts")]);
+    });
+
+    it("a_marked_tab_the_user_undoes_back_to_the_loaded_text_is_reloaded_from_disk", async () => {
+      const tab = await dirtyThenAgentWrites("written by the agent\n");
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+      useFileExplorer().updateContent(TASK, tab.id, tab.originalContent);
+      await settle();
+      expect(tab.content).toBe("written by the agent\n");
+      expect(useFileExplorer().isDirty(tab)).toBe(false);
+      expect(notice()).toBe("");
+      expect(asked).toEqual([]);
+    });
+
+    it("overlapping_reads_apply_in_start_order_not_arrival_order", async () => {
+      const watcher = await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      const tab = tabs()[0]!;
+      useFileExplorer().updateContent(TASK, tab.id, "my unsaved edit\n");
+      await settle();
+      const lands: Array<(v: string) => void> = [];
+      for (let i = 0; i < 2; i++) vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => lands.push(r)));
+      watcher.emit("worktree", ["a.ts"]);
+      await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
+      watcher.emit("worktree", ["a.ts"]);
+      await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
+      expect(lands).toHaveLength(2);
+      lands[1]!("written by the agent\n"); // the newer read lands first: marks
+      await settle();
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+      lands[0]!("const a = 1;\n"); // the older one (the original text) lands last: dropped
+      await settle();
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+    });
+
+    it("save_does_not_ask_over_a_confirm_that_is_already_open", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      confirmBusy = true;
+      saveButton().click();
+      await settle();
+      expect(asked).toEqual([]);
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+    });
+
+    it("a_failed_reload_read_keeps_the_buffer_and_logs_it", async () => {
+      const tab = await dirtyThenAgentWrites("written by the agent\n");
+      vi.mocked(readFile).mockRejectedValueOnce(new Error("boom"));
+      [...host.querySelectorAll<HTMLButtonElement>(".fe__notice button")][0]!.click();
+      await settle();
+      expect(tab.content).toBe("my unsaved edit\n");
+      const logs = useLogs().entries.value;
+      expect(logs[logs.length - 1]).toMatchObject({
+        level: "error",
+        message: tw("filesModeReloadFailed", "a.ts", "boom"),
+      });
+    });
+
+    it("a_deleted_file_shows_only_the_deleted_notice", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      state.changes = list([row("a.ts", { status: "D" })]);
+      lastWatcher.emit("worktree", ["a.ts"]);
+      await afterDebounce();
+      const notices = [...host.querySelectorAll(".fe__notice")].map((n) => n.textContent ?? "");
+      expect(notices.some((n) => n.includes(en.filesView.preview.gone))).toBe(true);
+      expect(notices.some((n) => n.includes(tw("filesModeDiskNotice")))).toBe(false);
+    });
   });
 
   it("the_empty_state_points_to_the_list_in_changes_and_to_the_tree_in_all_files", async () => {
@@ -812,6 +920,12 @@ describe("FilesMode", () => {
     radio(tw("filesModeAllFiles")).click();
     await settle();
     expect(empty()).toBe(en.files.emptyHint);
+  });
+
+  it("the_empty_state_does_not_point_to_an_empty_list", async () => {
+    state.changes = list([]);
+    await mountMode();
+    expect(host.querySelector(".fe__empty")?.textContent?.trim()).toBe(en.files.emptyHint);
   });
 
   it("edit_is_disabled_with_no_file_open_and_enabled_with_one", async () => {

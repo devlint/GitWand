@@ -161,6 +161,7 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeOverwrite: "Sobrescrever",
   filesModeReloadMsg: "Descartar suas edições de {0} e carregar a versão do disco?",
   filesModeEmptyChanges: "Escolha um arquivo na lista para abri-lo",
+  filesModeReloadFailed: "Não foi possível recarregar {0} do disco: {1}",
 };
 
 export default dict;

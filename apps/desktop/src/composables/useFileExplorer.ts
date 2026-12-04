@@ -149,8 +149,11 @@ export function useFileExplorer() {
   async function saveTab(repoPath: string, cwd: string, tabId: number): Promise<void> {
     const tab = tabsFor(repoPath).find((t) => t.id === tabId);
     if (!tab || tab.binary || !isDirty(tab)) return;
-    await writeFile(cwd, tab.path, tab.content);
-    tab.originalContent = tab.content;
+    // The text written, not the buffer after the await: keystrokes typed
+    // during the write are not on disk and must stay dirty.
+    const written = tab.content;
+    await writeFile(cwd, tab.path, written);
+    tab.originalContent = written;
   }
 
   /**
@@ -165,12 +168,15 @@ export function useFileExplorer() {
    * `retryBinary`: a tab marked binary is read again too (its first read may
    * have failed only because the file was missing — Files mode opens files a
    * task deleted); a read that succeeds turns it into a text tab.
+   *
+   * `onDirty`: the user typed while the read was in flight and the buffer was
+   * kept; the content read is handed over so the caller can compare it.
    */
   async function reloadTab(
     repoPath: string,
     cwd: string,
     tabId: number,
-    opts: { retryBinary?: boolean } = {},
+    opts: { retryBinary?: boolean; onDirty?: (disk: string) => void } = {},
   ): Promise<boolean> {
     const tab = tabsFor(repoPath).find((t) => t.id === tabId);
     if (!tab || tab.loading || isDirty(tab)) return false;
@@ -184,7 +190,11 @@ export function useFileExplorer() {
       return false;
     }
     if (tabsFor(repoPath).find((t) => t.id === tabId) !== tab) return false;
-    if (isDirty(tab) || tab.originalContent !== before || tab.binary !== wasBinary) return false;
+    if (tab.originalContent !== before || tab.binary !== wasBinary) return false;
+    if (isDirty(tab)) {
+      opts.onDirty?.(content); // typed during the read: the caller may compare it with `before`
+      return false;
+    }
     if (content === before && !wasBinary) return false;
     tab.content = content;
     tab.originalContent = content;

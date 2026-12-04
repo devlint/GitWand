@@ -106,6 +106,21 @@ describe("useFileExplorer", () => {
     expect(explorer.isDirty(tab)).toBe(false);
   });
 
+  it("saveTab keeps keystrokes typed during the write dirty (the disk lacks them)", async () => {
+    const explorer = useFileExplorer();
+    const tab = await explorer.openTab(REPO_A, REPO_A, "a.ts", true);
+    explorer.updateContent(REPO_A, tab.id, "saved text");
+    let finish!: () => void;
+    vi.mocked(writeFile).mockImplementationOnce(() => new Promise<void>((r) => { finish = r; }));
+    const saving = explorer.saveTab(REPO_A, REPO_A, tab.id);
+    explorer.updateContent(REPO_A, tab.id, "saved text plus typed during the write");
+    finish();
+    await saving;
+    expect(writeFile).toHaveBeenCalledWith(REPO_A, "a.ts", "saved text");
+    expect(tab.originalContent).toBe("saved text");
+    expect(explorer.isDirty(tab)).toBe(true);
+  });
+
   it("marks a tab as loading until readFile resolves", async () => {
     let resolveRead!: (value: string) => void;
     (readFile as any).mockImplementationOnce(
@@ -182,6 +197,20 @@ describe("useFileExplorer.reloadTab (v3.11.2)", () => {
     expect(await explorer.reloadTab(REPO, REPO, tab.id)).toBe(false);
     expect(readFile).not.toHaveBeenCalled();
     expect(tab.content).toBe("my edit");
+  });
+
+  it("hands the declined read's content to onDirty when the user typed during it", async () => {
+    const explorer = useFileExplorer();
+    const tab = await explorer.openTab(REPO, REPO, "a.ts", true);
+    let land!: (v: string) => void;
+    vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => { land = r; }));
+    const seen: string[] = [];
+    const pending = explorer.reloadTab(REPO, REPO, tab.id, { onDirty: (disk) => seen.push(disk) });
+    explorer.updateContent(REPO, tab.id, "typed meanwhile");
+    land("agent wrote this");
+    expect(await pending).toBe(false);
+    expect(seen).toEqual(["agent wrote this"]);
+    expect(tab.content).toBe("typed meanwhile");
   });
 
   it("drops a read that lands after the user typed", async () => {

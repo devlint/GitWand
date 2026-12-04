@@ -161,6 +161,7 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeOverwrite: "覆盖",
   filesModeReloadMsg: "放弃对 {0} 的修改并载入磁盘版本？",
   filesModeEmptyChanges: "从列表中选择一个文件以打开",
+  filesModeReloadFailed: "无法从磁盘重新加载 {0}：{1}",
 };
 
 export default dict;

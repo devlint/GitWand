@@ -168,6 +168,7 @@ const en = {
   filesModeOverwrite: "Overwrite",
   filesModeReloadMsg: "Discard your edits to {0} and load the disk version?",
   filesModeEmptyChanges: "Pick a file in the list to open it",
+  filesModeReloadFailed: "Couldn't reload {0} from disk: {1}",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

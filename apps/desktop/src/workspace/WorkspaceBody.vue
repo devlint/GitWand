@@ -80,6 +80,7 @@ const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSideb
 // ─── Confirmation (also what Settings → Hooks asks through) ──────────
 const { pending: pendingConfirm, confirm, settle: settleConfirm } = useConfirmDialog();
 provide("askConfirm", confirm);
+provide("askConfirmBusy", () => pendingConfirm.value !== null);
 
 function sessionsWarning(n: number): string {
   return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
