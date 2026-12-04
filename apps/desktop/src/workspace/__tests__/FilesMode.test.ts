@@ -557,6 +557,37 @@ describe("FilesMode", () => {
     delete disk["src/x.ts"];
   });
 
+  it("hiding_gives_up_the_keyboard_focus_held_inside_and_keeps_a_focus_outside", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    const inside = host.querySelector<HTMLElement>(".fm__seg-btn")!;
+    inside.focus();
+    expect(document.activeElement).toBe(inside);
+    hostProps.shown = false;
+    await nextTick();
+    // Before the next flush ends: the host's focus-on-show runs after it.
+    expect(host.querySelector(".fm")!.contains(document.activeElement)).toBe(false);
+    hostProps.shown = true;
+    await settle();
+    const outside = document.createElement("input");
+    document.body.appendChild(outside);
+    outside.focus();
+    hostProps.shown = false;
+    await settle();
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it("the_root_names_its_task_for_the_host", async () => {
+    await mountMode();
+    expect(host.querySelector<HTMLElement>(".fm")!.dataset.scope).toBe(TASK);
+  });
+
+  it("tabPath_is_empty_for_a_gone_tab_and_the_host_is_not_asked", async () => {
+    await mountMode();
+    expect(editorRef!.tabPath(12345)).toBe("");
+  });
+
   it("a_reload_scheduled_before_hiding_does_not_run_while_hidden", async () => {
     const watcher = await mountMode();
     vi.mocked(taskChanges).mockClear();

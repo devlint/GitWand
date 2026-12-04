@@ -67,13 +67,22 @@ vi.mock("../../utils/backend-tasks", () => ({
   worktreeAgentLock: vi.fn(async () => "unchanged"),
 }));
 vi.mock("../FilesMode.vue", async () => {
-  const { defineComponent, h } = await import("vue");
+  const { defineComponent, h, ref, watch } = await import("vue");
   return {
     __esModule: true,
     default: defineComponent({
       props: { taskPath: { type: String, required: true }, shown: Boolean, watcher: { type: Object, default: null } },
       emits: ["request-close-tab"],
       setup(props, { expose, emit }) {
+        // As the real one: a Files mode hidden gives up the focus held inside it.
+        const root = ref<HTMLElement | null>(null);
+        watch(
+          () => props.shown,
+          (shown) => {
+            const el = document.activeElement as HTMLElement | null;
+            if (!shown && el && root.value?.contains(el)) el.blur();
+          },
+        );
         fakeFiles.mounts.push(props.taskPath);
         fakeFiles.watchers.push(props.watcher);
         // As the real one: a dirty tab asks the host, a clean one closes.
@@ -99,6 +108,7 @@ vi.mock("../FilesMode.vue", async () => {
         });
         return () =>
           h("div", {
+            ref: root,
             class: "fm fm-stub",
             "data-scope": props.taskPath,
             "data-shown": String(props.shown),
@@ -575,30 +585,23 @@ describe("WorkspaceShell — Session | Files modes", () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
-  it("a restarted watch catches the Files mode on screen up; entering Files mode on a fresh watch loads once", async () => {
-    let skew = 0;
-    const real = performance.now.bind(performance);
-    vi.spyOn(performance, "now").mockImplementation(() => real() + skew);
+  it("a watch going healthy always catches the Files mode on screen up (a load in flight absorbs it in useWatchedLoad)", async () => {
     await mountShell();
     useTasks().select(X);
     await settle();
-    // First use: a FilesMode loads everything at mount; the watch coming up right after adds no second load.
     await choose("files");
     await settle();
-    expect(fakeFiles.catchUps).toEqual([]);
     await choose("session");
     await settle();
-    // Back: the watch moves to the task's folder; its own show catch-up is the one load.
     await choose("files");
-    await settle();
-    expect(fakeFiles.catchUps).toEqual([]);
-    // Much later, the live setting is toggled while shown: the new watch missed what happened in between.
-    skew += 5000;
+    // No time-based skip: the watch up right after entering still catches up (a write between the snapshot and the watch).
+    await vi.waitFor(() => expect(fakeFiles.catchUps).toContain(X), { timeout: 3500 });
+    fakeFiles.catchUps.length = 0;
     useSettings().settings.value.liveRepoWatcher = false;
     await settle();
     useSettings().settings.value.liveRepoWatcher = true;
-    await vi.waitFor(() => expect(fakeFiles.catchUps).toEqual([X]), { timeout: 5000 });
-  });
+    await vi.waitFor(() => expect(fakeFiles.catchUps).toEqual([X]), { timeout: 3500 });
+  }, 15000);
 
   it("with the live watcher setting off, Files mode watches nothing", async () => {
     await mountShell();
@@ -815,6 +818,61 @@ describe("WorkspaceShell — Session | Files modes", () => {
       await settle();
       expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
       expect(dialog()?.textContent).toContain(tw("leave.unsavedOne"));
+    });
+  });
+
+  describe("a hidden Files mode keeps no keyboard focus", () => {
+    const inputOf = (path: string) => container.querySelector<HTMLElement>(`.fm-stub[data-scope="${path}"] input`)!;
+    const insideFm = () => document.activeElement?.closest(".fm") ?? null;
+
+    it("switching to Session: the focus leaves the Files mode and the terminal may take it", async () => {
+      focusState.visible = false;
+      await mountShell();
+      useTasks().select(X);
+      await settle();
+      await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+      await choose("files");
+      inputOf(X).focus();
+      expect(insideFm()).not.toBeNull();
+      await choose("session");
+      expect(selectedMode()).toBe("session");
+      expect(insideFm()).toBeNull();
+      // Cmd+W now belongs to the terminal's tab, not a file tab.
+      fakeFiles.tabs[X] = 2;
+      key(closeKey());
+      await settle();
+      expect(fakeFiles.closed).toEqual([]);
+    });
+
+    it("switching task by keyboard from Files mode: the focus leaves the task that was left", async () => {
+      await mountShell();
+      useTasks().select(X);
+      await settle();
+      await choose("files");
+      inputOf(X).focus();
+      key({ key: "ArrowDown", metaKey: IS_MAC, altKey: IS_MAC, ctrlKey: !IS_MAC, shiftKey: !IS_MAC }, inputOf(X));
+      await settle();
+      expect(useTasks().selected.value?.path).not.toBe(X);
+      expect(document.activeElement?.closest(`.fm-stub[data-scope="${X}"]`) ?? null).toBeNull();
+    });
+
+    it("Cmd+W with the focus left in another task's Files mode does not count as inside the shown one", async () => {
+      await mountShell();
+      await choose("files");
+      useTasks().select(X);
+      await settle();
+      await choose("files");
+      fakeFiles.tabs[X] = 2;
+      // A field of the other (hidden) task's Files mode holds the focus.
+      inputOf("/r1").focus();
+      key(closeKey(), inputOf("/r1"));
+      await settle();
+      expect(fakeFiles.closed).toEqual([]);
+      // The shown one's own field: it closes.
+      inputOf(X).focus();
+      key(closeKey(), inputOf(X));
+      await settle();
+      expect(fakeFiles.closed).toEqual([X]);
     });
   });
 

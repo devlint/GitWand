@@ -131,15 +131,41 @@ describe("useTaskChanges", () => {
   });
 
   it("older_response_is_dropped", async () => {
+    // Another task starts its own load at once; the first one's late answer is stale.
+    const path = ref("/one");
     const scope = effectScope();
-    const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
-    const second = t.refresh();
-    // The first request answers last: its list is stale.
+    const t = scope.run(() => useTaskChanges(path, null))!;
+    path.value = "/two";
+    await tick();
+    expect(calls).toHaveLength(2);
     calls[1]!.resolve(list("newer", ["b.txt"]));
-    await second;
+    await tick();
     calls[0]!.resolve(list("older", ["a.txt"]));
     await tick();
     expect(t.changes.value?.mergeBase).toBe("newer");
+    expect(t.loading.value).toBe(false);
+    expect(calls).toHaveLength(2);
+    scope.stop();
+  });
+
+  it("a_refresh_asked_during_a_load_runs_exactly_one_more_after_it_and_is_not_lost", async () => {
+    const scope = effectScope();
+    const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
+    expect(calls).toHaveLength(1);
+    // Three requests while the first load is in flight: no parallel load.
+    const a = t.refresh();
+    const b = t.refresh();
+    t.refresh();
+    expect(calls).toHaveLength(1);
+    calls[0]!.resolve(list("first", ["a.txt"]));
+    await tick();
+    // One follow-up, started after the first finished.
+    expect(calls).toHaveLength(2);
+    calls[1]!.resolve(list("second", ["b.txt"]));
+    await Promise.all([a, b]);
+    await tick();
+    expect(calls).toHaveLength(2);
+    expect(t.changes.value?.mergeBase).toBe("second");
     expect(t.loading.value).toBe(false);
     scope.stop();
   });

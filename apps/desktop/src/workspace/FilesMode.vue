@@ -156,8 +156,17 @@ function scheduleReload(ev: RepoChangeEvent) {
 const offReload = gatedWatcher.on(["worktree"], scheduleReload);
 // Hidden: a reload scheduled just before does not run (the catch-up on show
 // re-reads every tab).
+// Also: hidden with the keyboard focus inside (the editor's contenteditable),
+// it gives the focus up, as TerminalSurface does, so no keystroke reaches a
+// hidden file (WebKit does not reliably blur a `display: none` subtree) and a
+// terminal shown next may take the focus. A default (pre) watcher: it runs in
+// the flush that hides us, before the terminal's own focus-on-show `nextTick`.
+const rootRef = ref<HTMLElement | null>(null);
 watch(shown, (now) => {
-  if (now || reloadTimer === null) return;
+  if (now) return;
+  const el = document.activeElement as HTMLElement | null;
+  if (el && rootRef.value?.contains(el)) el.blur();
+  if (reloadTimer === null) return;
   clearTimeout(reloadTimer);
   reloadTimer = null;
   reloadPaths = new Set();
@@ -185,7 +194,7 @@ defineExpose({
   forceCloseTab(tabId: number): void {
     explorer.closeTab(props.taskPath, tabId);
   },
-  /** A tab's repository-relative path, for the host's question (two tabs can share a file name); "" for a tab that is gone. */
+  /** A tab's repository-relative path, for the host's question (two tabs can share a file name); "" for a tab that is gone (the host then asks nothing). */
   tabPath(tabId: number): string {
     return explorer.tabsFor(props.taskPath).find((x) => x.id === tabId)?.path ?? "";
   },
@@ -197,7 +206,7 @@ defineExpose({
 </script>
 
 <template>
-  <div v-show="shown" class="fm" @keydown="(e: KeyboardEvent) => editor?.onKeyDown(e)">
+  <div ref="rootRef" v-show="shown" class="fm" :data-scope="taskPath" @keydown="(e: KeyboardEvent) => editor?.onKeyDown(e)">
     <div class="fm__left" :style="{ width: `${width}px` }">
       <div class="fm__seg" role="radiogroup" :aria-label="tw('filesModeViewLabel')">
         <button

@@ -124,6 +124,14 @@ describe("foreignTextFieldFocused", () => {
     (document.querySelector(".b") as HTMLElement).focus();
     expect(foreignTextFieldFocused(".fm")).toBe(false);
   });
+  it("with a scope, a field inside another root of the same class is foreign", () => {
+    document.body.innerHTML =
+      '<div class="fm" data-scope="/a"><input class="a"></div><div class="fm" data-scope="/b"><input class="b"></div>';
+    (document.querySelector(".a") as HTMLElement).focus();
+    expect(foreignTextFieldFocused(".fm", "/a")).toBe(false);
+    expect(foreignTextFieldFocused(".fm", "/b")).toBe(true);
+    expect(foreignTextFieldFocused(".fm")).toBe(false);
+  });
   it("covers textarea, select and contenteditable", () => {
     focusIn("<textarea class='t'></textarea>", ".t");
     expect(foreignTextFieldFocused(".fm")).toBe(true);

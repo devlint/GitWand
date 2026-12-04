@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from "vue";
+import { computed, ref, watch, type Ref } from "vue";
 import { useTerminalSessions } from "./useTerminalSessions";
 import { switchInterface } from "../utils/interfaceSwitchAction";
 import { useFileExplorer } from "./useFileExplorer";
@@ -22,14 +22,22 @@ export function useWorkspacePreviewRow(settings: Ref<{ workspacePreview: boolean
   /** The interface asked for while the sessions warning is shown, else null. */
   const requested = ref<boolean | null>(null);
   /**
-   * Live while the warning is shown (the sessions are reactive). At 0 the
-   * warning stays, with both buttons: the switch happens only on a click.
+   * What the warning speaks of: live while it is shown (the sessions are
+   * reactive), but never both counts at 0. When everything has closed under
+   * the open warning it keeps the last non-empty counts, so the text and the
+   * button label always describe the same thing (the switch still happens
+   * only on a click).
    */
-  const sessionsText = computed(
-    () => leaveWarning(liveCount(), explorer.unsavedCount()) || tw("preview.sessionsWarningOther", 0),
-  );
+  const counts = ref({ sessions: 0, unsaved: 0 });
+  function noteCounts() {
+    const sessions = liveCount();
+    const unsaved = explorer.unsavedCount();
+    if (sessions > 0 || unsaved > 0) counts.value = { sessions, unsaved };
+  }
+  watch(() => [liveCount(), explorer.unsavedCount()], noteCounts, { flush: "sync" });
+  const sessionsText = computed(() => leaveWarning(counts.value.sessions, counts.value.unsaved));
   /** "Close sessions and reload", or the one for unsaved tabs alone. */
-  const confirmLabel = computed(() => leaveLabel(liveCount()));
+  const confirmLabel = computed(() => leaveLabel(counts.value.sessions));
 
   function switchTo(workspace: boolean) {
     // Kept in step: a save from the panel before the reload must not write
@@ -44,6 +52,7 @@ export function useWorkspacePreviewRow(settings: Ref<{ workspacePreview: boolean
       switchTo(input.checked);
       return;
     }
+    noteCounts();
     requested.value = input.checked;
     input.checked = checked.value;
   }

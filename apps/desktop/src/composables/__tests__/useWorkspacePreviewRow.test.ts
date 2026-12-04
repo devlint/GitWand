@@ -122,4 +122,18 @@ describe("useWorkspacePreviewRow", () => {
       explorer.disposeRepo(REPO);
     }
   });
+
+  it("when the sessions close while the warning is open, text and button stay in step (no '0 sessions')", async () => {
+    await openSession();
+    const { row, toggle } = setup(true);
+    toggle(false);
+    expect(row.sessionsText.value).toBe(tw("preview.sessionsWarningOne"));
+    expect(row.confirmLabel.value).toBe(tw("preview.reload"));
+    await useTerminalSessions().closeTab("/r", useTerminalSessions().tabsFor("/r")[0]!.id);
+    await nextTick();
+    expect(useTerminalSessions().liveCount()).toBe(0);
+    // Still the sessions question, with the sessions button: both describe the same thing.
+    expect(row.sessionsText.value).toBe(tw("preview.sessionsWarningOne"));
+    expect(row.confirmLabel.value).toBe(tw("preview.reload"));
+  });
 });

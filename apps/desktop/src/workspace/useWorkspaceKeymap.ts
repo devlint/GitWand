@@ -73,8 +73,10 @@ export const CLOSE_TAB_DEDUPE_MS = 250;
  * interface relies on the same); should one press reach both anyway, the
  * key handler runs first and the menu call that follows within
  * CLOSE_TAB_DEDUPE_MS is ignored, once. The menu's close also does nothing
- * while a dialog is open. Key presses are never dropped: two
- * quick presses, or a held key's repeats, each close a tab.
+ * while a dialog is open. Key presses are never dropped in a terminal:
+ * two quick presses, or a held key's repeats, each close a tab. In Files
+ * mode the host ignores a held key's repeats (`noteKey`: they only refresh
+ * the dedupe), so a held key closes one file tab, not the whole row.
  */
 export function createCloseTab(
   focused: () => boolean,
@@ -112,11 +114,15 @@ export function createCloseTab(
  * sidebar rename, a permission card's reason). The editor, inside the root,
  * is not such a field.
  */
-export function foreignTextFieldFocused(rootSelector: string): boolean {
+export function foreignTextFieldFocused(rootSelector: string, scope?: string): boolean {
   const el = document.activeElement as HTMLElement | null;
   if (!el) return false;
   const field = el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable === true;
-  return field && el.closest(rootSelector) === null;
+  if (!field) return false;
+  const root = el.closest<HTMLElement>(rootSelector);
+  // With a scope, another root of the same class (a hidden task's Files mode) is foreign too.
+  // Compared through the dataset, never built into a selector from a path.
+  return root === null || (scope !== undefined && root.dataset.scope !== scope);
 }
 
 /** The one window-level key listener of the workspace shell. */

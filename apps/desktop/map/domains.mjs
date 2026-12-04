@@ -611,6 +611,8 @@ export const DOMAINS = {
       // One scope's terminals (tab strip, emulator, search), mounted by the
       // classic panel and by the workspace's Session mode.
       "components/terminal/TerminalSurface.vue",
+      // Keyboard-reached focus (:focus-visible), read by TerminalSurface so a mode bar button focused by keyboard keeps the focus.
+      "utils/focusVisible.ts",
       // Output kept for a tab with no surface mounted, replayed on attach.
       "composables/terminalOutput.ts",
       "composables/useAgentStatus.ts",
@@ -710,7 +712,6 @@ export const DOMAINS = {
       // Which interface main.ts mounts, and the switch between the two (the
       // switch is shown in Settings > General > Preview).
       "utils/interfaceSwitch.ts",
-      "utils/focusVisible.ts",
       "utils/interfaceSwitchAction.ts",
       // Settings > General > Preview, the row that switches (lazy: SettingsPanel only).
       "composables/useWorkspacePreviewRow.ts",

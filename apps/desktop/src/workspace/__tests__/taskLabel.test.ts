@@ -56,4 +56,7 @@ describe("uniqueTabTitle", () => {
   it("is empty for a tab that is gone", () => {
     expect(uniqueTabTitle(tabs, 9)).toBe("");
   });
+  it("writes the position with the language's own parentheses", () => {
+    expect(uniqueTabTitle(tabs, 3, (title, n) => `${title}（${n}）`)).toBe("Claude Code（2）");
+  });
 });

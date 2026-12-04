@@ -31,7 +31,6 @@ import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
 import { tw, leaveWarning, leaveLabel } from "../utils/workspaceStrings";
-import { WATCH_DEBOUNCE_MS } from "../composables/useLazyRepoTree";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskTitle, uniqueTabTitle } from "./taskLabel";
@@ -266,7 +265,7 @@ function agentNameOf(r: PendingRequest): string {
 }
 /** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
 function tabLabelOf(r: PendingRequest): string | undefined {
-  return r.scope === null || r.tabId === null ? undefined : uniqueTabTitle(tabsOf(r.scope), r.tabId) || undefined;
+  return r.scope === null || r.tabId === null ? undefined : uniqueTabTitle(tabsOf(r.scope), r.tabId, (title, n) => tw("tabTitleNth", title, n)) || undefined;
 }
 const perm = usePermissionUi({
   store: permissions,
@@ -324,7 +323,6 @@ watch(
   ([path, repoPath, live, mode], old) => {
     // Files mode shows no terminal: output there is not seen (null: tracked, none shown).
     sessions.setShownScope(mode === "files" ? null : path);
-    if (path !== null && mode === "files" && (path !== old?.[0] || old?.[3] !== "files")) filesEnteredAt.set(path, performance.now());
     if (path !== null && mode === "session" && (path !== old?.[0] || old?.[3] !== "session")) {
       const active = sessions.activeTabId(path);
       if (active !== null) sessions.markRead(path, active);
@@ -340,15 +338,13 @@ watch(
 
 // A restarted watch (mode or task changed) misses what happened before it was
 // up: once it is, the Files mode on screen reads everything again.
-// Not right after the Files mode was mounted or shown: that load (the mount's,
-// or the show's catch-up) is as fresh as this one would be, and the watch
-// coming up a moment later would run `task_changes` and `git status` twice.
-const filesEnteredAt = new Map<string, number>();
+// Always, even right after the Files mode was entered: a write between the
+// git snapshot of that load and the watch going healthy is seen by neither.
+// A load already in flight absorbs the request (useWatchedLoad runs exactly
+// one more after it), so this never runs two at once.
 watch(repoWatcher.healthy, (up) => {
   if (!up || !filesShown()) return;
-  const path = selectedPath.value!;
-  if (performance.now() - (filesEnteredAt.get(path) ?? -Infinity) < WATCH_DEBOUNCE_MS) return;
-  filesModes.get(path)?.catchUp();
+  filesModes.get(selectedPath.value!)?.catchUp();
 });
 
 // Output in a task's terminal may have changed its worktree list (a branch
@@ -370,7 +366,7 @@ const filesShown = () => selectedMode.value === "files" && selectedPath.value !=
 const closeTab = createCloseTab(
   // In Files mode, not from an unrelated text field (a sidebar rename, a card's
   // reason): there Cmd+W is that field's, as in Session mode. The key is swallowed regardless.
-  () => (filesShown() ? !foreignTextFieldFocused(".fm") : sessions.terminalFocused.value),
+  () => (filesShown() ? !foreignTextFieldFocused(".fm", selectedPath.value!) : sessions.terminalFocused.value),
   () => {
     if (filesShown()) filesModes.get(selectedPath.value!)?.closeActiveTab();
     else dispatchTerminalShortcut("close", selectedPath.value, () => {});
@@ -380,10 +376,12 @@ const closeTab = createCloseTab(
 /** A dirty file tab's close (Cmd+W, the tab's x): asked here, with the shell's own dialog. */
 async function onRequestCloseTab(path: string, tabId: number) {
   const files = filesModes.get(path);
-  if (!files) return;
+  // A tab that is gone has nothing to lose: no question about "" .
+  const tabAt = files?.tabPath(tabId);
+  if (!files || !tabAt) return;
   const ok = await confirm({
     title: tw("closeFileConfirm"),
-    message: tw("closeFileMessage", files.tabPath(tabId)),
+    message: tw("closeFileMessage", tabAt),
     confirmLabel: tw("closeFileLabel"),
     danger: true,
   });
@@ -756,7 +754,10 @@ useWorkspaceMenu({
 
 async function backToClassic() {
   const live = sessions.liveCount();
-  // Every task's mounted Files mode: tabs with unsaved edits are lost in the reload.
+  // Every task's mounted Files mode: tabs with unsaved edits are lost in the
+  // reload. Counted here, not through `useFileExplorer().unsavedCount()` as the
+  // Settings row does: that one spans the whole store (the classic interface
+  // shares it), the workspace's file tabs are exactly the mounted Files modes'.
   let unsaved = 0;
   for (const files of filesModes.values()) unsaved += files.dirtyCount();
   if (live > 0 || unsaved > 0) {

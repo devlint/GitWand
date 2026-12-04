@@ -10,6 +10,7 @@ const dict: Record<WorkspaceKey, string> = {
   "leave.unsavedOne": "1 onglet de fichier a des modifications non enregistrées.",
   "leave.unsavedOther": "{0} onglets de fichier ont des modifications non enregistrées.",
   "leave.discardReload": "Abandonner les modifications et recharger",
+  "tabTitleNth": "{0} ({1})",
   "task.listEmpty": "Aucun worktree listé",
   "task.registryError": "Impossible de lire les tâches : {0}",
   "task.actionFailed": "Action sur la tâche impossible : {0}",

@@ -6,8 +6,9 @@
  * setup, again on the watcher's worktree / index / refs / head events
  * (debounced like the tree) and on window focus while `active` (Files mode
  * on screen: a hidden one catches up through its gated watcher when shown,
- * see `useGatedWatcher`). A response for an older
- * request is dropped, and the last good value stays on screen when a refresh
+ * see `useGatedWatcher`). A request made while a load is in flight runs
+ * exactly one more after it (never in parallel, never lost); a response for
+ * an older request (another path) is dropped, and the last good value stays on screen when a refresh
  * fails. The value is a shallow ref: a 5,000-row list is never deep-proxied
  * (apps/desktop/CLAUDE.md, performance invariants).
  */
@@ -35,8 +36,37 @@ export function useWatchedLoad<T>(
   const loading = ref(false);
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // One load at a time per path: a request made while one is in flight is not
+  // started in parallel nor dropped, it marks `dirty` and exactly one more
+  // load runs when the in-flight one ends (the data it read may predate the
+  // change that was just seen). Another path starts its own chain at once.
+  let chain = 0;
+  let running: Promise<void> | null = null;
+  let dirty = false;
 
-  async function refresh(): Promise<void> {
+  function refresh(): Promise<void> {
+    if (running) {
+      dirty = true;
+      return running;
+    }
+    return start();
+  }
+
+  function start(): Promise<void> {
+    const id = ++chain;
+    const p: Promise<void> = (async () => {
+      do {
+        dirty = false;
+        await loadOnce();
+      } while (dirty && id === chain);
+    })().finally(() => {
+      if (id === chain) running = null;
+    });
+    running = p;
+    return p;
+  }
+
+  async function loadOnce(): Promise<void> {
     const mine = ++seq;
     loading.value = true;
     try {
@@ -83,7 +113,7 @@ export function useWatchedLoad<T>(
       // Another task's list must not stay on screen under this one's name.
       data.value = null;
       error.value = null;
-      void refresh();
+      void start();
     },
     { immediate: true },
   );
@@ -94,6 +124,7 @@ export function useWatchedLoad<T>(
       if (typeof window !== "undefined") window.removeEventListener("focus", onFocus);
       if (timer !== null) clearTimeout(timer);
       seq++;
+      chain++;
     });
   }
 
