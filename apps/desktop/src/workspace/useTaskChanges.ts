@@ -7,10 +7,12 @@
  * (debounced like the tree) and on window focus while `active` (Files mode
  * on screen: a hidden one catches up through its gated watcher when shown,
  * see `useGatedWatcher`). A request made while a load is in flight runs
- * exactly one more after it (never in parallel, never lost); a response for
- * an older request (another path) is dropped, and the last good value stays on screen when a refresh
- * fails. The value is a shallow ref: a 5,000-row list is never deep-proxied
- * (apps/desktop/CLAUDE.md, performance invariants).
+ * exactly one more after it (never in parallel, never lost; skipped if the
+ * mode was hidden meanwhile, the catch-up on show reads again); a response
+ * for an older request (another path) is dropped, and the last good value
+ * stays on screen when a refresh fails. The value is a shallow ref: a
+ * 5,000-row list is never deep-proxied (apps/desktop/CLAUDE.md,
+ * performance invariants).
  */
 import { computed, onScopeDispose, ref, shallowRef, watch, getCurrentScope, type Ref } from "vue";
 import { WATCH_DEBOUNCE_MS, type TreeWatcher } from "../composables/useLazyRepoTree";
@@ -24,7 +26,10 @@ import { taskChanges, type TaskChangedFile, type TaskChanges } from "../utils/ba
  * never answered), and a Files mode frozen on "loading" with no error and no
  * Retry is worse than one more load. The next refresh starts a new chain; the
  * stuck one's late response is dropped (`seq`, `chain`). A slow but live load
- * is not failed: it is simply not waited for.
+ * is not failed: it is simply not waited for. The limit applies when
+ * something asks again (a watcher event, window focus, Retry); nothing
+ * re-asks on its own. Measured on `performance.now()`, which a wall-clock
+ * change does not move.
  */
 export const LOAD_STALL_MS = 30_000;
 
@@ -56,7 +61,7 @@ export function useWatchedLoad<T>(
   let loadStartedAt = 0;
 
   function refresh(): Promise<void> {
-    if (running && Date.now() - loadStartedAt < LOAD_STALL_MS) {
+    if (running && performance.now() - loadStartedAt < LOAD_STALL_MS) {
       dirty = true;
       return running;
     }
@@ -70,7 +75,9 @@ export function useWatchedLoad<T>(
         do {
           dirty = false;
           await loadOnce();
-        } while (dirty && id === chain);
+          // Hidden meanwhile: no git spawn for a mode off screen; the
+          // catch-up on show reads everything again.
+        } while (dirty && id === chain && opts.active?.value !== false);
       } finally {
         // Same tick as the last `dirty` check: a refresh asked from a
         // continuation right after cannot find a finished chain still running.
@@ -83,7 +90,7 @@ export function useWatchedLoad<T>(
 
   async function loadOnce(): Promise<void> {
     const mine = ++seq;
-    loadStartedAt = Date.now();
+    loadStartedAt = performance.now();
     loading.value = true;
     try {
       const value = await load(path.value);

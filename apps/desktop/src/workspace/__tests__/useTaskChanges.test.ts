@@ -279,6 +279,59 @@ describe("useTaskChanges", () => {
     scope.stop();
   });
 
+  it("a follow-up pending at dispose never runs", async () => {
+    const scope = effectScope();
+    const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
+    void t.refresh();
+    scope.stop();
+    calls[0]!.resolve(list("late", []));
+    await tick();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("a follow-up pending when the mode is hidden is skipped; the catch-up on show reads again", async () => {
+    const active = ref(true);
+    const scope = effectScope();
+    const t = scope.run(() => useTaskChanges(ref("/task"), null, { active }))!;
+    void t.refresh();
+    active.value = false;
+    calls[0]!.resolve(list("first", []));
+    await tick();
+    expect(calls).toHaveLength(1);
+    expect(t.loading.value).toBe(false);
+    active.value = true;
+    void t.refresh();
+    expect(calls).toHaveLength(2);
+    scope.stop();
+  });
+
+  it("a stall then a path change: the stuck chains answering late change nothing", async () => {
+    vi.useFakeTimers();
+    const path = ref("/one");
+    const scope = effectScope();
+    const t = scope.run(() => useTaskChanges(path, null))!;
+    await vi.advanceTimersByTimeAsync(LOAD_STALL_MS);
+    void t.refresh(); // chain 2, past the limit
+    path.value = "/two"; // chain 3
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(3);
+    void t.refresh(); // absorbed by chain 3
+    calls[0]!.resolve(list("stuck1", []));
+    calls[1]!.resolve(list("stuck2", []));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.changes.value).toBeNull();
+    expect(t.loading.value).toBe(true);
+    calls[2]!.resolve(list("b1", []));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toHaveLength(4); // exactly one follow-up
+    expect(calls[3]!.cwd).toBe("/two");
+    calls[3]!.resolve(list("b2", []));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.changes.value?.mergeBase).toBe("b2");
+    expect(t.loading.value).toBe(false);
+    scope.stop();
+  });
+
   it("another_task_path_drops_the_previous_list", async () => {
     const path = ref("/one");
     const scope = effectScope();
