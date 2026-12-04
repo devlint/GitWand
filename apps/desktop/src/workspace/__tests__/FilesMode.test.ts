@@ -1090,7 +1090,9 @@ describe("FilesMode", () => {
       expect(writeFile).toHaveBeenCalledTimes(1);
       let lands!: (v: string) => void;
       vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => (lands = r)));
-      saveButton().click(); // press 2, inside the write: its read is held
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit, and more\n");
+      await settle();
+      saveButton().click(); // press 2, inside the write: it waits, then reads (held)
       await settle();
       disk["a.ts"] = "my unsaved edit\n";
       written(); // press 1's write lands, the tab's baseline moves on
@@ -1098,6 +1100,58 @@ describe("FilesMode", () => {
       lands("my unsaved edit\n"); // press 2 reads the user's own write
       await settle();
       expect(asked).toEqual([]);
+    });
+
+    it("a_second_save_waits_for_the_first_write_and_asks_about_an_agent_write_that_landed_after_it", async () => {
+      await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit\n");
+      await settle();
+      let written!: () => void;
+      vi.mocked(writeFile).mockImplementationOnce(() => new Promise<void>((r) => (written = r)));
+      saveButton().click(); // press 1: its write is held
+      await settle();
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "more edits\n");
+      await settle();
+      answer = false;
+      saveButton().click(); // press 2, inside the write
+      await settle();
+      disk["a.ts"] = "written by the agent\n"; // lands after press 1's write, before press 2's read
+      written();
+      await settle();
+      expect(asked.map((a) => a.message)).toEqual([tw("filesModeOverwriteMsg", "a.ts")]);
+      expect(writeFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("a_second_save_pressed_while_the_first_question_is_open_waits_and_does_not_ask_again", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      let release!: () => void;
+      hold = new Promise<void>((r) => (release = r));
+      saveButton().click();
+      await settle();
+      saveButton().click(); // the first question is still open
+      await settle();
+      expect(asked).toHaveLength(1);
+      expect(writeFile).not.toHaveBeenCalled();
+      release(); // answered: overwrite
+      await settle();
+      expect(asked).toHaveLength(1);
+      expect(writeFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("reload_from_disk_keeps_keystrokes_typed_during_its_read", async () => {
+      const tab = await dirtyThenAgentWrites("written by the agent\n");
+      let land!: (v: string) => void;
+      vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => (land = r)));
+      [...host.querySelectorAll<HTMLButtonElement>(".fe__notice button")][0]!.click();
+      await settle();
+      useFileExplorer().updateContent(TASK, tab.id, "typed during the read\n");
+      land("written by the agent\n");
+      await settle();
+      expect(tab.content).toBe("typed during the read\n");
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
     });
 
     it("a_failed_write_is_logged_not_an_unhandled_rejection", async () => {

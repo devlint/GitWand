@@ -383,10 +383,26 @@ const startMarkRead = (tab: FileTab): number => {
   return markSeq.get(tab.id)!;
 };
 
-/** Save the active tab; a failed write is reported (host callback, else the console), never an unhandled rejection. */
-async function saveActive(): Promise<void> {
+/**
+ * A tab's saves run one after the other: a second press waits for the first's
+ * question and write, so its disk read never races that write (nor lands between
+ * the write and the baseline moving).
+ */
+const saveChain = new Map<number, Promise<void>>();
+function saveActive(): Promise<void> {
   const tab = activeTab.value;
-  if (!tab) return;
+  if (!tab) return Promise.resolve();
+  const run = (saveChain.get(tab.id) ?? Promise.resolve()).then(() => saveTab(tab));
+  saveChain.set(tab.id, run);
+  void run.then(() => {
+    if (saveChain.get(tab.id) === run) saveChain.delete(tab.id);
+  });
+  return run;
+}
+
+/** Save `tab`; a failed write is reported (host callback, else the console), never an unhandled rejection. */
+async function saveTab(tab: FileTab): Promise<void> {
+  if (!tabs.value.includes(tab)) return;
   const repo = props.storeKey;
   const cwd = props.cwd;
   const dc = props.diskChange;
@@ -415,6 +431,7 @@ async function saveActive(): Promise<void> {
 async function reloadFromDisk(): Promise<void> {
   const tab = activeTab.value;
   if (!tab || !props.diskChange || !(await props.diskChange.ask("reload", tab.path))) return;
+  const confirmed = tab.content;
   let content: string;
   try {
     content = await readFile(props.cwd, tab.path);
@@ -422,7 +439,8 @@ async function reloadFromDisk(): Promise<void> {
     props.diskChange.readFailed?.(tab.path, err);
     return; // the buffer and the mark stay
   }
-  if (!tabs.value.includes(tab)) return;
+  // Keystrokes typed during the read are not thrown away: the mark stays, Reload can be pressed again.
+  if (!tabs.value.includes(tab) || tab.content !== confirmed) return;
   tab.content = content;
   tab.originalContent = content;
   diskChanged.delete(tab.id);
@@ -627,6 +645,7 @@ watch(
         missingTabs.delete(id);
         diskChanged.delete(id);
         markSeq.delete(id);
+        saveChain.delete(id);
       }
     }
   },
