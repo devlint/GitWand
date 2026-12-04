@@ -981,14 +981,13 @@ describe("FilesMode", () => {
     });
 
     it("a_save_inside_the_watcher_debounce_still_asks_when_the_disk_differs", async () => {
-      const watcher = await mountMode();
+      await mountMode();
       await openFromList("a.ts");
       radio(en.filesView.viewFile).click();
       await settle();
       useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit\n");
       await settle();
       disk["a.ts"] = "written by the agent\n"; // no watcher event yet: no mark
-      expect(watcher).toBeTruthy();
       answer = false;
       saveButton().click();
       await settle();
@@ -1045,10 +1044,36 @@ describe("FilesMode", () => {
       await settle();
       ex.setActive(TASK, s2.id);
       await settle();
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
       answer = false;
       saveButton().click();
       await settle();
       expect(asked.map((x) => x.message)).toEqual([tw("filesModeOverwriteMsg", "s.ts")]);
+    });
+
+    it("a_save_whose_read_is_superseded_by_a_watcher_read_still_asks_before_overwriting", async () => {
+      const watcher = await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit\n");
+      await settle();
+      disk["a.ts"] = "written by the agent\n";
+      const lands: Array<(v: string) => void> = [];
+      for (let i = 0; i < 2; i++) vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => lands.push(r)));
+      answer = false;
+      saveButton().click(); // Save's read (held), inside the watcher debounce
+      await settle();
+      watcher.emit("worktree", ["a.ts"]);
+      await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
+      expect(lands).toHaveLength(2); // the watcher's read now supersedes Save's
+      lands[0]!("written by the agent\n"); // Save's read lands first
+      await settle();
+      expect(asked.map((a) => a.message)).toEqual([tw("filesModeOverwriteMsg", "a.ts")]);
+      expect(writeFile).not.toHaveBeenCalled();
+      lands[1]!("written by the agent\n");
+      await settle();
+      expect(writeFile).not.toHaveBeenCalled();
     });
 
     it("a_failed_write_is_logged_not_an_unhandled_rejection", async () => {

@@ -396,8 +396,9 @@ async function saveActive(): Promise<void> {
       // what the tab was loaded from. An unreadable file (gone, or not text) leaves
       // the mark as it was and does not refuse: the known-deleted guards already ran,
       // and the write is what the user asked for.
-      await markIfChangedOnDisk(cwd, tab);
-      if (diskChanged.has(tab.id) && !(await dc.ask("overwrite", tab.path))) return;
+      // The read's own verdict counts even when a newer read (the watcher's, a second
+      // press) superseded it and dropped its mark: never overwrite unasked.
+      if (((await markIfChangedOnDisk(cwd, tab)) || diskChanged.has(tab.id)) && !(await dc.ask("overwrite", tab.path))) return;
       // The question (or the read) took time: the tab (tabs.value is the current
       // repo's) or the file may be gone.
       if (!tabs.value.includes(tab) || fileGone(tab.path)) return;
@@ -743,15 +744,21 @@ async function remountKeepingView(tab: FileTab): Promise<void> {
   docStates.set(tab.id, now.state);
 }
 
-/** A dirty tab: is the file on disk no longer what the tab was loaded from? */
-async function markIfChangedOnDisk(cwd: string, tab: FileTab): Promise<void> {
+/**
+ * A dirty tab: is the file on disk no longer what the tab was loaded from? Returns
+ * this read's own verdict, whether or not a newer read let it apply the mark.
+ */
+async function markIfChangedOnDisk(cwd: string, tab: FileTab): Promise<boolean> {
   const before = tab.originalContent;
   const seq = startMarkRead(tab);
   // Gone or unreadable (null): the mark and the buffer stay as they are.
   const disk = await readFile(cwd, tab.path).catch(() => null);
-  if (disk === null || !tabs.value.includes(tab) || tab.originalContent !== before || markSeq.get(tab.id) !== seq) return;
-  if (disk !== before) diskChanged.add(tab.id);
-  else diskChanged.delete(tab.id);
+  const differs = disk !== null && disk !== before;
+  if (disk !== null && tabs.value.includes(tab) && tab.originalContent === before && markSeq.get(tab.id) === seq) {
+    if (differs) diskChanged.add(tab.id);
+    else diskChanged.delete(tab.id);
+  }
+  return differs;
 }
 
 function fileGone(path: string): boolean {
