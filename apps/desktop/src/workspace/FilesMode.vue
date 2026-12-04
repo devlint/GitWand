@@ -68,6 +68,7 @@ const tree = useLazyRepoTree({
   listDir: (dir, includeIgnored) => listRepoDir(props.taskPath, dir, includeIgnored),
   watcher: gatedWatcher,
 });
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const askConfirm = inject<((o: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>) | null>("askConfirm", null);
 // The shell's dialog holds one question at a time (a new one answers the open one "no").
 const askConfirmBusy = inject<(() => boolean) | null>("askConfirmBusy", null);
@@ -86,7 +87,8 @@ const diskChange = {
       danger: true,
     }));
   },
-  readFailed: (path: string, reason: string) => pushLog("error", tw("filesModeReloadFailed", path, reason)),
+  readFailed: (path: string, err: unknown) => pushLog("error", tw("filesModeReloadFailed", path, errText(err))),
+  saveFailed: (path: string, err: unknown) => pushLog("error", tw("filesModeSaveFailed", path, errText(err))),
   get notice() {
     return tw("filesModeDiskNotice");
   },

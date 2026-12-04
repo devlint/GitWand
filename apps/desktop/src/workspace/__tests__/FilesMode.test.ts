@@ -151,6 +151,8 @@ let requested: number[] = [];
 let asked: Array<{ message: string; confirmLabel?: string }> = [];
 let answer = true;
 let confirmBusy = false;
+/** When set, the confirm dialog stays open until it resolves. */
+let hold: Promise<void> | null = null;
 
 async function settle(rounds = 15) {
   for (let i = 0; i < rounds; i++) {
@@ -184,6 +186,7 @@ async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher
   );
   app.provide("askConfirm", async (o: { message: string; confirmLabel?: string }) => {
     asked.push(o);
+    if (hold) await hold;
     return answer;
   });
   app.provide("askConfirmBusy", () => confirmBusy);
@@ -222,6 +225,7 @@ beforeEach(() => {
   asked = [];
   answer = true;
   confirmBusy = false;
+  hold = null;
 });
 
 afterEach(() => {
@@ -837,6 +841,7 @@ describe("FilesMode", () => {
       watcher.emit("worktree", ["a.ts"]);
       await new Promise((r) => setTimeout(r, WATCH_DEBOUNCE_MS + 60));
       useFileExplorer().updateContent(TASK, tab.id, "typed during the read\n");
+      disk["a.ts"] = "written by the agent\n"; // Save reads the disk itself
       land("written by the agent\n");
       await settle();
       expect(notice()).toContain(tw("filesModeDiskNotice"));
@@ -910,6 +915,154 @@ describe("FilesMode", () => {
       const notices = [...host.querySelectorAll(".fe__notice")].map((n) => n.textContent ?? "");
       expect(notices.some((n) => n.includes(en.filesView.preview.gone))).toBe(true);
       expect(notices.some((n) => n.includes(tw("filesModeDiskNotice")))).toBe(false);
+    });
+
+    const saveKey = () =>
+      host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
+    const view = async () => {
+      const libs = await loadCodeMirror();
+      return libs.EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-editor")!)!;
+    };
+
+    it("cmd_s_on_a_marked_tab_asks_the_overwrite_question", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      answer = false;
+      saveKey();
+      await settle();
+      expect(asked.map((a) => a.message)).toEqual([tw("filesModeOverwriteMsg", "a.ts")]);
+      expect(writeFile).not.toHaveBeenCalled();
+    });
+
+    it("reload_from_disk_keeps_the_cursor_line_and_column", async () => {
+      disk["a.ts"] = "one\ntwo\nthree\n";
+      const watcher = await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      const v = await view();
+      v.dispatch({ changes: { from: 0, to: 3, insert: "uno" } }); // dirty
+      v.dispatch({ selection: { anchor: v.state.doc.line(2).from + 2 } });
+      await settle();
+      disk["a.ts"] = "one one one\ntwo\nthree\nfour\n";
+      watcher.emit("worktree", ["a.ts"]);
+      await afterDebounce();
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+      [...host.querySelectorAll<HTMLButtonElement>(".fe__notice button")][0]!.click();
+      await settle();
+      const now = await view();
+      expect(now.state.doc.toString()).toBe("one one one\ntwo\nthree\nfour\n");
+      const head = now.state.selection.main.head;
+      const line = now.state.doc.lineAt(head);
+      expect([line.number, head - line.from]).toEqual([2, 2]);
+    });
+
+    it("undo_to_clean_through_the_editor_view_reloads_the_disk_version", async () => {
+      const tab = await dirtyThenAgentWrites("written by the agent\n");
+      const v = await view();
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: tab.originalContent } });
+      await settle();
+      expect(tab.content).toBe("written by the agent\n");
+      expect(notice()).toBe("");
+    });
+
+    it("a_save_that_waits_on_the_overwrite_dialog_does_not_recreate_a_file_deleted_meanwhile", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      let release!: () => void;
+      hold = new Promise<void>((r) => (release = r));
+      saveButton().click();
+      await settle();
+      expect(asked).toHaveLength(1);
+      state.changes = list([row("a.ts", { status: "D" })]);
+      lastWatcher.emit("worktree", ["a.ts"]);
+      await afterDebounce();
+      release();
+      await settle();
+      expect(writeFile).not.toHaveBeenCalled();
+    });
+
+    it("a_save_inside_the_watcher_debounce_still_asks_when_the_disk_differs", async () => {
+      const watcher = await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit\n");
+      await settle();
+      disk["a.ts"] = "written by the agent\n"; // no watcher event yet: no mark
+      expect(watcher).toBeTruthy();
+      answer = false;
+      saveButton().click();
+      await settle();
+      expect(asked.map((a) => a.message)).toEqual([tw("filesModeOverwriteMsg", "a.ts")]);
+      expect(writeFile).not.toHaveBeenCalled();
+    });
+
+    it("an_unreadable_file_at_save_time_does_not_block_the_save", async () => {
+      await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit\n");
+      await settle();
+      vi.mocked(readFile).mockRejectedValueOnce(new Error("boom"));
+      saveButton().click();
+      await settle();
+      expect(asked).toEqual([]);
+      expect(writeFile).toHaveBeenCalledWith(TASK, "a.ts", "my unsaved edit\n");
+    });
+
+    it("an_undone_marked_tab_keeps_its_mark_when_the_disk_read_fails", async () => {
+      const tab = await dirtyThenAgentWrites("written by the agent\n");
+      vi.mocked(readFile).mockRejectedValueOnce(new Error("boom")).mockRejectedValueOnce(new Error("boom"));
+      useFileExplorer().updateContent(TASK, tab.id, tab.originalContent);
+      await settle();
+      expect(tab.content).toBe("const a = 1;\n");
+      useFileExplorer().updateContent(TASK, tab.id, "typed again\n");
+      await settle();
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+    });
+
+    it("an_undone_tab_that_turns_dirty_again_before_its_turn_keeps_its_mark", async () => {
+      const watcher = (lastWatcher = await mountMode());
+      const ex = useFileExplorer();
+      const a = await ex.openTab(TASK, TASK, "a.ts", true);
+      disk["s.ts"] = "const s = 1;\n";
+      const s2 = await ex.openTab(TASK, TASK, "s.ts", true);
+      await settle();
+      ex.updateContent(TASK, a.id, "edit a\n");
+      ex.updateContent(TASK, s2.id, "edit s\n");
+      await settle();
+      disk["a.ts"] = "agent a\n";
+      disk["s.ts"] = "agent s\n";
+      watcher.emit("worktree", ["a.ts", "s.ts"]);
+      await afterDebounce();
+      let land!: (v: string) => void;
+      vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => (land = r)));
+      ex.updateContent(TASK, a.id, a.originalContent);
+      ex.updateContent(TASK, s2.id, s2.originalContent);
+      await settle();
+      ex.updateContent(TASK, s2.id, "typed again\n"); // before its turn in the loop
+      land("agent a\n");
+      await settle();
+      ex.setActive(TASK, s2.id);
+      await settle();
+      answer = false;
+      saveButton().click();
+      await settle();
+      expect(asked.map((x) => x.message)).toEqual([tw("filesModeOverwriteMsg", "s.ts")]);
+    });
+
+    it("a_failed_write_is_logged_not_an_unhandled_rejection", async () => {
+      await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit\n");
+      await settle();
+      vi.mocked(writeFile).mockRejectedValueOnce(new Error("disk full"));
+      saveButton().click();
+      await settle();
+      const logs = useLogs().entries.value;
+      expect(logs[logs.length - 1]).toMatchObject({ level: "error", message: tw("filesModeSaveFailed", "a.ts", "disk full") });
     });
   });
 

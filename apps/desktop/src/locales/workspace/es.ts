@@ -162,6 +162,7 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeReloadMsg: "¿Descartar tus cambios en {0} y cargar la versión del disco?",
   filesModeEmptyChanges: "Elige un archivo de la lista para abrirlo",
   filesModeReloadFailed: "No se pudo recargar {0} desde el disco: {1}",
+  filesModeSaveFailed: "No se pudo guardar {0}: {1}",
 };
 
 export default dict;

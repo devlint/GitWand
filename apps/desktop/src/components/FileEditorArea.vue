@@ -64,7 +64,9 @@ const props = defineProps<{
     notice: string;
     reload: string;
     /** "Reload from disk" could not read the file: the buffer was kept. */
-    readFailed?: (path: string, reason: string) => void;
+    readFailed?: (path: string, err: unknown) => void;
+    /** Save could not write the file: the buffer stays dirty. */
+    saveFailed?: (path: string, err: unknown) => void;
   };
   /** The empty state's text when the host has no tree to point at; the classic hint otherwise. */
   emptyHint?: string;
@@ -369,43 +371,57 @@ const diskChanged = reactive(new Set<number>());
 const changedOnDisk = computed(() => {
   const tab = activeTab.value;
   // A deleted file shows its own notice only: "changed" is moot.
-  return !!tab && !!props.diskChange && diskChanged.has(tab.id) && explorer.isDirty(tab) && !activeGone.value;
+  return !!tab && diskChanged.has(tab.id) && explorer.isDirty(tab) && !fileGone(tab.path);
 });
-const activeGone = computed(() => !!activeTab.value && (!!activeStatus.value?.deletedOnDisk || activeDeleted.value));
 /**
  * Per-tab sequence of the reads that may mark it: a read applies only if no
  * newer one started since (overlapping `reloadCleanTabs` runs can land out of order).
  */
 const markSeq = new Map<number, number>();
 const startMarkRead = (tab: FileTab): number => {
-  const seq = (markSeq.get(tab.id) ?? 0) + 1;
-  markSeq.set(tab.id, seq);
-  return seq;
+  markSeq.set(tab.id, (markSeq.get(tab.id) ?? 0) + 1);
+  return markSeq.get(tab.id)!;
 };
 
+/** Save the active tab; a failed write is reported (host callback, else the console), never an unhandled rejection. */
 async function saveActive(): Promise<void> {
   const tab = activeTab.value;
   if (!tab) return;
-  if (props.diskChange && diskChanged.has(tab.id) && explorer.isDirty(tab)) {
-    if (!(await props.diskChange.ask("overwrite", tab.path))) return;
+  const repo = props.storeKey;
+  const cwd = props.cwd;
+  const dc = props.diskChange;
+  try {
+    if (dc && explorer.isDirty(tab)) {
+      // The mark lags the watcher's debounce: read the disk now and compare it with
+      // what the tab was loaded from. An unreadable file (gone, or not text) leaves
+      // the mark as it was and does not refuse: the known-deleted guards already ran,
+      // and the write is what the user asked for.
+      await markIfChangedOnDisk(cwd, tab);
+      if (diskChanged.has(tab.id) && !(await dc.ask("overwrite", tab.path))) return;
+      // The question (or the read) took time: the tab (tabs.value is the current
+      // repo's) or the file may be gone.
+      if (!tabs.value.includes(tab) || fileGone(tab.path)) return;
+    }
+    await explorer.saveTab(repo, cwd, tab.id);
+    diskChanged.delete(tab.id);
+  } catch (err) {
+    if (dc?.saveFailed) dc.saveFailed(tab.path, err);
+    else console.error(err);
   }
-  await explorer.saveTab(props.storeKey, props.cwd, tab.id);
-  diskChanged.delete(tab.id);
 }
 
 /** Throw the buffer away for what is on disk (after the host's question). */
 async function reloadFromDisk(): Promise<void> {
   const tab = activeTab.value;
-  const repo = props.storeKey;
   if (!tab || !props.diskChange || !(await props.diskChange.ask("reload", tab.path))) return;
   let content: string;
   try {
     content = await readFile(props.cwd, tab.path);
   } catch (err) {
-    props.diskChange.readFailed?.(tab.path, err instanceof Error ? err.message : String(err));
+    props.diskChange.readFailed?.(tab.path, err);
     return; // the buffer and the mark stay
   }
-  if (props.storeKey !== repo || !tabs.value.includes(tab)) return;
+  if (!tabs.value.includes(tab)) return;
   tab.content = content;
   tab.originalContent = content;
   diskChanged.delete(tab.id);
@@ -591,9 +607,11 @@ watch(
     const cwd = props.cwd;
     for (const id of ids) {
       const tab = tabs.value.find((t) => t.id === id);
-      if (!tab || !diskChanged.has(id)) continue;
-      diskChanged.delete(id);
-      await reloadCleanTab(repo, cwd, tab, false);
+      if (!tab || !diskChanged.has(id) || explorer.isDirty(tab)) continue;
+      // The mark goes only once the disk version is in (reloadCleanTab) or the disk
+      // equals the loaded text; a failed read or a tab dirty again keeps it.
+      const changed = await reloadCleanTab(repo, cwd, tab, false);
+      if (!changed && tabs.value.includes(tab) && !explorer.isDirty(tab)) await markIfChangedOnDisk(cwd, tab);
     }
   },
 );
@@ -667,10 +685,9 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
     if (tab.binary && fileGone(tab.path)) missingTabs.add(tab.id);
     if (tab.binary && !missingTabs.has(tab.id)) continue;
     if (explorer.isDirty(tab)) {
-      if (props.diskChange) await markIfChangedOnDisk(repo, cwd, tab);
+      if (props.diskChange) await markIfChangedOnDisk(cwd, tab);
       continue;
     }
-    diskChanged.delete(tab.id);
     await reloadCleanTab(repo, cwd, tab, true);
     if (props.storeKey !== repo) return;
   }
@@ -682,13 +699,13 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
  * during the read: the buffer is then kept, and when the file differs from what
  * the tab was loaded from, it is marked (Files mode) so Save asks.
  */
-async function reloadCleanTab(repo: string, cwd: string, tab: FileTab, retryBinary: boolean): Promise<void> {
+async function reloadCleanTab(repo: string, cwd: string, tab: FileTab, retryBinary: boolean): Promise<boolean> {
   const before = tab.originalContent;
   const seq = startMarkRead(tab);
   const changed = await explorer.reloadTab(repo, cwd, tab.id, {
     retryBinary,
     onDirty: (disk) => {
-      if (props.diskChange && props.storeKey === repo && tabs.value.includes(tab) && markSeq.get(tab.id) === seq && disk !== before) {
+      if (props.diskChange && tabs.value.includes(tab) && markSeq.get(tab.id) === seq && disk !== before) {
         diskChanged.add(tab.id);
       }
     },
@@ -696,10 +713,12 @@ async function reloadCleanTab(repo: string, cwd: string, tab: FileTab, retryBina
   // Back on disk (or read): one retry was enough. A file that came back as
   // real binary is not read again.
   if (changed || !fileGone(tab.path)) missingTabs.delete(tab.id);
-  if (!changed || props.storeKey !== repo) return;
+  if (changed) diskChanged.delete(tab.id); // the disk version is in: nothing left to mark
+  if (!changed || props.storeKey !== repo) return changed;
   docStates.delete(tab.id);
   blameModels.delete(tab.id);
   await remountKeepingView(tab);
+  return changed;
 }
 
 /** Remount the active tab keeping the cursor (as line and column: lines may have been added above) and the scroll position. */
@@ -725,16 +744,12 @@ async function remountKeepingView(tab: FileTab): Promise<void> {
 }
 
 /** A dirty tab: is the file on disk no longer what the tab was loaded from? */
-async function markIfChangedOnDisk(repo: string, cwd: string, tab: FileTab): Promise<void> {
+async function markIfChangedOnDisk(cwd: string, tab: FileTab): Promise<void> {
   const before = tab.originalContent;
   const seq = startMarkRead(tab);
-  let disk: string;
-  try {
-    disk = await readFile(cwd, tab.path);
-  } catch {
-    return; // gone or unreadable: `activeDeleted` and the buffer stay as they are
-  }
-  if (props.storeKey !== repo || !tabs.value.includes(tab) || tab.originalContent !== before || markSeq.get(tab.id) !== seq) return;
+  // Gone or unreadable (null): the mark and the buffer stay as they are.
+  const disk = await readFile(cwd, tab.path).catch(() => null);
+  if (disk === null || !tabs.value.includes(tab) || tab.originalContent !== before || markSeq.get(tab.id) !== seq) return;
   if (disk !== before) diskChanged.add(tab.id);
   else diskChanged.delete(tab.id);
 }
@@ -888,8 +903,8 @@ defineExpose({
       </button>
     </div>
     <p v-if="activeTab && (activeStatus?.deletedOnDisk || activeDeleted)" class="fe__notice" role="status">{{ t('filesView.preview.gone') }}</p>
-    <p v-if="changedOnDisk && !showDiff && diskChange" class="fe__notice" role="status">
-      {{ diskChange.notice }}
+    <p v-if="changedOnDisk && !showDiff && diskChange" class="fe__notice">
+      <span role="status">{{ diskChange.notice }}</span>
       <button type="button" class="fe__action-btn" @click="reloadFromDisk">{{ diskChange.reload }}</button>
     </p>
     <div v-show="activeTab && !activeTab.binary && !showDiff && !editorPending" class="fe__content" ref="editorHost"></div>
