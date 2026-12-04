@@ -9,7 +9,8 @@ export async function openInExternalEditor(cwd: string, path: string, editor: st
   try {
     await openInEditor(cwd, path, editor);
     return null;
-  } catch (err: any) {
-    return `editor: ${err.message}`;
+  } catch (err) {
+    // Tauri rejects with the command's plain `String` error, not an Error.
+    return `editor: ${err instanceof Error ? err.message : String(err)}`;
   }
 }

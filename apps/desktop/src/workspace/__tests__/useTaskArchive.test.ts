@@ -302,4 +302,18 @@ describe("useTaskArchive", () => {
     expect(deps.discarding).not.toHaveBeenCalled();
     expect(archive.removal.value).toBeNull();
   });
+
+  it("the mark is cleared even when the registry write or the refresh throws", async () => {
+    const t = task({ owned: false });
+    const a = setup({ groups: [group([MAIN, t])], unsaved: { [t.path]: 1 } });
+    vi.mocked(a.deps.tasks.archiveHidden).mockRejectedValueOnce(new Error("disk"));
+    await expect(a.archive.archive(t)).rejects.toThrow("disk");
+    expect(a.deps.discarding).toHaveBeenLastCalledWith(t.path, false);
+
+    const b = setup({ unsaved: { "/r.worktrees/fix": 1 } });
+    await b.archive.archive(task());
+    vi.mocked(b.deps.tasks.refresh).mockRejectedValueOnce(new Error("git"));
+    await expect(b.archive.removalDone()).rejects.toThrow("git");
+    expect(b.deps.discarding).toHaveBeenLastCalledWith("/r.worktrees/fix", false);
+  });
 });

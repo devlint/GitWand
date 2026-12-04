@@ -161,10 +161,13 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
         deps.discarding(task.path, false);
         return;
       }
-      await deps.tasks.archiveHidden(task);
-      // The list has changed (the shell's watcher consumed the mark) or the task is still there.
-      await nextTick();
-      deps.discarding(task.path, false);
+      try {
+        await deps.tasks.archiveHidden(task);
+        // The list has changed (the shell's watcher consumed the mark) or the task is still there.
+        await nextTick();
+      } finally {
+        deps.discarding(task.path, false);
+      }
     } finally {
       archiving = false;
     }
@@ -182,9 +185,12 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     } catch (e) {
       console.warn("[workspace] could not close the removed task's sessions:", e);
     }
-    await refreshRepository(target.repoPath);
-    await nextTick();
-    deps.discarding(target.path, false);
+    try {
+      await refreshRepository(target.repoPath);
+      await nextTick();
+    } finally {
+      deps.discarding(target.path, false);
+    }
     const group = deps.groups.value.find((g) => g.repoPath === target.repoPath);
     const main = group?.tasks.find((t) => t.isMain) ?? group?.tasks[0];
     if (main) deps.tasks.select(main.path, { refresh: false, repoPath: target.repoPath });

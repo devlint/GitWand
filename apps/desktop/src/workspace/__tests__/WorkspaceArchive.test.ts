@@ -377,6 +377,26 @@ describe("WorkspaceShell — archive and restore", () => {
       await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
     });
 
+    it("archive confirmed, removal dialog cancelled, then removed from outside: the loss is warned about", async () => {
+      await mountShell();
+      seedUnsaved(X, ["src/a.ts"]);
+      await menuAction(X, "archive");
+      await press("bm-btn--danger");
+      await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
+      await settle();
+      removeDialog()!.querySelector<HTMLButtonElement>(".bm-btn--ghost")!.click();
+      await vi.waitFor(() => expect(removeDialog()).toBeNull(), { timeout: 5000 });
+      await settle();
+      // The confirmation no longer stands: the worktree now goes behind our back.
+      listings["/r1"] = [entry("/r1", "main", true)];
+      registry = [task("t0", "/r1")];
+      owned = [];
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(row(X)).toBeNull(), { timeout: 5000 });
+      await settle();
+      expect(dialog()?.textContent).toContain("src/a.ts");
+    });
+
     it("a linked worktree with sessions and unsaved tabs asks one question naming both, then hides it without a second warning", async () => {
       owned = [];
       await mountShell();

@@ -20,6 +20,8 @@ const fakeFiles = vi.hoisted(() => ({
   /** The `watcher` prop of every mounted FilesMode. */
   watchers: [] as unknown[],
   catchUps: [] as string[],
+  /** Whether the stub disposes its tabs on unmount, as the real one; off to pin the shell's own dispose. */
+  disposeOnUnmount: true,
 }));
 const focusState = vi.hoisted(() => ({ visible: true }));
 const menu = vi.hoisted(() => ({ actions: null as null | { closeTab(): void } }));
@@ -77,7 +79,9 @@ vi.mock("../FilesMode.vue", async () => {
       emits: ["request-close-tab", "open-in-editor"],
       setup(props, { expose, emit }) {
         // As the real one: a task that leaves lets go of its file tabs.
-        onBeforeUnmount(() => useFileExplorer().disposeRepo(props.taskPath));
+        onBeforeUnmount(() => {
+          if (fakeFiles.disposeOnUnmount) useFileExplorer().disposeRepo(props.taskPath);
+        });
         // As the real one: a Files mode hidden gives up the focus held inside it.
         const root = ref<HTMLElement | null>(null);
         watch(
@@ -239,6 +243,7 @@ beforeEach(() => {
   fakeFiles.closed = [];
   fakeFiles.dirty = {};
   fakeFiles.watchers = [];
+  fakeFiles.disposeOnUnmount = true;
   fakeFiles.catchUps = [];
   focusState.visible = true;
   menu.actions = null;
@@ -989,12 +994,45 @@ describe("WorkspaceShell — Session | Files modes", () => {
     });
 
     it("task_gone_disposes_its_file_tabs", async () => {
+      // The shell's own watcher does it: the stub's unmount hook is off.
+      fakeFiles.disposeOnUnmount = false;
       await inFiles();
       seedUnsaved(X, ["src/a.ts"], ["clean.txt"]);
       expect(useFileExplorer().hasTabs(X)).toBe(true);
       await removeFromOutside();
       expect(useFileExplorer().hasTabs(X)).toBe(false);
       expect(useFileExplorer().unsavedPaths(X)).toEqual([]);
+    });
+
+    it("the warning names the task as the sidebar does, not by its folder", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      await removeFromOutside();
+      expect(dialog()?.getAttribute("aria-label") ?? dialog()?.textContent).toContain(tw("unsaved.goneTitle", "Fix"));
+      expect(dialog()?.textContent).toContain(tw("unsaved.goneMessage", "Fix", "src/a.ts"));
+    });
+
+    it("the lost paths stay on the error line when another question replaces the warning", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      await removeFromOutside();
+      expect(dialog()?.textContent).toContain("src/a.ts");
+      // Any later question answers the warning "no".
+      await useTerminalSessions().openTab("/r1", "/r1", () => {}, { type: "shell" });
+      container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!.click();
+      await settle();
+      expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
+      expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
+    });
+
+    it("a question already open when the task leaves does not lose the paths", async () => {
+      await inFiles();
+      await useTerminalSessions().openTab("/r1", "/r1", () => {}, { type: "shell" });
+      container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!.click();
+      await settle();
+      seedUnsaved(X, ["src/a.ts"]);
+      await removeFromOutside();
+      expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
     });
 
     it("open_in_editor_from_files_mode_calls_the_opener", async () => {
@@ -1011,6 +1049,15 @@ describe("WorkspaceShell — Session | Files modes", () => {
       container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"] .fm-stub__open`)!.click();
       await settle();
       expect(container.querySelector(".ws-error")?.textContent).toContain("editor: no such editor");
+    });
+
+    it("an editor that rejects with a plain string (Tauri's String errors) shows the text, not undefined", async () => {
+      vi.mocked(openInEditor).mockRejectedValueOnce("spawn nvim: not found" as never);
+      await inFiles();
+      container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"] .fm-stub__open`)!.click();
+      await settle();
+      expect(container.querySelector(".ws-error")?.textContent).toContain("editor: spawn nvim: not found");
+      expect(container.querySelector(".ws-error")?.textContent).not.toContain("undefined");
     });
   });
 

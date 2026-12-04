@@ -53,7 +53,7 @@ import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
-import { samePath } from "./paths";
+import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
@@ -164,11 +164,12 @@ const discarding = new Set<string>();
  * worktree was removed from outside): there is nowhere left to save, so the
  * warning offers the paths.
  */
-async function reportLostUnsaved(taskPath: string, files: string[]) {
-  const name = taskPath.split(/[\\/]/).filter(Boolean).pop() ?? taskPath;
+async function reportLostUnsaved(taskPath: string, title: string | undefined, files: string[]) {
+  const name = title ?? (taskPath.split(/[\\/]/).filter(Boolean).pop() ?? taskPath);
   const message = tw("unsaved.goneMessage", name, files.join(", "));
-  // A question is open: asking would answer it "no". The line keeps the files' names.
-  if (pendingConfirm.value !== null) return reportError(message);
+  // Always on the error line too: any later question (archive, close repository)
+  // answers this dialog "no", and the files' names must outlive it.
+  reportError(message);
   const ok = await confirm({
     title: tw("unsaved.goneTitle", name),
     message,
@@ -176,9 +177,8 @@ async function reportLostUnsaved(taskPath: string, files: string[]) {
     cancelLabel: tw("unsaved.dismiss"),
   });
   if (!ok) return;
-  const base = taskPath.replace(/[\\/]+$/, "");
   try {
-    await clipboardWriteText(files.map((f) => `${base}/${f}`).join("\n"));
+    await clipboardWriteText(files.map((f) => joinTaskPath(taskPath, f)).join("\n"));
   } catch (err) {
     reportError(errorText(err));
   }
@@ -197,18 +197,23 @@ watch(
 const filesPaths = computed(() => taskPaths.value.filter((p) => filesSeen.value.has(p)));
 // A task that leaves the list lets go of its mode and of its Files mode: a new
 // task at the same path (or a restored one) opens in Session, nothing mounted.
-watch(taskPaths, (paths, before) => {
+// The titles come along so the warning names a gone task as the sidebar did.
+const titlesByPath = computed(
+  () => new Map(groups.value.flatMap((g) => g.tasks.map((t) => [t.path, taskTitle(t)] as const))),
+);
+watch(titlesByPath, (_titles, beforeTitles) => {
+  const paths = taskPaths.value;
+  const before = beforeTitles ? [...beforeTitles.keys()] : [];
   forgetTaskModesExcept(paths);
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
-  for (const path of before ?? []) {
+  for (const path of before) {
     if (paths.includes(path)) continue;
     const unsaved = fileExplorer.unsavedPaths(path);
     fileExplorer.disposeRepo(path);
     if (discarding.delete(path) || unsaved.length === 0) continue;
-    void reportLostUnsaved(path, unsaved);
+    void reportLostUnsaved(path, beforeTitles?.get(path), unsaved);
   }
-  
   if ([...filesSeen.value].some((p) => !paths.includes(p))) filesSeen.value = new Set([...filesSeen.value].filter((p) => paths.includes(p)));
 });
 type FilesModeHandle = {

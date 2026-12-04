@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { samePath } from "../paths";
+import { joinTaskPath, samePath } from "../paths";
 
 describe("samePath", () => {
   it("backslashes and forward slashes are the same separator", () => {
@@ -28,5 +28,19 @@ describe("samePath", () => {
     expect(samePath("/r1", "/r1/x")).toBe(false);
     expect(samePath("C:/a", "D:/a")).toBe(false);
     expect(samePath("C:/a", "C:/b")).toBe(false);
+  });
+});
+
+describe("joinTaskPath", () => {
+  it("POSIX bases join with a slash, trailing separators ignored", () => {
+    expect(joinTaskPath("/r/wt", "src/a.ts")).toBe("/r/wt/src/a.ts");
+    expect(joinTaskPath("/r/wt/", "a.ts")).toBe("/r/wt/a.ts");
+  });
+  it("a backslash base keeps backslashes all the way", () => {
+    expect(joinTaskPath("C:\\Users\\x\\repo", "src/a.ts")).toBe("C:\\Users\\x\\repo\\src\\a.ts");
+    expect(joinTaskPath("C:\\Users\\x\\repo\\", "a.ts")).toBe("C:\\Users\\x\\repo\\a.ts");
+  });
+  it("a forward-slash drive path stays forward", () => {
+    expect(joinTaskPath("C:/Users/x/repo", "src/a.ts")).toBe("C:/Users/x/repo/src/a.ts");
   });
 });
