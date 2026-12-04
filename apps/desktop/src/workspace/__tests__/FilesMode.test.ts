@@ -1251,6 +1251,8 @@ describe("FilesMode", () => {
     await settle();
     expect(editButton()?.disabled).toBe(false);
     expect(host.querySelector(".cm-content")?.getAttribute("contenteditable")).toBe("false");
+    const after = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")];
+    expect(after.find((b) => b.title === en.files.toolbarUndo)!.disabled, "locked: no undo").toBe(true);
   });
 
 });

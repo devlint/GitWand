@@ -146,8 +146,8 @@ const activeDeleted = computed(
 // A deleted file stays read-only even when the area is unlocked: saving it
 // would recreate a file the task deleted (an open tab whose file the agent
 // deletes keeps its buffer, see `reloadCleanTabs`). With no tab open nothing is
-// editable: the toolbar then offers Edit, not Lock (Undo is off too, see the toolbar),
-// and the next tab opened there opens locked (see the per-store tab watcher below).
+// editable: the toolbar then offers Edit, not Lock, and Undo is off too; the next
+// tab opened there opens locked (see the per-store tab watcher below).
 const editable = computed(() => !editLocked.value && !activeDeleted.value && !!activeTab.value);
 
 const cm = useCodeMirror({ host: editorHost, editable });
