@@ -46,7 +46,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     watchRepoStart: vi.fn(async () => 1),
     watchRepoStop: vi.fn(async () => {}),
     clipboardReadText: vi.fn(async () => ""),
-    clipboardWriteText: vi.fn(async () => {}),
+    clipboardWriteText: vi.fn(async () => true),
     openInEditor: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
     worktreeHooksTrust: vi.fn(),
@@ -1052,6 +1052,41 @@ describe("WorkspaceShell — Session | Files modes", () => {
       await settle();
       expect(clipboardWriteText).toHaveBeenCalled();
       expect(container.querySelector(".ws-error")).toBeNull();
+    });
+
+    it("a failed copy leaves the paths on the error line", async () => {
+      vi.mocked(clipboardWriteText).mockResolvedValueOnce(false);
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      await removeFromOutside();
+      dialog()!.querySelector<HTMLElement>(".bm-btn--primary")!.click();
+      await settle();
+      expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
+    });
+
+    it("another open dialog keeps its place: the paths go to the error line, no warning opens", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      container.querySelector<HTMLElement>('.ws-group[data-repo="/r1"] .ws-group__action')!.click();
+      const open = () => document.querySelector<HTMLElement>("[role=dialog]");
+      await vi.waitFor(() => expect(open()).not.toBeNull(), { timeout: 5000 });
+      await settle();
+      await removeFromOutside();
+      expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
+      expect(dialog()).toBeNull();
+      expect(open()).not.toBeNull();
+    });
+
+    it("the paths are one per line, and the error line can take the keyboard", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts", "docs/b.md"]);
+      await removeFromOutside();
+      expect(dialog()!.querySelector(".ws-confirm__message")!.textContent).toContain("src/a.ts\ndocs/b.md");
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      await settle();
+      const line = container.querySelector(".ws-error__text")!;
+      expect(line.getAttribute("tabindex")).toBe("0");
+      expect(line.textContent).toContain("src/a.ts\ndocs/b.md");
     });
 
     it("Dismiss: the paths go to the error line", async () => {

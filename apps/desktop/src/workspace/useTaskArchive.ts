@@ -167,6 +167,12 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
         // The list has changed (the shell's watcher consumed the mark) or the task is still there.
         await nextTick();
       } finally {
+        // The mark is cleared here whatever happened. Should the follow-up
+        // listing fail, the watcher may only see the task go after this, and
+        // warn about tabs the user already agreed to lose: fail-safe (a
+        // redundant warning, never a silent loss). The same holds in
+        // removalDone, and for a removal dialog that ends through
+        // removalClosed after the worktree went.
         deps.discarding(task.path, false);
       }
     } finally {

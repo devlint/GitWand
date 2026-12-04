@@ -55,7 +55,7 @@ import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
-import { adjacentTask, createCloseTab, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { adjacentTask, createCloseTab, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
@@ -164,13 +164,13 @@ const discarding = new Set<string>();
  * worktree was removed from outside): there is nowhere left to save, so the
  * warning offers the paths.
  */
-async function reportLostUnsaved(taskPath: string, title: string | undefined, files: string[]) {
-  const name = title ?? (taskPath.split(/[\\/]/).filter(Boolean).pop() ?? taskPath);
-  const message = tw("unsaved.goneMessage", name, files.join(", "));
-  // A question the user has open is theirs: opening this dialog would answer it
-  // "no" (a confirm settles the one before). Then the error line carries the
-  // paths alone.
-  if (pendingConfirm.value !== null) {
+async function reportLostUnsaved(taskPath: string, name: string, files: string[]) {
+  const message = tw("unsaved.goneMessage", name, files.join("\n"));
+  // A question or dialog the user has open is theirs: opening this one would
+  // answer a confirm "no" (a confirm settles the one before), and one Escape
+  // would close both a removal / new-task / trust dialog and this warning. Then
+  // the error line carries the paths alone.
+  if (pendingConfirm.value !== null || dialogOpen()) {
     reportError(message);
     return;
   }
@@ -185,11 +185,8 @@ async function reportLostUnsaved(taskPath: string, title: string | undefined, fi
     reportError(message);
     return;
   }
-  try {
-    await clipboardWriteText(files.map((f) => joinTaskPath(taskPath, f)).join("\n"));
-  } catch (err) {
-    reportError(errorText(err));
-  }
+  // The copy never throws: it says whether it worked. A failed one leaves the paths on the error line.
+  if (!(await clipboardWriteText(files.map((f) => joinTaskPath(taskPath, f)).join("\n")))) reportError(message);
 }
 async function openInTaskEditor(taskPath: string, file: string) {
   const failure = await openInExternalEditor(taskPath, file, settings.value.editor);
@@ -211,16 +208,15 @@ const titlesByPath = computed(
 );
 watch(titlesByPath, (_titles, beforeTitles) => {
   const paths = taskPaths.value;
-  const before = beforeTitles ? [...beforeTitles.keys()] : [];
   forgetTaskModesExcept(paths);
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
-  for (const path of before) {
+  for (const [path, title] of beforeTitles ?? []) {
     if (paths.includes(path)) continue;
     const unsaved = fileExplorer.unsavedPaths(path);
     fileExplorer.disposeRepo(path);
     if (discarding.delete(path) || unsaved.length === 0) continue;
-    void reportLostUnsaved(path, beforeTitles?.get(path), unsaved);
+    void reportLostUnsaved(path, title, unsaved);
   }
   if ([...filesSeen.value].some((p) => !paths.includes(p))) filesSeen.value = new Set([...filesSeen.value].filter((p) => paths.includes(p)));
 });
@@ -884,7 +880,7 @@ async function backToClassic() {
 
     <main class="ws-centre">
       <div v-for="line in errorLines" :key="line" class="ws-error" role="alert">
-        <span class="ws-error__text">{{ line }}</span>
+        <span class="ws-error__text" tabindex="0">{{ line }}</span>
         <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissError(line)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -1094,6 +1090,12 @@ async function backToClassic() {
   /* A long list of paths scrolls inside the line, it does not push the terminal away. */
   max-height: 6em;
   overflow-y: auto;
+  /* One path per line in the list the warning writes. */
+  white-space: pre-line;
+}
+.ws-error__text:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 .ws-error__close {
   width: 22px;
@@ -1158,8 +1160,8 @@ async function backToClassic() {
 .ws-confirm__message {
   margin: 0;
   overflow-wrap: anywhere;
-  max-height: 50vh;
-  overflow-y: auto;
+  /* One path per line; the modal body scrolls a long list (the panel caps at 85vh). */
+  white-space: pre-line;
   color: var(--color-text-muted);
   font-size: var(--font-size-md);
   line-height: 1.5;
