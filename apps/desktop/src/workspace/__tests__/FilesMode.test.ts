@@ -980,6 +980,23 @@ describe("FilesMode", () => {
       expect(writeFile).not.toHaveBeenCalled();
     });
 
+    it("a_save_queued_behind_the_dialog_does_not_ask_again_about_a_file_deleted_meanwhile", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      let release!: () => void;
+      hold = new Promise<void>((r) => (release = r));
+      saveButton().click();
+      await settle();
+      saveButton().click(); // waits behind the open question
+      await settle();
+      state.changes = list([row("a.ts", { status: "D" })]);
+      lastWatcher.emit("worktree", ["a.ts"]);
+      await afterDebounce();
+      release(); // answered: overwrite, but the file is gone
+      await settle();
+      expect(asked).toHaveLength(1);
+      expect(writeFile).not.toHaveBeenCalled();
+    });
+
     it("a_save_inside_the_watcher_debounce_still_asks_when_the_disk_differs", async () => {
       await mountMode();
       await openFromList("a.ts");

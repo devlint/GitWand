@@ -412,7 +412,8 @@ function saveActive(): Promise<void> {
 
 /** Save `tab`; a failed write is reported (host callback, else the console), never an unhandled rejection. */
 async function saveTab(tab: FileTab): Promise<void> {
-  if (!tabs.value.includes(tab)) return;
+  // A press queued behind another save may find the file deleted meanwhile.
+  if (!tabs.value.includes(tab) || fileGone(tab.path)) return;
   const repo = props.storeKey;
   const cwd = props.cwd;
   const dc = props.diskChange;
