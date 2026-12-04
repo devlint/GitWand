@@ -1232,4 +1232,19 @@ describe("FilesMode", () => {
     expect(editButton().disabled).toBe(false);
   });
 
+  it("closing_the_last_tab_unlocked_shows_edit_not_lock_and_disables_undo", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    editButton().click(); // unlocked: the button now reads Lock
+    await settle();
+    expect(editButton()).toBeUndefined();
+    expect(editorRef!.closeActiveTab()).toBe(true);
+    await settle();
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")];
+    expect(editButton()?.disabled).toBe(true);
+    expect(buttons.find((b) => b.title === en.files.toolbarUndo)!.disabled).toBe(true);
+  });
+
 });

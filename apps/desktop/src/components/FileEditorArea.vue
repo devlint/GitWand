@@ -145,8 +145,9 @@ const activeDeleted = computed(
 );
 // A deleted file stays read-only even when the area is unlocked: saving it
 // would recreate a file the task deleted (an open tab whose file the agent
-// deletes keeps its buffer, see `reloadCleanTabs`).
-const editable = computed(() => !editLocked.value && !activeDeleted.value);
+// deletes keeps its buffer, see `reloadCleanTabs`). With no tab open nothing is
+// editable: the toolbar then offers Edit, not Lock (Undo is off too, see the toolbar).
+const editable = computed(() => !editLocked.value && !activeDeleted.value && !!activeTab.value);
 
 const cm = useCodeMirror({ host: editorHost, editable });
 
@@ -872,7 +873,7 @@ defineExpose({
           <span>{{ t("files.toolbarSave") }}</span>
         </button>
         <span class="fe__header-divider" aria-hidden="true" />
-        <button class="fe__action-btn" :disabled="editLocked || showDiff || editorPending || activeTab?.binary" :title="t('files.toolbarUndo')" @click="onUndo">
+        <button class="fe__action-btn" :disabled="editLocked || !activeTab || showDiff || editorPending || activeTab.binary" :title="t('files.toolbarUndo')" @click="onUndo">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7v6h6"/>
             <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
