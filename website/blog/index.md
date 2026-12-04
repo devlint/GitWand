@@ -6,6 +6,12 @@ description: Technical articles on Git workflows, AI-powered conflict resolution
 # Blog
 
 <div class="blog-list">
+  <a href="/blog/best-git-client-linux-2026" class="blog-card">
+    <div class="blog-meta">December 1, 2026 · 10 min read</div>
+    <h2 class="blog-title">The best Git client for Linux in 2026: an honest guide</h2>
+    <p class="blog-excerpt">Eight clients you can actually install on Linux, compared on what matters there: .deb, .rpm, AppImage, Flatpak, Snap and the AUR, <strong>ARM64 builds</strong>, Wayland and the GPU, the Secret Service keyring, the runtime underneath and the licence. Prices and packages checked on vendor pages and Flathub, unconfirmed items marked, and for each tool what it does better than GitWand, including <strong>where GitWand stops on Linux</strong>: x86_64 only, no Flatpak.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
   <a href="/blog/gitwand-mcp-setup" class="blog-card">
     <div class="blog-meta">November 24, 2026 · 9 min read</div>
     <h2 class="blog-title">Connecting GitWand MCP to your agent: Claude Code, Claude Desktop, Cursor, VS Code, Codex</h2>
