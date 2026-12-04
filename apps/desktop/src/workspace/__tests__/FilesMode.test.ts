@@ -1100,6 +1100,8 @@ describe("FilesMode", () => {
       lands("my unsaved edit\n"); // press 2 reads the user's own write
       await settle();
       expect(asked).toEqual([]);
+      expect(writeFile).toHaveBeenCalledTimes(2);
+      expect(writeFile).toHaveBeenLastCalledWith(TASK, "a.ts", "my unsaved edit, and more\n");
     });
 
     it("a_second_save_waits_for_the_first_write_and_asks_about_an_agent_write_that_landed_after_it", async () => {
@@ -1139,6 +1141,26 @@ describe("FilesMode", () => {
       await settle();
       expect(asked).toHaveLength(1);
       expect(writeFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("saves_pressed_while_the_first_question_is_open_are_dropped_when_it_is_refused", async () => {
+      await dirtyThenAgentWrites("written by the agent\n");
+      let release!: () => void;
+      hold = new Promise<void>((r) => (release = r));
+      answer = false;
+      saveButton().click();
+      await settle();
+      saveButton().click(); // the first question is still open
+      saveButton().click();
+      await settle();
+      release(); // answered: keep my buffer, do not overwrite
+      await settle();
+      expect(asked).toHaveLength(1); // not asked again for the waiting presses
+      expect(writeFile).not.toHaveBeenCalled();
+      hold = null;
+      saveButton().click(); // a later press asks again
+      await settle();
+      expect(asked).toHaveLength(2);
     });
 
     it("reload_from_disk_keeps_keystrokes_typed_during_its_read", async () => {

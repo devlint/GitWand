@@ -386,13 +386,23 @@ const startMarkRead = (tab: FileTab): number => {
 /**
  * A tab's saves run one after the other: a second press waits for the first's
  * question and write, so its disk read never races that write (nor lands between
- * the write and the baseline moving).
+ * the write and the baseline moving). Presses made while one waits join it (it
+ * saves the buffer as it is when it runs), and a refused question drops it: the
+ * user answered for them too.
  */
 const saveChain = new Map<number, Promise<void>>();
+const saveWaiting = new Map<number, Promise<void>>();
 function saveActive(): Promise<void> {
   const tab = activeTab.value;
   if (!tab) return Promise.resolve();
-  const run = (saveChain.get(tab.id) ?? Promise.resolve()).then(() => saveTab(tab));
+  const waiting = saveWaiting.get(tab.id);
+  if (waiting) return waiting;
+  const run: Promise<void> = (saveChain.get(tab.id) ?? Promise.resolve()).then(() => {
+    if (saveWaiting.get(tab.id) !== run) return;
+    saveWaiting.delete(tab.id);
+    return saveTab(tab);
+  });
+  saveWaiting.set(tab.id, run);
   saveChain.set(tab.id, run);
   void run.then(() => {
     if (saveChain.get(tab.id) === run) saveChain.delete(tab.id);
@@ -414,7 +424,10 @@ async function saveTab(tab: FileTab): Promise<void> {
       // and the write is what the user asked for.
       // The read's own verdict counts even when a newer read (the watcher's, a second
       // press) superseded it and dropped its mark: never overwrite unasked.
-      if (((await markIfChangedOnDisk(cwd, tab)) || diskChanged.has(tab.id)) && !(await dc.ask("overwrite", tab.path))) return;
+      if (((await markIfChangedOnDisk(cwd, tab)) || diskChanged.has(tab.id)) && !(await dc.ask("overwrite", tab.path))) {
+        saveWaiting.delete(tab.id);
+        return;
+      }
       // The question (or the read) took time: the tab (tabs.value is the current
       // repo's) or the file may be gone.
       if (!tabs.value.includes(tab) || fileGone(tab.path)) return;
@@ -646,6 +659,7 @@ watch(
         diskChanged.delete(id);
         markSeq.delete(id);
         saveChain.delete(id);
+        saveWaiting.delete(id);
       }
     }
   },
