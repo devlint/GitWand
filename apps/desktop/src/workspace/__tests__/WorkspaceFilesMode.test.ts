@@ -45,6 +45,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     watchRepoStop: vi.fn(async () => {}),
     clipboardReadText: vi.fn(async () => ""),
     clipboardWriteText: vi.fn(async () => {}),
+    openInEditor: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
     worktreeHooksTrust: vi.fn(),
     worktreeHooksTrustSet: vi.fn(async () => {}),
@@ -67,13 +68,16 @@ vi.mock("../../utils/backend-tasks", () => ({
   worktreeAgentLock: vi.fn(async () => "unchanged"),
 }));
 vi.mock("../FilesMode.vue", async () => {
-  const { defineComponent, h, ref, watch } = await import("vue");
+  const { defineComponent, h, ref, watch, onBeforeUnmount } = await import("vue");
+  const { useFileExplorer } = await import("../../composables/useFileExplorer");
   return {
     __esModule: true,
     default: defineComponent({
       props: { taskPath: { type: String, required: true }, shown: Boolean, watcher: { type: Object, default: null } },
-      emits: ["request-close-tab"],
+      emits: ["request-close-tab", "open-in-editor"],
       setup(props, { expose, emit }) {
+        // As the real one: a task that leaves lets go of its file tabs.
+        onBeforeUnmount(() => useFileExplorer().disposeRepo(props.taskPath));
         // As the real one: a Files mode hidden gives up the focus held inside it.
         const root = ref<HTMLElement | null>(null);
         watch(
@@ -116,7 +120,10 @@ vi.mock("../FilesMode.vue", async () => {
             onKeydown: (e: KeyboardEvent) => {
               if ((e.metaKey || e.ctrlKey) && e.key === "w") closeActive();
             },
-          }, [h("input", { class: "fm-stub__input" })]);
+          }, [
+            h("input", { class: "fm-stub__input" }),
+            h("button", { class: "fm-stub__open", onClick: () => emit("open-in-editor", "src/main.ts") }),
+          ]);
       },
     }),
   };
@@ -148,8 +155,11 @@ import { __resetTasksForTests, useTasks } from "../useTasks";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
+import { useFileExplorer } from "../../composables/useFileExplorer";
 import {
+  clipboardWriteText,
   gitWorktreeList,
+  openInEditor,
   snapshotRestoreAsWorktree,
   terminalOpen,
   watchRepoStart,
@@ -235,6 +245,7 @@ beforeEach(() => {
   permEmit = null;
   __resetForTests();
   __resetOutputForTests();
+  for (const p of [X, "/r1"]) useFileExplorer().disposeRepo(p);
   vi.clearAllMocks();
   localStorage.clear();
   listings = { "/r1": [entry("/r1", "main", true), entry(X, "task/fix", false)] };
@@ -926,6 +937,81 @@ describe("WorkspaceShell — Session | Files modes", () => {
     expect(selectedMode()).toBe("session");
     expect(stubs()).toHaveLength(0);
     expect(fakeFiles.mounts).toEqual([X]);
+  });
+
+  describe("unsaved file tabs when a task goes away, and the external editor", () => {
+    /** Unsaved tabs in the real store, which the shell reads (the stub only mounts). */
+    function seedUnsaved(path: string, files: string[], clean: string[] = []) {
+      const tabs = useFileExplorer().tabsFor(path);
+      let id = 1;
+      for (const f of files)
+        tabs.push({ id: id++, path: f, content: "edited", originalContent: "disk", pinned: true, binary: false, loading: false });
+      for (const f of clean)
+        tabs.push({ id: id++, path: f, content: "same", originalContent: "same", pinned: true, binary: false, loading: false });
+    }
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    async function removeFromOutside() {
+      listings["/r1"] = [entry("/r1", "main", true)];
+      registry = [task("t0", "/r1")];
+      owned = [];
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(row(X)).toBeNull(), { timeout: 5000 });
+      await settle();
+    }
+    async function inFiles() {
+      await mountShell();
+      useTasks().select(X);
+      await settle();
+      await choose("files");
+    }
+
+    it("task_gone_from_outside_with_unsaved_tabs_warns_and_offers_copy_paths", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts", "docs/b.md"], ["clean.txt"]);
+      await removeFromOutside();
+      expect(dialog()?.textContent).toContain("src/a.ts");
+      expect(dialog()?.textContent).toContain("docs/b.md");
+      expect(dialog()?.textContent).not.toContain("clean.txt");
+      expect(dialog()?.textContent).toContain(tw("unsaved.copyPaths"));
+      // Nowhere to save: the offer is the paths, one per line.
+      dialog()!.querySelector<HTMLElement>(".bm-btn--primary")!.click();
+      await settle();
+      expect(clipboardWriteText).toHaveBeenCalledWith(`${X}/src/a.ts\n${X}/docs/b.md`);
+      expect(dialog()).toBeNull();
+    });
+
+    it("a task gone with no unsaved tab says nothing", async () => {
+      await inFiles();
+      seedUnsaved(X, [], ["clean.txt"]);
+      await removeFromOutside();
+      expect(dialog()).toBeNull();
+      expect(clipboardWriteText).not.toHaveBeenCalled();
+    });
+
+    it("task_gone_disposes_its_file_tabs", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"], ["clean.txt"]);
+      expect(useFileExplorer().hasTabs(X)).toBe(true);
+      await removeFromOutside();
+      expect(useFileExplorer().hasTabs(X)).toBe(false);
+      expect(useFileExplorer().unsavedPaths(X)).toEqual([]);
+    });
+
+    it("open_in_editor_from_files_mode_calls_the_opener", async () => {
+      useSettings().settings.value.editor = "nvim";
+      await inFiles();
+      container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"] .fm-stub__open`)!.click();
+      await settle();
+      expect(openInEditor).toHaveBeenCalledWith(X, "src/main.ts", "nvim");
+    });
+
+    it("an editor that fails to open reports on the workspace's error lines", async () => {
+      vi.mocked(openInEditor).mockRejectedValueOnce(new Error("no such editor"));
+      await inFiles();
+      container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"] .fm-stub__open`)!.click();
+      await settle();
+      expect(container.querySelector(".ws-error")?.textContent).toContain("editor: no such editor");
+    });
   });
 
   it("the mode bar: arrows move, Home and End jump, modified arrows are left alone; the terminal does not take the focus back", async () => {

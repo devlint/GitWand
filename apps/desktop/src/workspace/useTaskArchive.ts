@@ -19,13 +19,13 @@
  * a restore that fails, a removed task whose snapshot is gone, or a hidden one
  * whose worktree is gone offers Forget only.
  */
-import { ref, type Ref } from "vue";
+import { nextTick, ref, type Ref } from "vue";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import type { HookTrustDecision } from "../composables/useWorktreeHookTrust";
 import { t } from "../composables/useI18n";
 import type { CreatedWorktree } from "../utils/backend";
 import type { AgentLockResult } from "../utils/backend-tasks";
-import { tw } from "../utils/workspaceStrings";
+import { tw, unsavedLine } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import { samePath } from "./paths";
 import { taskTitle } from "./taskLabel";
@@ -61,6 +61,13 @@ export interface TaskArchiveDeps {
   ): Promise<unknown>;
   /** Adds a message to the shell's error lines. */
   report(text: string): void;
+  /** How many file tabs of the task have unsaved edits (Files mode). */
+  unsavedOf(path: string): number;
+  /**
+   * The user confirmed losing the task's unsaved tabs (true) / that is over
+   * (false): the shell does not warn again when the task leaves the list.
+   */
+  discarding(path: string, on: boolean): void;
 }
 
 /** What `WorktreeRemoveDialog` is opened on. */
@@ -117,6 +124,23 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     if (task.isMain || task.id === null || removal.value !== null || archiving) return;
     archiving = true;
     try {
+      // One question for what archiving loses: live sessions (a linked
+      // worktree only: an owned one is closed by the removal dialog, which asks
+      // for itself) and file tabs with unsaved edits (both).
+      const live = task.owned ? 0 : deps.tabsOf(task.path).filter((t) => t.alive).length;
+      const unsaved = deps.unsavedOf(task.path);
+      if (live > 0 || unsaved > 0) {
+        const ok = await deps.confirm({
+          title: tw("archive.title", taskTitle(task)),
+          message: [live > 0 ? tw("archive.closesSessions", live) : "", unsaved > 0 ? unsavedLine(unsaved) : ""]
+            .filter(Boolean)
+            .join(" "),
+          confirmLabel: live > 0 ? tw("archive.confirm") : tw("archive.confirmDiscard"),
+          danger: true,
+        });
+        if (!ok) return;
+        if (unsaved > 0) deps.discarding(task.path, true);
+      }
       if (task.owned) {
         const cwd = outsideCwd(task);
         try {
@@ -128,25 +152,19 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
         removal.value = { cwd, repoPath: task.repoPath, path: task.path };
         return;
       }
-      const live = deps.tabsOf(task.path).filter((t) => t.alive).length;
-      if (live > 0) {
-        const ok = await deps.confirm({
-          title: tw("archive.title", taskTitle(task)),
-          message: tw("archive.closesSessions", live),
-          confirmLabel: tw("archive.confirm"),
-          danger: true,
-        });
-        if (!ok) return;
-      }
       // Sessions first, then the registry. Sessions that could not be closed
       // leave the task as it is: it is not hidden with sessions still running.
       try {
         await deps.disposeScope(task.path);
       } catch (e) {
         deps.report(tw("task.actionFailed", message(e)));
+        deps.discarding(task.path, false);
         return;
       }
       await deps.tasks.archiveHidden(task);
+      // The list has changed (the shell's watcher consumed the mark) or the task is still there.
+      await nextTick();
+      deps.discarding(task.path, false);
     } finally {
       archiving = false;
     }
@@ -165,6 +183,8 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
       console.warn("[workspace] could not close the removed task's sessions:", e);
     }
     await refreshRepository(target.repoPath);
+    await nextTick();
+    deps.discarding(target.path, false);
     const group = deps.groups.value.find((g) => g.repoPath === target.repoPath);
     const main = group?.tasks.find((t) => t.isMain) ?? group?.tasks[0];
     if (main) deps.tasks.select(main.path, { refresh: false, repoPath: target.repoPath });
@@ -174,6 +194,7 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
   async function removalClosed(): Promise<void> {
     const target = removal.value;
     removal.value = null;
+    if (target) deps.discarding(target.path, false);
     if (!target || !hasAgent(deps.tabsOf(target.path))) return;
     try {
       await deps.agentLock(target.cwd, target.path, true);

@@ -162,7 +162,8 @@ import {
   COMMIT_MESSAGE_SINK_KEY,
   type SettingsSectionTarget,
 } from "./composables/branchPickerBridge";
-import { gitStash, gitStashPop, gitStashList, openInEditor, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
+import { openInExternalEditor } from "./utils/openInExternalEditor";
+import { gitStash, gitStashPop, gitStashList, setGitConfig, gitDiscard, gitAddToGitignore, gitDeleteBranch, gitDeleteTag, gitDeleteRemoteTag, gitRemoteInfo, gitFetch, gitUnpushedTags, gitPushTags, gitMergeBase, gitResetToCommit, gitCommitSubmoduleChanges, gitSubmoduleCheckUpdates, gitWorktreeList, type CommitSubmoduleChange, type RemoveOutcome, worktreeResolveBase, type BaseResolution, type CreatedWorktree, type SnapshotMeta } from "./utils/backend";
 import { useWorktreeCreation, registerSetupRunner } from "./composables/useWorktreeCreation";
 import { registerRemovalHost } from "./composables/useWorktreeRemoval";
 import { registerMergeBackHost } from "./composables/useWorktreeMergeBack";
@@ -1881,11 +1882,8 @@ function closeFileHistory() {
 
 async function handleOpenInEditor(path: string) {
   if (!repoFolderPath.value) return;
-  try {
-    await openInEditor(repoFolderPath.value, path, settings.value.editor);
-  } catch (err: any) {
-    repoError.value = `editor: ${err.message}`;
-  }
+  const failure = await openInExternalEditor(repoFolderPath.value, path, settings.value.editor);
+  if (failure) repoError.value = failure;
 }
 
 // ─── Switch branch with behavior ────────────────────────

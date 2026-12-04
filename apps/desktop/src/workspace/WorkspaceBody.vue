@@ -22,15 +22,17 @@ import {
   type TerminalTab,
   type TerminalTabType,
 } from "../composables/useTerminalSessions";
+import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
 import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
-import { gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
+import { clipboardWriteText, gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
+import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
-import { tw, leaveWarning, leaveLabel } from "../utils/workspaceStrings";
+import { tw, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import { taskTitle, uniqueTabTitle } from "./taskLabel";
@@ -154,6 +156,37 @@ function onModeKeydown(e: KeyboardEvent) {
  * (hidden) so each task keeps its tabs. A task that leaves the list lets go.
  */
 const filesSeen = ref<ReadonlySet<string>>(new Set());
+const fileExplorer = useFileExplorer();
+/** Tasks whose unsaved tabs the user already confirmed losing (archive, close repository). */
+const discarding = new Set<string>();
+/**
+ * A task left the list with unsaved file tabs and nothing was asked first (its
+ * worktree was removed from outside): there is nowhere left to save, so the
+ * warning offers the paths.
+ */
+async function reportLostUnsaved(taskPath: string, files: string[]) {
+  const name = taskPath.split(/[\\/]/).filter(Boolean).pop() ?? taskPath;
+  const message = tw("unsaved.goneMessage", name, files.join(", "));
+  // A question is open: asking would answer it "no". The line keeps the files' names.
+  if (pendingConfirm.value !== null) return reportError(message);
+  const ok = await confirm({
+    title: tw("unsaved.goneTitle", name),
+    message,
+    confirmLabel: tw("unsaved.copyPaths"),
+    cancelLabel: tw("unsaved.dismiss"),
+  });
+  if (!ok) return;
+  const base = taskPath.replace(/[\\/]+$/, "");
+  try {
+    await clipboardWriteText(files.map((f) => `${base}/${f}`).join("\n"));
+  } catch (err) {
+    reportError(errorText(err));
+  }
+}
+async function openInTaskEditor(taskPath: string, file: string) {
+  const failure = await openInExternalEditor(taskPath, file, settings.value.editor);
+  if (failure) reportError(failure);
+}
 watch(
   [selectedPath, selectedMode],
   ([path, mode]) => {
@@ -164,8 +197,18 @@ watch(
 const filesPaths = computed(() => taskPaths.value.filter((p) => filesSeen.value.has(p)));
 // A task that leaves the list lets go of its mode and of its Files mode: a new
 // task at the same path (or a restored one) opens in Session, nothing mounted.
-watch(taskPaths, (paths) => {
+watch(taskPaths, (paths, before) => {
   forgetTaskModesExcept(paths);
+  // Read before the render that unmounts FilesMode, which disposes the task's
+  // file tabs (this watcher is "pre": it runs ahead of that render).
+  for (const path of before ?? []) {
+    if (paths.includes(path)) continue;
+    const unsaved = fileExplorer.unsavedPaths(path);
+    fileExplorer.disposeRepo(path);
+    if (discarding.delete(path) || unsaved.length === 0) continue;
+    void reportLostUnsaved(path, unsaved);
+  }
+  
   if ([...filesSeen.value].some((p) => !paths.includes(p))) filesSeen.value = new Set([...filesSeen.value].filter((p) => paths.includes(p)));
 });
 type FilesModeHandle = {
@@ -505,13 +548,13 @@ async function closeRepo(repoPath: string) {
   const elsewhere = new Set(
     groups.value.filter((g) => g.repoPath !== repoPath).flatMap((g) => g.tasks.map((t) => t.path)),
   );
-  const live = (group?.tasks ?? [])
-    .filter((t) => !elsewhere.has(t.path))
-    .reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
-  if (live > 0) {
+  const leaving = (group?.tasks ?? []).filter((t) => !elsewhere.has(t.path));
+  const live = leaving.reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
+  const unsaved = leaving.reduce((n, t) => n + fileExplorer.unsavedPaths(t.path).length, 0);
+  if (live > 0 || unsaved > 0) {
     const ok = await confirm({
       title: tw("closeRepoConfirm", group?.name ?? repoPath),
-      message: sessionsWarning(live),
+      message: [live > 0 ? sessionsWarning(live) : "", unsaved > 0 ? unsavedLine(unsaved) : ""].filter(Boolean).join(" "),
       confirmLabel: tw("closeRepo"),
       danger: true,
     });
@@ -520,7 +563,14 @@ async function closeRepo(repoPath: string) {
   // A request to select it once listed ends with it.
   if (selectWhenListed.value === repoPath) selectWhenListed.value = null;
   const tab = repoTabs.tabs.value.find((t) => t.path === repoPath);
-  if (tab) repoTabs.closeTab(tab.id);
+  if (tab) {
+    const marked = leaving.filter((t) => fileExplorer.unsavedPaths(t.path).length > 0).map((t) => t.path);
+    for (const p of marked) discarding.add(p);
+    repoTabs.closeTab(tab.id);
+    // The list has changed (the watcher consumed the marks) or nothing left.
+    await nextTick();
+    for (const p of marked) discarding.delete(p);
+  }
 }
 
 // ─── Cmd+Shift+G from anywhere (Tauri) ───────────────────────────────
@@ -580,6 +630,8 @@ const archiver = createTaskArchive({
   restoreSnapshot: (cwd, id, name) => creation.restore(cwd, id, name),
   runSetup: (scope, cwd, created, decision) => creation.runSetup(scope, cwd, created, decision),
   report: reportError,
+  unsavedOf: (path) => fileExplorer.unsavedPaths(path).length,
+  discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
 });
 const removal = archiver.removal;
 
@@ -900,6 +952,7 @@ async function backToClassic() {
           :shown="path === selectedPath && selectedMode === 'files'"
           :watcher="repoWatcher"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
+          @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
         />
       </template>
       <RequestsPanel

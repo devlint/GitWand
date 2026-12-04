@@ -106,6 +106,11 @@ export function leaveWarning(sessions: number, unsaved: number): string {
   return parts.join(" ");
 }
 
+/** "1 file has unsaved changes." / "{0} files have unsaved changes." (a task or repository going away). */
+export function unsavedLine(n: number): string {
+  return n === 1 ? tw("unsaved.one") : tw("unsaved.other", n);
+}
+
 /** The confirm button of that question: "Close sessions and reload" only when sessions are lost. */
 export function leaveLabel(sessions: number): string {
   return sessions > 0 ? tw("preview.reload") : tw("leave.discardReload");

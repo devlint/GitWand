@@ -55,6 +55,7 @@ vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(asy
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
 import { __resetTasksForTests, useTasks } from "../useTasks";
+import { useFileExplorer } from "../../composables/useFileExplorer";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
 import { __resetOutputForTests } from "../../composables/terminalOutput";
@@ -70,7 +71,7 @@ import {
   type HookTrustStatus,
   type WorktreeEntry,
 } from "../../utils/backend";
-import { tasksSync, taskRename, worktreeAgentLock, type TaskEntry } from "../../utils/backend-tasks";
+import { tasksSync, taskRename, taskArchive, worktreeAgentLock, type TaskEntry } from "../../utils/backend-tasks";
 import { onBeforeInterfaceSwitch } from "../../utils/interfaceSwitchAction";
 import { t } from "../../composables/useI18n";
 import { tw } from "../../utils/workspaceStrings";
@@ -132,6 +133,7 @@ beforeEach(() => {
   __resetTasksForTests();
   __resetForTests();
   __resetOutputForTests();
+  for (const p of [X, "/r1"]) useFileExplorer().disposeRepo(p);
   vi.clearAllMocks();
   localStorage.clear();
   listings = { "/r1": [entry("/r1", "main", true), entry(X, "task/fix", false)] };
@@ -339,5 +341,77 @@ describe("WorkspaceShell — archive and restore", () => {
     expect(worktreeAgentLock).toHaveBeenLastCalledWith("/r1", X, true);
     expect(worktreeRemovePrepare).not.toHaveBeenCalled();
     expect(row(X)).not.toBeNull();
+  });
+
+  describe("unsaved file tabs", () => {
+    /** Unsaved tabs in the real store, which the shell reads. */
+    function seedUnsaved(path: string, files: string[]) {
+      const tabs = useFileExplorer().tabsFor(path);
+      files.forEach((f, i) =>
+        tabs.push({ id: i + 1, path: f, content: "edited", originalContent: "disk", pinned: true, binary: false, loading: false }),
+      );
+    }
+    const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
+    const press = async (cls: "bm-btn--ghost" | "bm-btn--danger") => {
+      dialog()!.querySelector<HTMLElement>(`.${cls}`)!.click();
+      await settle();
+    };
+    const closeRepoButton = () => container.querySelector<HTMLElement>(`[aria-label="${tw("closeRepoNamed", "r1")}"]`)!;
+
+    it("archive_with_unsaved_tabs_asks_first", async () => {
+      await mountShell();
+      seedUnsaved(X, ["src/a.ts", "src/b.ts"]);
+      await menuAction(X, "archive");
+      expect(dialog()?.textContent).toContain("2 files have unsaved changes");
+      // Nothing started behind the question: no lock lifted, no removal dialog.
+      expect(worktreeAgentLock).not.toHaveBeenCalled();
+      expect(removeDialog()).toBeNull();
+      await press("bm-btn--ghost");
+      expect(dialog()).toBeNull();
+      expect(removeDialog()).toBeNull();
+      expect(row(X)).not.toBeNull();
+      expect(useFileExplorer().unsavedPaths(X)).toHaveLength(2);
+      // Confirmed: on to the removal dialog.
+      await menuAction(X, "archive");
+      await press("bm-btn--danger");
+      await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
+    });
+
+    it("a linked worktree with sessions and unsaved tabs asks one question naming both, then hides it without a second warning", async () => {
+      owned = [];
+      await mountShell();
+      await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+      seedUnsaved(X, ["src/a.ts"]);
+      await menuAction(X, "archive");
+      expect(dialog()?.textContent).toContain(tw("archive.closesSessions", 1));
+      expect(dialog()?.textContent).toContain(tw("unsaved.one"));
+      expect(taskArchive).not.toHaveBeenCalled();
+      registry = [task("t0", "/r1"), task("t1", X, { name: "Fix", state: "archived", archivedAt: 1 })];
+      await press("bm-btn--danger");
+      await vi.waitFor(() => expect(taskArchive).toHaveBeenCalled(), { timeout: 5000 });
+      await vi.waitFor(() => expect(row(X)).toBeNull(), { timeout: 5000 });
+      await settle();
+      // Confirmed once: the task leaving the list does not warn again.
+      expect(dialog()).toBeNull();
+    });
+
+    it("close_repository_with_unsaved_tabs_asks_first", async () => {
+      await mountShell();
+      seedUnsaved(X, ["src/a.ts"]);
+      closeRepoButton().click();
+      await settle();
+      expect(dialog()?.textContent).toContain(tw("unsaved.one"));
+      await press("bm-btn--ghost");
+      expect(container.querySelector(`.ws-group[data-repo="/r1"], .ws-row[data-path="/r1"]`)).not.toBeNull();
+      expect(useRepoTabs().tabs.value.map((r) => r.path)).toEqual(["/r1"]);
+      expect(useFileExplorer().unsavedPaths(X)).toHaveLength(1);
+      closeRepoButton().click();
+      await settle();
+      await press("bm-btn--danger");
+      expect(useRepoTabs().tabs.value).toHaveLength(0);
+      // Confirmed once: no second warning as its tasks leave.
+      expect(dialog()).toBeNull();
+      expect(useFileExplorer().hasTabs(X)).toBe(false);
+    });
   });
 });

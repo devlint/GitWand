@@ -58,6 +58,11 @@ export function useFileExplorer() {
     return n;
   }
 
+  /** Paths of the tabs of `repoPath` with unsaved edits. Never creates an entry. */
+  function unsavedPaths(repoPath: string): string[] {
+    return (tabsByRepo.get(repoPath) ?? []).filter(isDirty).map((tab) => tab.path);
+  }
+
   function activeTabId(repoPath: string): number | null {
     return activeByRepo.get(repoPath) ?? null;
   }
@@ -212,6 +217,7 @@ export function useFileExplorer() {
     tabsFor,
     hasTabs,
     unsavedCount,
+    unsavedPaths,
     activeTabId,
     setActive,
     isDirty,
