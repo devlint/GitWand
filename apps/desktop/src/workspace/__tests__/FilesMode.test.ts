@@ -1076,6 +1076,30 @@ describe("FilesMode", () => {
       expect(writeFile).not.toHaveBeenCalled();
     });
 
+    it("a_second_save_during_the_first_write_does_not_ask_about_the_users_own_write", async () => {
+      await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      useFileExplorer().updateContent(TASK, tabs()[0]!.id, "my unsaved edit\n");
+      await settle();
+      let written!: () => void;
+      vi.mocked(writeFile).mockImplementationOnce(() => new Promise<void>((r) => (written = r)));
+      saveButton().click(); // press 1: disk unchanged, its write is held
+      await settle();
+      expect(writeFile).toHaveBeenCalledTimes(1);
+      let lands!: (v: string) => void;
+      vi.mocked(readFile).mockImplementationOnce(() => new Promise<string>((r) => (lands = r)));
+      saveButton().click(); // press 2, inside the write: its read is held
+      await settle();
+      disk["a.ts"] = "my unsaved edit\n";
+      written(); // press 1's write lands, the tab's baseline moves on
+      await settle();
+      lands("my unsaved edit\n"); // press 2 reads the user's own write
+      await settle();
+      expect(asked).toEqual([]);
+    });
+
     it("a_failed_write_is_logged_not_an_unhandled_rejection", async () => {
       await mountMode();
       await openFromList("a.ts");

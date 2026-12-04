@@ -746,15 +746,17 @@ async function remountKeepingView(tab: FileTab): Promise<void> {
 
 /**
  * A dirty tab: is the file on disk no longer what the tab was loaded from? Returns
- * this read's own verdict, whether or not a newer read let it apply the mark.
+ * this read's own verdict, whether or not a newer read let it apply the mark. A
+ * baseline that moved during the read (a save or reload landed) makes it moot: false.
  */
 async function markIfChangedOnDisk(cwd: string, tab: FileTab): Promise<boolean> {
   const before = tab.originalContent;
   const seq = startMarkRead(tab);
   // Gone or unreadable (null): the mark and the buffer stay as they are.
   const disk = await readFile(cwd, tab.path).catch(() => null);
-  const differs = disk !== null && disk !== before;
-  if (disk !== null && tabs.value.includes(tab) && tab.originalContent === before && markSeq.get(tab.id) === seq) {
+  if (disk === null || tab.originalContent !== before) return false;
+  const differs = disk !== before;
+  if (tabs.value.includes(tab) && markSeq.get(tab.id) === seq) {
     if (differs) diskChanged.add(tab.id);
     else diskChanged.delete(tab.id);
   }
