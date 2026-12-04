@@ -288,6 +288,9 @@ async function afterHooksChoice(choose: () => void | Promise<void>) {
 }
 
 // ─── Errors: dismissible lines at the top of the centre ──────────────
+// A line this long wraps past the error line's max-height and scrolls: it needs a tab stop as a multi-line one does.
+const LONG_ERROR_CHARS = 200;
+const needsScroll = (line: string) => line.includes("\n") || line.length > LONG_ERROR_CHARS;
 /** Each message once, oldest first. */
 const errorLines = ref<string[]>([]);
 function reportError(text: string) {
@@ -891,7 +894,7 @@ async function backToClassic() {
 
     <main class="ws-centre">
       <div v-for="line in errorLines" :key="line" class="ws-error" role="alert">
-        <span class="ws-error__text" :tabindex="line.includes('\n') ? 0 : undefined">{{ line }}</span>
+        <span class="ws-error__text" :tabindex="needsScroll(line) ? 0 : undefined">{{ line }}</span>
         <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissError(line)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -1031,6 +1034,7 @@ async function backToClassic() {
       @answer="hookTrust.answer"
     />
     <BaseModal v-if="pendingConfirm" :title="pendingConfirm.title" size="sm" role="alertdialog" @close="settleConfirm(false)">
+      <!-- The modal body scrolls, not the message: the tab stop lets a keyboard user read a long path list in place. -->
       <p class="ws-confirm__message" :tabindex="pendingConfirm.message.includes('\n') ? 0 : undefined">{{ pendingConfirm.message }}</p>
       <template #footer>
         <button type="button" class="bm-btn bm-btn--ghost" @click="settleConfirm(false)">{{ pendingConfirm.cancelLabel }}</button>

@@ -1090,15 +1090,31 @@ describe("WorkspaceShell — Session | Files modes", () => {
       expect(line.textContent).toContain("\nsrc/a.ts\ndocs/b.md");
     });
 
-    it("a one-line error is not a tab stop", async () => {
+    it("a one-line error is not a tab stop, a multi-line or very long one is", async () => {
+      vi.mocked(openInEditor).mockRejectedValueOnce(new Error("no such editor"));
       await inFiles();
+      container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"] .fm-stub__open`)!.click();
+      await settle();
       seedUnsaved(X, ["src/a.ts"]);
       container.querySelector<HTMLElement>('.ws-group[data-repo="/r1"] .ws-group__action')!.click();
       await vi.waitFor(() => expect(document.querySelector("[role=dialog]")).not.toBeNull(), { timeout: 5000 });
       await removeFromOutside();
       const lines = [...container.querySelectorAll(".ws-error__text")];
-      expect(lines.length).toBeGreaterThan(0);
-      for (const l of lines) if (!l.textContent!.includes("\n")) expect(l.hasAttribute("tabindex")).toBe(false);
+      const single = lines.find((l) => !l.textContent!.includes("\n"));
+      const multi = lines.find((l) => l.textContent!.includes("\n"));
+      expect(single?.textContent).toContain("no such editor");
+      expect(single!.hasAttribute("tabindex")).toBe(false);
+      expect(multi!.getAttribute("tabindex")).toBe("0");
+    });
+
+    it("a single line too long to fit the error line is a tab stop", async () => {
+      vi.mocked(openInEditor).mockRejectedValueOnce(new Error("x".repeat(300)));
+      await inFiles();
+      container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"] .fm-stub__open`)!.click();
+      await settle();
+      const line = container.querySelector(".ws-error__text")!;
+      expect(line.textContent).not.toContain("\n");
+      expect(line.getAttribute("tabindex")).toBe("0");
     });
 
     it("a dialog whose chunk has not rendered yet still counts as open", async () => {
