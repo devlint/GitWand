@@ -34,7 +34,12 @@ import { taskChanges, type TaskChangedFile, type TaskChanges } from "../utils/ba
 export const LOAD_STALL_MS = 30_000;
 
 export interface WatchedLoadOptions {
-  /** False while hidden: window focus does not refresh. Defaults to always active. */
+  /**
+   * False while hidden: window focus does not refresh and a pending follow-up
+   * load is skipped. Defaults to always active. Pair it with a watcher that
+   * sends a catch-up event when shown again (`useGatedWatcher`), or what was
+   * skipped is never read.
+   */
   active?: Readonly<Ref<boolean>>;
   debounceMs?: number;
 }

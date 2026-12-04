@@ -305,6 +305,19 @@ describe("useTaskChanges", () => {
     scope.stop();
   });
 
+  it("hidden then shown again while the load runs: the follow-up still runs", async () => {
+    const active = ref(true);
+    const scope = effectScope();
+    const t = scope.run(() => useTaskChanges(ref("/task"), null, { active }))!;
+    void t.refresh();
+    active.value = false;
+    active.value = true;
+    calls[0]!.resolve(list("first", []));
+    await tick();
+    expect(calls).toHaveLength(2);
+    scope.stop();
+  });
+
   it("a stall then a path change: the stuck chains answering late change nothing", async () => {
     vi.useFakeTimers();
     const path = ref("/one");
