@@ -1245,6 +1245,11 @@ describe("FilesMode", () => {
     const buttons = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")];
     expect(editButton()?.disabled).toBe(true);
     expect(buttons.find((b) => b.title === en.files.toolbarUndo)!.disabled).toBe(true);
+    // The next file opens locked, as the disabled Edit said.
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    expect(editButton()?.disabled).toBe(false);
   });
 
 });
