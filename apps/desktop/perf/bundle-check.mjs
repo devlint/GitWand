@@ -198,11 +198,15 @@ const BUDGETS = {
   //   for the first time, so its lazy chunks and FileEditorArea's enter the
   //   build: measured 5040. Raised with the maintainer's approval for Tasks 7
   //   and 8 (about 6 KB for Task 8's dialogs). Ask again beyond it.
+  //   2026-12-04 (v4 Files mode, unsaved tabs) 5048 KB — Task 8's warnings
+  //   (seven strings in the 5 lazy dictionaries) and their workspace code,
+  //   none in main: measured 5048, raised to it with the maintainer's
+  //   approval. No headroom left; ask again beyond it.
   //
-  // Kept at 5046. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5048. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_046,
+  total_max_kb: 5_048,
 };
 
 if (!safeStatDir(DIST)) {
