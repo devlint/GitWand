@@ -896,7 +896,6 @@ async function backToClassic() {
           :key="path"
           :ref="(el: unknown) => setFilesRef(path, el)"
           class="ws-centre__main ws-files"
-          :data-scope="path"
           :task-path="path"
           :shown="path === selectedPath && selectedMode === 'files'"
           :watcher="repoWatcher"

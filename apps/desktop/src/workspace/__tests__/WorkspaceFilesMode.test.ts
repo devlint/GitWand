@@ -824,6 +824,8 @@ describe("WorkspaceShell — Session | Files modes", () => {
   describe("a hidden Files mode keeps no keyboard focus", () => {
     const inputOf = (path: string) => container.querySelector<HTMLElement>(`.fm-stub[data-scope="${path}"] input`)!;
     const insideFm = () => document.activeElement?.closest(".fm") ?? null;
+    const termInput = (path: string) =>
+      container.querySelector<HTMLElement>(`.ws-surface[data-scope="${path}"] .gw-vt-input`)!;
 
     it("switching to Session: the focus leaves the Files mode and the terminal may take it", async () => {
       focusState.visible = false;
@@ -837,6 +839,7 @@ describe("WorkspaceShell — Session | Files modes", () => {
       await choose("session");
       expect(selectedMode()).toBe("session");
       expect(insideFm()).toBeNull();
+      expect(document.activeElement).toBe(termInput(X));
       // Cmd+W now belongs to the terminal's tab, not a file tab.
       fakeFiles.tabs[X] = 2;
       key(closeKey());
@@ -985,6 +988,9 @@ describe("WorkspaceShell — Session | Files modes", () => {
       await toSession();
       expect(selectedMode()).toBe("session");
       expect(document.activeElement).not.toBe(radio("session"));
+      expect(document.activeElement).toBe(
+        container.querySelector<HTMLElement>(`.ws-surface[data-scope="${X}"] .gw-vt-input`),
+      );
     });
   });
 });

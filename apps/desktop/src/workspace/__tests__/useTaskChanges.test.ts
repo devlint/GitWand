@@ -17,7 +17,7 @@ vi.mock("../../utils/backend-task-changes", () => ({
   taskFileDiff: vi.fn(),
 }));
 
-import { useTaskChanges } from "../useTaskChanges";
+import { useTaskChanges, LOAD_STALL_MS } from "../useTaskChanges";
 import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
 
 function list(mergeBase: string, paths: string[]): TaskChanges {
@@ -186,6 +186,96 @@ describe("useTaskChanges", () => {
     await third;
     expect(t.error.value).toBeNull();
     expect(t.changes.value?.files).toHaveLength(2);
+    scope.stop();
+  });
+
+  describe("a load that never settles", () => {
+    it("a refresh before the stall limit is still coalesced", async () => {
+      vi.useFakeTimers();
+      const scope = effectScope();
+      const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
+      await vi.advanceTimersByTimeAsync(LOAD_STALL_MS - 1);
+      void t.refresh();
+      expect(calls).toHaveLength(1);
+      scope.stop();
+    });
+
+    it("a refresh after the limit starts a new load whose result lands; the stuck one resolving late is ignored", async () => {
+      vi.useFakeTimers();
+      const scope = effectScope();
+      const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
+      await vi.advanceTimersByTimeAsync(LOAD_STALL_MS);
+      const again = t.refresh();
+      expect(calls).toHaveLength(2);
+      calls[1]!.resolve(list("fresh", ["new.txt"]));
+      await again;
+      expect(t.changes.value?.mergeBase).toBe("fresh");
+      expect(t.loading.value).toBe(false);
+      // The stuck one answers at last: nothing changes, no follow-up load.
+      calls[0]!.resolve(list("stale", ["old.txt"]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.changes.value?.mergeBase).toBe("fresh");
+      expect(t.loading.value).toBe(false);
+      expect(calls).toHaveLength(2);
+      // And a later refresh works normally.
+      const third = t.refresh();
+      expect(calls).toHaveLength(3);
+      calls[2]!.resolve(list("third", []));
+      await third;
+      expect(t.changes.value?.mergeBase).toBe("third");
+      scope.stop();
+    });
+
+    it("the stuck one rejecting late does not set an error", async () => {
+      vi.useFakeTimers();
+      const scope = effectScope();
+      const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
+      await vi.advanceTimersByTimeAsync(LOAD_STALL_MS);
+      const again = t.refresh();
+      calls[1]!.resolve(list("fresh", ["a.txt"]));
+      await again;
+      calls[0]!.reject(new Error("late"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.error.value).toBeNull();
+      expect(t.changes.value?.mergeBase).toBe("fresh");
+      scope.stop();
+    });
+  });
+
+  it("a refresh asked from a continuation as the load finishes still causes a load", async () => {
+    const scope = effectScope();
+    const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
+    const first = t.refresh();
+    // Runs in the microtask right after the load's promise settles.
+    void first.then(() => void t.refresh());
+    calls[0]!.resolve(list("one", ["a.txt"]));
+    await tick();
+    expect(calls).toHaveLength(2);
+    calls[1]!.resolve(list("two", ["b.txt"]));
+    await tick();
+    expect(t.changes.value?.mergeBase).toBe("two");
+    scope.stop();
+  });
+
+  it("a refresh asked while the in-flight load rejects runs exactly one more, the last list kept until it answers", async () => {
+    const scope = effectScope();
+    const t = scope.run(() => useTaskChanges(ref("/task"), null))!;
+    calls[0]!.resolve(list("b", ["a.txt"]));
+    await tick();
+    const during = t.refresh();
+    const queued = t.refresh();
+    expect(calls).toHaveLength(2);
+    calls[1]!.reject(new Error("boom"));
+    await tick();
+    expect(calls).toHaveLength(3);
+    expect(t.changes.value?.files.map((f) => f.path)).toEqual(["a.txt"]);
+    calls[2]!.reject(new Error("again"));
+    await Promise.all([during, queued]);
+    await tick();
+    expect(calls).toHaveLength(3);
+    expect(t.error.value).toBe("again");
+    expect(t.changes.value?.files.map((f) => f.path)).toEqual(["a.txt"]);
+    expect(t.loading.value).toBe(false);
     scope.stop();
   });
 

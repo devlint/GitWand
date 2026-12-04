@@ -18,6 +18,16 @@ import type { RepoFileEntry } from "../composables/useGitRepo";
 import type { GitStatus } from "../utils/backend";
 import { taskChanges, type TaskChangedFile, type TaskChanges } from "../utils/backend-task-changes";
 
+/**
+ * A load in flight longer than this no longer holds refreshes back: it may
+ * never settle (a `git_status` waiting on the repo lock, a dev-server call
+ * never answered), and a Files mode frozen on "loading" with no error and no
+ * Retry is worse than one more load. The next refresh starts a new chain; the
+ * stuck one's late response is dropped (`seq`, `chain`). A slow but live load
+ * is not failed: it is simply not waited for.
+ */
+export const LOAD_STALL_MS = 30_000;
+
 export interface WatchedLoadOptions {
   /** False while hidden: window focus does not refresh. Defaults to always active. */
   active?: Readonly<Ref<boolean>>;
@@ -43,9 +53,10 @@ export function useWatchedLoad<T>(
   let chain = 0;
   let running: Promise<void> | null = null;
   let dirty = false;
+  let loadStartedAt = 0;
 
   function refresh(): Promise<void> {
-    if (running) {
+    if (running && Date.now() - loadStartedAt < LOAD_STALL_MS) {
       dirty = true;
       return running;
     }
@@ -55,19 +66,24 @@ export function useWatchedLoad<T>(
   function start(): Promise<void> {
     const id = ++chain;
     const p: Promise<void> = (async () => {
-      do {
-        dirty = false;
-        await loadOnce();
-      } while (dirty && id === chain);
-    })().finally(() => {
-      if (id === chain) running = null;
-    });
+      try {
+        do {
+          dirty = false;
+          await loadOnce();
+        } while (dirty && id === chain);
+      } finally {
+        // Same tick as the last `dirty` check: a refresh asked from a
+        // continuation right after cannot find a finished chain still running.
+        if (id === chain) running = null;
+      }
+    })();
     running = p;
     return p;
   }
 
   async function loadOnce(): Promise<void> {
     const mine = ++seq;
+    loadStartedAt = Date.now();
     loading.value = true;
     try {
       const value = await load(path.value);

@@ -34,7 +34,7 @@ export function useWorkspacePreviewRow(settings: Ref<{ workspacePreview: boolean
     const unsaved = explorer.unsavedCount();
     if (sessions > 0 || unsaved > 0) counts.value = { sessions, unsaved };
   }
-  watch(() => [liveCount(), explorer.unsavedCount()], noteCounts, { flush: "sync" });
+  watch(() => [liveCount(), explorer.unsavedCount()], noteCounts);
   const sessionsText = computed(() => leaveWarning(counts.value.sessions, counts.value.unsaved));
   /** "Close sessions and reload", or the one for unsaved tabs alone. */
   const confirmLabel = computed(() => leaveLabel(counts.value.sessions));
