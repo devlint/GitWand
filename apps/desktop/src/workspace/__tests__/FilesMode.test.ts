@@ -47,7 +47,7 @@ vi.mock("../../utils/backend", () => ({
   readFileAtRevision: vi.fn(async () => ({ bytesBase64: "", byteLength: 0, mime: "text/plain", absent: false })),
   openInEditor: vi.fn(async () => {}),
   revealInFileManager: vi.fn(async () => {}),
-  clipboardWriteText: vi.fn(async () => {}),
+  clipboardWriteText: vi.fn(async () => true),
   pathExists: vi.fn(async () => false),
   workspaceRead: vi.fn(async () => {
     throw new Error("no workspace file");
@@ -96,7 +96,8 @@ vi.mock("../../components/DiffViewer.vue", async () => {
 import FilesMode from "../FilesMode.vue";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
-import { getGitDiff, getGitStatus, readFile, writeFile } from "../../utils/backend";
+import { clipboardWriteText, getGitDiff, getGitStatus, readFile, writeFile } from "../../utils/backend";
+import { useLogs } from "../../composables/useLogs";
 import { taskChanges, taskFileDiff } from "../../utils/backend-task-changes";
 import { tw } from "../../utils/workspaceStrings";
 import { loadCodeMirror } from "../../utils/codemirrorLibs";
@@ -218,6 +219,22 @@ afterEach(() => {
 });
 
 describe("FilesMode", () => {
+  it("a_copy_path_that_reports_false_is_logged", async () => {
+    vi.mocked(clipboardWriteText).mockResolvedValueOnce(false);
+    await mountMode();
+    radio(tw("filesModeAllFiles")).click();
+    await settle();
+    host.querySelector<HTMLElement>("[role=treeitem]")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await settle();
+    [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent?.trim() === en.filesView.ctxCopyPath)!.click();
+    await settle();
+    const logs = useLogs().entries.value;
+    expect(logs[logs.length - 1]).toMatchObject({
+      level: "error",
+      message: en.filesView.copyPathFailed.replace("{0}", "a.ts").replace("{1}", ""),
+    });
+  });
+
   it("lists_the_changes_and_opens_a_row_on_its_diff_since_start", async () => {
     await mountMode();
     expect(rows().map((r) => r.dataset.path)).toEqual(["a.ts"]);

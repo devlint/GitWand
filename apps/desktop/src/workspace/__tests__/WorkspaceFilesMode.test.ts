@@ -1009,7 +1009,7 @@ describe("WorkspaceShell — Session | Files modes", () => {
       seedUnsaved(X, ["src/a.ts"]);
       await removeFromOutside();
       expect(dialog()?.getAttribute("aria-label") ?? dialog()?.textContent).toContain(tw("unsaved.goneTitle", "Fix"));
-      expect(dialog()?.textContent).toContain(tw("unsaved.goneMessage", "Fix", "src/a.ts"));
+      expect(dialog()?.textContent).toContain(tw("unsaved.goneMessage", "Fix", "\nsrc/a.ts"));
     });
 
     it("the lost paths stay on the error line when another question replaces the warning", async () => {
@@ -1081,12 +1081,49 @@ describe("WorkspaceShell — Session | Files modes", () => {
       await inFiles();
       seedUnsaved(X, ["src/a.ts", "docs/b.md"]);
       await removeFromOutside();
-      expect(dialog()!.querySelector(".ws-confirm__message")!.textContent).toContain("src/a.ts\ndocs/b.md");
+      expect(dialog()!.querySelector(".ws-confirm__message")!.textContent).toContain("\nsrc/a.ts\ndocs/b.md");
+      expect(dialog()!.querySelector(".ws-confirm__message")!.getAttribute("tabindex")).toBe("0");
       dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
       await settle();
       const line = container.querySelector(".ws-error__text")!;
       expect(line.getAttribute("tabindex")).toBe("0");
-      expect(line.textContent).toContain("src/a.ts\ndocs/b.md");
+      expect(line.textContent).toContain("\nsrc/a.ts\ndocs/b.md");
+    });
+
+    it("a one-line error is not a tab stop", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      container.querySelector<HTMLElement>('.ws-group[data-repo="/r1"] .ws-group__action')!.click();
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog]")).not.toBeNull(), { timeout: 5000 });
+      await removeFromOutside();
+      const lines = [...container.querySelectorAll(".ws-error__text")];
+      expect(lines.length).toBeGreaterThan(0);
+      for (const l of lines) if (!l.textContent!.includes("\n")) expect(l.hasAttribute("tabindex")).toBe(false);
+    });
+
+    it("a dialog whose chunk has not rendered yet still counts as open", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      // Open and lose the task in the same tick: the dialog's DOM is not there yet.
+      container.querySelector<HTMLElement>('.ws-group[data-repo="/r1"] .ws-group__action')!.click();
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+      await removeFromOutside();
+      expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
+      expect(document.body.textContent).not.toContain(tw("unsaved.goneTitle", "Fix"));
+    });
+
+    it("Copy paths joins with CRLF on Windows", async () => {
+      const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0)");
+      try {
+        await inFiles();
+        seedUnsaved(X, ["src/a.ts", "docs/b.md"]);
+        await removeFromOutside();
+        dialog()!.querySelector<HTMLElement>(".bm-btn--primary")!.click();
+        await settle();
+        expect(clipboardWriteText).toHaveBeenCalledWith(`${X}/src/a.ts\r\n${X}/docs/b.md`);
+      } finally {
+        ua.mockRestore();
+      }
     });
 
     it("Dismiss: the paths go to the error line", async () => {

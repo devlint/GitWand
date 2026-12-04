@@ -29,7 +29,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     watchRepoStart: vi.fn(async () => 1),
     watchRepoStop: vi.fn(async () => {}),
     clipboardReadText: vi.fn(async () => ""),
-    clipboardWriteText: vi.fn(async () => {}),
+    clipboardWriteText: vi.fn(async () => true),
     openExternalUrl: vi.fn(async () => {}),
     worktreeResolveBase: vi.fn(),
     worktreeCreate: vi.fn(),

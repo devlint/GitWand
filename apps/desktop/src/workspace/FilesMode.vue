@@ -122,11 +122,14 @@ async function onActivate(path: string, pinned: boolean) {
 }
 
 async function onCopyPath(path: string) {
+  // The copy says whether it worked (false), and may still throw.
+  let reason = "";
   try {
-    await clipboardWriteText(path);
+    if (await clipboardWriteText(path)) return;
   } catch (err) {
-    pushLog("error", t("filesView.copyPathFailed", path, err instanceof Error ? err.message : String(err)));
+    reason = err instanceof Error ? err.message : String(err);
   }
+  pushLog("error", t("filesView.copyPathFailed", path, reason));
 }
 async function onReveal(path: string) {
   try {

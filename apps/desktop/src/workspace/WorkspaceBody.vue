@@ -30,6 +30,7 @@ import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import { clipboardWriteText, gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
+import { platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
 import { tw, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
@@ -165,12 +166,22 @@ const discarding = new Set<string>();
  * warning offers the paths.
  */
 async function reportLostUnsaved(taskPath: string, name: string, files: string[]) {
-  const message = tw("unsaved.goneMessage", name, files.join("\n"));
+  const message = tw("unsaved.goneMessage", name, "\n" + files.join("\n"));
   // A question or dialog the user has open is theirs: opening this one would
   // answer a confirm "no" (a confirm settles the one before), and one Escape
   // would close both a removal / new-task / trust dialog and this warning. Then
   // the error line carries the paths alone.
-  if (pendingConfirm.value !== null || dialogOpen()) {
+  // An async dialog whose chunk has not rendered yet is not in the DOM: ask the state too.
+  if (
+    pendingConfirm.value !== null ||
+    removal.value ||
+    newTask.repoPath.value !== null ||
+    hookTrust.pending.value ||
+    showSettings.value ||
+    pendingUpdate.value ||
+    showFolderPicker.value ||
+    dialogOpen()
+  ) {
     reportError(message);
     return;
   }
@@ -186,7 +197,7 @@ async function reportLostUnsaved(taskPath: string, name: string, files: string[]
     return;
   }
   // The copy never throws: it says whether it worked. A failed one leaves the paths on the error line.
-  if (!(await clipboardWriteText(files.map((f) => joinTaskPath(taskPath, f)).join("\n")))) reportError(message);
+  if (!(await clipboardWriteText(files.map((f) => joinTaskPath(taskPath, f)).join(platformName() === "Windows" ? "\r\n" : "\n")))) reportError(message);
 }
 async function openInTaskEditor(taskPath: string, file: string) {
   const failure = await openInExternalEditor(taskPath, file, settings.value.editor);
@@ -880,7 +891,7 @@ async function backToClassic() {
 
     <main class="ws-centre">
       <div v-for="line in errorLines" :key="line" class="ws-error" role="alert">
-        <span class="ws-error__text" tabindex="0">{{ line }}</span>
+        <span class="ws-error__text" :tabindex="line.includes('\n') ? 0 : undefined">{{ line }}</span>
         <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissError(line)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -1020,7 +1031,7 @@ async function backToClassic() {
       @answer="hookTrust.answer"
     />
     <BaseModal v-if="pendingConfirm" :title="pendingConfirm.title" size="sm" role="alertdialog" @close="settleConfirm(false)">
-      <p class="ws-confirm__message">{{ pendingConfirm.message }}</p>
+      <p class="ws-confirm__message" :tabindex="pendingConfirm.message.includes('\n') ? 0 : undefined">{{ pendingConfirm.message }}</p>
       <template #footer>
         <button type="button" class="bm-btn bm-btn--ghost" @click="settleConfirm(false)">{{ pendingConfirm.cancelLabel }}</button>
         <button

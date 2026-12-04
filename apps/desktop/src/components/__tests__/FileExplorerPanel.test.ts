@@ -78,7 +78,7 @@ vi.mock("../../utils/backend", () => ({
   ]),
   openInEditor: vi.fn(async () => {}),
   revealInFileManager: vi.fn(async () => {}),
-  clipboardWriteText: vi.fn(async () => {}),
+  clipboardWriteText: vi.fn(async () => true),
   pathExists: vi.fn(async () => false),
   workspaceRead: vi.fn(async () => {
     throw new Error("no workspace file");
@@ -506,6 +506,17 @@ describe("FileExplorerPanel — context menu (v3.11.2)", () => {
     menuItem(en.filesView.ctxCopyPath).click();
     await settle();
     expect(clipboardWriteText).toHaveBeenCalledWith("a.ts");
+  });
+
+  it("logs a Copy path that reports failure (false) without throwing", async () => {
+    vi.mocked(clipboardWriteText).mockResolvedValueOnce(false);
+    await openMenuOn("a.ts");
+    menuItem(en.filesView.ctxCopyPath).click();
+    await settle();
+    expect(lastLog()).toMatchObject({
+      level: "error",
+      message: en.filesView.copyPathFailed.replace("{0}", "a.ts").replace("{1}", ""),
+    });
   });
 
   it("logs a failed Copy path instead of rejecting unhandled", async () => {
