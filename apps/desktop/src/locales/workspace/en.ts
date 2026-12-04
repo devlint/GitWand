@@ -161,6 +161,13 @@ const en = {
   filesModeBinary: "binary",
   filesModeRenamedFrom: "renamed from {0}",
   filesModeResize: "Resize the file list",
+  filesModeDiskTitle: "Changed on disk",
+  filesModeDiskNotice: "Changed on disk since you started editing.",
+  filesModeReload: "Reload from disk",
+  filesModeOverwriteMsg: "{0} changed on disk since you started editing. Overwrite it?",
+  filesModeOverwrite: "Overwrite",
+  filesModeReloadMsg: "Discard your edits to {0} and load the disk version?",
+  filesModeEmptyChanges: "Pick a file in the list to open it",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

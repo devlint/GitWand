@@ -14,7 +14,7 @@
  * (the conflicted placeholder points to the classic interface). Loaded lazily
  * (`defineAsyncComponent`); nothing in the main chunk imports it.
  */
-import { computed, onBeforeUnmount, ref, toRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, ref, toRef, watch } from "vue";
 import FileEditorArea from "../components/FileEditorArea.vue";
 import FileTreePane from "../components/FileTreePane.vue";
 import ChangesList from "./ChangesList.vue";
@@ -68,6 +68,19 @@ const tree = useLazyRepoTree({
   listDir: (dir, includeIgnored) => listRepoDir(props.taskPath, dir, includeIgnored),
   watcher: gatedWatcher,
 });
+const askConfirm = inject<((o: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>) | null>("askConfirm", null);
+// A dirty tab the agent rewrote: Save and "Reload" ask here (the shell's dialog).
+const diskChange = {
+  ask: async (kind: "overwrite" | "reload", path: string) =>
+    !!(await askConfirm?.({
+      title: tw("filesModeDiskTitle"),
+      message: kind === "overwrite" ? tw("filesModeOverwriteMsg", path) : tw("filesModeReloadMsg", path),
+      confirmLabel: kind === "overwrite" ? tw("filesModeOverwrite") : tw("filesModeReload"),
+      danger: true,
+    })),
+  notice: tw("filesModeDiskNotice"),
+  reload: tw("filesModeReload"),
+};
 const taskName = computed(() => props.taskPath.split(/[\\/]/).filter(Boolean).pop() ?? props.taskPath);
 
 // ── The editor area's inputs.
@@ -287,6 +300,8 @@ defineExpose({
       :loaders="editorLoaders"
       :watcher="gatedWatcher"
       :handoffs="handoffs"
+      :disk-change="diskChange"
+      :empty-hint="leftView === 'changes' ? tw('filesModeEmptyChanges') : undefined"
       @request-close-tab="(id: number) => emit('request-close-tab', id)"
       @open-in-editor="(p: string) => emit('open-in-editor', p)"
       @active-path="onActivePath"

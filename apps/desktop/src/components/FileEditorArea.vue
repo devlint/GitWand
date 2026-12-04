@@ -7,7 +7,7 @@ import { formatBytes, useFilePreview, type DiffSide, type PreviewBody, type Prev
 import { canShowDiff, initialTabView, isDiffable, visibleTabView, type TabView } from "../composables/explorerTabView";
 import type { DiffMode } from "../utils/diffMode";
 import { useI18n } from "../composables/useI18n";
-import { getGitBlame, type GitDiff } from "../utils/backend";
+import { getGitBlame, readFile, type GitDiff } from "../utils/backend";
 import { buildBlameModel, type BlameGutterEntry } from "../composables/useBlameGutter";
 import { useCodeMirror } from "../composables/useCodeMirror";
 import { peekCodeMirror } from "../utils/codemirrorLibs";
@@ -53,6 +53,18 @@ const props = defineProps<{
   watcher?: TreeWatcher | null;
   /** Which hand-offs the host handles; a missing one hides its button. Both on by default. */
   handoffs?: { mergeEditor: boolean; fileHistory: boolean };
+  /**
+   * Files mode: a dirty tab whose file an agent rewrote is marked, and Save asks
+   * first. The host supplies the question and the two short strings; absent (the
+   * classic interface, which never calls `reloadCleanTabs`) nothing is marked.
+   */
+  diskChange?: {
+    ask: (kind: "overwrite" | "reload", path: string) => Promise<boolean>;
+    notice: string;
+    reload: string;
+  };
+  /** The empty state's text when the host has no tree to point at; the classic hint otherwise. */
+  emptyHint?: string;
   /** Where to render the toolbar (the host's header); inline at the top when absent. */
   toolbarTarget?: HTMLElement | null;
 }>();
@@ -343,7 +355,47 @@ function onUndo() {
 
 function onToolbarSave() {
   if (!activeTab.value || activeTab.value.binary || activeDeleted.value || editorPending.value) return;
-  explorer.saveTab(props.storeKey, props.cwd, activeTab.value.id);
+  void saveActive();
+}
+
+/**
+ * Tabs with unsaved edits whose file was rewritten on disk since they were
+ * loaded (Files mode): Save asks first, a notice offers the disk version.
+ */
+const diskChanged = reactive(new Set<number>());
+const changedOnDisk = computed(() => {
+  const tab = activeTab.value;
+  return !!tab && !!props.diskChange && diskChanged.has(tab.id) && explorer.isDirty(tab);
+});
+
+async function saveActive(): Promise<void> {
+  const tab = activeTab.value;
+  if (!tab) return;
+  if (props.diskChange && diskChanged.has(tab.id) && explorer.isDirty(tab)) {
+    if (!(await props.diskChange.ask("overwrite", tab.path))) return;
+  }
+  await explorer.saveTab(props.storeKey, props.cwd, tab.id);
+  diskChanged.delete(tab.id);
+}
+
+/** Throw the buffer away for what is on disk (after the host's question). */
+async function reloadFromDisk(): Promise<void> {
+  const tab = activeTab.value;
+  const repo = props.storeKey;
+  if (!tab || !props.diskChange || !(await props.diskChange.ask("reload", tab.path))) return;
+  let content: string;
+  try {
+    content = await readFile(props.cwd, tab.path);
+  } catch {
+    return;
+  }
+  if (props.storeKey !== repo || !tabs.value.includes(tab)) return;
+  tab.content = content;
+  tab.originalContent = content;
+  diskChanged.delete(tab.id);
+  docStates.delete(tab.id);
+  blameModels.delete(tab.id);
+  if (activeTab.value?.id === tab.id) await mountTab(tab);
 }
 
 // ── Diff | File (v3.11.2) ──
@@ -521,6 +573,7 @@ watch(
         docStates.delete(id);
         blameModels.delete(id);
         missingTabs.delete(id);
+        diskChanged.delete(id);
       }
     }
   },
@@ -546,7 +599,7 @@ function onKeyDown(e: KeyboardEvent) {
   if (!shortcut || !activeTab.value) return;
   if (shortcut === "save") {
     e.preventDefault();
-    if (!activeTab.value.binary && !activeDeleted.value && !editorPending.value) explorer.saveTab(props.storeKey, props.cwd, activeTab.value.id);
+    if (!activeTab.value.binary && !activeDeleted.value && !editorPending.value) void saveActive();
   } else if (shortcut === "close") {
     e.preventDefault();
     onTabClose(activeTab.value.id);
@@ -579,6 +632,11 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
     // may be hundreds of megabytes.
     if (tab.binary && fileGone(tab.path)) missingTabs.add(tab.id);
     if (tab.binary && !missingTabs.has(tab.id)) continue;
+    if (explorer.isDirty(tab)) {
+      if (props.diskChange) await markIfChangedOnDisk(repo, cwd, tab);
+      continue;
+    }
+    diskChanged.delete(tab.id);
     const changed = await explorer.reloadTab(repo, cwd, tab.id, { retryBinary: true });
     // Back on disk (or read): one retry was enough. A file that came back as
     // real binary is not read again.
@@ -608,6 +666,20 @@ async function reloadCleanTabs(paths: ReadonlySet<string> | null = null): Promis
     now.scrollDOM.scrollTop = scrollTop;
     docStates.set(tab.id, now.state);
   }
+}
+
+/** A dirty tab: is the file on disk no longer what the tab was loaded from? */
+async function markIfChangedOnDisk(repo: string, cwd: string, tab: FileTab): Promise<void> {
+  const before = tab.originalContent;
+  let disk: string;
+  try {
+    disk = await readFile(cwd, tab.path);
+  } catch {
+    return; // gone or unreadable: `activeDeleted` and the buffer stay as they are
+  }
+  if (props.storeKey !== repo || !tabs.value.includes(tab) || tab.originalContent !== before) return;
+  if (disk !== before) diskChanged.add(tab.id);
+  else diskChanged.delete(tab.id);
 }
 
 function fileGone(path: string): boolean {
@@ -656,7 +728,7 @@ defineExpose({
         <button
           class="fe__action-btn"
           :class="{ 'fe__action-btn--active': editable }"
-          :disabled="showDiff || editorPending || activeDeleted"
+          :disabled="!activeTab || showDiff || editorPending || activeDeleted"
           :title="editable ? t('files.toolbarLock') : t('files.toolbarEdit')"
           @click="toggleLock"
         >
@@ -759,6 +831,10 @@ defineExpose({
       </button>
     </div>
     <p v-if="activeTab && (activeStatus?.deletedOnDisk || activeDeleted)" class="fe__notice" role="status">{{ t('filesView.preview.gone') }}</p>
+    <p v-if="changedOnDisk && !showDiff && diskChange" class="fe__notice" role="status">
+      {{ diskChange.notice }}
+      <button type="button" class="fe__action-btn" @click="reloadFromDisk">{{ diskChange.reload }}</button>
+    </p>
     <div v-show="activeTab && !activeTab.binary && !showDiff && !editorPending" class="fe__content" ref="editorHost"></div>
     <p v-if="activeTab && !showDiff && editorPending" class="fe__empty" aria-busy="true">{{ t('filesView.loading') }}</p>
     <div v-if="activeTab && activeTab.binary && !showDiff && !activeDeleted" class="fe__empty">{{ t("files.binaryPlaceholder") }}</div>
@@ -790,7 +866,7 @@ defineExpose({
         @open-file-history="(p: string) => emit('open-file-history', p)"
       />
     </div>
-    <div v-if="!activeTab" class="fe__empty">{{ t("files.emptyHint") }}</div>
+    <div v-if="!activeTab" class="fe__empty">{{ emptyHint ?? t("files.emptyHint") }}</div>
   </div>
 </template>
 

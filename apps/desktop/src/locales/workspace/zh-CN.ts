@@ -154,6 +154,13 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeBinary: "二进制",
   filesModeRenamedFrom: "重命名自 {0}",
   filesModeResize: "调整文件列表宽度",
+  filesModeDiskTitle: "磁盘上已更改",
+  filesModeDiskNotice: "自你开始编辑后，磁盘上的文件已更改。",
+  filesModeReload: "从磁盘重新加载",
+  filesModeOverwriteMsg: "自你开始编辑后，{0} 已在磁盘上更改。要覆盖吗？",
+  filesModeOverwrite: "覆盖",
+  filesModeReloadMsg: "放弃对 {0} 的修改并载入磁盘版本？",
+  filesModeEmptyChanges: "从列表中选择一个文件以打开",
 };
 
 export default dict;

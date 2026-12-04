@@ -146,6 +146,8 @@ let app: App | null = null;
 let host: HTMLElement;
 let editorRef: InstanceType<typeof FilesMode> | null = null;
 let requested: number[] = [];
+let asked: Array<{ message: string; confirmLabel?: string }> = [];
+let answer = true;
 
 async function settle(rounds = 15) {
   for (let i = 0; i < rounds; i++) {
@@ -177,6 +179,10 @@ async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher
         }),
     }),
   );
+  app.provide("askConfirm", async (o: { message: string; confirmLabel?: string }) => {
+    asked.push(o);
+    return answer;
+  });
   app.mount(host);
   await settle();
   return watcher!;
@@ -209,6 +215,8 @@ beforeEach(() => {
   vi.mocked(taskChanges).mockClear();
   vi.mocked(getGitStatus).mockClear();
   vi.mocked(writeFile).mockClear();
+  asked = [];
+  answer = true;
 });
 
 afterEach(() => {
@@ -723,4 +731,96 @@ describe("FilesMode", () => {
     await mountMode(false);
     expect(host.querySelector<HTMLElement>(".fm")!.style.display).toBe("none");
   });
+  describe("changed on disk", () => {
+    const notice = () => host.querySelector(".fe__notice")?.textContent ?? "";
+    const saveButton = () =>
+      [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarSave)!;
+    async function dirtyThenAgentWrites(agent: string) {
+      const watcher = await mountMode();
+      await openFromList("a.ts");
+      radio(en.filesView.viewFile).click();
+      await settle();
+      const tab = tabs()[0]!;
+      useFileExplorer().updateContent(TASK, tab.id, "my unsaved edit\n");
+      await settle();
+      disk["a.ts"] = agent;
+      watcher.emit("worktree", ["a.ts"]);
+      await afterDebounce();
+      return tab;
+    }
+
+    it("a_dirty_tab_the_agent_rewrote_shows_a_notice_and_save_asks", async () => {
+      const tab = await dirtyThenAgentWrites("written by the agent\n");
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+      // Cancel: nothing written, the buffer stays dirty.
+      answer = false;
+      saveButton().click();
+      await settle();
+      expect(asked.map((a) => a.message)).toEqual([tw("filesModeOverwriteMsg", "a.ts")]);
+      expect(asked[0].confirmLabel).toBe(tw("filesModeOverwrite"));
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(tab.content).toBe("my unsaved edit\n");
+      expect(notice()).toContain(tw("filesModeDiskNotice"));
+      // Overwrite: written, the mark clears.
+      answer = true;
+      saveButton().click();
+      await settle();
+      expect(writeFile).toHaveBeenCalledWith(TASK, "a.ts", "my unsaved edit\n");
+      expect(notice()).not.toContain(tw("filesModeDiskNotice"));
+    });
+
+    it("reload_from_disk_discards_the_buffer_after_a_confirm", async () => {
+      const tab = await dirtyThenAgentWrites("written by the agent\n");
+      const reload = [...host.querySelectorAll<HTMLButtonElement>(".fe__notice button")][0]!;
+      answer = false;
+      reload.click();
+      await settle();
+      expect(tab.content).toBe("my unsaved edit\n");
+      answer = true;
+      reload.click();
+      await settle();
+      expect(tab.content).toBe("written by the agent\n");
+      expect(useFileExplorer().isDirty(tab)).toBe(false);
+      expect(notice()).not.toContain(tw("filesModeDiskNotice"));
+    });
+
+    it("an_agent_write_identical_to_the_loaded_content_shows_nothing", async () => {
+      await dirtyThenAgentWrites("const a = 1;\n");
+      expect(notice()).not.toContain(tw("filesModeDiskNotice"));
+      saveButton().click();
+      await settle();
+      expect(asked).toEqual([]);
+      expect(writeFile).toHaveBeenCalled();
+    });
+
+    it("a_clean_tab_still_reloads_silently", async () => {
+      const watcher = await mountMode();
+      await openFromList("a.ts");
+      disk["a.ts"] = "written by the agent\n";
+      watcher.emit("worktree", ["a.ts"]);
+      await afterDebounce();
+      expect(tabs()[0]!.content).toBe("written by the agent\n");
+      expect(notice()).not.toContain(tw("filesModeDiskNotice"));
+      expect(asked).toEqual([]);
+    });
+  });
+
+  it("the_empty_state_points_to_the_list_in_changes_and_to_the_tree_in_all_files", async () => {
+    await mountMode();
+    const empty = () => host.querySelector(".fe__empty")?.textContent?.trim();
+    expect(empty()).toBe(tw("filesModeEmptyChanges"));
+    radio(tw("filesModeAllFiles")).click();
+    await settle();
+    expect(empty()).toBe(en.files.emptyHint);
+  });
+
+  it("edit_is_disabled_with_no_file_open_and_enabled_with_one", async () => {
+    await mountMode();
+    expect(editButton().disabled).toBe(true);
+    await openFromList("a.ts");
+    radio(en.filesView.viewFile).click();
+    await settle();
+    expect(editButton().disabled).toBe(false);
+  });
+
 });

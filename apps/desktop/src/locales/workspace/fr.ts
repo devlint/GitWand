@@ -154,6 +154,13 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeBinary: "binaire",
   filesModeRenamedFrom: "renommé depuis {0}",
   filesModeResize: "Redimensionner la liste des fichiers",
+  filesModeDiskTitle: "Modifié sur le disque",
+  filesModeDiskNotice: "Modifié sur le disque depuis le début de vos modifications.",
+  filesModeReload: "Recharger depuis le disque",
+  filesModeOverwriteMsg: "{0} a changé sur le disque depuis le début de vos modifications. L'écraser ?",
+  filesModeOverwrite: "Écraser",
+  filesModeReloadMsg: "Abandonner vos modifications de {0} et charger la version du disque ?",
+  filesModeEmptyChanges: "Choisissez un fichier dans la liste pour l'ouvrir",
 };
 
 export default dict;
