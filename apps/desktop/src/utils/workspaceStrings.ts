@@ -94,6 +94,28 @@ export function twJoin(parts: readonly string[]): string {
   return parts.filter(Boolean).join(tw("status.sep"));
 }
 
+/**
+ * What leaving for the other interface costs (the reload closes every terminal
+ * session and drops every file tab): the sessions sentence, the unsaved tabs
+ * sentence, whichever applies. Empty when neither does.
+ */
+export function leaveWarning(sessions: number, unsaved: number): string {
+  const parts: string[] = [];
+  if (sessions > 0) parts.push(sessions === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", sessions));
+  if (unsaved > 0) parts.push(unsaved === 1 ? tw("leave.unsavedOne") : tw("leave.unsavedOther", unsaved));
+  return parts.join(" ");
+}
+
+/** "1 file has unsaved changes." / "{0} files have unsaved changes." (a task or repository going away). */
+export function unsavedLine(n: number): string {
+  return n === 1 ? tw("unsaved.one") : tw("unsaved.other", n);
+}
+
+/** The confirm button of that question: "Close sessions and reload" only when sessions are lost. */
+export function leaveLabel(sessions: number): string {
+  return sessions > 0 ? tw("preview.reload") : tw("leave.discardReload");
+}
+
 /** "Needs an answer, since 14:02, from Claude Code hooks": a tab mark's tooltip and spoken name. */
 export function tabStatusText(tab: Pick<TerminalTab, "status" | "statusSource" | "statusSince">): string {
   const label = tw(

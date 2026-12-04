@@ -5015,20 +5015,15 @@ export async function clipboardReadText(): Promise<string> {
   }
 }
 
-/** Write text to the system clipboard. Best-effort — never throws. */
-export async function clipboardWriteText(text: string): Promise<void> {
-  if (isTauri()) {
-    try {
-      const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-      await writeText(text);
-      return;
-    } catch {
-      return;
-    }
-  }
+/** Write text to the system clipboard. Never throws; false when it could not. */
+export async function clipboardWriteText(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text);
-  } catch { /* clipboard perms may be denied */ }
+    if (isTauri()) await (await import("@tauri-apps/plugin-clipboard-manager")).writeText(text);
+    else await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false; // clipboard perms may be denied
+  }
 }
 
 // ─── MCP catalog (§6.x) ──────────────────────────────────────────────────

@@ -2016,7 +2016,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
                   {{ t('common.cancel') }}
                 </button>
                 <button type="button" class="btn btn--danger sp-btn--sm" @click="previewRow.confirm">
-                  {{ tw('preview.reload') }}
+                  {{ previewRow.confirmLabel.value }}
                 </button>
               </div>
             </template>

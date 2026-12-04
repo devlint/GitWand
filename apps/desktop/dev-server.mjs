@@ -29,6 +29,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
+import { devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
 // output, resize, and control sequences without any manual workarounds.
@@ -304,7 +305,8 @@ function devParseDiffHunks(core, text) {
   let oldLineNo = 0;
   let newLineNo = 0;
 
-  for (const line of text.split("\n")) {
+  // Rust iterates `str::lines()`: a CRLF file's `\r` is not part of the line.
+  for (const line of rustLines(text)) {
     const kind = currentHunk ? classifyHunkLine(body, line) : null;
     if (kind) {
       const content = line.substring(1);
@@ -337,11 +339,16 @@ function devParseDiffHunks(core, text) {
   return { hunks, status };
 }
 
-/** Rust `str::lines()`: split on `\n`, drop one trailing empty line, strip `\r`. */
+/**
+ * Rust `str::lines()`: split on `\n`, drop one trailing empty line, strip the
+ * `\r` of a `\r\n` — not of an unterminated last line, which keeps it.
+ */
 function rustLines(s) {
   const parts = s.split("\n");
-  if (parts.length && parts[parts.length - 1] === "") parts.pop();
-  return parts.map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  const terminated = parts[parts.length - 1] === "";
+  if (terminated) parts.pop();
+  const last = parts.length - 1;
+  return parts.map((l, i) => (l.endsWith("\r") && (i < last || terminated) ? l.slice(0, -1) : l));
 }
 
 /**
@@ -4910,6 +4917,35 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, { branch, remote, remoteBranchExists, ahead, behind, mainCommitCount, pushRemote, aheadPush, staged, unstaged, untracked, conflicted });
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // v4 Files mode — read-only, mirrors src-tauri/src/commands/task_changes.rs.
+    // GET /api/task-changes?cwd=<path> — mirrors task_changes
+    // GET /api/task-file-diff?cwd=<path>&path=<file>&mergeBase=<sha>&oldPath=<file> — mirrors task_file_diff
+    if ((url.pathname === "/api/task-changes" || url.pathname === "/api/task-file-diff") && req.method === "GET") {
+      const q = (name) => url.searchParams.get(name);
+      const wantsDiff = url.pathname === "/api/task-file-diff";
+      const missing = ["cwd", ...(wantsDiff ? ["path", "mergeBase"] : [])].filter((name) => q(name) === null);
+      if (missing.length > 0) return jsonResponse(req, res, { error: `Missing ${missing.join(", ")} param` }, 400);
+      try {
+        // Only the diff parses hunks: the list must not need packages/core/dist.
+        const core = wantsDiff ? await loadDevCore() : null;
+        const deps = {
+          safeRepoPath,
+          repoRelativePath,
+          patchConfig: PATCH_CONFIG,
+          patchFlags: PATCH_FLAGS,
+          truncateDiffOutput,
+          parseDiffHunks: (text) => devParseDiffHunks(core, text),
+        };
+        const value = wantsDiff
+          ? devTaskFileDiff(q("cwd"), q("path"), q("mergeBase"), q("oldPath") ?? undefined, deps)
+          : devTaskChanges(q("cwd"), deps);
+        return jsonResponse(req, res, value);
+      } catch (err) {
+        // A request refused before running (invalid cwd, merge base or path) is a 400.
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
       }
     }
 
@@ -12337,6 +12373,8 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/list-dir?path=<path>`);
   console.log(`    GET  /api/git-status?cwd=<path>`);
   console.log(`    GET  /api/git-diff?cwd=<path>&path=<file>&staged=<bool>`);
+  console.log(`    GET  /api/task-changes?cwd=<path>`);
+  console.log(`    GET  /api/task-file-diff?cwd=<path>&path=<file>&mergeBase=<sha>&oldPath=<file>`);
   console.log(`    POST /api/scan-secrets { cwd, config }`);
   console.log(`    GET  /api/git-log?cwd=<path>&count=<n>&all=<bool>`);
   console.log(`    GET  /api/gh-list-prs?cwd=<path>&state=<state>`);

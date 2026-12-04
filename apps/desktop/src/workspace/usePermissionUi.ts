@@ -15,6 +15,12 @@ export interface PermissionUiDeps {
   selectedRepo(): string | null;
   /** The selected task's active tab, where the cards show; null when none. */
   shownTab(): { path: string; tabId: number } | null;
+  /**
+   * The task whose requests all show, whichever tab asked: set while a mode
+   * without terminal tabs (Files) is on screen, so the cards are never hidden
+   * by it. null: the cards of `shownTab` only.
+   */
+  wholeTask?(): string | null;
   agentName(r: PendingRequest): string;
   /** Selects a task, in the row of `repoPath`. */
   select(path: string, repoPath: string | undefined): void;
@@ -33,6 +39,13 @@ export function usePermissionUi(deps: PermissionUiDeps) {
 
   /** The cards above the tab on screen, oldest first, with those being answered or just answered elsewhere. */
   const tabRequests = computed(() => {
+    const whole = deps.wholeTask?.() ?? null;
+    if (whole !== null) {
+      return answers.withStale(
+        deps.store.list.value.filter((r) => r.scope === whole),
+        (r) => r.scope === whole,
+      );
+    }
     const at = deps.shownTab();
     if (at === null) return [];
     return answers.withStale(

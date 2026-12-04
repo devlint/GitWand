@@ -750,7 +750,7 @@ fn compute_main_commit_count(cwd: &str, branch: &str) -> i32 {
 /// Slices at the last newline within the cap so the parser never sees a hunk
 /// header (or line) split mid-way. Returns the kept bytes and, when cut, the
 /// original size for `GitDiff::truncated_from_bytes`.
-fn truncate_diff_output(raw: &[u8]) -> (&[u8], Option<u64>) {
+pub(crate) fn truncate_diff_output(raw: &[u8]) -> (&[u8], Option<u64>) {
     if raw.len() <= DIFF_TRUNCATE_BYTES {
         return (raw, None);
     }
@@ -885,7 +885,7 @@ pub(crate) async fn git_diff(cwd: String, path: String, staged: bool) -> Result<
 /// of the repo root, or a `..` component), because it has symlinks resolved:
 /// for a symlink as last component it names the target, not the link.
 /// Either way the `--no-index` fallback reads the file the guard checked.
-fn repo_relative_path(cwd: &str, root: &Path, path: &str, guarded: &Path) -> String {
+pub(crate) fn repo_relative_path(cwd: &str, root: &Path, path: &str, guarded: &Path) -> String {
     let p = Path::new(path);
     let rel = if p.is_absolute() {
         p.strip_prefix(cwd).or_else(|_| p.strip_prefix(root)).ok()

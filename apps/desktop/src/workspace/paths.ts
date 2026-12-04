@@ -19,3 +19,13 @@ export function samePath(a: string, b: string): boolean {
   if (DRIVE.test(x) && DRIVE.test(y)) return x.toLowerCase() === y.toLowerCase();
   return x === y;
 }
+
+/**
+ * `rel` (always written with `/`, as git prints it) under `base`, in `base`'s
+ * own spelling: a Windows task path (`C:\\Users\\x\\repo`) gets backslashes.
+ */
+export function joinTaskPath(base: string, rel: string): string {
+  const root = base.replace(/[\\/]+$/, "");
+  const win = root.includes("\\") && !root.includes("/");
+  return `${root}${win ? "\\" : "/"}${win ? rel.replace(/\//g, "\\") : rel}`;
+}

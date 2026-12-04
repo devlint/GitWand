@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { branchUnderName, slugify, taskTitle } from "../taskLabel";
+import { branchUnderName, slugify, taskTitle, uniqueTabTitle } from "../taskLabel";
 
 describe("slugify (port of devSlugify / worktree/slug.rs)", () => {
   it("matches the spec charset on the same cases", () => {
@@ -37,5 +37,26 @@ describe("taskTitle / branchUnderName", () => {
     );
     // Detached: nothing to show under the name.
     expect(branchUnderName({ ...base, branch: "", name: "Fix PDF export" })).toBeNull();
+  });
+});
+
+describe("uniqueTabTitle", () => {
+  const tabs = [
+    { id: 1, title: "Claude Code" },
+    { id: 2, title: "shell" },
+    { id: 3, title: "Claude Code" },
+  ];
+  it("is the title when no other tab shares it", () => {
+    expect(uniqueTabTitle(tabs, 2)).toBe("shell");
+  });
+  it("adds its position among the tabs sharing the title", () => {
+    expect(uniqueTabTitle(tabs, 1)).toBe("Claude Code (1)");
+    expect(uniqueTabTitle(tabs, 3)).toBe("Claude Code (2)");
+  });
+  it("is empty for a tab that is gone", () => {
+    expect(uniqueTabTitle(tabs, 9)).toBe("");
+  });
+  it("writes the position with the language's own parentheses", () => {
+    expect(uniqueTabTitle(tabs, 3, (title, n) => `${title}（${n}）`)).toBe("Claude Code（2）");
   });
 });

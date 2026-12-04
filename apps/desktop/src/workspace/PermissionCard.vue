@@ -30,6 +30,8 @@ const props = defineProps<{
   stale?: boolean;
   /** Its place in the list it is shown in: a change re-arms the Allow guard. */
   position?: number;
+  /** The title of the terminal tab that asked, when the card is shown away from it (Files mode). */
+  tabLabel?: string;
 }>();
 const emit = defineEmits<{ answer: [decision: "allow" | "deny", reason?: string] }>();
 
@@ -112,6 +114,7 @@ onMounted(() => {
       <span class="ws-perm__asks">{{ tw("perm.asks", agentName, request.toolName) }}</span>
       <span v-if="lines" class="ws-perm__lines">{{ lines }}</span>
     </p>
+    <p v-if="tabLabel" class="ws-perm__tab">{{ tw("perm.inTab", tabLabel) }}</p>
     <pre
       class="ws-perm__summary mono"
       :class="{ 'ws-perm__summary--collapsed': long && !expanded }"
@@ -234,6 +237,7 @@ onMounted(() => {
   color: var(--color-warning);
   font-weight: var(--font-weight-medium);
 }
+.ws-perm__tab,
 .ws-perm__hint {
   margin: 0;
   color: var(--color-text-muted);

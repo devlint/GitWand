@@ -52,4 +52,16 @@ describe("explorerTabView", () => {
     const ok: boolean = isDiffable(s);
     if (!ok) expect(s.deletedOnDisk).toBe(true); // would not type-check if the false branch narrowed to null
   });
+
+  it("deleted_task_change_is_diffable", () => {
+    const tc = { mergeBase: "abc", deleted: true };
+    const gone = status({ status: "deleted", deletedOnDisk: true });
+    expect(isDiffable(gone)).toBe(false);
+    expect(isDiffable(gone, tc)).toBe(true);
+    expect(isDiffable(null, tc)).toBe(true);
+    expect(isDiffable(null)).toBe(false);
+    expect(initialTabView(null, tc)).toBe("diff");
+    expect(visibleTabView(undefined, null, false, tc)).toBe("diff");
+    expect(visibleTabView(undefined, null, true, tc)).toBe("file");
+  });
 });

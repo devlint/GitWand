@@ -51,7 +51,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     }),
     watchRepoStop: vi.fn(async () => {}),
     clipboardReadText: vi.fn(async () => ""),
-    clipboardWriteText: vi.fn(async () => {}),
+    clipboardWriteText: vi.fn(async () => true),
     openExternalUrl: vi.fn(async () => {}),
     checkForUpdates: vi.fn(async () => null),
     fetchBetaUpdate: vi.fn(async () => null),

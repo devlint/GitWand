@@ -3195,6 +3195,8 @@ const zhCN: Locale = {
       sideLabel: "比较",
       sideWorktree: "工作区",
       sideIndex: "暂存区",
+      sideSinceStart: "自开始以来",
+      sideUncommitted: "未提交",
       conflicted: "此文件存在合并冲突。",
       openMergeEditor: "在合并编辑器中打开",
       tooLarge: "文件过大，无法预览（{0}）",

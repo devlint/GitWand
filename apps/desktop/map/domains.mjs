@@ -280,6 +280,7 @@ export const DOMAINS = {
       "components/CombinedDiff*.vue",
       "components/CommitDiffViewer.vue",
       "components/DiffViewer.vue",
+      "components/FileEditorArea.vue",
       "components/FileExplorerPanel.vue",
       "components/FileTreePane.vue",
       "components/FolderDiffTree.vue",
@@ -562,6 +563,7 @@ export const DOMAINS = {
       "composables/useWorktree*.ts",
       // Agent status (v4): Claude hooks wrappers and the hook event stream.
       "utils/backend-agent.ts",
+      "utils/backend-task-changes.ts",
       "utils/backend-tasks.ts",
       "utils/worktreeBase.ts",
       // The base line of a creation form, shared by the worktree manager and the
@@ -574,6 +576,7 @@ export const DOMAINS = {
       "commands/agent_tray.rs",
       "commands/claude_hooks.rs",
       "commands/scratch.rs",
+      "commands/task_changes.rs",
       "commands/worktree.rs",
       "commands/worktree_processes.rs",
       "commands/worktree_tasks.rs",
@@ -608,6 +611,8 @@ export const DOMAINS = {
       // One scope's terminals (tab strip, emulator, search), mounted by the
       // classic panel and by the workspace's Session mode.
       "components/terminal/TerminalSurface.vue",
+      // Keyboard-reached focus (:focus-visible), read by TerminalSurface so a mode bar button focused by keyboard keeps the focus.
+      "utils/focusVisible.ts",
       // Output kept for a tab with no surface mounted, replayed on attach.
       "composables/terminalOutput.ts",
       "composables/useAgentStatus.ts",
@@ -691,6 +696,8 @@ export const DOMAINS = {
       "composables/useAppMenu.ts",
       // The in-app updater (check + install), shared by App.vue and the workspace.
       "composables/useUpdateCheck.ts",
+      // The external editor opener, shared by App.vue and the workspace's Files mode.
+      "utils/openInExternalEditor.ts",
       "composables/useCollapseOnOverflow.ts",
       // Offline detection: the frame's online state, read through
       // utils/networkGuard.ts by the domains that go to the network.
@@ -717,6 +724,13 @@ export const DOMAINS = {
       // its own lazy chunk, imported only by main.ts.
       "workspace/ArchivedSection.vue",
       "workspace/ClaudeHooksBanner.vue",
+      // Files mode (v4): lazy, mounted per task; the task's changes list and its live data.
+      "workspace/ChangesList.vue",
+      "workspace/FilesMode.vue",
+      "workspace/useFilesModeWidth.ts",
+      "workspace/useGatedWatcher.ts",
+      "workspace/useTaskChanges.ts",
+      "workspace/useTaskMode.ts",
       "workspace/NewTaskDialog.vue",
       // A permission request's card (above the tab that asked) and the panel listing them all.
       "workspace/PermissionCard.vue",
@@ -914,6 +928,7 @@ export const FATES = {
     note: "The no-repository welcome survives in v4: open folder / path and clone move to the task sidebar (with FolderPicker and CloneModal), recent folders with them, fork to the palette (ForkModal).",
     reviewed: false,
   },
+  "components/FileEditorArea.vue": { fate: "rehome", to: "files", reviewed: false },
   "components/FileExplorerPanel.vue": { fate: "rehome", to: "files", reviewed: false },
   "components/FileHistoryViewer.vue": {
     fate: "rehome",
@@ -1081,6 +1096,8 @@ export const FATES = {
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
   "workspace/ArchivedSection.vue": { fate: "keep", note: "Archived tasks, restorable, under the task list.", reviewed: false },
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
+  "workspace/ChangesList.vue": { fate: "keep", note: "Files mode: what the task changed since its target, virtualized.", reviewed: false },
+  "workspace/FilesMode.vue": { fate: "keep", note: "A task's Files mode: changes list or tree, plus the editor area (lazy).", reviewed: false },
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },

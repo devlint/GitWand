@@ -65,6 +65,14 @@ describe("workspaceMenuSpec", () => {
     expect(a.openRepository).not.toHaveBeenCalled();
   });
 
+  it("the File menu's close-tab entry calls closeTab (WorkspaceBody routes it to Files mode or the terminal)", () => {
+    const a = actions();
+    const item = custom(a).find((e) => e.id === "close-tab")!;
+    item.action();
+    expect(a.closeTab).toHaveBeenCalledTimes(1);
+    expect(a.checkForUpdates).not.toHaveBeenCalled();
+  });
+
   it("wires Settings and Open repository to their handlers", () => {
     const a = actions();
     const byId = Object.fromEntries(custom(a).map((e) => [e.id, e]));

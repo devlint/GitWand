@@ -5,6 +5,7 @@
  * it in its overlay chrome; the workspace shell mounts one per task, hidden
  * (`shown: false`) when the task is not selected.
  */
+import { focusIsVisible } from "../../utils/focusVisible";
 import { ref, onBeforeUnmount, watch, nextTick, computed, onActivated, watchEffect } from "vue";
 import {
   useTerminalSessions,
@@ -452,11 +453,15 @@ function onFocusOut() {
  * Whether the surface may move the keyboard focus to a terminal: not over a
  * modal, and not away from a text field in use (anywhere: a field of the
  * shell, or this surface's rename and search fields). A terminal's own input
- * is not such a field.
+ * is not such a field. Nor away from a control that marks itself
+ * `data-keeps-focus` (the host's own roving-focus group, e.g. a mode bar).
  */
 function mayTakeFocus(): boolean {
   if (document.querySelector("[role=dialog], [role=alertdialog]")) return false;
   const el = document.activeElement as HTMLElement | null;
+  // Only a keyboard-reached focus is kept: a mouse click on the group's button
+  // (it takes the focus on Windows / Linux) leaves the terminal free to type to.
+  if (el?.closest("[data-keeps-focus]") && focusIsVisible(el)) return false;
   if (!el || el.classList.contains("gw-vt-input")) return true;
   return !(el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
 }

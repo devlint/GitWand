@@ -46,6 +46,23 @@ export function useFileExplorer() {
     return tabsByRepo.get(repoPath)!;
   }
 
+  /** Whether `repoPath` has file tabs. Unlike `tabsFor`, never creates an entry. */
+  function hasTabs(repoPath: string): boolean {
+    return (tabsByRepo.get(repoPath)?.length ?? 0) > 0;
+  }
+
+  /** Tabs with unsaved edits, across every repository / task. */
+  function unsavedCount(): number {
+    let n = 0;
+    for (const tabs of tabsByRepo.values()) for (const tab of tabs) if (isDirty(tab)) n++;
+    return n;
+  }
+
+  /** Paths of the tabs of `repoPath` with unsaved edits. Never creates an entry. */
+  function unsavedPaths(repoPath: string): string[] {
+    return (tabsByRepo.get(repoPath) ?? []).filter(isDirty).map((tab) => tab.path);
+  }
+
   function activeTabId(repoPath: string): number | null {
     return activeByRepo.get(repoPath) ?? null;
   }
@@ -132,8 +149,11 @@ export function useFileExplorer() {
   async function saveTab(repoPath: string, cwd: string, tabId: number): Promise<void> {
     const tab = tabsFor(repoPath).find((t) => t.id === tabId);
     if (!tab || tab.binary || !isDirty(tab)) return;
-    await writeFile(cwd, tab.path, tab.content);
-    tab.originalContent = tab.content;
+    // The text written, not the buffer after the await: keystrokes typed
+    // during the write are not on disk and must stay dirty.
+    const written = tab.content;
+    await writeFile(cwd, tab.path, written);
+    tab.originalContent = written;
   }
 
   /**
@@ -144,10 +164,24 @@ export function useFileExplorer() {
    * tab is never touched, a read that lands after the user typed (or after the
    * tab/repo went away) is dropped, and a failed read keeps the buffer.
    * Returns true when the buffer changed.
+   *
+   * `retryBinary`: a tab marked binary is read again too (its first read may
+   * have failed only because the file was missing — Files mode opens files a
+   * task deleted); a read that succeeds turns it into a text tab.
+   *
+   * `onDirty`: the user typed while the read was in flight and the buffer was
+   * kept; the content read is handed over so the caller can compare it.
    */
-  async function reloadTab(repoPath: string, cwd: string, tabId: number): Promise<boolean> {
+  async function reloadTab(
+    repoPath: string,
+    cwd: string,
+    tabId: number,
+    opts: { retryBinary?: boolean; onDirty?: (disk: string) => void } = {},
+  ): Promise<boolean> {
     const tab = tabsFor(repoPath).find((t) => t.id === tabId);
-    if (!tab || tab.loading || tab.binary || isDirty(tab)) return false;
+    if (!tab || tab.loading || isDirty(tab)) return false;
+    if (tab.binary && !opts.retryBinary) return false;
+    const wasBinary = tab.binary;
     const before = tab.originalContent;
     let content: string;
     try {
@@ -156,9 +190,15 @@ export function useFileExplorer() {
       return false;
     }
     if (tabsFor(repoPath).find((t) => t.id === tabId) !== tab) return false;
-    if (isDirty(tab) || tab.originalContent !== before || content === before) return false;
+    if (tab.originalContent !== before || tab.binary !== wasBinary) return false;
+    if (isDirty(tab)) {
+      opts.onDirty?.(content); // typed during the read: the caller may compare it with `before`
+      return false;
+    }
+    if (content === before && !wasBinary) return false;
     tab.content = content;
     tab.originalContent = content;
+    tab.binary = false;
     return true;
   }
 
@@ -185,6 +225,9 @@ export function useFileExplorer() {
 
   return {
     tabsFor,
+    hasTabs,
+    unsavedCount,
+    unsavedPaths,
     activeTabId,
     setActive,
     isDirty,

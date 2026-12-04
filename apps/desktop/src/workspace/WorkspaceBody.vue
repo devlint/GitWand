@@ -22,18 +22,21 @@ import {
   type TerminalTab,
   type TerminalTabType,
 } from "../composables/useTerminalSessions";
+import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
 import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
-import { gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
+import { clipboardWriteText, gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
+import { platformName } from "../utils/platform";
+import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
-import { tw } from "../utils/workspaceStrings";
+import { tw, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
-import { taskTitle } from "./taskLabel";
+import { taskTitle, uniqueTabTitle } from "./taskLabel";
 import { createTaskArchive } from "./useTaskArchive";
 import { createAgentLock } from "./useAgentLock";
 import { createMergedPrHints } from "./useMergedPrHints";
@@ -51,9 +54,10 @@ import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
-import { samePath } from "./paths";
+import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
-import { adjacentTask, createCloseTab, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { adjacentTask, createCloseTab, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
 const emit = defineEmits<{ ready: [] }>();
@@ -63,6 +67,7 @@ const FolderPicker = defineAsyncComponent(() => import("../components/FolderPick
 const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
+const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 
 const { t } = useI18n();
@@ -75,6 +80,7 @@ const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSideb
 // ─── Confirmation (also what Settings → Hooks asks through) ──────────
 const { pending: pendingConfirm, confirm, settle: settleConfirm } = useConfirmDialog();
 provide("askConfirm", confirm);
+provide("askConfirmBusy", () => pendingConfirm.value !== null);
 
 function sessionsWarning(n: number): string {
   return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
@@ -125,6 +131,120 @@ const waitingNow = useWaitingClock(() =>
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
+// ─── Modes: Session (terminals) or Files, per task ───────────────────
+const selectedMode = computed<TaskMode>(() => (selectedPath.value === null ? "session" : modeOf(selectedPath.value)));
+const sessionShown = computed(() => selectedMode.value === "session");
+const MODES: readonly TaskMode[] = ["session", "files"];
+function chooseMode(mode: TaskMode) {
+  if (selectedPath.value !== null) setMode(selectedPath.value, mode);
+}
+/** Arrow keys move between the two modes, Home / End jump to an end, as in any radio group. */
+function onModeKeydown(e: KeyboardEvent) {
+  if (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
+  const i = MODES.indexOf(selectedMode.value);
+  let next: TaskMode;
+  if (e.key === "ArrowRight" || e.key === "ArrowDown") next = MODES[(i + 1) % MODES.length];
+  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = MODES[(i - 1 + MODES.length) % MODES.length];
+  else if (e.key === "Home") next = MODES[0];
+  else if (e.key === "End") next = MODES[MODES.length - 1];
+  else return;
+  e.preventDefault();
+  chooseMode(next);
+  void nextTick(() => document.querySelector<HTMLElement>(`.ws-mode[data-mode="${next}"]`)?.focus());
+}
+/**
+ * The tasks whose Files mode has been shown once. A FilesMode loads its data
+ * at mount, shown or not, so it is mounted on first use only, then kept
+ * (hidden) so each task keeps its tabs. A task that leaves the list lets go.
+ */
+const filesSeen = ref<ReadonlySet<string>>(new Set());
+const fileExplorer = useFileExplorer();
+/** Tasks whose unsaved tabs the user already confirmed losing (archive, close repository). */
+const discarding = new Set<string>();
+/**
+ * A task left the list with unsaved file tabs and nothing was asked first (its
+ * worktree was removed from outside): there is nowhere left to save, so the
+ * warning offers the paths.
+ */
+async function reportLostUnsaved(taskPath: string, name: string, files: string[]) {
+  const message = tw("unsaved.goneMessage", name, "\n" + files.join("\n"));
+  // A question or dialog the user has open is theirs: opening this one would
+  // answer a confirm "no" (a confirm settles the one before), and one Escape
+  // would close both a removal / new-task / trust dialog and this warning. Then
+  // the error line carries the paths alone.
+  // An async dialog whose chunk has not rendered yet is not in the DOM: ask the state too.
+  if (
+    pendingConfirm.value !== null ||
+    removal.value ||
+    newTask.repoPath.value !== null ||
+    hookTrust.pending.value ||
+    showSettings.value ||
+    pendingUpdate.value ||
+    showFolderPicker.value ||
+    dialogOpen()
+  ) {
+    reportError(message);
+    return;
+  }
+  const ok = await confirm({
+    title: tw("unsaved.goneTitle", name),
+    message,
+    confirmLabel: tw("unsaved.copyPaths"),
+    cancelLabel: tw("unsaved.dismiss"),
+  });
+  // Dismissed, or answered "no" by a later question: the paths must outlive it.
+  if (!ok) {
+    reportError(message);
+    return;
+  }
+  // The copy never throws: it says whether it worked. A failed one leaves the paths on the error line.
+  if (!(await clipboardWriteText(files.map((f) => joinTaskPath(taskPath, f)).join(platformName() === "Windows" ? "\r\n" : "\n")))) reportError(message);
+}
+async function openInTaskEditor(taskPath: string, file: string) {
+  const failure = await openInExternalEditor(taskPath, file, settings.value.editor);
+  if (failure) reportError(failure);
+}
+watch(
+  [selectedPath, selectedMode],
+  ([path, mode]) => {
+    if (path !== null && mode === "files" && !filesSeen.value.has(path)) filesSeen.value = new Set([...filesSeen.value, path]);
+  },
+  { immediate: true },
+);
+const filesPaths = computed(() => taskPaths.value.filter((p) => filesSeen.value.has(p)));
+// A task that leaves the list lets go of its mode and of its Files mode: a new
+// task at the same path (or a restored one) opens in Session, nothing mounted.
+// The titles come along so the warning names a gone task as the sidebar did.
+const titlesByPath = computed(
+  () => new Map(groups.value.flatMap((g) => g.tasks.map((t) => [t.path, taskTitle(t)] as const))),
+);
+watch(titlesByPath, (_titles, beforeTitles) => {
+  const paths = taskPaths.value;
+  forgetTaskModesExcept(paths);
+  // Read before the render that unmounts FilesMode, which disposes the task's
+  // file tabs (this watcher is "pre": it runs ahead of that render).
+  for (const [path, title] of beforeTitles ?? []) {
+    if (paths.includes(path)) continue;
+    const unsaved = fileExplorer.unsavedPaths(path);
+    fileExplorer.disposeRepo(path);
+    if (discarding.delete(path) || unsaved.length === 0) continue;
+    void reportLostUnsaved(path, title, unsaved);
+  }
+  if ([...filesSeen.value].some((p) => !paths.includes(p))) filesSeen.value = new Set([...filesSeen.value].filter((p) => paths.includes(p)));
+});
+type FilesModeHandle = {
+  closeActiveTab(): boolean;
+  dirtyCount(): number;
+  forceCloseTab(tabId: number): void;
+  tabPath(tabId: number): string;
+  catchUp(): void;
+};
+const filesModes = new Map<string, FilesModeHandle>();
+function setFilesRef(path: string, el: unknown) {
+  if (el) filesModes.set(path, el as FilesModeHandle);
+  else filesModes.delete(path);
+}
+
 // ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
 const hooksConsent = useClaudeHooksConsent();
 /** The selected task's active tab, where the banner speaks. */
@@ -169,6 +289,9 @@ async function afterHooksChoice(choose: () => void | Promise<void>) {
 }
 
 // ─── Errors: dismissible lines at the top of the centre ──────────────
+// A line this long wraps past the error line's max-height and scrolls: it needs a tab stop as a multi-line one does.
+const LONG_ERROR_CHARS = 200;
+const needsScroll = (line: string) => line.includes("\n") || line.length > LONG_ERROR_CHARS;
 /** Each message once, oldest first. */
 const errorLines = ref<string[]>([]);
 function reportError(text: string) {
@@ -207,17 +330,25 @@ function agentNameOf(r: PendingRequest): string {
   const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
   return name ? name() : tw("perm.agent");
 }
+/** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
+function tabLabelOf(r: PendingRequest): string | undefined {
+  return r.scope === null || r.tabId === null ? undefined : uniqueTabTitle(tabsOf(r.scope), r.tabId, (title, n) => tw("tabTitleNth", title, n)) || undefined;
+}
 const perm = usePermissionUi({
   store: permissions,
   groups: () => groups.value,
   selectedRepo: () => selected.value?.repoPath ?? null,
   shownTab: () => (hooksTab.value ? { path: hooksTab.value.path, tabId: hooksTab.value.tab.id } : null),
+  // Files mode shows no terminal tab: every request of the task keeps its card.
+  wholeTask: () => (selectedMode.value === "files" ? selectedPath.value : null),
   agentName: agentNameOf,
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   activate(scope, tabId) {
     if (!tabsOf(scope).some((x) => x.id === tabId)) return;
     sessions.setActive(scope, tabId);
     sessions.markRead(scope, tabId);
+    // Go to tab: the terminal, not the files.
+    setMode(scope, "session");
   },
   defaultReason: () => tw("perm.defaultReason"),
   onError: () => reportError(tw("perm.failed")),
@@ -255,18 +386,33 @@ const offWatcher = repoWatcher.on(["refs", "head"], () => {
 });
 
 watch(
-  [selectedPath, () => selected.value?.repoPath ?? null, () => settings.value.liveRepoWatcher],
-  ([path, repoPath, live], old) => {
-    sessions.setShownScope(path);
-    if (path !== null && path !== old?.[0]) {
+  [selectedPath, () => selected.value?.repoPath ?? null, () => settings.value.liveRepoWatcher, selectedMode],
+  ([path, repoPath, live, mode], old) => {
+    // Files mode shows no terminal: output there is not seen (null: tracked, none shown).
+    sessions.setShownScope(mode === "files" ? null : path);
+    if (path !== null && mode === "session" && (path !== old?.[0] || old?.[3] !== "session")) {
       const active = sessions.activeTabId(path);
       if (active !== null) sessions.markRead(path, active);
     }
-    // The classic setting that turns the live watcher off applies here too.
-    repoWatcher.setFolderPath(live ? repoPath : null);
+    // The classic setting that turns the live watcher off applies here too:
+    // Files mode then refreshes only when shown and on window focus.
+    // Files mode reads the task's own folder (a linked worktree's writes are
+    // seen there); Session keeps the repository (watchedFolderFor).
+    repoWatcher.setFolderPath(watchedFolderFor(live, mode, path, repoPath));
   },
   { immediate: true },
 );
+
+// A restarted watch (mode or task changed) misses what happened before it was
+// up: once it is, the Files mode on screen reads everything again.
+// Always, even right after the Files mode was entered: a write between the
+// git snapshot of that load and the watch going healthy is seen by neither.
+// A load already in flight absorbs the request (useWatchedLoad runs exactly
+// one more after it), so this never runs two at once.
+watch(repoWatcher.healthy, (up) => {
+  if (!up || !filesShown()) return;
+  filesModes.get(selectedPath.value!)?.catchUp();
+});
 
 // Output in a task's terminal may have changed its worktree list (a branch
 // switch, a worktree added): refresh the repositories that list it.
@@ -278,11 +424,36 @@ sessions.setMutationHandler((scope) => {
 
 const onWindowFocus = () => void tasks.refreshAll();
 
-/** Cmd+W (keymap and native menu): the selected task's active tab, only while a terminal has focus. */
+/**
+ * Cmd+W (keymap and native menu). Files mode: the selected task's active file
+ * tab, nothing when it has none (a terminal tab is never closed from there).
+ * Session mode: the active terminal tab, only while a terminal has focus.
+ */
+const filesShown = () => selectedMode.value === "files" && selectedPath.value !== null;
 const closeTab = createCloseTab(
-  () => sessions.terminalFocused.value,
-  () => dispatchTerminalShortcut("close", selectedPath.value, () => {}),
+  // In Files mode, not from an unrelated text field (a sidebar rename, a card's
+  // reason): there Cmd+W is that field's, as in Session mode. The key is swallowed regardless.
+  () => (filesShown() ? !foreignTextFieldFocused(".fm", selectedPath.value!) : sessions.terminalFocused.value),
+  () => {
+    if (filesShown()) filesModes.get(selectedPath.value!)?.closeActiveTab();
+    else dispatchTerminalShortcut("close", selectedPath.value, () => {});
+  },
 );
+
+/** A dirty file tab's close (Cmd+W, the tab's x): asked here, with the shell's own dialog. */
+async function onRequestCloseTab(path: string, tabId: number) {
+  const files = filesModes.get(path);
+  // A tab that is gone has nothing to lose: no question about "" .
+  const tabAt = files?.tabPath(tabId);
+  if (!files || !tabAt) return;
+  const ok = await confirm({
+    title: tw("closeFileConfirm"),
+    message: tw("closeFileMessage", tabAt),
+    confirmLabel: tw("closeFileLabel"),
+    danger: true,
+  });
+  if (ok) filesModes.get(path)?.forceCloseTab(tabId);
+}
 
 useWorkspaceKeymap({
   task(dir) {
@@ -293,6 +464,10 @@ useWorkspaceKeymap({
     if (action === "close") closeTab.fromKey();
     else dispatchTerminalShortcut(action, selectedPath.value, () => void launch());
   },
+  mode: chooseMode,
+  filesShown,
+  closeFile: () => closeTab.fromKey(),
+  noteClose: () => closeTab.noteKey(),
 });
 
 onMounted(() => {
@@ -397,13 +572,13 @@ async function closeRepo(repoPath: string) {
   const elsewhere = new Set(
     groups.value.filter((g) => g.repoPath !== repoPath).flatMap((g) => g.tasks.map((t) => t.path)),
   );
-  const live = (group?.tasks ?? [])
-    .filter((t) => !elsewhere.has(t.path))
-    .reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
-  if (live > 0) {
+  const leaving = (group?.tasks ?? []).filter((t) => !elsewhere.has(t.path));
+  const live = leaving.reduce((n, t) => n + summarizeSessions(sessions.tabsFor(t.path)).live, 0);
+  const unsaved = leaving.reduce((n, t) => n + fileExplorer.unsavedPaths(t.path).length, 0);
+  if (live > 0 || unsaved > 0) {
     const ok = await confirm({
       title: tw("closeRepoConfirm", group?.name ?? repoPath),
-      message: sessionsWarning(live),
+      message: [live > 0 ? sessionsWarning(live) : "", unsaved > 0 ? unsavedLine(unsaved) : ""].filter(Boolean).join(" "),
       confirmLabel: tw("closeRepo"),
       danger: true,
     });
@@ -412,7 +587,14 @@ async function closeRepo(repoPath: string) {
   // A request to select it once listed ends with it.
   if (selectWhenListed.value === repoPath) selectWhenListed.value = null;
   const tab = repoTabs.tabs.value.find((t) => t.path === repoPath);
-  if (tab) repoTabs.closeTab(tab.id);
+  if (tab) {
+    const marked = leaving.filter((t) => fileExplorer.unsavedPaths(t.path).length > 0).map((t) => t.path);
+    for (const p of marked) discarding.add(p);
+    repoTabs.closeTab(tab.id);
+    // The list has changed (the watcher consumed the marks) or nothing left.
+    await nextTick();
+    for (const p of marked) discarding.delete(p);
+  }
 }
 
 // ─── Cmd+Shift+G from anywhere (Tauri) ───────────────────────────────
@@ -472,6 +654,8 @@ const archiver = createTaskArchive({
   restoreSnapshot: (cwd, id, name) => creation.restore(cwd, id, name),
   runSetup: (scope, cwd, created, decision) => creation.runSetup(scope, cwd, created, decision),
   report: reportError,
+  unsavedOf: (path) => fileExplorer.unsavedPaths(path).length,
+  discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
 });
 const removal = archiver.removal;
 
@@ -646,16 +830,21 @@ useWorkspaceMenu({
 
 async function backToClassic() {
   const live = sessions.liveCount();
-  if (live > 0) {
+  // Every task's mounted Files mode: tabs with unsaved edits are lost in the
+  // reload. Counted here, not through `useFileExplorer().unsavedCount()` as the
+  // Settings row does: that one spans the whole store (the classic interface
+  // shares it), the workspace's file tabs are exactly the mounted Files modes'.
+  let unsaved = 0;
+  for (const files of filesModes.values()) unsaved += files.dirtyCount();
+  if (live > 0 || unsaved > 0) {
     const ok = await confirm({
       title: tw("backToClassicConfirm"),
-      message: sessionsWarning(live),
-      confirmLabel: tw("preview.reload"),
+      message: leaveWarning(live, unsaved),
+      confirmLabel: leaveLabel(live),
       danger: true,
     });
     if (!ok) return;
   }
-  // The reload does not unmount: our agent locks come off first.
   // Our agent locks come off in the switch itself (onBeforeInterfaceSwitch).
   await switchInterface(false);
 }
@@ -706,7 +895,7 @@ async function backToClassic() {
 
     <main class="ws-centre">
       <div v-for="line in errorLines" :key="line" class="ws-error" role="alert">
-        <span class="ws-error__text">{{ line }}</span>
+        <span class="ws-error__text" :tabindex="needsScroll(line) ? 0 : undefined">{{ line }}</span>
         <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissError(line)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -723,13 +912,23 @@ async function backToClassic() {
       <template v-else>
         <header class="ws-centre__head">
           <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
-          <!-- One mode for now: shown as the current one, nothing to switch to. -->
-          <div class="ws-modes" :aria-label="tw('modes')" role="group">
-            <span class="ws-mode ws-mode--current" aria-current="true">{{ tw("modeSession") }}</span>
+          <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
+            <button
+              v-for="m in MODES"
+              :key="m"
+              type="button"
+              role="radio"
+              class="ws-mode"
+              :class="{ 'ws-mode--current': selectedMode === m }"
+              :data-mode="m"
+              :aria-checked="selectedMode === m"
+              :tabindex="selectedMode === m ? 0 : -1"
+              @click="chooseMode(m)"
+            >{{ m === "session" ? tw("modeSession") : tw("modeFiles") }}</button>
           </div>
         </header>
         <ClaudeHooksBanner
-          v-if="showHooksBanner && hooksConsent.status.value"
+          v-if="sessionShown && showHooksBanner && hooksConsent.status.value"
           :status="hooksConsent.status.value"
           :error="hooksConsent.error.value"
           :busy="hooksConsent.busy.value"
@@ -746,13 +945,14 @@ async function backToClassic() {
             :request="r"
             :position="i"
             :agent-name="agentNameOf(r)"
+            :tab-label="sessionShown ? undefined : tabLabelOf(r)"
             :busy="permAnswers.busy.value.has(r.requestId)"
             :stale="permAnswers.stale.value.has(r.requestId)"
             @answer="(decision, reason) => void perm.send(r, decision, reason)"
           />
         </div>
-        <TaskLauncher v-if="!selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
-        <div v-show="selectedHasTabs" class="ws-centre__main ws-surfaces">
+        <TaskLauncher v-if="sessionShown && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
+        <div v-show="selectedHasTabs && sessionShown" class="ws-centre__main ws-surfaces">
           <TerminalSurface
             v-for="path in surfacePaths"
             v-show="path === selectedPath"
@@ -761,11 +961,23 @@ async function backToClassic() {
             :data-scope="path"
             :scope="path"
             :cwd="path"
-            :shown="path === selectedPath"
+            :shown="path === selectedPath && sessionShown"
             keep-focus
             @launch-error="reportLaunchError"
           />
         </div>
+        <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
+        <FilesMode
+          v-for="path in filesPaths"
+          :key="path"
+          :ref="(el: unknown) => setFilesRef(path, el)"
+          class="ws-centre__main ws-files"
+          :task-path="path"
+          :shown="path === selectedPath && selectedMode === 'files'"
+          :watcher="repoWatcher"
+          @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
+          @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
+        />
       </template>
       <RequestsPanel
         v-if="showRequests && panelRequests.length > 0"
@@ -823,7 +1035,8 @@ async function backToClassic() {
       @answer="hookTrust.answer"
     />
     <BaseModal v-if="pendingConfirm" :title="pendingConfirm.title" size="sm" role="alertdialog" @close="settleConfirm(false)">
-      <p class="ws-confirm__message">{{ pendingConfirm.message }}</p>
+      <!-- The modal body scrolls, not the message: the tab stop lets a keyboard user read a long path list in place. -->
+      <p class="ws-confirm__message" :tabindex="pendingConfirm.message.includes('\n') ? 0 : undefined">{{ pendingConfirm.message }}</p>
       <template #footer>
         <button type="button" class="bm-btn bm-btn--ghost" @click="settleConfirm(false)">{{ pendingConfirm.cancelLabel }}</button>
         <button
@@ -889,6 +1102,16 @@ async function backToClassic() {
 .ws-error__text {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+  /* A long list of paths scrolls inside the line, it does not push the terminal away. */
+  max-height: 6em;
+  overflow-y: auto;
+  /* One path per line in the list the warning writes. */
+  white-space: pre-line;
+}
+.ws-error__text:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 .ws-error__close {
   width: 22px;
@@ -927,7 +1150,9 @@ async function backToClassic() {
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-medium);
   color: var(--color-text-muted);
+  background: transparent;
 }
+.ws-mode:hover { color: var(--color-text); }
 .ws-mode--current {
   background: var(--color-bg-tertiary);
   color: var(--color-text);
@@ -950,6 +1175,9 @@ async function backToClassic() {
 }
 .ws-confirm__message {
   margin: 0;
+  overflow-wrap: anywhere;
+  /* One path per line; the modal body scrolls a long list (the panel caps at 85vh). */
+  white-space: pre-line;
   color: var(--color-text-muted);
   font-size: var(--font-size-md);
   line-height: 1.5;

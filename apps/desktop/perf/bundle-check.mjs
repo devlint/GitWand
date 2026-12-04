@@ -186,11 +186,36 @@ const BUDGETS = {
   //   2026-12-03 (v4 tasks slice, review fixes) 5012 KB — the registry lock,
   //   restore checks and lock release on interface switch added 1 KB; raised
   //   to the measured figure with the maintainer's approval. No headroom left.
+  //   2026-12-03 (v4 Files mode, FileEditorArea extracted) 5014 KB — the
+  //   editor area split out of the lazy FileExplorerPanel chunk added 2 KB
+  //   after trimming; raised to the measured figure with the maintainer's
+  //   approval, to be decided again at each overshoot. No headroom left.
+  //   2026-12-03 (v4 Files mode, Files mode and its changes list) 5034 KB —
+  //   the 30 workspace strings in the 5 lazy dictionaries (+6 KB) and the lazy
+  //   FilesMode chunk once mounted (measured 5034 with it); raised once for
+  //   Tasks 6 and 7 with the maintainer's approval. Ask again beyond it.
+  //   2026-12-04 (v4 Files mode, mode bar) 5046 KB — Task 7 imports FilesMode
+  //   for the first time, so its lazy chunks and FileEditorArea's enter the
+  //   build: measured 5040. Raised with the maintainer's approval for Tasks 7
+  //   and 8 (about 6 KB for Task 8's dialogs). Ask again beyond it.
+  //   2026-12-04 (v4 Files mode, unsaved tabs) 5048 KB — Task 8's warnings
+  //   (seven strings in the 5 lazy dictionaries) and their workspace code,
+  //   none in main: measured 5048, raised to it with the maintainer's
+  //   approval. No headroom left; ask again beyond it.
+  //   2026-12-04 (v4 Files mode, QA fixes) 5051 KB — the changed-on-disk
+  //   notice in the lazy FileEditorArea and its 7 strings in the 5 lazy
+  //   dictionaries, none in main: measured 5051, raised to it with the
+  //   maintainer's approval. No headroom left; ask again beyond it.
+  //   2026-12-04 (v4 Files mode, QA fixes) 5052 KB — Save re-reads the disk
+  //   and asks before overwriting an agent's write, in the lazy
+  //   FileEditorArea chunk (25 bytes over a rounding point), none in main:
+  //   measured 5052, raised to it with the maintainer's approval. No
+  //   headroom left; ask again beyond it.
   //
-  // Kept at 5012. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5052. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_012,
+  total_max_kb: 5_052,
 };
 
 if (!safeStatDir(DIST)) {

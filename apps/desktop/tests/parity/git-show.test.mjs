@@ -21,6 +21,12 @@ import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
 import { commitFile, mkTempRepo } from "./fixtures.mjs";
 
+/** No line-ending conversion, whatever the user's or system config (Git for Windows sets `core.autocrlf`). */
+function noEolConversion(cwd) {
+  mkdirSync(join(cwd, ".git", "info"), { recursive: true });
+  writeFileSync(join(cwd, ".git", "info", "attributes"), "* -text\n");
+}
+
 describe("parity: git-show", () => {
   /** @type {Awaited<ReturnType<typeof startDevServer>>} */
   let dev;
@@ -95,6 +101,7 @@ describe("parity: git-show", () => {
   // file's lines lose their `\r`, on both sides.
   it("a CRLF file parses like Rust's lines()", async () => {
     const cwd = mkTempRepo("gw-parity-show-crlf-");
+    noEolConversion(cwd);
     commitFile(cwd, "w.txt", "a\r\nb\r\n", "w", 0);
     writeFileSync(join(cwd, "w.txt"), "a\r\nB\r\n");
     execFileSync("git", ["-C", cwd, "commit", "-q", "-am", "edit"]);
@@ -110,6 +117,29 @@ describe("parity: git-show", () => {
         ["delete", "b"],
         ["add", "B"],
       ]);
+    }
+  });
+
+  // A file section is parsed again once joined: its last line has no `\n`, and
+  // Rust's `lines()` keeps the `\r` of an unterminated line (content `x\r\r`).
+  it("the last line of a file section keeps a second \\r, like Rust", async () => {
+    const cwd = mkTempRepo("gw-parity-show-crcr-");
+    noEolConversion(cwd);
+    commitFile(cwd, "README.md", "# r\n", "base", 0);
+    writeFileSync(join(cwd, "a.txt"), "x\r\r\n");
+    writeFileSync(join(cwd, "b.txt"), "y\n");
+    // No user or system config: a global gpgsign or hooksPath cannot reach the commit.
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+    execFileSync("git", ["-C", cwd, "add", "a.txt", "b.txt"], { env });
+    execFileSync("git", ["-C", cwd, "commit", "-q", "-m", "two"], { env });
+
+    const { rust, node } = await assertParity(dev, {
+      command: "git-show",
+      args: { cwd, hash: "HEAD" },
+      httpPath: `/api/git-show?cwd=${encodeURIComponent(cwd)}&hash=HEAD`,
+    });
+    for (const side of [rust, node]) {
+      expect(side.find((d) => d.path === "a.txt").hunks[0].lines.map((l) => l.content)).toEqual(["x\r"]);
     }
   });
 

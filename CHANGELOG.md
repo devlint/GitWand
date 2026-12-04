@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Worktree lock.** While an agent runs in a linked worktree, GitWand locks it (`git worktree lock`, with its pid in the reason) and unlocks it when the last agent ends, or when you leave the workspace. A GitWand lock whose process is no longer running (a crash) is lifted at the next refresh, and by the worktree guard of the classic interface. A lock held by another GitWand that is still running, or one GitWand did not set, is never touched.
   - **Not there yet:** archive after N days or in batch, merged-PR hints for GitLab, Azure, Bitbucket and Gitea, a restored task on its original branch.
 
+- **Files mode in the workspace preview.** A task has a second mode next to Session: the centre header's **Session | Files** bar, or `Ctrl+Cmd+1` / `2` on macOS and `Ctrl+Shift+1` / `2` on Windows and Linux. Each task remembers its mode until the app closes.
+  - **What the task changed.** The left pane lists every file the task's branch changed since it left its target branch (commits and uncommitted work), with its status, lines added and removed, and a dot on files that also have uncommitted changes. The target is the stacked branch's parent, else the branch the worktree was created from, else the default branch; the main checkout on its default branch is compared with its upstream. When no target can be found, the pane says so and lists the uncommitted changes only. A switch shows the whole tree instead.
+  - **Diffs.** A file opened from the list shows its diff since the task started; when it also has uncommitted changes, the diff can be switched to the uncommitted part only.
+  - **The editor of the classic explorer.** Tabs, editing, saving, blame and Diff | File, with the tabs shared with the classic file explorer. A file the task deleted shows its diff and cannot be edited. Open in the external editor works; the merge editor and file history are not offered.
+  - **Follows the task.** The list and the open diff refresh when a file is saved, an agent writes or commits, or a branch is checked out in the task's worktree. Terminals keep running while Files is shown, and each task keeps its open files when you switch.
+  - **Permission requests.** The cards stay above the centre for any tab of the task, so a request is not hidden by the mode.
+  - **`Cmd+W`** closes the active file tab in Files mode, never a terminal tab.
+  - **Unsaved tabs are protected.** Archiving a task, closing a repository and a task whose worktree disappeared all ask first when file tabs have unsaved changes; the last one offers "Copy paths", since there is nowhere left to save.
+  - **Changed on disk.** When a file changes on disk under an open tab, the tab shows a notice with **Reload**, and Save asks before overwriting the newer content.
+  - **Not there yet:** committing, staging and discarding from Files, which session wrote a change, choosing another target, the merge editor and file history, Session and Files side by side.
+
 ### Changed
 
 - **A terminal tab keeps what it received while its repository is not shown.** Output that arrived while you were in another repository tab is shown when you come back (the last 4 Mi characters of each tab), instead of being lost.
@@ -50,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The configured git binary (Settings) applies from the app's first git call**: it was sent to the backend after the restored repository had started loading, so its first status calls could use the system `git`.
 - **The desktop main-bundle budget is raised to 1,015 KB** (measured at 1,039,032 bytes): the workspace is a lazy chunk, but every main-chunk module it reuses adds an entry to the main chunk's export list.
 - Internal: the terminal panel's surface (tab strip, emulator, search) is one component shared by the classic panel and the workspace, the output of a tab with no surface mounted is buffered outside it, and the startup work both interfaces need (git binary, link handler, tooltip directive) runs before either is mounted.
+
+### Fixed
+
+- **The Settings switch to the workspace asks before dropping unsaved file tabs.** Turning *Start in the workspace* on or off reloaded the window and dropped file tabs with unsaved changes without a word; it now asks first, with their count, as it already did for terminal sessions.
+- **The file explorer no longer marks keystrokes typed during a save as saved.** A save recorded the buffer as it was after the write, so text typed while the write was in flight looked saved and could be lost; it now stays unsaved.
+- **A failed save is reported.** It was an unhandled rejection with no message. Files mode logs it in the workspace log; the classic file explorer only writes it to the console.
 
 ### Security
 

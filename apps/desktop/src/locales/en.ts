@@ -3227,6 +3227,8 @@ const en = {
       sideLabel: "Compare",
       sideWorktree: "Working tree",
       sideIndex: "Index",
+      sideSinceStart: "Since start",
+      sideUncommitted: "Uncommitted",
       conflicted: "This file has merge conflicts.",
       openMergeEditor: "Open in merge editor",
       tooLarge: "Too large to preview ({0})",

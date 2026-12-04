@@ -13,7 +13,8 @@ import { IS_MAC } from "../utils/platform";
  * no meaning here, and teaching it to leave them out would add code to the
  * main chunk. This menu holds only what the workspace does: Settings, Check
  * for Updates (no Help menu here, so it sits under GitWand), open a
- * repository, close the selected task's active terminal tab (Cmd+W), the
+ * repository, close the selected task's active tab (Cmd+W: a terminal's, or a
+ * file's in Files mode), the
  * standard Edit items (copy / paste / select all in the webview and the
  * terminal) and the Window items. Labels are the classic menu's keys.
  */
@@ -21,7 +22,7 @@ import { IS_MAC } from "../utils/platform";
 export interface WorkspaceMenuActions {
   openSettings(): void;
   openRepository(): void;
-  /** Cmd+W: closes the selected task's active tab when a terminal has focus. */
+  /** Cmd+W: closes the selected task's active tab: a file's in Files mode, else a terminal's when one has focus. */
   closeTab(): void;
   /** The updater's check, as the classic menu's Help › Check for Updates. */
   checkForUpdates(): void;

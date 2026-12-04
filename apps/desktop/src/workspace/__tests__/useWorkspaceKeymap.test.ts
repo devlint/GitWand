@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
-import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, foreignTextFieldFocused, resolveModeShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
 import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
@@ -24,6 +24,45 @@ describe("resolveTaskShortcut", () => {
     expect(resolveTaskShortcut({ key: "ArrowDown", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: true, ctrlKey: false, shiftKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: false, ctrlKey: false, shiftKey: false }, true)).toBeNull();
+  });
+});
+
+describe("resolveModeShortcut", () => {
+  const k = (code: string, over: Partial<Parameters<typeof resolveModeShortcut>[0]> = {}) => ({
+    code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over,
+  });
+  it("maps Ctrl+Cmd+1 / 2 on macOS", () => {
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), true)).toBe("mode-session");
+    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, metaKey: true }), true)).toBe("mode-files");
+  });
+  it("maps Ctrl+Shift+1 / 2 elsewhere", () => {
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, shiftKey: true }), false)).toBe("mode-session");
+    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, shiftKey: true }), false)).toBe("mode-files");
+  });
+  it("is not AltGr elsewhere: Ctrl+Alt+digit types a character (~ on AZERTY) and is left alone", () => {
+    expect(resolveModeShortcut({ ...k("Digit2", { ctrlKey: true, altKey: true }), key: "~" } as never, false)).toBeNull();
+    expect(resolveModeShortcut({ ...k("Digit1", { ctrlKey: true, altKey: true }), key: "~" } as never, false)).toBeNull();
+    expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, shiftKey: true, altKey: true }), false)).toBeNull();
+  });
+  it("refuses a chord whose AltGraph modifier is on, even without altKey", () => {
+    const e = { ...k("Digit2", { ctrlKey: true, shiftKey: true }), getModifierState: (m: string) => m === "AltGraph" };
+    expect(resolveModeShortcut(e as never, false)).toBeNull();
+    const plain = { ...k("Digit2", { ctrlKey: true, shiftKey: true }), getModifierState: () => false };
+    expect(resolveModeShortcut(plain as never, false)).toBe("mode-files");
+  });
+  it("matches the physical key, whatever character Alt makes of it", () => {
+    expect(resolveModeShortcut({ ...k("Digit2", { ctrlKey: true, metaKey: true }), key: "™" } as never, true)).toBe("mode-files");
+  });
+  it("leaves plain Cmd/Ctrl+1-9 (tab switch) and the other platform's chord alone", () => {
+    for (let n = 1; n <= 9; n++) {
+      expect(resolveModeShortcut(k(`Digit${n}`, { metaKey: true }), true)).toBeNull();
+      expect(resolveModeShortcut(k(`Digit${n}`, { ctrlKey: true }), false)).toBeNull();
+    }
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, altKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), false)).toBeNull();
+    expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, metaKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true, shiftKey: true }), true)).toBeNull();
   });
 });
 
@@ -71,7 +110,54 @@ describe("adjacentTask", () => {
   });
 });
 
+describe("foreignTextFieldFocused", () => {
+  afterEach(() => (document.body.innerHTML = ""));
+  function focusIn(html: string, selector: string) {
+    document.body.innerHTML = html;
+    (document.querySelector(selector) as HTMLElement).focus();
+  }
+  it("is true for a text field outside the root, false inside it or on a non-field", () => {
+    focusIn('<input class="out"><div class="fm"><input class="in"></div><button class="b"></button>', ".out");
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+    (document.querySelector(".in") as HTMLElement).focus();
+    expect(foreignTextFieldFocused(".fm")).toBe(false);
+    (document.querySelector(".b") as HTMLElement).focus();
+    expect(foreignTextFieldFocused(".fm")).toBe(false);
+  });
+  it("with a scope, a field inside another root of the same class is foreign", () => {
+    document.body.innerHTML =
+      '<div class="fm" data-scope="/a"><input class="a"></div><div class="fm" data-scope="/b"><input class="b"></div>';
+    (document.querySelector(".a") as HTMLElement).focus();
+    expect(foreignTextFieldFocused(".fm", "/a")).toBe(false);
+    expect(foreignTextFieldFocused(".fm", "/b")).toBe(true);
+    expect(foreignTextFieldFocused(".fm")).toBe(false);
+  });
+  it("covers textarea, select and contenteditable", () => {
+    focusIn("<textarea class='t'></textarea>", ".t");
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+    focusIn("<select class='t'><option>a</option></select>", ".t");
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+    document.body.innerHTML = "<div class='t' tabindex='0'></div>";
+    const div = document.querySelector<HTMLElement>(".t")!;
+    Object.defineProperty(div, "isContentEditable", { value: true });
+    div.focus();
+    expect(foreignTextFieldFocused(".fm")).toBe(true);
+  });
+});
+
 describe("createCloseTab", () => {
+  it("noteKey refreshes the dedupe window without closing: the menu echo of a held key's repeat is absorbed", () => {
+    const close = vi.fn();
+    let clock = 1000;
+    const closeTab = createCloseTab(() => true, close, () => clock);
+    closeTab.fromKey();
+    clock += 400; // a repeat, long after the first press
+    closeTab.noteKey();
+    clock += 20; // the menu's echo of that repeat
+    closeTab.fromMenu();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it("closes only while a terminal has focus", () => {
     let focused = false;
     const close = vi.fn();
@@ -83,6 +169,22 @@ describe("createCloseTab", () => {
     focused = true;
     clock = 1000;
     closeTab.fromKey();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("the menu's close does nothing while a dialog is open, in any mode; the key press still does what its host decides", () => {
+    const close = vi.fn();
+    const closeTab = createCloseTab(() => true, close, () => 0);
+    const dlg = document.createElement("div");
+    dlg.setAttribute("role", "alertdialog");
+    document.body.appendChild(dlg);
+    try {
+      closeTab.fromMenu();
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      dlg.remove();
+    }
+    closeTab.fromMenu();
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -126,7 +228,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn() };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn() };
 
   function mount() {
     host = document.createElement("div");
@@ -160,6 +262,9 @@ describe("useWorkspaceKeymap", () => {
     useTerminalSessions().terminalFocused.value = false;
     handlers.task.mockReset();
     handlers.terminal.mockReset();
+    handlers.mode.mockReset();
+    handlers.closeFile.mockReset();
+    handlers.filesShown.mockReset().mockReturnValue(false);
   });
 
   it("catches a task shortcut and stops it before the target's own listener", () => {
@@ -184,6 +289,73 @@ describe("useWorkspaceKeymap", () => {
     child.dispatchEvent(ev);
     expect(handlers.terminal).toHaveBeenCalledWith("new");
     expect(ev.defaultPrevented).toBe(true);
+  });
+
+  const modeKey = (digit: 1 | 2): KeyboardEventInit =>
+    isMac
+      ? { key: String(digit), code: `Digit${digit}`, ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }
+      : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true };
+
+  it("switches mode on the chord, before the terminal's own Cmd+digit", () => {
+    const child = mount();
+    useTerminalSessions().terminalFocused.value = true;
+    const bubble = vi.fn();
+    child.addEventListener("keydown", bubble);
+    const ev = new KeyboardEvent("keydown", modeKey(2));
+    child.dispatchEvent(ev);
+    expect(handlers.mode).toHaveBeenCalledWith("files");
+    expect(handlers.terminal).not.toHaveBeenCalled();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
+    child.dispatchEvent(new KeyboardEvent("keydown", modeKey(1)));
+    expect(handlers.mode).toHaveBeenLastCalledWith("session");
+  });
+
+  it("an AltGr digit (Ctrl+Alt+2 = ~ on AZERTY) is not swallowed on non-mac, and the chord matches only when it is a chord", () => {
+    const child = mount();
+    const altGr = new KeyboardEvent("keydown", { key: "~", code: "Digit2", ctrlKey: true, altKey: true, bubbles: true, cancelable: true });
+    child.dispatchEvent(altGr);
+    expect(handlers.mode).not.toHaveBeenCalled();
+    expect(altGr.defaultPrevented).toBe(false);
+    // Plain Ctrl+digit stays the terminal's / the tabs': nothing here, not prevented.
+    const plain = new KeyboardEvent("keydown", { key: "2", code: "Digit2", ctrlKey: true, bubbles: true, cancelable: true });
+    child.dispatchEvent(plain);
+    expect(handlers.mode).not.toHaveBeenCalled();
+    expect(plain.defaultPrevented).toBe(false);
+  });
+
+  it("the mode chord wins over the terminal when the key reads as Cmd/Ctrl+1 (AZERTY Ctrl+Shift+& reports key 1)", () => {
+    const child = mount();
+    useTerminalSessions().terminalFocused.value = true;
+    child.dispatchEvent(new KeyboardEvent("keydown", { ...modeKey(1), key: "1" }));
+    expect(handlers.mode).toHaveBeenCalledWith("session");
+    expect(handlers.terminal).not.toHaveBeenCalled();
+  });
+
+  it("a held Cmd+W in Files mode closes one file tab, not every one; the key stays swallowed", () => {
+    const child = mount();
+    handlers.filesShown.mockReturnValue(true);
+    const init = { key: "w", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true };
+    child.dispatchEvent(new KeyboardEvent("keydown", init));
+    const rep = new KeyboardEvent("keydown", { ...init, repeat: true });
+    child.dispatchEvent(rep);
+    child.dispatchEvent(new KeyboardEvent("keydown", { ...init, repeat: true }));
+    expect(handlers.closeFile).toHaveBeenCalledTimes(1);
+    expect(rep.defaultPrevented).toBe(true);
+  });
+
+  it("Cmd+W in Files mode goes to the file tab only, and stops before the target's listener", () => {
+    const child = mount();
+    handlers.filesShown.mockReturnValue(true);
+    useTerminalSessions().terminalFocused.value = true; // a stale flag must not route to a terminal
+    const bubble = vi.fn();
+    child.addEventListener("keydown", bubble);
+    const ev = new KeyboardEvent("keydown", { key: "w", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true });
+    child.dispatchEvent(ev);
+    expect(handlers.closeFile).toHaveBeenCalledTimes(1);
+    expect(handlers.terminal).not.toHaveBeenCalled();
+    expect(ev.defaultPrevented).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
   });
 
   // Cmd/Ctrl+W never reaches the native menu (macOS: "Close Window", which

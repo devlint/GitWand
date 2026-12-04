@@ -12,11 +12,14 @@ vi.mock("../../utils/backend", () => ({
   terminalWrite: vi.fn(async () => {}),
   terminalResize: vi.fn(async () => {}),
   terminalClose: vi.fn(async () => {}),
+  readFile: vi.fn(async () => "x"),
+  writeFile: vi.fn(async () => {}),
 }));
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}) }));
 
 import { useWorkspacePreviewRow } from "../useWorkspacePreviewRow";
 import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
+import { useFileExplorer } from "../useFileExplorer";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
 import { tw } from "../../utils/workspaceStrings";
 
@@ -99,5 +102,38 @@ describe("useWorkspacePreviewRow", () => {
     row.confirm();
     expect(switchInterface).toHaveBeenCalledWith(false);
     expect(settings.value.workspacePreview).toBe(false);
+  });
+
+  it("an unsaved file tab asks first too (the reload drops it), with its own button label", async () => {
+    const REPO = "/repo/pref-row";
+    const explorer = useFileExplorer();
+    await explorer.openTab(REPO, REPO, "a.ts", true);
+    explorer.updateContent(REPO, explorer.tabsFor(REPO)[0].id, "edited");
+    try {
+      const { row, toggle } = setup(true);
+      toggle(false);
+      expect(switchInterface).not.toHaveBeenCalled();
+      expect(row.requested.value).toBe(false);
+      expect(row.sessionsText.value).toBe(tw("leave.unsavedOne"));
+      expect(row.confirmLabel.value).toBe(tw("leave.discardReload"));
+      row.confirm();
+      expect(switchInterface).toHaveBeenCalledWith(false);
+    } finally {
+      explorer.disposeRepo(REPO);
+    }
+  });
+
+  it("when the sessions close while the warning is open, text and button stay in step (no '0 sessions')", async () => {
+    await openSession();
+    const { row, toggle } = setup(true);
+    toggle(false);
+    expect(row.sessionsText.value).toBe(tw("preview.sessionsWarningOne"));
+    expect(row.confirmLabel.value).toBe(tw("preview.reload"));
+    await useTerminalSessions().closeTab("/r", useTerminalSessions().tabsFor("/r")[0]!.id);
+    await nextTick();
+    expect(useTerminalSessions().liveCount()).toBe(0);
+    // Still the sessions question, with the sessions button: both describe the same thing.
+    expect(row.sessionsText.value).toBe(tw("preview.sessionsWarningOne"));
+    expect(row.confirmLabel.value).toBe(tw("preview.reload"));
   });
 });

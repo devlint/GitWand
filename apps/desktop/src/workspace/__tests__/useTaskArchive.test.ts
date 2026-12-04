@@ -56,7 +56,7 @@ function tab(over: Partial<TerminalTab> = {}): TerminalTab {
   } as TerminalTab;
 }
 
-function setup(opts: { groups?: TaskGroup[]; tabs?: Record<string, TerminalTab[]>; confirm?: boolean } = {}) {
+function setup(opts: { groups?: TaskGroup[]; tabs?: Record<string, TerminalTab[]>; confirm?: boolean; unsaved?: Record<string, number> } = {}) {
   const groups = ref<TaskGroup[]>(opts.groups ?? [group([MAIN, task()])]);
   const calls: string[] = [];
   const deps: TaskArchiveDeps = {
@@ -81,6 +81,8 @@ function setup(opts: { groups?: TaskGroup[]; tabs?: Record<string, TerminalTab[]
     restoreSnapshot: vi.fn(),
     runSetup: vi.fn(async () => {}),
     report: vi.fn((m: string) => void calls.push(`report ${m}`)),
+    unsavedOf: (p) => opts.unsaved?.[p] ?? 0,
+    discarding: vi.fn(),
   };
   const archive = createTaskArchive(deps);
   return { archive, deps, calls, groups };
@@ -149,6 +151,17 @@ describe("useTaskArchive", () => {
       danger: true,
     });
     expect(archive.removal.value).toBeNull();
+  });
+
+  it("sessions and unsaved tabs together: the button names the edits that are lost", async () => {
+    const foreign = task({ owned: false, dismissedPr: null });
+    const { archive, deps } = setup({
+      groups: [group([MAIN, foreign])],
+      tabs: { "/r.worktrees/fix": [tab()] },
+      unsaved: { "/r.worktrees/fix": 2 },
+    });
+    await archive.archive(foreign);
+    expect(vi.mocked(deps.confirm).mock.calls[0][0]).toMatchObject({ confirmLabel: tw("archive.confirmDiscard") });
   });
 
   it("a foreign task with sessions: Cancel keeps everything", async () => {
@@ -277,5 +290,41 @@ describe("useTaskArchive", () => {
     await archive.restore(g, gone);
     expect(deps.restoreSnapshot).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
+  });
+
+  it("unsaved file tabs are asked about with the sessions in one question, and marked as confirmed", async () => {
+    const t = task({ owned: false });
+    const { archive, deps, calls } = setup({
+      groups: [group([MAIN, t])],
+      tabs: { [t.path]: [tab()] },
+      unsaved: { [t.path]: 2 },
+    });
+    await archive.archive(t);
+    expect(calls[0]).toContain("2 files have unsaved changes");
+    expect(calls[0]).toContain("Live sessions in this task: 1");
+    expect(deps.discarding).toHaveBeenCalledWith(t.path, true);
+    expect(calls).toContain("archiveHidden " + t.id);
+  });
+
+  it("cancelling the unsaved question archives nothing and marks nothing; an owned task asks before our lock is lifted", async () => {
+    const { archive, deps, calls } = setup({ confirm: false, unsaved: { "/r.worktrees/fix": 1 } });
+    await archive.archive(task());
+    expect(calls).toEqual(["confirm 1 file has unsaved changes."]);
+    expect(deps.discarding).not.toHaveBeenCalled();
+    expect(archive.removal.value).toBeNull();
+  });
+
+  it("the mark is cleared even when the registry write or the refresh throws", async () => {
+    const t = task({ owned: false });
+    const a = setup({ groups: [group([MAIN, t])], unsaved: { [t.path]: 1 } });
+    vi.mocked(a.deps.tasks.archiveHidden).mockRejectedValueOnce(new Error("disk"));
+    await expect(a.archive.archive(t)).rejects.toThrow("disk");
+    expect(a.deps.discarding).toHaveBeenLastCalledWith(t.path, false);
+
+    const b = setup({ unsaved: { "/r.worktrees/fix": 1 } });
+    await b.archive.archive(task());
+    vi.mocked(b.deps.tasks.refresh).mockRejectedValueOnce(new Error("git"));
+    await expect(b.archive.removalDone()).rejects.toThrow("git");
+    expect(b.deps.discarding).toHaveBeenLastCalledWith("/r.worktrees/fix", false);
   });
 });

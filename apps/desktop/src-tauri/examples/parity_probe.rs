@@ -43,8 +43,9 @@ use gitwand_desktop_lib::{
     gl_enable_auto_merge_parity, list_repo_dir_parity, preview_cherry_pick_parity,
     preview_merge_parity, preview_rebase_parity, read_commit_template_parity, read_file_parity,
     scan_secrets_parity, snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity,
-    snapshot_restore_parity, tasks_mutation_parity, tasks_sync_parity, worktree_agent_lock_parity,
-    worktree_guard_parity, worktree_merge_back_check_parity, worktree_resolve_base_parity,
+    snapshot_restore_parity, task_changes_parity, task_file_diff_parity, tasks_mutation_parity,
+    tasks_sync_parity, worktree_agent_lock_parity, worktree_guard_parity,
+    worktree_merge_back_check_parity, worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -54,7 +55,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: parity-probe <command>");
-        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, tasks-sync, worktree-agent-lock, lock-reason, parse-pid");
+        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, tasks-sync, task-changes, task-file-diff, worktree-agent-lock, lock-reason, parse-pid");
         return ExitCode::from(2);
     }
 
@@ -419,6 +420,32 @@ fn main() -> ExitCode {
                 })
                 .unwrap_or_default();
             to_json(tasks_sync_parity(cwd, listed))
+        }
+        "task-changes" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(task_changes_parity(cwd))
+        }
+        "task-file-diff" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let path = match must_str("path") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let merge_base = match must_str("mergeBase") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let old_path = input
+                .get("oldPath")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            to_json(task_file_diff_parity(cwd, path, merge_base, old_path))
         }
         "tasks-mutate" => {
             let cwd = match must_str("cwd") {
