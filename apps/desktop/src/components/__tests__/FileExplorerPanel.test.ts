@@ -396,6 +396,23 @@ describe("FileExplorerPanel — editor wiring", () => {
     expect(button(en.files.toolbarEdit)?.disabled).toBe(false);
   });
 
+  it("a switch through a repo with no tab keeps the lock as it was", async () => {
+    const { state } = mountPanel();
+    await openTab("a.ts");
+    const button = (title: string) =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".fe__action-btn")).find((b) => b.title === title);
+    button(en.files.toolbarEdit)!.click(); // unlocked
+    await settle(5);
+
+    state.repoPath = OTHER; // no tab there, nothing opened
+    await settle(5);
+    state.repoPath = REPO;
+    await untilEditorShows("a.ts", files["a.ts"]);
+    const { libs, view } = await liveView();
+    expect(view.state.facet(libs.EditorView.editable), "still unlocked").toBe(true);
+    expect(button(en.files.toolbarLock)).toBeTruthy();
+  });
+
   it("a theme swap keeps the document and does not throw", async () => {
     // New in v3.11: the editor used to be oneDark regardless of app theme.
     mountPanel();

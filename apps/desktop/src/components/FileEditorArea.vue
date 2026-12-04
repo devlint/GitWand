@@ -680,6 +680,10 @@ watch(
     // A store with no tab shows a disabled Edit (`editable` needs a tab), so the
     // first tab opened into it opens locked, as Edit said: whether the store was
     // emptied by a close or was already empty when the area switched to it.
+    // Accepted: the lock is the area's, so after the last tab of one repo closes
+    // unlocked, switching to another repo shows that repo's tabs unlocked. A tab
+    // opened in the same flush as a switch is not seen here; no caller does that
+    // (a tab opens on a click).
     if (ids.length > 0 && oldIds.length === 0) editLocked.value = true;
   },
 );
