@@ -167,16 +167,24 @@ const discarding = new Set<string>();
 async function reportLostUnsaved(taskPath: string, title: string | undefined, files: string[]) {
   const name = title ?? (taskPath.split(/[\\/]/).filter(Boolean).pop() ?? taskPath);
   const message = tw("unsaved.goneMessage", name, files.join(", "));
-  // Always on the error line too: any later question (archive, close repository)
-  // answers this dialog "no", and the files' names must outlive it.
-  reportError(message);
+  // A question the user has open is theirs: opening this dialog would answer it
+  // "no" (a confirm settles the one before). Then the error line carries the
+  // paths alone.
+  if (pendingConfirm.value !== null) {
+    reportError(message);
+    return;
+  }
   const ok = await confirm({
     title: tw("unsaved.goneTitle", name),
     message,
     confirmLabel: tw("unsaved.copyPaths"),
     cancelLabel: tw("unsaved.dismiss"),
   });
-  if (!ok) return;
+  // Dismissed, or answered "no" by a later question: the paths must outlive it.
+  if (!ok) {
+    reportError(message);
+    return;
+  }
   try {
     await clipboardWriteText(files.map((f) => joinTaskPath(taskPath, f)).join("\n"));
   } catch (err) {
@@ -1082,6 +1090,10 @@ async function backToClassic() {
 .ws-error__text {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+  /* A long list of paths scrolls inside the line, it does not push the terminal away. */
+  max-height: 6em;
+  overflow-y: auto;
 }
 .ws-error__close {
   width: 22px;
@@ -1145,6 +1157,9 @@ async function backToClassic() {
 }
 .ws-confirm__message {
   margin: 0;
+  overflow-wrap: anywhere;
+  max-height: 50vh;
+  overflow-y: auto;
   color: var(--color-text-muted);
   font-size: var(--font-size-md);
   line-height: 1.5;

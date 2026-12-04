@@ -153,6 +153,17 @@ describe("useTaskArchive", () => {
     expect(archive.removal.value).toBeNull();
   });
 
+  it("sessions and unsaved tabs together: the button names the edits that are lost", async () => {
+    const foreign = task({ owned: false, dismissedPr: null });
+    const { archive, deps } = setup({
+      groups: [group([MAIN, foreign])],
+      tabs: { "/r.worktrees/fix": [tab()] },
+      unsaved: { "/r.worktrees/fix": 2 },
+    });
+    await archive.archive(foreign);
+    expect(vi.mocked(deps.confirm).mock.calls[0][0]).toMatchObject({ confirmLabel: tw("archive.confirmDiscard") });
+  });
+
   it("a foreign task with sessions: Cancel keeps everything", async () => {
     const foreign = task({ owned: false, dismissedPr: null });
     const { archive, calls } = setup({

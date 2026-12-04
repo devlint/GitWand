@@ -405,6 +405,8 @@ describe("WorkspaceShell — archive and restore", () => {
       await menuAction(X, "archive");
       expect(dialog()?.textContent).toContain(tw("archive.closesSessions", 1));
       expect(dialog()?.textContent).toContain(tw("unsaved.one"));
+      // The loss to name is the edits; the sessions are in the message line.
+      expect(dialog()?.textContent).toContain(tw("archive.confirmDiscard"));
       expect(taskArchive).not.toHaveBeenCalled();
       registry = [task("t0", "/r1"), task("t1", X, { name: "Fix", state: "archived", archivedAt: 1 })];
       await press("bm-btn--danger");
@@ -413,6 +415,48 @@ describe("WorkspaceShell — archive and restore", () => {
       await settle();
       // Confirmed once: the task leaving the list does not warn again.
       expect(dialog()).toBeNull();
+    });
+
+    it("an owned archive with unsaved tabs, confirmed, then the removal completes: no second warning, tabs disposed", async () => {
+      await mountShell();
+      seedUnsaved(X, ["src/a.ts"]);
+      await menuAction(X, "archive");
+      await press("bm-btn--danger");
+      await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
+      await settle();
+      removeDialog()!.querySelector<HTMLButtonElement>(".bm-btn--danger")!.click();
+      await vi.waitFor(() => expect(removeDialog()).toBeNull(), { timeout: 5000 });
+      await vi.waitFor(() => expect(row(X)).toBeNull(), { timeout: 5000 });
+      await settle();
+      expect(worktreeRemove).toHaveBeenCalled();
+      expect(dialog()).toBeNull();
+      expect(container.querySelector(".ws-error")).toBeNull();
+      expect(useFileExplorer().hasTabs(X)).toBe(false);
+    });
+
+    it("two open repositories listing the same worktree: closing one asks nothing and keeps the tabs", async () => {
+      listings["/r2"] = [entry("/r2", "main", true), entry(X, "task/fix", false)];
+      useRepoTabs().openTab("/r2");
+      await mountShell();
+      await vi.waitFor(() => expect(container.querySelectorAll(`.ws-row[data-path="${X}"]`).length).toBeGreaterThan(0), { timeout: 5000 });
+      seedUnsaved(X, ["src/a.ts"]);
+      closeRepoButton().click();
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(useRepoTabs().tabs.value.map((r) => r.path)).toEqual(["/r2"]);
+      expect(useFileExplorer().unsavedPaths(X)).toHaveLength(1);
+    });
+
+    it("a main task with only Files tabs, re-spelled by the listing, keeps its tabs: the real useTasks() counts them", async () => {
+      await mountShell();
+      seedUnsaved("/r1", ["src/m.ts"]);
+      const calls = vi.mocked(gitWorktreeList).mock.calls.length;
+      listings["/r1"] = [entry("/private/r1", "main", true), entry(X, "task/fix", false)];
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => expect(vi.mocked(gitWorktreeList).mock.calls.length).toBeGreaterThan(calls), { timeout: 5000 });
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(useFileExplorer().unsavedPaths("/r1")).toHaveLength(1);
     });
 
     it("close_repository_with_unsaved_tabs_asks_first", async () => {

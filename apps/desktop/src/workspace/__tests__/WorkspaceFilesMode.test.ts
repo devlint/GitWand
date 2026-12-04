@@ -1025,13 +1025,42 @@ describe("WorkspaceShell — Session | Files modes", () => {
       expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
     });
 
-    it("a question already open when the task leaves does not lose the paths", async () => {
+    it("a question already open when the task leaves keeps its place, and the paths go to the error line", async () => {
       await inFiles();
       await useTerminalSessions().openTab("/r1", "/r1", () => {}, { type: "shell" });
       container.querySelector<HTMLButtonElement>(".ws-sidebar__classic")!.click();
       await settle();
+      expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
       seedUnsaved(X, ["src/a.ts"]);
       await removeFromOutside();
+      expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
+      // The user's question is still the one open, and still answers.
+      expect(dialog()?.textContent).toContain(tw("preview.sessionsWarningOne"));
+      expect(dialog()?.textContent).not.toContain(tw("unsaved.goneTitle", "Fix"));
+      expect(switchInterface).not.toHaveBeenCalled();
+      dialog()!.querySelector<HTMLElement>(".bm-btn--danger, .bm-btn--primary")!.click();
+      await settle();
+      expect(switchInterface).toHaveBeenCalled();
+    });
+
+    it("Copy paths: the dialog said it, the error line does not repeat it", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      await removeFromOutside();
+      expect(container.querySelector(".ws-error")).toBeNull();
+      dialog()!.querySelector<HTMLElement>(".bm-btn--primary")!.click();
+      await settle();
+      expect(clipboardWriteText).toHaveBeenCalled();
+      expect(container.querySelector(".ws-error")).toBeNull();
+    });
+
+    it("Dismiss: the paths go to the error line", async () => {
+      await inFiles();
+      seedUnsaved(X, ["src/a.ts"]);
+      await removeFromOutside();
+      dialog()!.querySelector<HTMLElement>(".bm-btn--ghost")!.click();
+      await settle();
+      expect(clipboardWriteText).not.toHaveBeenCalled();
       expect(container.querySelector(".ws-error")?.textContent).toContain("src/a.ts");
     });
 

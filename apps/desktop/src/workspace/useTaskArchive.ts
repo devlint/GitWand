@@ -135,7 +135,8 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
           message: [live > 0 ? tw("archive.closesSessions", live) : "", unsaved > 0 ? unsavedLine(unsaved) : ""]
             .filter(Boolean)
             .join(" "),
-          confirmLabel: live > 0 ? tw("archive.confirm") : tw("archive.confirmDiscard"),
+          // Unsaved edits are the loss to name; the sessions are in the message line.
+          confirmLabel: unsaved > 0 ? tw("archive.confirmDiscard") : tw("archive.confirm"),
           danger: true,
         });
         if (!ok) return;
