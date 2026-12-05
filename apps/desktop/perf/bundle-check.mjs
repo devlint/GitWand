@@ -164,7 +164,11 @@ const BUDGETS = {
   // maintainer's decision of 2026-12-01; measured at 1,038,318 bytes.
   // Agent status slice: 1,015 KB (maintainer, 2026-12-02), measured at
   // 1,039,032 bytes.
-  main_max_kb: 1015,
+  // Files-mode commit slice: 1,017 KB (maintainer, 2026-12-05). The commit
+  // gate flow moved out of App.vue into useCommitPipeline, shared with the
+  // workspace: the property names of its options and returned object cannot
+  // be minified (about 1.3 KB), plus its busy flag.
+  main_max_kb: 1017,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -215,11 +219,15 @@ const BUDGETS = {
   //   rules in the terminal chunk, status.fromOsc in five workspace
   //   dictionaries; measured 5058, raised to it with the maintainer's
   //   approval.
+  //   2026-12-05 (v4 commit from Files mode) 5081 KB — the commit panel in
+  //   the lazy FilesMode chunk (about 13 KB of JS, 8 KB of CSS) and its
+  //   strings in the five workspace dictionaries; measured 5081, raised to
+  //   it with the maintainer's approval.
   //
-  // Kept at 5058. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5081. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_058,
+  total_max_kb: 5_081,
 };
 
 if (!safeStatDir(DIST)) {
