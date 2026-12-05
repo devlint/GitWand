@@ -58,7 +58,7 @@ function emit(change: StatusChange): void {
 }
 
 function stateOf(tab: TerminalTab): StatusState {
-  return { status: tab.status, statusSource: tab.statusSource, statusSince: tab.statusSince, hooked: tab.hooked };
+  return { status: tab.status, statusSource: tab.statusSource, statusSince: tab.statusSince, hooked: tab.hooked, osc: tab.osc };
 }
 
 function commit(scope: string, tab: TerminalTab, next: StatusState, event: AgentHookEvent | null): void {
@@ -67,6 +67,7 @@ function commit(scope: string, tab: TerminalTab, next: StatusState, event: Agent
   tab.statusSource = next.statusSource;
   tab.statusSince = next.statusSince;
   tab.hooked = next.hooked;
+  tab.osc = next.osc;
   emit({ scope, tab, prev, event });
 }
 

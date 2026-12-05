@@ -21,6 +21,7 @@ function tab(partial: Partial<TerminalTab>): TerminalTab {
     statusSince: 0,
     agentSeen: null,
     hooked: false,
+    osc: false,
     ...partial,
   };
 }

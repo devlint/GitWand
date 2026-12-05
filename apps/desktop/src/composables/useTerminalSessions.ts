@@ -86,6 +86,8 @@ export interface TerminalTab {
   agentSeen: AgentType | null;
   /** A hook has spoken for this tab. */
   hooked: boolean;
+  /** OSC 7501 has spoken for this tab. */
+  osc: boolean;
 }
 
 // État module (pattern store-composable, pas de Pinia).
@@ -188,6 +190,7 @@ export function useTerminalSessions() {
       statusSince: Date.now(),
       agentSeen: tabType === "shell" || tabType === "setup" ? null : tabType,
       hooked: false,
+      osc: false,
     });
     const list = listFor(scope);
     list.push(tab);

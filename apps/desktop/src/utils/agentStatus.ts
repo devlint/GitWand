@@ -1,7 +1,8 @@
 import type { AgentType } from "../composables/useTerminalSessions";
+import type { ProgramStatusRecord } from "./vt/programStatus";
 
 export type AgentStatus = "working" | "blocked" | "yourTurn" | "idle" | "exited" | "unknown";
-export type StatusSource = "hook" | "title" | "process";
+export type StatusSource = "hook" | "osc" | "title" | "process";
 export type HookEventName =
   | "SessionStart"
   | "UserPromptSubmit"
@@ -28,6 +29,8 @@ export interface StatusState {
   statusSince: number;
   /** A hook has spoken for this tab: titles may only clear, never set. */
   hooked: boolean;
+  /** OSC 7501 has spoken for this tab: titles no longer drive it. Never reset; exit ends it. */
+  osc: boolean;
 }
 
 export interface TitleReading {
@@ -63,9 +66,16 @@ export function tabMark(status: AgentStatus): "working" | "blocked" | "yourTurn"
   return status === "working" || status === "blocked" || status === "yourTurn" || status === "exited" ? status : null;
 }
 
-function set(s: StatusState, status: AgentStatus, source: StatusSource | null, now: number, hooked: boolean): StatusState {
-  if (s.status === status && s.statusSource === source && s.hooked === hooked) return s;
-  return { status, statusSource: source, statusSince: now, hooked };
+function set(
+  s: StatusState,
+  status: AgentStatus,
+  source: StatusSource | null,
+  now: number,
+  hooked: boolean,
+  osc: boolean = s.osc,
+): StatusState {
+  if (s.status === status && s.statusSource === source && s.hooked === hooked && s.osc === osc) return s;
+  return { status, statusSource: source, statusSince: now, hooked, osc };
 }
 
 export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): StatusState {
@@ -111,11 +121,84 @@ export function applyTitle(s: StatusState, r: TitleReading, now: number, titleCh
     }
     return s;
   }
+  if (s.osc) return s; // OSC 7501 owns an unhooked tab.
   if (r.status === null) {
     // The agent that set the title is gone (the shell took the title back).
     return s.statusSource === "title" && r.agent === null ? set(s, "unknown", null, now, false) : s;
   }
   return set(s, r.status, "title", now, false);
+}
+
+export type OscRecords = Map<string, ProgramStatusRecord>;
+
+/** Keeps the live records of one tab, by id. Mutates `records`. */
+export function applyRecord(records: OscRecords, r: ProgramStatusRecord): void {
+  if (r.state === "clear") {
+    if (r.id === "") records.clear();
+    else records.delete(r.id);
+    return;
+  }
+  records.set(r.id, r);
+}
+
+export interface OscReading {
+  /** null: no live record. */
+  status: AgentStatus | null;
+  message?: string;
+}
+
+const OSC_STRENGTH: Record<"blocked" | "working" | "yourTurn" | "idle", number> = {
+  blocked: 3,
+  working: 2,
+  yourTurn: 1,
+  idle: 0,
+};
+
+/** The strongest live record decides: blocked > working > yourTurn > idle. */
+export function readOsc(records: OscRecords): OscReading {
+  let best: { status: keyof typeof OSC_STRENGTH; msg?: string } | null = null;
+  for (const r of records.values()) {
+    if (r.state === "clear") continue;
+    const status =
+      r.state === "done" || r.state === "error" ? "yourTurn" : (r.state as "blocked" | "working" | "idle");
+    if (best === null || OSC_STRENGTH[status] > OSC_STRENGTH[best.status]) best = { status, msg: r.msg };
+  }
+  if (best === null) return { status: null };
+  return best.msg ? { status: best.status, message: best.msg } : { status: best.status };
+}
+
+export function applyOsc(s: StatusState, reading: OscReading, now: number): StatusState {
+  if (s.status === "exited") return s;
+  if (s.hooked) {
+    // Hooks own the states; an agent's own report may only resume or clear a
+    // blocked or working tab, once the hook status settled.
+    if (s.statusSource !== "hook" || now - s.statusSince <= TITLE_CLEAR_AFTER_MS) return s;
+    if (s.status === "blocked" && (reading.status === "working" || reading.status === null)) {
+      return set(s, "working", "osc", now, true, true);
+    }
+    if ((s.status === "blocked" || s.status === "working") && reading.status === "idle") {
+      return set(s, "idle", "osc", now, true, true);
+    }
+    return s;
+  }
+  if (reading.status === null) {
+    // The record that blocked the agent is gone: it is working again.
+    return s.status === "blocked" ? set(s, "working", "osc", now, false, true) : s;
+  }
+  return set(s, reading.status, "osc", now, false, true);
+}
+
+export function agentFromApp(app: string | undefined): AgentType | null {
+  switch (app) {
+    case "claude-code":
+      return "claude";
+    case "codex":
+      return "codex";
+    case "opencode":
+      return "opencode";
+    default:
+      return null;
+  }
 }
 
 export function readTitle(title: string): TitleReading {
