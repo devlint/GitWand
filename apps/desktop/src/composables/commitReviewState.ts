@@ -42,7 +42,7 @@ export interface CommitReviewRepoState {
   /**
    * HEAD commit hash the current `iterations`/`snapshots` are valid for.
    * Verifier item #3 (v3.7.0 PR2 fixes) — without this, a commit made
-   * OUTSIDE `proceedToCommit` (an amend, a terminal commit, any external
+   * OUTSIDE `useCommitPipeline.proceedIn` (an amend, a terminal commit, any external
    * tool) leaves `iterations` pointing at a review cycle for a commit that
    * no longer exists; the next in-app commit would then silently write
    * `GitWand-Review: ran (iter:N, ...)` with no review having actually
@@ -252,7 +252,7 @@ export function recordReview(cwd: string, files: GitDiff[], headHash: string = "
  * commit-time decision gate checks `iterations` (verifier item #3): if a
  * HEAD hash was previously recorded and it differs from `currentHeadHash`,
  * a commit happened since the last recorded review (an amend, a terminal
- * commit, or anything outside `proceedToCommit`) — the cycle resets to 0
+ * commit, or anything outside `useCommitPipeline.proceedIn`) — the cycle resets to 0
  * iterations / no snapshots so the gate re-prompts instead of trusting a
  * stale count. A no-op (just stamps the hash) when there's nothing to
  * reconcile against yet, or when `currentHeadHash` can't be resolved
@@ -312,7 +312,7 @@ export function buildReviewTrailer(decision: ReviewDecision, iter: number, cover
 export type CommitReviewGateAction = "prompt" | "proceed";
 
 /**
- * Pure decision for whether `handleCommitRequest` needs to show the
+ * Pure decision for whether `useCommitPipeline.request` needs to show the
  * Review / Vouch / Skip decision modal before proceeding. Factored out so
  * the exact gating logic the host uses is independently unit-testable
  * without mounting the host component (App.vue has no test harness).
@@ -370,7 +370,7 @@ export function effectiveReviewDecision(decision: ReviewDecision | null, iterati
  * because getting this ordering wrong — or double-joining a blank line when
  * one side is empty — is the single most likely bug in the commit-review
  * decision gate (App.vue has no test harness of its own, so this is the
- * actual unit-tested assembly logic `proceedToCommit` calls).
+ * actual unit-tested assembly logic `useCommitPipeline.proceedIn` calls).
  */
 export function appendReviewTrailer(existingTrailers: string, reviewTrailerLine: string): string {
   return [existingTrailers, reviewTrailerLine].filter((s) => s.trim().length > 0).join("\n");

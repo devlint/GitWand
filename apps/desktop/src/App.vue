@@ -134,13 +134,7 @@ import { useSecretsScanner } from "./composables/useSecretsScanner";
 import { useCommitReview } from "./composables/useCommitReview";
 import { useCommitReviewNav } from "./composables/useCommitReviewNav";
 import { buildReviewFixPrompt } from "./utils/reviewFixPrompt";
-import {
-  buildReviewTrailer,
-  resolveCommitReviewGate,
-  effectiveReviewDecision,
-  appendReviewTrailer,
-  type ReviewDecision,
-} from "./composables/commitReviewState";
+import { useCommitPipeline } from "./composables/useCommitPipeline";
 import { resolveCommitReviewShortcut } from "./composables/commitReviewKeymap";
 import { usePrActivityNotifications } from "./composables/usePrActivityNotifications";
 import { getTemplateLang } from "./composables/useAiTemplates";
@@ -186,22 +180,10 @@ const snapshots = useSnapshots();
 
 // v3.5.0 — Secrets scanner (local, non-blocking; see useSecretsScanner.ts).
 const secretsScanner = useSecretsScanner();
-const showSecretsModal = ref(false);
-/** Trailers of the last commit attempt — reused by the findings modal's "Commit anyway" so it
- * doesn't need its own copy of RepoSidebar's Signed-off-by trailer logic. */
-let lastAttemptedCommitTrailers = "";
-
 // v3.7.0 — Commit Review (local, opt-in, off by default; see useCommitReview.ts).
+// Both gates run through `commitPipeline` (useCommitPipeline.ts), created below
+// once the repo state it reads exists.
 const commitReview = useCommitReview();
-const showCommitReviewModal = ref(false);
-// Task 5 — the Review/Vouch/Skip decision recorded for the CURRENT commit
-// cycle. Reset on repo switch and after a successful commit (a new commit
-// starts a new cycle) — see the watchers/handlers below.
-const showCommitReviewDecisionModal = ref(false);
-const commitReviewDecision = ref<ReviewDecision | null>(null);
-/** Trailers captured when the decision modal needs to open — re-applied once
- *  the user picks Vouch/Skip (Review now leaves the commit un-issued). */
-let pendingCommitReviewTrailers = "";
 // `useNetworkStatus` covers `navigator.onLine` — kept around because
 // `useScheduler` already consumes it and we don't want to retire that path
 // in this commit. `useConnectivity` (F1) adds a real probe-based signal
@@ -429,14 +411,6 @@ function showCommitReviewCleanToast() {
 const commitReviewShortcutActive = computed(
   () => viewMode.value === "changes" && commitReview.effectiveEnabled.value && commitReview.findings.value.length > 0,
 );
-
-/** Verifier issue #4 — a failed review must never fail silently. Reuse the
- *  existing error-toast banner (`repoError`) rather than inventing a second
- *  one; this mirrors every other place in this file that funnels a failure
- *  into `repoError.value`. */
-watch(commitReview.lastError, (val) => {
-  if (val) repoError.value = val;
-});
 
 // Monorepo scope (v2.21.0) — restore persisted scope on repo open.
 const { loadScope } = useWorkspaceScope();
@@ -1497,13 +1471,41 @@ function onViewModeChange(mode: ViewMode) {
 }
 
 // ─── Shared RepoSidebar binding (full-screen panes) ──────
-// v3.7.0 review-round fix (finding #2): the count of LIVE, undismissed
-// risk-severity commit-review findings. Shared by `proceedToCommit`'s gate
-// call and the decision modal's `riskCount` prop so both read the exact same
-// number instead of recomputing the filter twice.
-const commitReviewUnresolvedRisks = computed(
-  () => commitReview.findings.value.filter((f) => f.severity === "risk").length,
-);
+// The secrets gate and the Commit Review decision gate (useCommitPipeline.ts),
+// shared with the workspace's Files mode. App only commits its open repo, so
+// the `cwd` handed to `commit` is always that repo; `lastCommitHash` only
+// changes on a successful commit (`useGitRepo.commit()` never throws), which
+// makes it the success signal.
+const commitPipeline = useCommitPipeline({
+  cwd: () => repoFolderPath.value,
+  stagedCount: () => repoStats.value.staged,
+  commit: async (_cwd, trailers) => {
+    const before = lastCommitHash.value;
+    await doCommit(trailers);
+    return lastCommitHash.value !== before;
+  },
+  confirm: askConfirm,
+  // A failed review must never fail silently: the existing error banner.
+  onError: (msg) => { repoError.value = msg; },
+  onReviewClean: () => showCommitReviewCleanToast(),
+  settings,
+  locale,
+  t,
+  secretsScanner,
+  commitReview,
+});
+const {
+  showSecretsModal,
+  showReviewModal: showCommitReviewModal,
+  showDecisionModal: showCommitReviewDecisionModal,
+  unresolvedRisks: commitReviewUnresolvedRisks,
+  secretsIgnore,
+  secretsCommitAnyway,
+  decisionReviewNow,
+  decisionVouch,
+  decisionSkip,
+  decisionCancel,
+} = commitPipeline;
 
 // Each full-screen view composes one or more RepoSidebar panes (files / commit
 // / history / prs / dashboard). They all need the same prop bundle and event
@@ -1543,214 +1545,6 @@ const repoSidebarProps = computed(() => ({
   commitReviewCoverage: commitReview.coverage.value,
 }));
 
-/**
- * Intercepts the commit action when the secrets scanner has active findings: shows a
- * non-blocking confirm (never a hard stop — the user can always proceed) before delegating to
- * `proceedToCommit`. Wired to both RepoSidebar's commit button and the findings modal's
- * "Commit anyway" (`onSecretsCommitAnyway`) — both funnel into the same post-secrets-gate path
- * so the Commit Review decision gate (Task 5) applies consistently either way.
- */
-async function handleCommitRequest(trailers: string) {
-  lastAttemptedCommitTrailers = trailers;
-  // v3.7.0 Task 2 (fallout of Task 1): rescan the staged diff right now
-  // rather than trusting the last poll-driven scan(). After the Task 1
-  // watcher fix, editing and restaging an already-staged file (staged count
-  // and fingerprint both unchanged) no longer re-triggers scan() at all, so
-  // without this rescan a secret introduced that way would never be caught.
-  // One IPC on the commit path, consistent with the two `proceedToCommit`
-  // already awaits (git rev-parse HEAD, git diff --cached). Session
-  // dismissals survive: scanNow never touches dismissedKeys.
-  await secretsScanner.scanNow(repoFolderPath.value ?? "", settings.value);
-  if (secretsScanner.activeFindings.value.length > 0) {
-    const confirmed = await askConfirm({
-      danger: true,
-      title: t("secrets.confirmTitle"),
-      message: t("secrets.confirmMessage", secretsScanner.activeFindings.value.length),
-      confirmLabel: t("secrets.commitAnyway"),
-    });
-    if (!confirmed) return;
-  }
-  await proceedToCommit(trailers);
-}
-
-/**
- * v3.7.0 (Task 5) — the single place that assembles the final trailer block
- * and calls `doCommit`, after any secrets gate has already been cleared.
- * `resolveCommitReviewGate`/`effectiveReviewDecision` (pure, unit-tested in
- * `commitReviewState.test.ts`) decide whether the Review/Vouch/Skip decision
- * modal needs to open first — never a hard stop; cancelling that modal
- * cancels the commit (decision D8), it never silently records "skipped".
- *
- * The review trailer is appended HERE rather than round-tripped through a
- * RepoSidebar prop: `RepoSidebar.buildTrailers()` runs and emits BEFORE this
- * function ever sees the staged-changes trailers, so recomputing the review
- * trailer for the CURRENT decision on every call (including the second pass
- * after a decision is made) is the only correct ordering.
- *
- * Verifier item #3 — `reconcileIterationsForHead` is awaited FIRST, before
- * the gate ever reads `commitReview.iterations`: a commit made outside the
- * app since the last recorded review (an amend, a terminal commit, any
- * external tool) must reset that count to 0, not silently let the gate skip
- * the decision modal and write a `GitWand-Review: ran` trailer for a review
- * that never happened against what's actually about to be committed.
- *
- * Second verifier pass (HIGH) — `computeCurrentCoverage` is awaited right
- * before `buildReviewTrailer`, recomputing coverage against the FULL
- * current staged diff at the moment of commit. Two scenarios otherwise let
- * a stale `coverage:100%` slip into the trailer: (B) editing and restaging
- * a file that was already reviewed doesn't change the staged file COUNT,
- * so a count-keyed staged-set watcher never re-fires and the earlier
- * snapshot goes stale; (C) a review truncated by the file/byte cap only
- * ever recorded the capped subset it actually reviewed, so comparing
- * coverage against that same subset is a tautology. Recomputing here,
- * fresh, right before the trailer is written, is correct regardless of
- * watcher granularity or truncation.
- */
-async function proceedToCommit(trailers: string) {
-  await commitReview.reconcileIterationsForHead(repoFolderPath.value ?? "");
-
-  // HIGH fix (PR3 verifier pass) — `commitReview.effectiveEnabled` resolves
-  // .gitwandrc's commitReview.enabled override against the raw app setting;
-  // reading settings.value.commitReviewEnabled directly here ignored a
-  // repo-level opt-out, so the decision modal used to pop on every commit
-  // even in a repo that explicitly disabled Commit Review via .gitwandrc.
-  const gate = resolveCommitReviewGate({
-    enabled: commitReview.effectiveEnabled.value,
-    staged: repoStats.value.staged,
-    decision: commitReviewDecision.value,
-    iterations: commitReview.iterations.value,
-    // v3.7.0 review-round fix (finding #2): a live, undismissed risk-level
-    // finding always earns one explicit decision, even when a review already
-    // ran this cycle: otherwise the commit could silently record "ran" for a
-    // risk the user never looked at (this is what task 1's watcher bug was
-    // masking, by wiping findings before a commit could ever see them).
-    unresolvedRiskCount: commitReviewUnresolvedRisks.value,
-  });
-  if (gate === "prompt") {
-    pendingCommitReviewTrailers = trailers;
-    showCommitReviewDecisionModal.value = true;
-    return;
-  }
-
-  const decision = effectiveReviewDecision(commitReviewDecision.value, commitReview.iterations.value);
-  const coverageNow = decision
-    ? await commitReview.computeCurrentCoverage(repoFolderPath.value ?? "")
-    : commitReview.coverage.value;
-  const reviewTrailerLine = decision
-    ? buildReviewTrailer(decision, commitReview.iterations.value, coverageNow)
-    : "";
-  const fullTrailers = appendReviewTrailer(trailers, reviewTrailerLine);
-
-  // v3.7.0 (Task 4) — `lastCommitHash` only changes on a SUCCESSFUL commit
-  // (`useGitRepo.commit()` catches its own errors internally, never
-  // throws) — comparing before/after is the cleanest local success signal,
-  // without adding a global watcher that would also have to special-case
-  // amend/other commit paths. A new commit starts a new review cycle.
-  const beforeHash = lastCommitHash.value;
-  await doCommit(fullTrailers);
-  if (lastCommitHash.value !== beforeHash) {
-    commitReview.clearReviewState(repoFolderPath.value ?? "");
-    commitReviewDecision.value = null;
-  }
-}
-
-/**
- * "Review now" in the decision modal: runs the pass and leaves the commit
- * un-issued (decision stays whatever it was — null unless a review already
- * happened) so the user can look at findings, then commits again when
- * satisfied; `resolveCommitReviewGate` then sees `iterations > 0` and
- * proceeds without re-prompting.
- *
- * Verifier item #4 — reuses `onReviewStagedClicked`'s exact success/
- * failure/clean-pass branching (calling it directly, not duplicating a
- * weaker version) rather than always popping the findings modal regardless
- * of outcome. Without this, clicking "Review now" with no AI provider
- * configured popped an empty "No findings" modal instead of surfacing the
- * real reason nothing happened. A genuine failure is already surfaced
- * globally via the `commitReview.lastError` watcher above (`repoError`) —
- * the one case that watcher can't cover is "never even attempted"
- * (`ran === false`), which this modal only reaches via AI being
- * unavailable (the feature and a staged repo are already guaranteed by
- * `resolveCommitReviewGate` before this modal ever opens).
- */
-async function onCommitReviewDecisionReviewNow() {
-  showCommitReviewDecisionModal.value = false;
-  const ran = await onReviewStagedClicked();
-  if (!ran) {
-    repoError.value = t("errors.noAiProviderShort");
-    return;
-  }
-  if (!commitReview.lastError.value) {
-    showCommitReviewModal.value = true;
-  }
-}
-
-async function onCommitReviewDecisionVouch() {
-  commitReviewDecision.value = "vouched";
-  showCommitReviewDecisionModal.value = false;
-  await proceedToCommit(pendingCommitReviewTrailers);
-}
-
-async function onCommitReviewDecisionSkip() {
-  commitReviewDecision.value = "skipped";
-  showCommitReviewDecisionModal.value = false;
-  await proceedToCommit(pendingCommitReviewTrailers);
-}
-
-/** Decision D8 — cancelling (Escape/backdrop/Cancel button) cancels the
- *  commit outright. It must NEVER silently record "skipped": skipping is
- *  only ever the result of an explicit click on the Skip button. */
-function onCommitReviewDecisionCancel() {
-  showCommitReviewDecisionModal.value = false;
-  pendingCommitReviewTrailers = "";
-}
-
-/**
- * Ignoring a pattern writes every file it currently appears in to `.gitwandrc`
- * `secrets.ignore[]` (see useSecretsScanner.ts) — that suppresses ALL patterns in those files,
- * permanently, not just the one the user clicked. Always confirm with the true scope spelled
- * out before writing; never a native `confirm()`.
- */
-async function onSecretsIgnore(patternId: string) {
-  if (!repoFolderPath.value) return;
-  const files = secretsScanner.filesForPattern(patternId);
-  if (files.length === 0) return;
-
-  const confirmed = await askConfirm({
-    danger: true,
-    title: t("secrets.ignoreConfirmTitle"),
-    message: t("secrets.ignoreConfirmMessage", files.join(", ")),
-    confirmLabel: t("secrets.ignorePattern"),
-  });
-  if (!confirmed) return;
-
-  await secretsScanner.ignorePattern(repoFolderPath.value, patternId);
-  if (repoFolderPath.value) secretsScanner.scan(repoFolderPath.value, settings.value);
-}
-
-function onSecretsCommitAnyway() {
-  showSecretsModal.value = false;
-  void proceedToCommit(lastAttemptedCommitTrailers);
-}
-
-/** v3.7.0 — "Review staged changes" button handler. Shows a brief clean-pass
- *  confirmation when the run actually completed (not skipped, not
- *  superseded by a newer run) with no error and zero findings — otherwise a
- *  clean review is indistinguishable from "didn't run" or "failed"
- *  (verifier issue #5). A failed run is separately surfaced via the
- *  `commitReview.lastError` watcher above (issue #4). Returns whether the
- *  run actually attempted — `onCommitReviewDecisionReviewNow` ("Review now"
- *  in the decision modal) reuses this exact branching directly (verifier
- *  item #4) instead of duplicating a weaker version that ignored the
- *  outcome and always popped the findings modal. */
-async function onReviewStagedClicked(): Promise<boolean> {
-  const ran = await commitReview.run(repoFolderPath.value ?? "", locale.value);
-  if (ran && !commitReview.lastError.value && commitReview.findings.value.length === 0) {
-    showCommitReviewCleanToast();
-  }
-  return ran;
-}
-
 /** v3.7.0 — "Jump to" in the findings modal: select the finding's file
  *  (always staged — findings are index-scoped) and scroll the diff to it. */
 function onJumpToCommitReviewFinding(id: string) {
@@ -1774,7 +1568,7 @@ const repoSidebarListeners = {
   stageAll: () => stageAll(),
   stagePaths: (paths: string[]) => stageFiles(paths),
   unstageAll: () => unstageAll(),
-  commit: (trailers: string) => handleCommitRequest(trailers),
+  commit: commitPipeline.request,
   "update:commitSummary": (val: string) => { commitSummary.value = val; },
   "update:commitDescription": (val: string) => { commitDescription.value = val; },
   discard: (path: string, section: string) => discardEntries(
@@ -1790,7 +1584,7 @@ const repoSidebarListeners = {
   deleteBranch: (name: string, hasLocal: boolean, hasRemote: boolean, remoteName?: string) =>
     handleDeleteBranchRequest(name, hasLocal, hasRemote, remoteName),
   openSecrets: () => { showSecretsModal.value = true; },
-  reviewStaged: () => { void onReviewStagedClicked(); },
+  reviewStaged: commitPipeline.reviewStaged,
   openCommitReview: () => { showCommitReviewModal.value = true; },
 };
 
@@ -1809,27 +1603,14 @@ const repoSidebarListeners = {
 // unstage-A + stage-B (count unchanged, set changed). It still cannot see a
 // content-only restage of an already-staged file (git status carries no
 // content hash) -- that gap is covered by a commit-time rescan, see
-// `handleCommitRequest`'s `secretsScanner.scanNow(...)` call and
-// `useCommitReview.ts`'s coverage recompute in `proceedToCommit`.
+// `useCommitPipeline.request`'s `secretsScanner.scanNow(...)` call and
+// `useCommitReview.ts`'s coverage recompute in `useCommitPipeline`.
 watch(
   [() => repoFolderPath.value, () => stagedFingerprint.value],
-  ([cwd]) => {
-    if (cwd) {
-      secretsScanner.scan(cwd, settings.value);
-    } else {
-      secretsScanner.findings.value = [];
-    }
-    // v3.7.0 — Commit Review: a staged-set/repo change invalidates whatever
-    // findings are on screen (the diff they reviewed no longer exists — D5,
-    // no auto-run on a plain staging change). `onStagedSetChanged` is also
-    // the real trigger for Task 3's "re-review on the next staging change"
-    // after a "Fix with agent" handoff: it's a no-op unless `armReReview()`
-    // was called, in which case it fires exactly one re-review here.
-    // `repoStats.value.staged` is read here (inside the callback), not as a
-    // tracked source: `onStagedSetChanged` only needs the current count for
-    // its own bookkeeping, it is not what should decide whether this fires.
-    commitReview.onStagedSetChanged(cwd ?? "", locale.value, repoStats.value.staged);
-  },
+  // The body (secrets rescan + Commit Review invalidation, and the one
+  // re-review armed by "Fix with agent") lives in `onStagedSetChanged`; it
+  // reads the staged count itself rather than tracking it as a source.
+  () => commitPipeline.onStagedSetChanged(),
   { immediate: true },
 );
 
@@ -1845,7 +1626,7 @@ watch(
 let keepResolutionSelection = false;
 
 watch(repoFolderPath, () => {
-  commitReviewDecision.value = null;
+  commitPipeline.resetDecision();
   if (keepResolutionSelection) return;
   // v3.11 — the per-hunk opt-out set is keyed by repo-relative path, so it
   // must not survive a repo change: the same path means a different file. The
@@ -5414,8 +5195,8 @@ onUnmounted(() => {
       v-if="showSecretsModal"
       :findings="secretsScanner.activeFindings.value"
       @dismiss="secretsScanner.dismiss($event)"
-      @ignore="onSecretsIgnore($event)"
-      @commit-anyway="onSecretsCommitAnyway"
+      @ignore="secretsIgnore"
+      @commit-anyway="secretsCommitAnyway"
       @close="showSecretsModal = false"
     />
 
@@ -5440,10 +5221,10 @@ onUnmounted(() => {
       :iterations="commitReview.iterations.value"
       :coverage="commitReview.coverage.value"
       :risk-count="commitReviewUnresolvedRisks"
-      @review-now="onCommitReviewDecisionReviewNow"
-      @vouch="onCommitReviewDecisionVouch"
-      @skip="onCommitReviewDecisionSkip"
-      @close="onCommitReviewDecisionCancel"
+      @review-now="decisionReviewNow"
+      @vouch="decisionVouch"
+      @skip="decisionSkip"
+      @close="decisionCancel"
     />
 
     <!-- Stash-and-switch modal (asks for a stash label before switching branches) -->

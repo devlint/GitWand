@@ -524,6 +524,7 @@ export const DOMAINS = {
       "composables/useAiExtraContext.ts",
       "composables/useAiTemplates.ts",
       "composables/useAllowedAiEndpoints.ts",
+      "composables/useCommitPipeline.ts",
       "composables/useCommitReview.ts",
       "composables/useCommitReviewNav.ts",
       "composables/useMcpRegistry.ts",

@@ -193,7 +193,7 @@ export interface CommitReviewResult {
   /**
    * Verifier item #3 — reconciles `iterations` against the repo's CURRENT
    * HEAD, without running a new review. The host (App.vue's
-   * `proceedToCommit`) MUST await this before checking `iterations` at
+   * `useCommitPipeline.proceedIn`) MUST await this before checking `iterations` at
    * commit time, so a commit made outside the app since the last review
    * (amend, terminal commit, any external tool) resets the stale count
    * instead of silently letting the gate skip the decision modal.
@@ -202,7 +202,7 @@ export interface CommitReviewResult {
   /**
    * Second verifier pass (HIGH) — the shared, on-demand coverage recompute
    * against the repo's CURRENT staged diff (never the file/byte-capped
-   * subset the AI actually saw). The host (App.vue's `proceedToCommit`)
+   * subset the AI actually saw). The host (`useCommitPipeline`'s `proceedIn`)
    * MUST await this right before `buildReviewTrailer`, so the trailer's
    * coverage number is correct at the moment of commit regardless of
    * staged-set-watcher granularity (editing and restaging an
@@ -459,7 +459,7 @@ export function useCommitReview(opts: UseCommitReviewOptions = {}): CommitReview
    * staged-diff fetch. Verifier item #3: this is how a completed review
    * gets stamped against the exact commit it reviewed, so the commit-time
    * gate (`reconcileIterationsForHead`, called from App.vue's
-   * `proceedToCommit`) can tell whether a commit happened outside the app
+   * `useCommitPipeline.proceedIn`) can tell whether a commit happened outside the app
    * since the last review. Returns `""` (never throws) on any failure —
    * a HEAD resolution failure must never break the review pass itself.
    */
@@ -528,7 +528,7 @@ export function useCommitReview(opts: UseCommitReviewOptions = {}): CommitReview
 
   /**
    * Second verifier pass (HIGH) — the shared, on-demand coverage recompute
-   * against the repo's CURRENT staged diff. `App.vue`'s `proceedToCommit`
+   * against the repo's CURRENT staged diff. `useCommitPipeline`'s `proceedIn`
    * MUST await this right before `buildReviewTrailer`, so the trailer's
    * coverage number is correct AT THE MOMENT OF COMMIT regardless of:
    *
@@ -574,7 +574,7 @@ export function useCommitReview(opts: UseCommitReviewOptions = {}): CommitReview
   /**
    * Verifier item #3 — reconciles `iterations` against the repo's CURRENT
    * HEAD without running a new review. Call this before checking
-   * `iterations` at commit time (`App.vue`'s `proceedToCommit`, right
+   * `iterations` at commit time (`useCommitPipeline`'s `proceedIn`, right
    * before `resolveCommitReviewGate`): if a commit happened outside the app
    * (amend, terminal commit, any external tool) since the last recorded
    * review, this resets the stale count to 0 so the gate re-prompts instead
@@ -608,7 +608,7 @@ export function useCommitReview(opts: UseCommitReviewOptions = {}): CommitReview
     // against `coverageGeneration` at the time it actually runs, exactly like
     // `refreshCoverageForCurrentDiff`/`computeCurrentCoverage` already do.
     // Without this, a `computeCurrentCoverage` that starts and resolves AFTER
-    // this line (e.g. `App.vue`'s `proceedToCommit`) could win the race and
+    // this line (e.g. `useCommitPipeline`'s `proceedIn`) could win the race and
     // set an accurate `coverage.value`, only for this `run()` to later finish
     // un-aborted and clobber it with its own now-stale value, a different,
     // ungated invalidation channel than the generation counter was supposed
