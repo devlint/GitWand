@@ -731,6 +731,7 @@ export const DOMAINS = {
       "workspace/useFilesModeWidth.ts",
       "workspace/useGatedWatcher.ts",
       "workspace/useTaskChanges.ts",
+      "workspace/useTaskCommit.ts",
       "workspace/useTaskMode.ts",
       "workspace/NewTaskDialog.vue",
       // A permission request's card (above the tab that asked) and the panel listing them all.

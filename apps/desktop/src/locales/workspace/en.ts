@@ -171,6 +171,11 @@ const en = {
   filesModeEmptyChanges: "Pick a file in the list to open it",
   filesModeReloadFailed: "Couldn't reload {0} from disk: {1}",
   filesModeSaveFailed: "Couldn't save {0}: {1}",
+  filesCommitDiscardTitle: "Discard changes",
+  filesCommitDiscardMsgOne: "Discard all changes to {0} file? This cannot be undone from here.",
+  filesCommitDiscardMsgOther: "Discard all changes to {0} files? This cannot be undone from here.",
+  filesCommitDiscardAlsoUnstaged: "The unstaged changes of {0} of them are lost too.",
+  filesCommitDiscardConfirm: "Discard",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

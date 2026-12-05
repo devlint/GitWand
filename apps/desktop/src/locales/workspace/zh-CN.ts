@@ -164,6 +164,11 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeEmptyChanges: "从列表中选择一个文件以打开",
   filesModeReloadFailed: "无法从磁盘重新加载 {0}：{1}",
   filesModeSaveFailed: "无法保存 {0}：{1}",
+  filesCommitDiscardTitle: "放弃更改",
+  filesCommitDiscardMsgOne: "放弃 {0} 个文件的所有更改？无法从这里撤销。",
+  filesCommitDiscardMsgOther: "放弃 {0} 个文件的所有更改？无法从这里撤销。",
+  filesCommitDiscardAlsoUnstaged: "其中 {0} 个文件未暂存的更改也会丢失。",
+  filesCommitDiscardConfirm: "放弃",
 };
 
 export default dict;

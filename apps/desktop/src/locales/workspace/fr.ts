@@ -164,6 +164,11 @@ const dict: Record<WorkspaceKey, string> = {
   filesModeEmptyChanges: "Choisissez un fichier dans la liste pour l'ouvrir",
   filesModeReloadFailed: "Impossible de recharger {0} depuis le disque : {1}",
   filesModeSaveFailed: "Impossible d'enregistrer {0} : {1}",
+  filesCommitDiscardTitle: "Abandonner les modifications",
+  filesCommitDiscardMsgOne: "Abandonner toutes les modifications de {0} fichier ? Impossible à annuler d'ici.",
+  filesCommitDiscardMsgOther: "Abandonner toutes les modifications de {0} fichiers ? Impossible à annuler d'ici.",
+  filesCommitDiscardAlsoUnstaged: "Les modifications non indexées de {0} d'entre eux sont perdues aussi.",
+  filesCommitDiscardConfirm: "Abandonner",
 };
 
 export default dict;
