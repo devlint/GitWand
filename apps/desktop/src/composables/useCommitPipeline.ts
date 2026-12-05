@@ -62,7 +62,7 @@ export interface CommitPipeline {
   secretsIgnore(patternId: string): Promise<void>;
   /** Call on repo/task switch and on staged-set change (the body of App's watcher). */
   onStagedSetChanged(): void;
-  /** Repo switch: forget the decision. */
+  /** Repo switch: forget the decision and cancel an attempt waiting on it (as Cancel does). */
   resetDecision(): void;
 }
 
@@ -239,6 +239,13 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
   }
 
   async function decide(d: ReviewDecision) {
+    // The attempt this modal was opened for is gone (a repo/task switch
+    // cancelled it, `resetDecision`): a decision clicked anyway must not be
+    // recorded, or the next commit would carry it unasked (D8).
+    if (!pending.cwd) {
+      showDecisionModal.value = false;
+      return;
+    }
     decision.value = d;
     showDecisionModal.value = false;
     await tracked(() => proceedIn(pending.cwd, pending.trailers));
@@ -312,6 +319,9 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
     secretsCommitAnyway,
     secretsIgnore,
     onStagedSetChanged,
-    resetDecision: () => { decision.value = null; },
+    resetDecision: () => {
+      decision.value = null;
+      decisionCancel();
+    },
   };
 }

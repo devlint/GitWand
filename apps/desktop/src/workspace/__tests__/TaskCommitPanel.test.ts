@@ -165,6 +165,7 @@ beforeEach(() => {
   vi.mocked(scanSecrets).mockClear();
   hoisted.ai.isGenerating.value = false;
   hoisted.ai.generatingCwd.value = null;
+  hoisted.ai.lastError.value = null;
   vi.mocked(hoisted.ai.generate).mockClear();
 });
 
@@ -344,6 +345,8 @@ describe("TaskCommitPanel", () => {
     expect(gitCommit).not.toHaveBeenCalled();
     const logs = useLogs().entries.value;
     expect(logs[logs.length - 1]).toMatchObject({ level: "error", message: tw("filesCommitBlockedNoSummary") });
+    // And said in the panel, not only in the log.
+    expect(q(".tcp__notice--error")!.textContent).toBe(tw("filesCommitBlockedNoSummary"));
   });
 
   it("commit_anyway_asks_the_agent_question_first", async () => {
@@ -389,6 +392,86 @@ describe("TaskCommitPanel", () => {
     expect(gitCommit).toHaveBeenCalledTimes(1);
     expect(commitBtn().disabled).toBe(true); // the draft was cleared: no summary now
     expect(commitBtn().title).toBe(tw("filesCommitBlockedNoSummary"));
+  });
+
+  it("a_failed_commit_says_why_in_the_panel_and_the_next_action_clears_it", async () => {
+    vi.mocked(gitCommit).mockRejectedValueOnce(new Error("pre-commit hook rejected the commit"));
+    await mount([e("a.ts", "staged"), e("b.ts", "unstaged")]);
+    await type(summary(), "fix");
+    commitBtn().click();
+    await settle();
+    const line = q(".tcp__notice--error")!;
+    expect(line.textContent).toBe("pre-commit hook rejected the commit");
+    expect(line.getAttribute("role")).toBe("alert");
+    const logs = useLogs().entries.value;
+    expect(logs[logs.length - 1]).toMatchObject({ level: "error", message: "pre-commit hook rejected the commit" });
+    // The draft stays for the retry.
+    expect(summary().value).toBe("fix");
+    btn("stage", q("[data-path='b.ts']")!)!.click();
+    await settle();
+    expect(q(".tcp__notice")).toBeNull();
+  });
+
+  it("a_failed_stage_says_why_in_the_panel", async () => {
+    vi.mocked(gitStage).mockRejectedValueOnce(new Error("index.lock exists"));
+    await mount([e("b.ts", "unstaged")]);
+    btn("stage", q("[data-path='b.ts']")!)!.click();
+    await settle();
+    expect(q(".tcp__notice--error")!.textContent).toBe("index.lock exists");
+  });
+
+  it("review_now_without_an_ai_provider_says_so_in_the_panel", async () => {
+    settings.value.commitReviewEnabled = true;
+    await mount([e("a.ts", "staged")]);
+    await type(summary(), "fix");
+    commitBtn().click();
+    (await lazyEl(".crdm-review-now")).click();
+    await settle();
+    expect(document.querySelector(".crdm-review-now")).toBeNull();
+    expect(q(".tcp__notice--error")!.textContent).toBe(en.errors.noAiProviderShort);
+    expect(gitCommit).not.toHaveBeenCalled();
+  });
+
+  it("a_clean_review_is_said_in_the_panel_and_goes_by_itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      settings.value.commitReviewEnabled = true;
+      await mount([e("a.ts", "staged")]);
+      // A run that completed with no finding (the AI itself is not under test).
+      (hoisted.review as CommitReviewResult).run = async () => true;
+      btn("review")!.click();
+      await settle();
+      const line = q(".tcp__notice--info")!;
+      expect(line.textContent).toBe(en.commitReview.summaryClean);
+      expect(line.getAttribute("role")).toBe("status");
+      vi.advanceTimersByTime(9000);
+      await settle(2);
+      expect(q(".tcp__notice")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stage_unstage_and_discard_are_off_while_a_commit_runs", async () => {
+    let release!: () => void;
+    vi.mocked(gitCommit).mockImplementationOnce(() => new Promise((r) => (release = () => r("h2"))));
+    await mount([e("a.ts", "staged"), e("b.ts", "unstaged")]);
+    await type(summary(), "fix");
+    const actions = () =>
+      ["stage", "unstage", "discard", "stage-all", "unstage-all", "discard-all"].flatMap((a) => [
+        ...host.querySelectorAll<HTMLButtonElement>(`[data-action="${a}"]`),
+      ]);
+    expect(actions().length).toBe(8);
+    expect(actions().every((b) => !b.disabled)).toBe(true);
+    commitBtn().click();
+    await settle();
+    expect(actions().every((b) => b.disabled)).toBe(true);
+    btn("stage", q("[data-path='b.ts']")!)!.click();
+    await settle();
+    expect(gitStage).not.toHaveBeenCalled();
+    release();
+    await settle();
+    expect(actions().every((b) => !b.disabled)).toBe(true);
   });
 
   it("resolves_the_review_gate_for_the_task_path_and_vouch_adds_the_trailer", async () => {
@@ -468,6 +551,6 @@ describe("TaskCommitPanel", () => {
     await mount([e("a.ts", "staged")]);
     btn("generate")!.click();
     await settle();
-    expect(q(".tcp__error")!.textContent).toBe("no provider");
+    expect(q(".tcp__notice--error")!.textContent).toBe("no provider");
   });
 });

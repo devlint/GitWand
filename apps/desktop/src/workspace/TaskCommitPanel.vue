@@ -8,7 +8,7 @@
  *
  * Lazy like FilesMode, its only importer: nothing here may reach the main chunk.
  */
-import { computed, defineAsyncComponent, inject, ref, toRef, watch } from "vue";
+import { computed, defineAsyncComponent, inject, onBeforeUnmount, ref, toRef, watch } from "vue";
 import type { RepoFileEntry } from "../composables/useGitRepo";
 import { useCommitPipeline } from "../composables/useCommitPipeline";
 import { useCommitMessage } from "../composables/useCommitMessage";
@@ -46,6 +46,26 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const { settings } = useSettings();
 const { pushLog } = useLogs();
+
+// ── The panel's own message line: the error log alone (Settings) is not where
+// someone committing looks. An error stays until the next action; an info
+// line (a clean review) goes by itself. Keyed by task, like the draft.
+const NOTICE_INFO_MS = 8000;
+const notice = ref<{ cwd: string; level: "error" | "info"; message: string } | null>(null);
+let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+function clearNotice() {
+  if (noticeTimer !== null) clearTimeout(noticeTimer);
+  noticeTimer = null;
+  notice.value = null;
+}
+function report(level: "error" | "info", message: string) {
+  pushLog(level, message);
+  clearNotice();
+  notice.value = { cwd: props.taskPath, level, message };
+  if (level === "info") noticeTimer = setTimeout(clearNotice, NOTICE_INFO_MS);
+}
+onBeforeUnmount(clearNotice);
+const shownNotice = computed(() => (notice.value?.cwd === props.taskPath ? notice.value : null));
 type Confirm = (o: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>;
 // No dialog provider: answer "no", so a gate never lets a commit through unasked.
 const askConfirm = inject<Confirm | null>("askConfirm", null) ?? (async () => false);
@@ -54,7 +74,7 @@ const taskPath = toRef(props, "taskPath");
 const taskCommit = useTaskCommit(taskPath, {
   refresh: () => emit("refresh"),
   confirm: askConfirm,
-  onError: (msg) => pushLog("error", msg),
+  onError: (msg) => report("error", msg),
 });
 
 const staged = computed(() => props.entries.filter((e) => e.section === "staged"));
@@ -94,7 +114,7 @@ function commitTask(cwd: string, trailers: string): Promise<boolean> {
   if (cwd !== props.taskPath) return Promise.resolve(false);
   const reason = readyBlocker();
   if (reason) {
-    pushLog("error", tw(BLOCKER_KEY[reason]));
+    report("error", tw(BLOCKER_KEY[reason]));
     return Promise.resolve(false);
   }
   return taskCommit.commit(trailers);
@@ -105,8 +125,8 @@ const pipeline = useCommitPipeline({
   stagedCount: () => staged.value.length,
   commit: commitTask,
   confirm: askConfirm,
-  onError: (msg) => pushLog("error", msg),
-  onReviewClean: () => pushLog("info", t("commitReview.summaryClean")),
+  onError: (msg) => report("error", msg),
+  onReviewClean: () => report("info", t("commitReview.summaryClean")),
   settings,
   locale,
   t,
@@ -122,12 +142,14 @@ watch(taskPath, () => pipeline.resetDecision());
 // ── Commit.
 /** From the click until the pipeline returns (the secrets scan, its confirm): no second request. */
 const requesting = ref(false);
+/** A commit attempt is under way (its questions, the gate, git): the index must hold still. */
+const attemptRunning = computed(() => taskCommit.committing.value || requesting.value || pipeline.busy.value);
 const blocker = computed<CommitBlocker>(() =>
   commitBlocker({
     staged: staged.value.length,
     conflicted: conflicted.value,
     summary: taskCommit.summary.value,
-    committing: taskCommit.committing.value || requesting.value || pipeline.busy.value,
+    committing: attemptRunning.value,
   }),
 );
 const blockerText = computed(() => (blocker.value ? tw(BLOCKER_KEY[blocker.value]) : ""));
@@ -144,6 +166,7 @@ async function agentWorkingAccepted(): Promise<boolean> {
 
 async function onCommit() {
   if (blocker.value) return;
+  clearNotice();
   requesting.value = true;
   try {
     if (!(await agentWorkingAccepted())) return;
@@ -155,6 +178,7 @@ async function onCommit() {
 
 /** The findings modal's "Commit anyway": the same agent question as the button (declined: the modal stays). */
 async function onSecretsCommitAnyway() {
+  clearNotice();
   if (!(await agentWorkingAccepted())) return;
   pipeline.secretsCommitAnyway();
 }
@@ -174,14 +198,11 @@ const { activePreset } = useAiPromptPresets(() => props.taskPath);
 const generating = computed(
   () => commitMessage.isGenerating.value && commitMessage.generatingCwd.value === props.taskPath,
 );
-/** The last generation's error, with the task it was for. */
-const aiError = ref<{ cwd: string; message: string } | null>(null);
-const aiErrorText = computed(() => (aiError.value?.cwd === props.taskPath ? aiError.value.message : ""));
 
 async function onGenerate() {
   if (generating.value) return;
   const cwd = props.taskPath;
-  aiError.value = null;
+  clearNotice();
   try {
     const msg = await commitMessage.generate(cwd, {
       locale: getTemplateLang("commit", cwd),
@@ -192,7 +213,11 @@ async function onGenerate() {
     if (settings.value.commitSignature !== false) body = body ? `${body}\n\n${COMMIT_SIGNATURE}` : COMMIT_SIGNATURE;
     setTaskDraftMessage(cwd, summary.trim(), body);
   } catch (err) {
-    aiError.value = { cwd, message: commitMessage.lastError.value ?? (err instanceof Error ? err.message : String(err)) };
+    const message = commitMessage.lastError.value ?? (err instanceof Error ? err.message : String(err));
+    // The answer may come after a switch: the line belongs to the task it was asked for.
+    pushLog("error", message);
+    clearNotice();
+    notice.value = { cwd, level: "error", message };
   }
 }
 
@@ -216,7 +241,20 @@ const folder = (path: string) => {
 };
 
 function discard(sectionKey: "staged" | "changes", paths: string[]) {
+  clearNotice();
   void taskCommit.discard(props.entries, sectionKey, paths);
+}
+function stage(paths: string[]) {
+  clearNotice();
+  void taskCommit.stage(paths);
+}
+function unstage(paths: string[]) {
+  clearNotice();
+  void taskCommit.unstage(paths);
+}
+function reviewStaged() {
+  clearNotice();
+  void pipeline.reviewStaged();
 }
 
 // ── Modals.
@@ -267,19 +305,22 @@ const reviewBadgeTooltip = computed(() => {
                 type="button"
                 class="tcp__btn"
                 data-action="unstage-all"
-                @click="taskCommit.unstage(staged.map((e) => e.path))"
+                :disabled="attemptRunning"
+                @click="unstage(staged.map((e) => e.path))"
               >{{ tw("filesCommitUnstageAll") }}</button>
               <button
                 v-else
                 type="button"
                 class="tcp__btn"
                 data-action="stage-all"
-                @click="taskCommit.stage(changes.map((e) => e.path))"
+                :disabled="attemptRunning"
+                @click="stage(changes.map((e) => e.path))"
               >{{ tw("filesCommitStageAll") }}</button>
               <button
                 type="button"
                 class="tcp__btn tcp__btn--danger"
                 data-action="discard-all"
+                :disabled="attemptRunning"
                 @click="discard(section, (section === 'staged' ? staged : changes).map((e) => e.path))"
               >{{ tw("filesCommitDiscardAll") }}</button>
             </div>
@@ -300,6 +341,7 @@ const reviewBadgeTooltip = computed(() => {
                     type="button"
                     class="tcp__icon"
                     data-action="discard"
+                    :disabled="attemptRunning"
                     :aria-label="tw('filesCommitDiscard', e.path)"
                     :title="tw('filesCommitDiscard', e.path)"
                     @click="discard(section, [e.path])"
@@ -309,18 +351,20 @@ const reviewBadgeTooltip = computed(() => {
                     type="button"
                     class="tcp__icon"
                     data-action="unstage"
+                    :disabled="attemptRunning"
                     :aria-label="tw('filesCommitUnstage', e.path)"
                     :title="tw('filesCommitUnstage', e.path)"
-                    @click="taskCommit.unstage([e.path])"
+                    @click="unstage([e.path])"
                   >−</button>
                   <button
                     v-else
                     type="button"
                     class="tcp__icon"
                     data-action="stage"
+                    :disabled="attemptRunning"
                     :aria-label="tw('filesCommitStage', e.path)"
                     :title="tw('filesCommitStage', e.path)"
-                    @click="taskCommit.stage([e.path])"
+                    @click="stage([e.path])"
                   >+</button>
                 </span>
               </li>
@@ -348,7 +392,12 @@ const reviewBadgeTooltip = computed(() => {
           :readonly="taskCommit.committing.value"
           @keydown="onMessageKeydown"
         />
-        <p v-if="aiErrorText" class="tcp__error" role="alert">{{ aiErrorText }}</p>
+        <p
+          v-if="shownNotice"
+          class="tcp__notice"
+          :class="`tcp__notice--${shownNotice.level}`"
+          :role="shownNotice.level === 'error' ? 'alert' : 'status'"
+        >{{ shownNotice.message }}</p>
         <div class="tcp__actions">
           <button
             v-if="secretsScanner.activeFindings.value.length > 0"
@@ -365,7 +414,7 @@ const reviewBadgeTooltip = computed(() => {
             class="tcp__btn"
             data-action="review"
             :disabled="commitReview.running.value"
-            @click="pipeline.reviewStaged()"
+            @click="reviewStaged"
           >{{
             commitReview.running.value
               ? t("commitReview.reviewButtonRunning", commitReview.progress.value.done, commitReview.progress.value.total)
@@ -462,11 +511,13 @@ const reviewBadgeTooltip = computed(() => {
 .tcp__row:hover .tcp__row-actions, .tcp__row:focus-within .tcp__row-actions, .tcp__row-actions:has(:focus-visible) { opacity: 1; }
 .tcp__icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); }
 .tcp__icon:hover { background: var(--color-bg-secondary); color: var(--color-text); }
+.tcp__icon:disabled { opacity: 0.4; cursor: default; }
 .tcp__form { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--color-border); }
 .tcp__summary, .tcp__description { width: 100%; box-sizing: border-box; padding: var(--space-1) var(--space-2); font: inherit; color: var(--color-text); background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .tcp__description { resize: vertical; min-height: 48px; }
 .tcp__summary[readonly], .tcp__description[readonly] { opacity: 0.6; }
-.tcp__error { margin: 0; color: var(--color-danger, var(--color-text)); }
+.tcp__notice { margin: 0; color: var(--color-text-muted); }
+.tcp__notice--error { color: var(--color-danger, var(--color-text)); }
 .tcp__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
 .tcp__btn { padding: 2px var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: transparent; color: var(--color-text); font-size: var(--font-size-xs); white-space: nowrap; }
 .tcp__btn:disabled { opacity: 0.5; cursor: default; }

@@ -93,6 +93,9 @@ export function setTaskDraftMessage(path: string, summary: string, description: 
   d.description.value = description;
 }
 
+/** How many paths a discard confirmation lists before "and N more". */
+const DISCARD_NAMES_SHOWN = 5;
+
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -147,7 +150,18 @@ export function useTaskCommit(
     const targets = selectDiscardEntries(entries, sectionKey, paths);
     const summary = summarizeDiscard(entries, sectionKey, paths);
     if (!summary || !targets.length) return false;
+    const plan = planDiscard(targets);
     let text = twCount(summary.fileCount, "filesCommitDiscardMsgOne", "filesCommitDiscardMsgOther");
+    // Name what goes (the first few), and say which files leave the disk for good.
+    const names = [...new Set(targets.map((e) => e.path))];
+    const shown = names.slice(0, DISCARD_NAMES_SHOWN).join(", ");
+    text +=
+      names.length > DISCARD_NAMES_SHOWN
+        ? ` ${tw("filesCommitDiscardListMore", shown, names.length - DISCARD_NAMES_SHOWN)}`
+        : ` ${tw("filesCommitDiscardList", shown)}`;
+    if (plan.clean.length > 0) {
+      text += ` ${twCount(plan.clean.length, "filesCommitDiscardDeletesOne", "filesCommitDiscardDeletesOther")}`;
+    }
     // Discarding a staged entry restores the file from HEAD: its unstaged edits go too.
     if (summary.alsoUnstagedCount > 0) {
       text += ` ${tw("filesCommitDiscardAlsoUnstaged", summary.alsoUnstagedCount)}`;
@@ -161,7 +175,6 @@ export function useTaskCommit(
     if (!ok) return false;
 
     const cwd = taskPath.value;
-    const plan = planDiscard(targets);
     // No undo toast here: the one the classic interface shows lives in App.vue's
     // tree, which the workspace shell does not mount, so the offer would never show.
     const snapshots = settings.value.snapshotsEnabled;

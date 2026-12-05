@@ -211,6 +211,26 @@ describe("discard", () => {
     expect(arg.message).toContain(tw("filesCommitDiscardAlsoUnstaged", 1));
   });
 
+  it("names the files that go and says which new ones leave the disk", async () => {
+    const { tc, confirm } = make();
+    const entries = [entry("src/m.ts", "unstaged"), entry("t.ts", "untracked", "added")];
+    await tc.discard(entries, "changes", ["src/m.ts", "t.ts"]);
+    const arg = (confirm.mock.calls as unknown as Array<[{ message: string }]>)[0][0];
+    expect(arg.message).toBe(
+      `${tw("filesCommitDiscardMsgOther", 2)} ${tw("filesCommitDiscardList", "src/m.ts, t.ts")} ${tw("filesCommitDiscardDeletesOne", 1)}`,
+    );
+  });
+
+  it("lists the first five files, then how many more, and says nothing of the disk for tracked files", async () => {
+    const { tc, confirm } = make();
+    const paths = ["a", "b", "c", "d", "e", "f", "g"].map((n) => `${n}.ts`);
+    await tc.discard(paths.map((p) => entry(p, "unstaged")), "changes", paths);
+    const arg = (confirm.mock.calls as unknown as Array<[{ message: string }]>)[0][0];
+    expect(arg.message).toBe(
+      `${tw("filesCommitDiscardMsgOther", 7)} ${tw("filesCommitDiscardListMore", "a.ts, b.ts, c.ts, d.ts, e.ts", 2)}`,
+    );
+  });
+
   it("reports a failed step and still refreshes", async () => {
     const { gitUnstage } = await import("../../utils/backend");
     vi.mocked(gitUnstage).mockRejectedValueOnce(new Error("boom"));

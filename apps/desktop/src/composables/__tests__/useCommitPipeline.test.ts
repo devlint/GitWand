@@ -169,6 +169,26 @@ describe("useCommitPipeline", () => {
     expect(pipeline.decision.value).toBe("vouched");
   });
 
+  it("a repo switch cancels an attempt waiting on its decision: nothing recorded for the next repo", async () => {
+    const { pipeline, commit, cwd } = setup({ review: fakeReview({ enabled: true }) });
+    await pipeline.request("");
+    expect(pipeline.showDecisionModal.value).toBe(true);
+    cwd.value = "/repo/b";
+    pipeline.resetDecision();
+    expect(pipeline.showDecisionModal.value).toBe(false);
+    // A Vouch that still lands (the click raced the switch) records nothing.
+    await pipeline.decisionVouch();
+    expect(commit).not.toHaveBeenCalled();
+    expect(pipeline.decision.value).toBeNull();
+    // The next commit in the new repo asks again, and commits there.
+    await pipeline.request("");
+    expect(pipeline.showDecisionModal.value).toBe(true);
+    await pipeline.decisionSkip();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit.mock.calls[0][0]).toBe("/repo/b");
+    expect(commit.mock.calls[0][1]).toContain("GitWand-Review: skipped");
+  });
+
   it("clears the review state once after a successful commit", async () => {
     const { pipeline, review } = setup();
     await pipeline.request("");
