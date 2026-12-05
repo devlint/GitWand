@@ -6,6 +6,7 @@ import {
   applyRecord,
   agentFromApp,
   readOsc,
+  readOscRecord,
   TITLE_CLEAR_AFTER_MS,
   type OscRecords,
   applyTitle,
@@ -188,6 +189,20 @@ describe("agentStatus", () => {
       expect(applyOsc(working, { status: "yourTurn" }, late)).toBe(working);
       const turn = at("yourTurn");
       expect(applyOsc(turn, { status: "idle" }, late)).toBe(turn);
+    });
+    it("applyOsc with release ends the OSC claim, the status following the null-reading rule", () => {
+      const blocked: StatusState = { status: "blocked", statusSource: "osc", statusSince: 1, hooked: false, osc: true };
+      expect(applyOsc(blocked, { status: null }, 5, true)).toEqual({ status: "working", statusSource: "osc", statusSince: 5, hooked: false, osc: false });
+      const turn: StatusState = { status: "yourTurn", statusSource: "osc", statusSince: 1, hooked: false, osc: true };
+      expect(applyOsc(turn, { status: null }, 5, true)).toEqual({ ...turn, osc: false });
+      const hookedOsc: StatusState = { ...at("yourTurn"), osc: true };
+      expect(applyOsc(hookedOsc, { status: null }, late, true)).toEqual({ ...hookedOsc, osc: false });
+      expect(applyOsc(hookedBlocked, { status: null }, late, true)).toMatchObject({ status: "working", hooked: true, osc: false });
+    });
+    it("readOscRecord reads one record alone", () => {
+      expect(readOscRecord(rec("blocked", "a", "Trust?"))).toEqual({ status: "blocked", message: "Trust?" });
+      expect(readOscRecord(rec("done", "a"))).toEqual({ status: "yourTurn" });
+      expect(readOscRecord(rec("clear", "a"))).toEqual({ status: null });
     });
     it("a title never overrides an OSC-owned tab", () => {
       const s: StatusState = { ...S0, status: "working", statusSource: "osc", osc: true };

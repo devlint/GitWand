@@ -10,6 +10,7 @@ import {
   applyTitle,
   createDeduper,
   readOsc,
+  readOscRecord,
   readTitle,
   type AgentHookEvent,
   type AgentStatus,
@@ -50,6 +51,8 @@ const pending = new Map<number, { ev: AgentHookEvent; at: number }>();
 let lastTitle = new WeakMap<TerminalTab, string>();
 // The OSC 7501 records per tab, by id, kept here for the same reason.
 let oscRecords = new WeakMap<TerminalTab, OscRecords>();
+// The tabs OSC 7501 has spoken for (StatusState.osc), kept here for the same reason.
+let oscTabs = new WeakSet<TerminalTab>();
 let retryTimer: ReturnType<typeof setInterval> | null = null;
 let started: Promise<void> | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -72,7 +75,7 @@ function emit(change: StatusChange): void {
 }
 
 function stateOf(tab: TerminalTab): StatusState {
-  return { status: tab.status, statusSource: tab.statusSource, statusSince: tab.statusSince, hooked: tab.hooked, osc: tab.osc };
+  return { status: tab.status, statusSource: tab.statusSource, statusSince: tab.statusSince, hooked: tab.hooked, osc: oscTabs.has(tab) };
 }
 
 function commit(
@@ -88,7 +91,8 @@ function commit(
   tab.statusSource = next.statusSource;
   tab.statusSince = next.statusSince;
   tab.hooked = next.hooked;
-  tab.osc = next.osc;
+  if (next.osc) oscTabs.add(tab);
+  else oscTabs.delete(tab);
   emit(message === undefined ? { scope, tab, prev, event, source } : { scope, tab, prev, event, source, message });
 }
 
@@ -161,10 +165,20 @@ export function applyOscToTab(scope: string, tabId: number, r: ProgramStatusReco
     oscRecords.set(tab, records);
   }
   applyRecord(records, r);
-  const reading = readOsc(records);
   const cur = stateOf(tab);
-  const next = applyOsc(cur, reading, now);
-  if (next !== cur) commit(scope, tab, next, null, "osc", reading.message);
+  // A hooked tab goes by the incoming record alone: records stored while the
+  // hooks ruled may be stale. They are still kept, for when hooks stop.
+  const reading = cur.hooked ? readOscRecord(r) : readOsc(records);
+  const release = r.state === "clear" && r.id === "" && records.size === 0;
+  const next = applyOsc(cur, reading, now, release);
+  if (next === cur) return;
+  if (next.status === cur.status && next.statusSource === cur.statusSource && next.hooked === cur.hooked) {
+    // Only the OSC claim changed (released, or taken again): nothing to tell listeners.
+    if (next.osc) oscTabs.add(tab);
+    else oscTabs.delete(tab);
+    return;
+  }
+  commit(scope, tab, next, null, "osc", reading.message);
 }
 
 /**
@@ -203,5 +217,6 @@ export function __resetAgentStatusForTests(): void {
   listeners.clear();
   lastTitle = new WeakMap();
   oscRecords = new WeakMap();
+  oscTabs = new WeakSet();
   dedupe = createDeduper(250);
 }

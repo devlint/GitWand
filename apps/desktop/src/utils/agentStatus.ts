@@ -29,7 +29,7 @@ export interface StatusState {
   statusSince: number;
   /** A hook has spoken for this tab: titles may only clear, never set. */
   hooked: boolean;
-  /** OSC 7501 has spoken for this tab: titles no longer drive it. Never reset; exit ends it. */
+  /** OSC 7501 has spoken for this tab: titles no longer drive it. A clear without id that empties the records ends it, as does exit. */
   osc: boolean;
 }
 
@@ -174,25 +174,40 @@ export function readOsc(records: OscRecords): OscReading {
   return best.msg ? { status: best.status, message: best.msg } : { status: best.status };
 }
 
-export function applyOsc(s: StatusState, reading: OscReading, now: number): StatusState {
+/** The reading of one record alone: what a hooked tab goes by (stored records may be stale). */
+export function readOscRecord(r: ProgramStatusRecord): OscReading {
+  if (r.state === "clear") return { status: null };
+  const status = OSC_STATUS[r.state];
+  return r.msg ? { status, message: r.msg } : { status };
+}
+
+/**
+ * `release`: a clear without id emptied the records, so OSC no longer speaks
+ * for the tab (titles may set a status again); the status itself follows the
+ * null-reading rule.
+ */
+export function applyOsc(s: StatusState, reading: OscReading, now: number, release = false): StatusState {
   if (s.status === "exited") return s;
+  const osc = !release;
   if (s.hooked) {
     // Hooks own the states; an agent's own report may only resume or clear a
     // blocked or working tab, once the hook status settled.
-    if (s.statusSource !== "hook" || now - s.statusSince <= TITLE_CLEAR_AFTER_MS) return s;
-    if (s.status === "blocked" && (reading.status === "working" || reading.status === null)) {
-      return set(s, "working", "osc", now, true, true);
+    if (s.statusSource === "hook" && now - s.statusSince > TITLE_CLEAR_AFTER_MS) {
+      if (s.status === "blocked" && (reading.status === "working" || reading.status === null)) {
+        return set(s, "working", "osc", now, true, osc);
+      }
+      if ((s.status === "blocked" || s.status === "working") && reading.status === "idle") {
+        return set(s, "idle", "osc", now, true, osc);
+      }
     }
-    if ((s.status === "blocked" || s.status === "working") && reading.status === "idle") {
-      return set(s, "idle", "osc", now, true, true);
-    }
-    return s;
+    return release ? set(s, s.status, s.statusSource, s.statusSince, true, false) : s;
   }
   if (reading.status === null) {
     // The OSC record that blocked the agent is gone: it is working again.
-    return s.status === "blocked" && s.statusSource === "osc" ? set(s, "working", "osc", now, false, true) : s;
+    if (s.status === "blocked" && s.statusSource === "osc") return set(s, "working", "osc", now, false, osc);
+    return release ? set(s, s.status, s.statusSource, s.statusSince, false, false) : s;
   }
-  return set(s, reading.status, "osc", now, false, true);
+  return set(s, reading.status, "osc", now, false, osc);
 }
 
 export function agentFromApp(app: string | undefined): AgentType | null {
