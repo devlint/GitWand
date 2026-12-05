@@ -3,7 +3,7 @@
 // the tray menu (macOS, Windows) listing what waits and what works. Imported by
 // WorkspaceBody (a lazy chunk), never by the main chunk.
 import { effect, stop as stopEffect } from "vue";
-import { onStatusChange } from "../composables/useAgentStatus";
+import { onStatusChange, type StatusChange } from "../composables/useAgentStatus";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import { onTrayEvent, traySetTasks, type TrayEvent, type TrayLabels, type TrayTask } from "../utils/backend-agent";
 import { firstLine } from "../utils/agentPermissions";
@@ -33,6 +33,19 @@ export interface AgentNotificationDeps {
   onSettings(): void;
 }
 
+/**
+ * The body of a "blocked" notification: the first line of what the agent said,
+ * at most 200 characters (a PermissionRequest's message is "<tool>: <summary>",
+ * maybe 500 chars over several lines), else the generic text.
+ */
+function blockedBody(c: StatusChange): string {
+  let message: string | undefined;
+  if (c.source === "osc") message = c.message ? firstLine(c.message).trim().slice(0, 200) : undefined;
+  else if (c.event?.event === "PermissionRequest" && c.event.message) message = firstLine(c.event.message);
+  else message = c.event?.message;
+  return message || tw("notify.blockedBody");
+}
+
 /** Starts the notifications and the tray; returns the stop function. */
 export function startAgentNotifications(deps: AgentNotificationDeps): () => void {
   // One flag per tab for the current waiting episode; it dies with the tab.
@@ -56,18 +69,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     const label = deps.label(c.scope);
     if (label === null) return;
     notified.set(c.tab, true);
-    // A PermissionRequest's message is "<tool>: <summary>", maybe 500 chars
-    // over several lines: a notification shows its first line.
-    // An OSC record's message is cut the same way.
-    const message =
-      c.source === "osc"
-        ? c.message
-          ? firstLine(c.message).trim().slice(0, 200)
-          : undefined
-        : c.event?.event === "PermissionRequest" && c.event.message
-          ? firstLine(c.event.message)
-          : c.event?.message;
-    const body = kind === "blocked" ? message || tw("notify.blockedBody") : tw("notify.yourTurnBody");
+    const body = kind === "blocked" ? blockedBody(c) : tw("notify.yourTurnBody");
     deps.notify(tw(kind === "blocked" ? "notify.blocked" : "notify.yourTurn", label), body);
   });
 
