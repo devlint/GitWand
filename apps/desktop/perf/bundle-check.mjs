@@ -213,8 +213,8 @@ const BUDGETS = {
   //   headroom left; ask again beyond it.
   //   2026-12-05 (v4 OSC 7501 status source) 5058 KB — parser and status
   //   rules in the terminal chunk, status.fromOsc in five workspace
-  //   dictionaries; measured 5058, raised to it (pending the maintainer's
-  //   approval).
+  //   dictionaries; measured 5058, raised to it with the maintainer's
+  //   approval.
   //
   // Kept at 5058. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
