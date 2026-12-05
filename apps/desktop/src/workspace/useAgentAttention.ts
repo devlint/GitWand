@@ -36,11 +36,11 @@ export interface AgentNotificationDeps {
 }
 
 /**
- * The first line of an agent's OSC message as plain text: a lone CR ends it
- * too, invisible and control characters go, then trimmed, at most 200 characters.
+ * The first line of an agent's OSC message as plain text: a lone CR, U+2028
+ * or U+2029 ends it too, invisible and control characters go, then trimmed, at most 200 characters.
  */
 function oscLine(msg: string): string {
-  return stripHidden(msg.split(/\r\n|\r|\n/, 1)[0] ?? "")
+  return stripHidden(msg.split(/\r\n|[\r\n\u2028\u2029]/, 1)[0] ?? "")
     .trim()
     .slice(0, 200);
 }

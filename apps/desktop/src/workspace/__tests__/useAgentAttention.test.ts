@@ -111,6 +111,12 @@ describe("startAgentNotifications", () => {
     expect(notify.mock.lastCall![1]).toBe("abcdef");
     oscChange(tab("working"), "blocked", "shown\rhidden over it");
     expect(notify.mock.lastCall![1]).toBe("shown");
+    oscChange(tab("working"), "blocked", "a\u2028b");
+    expect(notify.mock.lastCall![1]).toBe("a");
+    oscChange(tab("working"), "blocked", "a\u2029b");
+    expect(notify.mock.lastCall![1]).toBe("a");
+    oscChange(tab("working"), "blocked", "x\u061Cy\u180Ez");
+    expect(notify.mock.lastCall![1]).toBe("xyz");
   });
 
   it("OSC notifications for a tab are at most one per 10 s; hook ones are not limited", () => {

@@ -262,8 +262,10 @@ describe("useAgentStatus", () => {
       applyOscToTab("/r", tab.id, { state: "clear", id: "" });
       expect(tab).toMatchObject({ status: "yourTurn", statusSource: "osc" });
       expect(changes).toHaveLength(1); // releasing the claim alone is no status change
-      // A new record with the same status claims the tab again.
-      applyOscToTab("/r", tab.id, { state: "done", id: "" });
+      // A new record with the same status claims the tab again, from now.
+      applyOscToTab("/r", tab.id, { state: "done", id: "" }, 99_000);
+      expect(tab.statusSince).toBe(99_000);
+      expect(changes).toHaveLength(1);
       applyTitleToTab("/r", tab.id, "⠋ x");
       expect(tab).toMatchObject({ status: "yourTurn", statusSource: "osc" });
       applyTitleToTab("/r", tab.id, "Claude Code");

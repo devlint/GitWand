@@ -173,7 +173,10 @@ export function applyOscToTab(scope: string, tabId: number, r: ProgramStatusReco
   const next = applyOsc(cur, reading, now, release);
   if (next === cur) return;
   if (next.status === cur.status && next.statusSource === cur.statusSource && next.hooked === cur.hooked) {
-    // Only the OSC claim changed (released, or taken again): nothing to tell listeners.
+    // Only the OSC claim changed (released, or taken again, from now): the
+    // state is written but not emitted, since the status did not change (an
+    // emitted change could notify again for the same waiting state).
+    tab.statusSince = next.statusSince;
     if (next.osc) oscTabs.add(tab);
     else oscTabs.delete(tab);
     return;

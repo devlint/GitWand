@@ -63,8 +63,12 @@ export function notificationLine(info: PermissionRequestInfo): string {
  */
 const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
-/** Zero-width characters, word joiner, BOM, DEL and the C1 controls: invisible, so dropped from plain text. */
-const INVISIBLE = /[\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/g;
+/**
+ * Zero-width characters, word joiner, BOM, DEL, the C1 controls, the Arabic
+ * letter mark, the Mongolian vowel separator and the line / paragraph
+ * separators: invisible (or line-breaking), so dropped from plain text.
+ */
+const INVISIBLE = /[\u007F-\u009F\u061C\u180E\u200B-\u200D\u2028\u2029\u2060\uFEFF]/g;
 
 /** The text without what `HIDDEN` and `INVISIBLE` match: for plain text that cannot show escapes (a notification). */
 export function stripHidden(text: string): string {
