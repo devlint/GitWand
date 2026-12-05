@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Claude Code without hooks keeps its status.** A Claude Code that gets an answer to the probe (v2.1.295+) drops the glyph from its window title, which the title fallback read; its records now give working, blocked and your turn instead. With hooks on, the hooks still decide and the records can only clear a stale state, as the title did.
   - **Not there yet:** an agent that quits without clearing its status (Claude Code does) leaves the last one on a shell tab until another agent or title speaks; opencode never reports "your turn" (it goes back to idle); inside tmux Claude Code probes tmux, not GitWand, so the title stays the source there.
 
+- **Commit from Files mode in the workspace preview.** Files mode has a Commit section: stage, unstage, discard and commit a task's work, behind the classic commit's gates.
+  - **Staged and Changes lists** with per-file and per-section stage, unstage and discard. Every discard asks first and names the files and what is dropped (the deletion of an untracked file, the unstaged part of a partly staged one); snapshots follow the existing setting.
+  - **Message.** Summary and description, with the AI message; Commit or `Cmd/Ctrl+Enter`. The draft follows the task and survives switching tasks and modes until the app closes. Errors show inline, and Commit says why it is disabled (nothing staged, no summary, a commit running, conflicts).
+  - **Same gates as the classic commit.** The secrets scan, "Commit anyway" decided by the task's own `.gitwandrc`, Commit Review and the vouch or review trailer now run through one shared pipeline (`useCommitPipeline`) used by both interfaces. Review findings open their file in Files; "Fix with agent" is hidden there.
+  - **An agent working in the task.** Commit asks first, since the agent's next changes will not be in the commit; it does not block.
+  - **Not there yet:** hunk and line staging, amend, the Conventional Commits picker, templates, `#` issue references, trailers, push, "Fix with agent" to the task's agent, the worktree's identity through the main repository, an undo toast after a workspace discard, opening a row on its Uncommitted diff.
+
 ### Changed
 
 - **A terminal tab keeps what it received while its repository is not shown.** Output that arrived while you were in another repository tab is shown when you come back (the last 4 Mi characters of each tab), instead of being lost.
