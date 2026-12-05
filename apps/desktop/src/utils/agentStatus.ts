@@ -1,5 +1,5 @@
 import type { AgentType } from "../composables/useTerminalSessions";
-import type { ProgramStatusRecord } from "./vt/programStatus";
+import type { ProgramState, ProgramStatusRecord } from "./vt/programStatus";
 
 export type AgentStatus = "working" | "blocked" | "yourTurn" | "idle" | "exited" | "unknown";
 export type StatusSource = "hook" | "osc" | "title" | "process";
@@ -154,13 +154,20 @@ const OSC_STRENGTH: Record<"blocked" | "working" | "yourTurn" | "idle", number> 
   idle: 0,
 };
 
-/** The strongest live record decides: blocked > working > yourTurn > idle. */
+const OSC_STATUS: Record<Exclude<ProgramState, "clear">, "working" | "blocked" | "yourTurn" | "idle"> = {
+  working: "working",
+  blocked: "blocked",
+  done: "yourTurn",
+  error: "yourTurn",
+  idle: "idle",
+};
+
+/** The strongest live record decides: blocked > working > yourTurn > idle. A tie keeps the first record in Map insertion order (a replaced id keeps its position). */
 export function readOsc(records: OscRecords): OscReading {
   let best: { status: keyof typeof OSC_STRENGTH; msg?: string } | null = null;
   for (const r of records.values()) {
     if (r.state === "clear") continue;
-    const status =
-      r.state === "done" || r.state === "error" ? "yourTurn" : (r.state as "blocked" | "working" | "idle");
+    const status = OSC_STATUS[r.state];
     if (best === null || OSC_STRENGTH[status] > OSC_STRENGTH[best.status]) best = { status, msg: r.msg };
   }
   if (best === null) return { status: null };
@@ -182,8 +189,8 @@ export function applyOsc(s: StatusState, reading: OscReading, now: number): Stat
     return s;
   }
   if (reading.status === null) {
-    // The record that blocked the agent is gone: it is working again.
-    return s.status === "blocked" ? set(s, "working", "osc", now, false, true) : s;
+    // The OSC record that blocked the agent is gone: it is working again.
+    return s.status === "blocked" && s.statusSource === "osc" ? set(s, "working", "osc", now, false, true) : s;
   }
   return set(s, reading.status, "osc", now, false, true);
 }

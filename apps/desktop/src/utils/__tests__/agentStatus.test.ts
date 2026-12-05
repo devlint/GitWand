@@ -134,17 +134,6 @@ describe("agentStatus", () => {
     for (let i = 0; i < 50; i++) keep({ ...ev("Stop"), sessionId: i }, i * 300);
     expect(keep.size()).toBe(1);
   });
-});
-
-describe("tabMark", () => {
-  it("marks only the states that need one", () => {
-    expect(tabMark("idle")).toBeNull();
-    expect(tabMark("unknown")).toBeNull();
-    expect(tabMark("blocked")).toBe("blocked");
-    expect(tabMark("yourTurn")).toBe("yourTurn");
-    expect(tabMark("working")).toBe("working");
-    expect(tabMark("exited")).toBe("exited");
-  });
 
   describe("OSC 7501", () => {
     const rec = (state: ProgramStatusRecord["state"], id: string, msg?: string): ProgramStatusRecord => ({ state, id, ...(msg !== undefined ? { msg } : {}) });
@@ -181,6 +170,8 @@ describe("tabMark", () => {
       expect(applyOsc(blocked, { status: null }, 5)).toMatchObject({ status: "working", statusSource: "osc" });
       const turn: StatusState = { status: "yourTurn", statusSource: "osc", statusSince: 1, hooked: false, osc: true };
       expect(applyOsc(turn, { status: null }, 5)).toBe(turn);
+      const fromTitle: StatusState = { status: "blocked", statusSource: "title", statusSince: 1, hooked: false, osc: false };
+      expect(applyOsc(fromTitle, { status: null }, 5)).toBe(fromTitle);
       const gone: StatusState = { status: "exited", statusSource: "process", statusSince: 1, hooked: false, osc: false };
       expect(applyOsc(gone, { status: "working" }, 5)).toBe(gone);
     });
@@ -210,5 +201,16 @@ describe("tabMark", () => {
       expect(agentFromApp("gemini")).toBeNull();
       expect(agentFromApp(undefined)).toBeNull();
     });
+  });
+});
+
+describe("tabMark", () => {
+  it("marks only the states that need one", () => {
+    expect(tabMark("idle")).toBeNull();
+    expect(tabMark("unknown")).toBeNull();
+    expect(tabMark("blocked")).toBe("blocked");
+    expect(tabMark("yourTurn")).toBe("yourTurn");
+    expect(tabMark("working")).toBe("working");
+    expect(tabMark("exited")).toBe("exited");
   });
 });
