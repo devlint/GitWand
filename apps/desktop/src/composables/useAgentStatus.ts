@@ -25,7 +25,8 @@ export interface StatusChange {
   tab: TerminalTab;
   prev: AgentStatus;
   /**
-   * The hook event behind the change; null when a title caused it. A process
+   * The hook event behind the change; null when a title, an OSC record or an
+   * answer from GitWand caused it. A process
    * exit is not emitted (the store writes it directly): read `alive`/`status`
    * reactively.
    */

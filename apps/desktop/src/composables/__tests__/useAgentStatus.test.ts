@@ -213,6 +213,21 @@ describe("useAgentStatus", () => {
       expect(changes[0]).toMatchObject({ source: "hook", message: "ok?" });
     });
 
+    it("a record ignored on a freshly hooked tab is still stored", () => {
+      handleHookEvent({ sessionId: 42, event: "PermissionRequest", toolName: "Bash" }, 10_000);
+      applyOscToTab("/r", tab.id, { state: "idle", id: "a" }, 10_100);
+      expect(tab).toMatchObject({ status: "blocked", statusSource: "hook" });
+      expect(changes).toHaveLength(1);
+      // Past the window, an unrelated clear reads the stored idle record, not none.
+      applyOscToTab("/r", tab.id, { state: "clear", id: "zz" }, 20_000);
+      expect(tab).toMatchObject({ status: "idle", statusSource: "osc" });
+    });
+
+    it("an unknown tab id does nothing", () => {
+      expect(() => applyOscToTab("/r", 9999, { state: "blocked", id: "" })).not.toThrow();
+      expect(changes).toHaveLength(0);
+    });
+
     it("the reset clears the record sets", () => {
       applyOscToTab("/r", tab.id, { state: "blocked", id: "a" });
       __resetAgentStatusForTests();
