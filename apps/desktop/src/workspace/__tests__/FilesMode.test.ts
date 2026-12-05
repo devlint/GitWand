@@ -27,7 +27,17 @@ const state = {
   },
 };
 
-vi.mock("../../utils/backend", () => ({
+vi.mock("../../utils/backend", async (importOriginal) => ({
+  // The commit section (TaskCommitPanel) pulls the AI and review modules in:
+  // the rest of the backend is the real one, outside Tauri.
+  ...(await importOriginal<typeof import("../../utils/backend")>()),
+  isTauri: () => false,
+  detectClaudeCli: vi.fn(async () => ({ found: false, logged_in: false })),
+  scanSecrets: vi.fn(async () => []),
+  readGitwandrc: vi.fn(async () => ""),
+  gitExec: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
+  gitStage: vi.fn(async () => {}),
+  gitUnstage: vi.fn(async () => {}),
   readFile: vi.fn(async (_cwd: string, path: string) => {
     const c = disk[path];
     if (c === undefined) throw new Error(`no such file: ${path}`);
@@ -1255,4 +1265,62 @@ describe("FilesMode", () => {
     expect(after.find((b) => b.title === en.files.toolbarUndo)!.disabled, "locked: no undo").toBe(true);
   });
 
+
+  describe("commit section", () => {
+    const panel = () => host.querySelector<HTMLElement>(".fm__left .tcp");
+    const head = () => host.querySelector<HTMLButtonElement>(".tcp__head")!;
+
+    it("sits_in_the_left_pane_under_the_list_with_the_file_count", async () => {
+      state.status = {
+        staged: [{ path: "s.ts", status: "modified" }],
+        unstaged: [{ path: "a.ts", status: "modified" }],
+        untracked: ["n.ts"],
+        conflicted: [],
+      };
+      await mountMode();
+      const left = host.querySelector<HTMLElement>(".fm__left")!;
+      expect(panel()).not.toBeNull();
+      // After the list: at the bottom of the pane.
+      expect(left.lastElementChild!.contains(panel())).toBe(true);
+      expect(host.querySelector(".tcp__count")!.textContent).toBe(tw("filesModeCountOther", 3));
+    });
+
+    it("keeps_its_fold_across_changes_and_all_files", async () => {
+      await mountMode();
+      expect(host.querySelector(".tcp__body")).not.toBeNull();
+      head().click();
+      await settle();
+      expect(host.querySelector(".tcp__body")).toBeNull();
+      radio(tw("filesModeAllFiles")).click();
+      await settle();
+      expect(host.querySelector(".tcp__body")).toBeNull();
+      radio(tw("filesModeChanges")).click();
+      await settle();
+      expect(host.querySelector(".tcp__body")).toBeNull();
+      expect(head().getAttribute("aria-expanded")).toBe("false");
+      head().click();
+      await settle();
+      expect(host.querySelector(".tcp__body")).not.toBeNull();
+    });
+
+    it("a_row_click_opens_the_file_in_the_editor", async () => {
+      await mountMode();
+      host.querySelector<HTMLElement>(".tcp__row[data-path='a.ts'] .tcp__open")!.click();
+      await settle();
+      expect(tabs().map((t) => t.path)).toEqual(["a.ts"]);
+    });
+
+    it("the_editor_shortcuts_do_not_fire_from_the_commit_message", async () => {
+      await mountMode();
+      await openFromList("a.ts");
+      expect(tabs()).toHaveLength(1);
+      const summary = host.querySelector<HTMLInputElement>(".tcp__summary")!;
+      summary.dispatchEvent(new KeyboardEvent("keydown", { key: "w", metaKey: true, ctrlKey: true, bubbles: true }));
+      await settle();
+      expect(tabs()).toHaveLength(1);
+      host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "w", metaKey: true, ctrlKey: true, bubbles: true }));
+      await settle();
+      expect(tabs()).toHaveLength(0);
+    });
+  });
 });

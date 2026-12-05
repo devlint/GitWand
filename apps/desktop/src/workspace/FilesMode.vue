@@ -10,14 +10,17 @@
  * not), then keep it: hidden, it ignores the watcher and window focus, and
  * reads everything again when shown (`useGatedWatcher`).
  *
- * Read and small fixes only: no commit form, no merge editor, no file history
- * (the conflicted placeholder points to the classic interface). Loaded lazily
- * (`defineAsyncComponent`); nothing in the main chunk imports it.
+ * Small fixes and commits: the commit section under the list (TaskCommitPanel)
+ * stages, discards and commits through the classic commit gates. No merge
+ * editor, no file history (the conflicted placeholder points to the classic
+ * interface). Loaded lazily (`defineAsyncComponent`); nothing in the main
+ * chunk imports it.
  */
 import { computed, inject, onBeforeUnmount, ref, toRef, watch } from "vue";
 import FileEditorArea from "../components/FileEditorArea.vue";
 import FileTreePane from "../components/FileTreePane.vue";
 import ChangesList from "./ChangesList.vue";
+import TaskCommitPanel from "./TaskCommitPanel.vue";
 import { useTaskChanges, useWatchedLoad, statusToEntries } from "./useTaskChanges";
 import { useFilesModeWidth, FILES_LEFT_MIN, FILES_LEFT_MAX } from "./useFilesModeWidth";
 import { useGatedWatcher } from "./useGatedWatcher";
@@ -38,6 +41,8 @@ const props = defineProps<{
   shown: boolean;
   /** The workspace watcher (it follows the task on screen; it may change or arrive after mount). */
   watcher: TreeWatcher | null;
+  /** A live tab of this task has an agent working: a commit asks first. */
+  agentWorking?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -136,6 +141,24 @@ const statusPending = computed(
 
 // ── Left pane.
 const leftView = ref<"changes" | "all">("changes");
+/** The commit section's fold, kept here so it survives switching views. */
+const commitCollapsed = ref(false);
+
+function refreshAfterCommitAction() {
+  void status.refresh();
+  void refreshChanges();
+}
+
+/**
+ * The editor's shortcuts (Cmd+S, Cmd+W, Cmd+1…9) act on its active tab: not
+ * from the commit section, where the keys belong to the message being typed.
+ */
+const commitPanelEl = ref<HTMLElement | null>(null);
+function onKeyDown(e: KeyboardEvent) {
+  const target = e.target as Node | null;
+  if (target && commitPanelEl.value?.contains(target)) return;
+  editor.value?.onKeyDown(e);
+}
 const activePath = ref<string | null>(null);
 const { width, startDrag, onKeydown: onResizeKey } = useFilesModeWidth();
 
@@ -237,7 +260,7 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="rootRef" v-show="shown" class="fm" :data-scope="taskPath" @keydown="(e: KeyboardEvent) => editor?.onKeyDown(e)">
+  <div ref="rootRef" v-show="shown" class="fm" :data-scope="taskPath" @keydown="onKeyDown">
     <div class="fm__left" :style="{ width: `${width}px` }">
       <div class="fm__seg" role="radiogroup" :aria-label="tw('filesModeViewLabel')">
         <button
@@ -290,6 +313,16 @@ defineExpose({
           @open-in-editor="(p: string) => emit('open-in-editor', p)"
         />
       </div>
+      <div v-if="status.data.value" ref="commitPanelEl" class="fm__commit" :class="{ 'fm__commit--open': !commitCollapsed }">
+        <TaskCommitPanel
+          v-model:collapsed="commitCollapsed"
+          :task-path="taskPath"
+          :entries="repoFiles"
+          :agent-working="agentWorking ?? false"
+          @refresh="refreshAfterCommitAction"
+          @open-file="(p: string) => void onActivate(p, true)"
+        />
+      </div>
     </div>
     <div
       class="fm__resize"
@@ -334,6 +367,9 @@ defineExpose({
 .fm__seg { display: inline-flex; margin: 6px 10px; align-self: flex-start; border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; }
 .fm__seg-btn { padding: var(--space-1) var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-muted); background: transparent; white-space: nowrap; }
 .fm__seg-btn[aria-checked="true"] { color: var(--color-text); background: var(--color-bg-tertiary); }
+.fm__commit { display: flex; flex-direction: column; min-height: 0; }
+.fm__commit--open { flex: 0 1 50%; }
+.fm__commit > * { flex: 1; min-height: 0; }
 .fm__tree { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .fm__tree-pane { flex: 1; min-height: 0; border-right: 0; }
 .fm__scope { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }

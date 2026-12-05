@@ -975,6 +975,7 @@ async function backToClassic() {
           :task-path="path"
           :shown="path === selectedPath && selectedMode === 'files'"
           :watcher="repoWatcher"
+          :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
         />
