@@ -49,6 +49,9 @@ export interface CommitPipeline {
   showSecretsModal: Ref<boolean>;
   showReviewModal: Ref<boolean>;
   showDecisionModal: Ref<boolean>;
+  /** A commit attempt is between its click (Commit, Vouch, Skip, "Commit
+   *  anyway") and its end: the scan, the gate's reads and the commit itself. */
+  busy: Ref<boolean>;
   request(trailers: string): Promise<void>;
   reviewStaged(): Promise<boolean>;
   decisionReviewNow(): Promise<void>;
@@ -70,6 +73,19 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
   const showSecretsModal = ref(false);
   const showReviewModal = ref(false);
   const showDecisionModal = ref(false);
+  const busy = ref(false);
+  // Attempts can overlap (a decision clicked while a scan still runs): busy
+  // until the last one settles.
+  let inFlight = 0;
+  async function tracked<T>(p: () => Promise<T>): Promise<T> {
+    inFlight++;
+    busy.value = true;
+    try {
+      return await p();
+    } finally {
+      busy.value = --inFlight > 0;
+    }
+  }
   // The Review/Vouch/Skip decision recorded for the CURRENT commit cycle.
   // Reset on repo switch and after a successful commit (a new commit starts
   // a new cycle).
@@ -104,7 +120,11 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
    * modal's "Commit anyway" funnels into the same post-secrets-gate path, so
    * the Commit Review decision gate applies either way.
    */
-  async function request(trailers: string) {
+  function request(trailers: string) {
+    return tracked(() => requestIn(trailers));
+  }
+
+  async function requestIn(trailers: string) {
     lastAttemptedTrailers = trailers;
     // Rescan the staged diff right now rather than trusting the last
     // poll-driven scan(): editing and restaging an already-staged file
@@ -221,7 +241,7 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
   async function decide(d: ReviewDecision) {
     decision.value = d;
     showDecisionModal.value = false;
-    await proceedIn(pending.cwd, pending.trailers);
+    await tracked(() => proceedIn(pending.cwd, pending.trailers));
   }
 
   /** Decision D8 — cancelling cancels the commit outright. It must NEVER
@@ -257,7 +277,7 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
 
   function secretsCommitAnyway() {
     showSecretsModal.value = false;
-    void proceed(lastAttemptedTrailers);
+    void tracked(() => proceed(lastAttemptedTrailers));
   }
 
   function onStagedSetChanged() {
@@ -282,6 +302,7 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
     showSecretsModal,
     showReviewModal,
     showDecisionModal,
+    busy,
     request,
     reviewStaged,
     decisionReviewNow,

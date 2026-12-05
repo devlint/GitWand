@@ -30,8 +30,6 @@ const props = defineProps<{
   taskPath: string;
   /** FilesMode's `repoFiles`: the task's git status as entries. */
   entries: RepoFileEntry[];
-  /** Files mode is on screen. */
-  shown: boolean;
   /** A live tab of the task has an agent working: Commit asks first. */
   agentWorking: boolean;
   /** Folded; kept by FilesMode (one per task) so it survives switching between Changes and All files. */
@@ -70,11 +68,42 @@ const stagedFingerprint = computed(() =>
     .join("\n"),
 );
 
+const BLOCKER_KEY: Record<Exclude<CommitBlocker, null>, WorkspaceKey> = {
+  nothingStaged: "filesCommitBlockedNothingStaged",
+  noSummary: "filesCommitBlockedNoSummary",
+  committing: "filesCommitBlockedCommitting",
+  conflicts: "filesCommitBlockedConflicts",
+};
+
+/** Why a commit cannot be made now, the attempt in flight aside. */
+const readyBlocker = () =>
+  commitBlocker({
+    staged: staged.value.length,
+    conflicted: conflicted.value,
+    summary: taskCommit.summary.value,
+    committing: taskCommit.committing.value,
+  });
+
+/**
+ * The commit at the end of every gate path, the findings modal's "Commit
+ * anyway" included: it re-checks what the button checks, since the state may
+ * have changed (or never been met) since the click.
+ */
+function commitTask(cwd: string, trailers: string): Promise<boolean> {
+  // Only the task this panel shows: a decision clicked after the path changed commits nothing.
+  if (cwd !== props.taskPath) return Promise.resolve(false);
+  const reason = readyBlocker();
+  if (reason) {
+    pushLog("error", tw(BLOCKER_KEY[reason]));
+    return Promise.resolve(false);
+  }
+  return taskCommit.commit(trailers);
+}
+
 const pipeline = useCommitPipeline({
   cwd: () => props.taskPath,
   stagedCount: () => staged.value.length,
-  // Only the task this panel shows: a decision clicked after the path changed commits nothing.
-  commit: (cwd, trailers) => (cwd === props.taskPath ? taskCommit.commit(trailers) : Promise.resolve(false)),
+  commit: commitTask,
   confirm: askConfirm,
   onError: (msg) => pushLog("error", msg),
   onReviewClean: () => pushLog("info", t("commitReview.summaryClean")),
@@ -98,33 +127,36 @@ const blocker = computed<CommitBlocker>(() =>
     staged: staged.value.length,
     conflicted: conflicted.value,
     summary: taskCommit.summary.value,
-    committing: taskCommit.committing.value || requesting.value,
+    committing: taskCommit.committing.value || requesting.value || pipeline.busy.value,
   }),
 );
-const BLOCKER_KEY: Record<Exclude<CommitBlocker, null>, WorkspaceKey> = {
-  nothingStaged: "filesCommitBlockedNothingStaged",
-  noSummary: "filesCommitBlockedNoSummary",
-  committing: "filesCommitBlockedCommitting",
-  conflicts: "filesCommitBlockedConflicts",
-};
 const blockerText = computed(() => (blocker.value ? tw(BLOCKER_KEY[blocker.value]) : ""));
+
+/** An agent working in the task: the commit is a snapshot of a moving tree, say so first. */
+async function agentWorkingAccepted(): Promise<boolean> {
+  if (!props.agentWorking) return true;
+  return askConfirm({
+    title: tw("filesCommitAgentWorkingTitle"),
+    message: tw("filesCommitAgentWorking"),
+    confirmLabel: tw("filesCommitButton"),
+  });
+}
 
 async function onCommit() {
   if (blocker.value) return;
   requesting.value = true;
   try {
-    if (props.agentWorking) {
-      const ok = await askConfirm({
-        title: tw("filesCommitAgentWorkingTitle"),
-        message: tw("filesCommitAgentWorking"),
-        confirmLabel: tw("filesCommitButton"),
-      });
-      if (!ok) return;
-    }
+    if (!(await agentWorkingAccepted())) return;
     await pipeline.request("");
   } finally {
     requesting.value = false;
   }
+}
+
+/** The findings modal's "Commit anyway": the same agent question as the button (declined: the modal stays). */
+async function onSecretsCommitAnyway() {
+  if (!(await agentWorkingAccepted())) return;
+  pipeline.secretsCommitAnyway();
 }
 
 function onMessageKeydown(e: KeyboardEvent) {
@@ -257,12 +289,12 @@ const reviewBadgeTooltip = computed(() => {
                 :key="`${e.section}:${e.path}`"
                 class="tcp__row"
                 :data-path="e.path"
-                :title="e.path"
-                @click="emit('open-file', e.path)"
               >
-                <span class="tcp__status" :data-status="STATUS_LETTER[e.status]" :title="tw(STATUS_KEY[STATUS_LETTER[e.status]])">{{ STATUS_LETTER[e.status] }}</span>
-                <span class="tcp__name">{{ fileName(e.path) }}</span>
-                <span class="tcp__folder">{{ folder(e.path) }}</span>
+                <button type="button" class="tcp__open" :title="e.path" @click="emit('open-file', e.path)">
+                  <span class="tcp__status" :data-status="STATUS_LETTER[e.status]" :title="tw(STATUS_KEY[STATUS_LETTER[e.status]])">{{ STATUS_LETTER[e.status] }}</span>
+                  <span class="tcp__name">{{ fileName(e.path) }}</span>
+                  <span class="tcp__folder">{{ folder(e.path) }}</span>
+                </button>
                 <span class="tcp__row-actions">
                   <button
                     type="button"
@@ -270,7 +302,7 @@ const reviewBadgeTooltip = computed(() => {
                     data-action="discard"
                     :aria-label="tw('filesCommitDiscard', e.path)"
                     :title="tw('filesCommitDiscard', e.path)"
-                    @click.stop="discard(section, [e.path])"
+                    @click="discard(section, [e.path])"
                   >↺</button>
                   <button
                     v-if="section === 'staged'"
@@ -279,7 +311,7 @@ const reviewBadgeTooltip = computed(() => {
                     data-action="unstage"
                     :aria-label="tw('filesCommitUnstage', e.path)"
                     :title="tw('filesCommitUnstage', e.path)"
-                    @click.stop="taskCommit.unstage([e.path])"
+                    @click="taskCommit.unstage([e.path])"
                   >−</button>
                   <button
                     v-else
@@ -288,7 +320,7 @@ const reviewBadgeTooltip = computed(() => {
                     data-action="stage"
                     :aria-label="tw('filesCommitStage', e.path)"
                     :title="tw('filesCommitStage', e.path)"
-                    @click.stop="taskCommit.stage([e.path])"
+                    @click="taskCommit.stage([e.path])"
                   >+</button>
                 </span>
               </li>
@@ -373,7 +405,7 @@ const reviewBadgeTooltip = computed(() => {
       :findings="secretsScanner.activeFindings.value"
       @dismiss="secretsScanner.dismiss($event)"
       @ignore="pipeline.secretsIgnore"
-      @commit-anyway="pipeline.secretsCommitAnyway"
+      @commit-anyway="onSecretsCommitAnyway"
       @close="showSecretsModal = false"
     />
     <!-- No "Fix with agent" here: in the workspace the fix belongs to the task's own agent. -->
@@ -417,15 +449,17 @@ const reviewBadgeTooltip = computed(() => {
 .tcp__section-title { flex: 1; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
 .tcp__section-count { margin-left: var(--space-1); }
 .tcp__rows { list-style: none; margin: 0; padding: 0; }
-.tcp__row { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-3); cursor: pointer; min-width: 0; }
+.tcp__row { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-3) 0 0; min-width: 0; }
+.tcp__open { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; padding: 2px 0 2px var(--space-3); background: transparent; color: inherit; font: inherit; text-align: left; border-radius: var(--radius-sm); cursor: pointer; }
 .tcp__row:hover { background: var(--color-bg-tertiary); }
 .tcp__status { width: 12px; flex-shrink: 0; font-family: var(--font-mono); color: var(--color-text-muted); }
 .tcp__status[data-status="A"] { color: var(--color-success, var(--color-text)); }
 .tcp__status[data-status="D"] { color: var(--color-danger, var(--color-text)); }
 .tcp__name { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tcp__folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
-.tcp__row-actions { display: none; gap: 2px; flex-shrink: 0; }
-.tcp__row:hover .tcp__row-actions, .tcp__row:focus-within .tcp__row-actions { display: inline-flex; }
+/* Hidden by opacity, not display: the buttons stay in the tab order. */
+.tcp__row-actions { display: inline-flex; gap: 2px; flex-shrink: 0; opacity: 0; }
+.tcp__row:hover .tcp__row-actions, .tcp__row:focus-within .tcp__row-actions, .tcp__row-actions:has(:focus-visible) { opacity: 1; }
 .tcp__icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); }
 .tcp__icon:hover { background: var(--color-bg-secondary); color: var(--color-text); }
 .tcp__form { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--color-border); }

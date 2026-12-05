@@ -244,4 +244,40 @@ describe("useCommitPipeline", () => {
     await nextTick();
     expect(onError).toHaveBeenCalledWith("boom");
   });
+
+  it("is busy from a click until its commit settles, a decision's included", async () => {
+    const review = fakeReview({ enabled: true });
+    const { pipeline, commit } = setup({ review });
+    const asking = pipeline.request("");
+    expect(pipeline.busy.value).toBe(true);
+    await asking;
+    // Waiting on the decision modal is not busy: nothing runs.
+    expect(pipeline.showDecisionModal.value).toBe(true);
+    expect(pipeline.busy.value).toBe(false);
+
+    let release!: () => void;
+    review.reconcileIterationsForHead.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    const vouching = pipeline.decisionVouch();
+    expect(pipeline.busy.value).toBe(true);
+    await nextTick();
+    expect(commit).not.toHaveBeenCalled();
+    expect(pipeline.busy.value).toBe(true);
+    release();
+    await vouching;
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(pipeline.busy.value).toBe(false);
+  });
+
+  it("is busy during the findings modal's Commit anyway", async () => {
+    let release!: () => void;
+    const { pipeline, review, commit } = setup();
+    review.reconcileIterationsForHead.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    pipeline.secretsCommitAnyway();
+    expect(pipeline.busy.value).toBe(true);
+    release();
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledTimes(1));
+    await nextTick();
+    expect(pipeline.busy.value).toBe(false);
+  });
 });
+

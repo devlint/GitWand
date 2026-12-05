@@ -318,7 +318,6 @@ defineExpose({
           v-model:collapsed="commitCollapsed"
           :task-path="taskPath"
           :entries="repoFiles"
-          :shown="shown"
           :agent-working="agentWorking ?? false"
           @refresh="refreshAfterCommitAction"
           @open-file="(p: string) => void onActivate(p, true)"

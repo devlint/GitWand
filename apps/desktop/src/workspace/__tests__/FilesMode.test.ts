@@ -1305,7 +1305,7 @@ describe("FilesMode", () => {
 
     it("a_row_click_opens_the_file_in_the_editor", async () => {
       await mountMode();
-      host.querySelector<HTMLElement>(".tcp__row[data-path='a.ts']")!.click();
+      host.querySelector<HTMLElement>(".tcp__row[data-path='a.ts'] .tcp__open")!.click();
       await settle();
       expect(tabs().map((t) => t.path)).toEqual(["a.ts"]);
     });

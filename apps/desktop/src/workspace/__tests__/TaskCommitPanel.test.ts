@@ -67,7 +67,8 @@ vi.mock("../../composables/useCommitMessage", async () => {
 });
 
 import TaskCommitPanel from "../TaskCommitPanel.vue";
-import { gitCommit, gitDiscard, gitStage, gitUnstage, readGitwandrc, scanSecrets } from "../../utils/backend";
+import { gitCommit, gitDiscard, gitExec, gitStage, gitUnstage, readGitwandrc, scanSecrets } from "../../utils/backend";
+import { useLogs } from "../../composables/useLogs";
 import { resetTaskCommitDrafts } from "../useTaskCommit";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
@@ -106,7 +107,6 @@ async function mount(entries: RepoFileEntry[], agentWorking = false) {
           collapsed: false,
           taskPath: TASK,
           entries: hostProps.entries,
-          shown: true,
           agentWorking: hostProps.agentWorking,
           onRefresh: () => events.refresh++,
           "onOpen-file": (p: string) => events.open.push(p),
@@ -222,9 +222,22 @@ describe("TaskCommitPanel", () => {
     expect(gitDiscard).toHaveBeenCalledWith(TASK, ["b.ts"], false, expect.any(Boolean));
   });
 
-  it("a_row_click_opens_the_file", async () => {
+  it("a_row_opens_the_file_from_a_real_button_and_its_actions_are_buttons_too", async () => {
     await mount([e("src/a.ts", "unstaged")]);
-    q(".tcp__row")!.click();
+    const open = q<HTMLButtonElement>(".tcp__row .tcp__open")!;
+    // A native button: focusable, and Enter / Space activate it (a click event).
+    expect(open.tagName).toBe("BUTTON");
+    open.focus();
+    expect(document.activeElement).toBe(open);
+    open.click();
+    expect(events.open).toEqual(["src/a.ts"]);
+    // The row's actions are buttons outside the open button, in the tab order
+    // (hidden by opacity only), and do not open the file.
+    const stage = btn("stage", q(".tcp__row")!)!;
+    expect(open.contains(stage)).toBe(false);
+    expect(stage.tabIndex).toBe(0);
+    stage.click();
+    await settle();
     expect(events.open).toEqual(["src/a.ts"]);
   });
 
@@ -301,7 +314,7 @@ describe("TaskCommitPanel", () => {
   });
 
   it("a_secret_in_the_staged_diff_asks_and_cancel_commits_nothing", async () => {
-    hoisted.secrets = [{ file: "a.ts", line: 1, patternId: "aws", redactedExcerpt: "AKIA…" }];
+    hoisted.secrets = [{ file: "a.ts", line: 1, patternId: "aws", severity: "high", redactedExcerpt: "AKIA…" }];
     await mount([e("a.ts", "staged")]);
     await type(summary(), "fix");
     answers = [false];
@@ -312,6 +325,70 @@ describe("TaskCommitPanel", () => {
     expect(gitCommit).not.toHaveBeenCalled();
     // The findings stay reachable from the panel.
     expect(btn("secrets")).not.toBeNull();
+  });
+
+  it("commit_anyway_from_the_findings_modal_refuses_what_the_button_refuses", async () => {
+    settings.value.commitSignature = true;
+    hoisted.secrets = [{ file: "a.ts", line: 1, patternId: "aws", severity: "high", redactedExcerpt: "AKIA…" }];
+    await mount([e("a.ts", "staged")]);
+    // The summary is empty: the button is off, but the badge's modal is reachable.
+    expect(commitBtn().disabled).toBe(true);
+    const badge = await vi.waitFor(() => {
+      const b = btn("secrets");
+      if (!b) throw new Error("no badge yet");
+      return b;
+    }, { timeout: 3000 });
+    badge.click();
+    (await lazyEl(".sfm-footer-commit")).click();
+    await settle();
+    expect(gitCommit).not.toHaveBeenCalled();
+    const logs = useLogs().entries.value;
+    expect(logs[logs.length - 1]).toMatchObject({ level: "error", message: tw("filesCommitBlockedNoSummary") });
+  });
+
+  it("commit_anyway_asks_the_agent_question_first", async () => {
+    hoisted.secrets = [{ file: "a.ts", line: 1, patternId: "aws", severity: "high", redactedExcerpt: "AKIA…" }];
+    await mount([e("a.ts", "staged")], true);
+    await type(summary(), "fix");
+    const badge = await vi.waitFor(() => {
+      const b = btn("secrets");
+      if (!b) throw new Error("no badge yet");
+      return b;
+    }, { timeout: 3000 });
+    badge.click();
+    answers = [false];
+    (await lazyEl(".sfm-footer-commit")).click();
+    await settle();
+    expect(asked.map((a) => a.message)).toEqual([tw("filesCommitAgentWorking")]);
+    expect(gitCommit).not.toHaveBeenCalled();
+    // Declined: the modal stays; accepted, the commit goes.
+    document.querySelector<HTMLButtonElement>(".sfm-footer-commit")!.click();
+    await settle();
+    expect(asked).toHaveLength(2);
+    expect(gitCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("commit_stays_off_while_a_vouch_commit_is_in_the_gate", async () => {
+    settings.value.commitReviewEnabled = true;
+    await mount([e("a.ts", "staged")]);
+    await type(summary(), "fix");
+    commitBtn().click();
+    const vouch = await lazyEl(".crdm-vouch");
+    // The vouch pass reads HEAD again (reconcile): hold that read.
+    let release!: () => void;
+    vi.mocked(gitExec).mockImplementationOnce(
+      () => new Promise((r) => (release = () => r({ exitCode: 0, stdout: "h1\n", stderr: "" }))),
+    );
+    vouch.click();
+    await settle();
+    expect(gitCommit).not.toHaveBeenCalled();
+    expect(commitBtn().disabled).toBe(true);
+    expect(commitBtn().title).toBe(tw("filesCommitBlockedCommitting"));
+    release();
+    await settle();
+    expect(gitCommit).toHaveBeenCalledTimes(1);
+    expect(commitBtn().disabled).toBe(true); // the draft was cleared: no summary now
+    expect(commitBtn().title).toBe(tw("filesCommitBlockedNoSummary"));
   });
 
   it("resolves_the_review_gate_for_the_task_path_and_vouch_adds_the_trailer", async () => {
