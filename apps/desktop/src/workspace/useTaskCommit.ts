@@ -8,7 +8,7 @@
  * mounted per task and re-mounted when the user comes back, and a half-written
  * message must survive both.
  */
-import { ref, type Ref } from "vue";
+import { computed, ref, type Ref } from "vue";
 import { gitCommit, gitDiscard, gitStage, gitUnstage } from "../utils/backend";
 import { commitIdentityFor } from "../composables/useIdentity";
 import { useSettings } from "../composables/useSettings";
@@ -95,7 +95,20 @@ export function useTaskCommit(
     onError: (msg: string) => void;
   },
 ): TaskCommit {
-  const draft = draftFor(taskPath.value);
+  // Follows the task: the draft and the git calls (which read taskPath live)
+  // always target the same task.
+  const summary = computed({
+    get: () => draftFor(taskPath.value).summary.value,
+    set: (v: string) => void (draftFor(taskPath.value).summary.value = v),
+  });
+  const description = computed({
+    get: () => draftFor(taskPath.value).description.value,
+    set: (v: string) => void (draftFor(taskPath.value).description.value = v),
+  });
+  const committing = computed({
+    get: () => draftFor(taskPath.value).committing.value,
+    set: (v: boolean) => void (draftFor(taskPath.value).committing.value = v),
+  });
 
   async function refreshQuietly(): Promise<void> {
     try {
@@ -158,11 +171,15 @@ export function useTaskCommit(
   }
 
   async function commit(trailers: string): Promise<boolean> {
+    // The draft of the task the commit was asked for, even if the path changes meanwhile.
+    const cwd = taskPath.value;
+    const draft = draftFor(cwd);
     if (draft.committing.value) return false;
     draft.committing.value = true;
-    const cwd = taskPath.value;
+    const sentSummary = draft.summary.value;
+    const sentDescription = draft.description.value;
     try {
-      const full = buildCommitMessage(draft.summary.value, draft.description.value, trailers);
+      const full = buildCommitMessage(sentSummary, sentDescription, trailers);
       await gitCommit(cwd, full, commitIdentityFor(cwd));
     } catch (err) {
       // The draft stays: the user retries without retyping.
@@ -170,17 +187,18 @@ export function useTaskCommit(
       draft.committing.value = false;
       return false;
     }
-    draft.summary.value = "";
-    draft.description.value = descriptionDefault();
+    // Text typed while the commit ran belongs to the next one: keep it.
+    if (draft.summary.value === sentSummary) draft.summary.value = "";
+    if (draft.description.value === sentDescription) draft.description.value = descriptionDefault();
     draft.committing.value = false;
     await refreshQuietly();
     return true;
   }
 
   return {
-    summary: draft.summary,
-    description: draft.description,
-    committing: draft.committing,
+    summary,
+    description,
+    committing,
     stage: (paths) => stageOrUnstage(gitStage, paths),
     unstage: (paths) => stageOrUnstage(gitUnstage, paths),
     discard,

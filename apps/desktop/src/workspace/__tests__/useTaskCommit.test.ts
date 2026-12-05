@@ -88,6 +88,16 @@ describe("the draft", () => {
     expect(make("/repo/a").tc.summary.value).toBe("for a");
     expect(make("/repo/b").tc.summary.value).toBe("for b");
   });
+  it("follows the task path", () => {
+    const path = ref("/repo/a");
+    const tc = useTaskCommit(path, { refresh: vi.fn(), confirm: vi.fn(async () => true), onError: vi.fn() });
+    tc.summary.value = "for a";
+    path.value = "/repo/b";
+    expect(tc.summary.value).toBe("");
+    tc.summary.value = "for b";
+    path.value = "/repo/a";
+    expect(tc.summary.value).toBe("for a");
+  });
   it("starts with the signature, or empty when the setting is off", () => {
     expect(make("/repo/a").tc.description.value).toBe(COMMIT_SIGNATURE);
     settingsState.commitSignature = false;
@@ -109,6 +119,20 @@ describe("commit", () => {
     expect(tc.description.value).toBe(COMMIT_SIGNATURE);
     expect(tc.committing.value).toBe(false);
     expect(refresh).toHaveBeenCalled();
+  });
+
+  it("keeps text typed while the commit runs", async () => {
+    let release!: () => void;
+    vi.mocked(gitCommit).mockReturnValue(new Promise((r) => (release = () => r("h"))));
+    const { tc } = make();
+    tc.summary.value = "sent";
+    const p = tc.commit("");
+    tc.summary.value = "sent and more";
+    tc.description.value = "typed meanwhile";
+    release();
+    expect(await p).toBe(true);
+    expect(tc.summary.value).toBe("sent and more");
+    expect(tc.description.value).toBe("typed meanwhile");
   });
 
   it("keeps the draft when gitCommit throws", async () => {
@@ -151,6 +175,13 @@ describe("discard", () => {
     expect(await tc.discard([entry("u.ts", "unstaged")], "changes", ["u.ts"])).toBe(false);
     expect(calls).toEqual([]);
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for an empty paths list", async () => {
+    const { tc, confirm } = make();
+    expect(await tc.discard([entry("u.ts", "unstaged")], "changes", [])).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 
   it("unstages, checks out, then cleans, and refreshes", async () => {
