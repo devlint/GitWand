@@ -20,7 +20,7 @@ import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../../ut
 import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
 import { tabMark } from "../../utils/agentStatus";
 import { tabStatusText } from "../../utils/workspaceStrings";
-import { startAgentStatus, applyTitleToTab } from "../../composables/useAgentStatus";
+import { startAgentStatus, applyTitleToTab, applyOscToTab } from "../../composables/useAgentStatus";
 import AiSparkle from "../AiSparkle.vue";
 import AgentIcon from "../AgentIcon.vue";
 
@@ -312,6 +312,7 @@ async function mountTab(tab: TerminalTab) {
       sessions.setTitleFromShell(props.scope, tab.id, title);
       applyTitleToTab(props.scope, tab.id, title);
     });
+    term.onProgramStatus((r) => applyOscToTab(props.scope, tab.id, r));
 
     // Copy-on-select — mirror the selection to the clipboard as soon as it is
     // made (opt-in via settings). Empty selections (a plain click clears it) are
