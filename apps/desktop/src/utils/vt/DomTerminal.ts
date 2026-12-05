@@ -17,6 +17,7 @@ import {
   BOLD, DIM, ITALIC, UNDERLINE, INVERSE, HIDDEN, STRIKE,
 } from "./emulator";
 import { keyToSequence } from "./keys";
+import type { ProgramStatusRecord } from "./programStatus";
 import nerdSymbolsUrl from "../../assets/fonts/SymbolsNerdFontMono-Regular.woff2?url";
 import { escapeHtml } from "../escapeHtml";
 import { escapeRegExp } from "../escapeRegExp";
@@ -163,6 +164,7 @@ export class DomTerminal {
 
   private dataListeners: Listener<string>[] = [];
   private titleListeners: Listener<string>[] = [];
+  private programStatusListeners: Listener<ProgramStatusRecord>[] = [];
   private selectionListeners: Listener<void>[] = [];
 
   private cleanups: Array<() => void> = [];
@@ -178,6 +180,7 @@ export class DomTerminal {
       scrollback: opts.scrollback ?? 5000,
       onResponse: (s) => this.emit(this.dataListeners, s),
       onTitle: (t) => this.emit(this.titleListeners, t),
+      onProgramStatus: (r) => this.emit(this.programStatusListeners, r),
     });
   }
 
@@ -188,6 +191,7 @@ export class DomTerminal {
 
   onData(cb: Listener<string>): void { this.dataListeners.push(cb); }
   onTitleChange(cb: Listener<string>): void { this.titleListeners.push(cb); }
+  onProgramStatus(cb: Listener<ProgramStatusRecord>): void { this.programStatusListeners.push(cb); }
   onSelectionChange(cb: Listener<void>): void { this.selectionListeners.push(cb); }
 
   open(parent: HTMLElement): void {
@@ -336,6 +340,7 @@ export class DomTerminal {
     this.root?.remove();
     this.dataListeners = [];
     this.titleListeners = [];
+    this.programStatusListeners = [];
     this.selectionListeners = [];
   }
 

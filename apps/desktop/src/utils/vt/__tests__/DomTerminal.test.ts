@@ -161,3 +161,13 @@ describe("DomTerminal", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("DomTerminal — program status", () => {
+  it("forwards OSC 7501 records to onProgramStatus", () => {
+    const { term } = setup();
+    const got: unknown[] = [];
+    term.onProgramStatus((r) => got.push(r));
+    term.write("\x1b]7501;state=blocked:app=codex:kind=permission\x07");
+    expect(got).toEqual([{ state: "blocked", id: "", app: "codex", kind: "permission" }]);
+  });
+});

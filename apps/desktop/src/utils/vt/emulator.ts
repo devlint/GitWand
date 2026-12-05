@@ -16,6 +16,7 @@
  * printer. Unknown sequences are consumed and ignored.
  */
 import { charWidth } from "./wcwidth";
+import { PROGRAM_STATUS_PROBE_REPLY, parseProgramStatus, type ProgramStatusRecord } from "./programStatus";
 
 // ─── Cell attributes ─────────────────────────────────────
 
@@ -119,6 +120,8 @@ export interface VtOptions {
   onResponse?: (data: string) => void;
   onTitle?: (title: string) => void;
   onBell?: () => void;
+  /** An OSC 7501 program-status record (agent state). */
+  onProgramStatus?: (r: ProgramStatusRecord) => void;
 }
 
 interface SavedCursor {
@@ -1150,6 +1153,15 @@ export class VtEmulator {
         // CLIs ask for the default colours to pick a light or dark theme.
         if (arg === "?") this.respond(`\x1b]${id};${xrgb(id === "10" ? this.defaultFg : this.defaultBg)}\x1b\\`);
         break;
+      case "7501": {
+        if (arg === "?") {
+          this.respond(PROGRAM_STATUS_PROBE_REPLY);
+        } else {
+          const r = parseProgramStatus(arg);
+          if (r) this.opts.onProgramStatus?.(r);
+        }
+        break;
+      }
       default:
         // OSC 8 hyperlinks, OSC 52 clipboard (never honoured — a PTY child must
         // not write the user's clipboard), OSC 7 cwd, OSC 133 marks… ignored.
