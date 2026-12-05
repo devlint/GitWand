@@ -130,7 +130,9 @@ export function tabStatusText(tab: Pick<TerminalTab, "status" | "statusSource" |
   const source =
     tab.statusSource === "hook"
       ? tw("status.fromHooks")
-      : tab.statusSource === "title"
+      : tab.statusSource === "osc"
+        ? tw("status.fromOsc")
+        : tab.statusSource === "title"
         ? tw("status.fromTitle")
         : tab.statusSource === "process"
           ? tw("status.fromProcess")

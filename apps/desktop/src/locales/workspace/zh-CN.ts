@@ -50,6 +50,7 @@ const dict: Record<WorkspaceKey, string> = {
   "status.sep": "，",
   "status.since": "{0} 起",
   "status.fromHooks": "来自 Claude Code 钩子",
+  "status.fromOsc": "来自代理的状态报告",
   "status.fromTitle": "来自终端标题",
   "status.fromProcess": "进程已结束",
   "row.needsAnswer": "需要回答",

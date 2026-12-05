@@ -59,7 +59,11 @@ function setup(
 const tab = (status: string, alive = true, id = 1) => ({ status, alive, id }) as any;
 const change = (t: any, status: string, prev: string, event: any = { event: "Stop" }) => {
   t.status = status;
-  listener!({ scope: "/wt", tab: t, prev, event });
+  listener!({ scope: "/wt", tab: t, prev, event, source: event ? "hook" : null });
+};
+const oscChange = (t: any, status: string, message?: string) => {
+  t.status = status;
+  listener!({ scope: "/wt", tab: t, prev: "working", source: "osc", ...(message === undefined ? {} : { message }) });
 };
 
 describe("startAgentNotifications", () => {
@@ -89,6 +93,24 @@ describe("startAgentNotifications", () => {
     expect(notify.mock.lastCall![1]).toHaveLength(200);
   });
 
+  it("OSC blocked: the first line of the record message, at most 200 characters, else the default body", () => {
+    const { notify } = setup();
+    oscChange(tab("working"), "blocked", "  Allow Bash?\nsecond line");
+    expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code needs an answer", "Allow Bash?");
+    oscChange(tab("working"), "blocked", "y".repeat(300));
+    expect(notify.mock.lastCall![1]).toBe("y".repeat(200));
+    oscChange(tab("working"), "blocked");
+    expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code needs an answer", tw("notify.blockedBody"));
+    oscChange(tab("working"), "blocked", "\nonly the second line");
+    expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code needs an answer", tw("notify.blockedBody"));
+  });
+
+  it("OSC your turn: the generic body", () => {
+    const { notify } = setup({ focused: false });
+    oscChange(tab("working"), "yourTurn", "done");
+    expect(notify.mock.lastCall![1]).toBe(tw("notify.yourTurnBody"));
+  });
+
   it("once per waiting episode, again after the tab leaves waiting", () => {
     const { notify } = setup({ focused: false });
     const t = tab("working");
@@ -113,7 +135,7 @@ describe("startAgentNotifications", () => {
     const c = setup({ focused: false });
     change(tab("working"), "blocked", "working", null);
     change(tab("working", false), "blocked", "working", { event: "Notification" });
-    listener!({ scope: "/other", tab: tab("blocked"), prev: "working", event: { event: "Notification" } });
+    listener!({ scope: "/other", tab: tab("blocked"), prev: "working", event: { event: "Notification" }, source: "hook" });
     expect(c.notify).not.toHaveBeenCalled();
   });
 

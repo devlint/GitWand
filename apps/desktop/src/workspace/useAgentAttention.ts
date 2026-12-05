@@ -44,7 +44,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     // Exits are not emitted: read the tab itself.
     if (!c.tab.alive || next === "exited") return;
     const kind = notificationFor(
-      { prev: c.prev, next, source: c.event ? "hook" : null },
+      { prev: c.prev, next, source: c.source },
       {
         enabled: deps.enabled(),
         focused: deps.focused(),
@@ -58,7 +58,15 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     notified.set(c.tab, true);
     // A PermissionRequest's message is "<tool>: <summary>", maybe 500 chars
     // over several lines: a notification shows its first line.
-    const message = c.event?.event === "PermissionRequest" && c.event.message ? firstLine(c.event.message) : c.event?.message;
+    // An OSC record's message is cut the same way.
+    const message =
+      c.source === "osc"
+        ? c.message
+          ? firstLine(c.message).trim().slice(0, 200)
+          : undefined
+        : c.event?.event === "PermissionRequest" && c.event.message
+          ? firstLine(c.event.message)
+          : c.event?.message;
     const body = kind === "blocked" ? message || tw("notify.blockedBody") : tw("notify.yourTurnBody");
     deps.notify(tw(kind === "blocked" ? "notify.blocked" : "notify.yourTurn", label), body);
   });

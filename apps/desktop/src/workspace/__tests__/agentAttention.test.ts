@@ -16,9 +16,14 @@ describe("notificationFor", () => {
   it("your turn notifies only when the window is not focused", () => {
     expect(notificationFor(hook("working", "yourTurn"), ctx)).toBeNull();
     expect(notificationFor(hook("working", "yourTurn"), { ...ctx, focused: false })).toBe("yourTurn");
+    const osc = (prev: AgentStatus, next: AgentStatus) => ({ prev, next, source: "osc" as const });
+    expect(notificationFor(osc("working", "blocked"), ctx)).toBe("blocked");
+    expect(notificationFor(osc("working", "blocked"), { ...ctx, shown: true })).toBeNull();
+    expect(notificationFor(osc("working", "yourTurn"), { ...ctx, focused: false })).toBe("yourTurn");
   });
   it("never from the title, never when off, once per episode", () => {
     expect(notificationFor({ prev: "idle", next: "blocked", source: "title" }, ctx)).toBeNull();
+    expect(notificationFor({ prev: "idle", next: "blocked", source: null }, ctx)).toBeNull();
     expect(notificationFor(hook("working", "blocked"), { ...ctx, enabled: false })).toBeNull();
     expect(notificationFor(hook("blocked", "yourTurn"), { ...ctx, focused: false, notified: true })).toBeNull();
   });

@@ -57,6 +57,7 @@ const en = {
   "status.sep": ", ",
   "status.since": "since {0}",
   "status.fromHooks": "from Claude Code hooks",
+  "status.fromOsc": "from the agent's status reports",
   "status.fromTitle": "from the terminal title",
   "status.fromProcess": "the process ended",
   "row.needsAnswer": "needs an answer",

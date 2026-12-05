@@ -100,6 +100,13 @@ describe("status text separators", () => {
   });
 });
 
+describe("tabStatusText source", () => {
+  it("names the OSC status reports", () => {
+    const text = tabStatusText({ status: "blocked", statusSource: "osc", statusSince: 1_000_000 });
+    expect(text.endsWith(", from the agent's status reports")).toBe(true);
+  });
+});
+
 describe("tw", () => {
   const { setLocale } = useI18n();
   afterEach(() => setLocale("en"));
