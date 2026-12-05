@@ -211,11 +211,15 @@ const BUDGETS = {
   //   FileEditorArea chunk (25 bytes over a rounding point), none in main:
   //   measured 5052, raised to it with the maintainer's approval. No
   //   headroom left; ask again beyond it.
+  //   2026-12-05 (v4 OSC 7501 status source) 5058 KB — parser and status
+  //   rules in the terminal chunk, status.fromOsc in five workspace
+  //   dictionaries; measured 5058, raised to it with the maintainer's
+  //   approval.
   //
-  // Kept at 5052. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5058. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_052,
+  total_max_kb: 5_058,
 };
 
 if (!safeStatDir(DIST)) {

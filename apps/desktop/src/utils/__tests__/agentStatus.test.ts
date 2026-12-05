@@ -1,6 +1,14 @@
+import type { ProgramStatusRecord } from "../vt/programStatus";
 import { describe, it, expect } from "vitest";
 import {
   applyHook,
+  applyOsc,
+  applyRecord,
+  agentFromApp,
+  readOsc,
+  readOscRecord,
+  TITLE_CLEAR_AFTER_MS,
+  type OscRecords,
   applyTitle,
   createDeduper,
   readTitle,
@@ -11,9 +19,9 @@ import {
   type StatusState,
 } from "../agentStatus";
 
-const S0: StatusState = { status: "unknown", statusSource: null, statusSince: 0, hooked: false };
+const S0: StatusState = { status: "unknown", statusSource: null, statusSince: 0, hooked: false, osc: false };
 const ev = (event: HookEventName, extra: Partial<AgentHookEvent> = {}): AgentHookEvent => ({ sessionId: 1, event, ...extra });
-const at = (status: AgentStatus, hooked = true): StatusState => ({ status, statusSource: "hook", statusSince: 0, hooked });
+const at = (status: AgentStatus, hooked = true): StatusState => ({ status, statusSource: "hook", statusSince: 0, hooked, osc: false });
 
 describe("agentStatus", () => {
   it("maps each hook event", () => {
@@ -82,13 +90,13 @@ describe("agentStatus", () => {
     expect(applyTitle(S0, { status: null, agent: null }, 4)).toBe(S0);
   });
   it("an unhooked tab whose title no longer names an agent goes back to unknown", () => {
-    const fromTitle: StatusState = { status: "working", statusSource: "title", statusSince: 1, hooked: false };
-    expect(applyTitle(fromTitle, { status: null, agent: null }, 4)).toEqual({ status: "unknown", statusSource: null, statusSince: 4, hooked: false });
-    const exitedLike: StatusState = { status: "idle", statusSource: "hook", statusSince: 1, hooked: false };
+    const fromTitle: StatusState = { status: "working", statusSource: "title", statusSince: 1, hooked: false, osc: false };
+    expect(applyTitle(fromTitle, { status: null, agent: null }, 4)).toEqual({ status: "unknown", statusSource: null, statusSince: 4, hooked: false, osc: false });
+    const exitedLike: StatusState = { status: "idle", statusSource: "hook", statusSince: 1, hooked: false, osc: false };
     expect(applyTitle(exitedLike, { status: null, agent: null }, 4)).toBe(exitedLike);
   });
   it("exited is final", () => {
-    const gone: StatusState = { status: "exited", statusSource: "process", statusSince: 1, hooked: true };
+    const gone: StatusState = { status: "exited", statusSource: "process", statusSince: 1, hooked: true, osc: false };
     expect(applyHook(gone, ev("Stop"), 2)).toBe(gone);
     expect(applyHook(gone, ev("Notification", { notificationType: "permission_prompt" }), 2)).toBe(gone);
     expect(applyTitle(gone, { status: "working", agent: "claude" }, 2)).toBe(gone);
@@ -126,6 +134,88 @@ describe("agentStatus", () => {
     const keep = createDeduper();
     for (let i = 0; i < 50; i++) keep({ ...ev("Stop"), sessionId: i }, i * 300);
     expect(keep.size()).toBe(1);
+  });
+
+  describe("OSC 7501", () => {
+    const rec = (state: ProgramStatusRecord["state"], id: string, msg?: string): ProgramStatusRecord => ({ state, id, ...(msg !== undefined ? { msg } : {}) });
+    const recs = (...rs: ProgramStatusRecord[]): OscRecords => {
+      const m: OscRecords = new Map();
+      for (const r of rs) applyRecord(m, r);
+      return m;
+    };
+    const late = TITLE_CLEAR_AFTER_MS + 1;
+    const hookedBlocked = at("blocked");
+
+    it("applyRecord: clear with an id removes only that id, without one empties the map, same id replaces", () => {
+      const m = recs(rec("working", "a"), rec("blocked", "b"));
+      applyRecord(m, rec("clear", "a"));
+      expect([...m.keys()]).toEqual(["b"]);
+      applyRecord(m, rec("working", "a"));
+      applyRecord(m, rec("done", "b"));
+      expect(m.get("b")?.state).toBe("done");
+      applyRecord(m, rec("clear", ""));
+      expect(m.size).toBe(0);
+    });
+    it("readOsc picks the strongest record", () => {
+      expect(readOsc(recs(rec("working", "a"), rec("blocked", "b", "x")))).toEqual({ status: "blocked", message: "x" });
+      expect(readOsc(recs(rec("done", "a")))).toEqual({ status: "yourTurn" });
+      expect(readOsc(recs(rec("error", "a")))).toEqual({ status: "yourTurn" });
+      expect(readOsc(recs(rec("idle", "a")))).toEqual({ status: "idle" });
+      expect(readOsc(recs(rec("idle", "a"), rec("working", "b")))).toEqual({ status: "working" });
+      expect(readOsc(recs(rec("working", "a", "")))).toEqual({ status: "working" });
+      expect(readOsc(new Map())).toEqual({ status: null });
+    });
+    it("applyOsc on an unhooked tab", () => {
+      expect(applyOsc(S0, { status: "working" }, 5)).toMatchObject({ status: "working", statusSource: "osc", osc: true, hooked: false });
+      const blocked: StatusState = { status: "blocked", statusSource: "osc", statusSince: 1, hooked: false, osc: true };
+      expect(applyOsc(blocked, { status: null }, 5)).toMatchObject({ status: "working", statusSource: "osc" });
+      const turn: StatusState = { status: "yourTurn", statusSource: "osc", statusSince: 1, hooked: false, osc: true };
+      expect(applyOsc(turn, { status: null }, 5)).toBe(turn);
+      const fromTitle: StatusState = { status: "blocked", statusSource: "title", statusSince: 1, hooked: false, osc: false };
+      expect(applyOsc(fromTitle, { status: null }, 5)).toBe(fromTitle);
+      const gone: StatusState = { status: "exited", statusSource: "process", statusSince: 1, hooked: false, osc: false };
+      expect(applyOsc(gone, { status: "working" }, 5)).toBe(gone);
+    });
+    it("applyOsc on a hooked tab only clears or resumes, after the settle delay", () => {
+      expect(applyOsc(hookedBlocked, { status: "working" }, late)).toMatchObject({ status: "working", statusSource: "osc", hooked: true, osc: true });
+      expect(applyOsc(hookedBlocked, { status: "idle" }, late)).toMatchObject({ status: "idle", hooked: true });
+      expect(applyOsc(hookedBlocked, { status: null }, late)).toMatchObject({ status: "working" });
+      expect(applyOsc(hookedBlocked, { status: "working" }, 10)).toBe(hookedBlocked);
+      const working = at("working");
+      expect(applyOsc(working, { status: "idle" }, late)).toMatchObject({ status: "idle" });
+      expect(applyOsc(working, { status: "working" }, late)).toBe(working);
+      expect(applyOsc(working, { status: null }, late)).toBe(working);
+      expect(applyOsc(working, { status: "blocked" }, late)).toBe(working);
+      expect(applyOsc(working, { status: "yourTurn" }, late)).toBe(working);
+      const turn = at("yourTurn");
+      expect(applyOsc(turn, { status: "idle" }, late)).toBe(turn);
+    });
+    it("applyOsc with release ends the OSC claim, the status following the null-reading rule", () => {
+      const blocked: StatusState = { status: "blocked", statusSource: "osc", statusSince: 1, hooked: false, osc: true };
+      expect(applyOsc(blocked, { status: null }, 5, true)).toEqual({ status: "working", statusSource: "osc", statusSince: 5, hooked: false, osc: false });
+      const turn: StatusState = { status: "yourTurn", statusSource: "osc", statusSince: 1, hooked: false, osc: true };
+      expect(applyOsc(turn, { status: null }, 5, true)).toEqual({ ...turn, osc: false });
+      const hookedOsc: StatusState = { ...at("yourTurn"), osc: true };
+      expect(applyOsc(hookedOsc, { status: null }, late, true)).toEqual({ ...hookedOsc, osc: false });
+      expect(applyOsc(hookedBlocked, { status: null }, late, true)).toMatchObject({ status: "working", hooked: true, osc: false });
+    });
+    it("readOscRecord reads one record alone", () => {
+      expect(readOscRecord(rec("blocked", "a", "Trust?"))).toEqual({ status: "blocked", message: "Trust?" });
+      expect(readOscRecord(rec("done", "a"))).toEqual({ status: "yourTurn" });
+      expect(readOscRecord(rec("clear", "a"))).toEqual({ status: null });
+    });
+    it("a title never overrides an OSC-owned tab", () => {
+      const s: StatusState = { ...S0, status: "working", statusSource: "osc", osc: true };
+      expect(applyTitle(s, readTitle("Claude Code"), 9)).toBe(s);
+      expect(applyTitle(s, readTitle("\u2733 Claude Code"), 9)).toBe(s);
+    });
+    it("agentFromApp", () => {
+      expect(agentFromApp("claude-code")).toBe("claude");
+      expect(agentFromApp("codex")).toBe("codex");
+      expect(agentFromApp("opencode")).toBe("opencode");
+      expect(agentFromApp("gemini")).toBeNull();
+      expect(agentFromApp(undefined)).toBeNull();
+    });
   });
 });
 

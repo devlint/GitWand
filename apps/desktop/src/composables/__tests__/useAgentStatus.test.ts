@@ -18,6 +18,7 @@ import { useTerminalSessions, __resetForTests, type TerminalTab } from "../useTe
 import {
   handleHookEvent,
   applyTitleToTab,
+  applyOscToTab,
   onStatusChange,
   startAgentStatus,
   noteAnswered,
@@ -49,7 +50,7 @@ describe("useAgentStatus", () => {
     handleHookEvent({ sessionId: 42, event: "UserPromptSubmit" }, 1100); // deduped
     expect(tab).toMatchObject({ status: "working", statusSource: "hook", hooked: true });
     expect(changes).toHaveLength(1);
-    expect(changes[0]).toMatchObject({ scope: "/r", prev: "unknown", event: { event: "UserPromptSubmit" } });
+    expect(changes[0]).toMatchObject({ scope: "/r", prev: "unknown", source: "hook", event: { event: "UserPromptSubmit" } });
   });
 
   it("a Claude hook in a shell tab marks it as Claude", async () => {
@@ -68,7 +69,7 @@ describe("useAgentStatus", () => {
     expect(tab.status).toBe("working");
     expect(tab.statusSource).toBe("hook");
     expect(changes).toHaveLength(1);
-    expect(changes[0]).toMatchObject({ prev: "blocked", event: null });
+    expect(changes[0]).toMatchObject({ prev: "blocked", event: null, source: null });
     noteAnswered(42);
     expect(changes).toHaveLength(1);
   });
@@ -126,6 +127,7 @@ describe("useAgentStatus", () => {
     applyTitleToTab("/r", tab.id, "⠂ Working on it");
     expect(tab).toMatchObject({ title: "mine", status: "working", statusSource: "title" });
     expect(changes[0].event).toBeNull();
+    expect(changes[0].source).toBe("title");
   });
 
   it("an idle title clears a hook state only when its text changed, 1.5 s after the hook", () => {
@@ -173,5 +175,113 @@ describe("useAgentStatus", () => {
     await expect(startAgentStatus()).resolves.toBeUndefined();
     expect(err).toHaveBeenCalled();
     err.mockRestore();
+  });
+
+  describe("OSC 7501 records", () => {
+    it("a record on a shell tab sets blocked, source osc, agentSeen and the message", async () => {
+      const shell = await s.openTab("/r", "/r", () => {}, { spawn: async () => 60 });
+      applyOscToTab("/r", shell.id, { state: "blocked", id: "", app: "codex", msg: "Trust?" });
+      expect(shell).toMatchObject({ status: "blocked", statusSource: "osc", agentSeen: "codex" });
+      expect(changes).toHaveLength(1);
+      expect(changes[0]).toMatchObject({ source: "osc", message: "Trust?", prev: "unknown" });
+    });
+
+    it("keeps the record on a tab with a title without a glyph, then done gives yourTurn", () => {
+      applyOscToTab("/r", tab.id, { state: "working", id: "" });
+      expect(tab.status).toBe("working");
+      applyTitleToTab("/r", tab.id, "Claude Code");
+      expect(tab.status).toBe("working");
+      applyOscToTab("/r", tab.id, { state: "done", id: "" });
+      expect(tab.status).toBe("yourTurn");
+    });
+
+    it("clearing one id falls back to the other record", () => {
+      applyOscToTab("/r", tab.id, { state: "blocked", id: "a" });
+      applyOscToTab("/r", tab.id, { state: "working", id: "b" });
+      expect(tab.status).toBe("blocked");
+      applyOscToTab("/r", tab.id, { state: "clear", id: "a" });
+      expect(tab.status).toBe("working");
+    });
+
+    it("a claude tab keeps agentSeen claude whatever app says", () => {
+      applyOscToTab("/r", tab.id, { state: "working", id: "", app: "codex" });
+      expect(tab.agentSeen).toBe("claude");
+    });
+
+    it("a hook change carries the event message", () => {
+      handleHookEvent({ sessionId: 42, event: "Notification", notificationType: "permission_prompt", message: "ok?" }, 1000);
+      expect(changes[0]).toMatchObject({ source: "hook", message: "ok?" });
+    });
+
+    it("a record ignored on a freshly hooked tab is still stored", () => {
+      handleHookEvent({ sessionId: 42, event: "PermissionRequest", toolName: "Bash" }, 10_000);
+      applyOscToTab("/r", tab.id, { state: "idle", id: "a" }, 10_100);
+      expect(tab).toMatchObject({ status: "blocked", statusSource: "hook" });
+      expect(changes).toHaveLength(1);
+      // Stored: once the tab is unhooked, the idle record still counts.
+      handleHookEvent({ sessionId: 42, event: "SessionEnd" }, 20_000);
+      applyOscToTab("/r", tab.id, { state: "clear", id: "zz" }, 20_100);
+      expect(tab).toMatchObject({ status: "idle", statusSource: "osc" });
+    });
+
+    it("a hooked tab reads only the incoming record, not stale stored ones", () => {
+      applyOscToTab("/r", tab.id, { state: "working", id: "a" }, 9_000);
+      handleHookEvent({ sessionId: 42, event: "PermissionRequest", toolName: "Bash" }, 10_000);
+      expect(tab).toMatchObject({ status: "blocked", statusSource: "hook" });
+      // The stored working record would win over idle; the incoming idle decides.
+      applyOscToTab("/r", tab.id, { state: "idle", id: "b" }, 20_000);
+      expect(tab).toMatchObject({ status: "idle", statusSource: "osc" });
+    });
+
+    it("a hooked tab ignores the stored aggregate when the incoming record changes nothing", () => {
+      applyOscToTab("/r", tab.id, { state: "working", id: "a" }, 9_000);
+      handleHookEvent({ sessionId: 42, event: "PermissionRequest", toolName: "Bash" }, 10_000);
+      // Aggregate: working (beats yourTurn), which would resume the tab; done alone does not.
+      applyOscToTab("/r", tab.id, { state: "done", id: "b" }, 20_000);
+      expect(tab).toMatchObject({ status: "blocked", statusSource: "hook" });
+    });
+
+    it("titles do not drive a tab OSC has spoken for", () => {
+      applyOscToTab("/r", tab.id, { state: "working", id: "" });
+      applyTitleToTab("/r", tab.id, "✳ Ready");
+      expect(tab).toMatchObject({ status: "working", statusSource: "osc" });
+    });
+
+    it("a clear without id that empties the records releases the OSC claim", () => {
+      applyOscToTab("/r", tab.id, { state: "blocked", id: "" });
+      applyOscToTab("/r", tab.id, { state: "clear", id: "" });
+      expect(tab).toMatchObject({ status: "working", statusSource: "osc" });
+      applyTitleToTab("/r", tab.id, "⠋ x");
+      expect(tab).toMatchObject({ status: "working", statusSource: "title" });
+      applyTitleToTab("/r", tab.id, "✳ x");
+      expect(tab).toMatchObject({ status: "idle", statusSource: "title" });
+    });
+
+    it("after the released claim, a title without a glyph leaves the OSC status alone", () => {
+      applyOscToTab("/r", tab.id, { state: "done", id: "" });
+      applyOscToTab("/r", tab.id, { state: "clear", id: "" });
+      expect(tab).toMatchObject({ status: "yourTurn", statusSource: "osc" });
+      expect(changes).toHaveLength(1); // releasing the claim alone is no status change
+      // A new record with the same status claims the tab again, from now.
+      applyOscToTab("/r", tab.id, { state: "done", id: "" }, 99_000);
+      expect(tab.statusSince).toBe(99_000);
+      expect(changes).toHaveLength(1);
+      applyTitleToTab("/r", tab.id, "⠋ x");
+      expect(tab).toMatchObject({ status: "yourTurn", statusSource: "osc" });
+      applyTitleToTab("/r", tab.id, "Claude Code");
+      expect(tab).toMatchObject({ status: "yourTurn", statusSource: "osc" });
+    });
+
+    it("an unknown tab id does nothing", () => {
+      expect(() => applyOscToTab("/r", 9999, { state: "blocked", id: "" })).not.toThrow();
+      expect(changes).toHaveLength(0);
+    });
+
+    it("the reset clears the record sets", () => {
+      applyOscToTab("/r", tab.id, { state: "blocked", id: "a" });
+      __resetAgentStatusForTests();
+      applyOscToTab("/r", tab.id, { state: "working", id: "b" });
+      expect(tab.status).toBe("working");
+    });
   });
 });

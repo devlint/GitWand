@@ -4,13 +4,21 @@
 import { onAgentHook } from "../utils/backend-agent";
 import {
   applyHook,
+  agentFromApp,
+  applyOsc,
+  applyRecord,
   applyTitle,
   createDeduper,
+  readOsc,
+  readOscRecord,
   readTitle,
   type AgentHookEvent,
   type AgentStatus,
+  type OscRecords,
+  type StatusSource,
   type StatusState,
 } from "../utils/agentStatus";
+import type { ProgramStatusRecord } from "../utils/vt/programStatus";
 import { useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
 
 export interface StatusChange {
@@ -18,11 +26,16 @@ export interface StatusChange {
   tab: TerminalTab;
   prev: AgentStatus;
   /**
-   * The hook event behind the change; null when a title caused it. A process
+   * The hook event behind the change; null when a title, an OSC record or an
+   * answer from GitWand caused it. A process
    * exit is not emitted (the store writes it directly): read `alive`/`status`
    * reactively.
    */
   event: AgentHookEvent | null;
+  /** What decided the change: a hook, the title, an OSC 7501 record; null for a permission answered from GitWand. */
+  source: StatusSource | null;
+  /** The text the agent gave: the hook's message, or the deciding record's msg. */
+  message?: string;
 }
 
 const RETRY_MS = 500;
@@ -36,6 +49,10 @@ const pending = new Map<number, { ev: AgentHookEvent; at: number }>();
 // The last title seen per tab, kept here rather than on TerminalTab (main
 // chunk): an idle title only counts when its text changed.
 let lastTitle = new WeakMap<TerminalTab, string>();
+// The OSC 7501 records per tab, by id, kept here for the same reason.
+let oscRecords = new WeakMap<TerminalTab, OscRecords>();
+// The tabs OSC 7501 has spoken for (StatusState.osc), kept here for the same reason.
+let oscTabs = new WeakSet<TerminalTab>();
 let retryTimer: ReturnType<typeof setInterval> | null = null;
 let started: Promise<void> | null = null;
 let unsubscribe: (() => void) | null = null;
@@ -58,16 +75,25 @@ function emit(change: StatusChange): void {
 }
 
 function stateOf(tab: TerminalTab): StatusState {
-  return { status: tab.status, statusSource: tab.statusSource, statusSince: tab.statusSince, hooked: tab.hooked };
+  return { status: tab.status, statusSource: tab.statusSource, statusSince: tab.statusSince, hooked: tab.hooked, osc: oscTabs.has(tab) };
 }
 
-function commit(scope: string, tab: TerminalTab, next: StatusState, event: AgentHookEvent | null): void {
+function commit(
+  scope: string,
+  tab: TerminalTab,
+  next: StatusState,
+  event: AgentHookEvent | null,
+  source: StatusSource | null,
+  message?: string,
+): void {
   const prev = tab.status;
   tab.status = next.status;
   tab.statusSource = next.statusSource;
   tab.statusSince = next.statusSince;
   tab.hooked = next.hooked;
-  emit({ scope, tab, prev, event });
+  if (next.osc) oscTabs.add(tab);
+  else oscTabs.delete(tab);
+  emit(message === undefined ? { scope, tab, prev, event, source } : { scope, tab, prev, event, source, message });
 }
 
 function applyToTab(scope: string, tab: TerminalTab, ev: AgentHookEvent, now: number): void {
@@ -75,7 +101,7 @@ function applyToTab(scope: string, tab: TerminalTab, ev: AgentHookEvent, now: nu
   if (tab.agentSeen === null) tab.agentSeen = "claude";
   const cur = stateOf(tab);
   const next = applyHook(cur, ev, now);
-  if (next !== cur) commit(scope, tab, next, ev);
+  if (next !== cur) commit(scope, tab, next, ev, "hook", ev.message);
 }
 
 function stopRetry(): void {
@@ -126,7 +152,36 @@ export function applyTitleToTab(scope: string, tabId: number, title: string): vo
   lastTitle.set(tab, title);
   const cur = stateOf(tab);
   const next = applyTitle(cur, reading, Date.now(), changed);
-  if (next !== cur) commit(scope, tab, next, null);
+  if (next !== cur) commit(scope, tab, next, null, "title");
+}
+
+export function applyOscToTab(scope: string, tabId: number, r: ProgramStatusRecord, now: number = Date.now()): void {
+  const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
+  if (!tab) return;
+  if (tab.agentSeen === null) tab.agentSeen = agentFromApp(r.app);
+  let records = oscRecords.get(tab);
+  if (!records) {
+    records = new Map();
+    oscRecords.set(tab, records);
+  }
+  applyRecord(records, r);
+  const cur = stateOf(tab);
+  // A hooked tab goes by the incoming record alone: records stored while the
+  // hooks ruled may be stale. They are still kept, for when hooks stop.
+  const reading = cur.hooked ? readOscRecord(r) : readOsc(records);
+  const release = r.state === "clear" && r.id === "" && records.size === 0;
+  const next = applyOsc(cur, reading, now, release);
+  if (next === cur) return;
+  if (next.status === cur.status && next.statusSource === cur.statusSource && next.hooked === cur.hooked) {
+    // Only the OSC claim changed (released, or taken again, from now): the
+    // state is written but not emitted, since the status did not change (an
+    // emitted change could notify again for the same waiting state).
+    tab.statusSince = next.statusSince;
+    if (next.osc) oscTabs.add(tab);
+    else oscTabs.delete(tab);
+    return;
+  }
+  commit(scope, tab, next, null, "osc", reading.message);
 }
 
 /**
@@ -138,7 +193,7 @@ export function noteAnswered(sessionId: number): void {
   const found = useTerminalSessions().tabBySession(sessionId);
   if (!found || found.tab.status !== "blocked") return;
   const next = applyHook(stateOf(found.tab), { sessionId, event: "PostToolUse" }, Date.now());
-  commit(found.scope, found.tab, next, null);
+  commit(found.scope, found.tab, next, null, null);
 }
 
 /** Subscribes to hook events once. Never throws: without hooks the title still works. */
@@ -164,5 +219,7 @@ export function __resetAgentStatusForTests(): void {
   pending.clear();
   listeners.clear();
   lastTitle = new WeakMap();
+  oscRecords = new WeakMap();
+  oscTabs = new WeakSet();
   dedupe = createDeduper(250);
 }

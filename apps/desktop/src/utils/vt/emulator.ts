@@ -16,6 +16,7 @@
  * printer. Unknown sequences are consumed and ignored.
  */
 import { charWidth } from "./wcwidth";
+import { PROGRAM_STATUS_PROBE_REPLY, parseProgramStatus, type ProgramStatusRecord } from "./programStatus";
 
 // ─── Cell attributes ─────────────────────────────────────
 
@@ -119,6 +120,8 @@ export interface VtOptions {
   onResponse?: (data: string) => void;
   onTitle?: (title: string) => void;
   onBell?: () => void;
+  /** An OSC 7501 program-status record (agent state). */
+  onProgramStatus?: (r: ProgramStatusRecord) => void;
 }
 
 interface SavedCursor {
@@ -225,6 +228,8 @@ export class VtEmulator {
   private prefix = "";
   private intermediates = "";
   private oscBuf = "";
+  /** The current OSC string was longer than the buffer and got cut. */
+  private oscOverflow = false;
 
   private readonly opts: VtOptions;
 
@@ -483,6 +488,7 @@ export class VtEmulator {
         if (code === 0x07) { this.oscDispatch(); this.state = State.Ground; return; }
         if (code === 0x1b) { this.state = State.OscEscape; return; }
         if (this.oscBuf.length < 4096) this.oscBuf += ch;
+        else this.oscOverflow = true;
         return;
       case State.OscEscape:
         // ESC \ (ST) ends the string; any other ESC aborts it and starts anew.
@@ -518,6 +524,7 @@ export class VtEmulator {
       case "]":
         this.state = State.Osc;
         this.oscBuf = "";
+        this.oscOverflow = false;
         return;
       case "P": case "X": case "^": case "_":
         this.state = State.Ignore;
@@ -1136,7 +1143,9 @@ export class VtEmulator {
 
   private oscDispatch(): void {
     const s = this.oscBuf;
+    const overflow = this.oscOverflow;
     this.oscBuf = "";
+    this.oscOverflow = false;
     const semi = s.indexOf(";");
     const id = semi < 0 ? s : s.slice(0, semi);
     const arg = semi < 0 ? "" : s.slice(semi + 1);
@@ -1150,6 +1159,16 @@ export class VtEmulator {
         // CLIs ask for the default colours to pick a light or dark theme.
         if (arg === "?") this.respond(`\x1b]${id};${xrgb(id === "10" ? this.defaultFg : this.defaultBg)}\x1b\\`);
         break;
+      case "7501": {
+        if (arg === "?") {
+          this.respond(PROGRAM_STATUS_PROBE_REPLY);
+        } else if (!overflow) {
+          // A cut record would report a wrong message, or a wrong id: dropped.
+          const r = parseProgramStatus(arg);
+          if (r) this.opts.onProgramStatus?.(r);
+        }
+        break;
+      }
       default:
         // OSC 8 hyperlinks, OSC 52 clipboard (never honoured — a PTY child must
         // not write the user's clipboard), OSC 7 cwd, OSC 133 marks… ignored.

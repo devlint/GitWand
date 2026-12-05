@@ -50,6 +50,7 @@ const dict: Record<WorkspaceKey, string> = {
   "status.sep": ", ",
   "status.since": "desde {0}",
   "status.fromHooks": "pelos hooks do Claude Code",
+  "status.fromOsc": "pelos avisos de estado do agente",
   "status.fromTitle": "pelo título do terminal",
   "status.fromProcess": "o processo terminou",
   "row.needsAnswer": "precisa de uma resposta",

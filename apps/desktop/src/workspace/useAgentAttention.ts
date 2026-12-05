@@ -3,13 +3,15 @@
 // the tray menu (macOS, Windows) listing what waits and what works. Imported by
 // WorkspaceBody (a lazy chunk), never by the main chunk.
 import { effect, stop as stopEffect } from "vue";
-import { onStatusChange } from "../composables/useAgentStatus";
+import { onStatusChange, type StatusChange } from "../composables/useAgentStatus";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import { onTrayEvent, traySetTasks, type TrayEvent, type TrayLabels, type TrayTask } from "../utils/backend-agent";
-import { firstLine } from "../utils/agentPermissions";
+import { firstLine, stripHidden } from "../utils/agentPermissions";
 import { tw } from "../utils/workspaceStrings";
 import { notificationFor } from "./agentAttention";
 
+/** An OSC 7501 notification for a tab within this long of the previous one for that tab is skipped. */
+export const OSC_NOTIFY_COOLDOWN_MS = 10_000;
 /** A burst of status changes rebuilds the tray menu once. */
 export const TRAY_SYNC_MS = 300;
 /** ...but a continual stream of changes still syncs this often. */
@@ -33,10 +35,35 @@ export interface AgentNotificationDeps {
   onSettings(): void;
 }
 
+/**
+ * The first line of an agent's OSC message as plain text: a lone CR, U+2028
+ * or U+2029 ends it too, invisible and control characters go, then trimmed, at most 200 characters.
+ */
+function oscLine(msg: string): string {
+  return stripHidden(msg.split(/\r\n|[\r\n\u2028\u2029]/, 1)[0] ?? "")
+    .trim()
+    .slice(0, 200);
+}
+
+/**
+ * The body of a "blocked" notification: the first line of what the agent said,
+ * at most 200 characters (a PermissionRequest's message is "<tool>: <summary>",
+ * maybe 500 chars over several lines), else the generic text.
+ */
+function blockedBody(c: StatusChange): string {
+  let message: string | undefined;
+  if (c.source === "osc") message = c.message ? oscLine(c.message) : undefined;
+  else if (c.event?.event === "PermissionRequest" && c.event.message) message = firstLine(c.event.message);
+  else message = c.event?.message;
+  return message || tw("notify.blockedBody");
+}
+
 /** Starts the notifications and the tray; returns the stop function. */
 export function startAgentNotifications(deps: AgentNotificationDeps): () => void {
   // One flag per tab for the current waiting episode; it dies with the tab.
   const notified = new WeakMap<TerminalTab, boolean>();
+  // When each tab last notified from OSC: an agent's own reports are rate-limited.
+  const lastOscNotify = new WeakMap<TerminalTab, number>();
   const offStatus = onStatusChange((c) => {
     const next = c.tab.status;
     // A tab that left both waiting states starts a new episode.
@@ -44,7 +71,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     // Exits are not emitted: read the tab itself.
     if (!c.tab.alive || next === "exited") return;
     const kind = notificationFor(
-      { prev: c.prev, next, source: c.event ? "hook" : null },
+      { prev: c.prev, next, source: c.source },
       {
         enabled: deps.enabled(),
         focused: deps.focused(),
@@ -53,13 +80,16 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
       },
     );
     if (!kind) return;
+    const now = Date.now();
+    if (c.source === "osc") {
+      const last = lastOscNotify.get(c.tab);
+      if (last !== undefined && now - last < OSC_NOTIFY_COOLDOWN_MS) return;
+    }
     const label = deps.label(c.scope);
     if (label === null) return;
     notified.set(c.tab, true);
-    // A PermissionRequest's message is "<tool>: <summary>", maybe 500 chars
-    // over several lines: a notification shows its first line.
-    const message = c.event?.event === "PermissionRequest" && c.event.message ? firstLine(c.event.message) : c.event?.message;
-    const body = kind === "blocked" ? message || tw("notify.blockedBody") : tw("notify.yourTurnBody");
+    if (c.source === "osc") lastOscNotify.set(c.tab, now);
+    const body = kind === "blocked" ? blockedBody(c) : tw("notify.yourTurnBody");
     deps.notify(tw(kind === "blocked" ? "notify.blocked" : "notify.yourTurn", label), body);
   });
 

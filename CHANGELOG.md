@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Changed on disk.** When a file changes on disk under an open tab, the tab shows a notice with **Reload**, and Save asks before overwriting the newer content.
   - **Not there yet:** committing, staging and discarding from Files, which session wrote a change, choosing another target, the merge editor and file history, Session and Files side by side.
 
+- **Agent status from the terminal itself (OSC 7501).** The workspace terminal now answers the Program Status Protocol probe and reads the status records agents print, as a third source between Claude Code's hooks and the terminal title.
+  - **Codex and opencode get a real status:** working, blocked (Codex's folder-trust prompt included), your turn (Codex) or idle, labelled "from the agent's status reports", with the same blocked and your-turn notifications as hook-driven Claude Code. The notification text is the first line the agent sent, plain, at most 200 characters, invisible characters removed, and at most one OSC notification per tab every 10 s.
+  - **Claude Code without hooks keeps its status.** A Claude Code that gets an answer to the probe (v2.1.295+) drops the glyph from its window title, which the title fallback read; its records now give working, blocked and your turn instead. With hooks on, the hooks still decide and the records can only clear a stale state, as the title did.
+  - **Not there yet:** an agent that quits without clearing its status (Claude Code does) leaves the last one on a shell tab until another agent or title speaks; opencode never reports "your turn" (it goes back to idle); inside tmux Claude Code probes tmux, not GitWand, so the title stays the source there.
+
 ### Changed
 
 - **A terminal tab keeps what it received while its repository is not shown.** Output that arrived while you were in another repository tab is shown when you come back (the last 4 Mi characters of each tab), instead of being lost.

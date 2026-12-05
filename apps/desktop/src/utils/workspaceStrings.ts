@@ -130,11 +130,13 @@ export function tabStatusText(tab: Pick<TerminalTab, "status" | "statusSource" |
   const source =
     tab.statusSource === "hook"
       ? tw("status.fromHooks")
-      : tab.statusSource === "title"
-        ? tw("status.fromTitle")
-        : tab.statusSource === "process"
-          ? tw("status.fromProcess")
-          : "";
+      : tab.statusSource === "osc"
+        ? tw("status.fromOsc")
+        : tab.statusSource === "title"
+          ? tw("status.fromTitle")
+          : tab.statusSource === "process"
+            ? tw("status.fromProcess")
+            : "";
   const time = tab.statusSince
     ? tw("status.since", new Date(tab.statusSince).toLocaleTimeString(locale.value, { hour: "2-digit", minute: "2-digit" }))
     : "";
