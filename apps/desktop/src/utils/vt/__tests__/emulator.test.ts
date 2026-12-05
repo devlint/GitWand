@@ -406,6 +406,23 @@ describe("VtEmulator — OSC 7501 program status", () => {
     expect(statuses[0].state).toBe("done");
   });
 
+  it("drops a record longer than the OSC buffer, then reads the next one", () => {
+    const { e, statuses } = emu();
+    const long = `state=blocked:msg=${"x".repeat(5000 - 18)}`;
+    expect(long).toHaveLength(5000);
+    e.write(`\x1b]7501;${long}\x07`);
+    expect(statuses).toEqual([]);
+    e.write("\x1b]7501;state=working\x07");
+    expect(statuses).toEqual([{ state: "working", id: "" }]);
+  });
+
+  it("still dispatches another OSC cut at the buffer size", () => {
+    const { e, titles } = emu();
+    e.write(`\x1b]2;${"t".repeat(5000)}\x07`);
+    expect(titles).toHaveLength(1);
+    expect(titles[0]).toHaveLength(4096 - 2);
+  });
+
   it("ignores an unparsable record", () => {
     const { e, replies, statuses } = emu();
     e.write("\x1b]7501;state=sleeping\x07");
