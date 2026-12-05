@@ -176,6 +176,68 @@ describe("useCommitPipeline", () => {
     expect(review.clearReviewState).toHaveBeenCalledWith("/repo/a");
   });
 
+  it("Commit anyway closes the modal and proceeds with the last attempted trailers", async () => {
+    const { pipeline, commit } = setup({ scanner: fakeScanner([secret]), confirm: false });
+    await pipeline.request("Signed-off-by: A <a@b>");
+    expect(commit).not.toHaveBeenCalled();
+    pipeline.showSecretsModal.value = true;
+    pipeline.secretsCommitAnyway();
+    expect(pipeline.showSecretsModal.value).toBe(false);
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledWith("/repo/a", "Signed-off-by: A <a@b>"));
+  });
+
+  it("ignores a pattern only once the scope is confirmed, then rescans", async () => {
+    const refused = setup({ confirm: false });
+    await refused.pipeline.secretsIgnore("aws");
+    expect(refused.confirm).toHaveBeenCalledTimes(1);
+    expect(refused.scanner.ignorePattern).not.toHaveBeenCalled();
+    expect(refused.scanner.scan).not.toHaveBeenCalled();
+
+    const accepted = setup({ confirm: true });
+    await accepted.pipeline.secretsIgnore("aws");
+    expect(accepted.scanner.ignorePattern).toHaveBeenCalledWith("/repo/a", "aws");
+    expect(accepted.scanner.scan).toHaveBeenCalledWith("/repo/a", expect.anything());
+    expect(accepted.scanner.ignorePattern.mock.invocationCallOrder[0])
+      .toBeLessThan(accepted.scanner.scan.mock.invocationCallOrder[0]);
+  });
+
+  it("rescans on a staged-set change, and clears the findings with no repo", () => {
+    const { pipeline, scanner, review, cwd } = setup({ scanner: fakeScanner([secret]), staged: 3 });
+    pipeline.onStagedSetChanged();
+    expect(scanner.scan).toHaveBeenCalledWith("/repo/a", expect.anything());
+    expect(review.onStagedSetChanged).toHaveBeenLastCalledWith("/repo/a", "en", 3);
+
+    cwd.value = null;
+    pipeline.onStagedSetChanged();
+    expect(scanner.findings.value).toEqual([]);
+    expect(scanner.scan).toHaveBeenCalledTimes(1);
+    expect(review.onStagedSetChanged).toHaveBeenLastCalledWith("", "en", 3);
+  });
+
+  it("reports a clean review run, and stays silent when it found something", async () => {
+    const clean = setup();
+    expect(await clean.pipeline.reviewStaged()).toBe(true);
+    expect(clean.onReviewClean).toHaveBeenCalledTimes(1);
+
+    const review = fakeReview();
+    review.run.mockImplementation(async () => {
+      review.findings.value = [{ id: "f", severity: "nit" } as ReviewFinding];
+      return true;
+    });
+    const found = setup({ review });
+    await found.pipeline.reviewStaged();
+    expect(found.onReviewClean).not.toHaveBeenCalled();
+  });
+
+  it("resetDecision forgets the decision", async () => {
+    const { pipeline } = setup({ review: fakeReview({ enabled: true }), commitResult: false });
+    await pipeline.request("");
+    await pipeline.decisionSkip();
+    expect(pipeline.decision.value).toBe("skipped");
+    pipeline.resetDecision();
+    expect(pipeline.decision.value).toBeNull();
+  });
+
   it("forwards a review error to the host", async () => {
     const { review, onError } = setup();
     review.lastError.value = "boom";

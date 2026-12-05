@@ -38,6 +38,9 @@ export interface CommitPipelineOptions {
   commitReview?: CommitReviewResult;
 }
 
+/** Differs from the plan's interface by one member: `proceed` is not
+ *  returned. No host calls it (both go through `request`), and every
+ *  returned member costs its unmangled name in the main bundle. */
 export interface CommitPipeline {
   secretsScanner: UseSecretsScannerResult;
   commitReview: CommitReviewResult;
@@ -47,7 +50,6 @@ export interface CommitPipeline {
   showReviewModal: Ref<boolean>;
   showDecisionModal: Ref<boolean>;
   request(trailers: string): Promise<void>;
-  proceed(trailers: string): Promise<void>;
   reviewStaged(): Promise<boolean>;
   decisionReviewNow(): Promise<void>;
   decisionVouch(): Promise<void>;
@@ -67,10 +69,10 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
   const commitReview = opts.commitReview ?? useCommitReview();
   const showSecretsModal = ref(false);
   const showReviewModal = ref(false);
+  const showDecisionModal = ref(false);
   // The Review/Vouch/Skip decision recorded for the CURRENT commit cycle.
   // Reset on repo switch and after a successful commit (a new commit starts
   // a new cycle).
-  const showDecisionModal = ref(false);
   const decision = ref<ReviewDecision | null>(null);
   /** Trailers of the last commit attempt — reused by the findings modal's
    *  "Commit anyway" so it doesn't need its own copy of the host's
@@ -281,7 +283,6 @@ export function useCommitPipeline(opts: CommitPipelineOptions): CommitPipeline {
     showReviewModal,
     showDecisionModal,
     request,
-    proceed,
     reviewStaged,
     decisionReviewNow,
     decisionVouch: () => decide("vouched"),

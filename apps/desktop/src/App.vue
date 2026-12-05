@@ -1473,13 +1473,16 @@ function onViewModeChange(mode: ViewMode) {
 // ─── Shared RepoSidebar binding (full-screen panes) ──────
 // The secrets gate and the Commit Review decision gate (useCommitPipeline.ts),
 // shared with the workspace's Files mode. App only commits its open repo, so
-// the `cwd` handed to `commit` is always that repo; `lastCommitHash` only
-// changes on a successful commit (`useGitRepo.commit()` never throws), which
-// makes it the success signal.
+// a `cwd` that is no longer the open repo (Vouch/Skip clicked after a repo
+// switch) is refused rather than committing the other repo with a trailer
+// computed for the first. `lastCommitHash` only changes on a successful
+// commit (`useGitRepo.commit()` never throws), which makes it the success
+// signal.
 const commitPipeline = useCommitPipeline({
   cwd: () => repoFolderPath.value,
   stagedCount: () => repoStats.value.staged,
-  commit: async (_cwd, trailers) => {
+  commit: async (cwd, trailers) => {
+    if (cwd !== (repoFolderPath.value ?? "")) return false;
     const before = lastCommitHash.value;
     await doCommit(trailers);
     return lastCommitHash.value !== before;
