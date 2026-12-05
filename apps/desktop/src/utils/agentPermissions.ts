@@ -63,6 +63,14 @@ export function notificationLine(info: PermissionRequestInfo): string {
  */
 const HIDDEN = /[\u0000-\u0008\u000B-\u001F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
+/** Zero-width characters, word joiner, BOM, DEL and the C1 controls: invisible, so dropped from plain text. */
+const INVISIBLE = /[\u007F-\u009F\u200B-\u200D\u2060\uFEFF]/g;
+
+/** The text without what `HIDDEN` and `INVISIBLE` match: for plain text that cannot show escapes (a notification). */
+export function stripHidden(text: string): string {
+  return text.replace(HIDDEN, "").replace(INVISIBLE, "");
+}
+
 /**
  * The text as a summary shows it: each hidden character as a visible escape
  * (`⟨U+202E⟩`), a CRLF as a newline. Display only: the input Claude runs is

@@ -105,6 +105,41 @@ describe("startAgentNotifications", () => {
     expect(notify).toHaveBeenLastCalledWith("fix-login — Claude Code needs an answer", tw("notify.blockedBody"));
   });
 
+  it("OSC blocked: invisible, bidi and control characters are removed; a lone CR ends the line", () => {
+    const { notify } = setup();
+    oscChange(tab("working"), "blocked", "a\u202Eb\u200Bc\u2066d\u0007e\u009Bf\uFEFF");
+    expect(notify.mock.lastCall![1]).toBe("abcdef");
+    oscChange(tab("working"), "blocked", "shown\rhidden over it");
+    expect(notify.mock.lastCall![1]).toBe("shown");
+  });
+
+  it("OSC notifications for a tab are at most one per 10 s; hook ones are not limited", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(100_000);
+      const { notify } = setup();
+      const t = tab("working");
+      oscChange(t, "blocked", "one");
+      oscChange(t, "working");
+      vi.setSystemTime(105_000);
+      oscChange(t, "blocked", "two");
+      expect(notify).toHaveBeenCalledTimes(1);
+      oscChange(t, "working");
+      vi.setSystemTime(110_000);
+      oscChange(t, "blocked", "three");
+      expect(notify).toHaveBeenCalledTimes(2);
+      expect(notify.mock.lastCall![1]).toBe("three");
+      // Another tab has its own window; hooks ignore it.
+      oscChange(tab("working", true, 2), "blocked", "other");
+      expect(notify).toHaveBeenCalledTimes(3);
+      change(t, "working", "blocked", { event: "UserPromptSubmit" });
+      change(t, "blocked", "working", { event: "Notification", message: "hook" });
+      expect(notify).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("OSC your turn: the generic body", () => {
     const { notify } = setup({ focused: false });
     oscChange(tab("working"), "yourTurn", "done");
