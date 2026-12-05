@@ -36,8 +36,11 @@ const props = withDefaults(
     iterations?: number;
     /** Task 4 — share (0-100) of the current staged diff already reviewed. */
     coverage?: number;
+    /** Shows the "Fix with agent" picker. The workspace hides it: there the
+     *  fix belongs to the task's own agent, a design of its own. */
+    allowFixWithAgent?: boolean;
   }>(),
-  { summary: "", truncated: false, iterations: 0, coverage: 0 },
+  { summary: "", truncated: false, iterations: 0, coverage: 0, allowFixWithAgent: true },
 );
 
 const emit = defineEmits<{
@@ -130,7 +133,7 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
     </ul>
 
     <template #footer>
-      <div class="crm-fix-agent">
+      <div v-if="props.allowFixWithAgent" class="crm-fix-agent">
         <select v-model="selectedTool" class="crm-fix-tool" :aria-label="t('commitReview.fixWithAgent')">
           <option v-for="tool in FIX_AGENT_TOOLS" :key="tool" :value="tool">
             {{ toolLabel(tool) }}

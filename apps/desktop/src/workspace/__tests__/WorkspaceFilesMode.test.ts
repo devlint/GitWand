@@ -75,7 +75,7 @@ vi.mock("../FilesMode.vue", async () => {
   return {
     __esModule: true,
     default: defineComponent({
-      props: { taskPath: { type: String, required: true }, shown: Boolean, watcher: { type: Object, default: null } },
+      props: { taskPath: { type: String, required: true }, shown: Boolean, watcher: { type: Object, default: null }, agentWorking: Boolean },
       emits: ["request-close-tab", "open-in-editor"],
       setup(props, { expose, emit }) {
         // As the real one: a task that leaves lets go of its file tabs.
@@ -120,6 +120,7 @@ vi.mock("../FilesMode.vue", async () => {
             class: "fm fm-stub",
             "data-scope": props.taskPath,
             "data-shown": String(props.shown),
+            "data-agent-working": String(props.agentWorking),
             // As FilesMode's `@keydown` -> `editor.onKeyDown`: Cmd/Ctrl+W closes the active tab.
             onKeydown: (e: KeyboardEvent) => {
               if ((e.metaKey || e.ctrlKey) && e.key === "w") closeActive();
@@ -448,6 +449,29 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await choose("session");
     expect(container.querySelector(`.ws-surface[data-scope="${X}"]`)).toBe(surface);
     expect((surface!.parentElement as HTMLElement).style.display).not.toBe("none");
+  });
+
+  it("tells_files_mode_when_any_live_tab_of_the_task_is_working", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "shell" });
+    await sessions.openTab(X, X, () => {}, { type: "shell" });
+    await settle();
+    await choose("files");
+    const stub = () => container.querySelector<HTMLElement>(`.fm-stub[data-scope="${X}"]`)!;
+    expect(stub().dataset.agentWorking).toBe("false");
+    // A working tab behind a blocked one still counts (not the summary's most urgent status).
+    const [first, second] = sessions.tabsFor(X);
+    first.status = "blocked";
+    second.status = "working";
+    await settle();
+    expect(stub().dataset.agentWorking).toBe("true");
+    // A tab whose process ended is not working, whatever its last status.
+    second.alive = false;
+    await settle();
+    expect(stub().dataset.agentWorking).toBe("false");
   });
 
   it("the keyboard chord switches mode; arrow keys move between the radios", async () => {

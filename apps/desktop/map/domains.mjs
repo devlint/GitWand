@@ -732,6 +732,7 @@ export const DOMAINS = {
       "workspace/useGatedWatcher.ts",
       "workspace/useTaskChanges.ts",
       "workspace/useTaskCommit.ts",
+      "workspace/TaskCommitPanel.vue",
       "workspace/useTaskMode.ts",
       "workspace/NewTaskDialog.vue",
       // A permission request's card (above the tab that asked) and the panel listing them all.
@@ -1100,6 +1101,7 @@ export const FATES = {
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
   "workspace/ChangesList.vue": { fate: "keep", note: "Files mode: what the task changed since its target, virtualized.", reviewed: false },
   "workspace/FilesMode.vue": { fate: "keep", note: "A task's Files mode: changes list or tree, plus the editor area (lazy).", reviewed: false },
+  "workspace/TaskCommitPanel.vue": { fate: "keep", note: "Files mode: stage, discard and commit a task's changes through the classic commit gates.", reviewed: false },
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },

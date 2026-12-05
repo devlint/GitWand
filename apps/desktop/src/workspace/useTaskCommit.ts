@@ -83,6 +83,16 @@ function draftFor(path: string): Draft {
   return d;
 }
 
+/**
+ * Fills the draft of `path` with a generated message. Keyed by path, not by
+ * the panel's current task: an AI answer lands on the task it was asked for.
+ */
+export function setTaskDraftMessage(path: string, summary: string, description: string): void {
+  const d = draftFor(path);
+  d.summary.value = summary;
+  d.description.value = description;
+}
+
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

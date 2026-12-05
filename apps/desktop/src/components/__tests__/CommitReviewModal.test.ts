@@ -134,6 +134,13 @@ describe("CommitReviewModal", () => {
       expect(onFixWithAgent).not.toHaveBeenCalled();
     });
 
+    it("is hidden, picker and button, when allowFixWithAgent is false; Close stays", () => {
+      mount({ allowFixWithAgent: false });
+      expect(document.querySelector(".crm-fix-tool")).toBeNull();
+      expect(document.querySelector(".crm-fix-btn")).toBeNull();
+      expect(document.querySelector(".crm-footer-close")).not.toBeNull();
+    });
+
     it("never renders a scratch-worktree checkbox", () => {
       mount();
       expect(document.querySelector(".crm-fix-scratch")).toBeNull();

@@ -1,0 +1,443 @@
+<script setup lang="ts">
+/**
+ * TaskCommitPanel — the commit section at the bottom of Files mode's left
+ * pane: the task's uncommitted files split into Staged and Changes, a message,
+ * and Commit. The commit goes through `useCommitPipeline`, the same gates as
+ * the classic interface (fresh secrets scan, Commit Review decision and
+ * trailer); this component only wires it to `useTaskCommit` and renders.
+ *
+ * Lazy like FilesMode, its only importer: nothing here may reach the main chunk.
+ */
+import { computed, defineAsyncComponent, inject, ref, toRef, watch } from "vue";
+import type { RepoFileEntry } from "../composables/useGitRepo";
+import { useCommitPipeline } from "../composables/useCommitPipeline";
+import { useCommitMessage } from "../composables/useCommitMessage";
+import { useAiPromptPresets } from "../composables/useAiPromptPresets";
+import { getTemplateLang } from "../composables/useAiTemplates";
+import { useSettings } from "../composables/useSettings";
+import { useI18n } from "../composables/useI18n";
+import { useLogs } from "../composables/useLogs";
+import { COMMIT_SIGNATURE } from "../utils/commitSignature";
+import { tw, twCount } from "../utils/workspaceStrings";
+import type { WorkspaceKey } from "../locales/workspace/en";
+import { commitBlocker, setTaskDraftMessage, useTaskCommit, type CommitBlocker } from "./useTaskCommit";
+
+const SecretsFindingsModal = defineAsyncComponent(() => import("../components/SecretsFindingsModal.vue"));
+const CommitReviewModal = defineAsyncComponent(() => import("../components/CommitReviewModal.vue"));
+const CommitReviewDecisionModal = defineAsyncComponent(() => import("../components/CommitReviewDecisionModal.vue"));
+
+const props = defineProps<{
+  taskPath: string;
+  /** FilesMode's `repoFiles`: the task's git status as entries. */
+  entries: RepoFileEntry[];
+  /** Files mode is on screen. */
+  shown: boolean;
+  /** A live tab of the task has an agent working: Commit asks first. */
+  agentWorking: boolean;
+  /** Folded; kept by FilesMode (one per task) so it survives switching between Changes and All files. */
+  collapsed: boolean;
+}>();
+
+const emit = defineEmits<{
+  /** Something changed the status: FilesMode reads it (and the changes) again. */
+  refresh: [];
+  "open-file": [path: string];
+  "update:collapsed": [collapsed: boolean];
+}>();
+
+const { t, locale } = useI18n();
+const { settings } = useSettings();
+const { pushLog } = useLogs();
+type Confirm = (o: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>;
+// No dialog provider: answer "no", so a gate never lets a commit through unasked.
+const askConfirm = inject<Confirm | null>("askConfirm", null) ?? (async () => false);
+
+const taskPath = toRef(props, "taskPath");
+const taskCommit = useTaskCommit(taskPath, {
+  refresh: () => emit("refresh"),
+  confirm: askConfirm,
+  onError: (msg) => pushLog("error", msg),
+});
+
+const staged = computed(() => props.entries.filter((e) => e.section === "staged"));
+const changes = computed(() => props.entries.filter((e) => e.section === "unstaged" || e.section === "untracked"));
+const conflicted = computed(() => props.entries.filter((e) => e.section === "conflicted").length);
+const fileCount = computed(() => new Set(props.entries.map((e) => e.path)).size);
+const stagedFingerprint = computed(() =>
+  staged.value
+    .map((e) => `${e.path}:${e.status}`)
+    .sort()
+    .join("\n"),
+);
+
+const pipeline = useCommitPipeline({
+  cwd: () => props.taskPath,
+  stagedCount: () => staged.value.length,
+  // Only the task this panel shows: a decision clicked after the path changed commits nothing.
+  commit: (cwd, trailers) => (cwd === props.taskPath ? taskCommit.commit(trailers) : Promise.resolve(false)),
+  confirm: askConfirm,
+  onError: (msg) => pushLog("error", msg),
+  onReviewClean: () => pushLog("info", t("commitReview.summaryClean")),
+  settings,
+  locale,
+  t,
+});
+const { secretsScanner, commitReview } = pipeline;
+const { showSecretsModal, showReviewModal, showDecisionModal } = pipeline;
+
+// Same form as App.vue's watcher: multi-source, so each source is compared by
+// value (a single getter returning a fresh array would fire on every re-run).
+watch([() => props.taskPath, stagedFingerprint], () => pipeline.onStagedSetChanged(), { immediate: true });
+watch(taskPath, () => pipeline.resetDecision());
+
+// ── Commit.
+/** From the click until the pipeline returns (the secrets scan, its confirm): no second request. */
+const requesting = ref(false);
+const blocker = computed<CommitBlocker>(() =>
+  commitBlocker({
+    staged: staged.value.length,
+    conflicted: conflicted.value,
+    summary: taskCommit.summary.value,
+    committing: taskCommit.committing.value || requesting.value,
+  }),
+);
+const BLOCKER_KEY: Record<Exclude<CommitBlocker, null>, WorkspaceKey> = {
+  nothingStaged: "filesCommitBlockedNothingStaged",
+  noSummary: "filesCommitBlockedNoSummary",
+  committing: "filesCommitBlockedCommitting",
+  conflicts: "filesCommitBlockedConflicts",
+};
+const blockerText = computed(() => (blocker.value ? tw(BLOCKER_KEY[blocker.value]) : ""));
+
+async function onCommit() {
+  if (blocker.value) return;
+  requesting.value = true;
+  try {
+    if (props.agentWorking) {
+      const ok = await askConfirm({
+        title: tw("filesCommitAgentWorkingTitle"),
+        message: tw("filesCommitAgentWorking"),
+        confirmLabel: tw("filesCommitButton"),
+      });
+      if (!ok) return;
+    }
+    await pipeline.request("");
+  } finally {
+    requesting.value = false;
+  }
+}
+
+function onMessageKeydown(e: KeyboardEvent) {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    // Ours alone: nothing above (the editor's shortcuts) acts on it.
+    e.preventDefault();
+    e.stopPropagation();
+    void onCommit();
+  }
+}
+
+// ── AI message, as the classic form (RepoSidebar.onGenerateCommitMessage).
+const commitMessage = useCommitMessage();
+const { activePreset } = useAiPromptPresets(() => props.taskPath);
+const generating = computed(
+  () => commitMessage.isGenerating.value && commitMessage.generatingCwd.value === props.taskPath,
+);
+/** The last generation's error, with the task it was for. */
+const aiError = ref<{ cwd: string; message: string } | null>(null);
+const aiErrorText = computed(() => (aiError.value?.cwd === props.taskPath ? aiError.value.message : ""));
+
+async function onGenerate() {
+  if (generating.value) return;
+  const cwd = props.taskPath;
+  aiError.value = null;
+  try {
+    const msg = await commitMessage.generate(cwd, {
+      locale: getTemplateLang("commit", cwd),
+      systemPromptOverride: activePreset.value?.systemPrompt,
+    });
+    const [summary, ...rest] = msg.split("\n");
+    let body = rest.join("\n").trim();
+    if (settings.value.commitSignature !== false) body = body ? `${body}\n\n${COMMIT_SIGNATURE}` : COMMIT_SIGNATURE;
+    setTaskDraftMessage(cwd, summary.trim(), body);
+  } catch (err) {
+    aiError.value = { cwd, message: commitMessage.lastError.value ?? (err instanceof Error ? err.message : String(err)) };
+  }
+}
+
+// ── Rows.
+const STATUS_LETTER: Record<RepoFileEntry["status"], "A" | "M" | "D" | "R"> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+  renamed: "R",
+};
+const STATUS_KEY: Record<"A" | "M" | "D" | "R", WorkspaceKey> = {
+  A: "filesModeStatusA",
+  M: "filesModeStatusM",
+  D: "filesModeStatusD",
+  R: "filesModeStatusR",
+};
+const fileName = (path: string) => path.split("/").pop() ?? path;
+const folder = (path: string) => {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? "" : path.slice(0, i);
+};
+
+function discard(sectionKey: "staged" | "changes", paths: string[]) {
+  void taskCommit.discard(props.entries, sectionKey, paths);
+}
+
+// ── Modals.
+function onJump(id: string) {
+  const finding = commitReview.findings.value.find((f) => f.id === id);
+  if (!finding) return;
+  showReviewModal.value = false;
+  emit("open-file", finding.path);
+}
+
+const reviewBadgeTooltip = computed(() => {
+  const base = t("commitReview.badgeTooltip", commitReview.findings.value.length);
+  if (!commitReview.iterations.value) return base;
+  return `${base} · ${t("commitReview.iterations", commitReview.iterations.value)} · ${t("commitReview.coverage", commitReview.coverage.value)}`;
+});
+</script>
+
+<template>
+  <section class="tcp" :class="{ 'tcp--collapsed': collapsed }" :aria-label="tw('filesCommitTitle')">
+    <button
+      type="button"
+      class="tcp__head"
+      :aria-expanded="!collapsed"
+      :aria-label="collapsed ? tw('filesCommitExpand') : tw('filesCommitCollapse')"
+      @click="emit('update:collapsed', !collapsed)"
+    >
+      <span class="tcp__chevron" aria-hidden="true">{{ collapsed ? "▸" : "▾" }}</span>
+      <span class="tcp__title">{{ tw("filesCommitTitle") }}</span>
+      <span class="tcp__count">{{ twCount(fileCount, "filesModeCountOne", "filesModeCountOther") }}</span>
+    </button>
+
+    <div v-if="!collapsed" class="tcp__body">
+      <div class="tcp__lists">
+        <p v-if="fileCount === 0" class="tcp__empty">{{ tw("filesCommitNothing") }}</p>
+        <template v-for="section in (['staged', 'changes'] as const)" :key="section">
+          <div
+            v-if="(section === 'staged' ? staged : changes).length"
+            class="tcp__section"
+            :data-section="section"
+          >
+            <div class="tcp__section-head">
+              <span class="tcp__section-title">
+                {{ section === "staged" ? tw("filesCommitStaged") : tw("filesCommitChanges") }}
+                <span class="tcp__section-count">{{ (section === "staged" ? staged : changes).length }}</span>
+              </span>
+              <button
+                v-if="section === 'staged'"
+                type="button"
+                class="tcp__btn"
+                data-action="unstage-all"
+                @click="taskCommit.unstage(staged.map((e) => e.path))"
+              >{{ tw("filesCommitUnstageAll") }}</button>
+              <button
+                v-else
+                type="button"
+                class="tcp__btn"
+                data-action="stage-all"
+                @click="taskCommit.stage(changes.map((e) => e.path))"
+              >{{ tw("filesCommitStageAll") }}</button>
+              <button
+                type="button"
+                class="tcp__btn tcp__btn--danger"
+                data-action="discard-all"
+                @click="discard(section, (section === 'staged' ? staged : changes).map((e) => e.path))"
+              >{{ tw("filesCommitDiscardAll") }}</button>
+            </div>
+            <ul class="tcp__rows">
+              <li
+                v-for="e in (section === 'staged' ? staged : changes)"
+                :key="`${e.section}:${e.path}`"
+                class="tcp__row"
+                :data-path="e.path"
+                :title="e.path"
+                @click="emit('open-file', e.path)"
+              >
+                <span class="tcp__status" :data-status="STATUS_LETTER[e.status]" :title="tw(STATUS_KEY[STATUS_LETTER[e.status]])">{{ STATUS_LETTER[e.status] }}</span>
+                <span class="tcp__name">{{ fileName(e.path) }}</span>
+                <span class="tcp__folder">{{ folder(e.path) }}</span>
+                <span class="tcp__row-actions">
+                  <button
+                    type="button"
+                    class="tcp__icon"
+                    data-action="discard"
+                    :aria-label="tw('filesCommitDiscard', e.path)"
+                    :title="tw('filesCommitDiscard', e.path)"
+                    @click.stop="discard(section, [e.path])"
+                  >↺</button>
+                  <button
+                    v-if="section === 'staged'"
+                    type="button"
+                    class="tcp__icon"
+                    data-action="unstage"
+                    :aria-label="tw('filesCommitUnstage', e.path)"
+                    :title="tw('filesCommitUnstage', e.path)"
+                    @click.stop="taskCommit.unstage([e.path])"
+                  >−</button>
+                  <button
+                    v-else
+                    type="button"
+                    class="tcp__icon"
+                    data-action="stage"
+                    :aria-label="tw('filesCommitStage', e.path)"
+                    :title="tw('filesCommitStage', e.path)"
+                    @click.stop="taskCommit.stage([e.path])"
+                  >+</button>
+                </span>
+              </li>
+            </ul>
+          </div>
+        </template>
+      </div>
+
+      <div class="tcp__form">
+        <input
+          v-model="taskCommit.summary.value"
+          class="tcp__summary"
+          type="text"
+          :placeholder="tw('filesCommitSummary')"
+          :aria-label="tw('filesCommitSummary')"
+          :readonly="taskCommit.committing.value"
+          @keydown="onMessageKeydown"
+        >
+        <textarea
+          v-model="taskCommit.description.value"
+          class="tcp__description"
+          rows="3"
+          :placeholder="tw('filesCommitDescription')"
+          :aria-label="tw('filesCommitDescription')"
+          :readonly="taskCommit.committing.value"
+          @keydown="onMessageKeydown"
+        />
+        <p v-if="aiErrorText" class="tcp__error" role="alert">{{ aiErrorText }}</p>
+        <div class="tcp__actions">
+          <button
+            v-if="secretsScanner.activeFindings.value.length > 0"
+            type="button"
+            class="tcp__btn tcp__btn--warn"
+            data-action="secrets"
+            :title="t('secrets.badgeTooltip', secretsScanner.activeFindings.value.length)"
+            :aria-label="t('secrets.badgeTooltip', secretsScanner.activeFindings.value.length)"
+            @click="showSecretsModal = true"
+          >⚠ {{ secretsScanner.activeFindings.value.length }}</button>
+          <button
+            v-if="commitReview.effectiveEnabled.value && staged.length > 0"
+            type="button"
+            class="tcp__btn"
+            data-action="review"
+            :disabled="commitReview.running.value"
+            @click="pipeline.reviewStaged()"
+          >{{
+            commitReview.running.value
+              ? t("commitReview.reviewButtonRunning", commitReview.progress.value.done, commitReview.progress.value.total)
+              : t("commitReview.reviewButton")
+          }}</button>
+          <button
+            v-if="commitReview.findings.value.length > 0"
+            type="button"
+            class="tcp__btn"
+            data-action="review-findings"
+            :title="reviewBadgeTooltip"
+            :aria-label="reviewBadgeTooltip"
+            @click="showReviewModal = true"
+          >● {{ commitReview.findings.value.length }}</button>
+          <button
+            type="button"
+            class="tcp__btn"
+            data-action="generate"
+            :disabled="generating || staged.length === 0"
+            :title="generating ? tw('filesCommitGenerating') : tw('filesCommitGenerate')"
+            @click="onGenerate"
+          >{{ generating ? tw("filesCommitGenerating") : tw("filesCommitGenerate") }}</button>
+          <button
+            type="button"
+            class="tcp__btn tcp__btn--primary"
+            data-action="commit"
+            :disabled="blocker !== null"
+            :title="blockerText || undefined"
+            @click="onCommit"
+          >{{ tw("filesCommitButton") }}</button>
+        </div>
+      </div>
+    </div>
+
+    <SecretsFindingsModal
+      v-if="showSecretsModal"
+      :findings="secretsScanner.activeFindings.value"
+      @dismiss="secretsScanner.dismiss($event)"
+      @ignore="pipeline.secretsIgnore"
+      @commit-anyway="pipeline.secretsCommitAnyway"
+      @close="showSecretsModal = false"
+    />
+    <!-- No "Fix with agent" here: in the workspace the fix belongs to the task's own agent. -->
+    <CommitReviewModal
+      v-if="showReviewModal"
+      :findings="commitReview.findings.value"
+      :summary="commitReview.summary.value"
+      :truncated="commitReview.truncated.value"
+      :iterations="commitReview.iterations.value"
+      :coverage="commitReview.coverage.value"
+      :allow-fix-with-agent="false"
+      @jump="onJump"
+      @dismiss="commitReview.dismiss($event)"
+      @close="showReviewModal = false"
+    />
+    <CommitReviewDecisionModal
+      v-if="showDecisionModal"
+      :findings-count="commitReview.findings.value.length"
+      :iterations="commitReview.iterations.value"
+      :coverage="commitReview.coverage.value"
+      :risk-count="pipeline.unresolvedRisks.value"
+      @review-now="pipeline.decisionReviewNow"
+      @vouch="pipeline.decisionVouch"
+      @skip="pipeline.decisionSkip"
+      @close="pipeline.decisionCancel"
+    />
+  </section>
+</template>
+
+<style scoped>
+.tcp { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--color-border); font-size: var(--font-size-xs); }
+.tcp__head { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-text); text-align: left; border-radius: var(--radius-sm); }
+.tcp__head:hover { background: var(--color-bg-tertiary); }
+.tcp__chevron { width: 10px; color: var(--color-text-muted); }
+.tcp__title { font-weight: 600; }
+.tcp__count { color: var(--color-text-muted); }
+.tcp__body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.tcp__lists { flex: 1; min-height: 0; overflow-y: auto; }
+.tcp__empty { margin: var(--space-2) var(--space-3); color: var(--color-text-muted); }
+.tcp__section-head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-3); }
+.tcp__section-title { flex: 1; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.tcp__section-count { margin-left: var(--space-1); }
+.tcp__rows { list-style: none; margin: 0; padding: 0; }
+.tcp__row { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-3); cursor: pointer; min-width: 0; }
+.tcp__row:hover { background: var(--color-bg-tertiary); }
+.tcp__status { width: 12px; flex-shrink: 0; font-family: var(--font-mono); color: var(--color-text-muted); }
+.tcp__status[data-status="A"] { color: var(--color-success, var(--color-text)); }
+.tcp__status[data-status="D"] { color: var(--color-danger, var(--color-text)); }
+.tcp__name { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcp__folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
+.tcp__row-actions { display: none; gap: 2px; flex-shrink: 0; }
+.tcp__row:hover .tcp__row-actions, .tcp__row:focus-within .tcp__row-actions { display: inline-flex; }
+.tcp__icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); }
+.tcp__icon:hover { background: var(--color-bg-secondary); color: var(--color-text); }
+.tcp__form { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--color-border); }
+.tcp__summary, .tcp__description { width: 100%; box-sizing: border-box; padding: var(--space-1) var(--space-2); font: inherit; color: var(--color-text); background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.tcp__description { resize: vertical; min-height: 48px; }
+.tcp__summary[readonly], .tcp__description[readonly] { opacity: 0.6; }
+.tcp__error { margin: 0; color: var(--color-danger, var(--color-text)); }
+.tcp__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
+.tcp__btn { padding: 2px var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: transparent; color: var(--color-text); font-size: var(--font-size-xs); white-space: nowrap; }
+.tcp__btn:disabled { opacity: 0.5; cursor: default; }
+.tcp__btn--primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-contrast, #fff); }
+.tcp__btn--danger { color: var(--color-danger, var(--color-text)); }
+.tcp__btn--warn { color: var(--color-warning, var(--color-text)); }
+.tcp__section-head .tcp__btn { border-color: transparent; color: var(--color-text-muted); }
+</style>
