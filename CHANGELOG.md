@@ -92,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A conflicted file with a non-ASCII name is resolved like any other.** The conflicted-file list came from git C-quoted (`"caf\303\251.txt"`) while the status said `café.txt`, so GitWand never staged the file it resolved and the conflict editor could not open it. Names now come from git as they are, quotes and spaces included.
 - **The Settings switch to the workspace asks before dropping unsaved file tabs.** Turning *Start in the workspace* on or off reloaded the window and dropped file tabs with unsaved changes without a word; it now asks first, with their count, as it already did for terminal sessions.
 - **The file explorer no longer marks keystrokes typed during a save as saved.** A save recorded the buffer as it was after the write, so text typed while the write was in flight looked saved and could be lost; it now stays unsaved.
 - **A failed save is reported.** It was an unhandled rejection with no message. Files mode logs it in the workspace log; the classic file explorer only writes it to the console.
