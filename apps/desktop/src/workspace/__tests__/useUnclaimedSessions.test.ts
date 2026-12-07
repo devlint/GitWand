@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TerminalSessionInfo } from "../../utils/backend";
 import type { ConfirmOptions } from "../useConfirmDialog";
-import { useUnclaimedSessions } from "../useUnclaimedSessions";
+import { kindLabel, useUnclaimedSessions } from "../useUnclaimedSessions";
+import { tw } from "../../utils/workspaceStrings";
 
 function info(id: number, cwd: string, kind: string, alive = true, exitCode: number | null = null): TerminalSessionInfo {
   return { id, cwd, kind, alive, exitCode, cols: 80, rows: 24 };
@@ -11,7 +12,11 @@ const CLAUDE = info(1, "/repo/src", "claude");
 const SHELL = info(2, "/elsewhere", "shell");
 const CODEX_ENDED = info(3, "/repo/.worktrees/a/lib", "codex", false, 0);
 
-function setup(list: TerminalSessionInfo[], answer = true) {
+function setup(
+  list: TerminalSessionInfo[],
+  answer = true,
+  hooks: { close?: (id: number) => Promise<void>; duringConfirm?: () => void } = {},
+) {
   const closed: number[] = [];
   const opened: Array<[string, number]> = [];
   const asked: ConfirmOptions[] = [];
@@ -20,12 +25,14 @@ function setup(list: TerminalSessionInfo[], answer = true) {
     taskPaths: () => ["/repo", "/repo/.worktrees/a"],
     close: vi.fn(async (id: number) => {
       closed.push(id);
+      await hooks.close?.(id);
     }),
     openInTask: vi.fn(async (path: string, i: TerminalSessionInfo) => {
       opened.push([path, i.id]);
     }),
     confirm: vi.fn(async (o: ConfirmOptions) => {
       asked.push(o);
+      hooks.duringConfirm?.();
       return answer;
     }),
   });
@@ -92,5 +99,50 @@ describe("useUnclaimedSessions", () => {
     await s.u.open(1);
     await s.u.open(2); // no task holds it: nothing
     expect(s.opened).toEqual([["/repo", 1]]);
+  });
+
+  it("closeOne closes nothing when the session was taken during the dialog", async () => {
+    const list = [CLAUDE];
+    const s = setup(list, true, { duringConfirm: () => list.splice(0) });
+    await s.u.closeOne(1);
+    expect(s.asked).toHaveLength(1);
+    expect(s.closed).toEqual([]);
+  });
+
+  it("closeAll closes only the sessions still unclaimed after the dialog", async () => {
+    const list = [CLAUDE, SHELL, CODEX_ENDED];
+    const s = setup(list, true, { duringConfirm: () => list.splice(1, 1) });
+    await s.u.closeAll();
+    expect(s.closed.sort()).toEqual([1, 3]);
+  });
+
+  it("closeAll tries every close and rejects with the first failure", async () => {
+    const s = setup([SHELL, CODEX_ENDED, info(6, "/y", "shell")], true, {
+      close: async (id) => {
+        if (id !== 6) throw new Error(`fail ${id}`);
+      },
+    });
+    await expect(s.u.closeAll()).rejects.toThrow("fail 2");
+    expect(s.closed.sort()).toEqual([2, 3, 6]);
+  });
+
+  it("closeOne lets a failed close through, and the row stays", async () => {
+    const list = [SHELL];
+    const s = setup(list, true, {
+      close: async () => {
+        throw new Error("nope");
+      },
+    });
+    await expect(s.u.closeOne(2)).rejects.toThrow("nope");
+    expect(s.u.rows.value.map((r) => r.info.id)).toEqual([2]);
+  });
+});
+
+describe("kindLabel", () => {
+  it("translates shell and command, names agents as products", () => {
+    expect(kindLabel("shell")).toBe(tw("unclaimed.kindShell"));
+    expect(kindLabel("command")).toBe(tw("unclaimed.kindCommand"));
+    expect(kindLabel("claude")).toBe("Claude Code");
+    expect(kindLabel("opencode")).toBe("OpenCode");
   });
 });

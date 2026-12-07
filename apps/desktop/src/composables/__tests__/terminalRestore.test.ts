@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 42),
@@ -10,7 +10,9 @@ vi.mock("../../utils/backend", () => ({
   worktreeRunHook: vi.fn(async () => 7),
 }));
 
-import { planRestore, readRecord, typeForKind, deepestContaining } from "../terminalRestore";
+import { planRestore, readRecord, typeForKind, deepestContaining, adoptUnclaimed, attachUnclaimed } from "../terminalRestore";
+import { terminalAttach } from "../../utils/backend";
+import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
 import { TERMINAL_TABS_KEY, buildRecord, writeRecord, type TabRecord, type SavedTab } from "../../utils/terminalTabRecord";
 import type { TerminalSessionInfo } from "../../utils/backend";
 
@@ -132,5 +134,65 @@ describe("deepestContaining", () => {
     expect(deepestContaining("/r/innerx", roots)).toBe("/r");
     expect(deepestContaining("/r", ["/r/inner", "/r"])).toBe("/r");
     expect(deepestContaining("/elsewhere", roots)).toBeNull();
+  });
+});
+
+describe("a failed attach of an unclaimed session", () => {
+  beforeEach(() => {
+    __resetForTests();
+    vi.mocked(terminalAttach).mockClear();
+  });
+
+  it("adoptUnclaimed puts a still-held session back, and does not try it again", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(101, "/a"), info(102, "/a")]);
+    vi.mocked(terminalAttach).mockRejectedValueOnce("IPC timeout");
+    await adoptUnclaimed("/a", () => true);
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([101]);
+    expect(s.tabsFor("/a").map((t) => t.sessionId)).toEqual([102]);
+    vi.mocked(terminalAttach).mockClear();
+    await adoptUnclaimed("/a", () => true);
+    expect(terminalAttach).not.toHaveBeenCalled();
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([101]);
+  });
+
+  it("adoptUnclaimed drops a session the backend no longer holds", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(103, "/a")]);
+    vi.mocked(terminalAttach).mockRejectedValueOnce("session not found");
+    await adoptUnclaimed("/a", () => true);
+    expect(s.unclaimed.value).toEqual([]);
+    expect(s.tabsFor("/a")).toEqual([]);
+  });
+
+  it("attachUnclaimed lists it, active, and takes it off the list", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(104, "/a/sub")]);
+    const tab = await attachUnclaimed("/a", 104, { activate: true });
+    expect(tab?.sessionId).toBe(104);
+    expect(s.activeTabId("/a")).toBe(tab?.id);
+    expect(s.unclaimed.value).toEqual([]);
+  });
+
+  it("attachUnclaimed puts it back, in id order, and rejects on another failure", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(105, "/a"), info(106, "/a")]);
+    vi.mocked(terminalAttach).mockRejectedValueOnce(new Error("boom"));
+    await expect(attachUnclaimed("/a", 105)).rejects.toThrow("boom");
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([105, 106]);
+    expect(s.tabsFor("/a")).toEqual([]);
+  });
+
+  it("attachUnclaimed drops it quietly when the session is gone", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(107, "/a")]);
+    vi.mocked(terminalAttach).mockRejectedValueOnce(new Error("session not found"));
+    await expect(attachUnclaimed("/a", 107)).resolves.toBeNull();
+    expect(s.unclaimed.value).toEqual([]);
+  });
+
+  it("attachUnclaimed does nothing for an id no longer unclaimed", async () => {
+    await expect(attachUnclaimed("/a", 999)).resolves.toBeNull();
+    expect(terminalAttach).not.toHaveBeenCalled();
   });
 });

@@ -6,7 +6,7 @@
  */
 import { ref } from "vue";
 import { tw, twCount } from "../utils/workspaceStrings";
-import type { UnclaimedRow } from "./useUnclaimedSessions";
+import { kindLabel, type UnclaimedRow } from "./useUnclaimedSessions";
 
 defineProps<{ rows: readonly UnclaimedRow[] }>();
 
@@ -17,6 +17,11 @@ const emit = defineEmits<{
 }>();
 
 const expanded = ref(false);
+
+/** The row's cwd element: each row's buttons are described by it, so two "Close" buttons tell apart. */
+function cwdId(row: UnclaimedRow): string {
+  return `ws-unclaimed-cwd-${row.info.id}`;
+}
 
 function statusText(row: UnclaimedRow): string {
   if (row.info.alive) return tw("unclaimed.alive");
@@ -50,12 +55,12 @@ function statusText(row: UnclaimedRow): string {
       </svg>
       <span class="ws-unclaimed__notice">{{ twCount(rows.length, "unclaimed.noticeOne", "unclaimed.notice") }}</span>
     </button>
-    <div v-if="expanded" id="ws-unclaimed-list" class="ws-unclaimed__body">
+    <div v-show="expanded" id="ws-unclaimed-list" class="ws-unclaimed__body">
       <ul class="ws-unclaimed__list">
         <li v-for="row in rows" :key="row.info.id" class="ws-unclaimed__row">
-          <span class="ws-unclaimed__cwd" :title="row.info.cwd">{{ row.info.cwd }}</span>
+          <span :id="cwdId(row)" class="ws-unclaimed__cwd" :title="row.info.cwd">{{ row.info.cwd }}</span>
           <span class="ws-unclaimed__meta">
-            <span class="ws-unclaimed__kind">{{ row.info.kind }}</span>
+            <span class="ws-unclaimed__kind">{{ kindLabel(row.info.kind) }}</span>
             <span class="ws-unclaimed__status">{{ statusText(row) }}</span>
           </span>
           <span class="ws-unclaimed__actions">
@@ -63,11 +68,17 @@ function statusText(row: UnclaimedRow): string {
               v-if="row.openIn"
               type="button"
               class="btn btn--ghost btn--sm ws-unclaimed__btn ws-unclaimed__open"
+              :aria-describedby="cwdId(row)"
               @click="emit('open', row.info.id)"
             >
               {{ tw("unclaimed.openInTask") }}
             </button>
-            <button type="button" class="btn btn--ghost btn--sm ws-unclaimed__btn ws-unclaimed__close" @click="emit('close', row.info.id)">
+            <button
+              type="button"
+              class="btn btn--ghost btn--sm ws-unclaimed__btn ws-unclaimed__close"
+              :aria-describedby="cwdId(row)"
+              @click="emit('close', row.info.id)"
+            >
               {{ tw("unclaimed.close") }}
             </button>
           </span>

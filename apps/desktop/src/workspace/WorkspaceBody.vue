@@ -24,7 +24,7 @@ import {
 } from "../composables/useTerminalSessions";
 import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
-import { adoptUnclaimed, attachExisting } from "../composables/terminalRestore";
+import { adoptUnclaimed, attachUnclaimed } from "../composables/terminalRestore";
 import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
@@ -389,12 +389,12 @@ const unclaimedNotice = useUnclaimedSessions({
     sessions.takeUnclaimed(id);
   },
   async openInTask(path, info) {
-    // Taken first: a pass running meanwhile cannot list it a second time.
-    const taken = sessions.takeUnclaimed(info.id);
-    if (!taken) return;
+    // Taken off the list at once (a pass running meanwhile cannot list it
+    // twice); back on it if the attach fails while the session still runs.
+    const attached = attachUnclaimed(path, info.id, { activate: true });
     const repoPath = groups.value.find((g) => g.tasks.some((t) => t.path === path))?.repoPath;
     tasks.select(path, { repoPath });
-    await attachExisting(path, taken, null, { activate: true });
+    await attached;
   },
   confirm,
 });

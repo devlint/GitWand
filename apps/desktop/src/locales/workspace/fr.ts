@@ -129,6 +129,8 @@ const dict: Record<WorkspaceKey, string> = {
   "unclaimed.alive": "en cours",
   "unclaimed.exited": "terminée ({0})",
   "unclaimed.exitedUnknown": "terminée",
+  "unclaimed.kindShell": "Shell",
+  "unclaimed.kindCommand": "Commande",
   "unclaimed.close": "Fermer",
   "unclaimed.closeAll": "Tout fermer",
   "unclaimed.openInTask": "Ouvrir dans la tâche",

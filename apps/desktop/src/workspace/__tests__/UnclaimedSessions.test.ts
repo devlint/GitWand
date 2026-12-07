@@ -43,14 +43,18 @@ describe("UnclaimedSessions", () => {
     expect(host.textContent).toContain(tw("unclaimed.notice", 2));
     const toggle = host.querySelector<HTMLButtonElement>(".ws-unclaimed__toggle")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(host.querySelectorAll(".ws-unclaimed__row")).toHaveLength(0);
+    // The list exists while collapsed, so aria-controls always names an element.
+    const list = host.querySelector<HTMLElement>("#" + toggle.getAttribute("aria-controls"))!;
+    expect(list).not.toBeNull();
+    expect(list.style.display).toBe("none");
     toggle.click();
     await nextTick();
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(list.style.display).toBe("");
     const rows = host.querySelectorAll(".ws-unclaimed__row");
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain("/repo/src");
-    expect(rows[0].textContent).toContain("claude");
+    expect(rows[0].textContent).toContain("Claude Code");
     expect(rows[0].textContent).toContain(tw("unclaimed.alive"));
     expect(rows[1].textContent).toContain(tw("unclaimed.exited", 3));
     unmount();
@@ -84,6 +88,25 @@ describe("UnclaimedSessions", () => {
     expect(calls.open).toHaveBeenCalledWith(1);
     expect(calls.closeOne).toHaveBeenCalledWith(2);
     expect(calls.closeAll).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("names each row's buttons apart through its cwd, and translates a shell's kind", async () => {
+    const { host, unmount } = render([...ROWS, { info: info(5, "/repo/b", "shell"), agent: false, openIn: "/repo" }]);
+    host.querySelector<HTMLButtonElement>(".ws-unclaimed__toggle")!.click();
+    await nextTick();
+    const rows = host.querySelectorAll(".ws-unclaimed__row");
+    expect(rows[2].textContent).toContain(tw("unclaimed.kindShell"));
+    for (const row of rows) {
+      const cwd = row.querySelector(".ws-unclaimed__cwd")!;
+      for (const b of row.querySelectorAll("button")) {
+        const ref = b.getAttribute("aria-describedby");
+        expect(ref).toBeTruthy();
+        expect(host.querySelector("#" + ref)).toBe(cwd);
+      }
+    }
+    const ids = [...host.querySelectorAll(".ws-unclaimed__cwd")].map((e) => e.id);
+    expect(new Set(ids).size).toBe(3);
     unmount();
   });
 });

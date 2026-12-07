@@ -5,6 +5,7 @@
  */
 import { computed, type ComputedRef } from "vue";
 import { deepestContaining } from "../composables/terminalRestore";
+import { defaultTabTitle, type TerminalTabType } from "../composables/useTerminalSessions";
 import type { TerminalSessionInfo } from "../utils/backend";
 import { tw } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
@@ -19,6 +20,15 @@ export interface UnclaimedRow {
 
 /** Kinds that are not an agent: a plain shell and a run-hook command. */
 const NOT_AGENT = new Set(["shell", "command"]);
+
+/** A session's kind as shown: shell and command translated, an agent by its product name. */
+export function kindLabel(kind: string): string {
+  if (kind === "shell") return tw("unclaimed.kindShell");
+  if (kind === "command") return tw("unclaimed.kindCommand");
+  const name = defaultTabTitle(kind as TerminalTabType);
+  // An unknown kind falls to "shell" there: show the kind itself rather than a wrong label.
+  return name === "shell" ? kind : name;
+}
 
 export function useUnclaimedSessions(deps: {
   unclaimed: () => readonly TerminalSessionInfo[];
@@ -52,10 +62,16 @@ export function useUnclaimedSessions(deps: {
     });
   }
 
+  /** An adoption pass or Open in task may have taken a session while the dialog was open. */
+  function stillUnclaimed(id: number): boolean {
+    return deps.unclaimed().some((i) => i.id === id);
+  }
+
   async function closeOne(id: number): Promise<void> {
     const row = rows.value.find((r) => r.info.id === id);
     if (!row) return;
     if (row.agent && !(await confirmStop(tw("unclaimed.confirmMsg", row.info.cwd)))) return;
+    if (!stillUnclaimed(id)) return;
     await deps.close(id);
   }
 
@@ -64,7 +80,8 @@ export function useUnclaimedSessions(deps: {
     const all = rows.value;
     if (all.length === 0) return;
     if (all.some((r) => r.agent) && !(await confirmStop(tw("unclaimed.confirmAllMsg")))) return;
-    const results = await Promise.allSettled(all.map((r) => deps.close(r.info.id)));
+    const ids = all.map((r) => r.info.id).filter(stillUnclaimed);
+    const results = await Promise.allSettled(ids.map((id) => deps.close(id)));
     // Every close is tried; the first failure is still reported.
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed) throw failed.reason;

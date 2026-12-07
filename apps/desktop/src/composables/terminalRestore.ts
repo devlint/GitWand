@@ -105,16 +105,48 @@ export function attachExisting(
   );
 }
 
+/** The backend's answer for an id it no longer holds (a string from Tauri, an Error in dev:web). */
+function sessionGone(err: unknown): boolean {
+  return (typeof err === "string" ? err : (err as Error | null)?.message) === "session not found";
+}
+
+// Unclaimed sessions whose attach failed on this page: back in the list for
+// the notice, but never adopted automatically again (a pass runs whenever the
+// list changes, so a retry would loop). Ids are never reused.
+const attachFailed = new Set<number>();
+
+/**
+ * Takes unclaimed session `id` and lists it under `scope`. Null when it is no
+ * longer unclaimed, or when the backend no longer holds it (dropped). Any
+ * other failure puts it back in the list, still running, and rejects.
+ */
+export async function attachUnclaimed(
+  scope: string,
+  id: number,
+  opts?: { activate?: boolean },
+): Promise<TerminalTab | null> {
+  const sessions = useTerminalSessions();
+  const info = sessions.takeUnclaimed(id);
+  if (!info) return null;
+  try {
+    return await attachExisting(scope, info, null, opts);
+  } catch (err) {
+    if (sessionGone(err)) return null;
+    attachFailed.add(id);
+    // attachSession has removed the tab it listed: the session is a row again.
+    sessions.setUnclaimed([...sessions.unclaimed.value, info].sort((a, b) => a.id - b.id));
+    throw err;
+  }
+}
+
 /** Takes the unclaimed sessions `pick` accepts and lists them under `scope`. */
 export async function adoptUnclaimed(scope: string, pick: (info: TerminalSessionInfo) => boolean): Promise<void> {
   const sessions = useTerminalSessions();
-  const picked = sessions.unclaimed.value.filter(pick);
+  const picked = sessions.unclaimed.value.filter((i) => !attachFailed.has(i.id) && pick(i));
   await Promise.all(
-    picked.map((i) => {
-      const info = sessions.takeUnclaimed(i.id);
-      // A session gone meanwhile leaves no tab (attachSession removes it).
-      return info ? attachExisting(scope, info).catch(() => {}) : undefined;
-    }),
+    picked.map((i) =>
+      attachUnclaimed(scope, i.id).catch((err) => console.error("[terminal] adoption attach failed:", err)),
+    ),
   );
 }
 

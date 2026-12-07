@@ -136,6 +136,8 @@ const en = {
   "unclaimed.alive": "running",
   "unclaimed.exited": "exited ({0})",
   "unclaimed.exitedUnknown": "exited",
+  "unclaimed.kindShell": "Shell",
+  "unclaimed.kindCommand": "Command",
   "unclaimed.close": "Close",
   "unclaimed.closeAll": "Close all",
   "unclaimed.openInTask": "Open in task",
