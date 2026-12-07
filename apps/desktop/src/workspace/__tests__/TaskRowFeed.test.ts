@@ -42,8 +42,12 @@ describe("TaskRow feed mark", () => {
   });
 
   it("is hidden at 0 or when the prop is absent", () => {
-    expect(render({ feedUnread: 0 }).mark()).toBeNull();
-    expect(render({}).mark()).toBeNull();
+    const zero = render({ feedUnread: 0 });
+    expect(zero.mark()).toBeNull();
+    zero.unmount();
+    const absent = render({});
+    expect(absent.mark()).toBeNull();
+    absent.unmount();
   });
 
   it("is independent of the output dot", () => {
@@ -57,5 +61,8 @@ describe("TaskRow feed mark", () => {
     const c = render({ feedUnread: 3, summary: unread });
     expect(c.host.querySelector(".ws-row__unread")).not.toBeNull();
     expect(c.mark()).not.toBeNull();
+    a.unmount();
+    b.unmount();
+    c.unmount();
   });
 });

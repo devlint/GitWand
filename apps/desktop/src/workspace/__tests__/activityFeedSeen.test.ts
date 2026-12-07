@@ -69,6 +69,15 @@ describe("feed reading", () => {
     expect(feed.unreadCount.value).toBe(0);
   });
 
+  it("selecting a task reads its entries even with the window unfocused", async () => {
+    const { feed, state } = setup(null, false);
+    feed.record(n("/r/b"));
+    expect(feed.unreadCount.value).toBe(1);
+    state.selected.value = "/r/b";
+    await nextTick();
+    expect(feed.unreadCount.value).toBe(0);
+  });
+
   it("stop clears the seen test and removes the focus listener", () => {
     const { feed, stop, listeners } = setup("/r/a", true);
     stop();
