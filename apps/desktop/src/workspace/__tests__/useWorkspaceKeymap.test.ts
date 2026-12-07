@@ -105,6 +105,8 @@ describe("resolveModeShortcut", () => {
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, altKey: true }), true)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), false)).toBeNull();
+    expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, metaKey: true }), false)).toBeNull();
     expect(resolveModeShortcut(k("Digit4", { ctrlKey: true, metaKey: true }), true)).toBeNull();
     expect(resolveModeShortcut(k("Digit4", { ctrlKey: true, shiftKey: true }), false)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true, shiftKey: true }), true)).toBeNull();

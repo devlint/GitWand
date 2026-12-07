@@ -1,5 +1,5 @@
-// Which mode each task of the workspace shows: Session (its terminals) or
-// Files (its changes, tree and editor). In memory only: a task opens in
+// Which mode each task of the workspace shows: Session (its terminals),
+// Files (its changes, tree and editor) or Integration. In memory only: a task opens in
 // Session, and the choice lasts until the app restarts.
 import { reactive } from "vue";
 import { samePath } from "./paths";
@@ -29,10 +29,11 @@ export function forgetTaskModesExcept(paths: readonly string[]): void {
 /**
  * The folder the workspace watcher follows: nothing with the classic "live
  * watcher" setting off (Files mode then refreshes only when shown and on
- * window focus), the task's own folder in Files and Integration modes (a linked worktree's
- * writes are seen there), the repository otherwise. The main task is the
- * repository itself, possibly spelled otherwise (`samePath`): it gets the
- * repository's string so toggling the mode does not restart the watch.
+ * window focus), the task's own folder in Files and Integration modes (a
+ * linked worktree's writes are seen there), the repository otherwise. The
+ * main task is the repository itself, possibly spelled otherwise
+ * (`samePath`): it gets the repository's string so toggling the mode does not
+ * restart the watch.
  */
 export function watchedFolderFor(live: boolean, mode: TaskMode, path: string | null, repoPath: string | null): string | null {
   if (!live) return null;

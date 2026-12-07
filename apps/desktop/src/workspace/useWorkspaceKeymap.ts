@@ -80,6 +80,12 @@ export function resolveModeShortcut(e: ModeKeyLike, isMac: boolean): "mode-sessi
   return null;
 }
 
+const MODE_OF_SHORTCUT = {
+  "mode-session": "session",
+  "mode-files": "files",
+  "mode-integration": "integration",
+} as const satisfies Record<string, TaskMode>;
+
 /** A sidebar row: a worktree listed under two repositories has one row in each. */
 export interface TaskRowRef {
   repoPath: string;
@@ -211,7 +217,7 @@ export function useWorkspaceKeymap(handlers: {
     if (mode) {
       e.preventDefault();
       e.stopPropagation();
-      handlers.mode(mode === "mode-files" ? "files" : mode === "mode-integration" ? "integration" : "session");
+      handlers.mode(MODE_OF_SHORTCUT[mode]);
       return;
     }
     if (isClose && handlers.filesShown()) {
