@@ -820,7 +820,7 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                 .and_then(|v| v.as_str())
                 .ok_or("missing line")?;
             let canon = safe_repo_path(cwd, ".").map_err(|e| format!("invalid cwd: {e}"))?;
-            let seen = Arc::new(Mutex::new(String::new()));
+            let seen = Arc::new(Mutex::new((String::new(), Instant::now())));
             let sink_seen = Arc::clone(&seen);
             let id = spawn_session(
                 SpawnSpec {
@@ -832,10 +832,9 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                 },
                 Box::new(move |event| {
                     if let TerminalEvent::Chunk { data } = event {
-                        sink_seen
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push_str(&data);
+                        let mut seen = sink_seen.lock().unwrap_or_else(|e| e.into_inner());
+                        seen.0.push_str(&data);
+                        seen.1 = Instant::now();
                     }
                     true
                 }),
@@ -849,6 +848,7 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                 while !seen
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
+                    .0
                     .contains(line)
                 {
                     if Instant::now() > deadline {
@@ -856,8 +856,15 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                // Let the prompt after the output land before detaching.
-                std::thread::sleep(Duration::from_millis(300));
+                // Wait for the output to go quiet (150 ms, capped at 3 s), so
+                // a late login-shell prompt cannot land after the detach.
+                let cap = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < cap
+                    && seen.lock().unwrap_or_else(|e| e.into_inner()).1.elapsed()
+                        < Duration::from_millis(150)
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 detach(id);
                 let listed = list_sessions().into_iter().find(|s| s.id == id);
                 let replay = Arc::new(Mutex::new(String::new()));
@@ -878,6 +885,7 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
                         true
                     }),
                 )?;
+                // No event marks "nothing more is coming": a bounded collect.
                 std::thread::sleep(Duration::from_millis(300));
                 let replay_has_line = replay
                     .lock()
