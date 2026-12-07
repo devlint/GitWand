@@ -630,7 +630,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/terminal.rs"],
     tests: {
-      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalRestore, terminalTabRecord, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths; terminalSessions.devserver (the dev-server's replay buffer and mode tracker).",
+      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, useTerminalSessions.exit (onTabExit), terminalOutput, terminalRestore, terminalTabRecord, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths; terminalSessions.devserver (the dev-server's replay buffer and mode tracker).",
       parity: "terminal-reattach (replay buffer, its trim and its private-mode prefix, ended-list pruning, a detach / list / attach round trip, Rust vs dev-server); dev-terminal-sessions (the dev-server's list / attach / ended-session routes over real PTYs).",
       devWeb: "A real PTY session through the dev-server's terminal routes: rendering, input, resize, a page reload that re-attaches (the SSE stream closing detaches).",
       devWebCannot: "The Rust PTY and its exit events; the detach on a page load of the main webview and the View › Reload Window menu item (native); agents other than claude and codex; long sessions.",

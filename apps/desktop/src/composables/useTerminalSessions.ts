@@ -79,6 +79,8 @@ export interface TerminalTab {
   title: string;
   titleManual: boolean;
   alive: boolean;
+  /** The session's exit code: null while alive, or when killed by a signal. */
+  exitCode: number | null;
   type: TerminalTabType;
   hasUnread: boolean;
   /** The directory the session was opened in: what `disposeCwd` matches. */
@@ -126,6 +128,8 @@ const terminalFocused = ref(false);
 // interface: only the active-tab rule applies); `null` = tracked, none shown.
 let shownScope: string | null | undefined;
 const removedListeners: Array<(tabId: number) => void> = [];
+type TabExitListener = (scope: string, tab: TerminalTab, code: number | null) => void;
+const exitListeners = new Set<TabExitListener>();
 
 // Restore after a window reload (terminalOutput.restoreTerminalSessions):
 // openTab waits for it, and the tab record is not written until it settles,
@@ -178,7 +182,28 @@ function isOffScreen(scope: string, tabId: number): boolean {
   return shownScope !== undefined && shownScope !== scope;
 }
 
-function markExited(tab: TerminalTab): void {
+/**
+ * Called when a listed tab's session ends by itself while this page watches
+ * it: not for a tab closed or disposed first, nor for a session that had
+ * already ended when it was re-attached after a reload. Returns the unsubscribe.
+ */
+export function onTabExit(cb: TabExitListener): () => void {
+  exitListeners.add(cb);
+  return () => void exitListeners.delete(cb);
+}
+
+/** The session of a live tab ended: announced only while the tab is still listed. */
+function exitLive(scope: string, tab: TerminalTab, code: number | null): void {
+  const wasLive = tab.alive;
+  markExited(tab, code);
+  if (!wasLive || !tabsByScope.get(scope)?.includes(tab)) return;
+  for (const cb of exitListeners) {
+    try { cb(scope, tab, code); } catch (err) { console.error(err); }
+  }
+}
+
+function markExited(tab: TerminalTab, code: number | null = null): void {
+  tab.exitCode = code;
   tab.alive = false;
   tab.status = "exited";
   tab.statusSource = "process";
@@ -218,6 +243,7 @@ export function __resetForTests(): void {
   terminalFocused.value = false;
   shownScope = undefined;
   removedListeners.length = 0;
+  exitListeners.clear();
   restoreWork = null;
   restored.value = false;
   unclaimed.value = [];
@@ -249,6 +275,7 @@ export function useTerminalSessions() {
       title: opts?.title ?? defaultTabTitle(tabType),
       titleManual: false,
       alive: true,
+      exitCode: null,
       type: tabType,
       hasUnread: false,
       cwd,
@@ -311,7 +338,7 @@ export function useTerminalSessions() {
       onChunk(tab.id, chunk);
     };
     const onExit = (code: number | null) => {
-      markExited(tab);
+      exitLive(scope, tab, code);
       opts?.onExit?.(code);
     };
     try {
@@ -415,6 +442,7 @@ export function useTerminalSessions() {
       title: look.title ?? defaultTabTitle(look.type),
       titleManual: look.titleManual ?? false,
       alive: true,
+      exitCode: null,
       type: look.type,
       hasUnread: false,
       cwd: info.cwd,
@@ -436,7 +464,8 @@ export function useTerminalSessions() {
     const done = terminalAttach(
       info.id,
       {
-        onExit: () => markExited(tab),
+        // A session that had ended before the reload is not a new exit.
+        onExit: (code) => (info.alive ? exitLive(scope, tab, code) : markExited(tab, code)),
         // Output seen before the reload: no unread dot.
         onReplay: (chunk) => onChunk(tab.id, chunk, true),
       },

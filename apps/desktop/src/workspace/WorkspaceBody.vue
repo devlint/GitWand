@@ -53,6 +53,7 @@ import { createAgentLock } from "./useAgentLock";
 import { createMergedPrHints } from "./useMergedPrHints";
 import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
+import { useActivityFeed } from "./activityFeed";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
@@ -321,6 +322,12 @@ const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   antigravity: () => t("terminal.menuAntigravity"),
 };
 
+/** The agent a tab has seen run, else Claude Code (the only agent with hooks). */
+function agentNameOfTab(tab: TerminalTab | undefined): string {
+  const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
+  return name ? name() : tw("perm.agent");
+}
+
 /** As the classic `reportAgentLaunchError`: a missing agent CLI gets a clear sentence. */
 function reportLaunchError(type: TerminalTabType, err: unknown) {
   console.error("Launch failed:", err);
@@ -413,9 +420,7 @@ const permissions = startPermissionRequests({
 });
 /** The agent a card names: what the tab has seen run, else Claude Code (the only agent with this hook). */
 function agentNameOf(r: PendingRequest): string {
-  const tab = r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId);
-  const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
-  return name ? name() : tw("perm.agent");
+  return agentNameOfTab(r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId));
 }
 /** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
 function tabLabelOf(r: PendingRequest): string | undefined {
@@ -880,7 +885,11 @@ usePrActivityNotifications({
 });
 const { entries: logEntries } = useLogs();
 
-// OS notifications when a Claude Code session waits (blocked, your turn).
+// The activity feed: what happened in the workspace, kept 7 days.
+const feed = useActivityFeed();
+
+// Agent events in the feed (blocked, your turn, ended), and their OS
+// notifications when a Claude Code session waits.
 const stopAgentNotifications = startAgentNotifications({
   label: (scope) => {
     for (const g of groups.value) {
@@ -894,6 +903,9 @@ const stopAgentNotifications = startAgentNotifications({
   enabled: () => settings.value.notifications,
   focused: () => document.hasFocus(),
   notify: (title, body) => void osNotify(title, body),
+  record: (e) => void feed.record(e),
+  agentName: (_scope, tab) => agentNameOfTab(tab),
+  repoOf: (scope) => groups.value.find((g) => g.tasks.some((t) => t.path === scope))?.repoPath ?? null,
   // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
   trayTasks: () =>
     trayTasks(groups.value, summaries.value, (tabId, path) => {

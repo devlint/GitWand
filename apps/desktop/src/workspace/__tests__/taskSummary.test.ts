@@ -12,6 +12,7 @@ function tab(partial: Partial<TerminalTab>): TerminalTab {
     title: "tab",
     titleManual: false,
     alive: true,
+    exitCode: null,
     type: "shell",
     hasUnread: false,
     cwd: "/repo",

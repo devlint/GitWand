@@ -4,13 +4,14 @@
 // WorkspaceBody (a lazy chunk), never by the main chunk.
 import { effect, stop as stopEffect } from "vue";
 import { onStatusChange, type StatusChange } from "../composables/useAgentStatus";
-import type { TerminalTab } from "../composables/useTerminalSessions";
+import { onTabExit, type TerminalTab } from "../composables/useTerminalSessions";
 import { onTrayEvent, traySetTasks, type TrayEvent, type TrayLabels, type TrayTask } from "../utils/backend-agent";
 import { firstLine, stripHidden } from "../utils/agentPermissions";
 import { tw } from "../utils/workspaceStrings";
-import { notificationFor } from "./agentAttention";
+import { agentEntryFor, notificationFor } from "./agentAttention";
+import type { NewEntry } from "./activityFeed";
 
-/** An OSC 7501 notification for a tab within this long of the previous one for that tab is skipped. */
+/** An OSC 7501 entry (and its notification) for a tab within this long of the previous one for that tab is skipped. */
 export const OSC_NOTIFY_COOLDOWN_MS = 10_000;
 /** A burst of status changes rebuilds the tray menu once. */
 export const TRAY_SYNC_MS = 300;
@@ -25,6 +26,12 @@ export interface AgentNotificationDeps {
   enabled(): boolean;
   focused(): boolean;
   notify(title: string, body: string): void;
+  /** Adds an activity feed entry. */
+  record(entry: NewEntry): void;
+  /** The agent a tab runs, as the feed names it. */
+  agentName(scope: string, tab: TerminalTab): string;
+  /** The repository of a task; null when the scope is not a known task. */
+  repoOf(scope: string): string | null;
   /** What the tray lists (reactive: a change is sent, debounced). */
   trayTasks(): TrayTask[];
   trayLabels(): TrayLabels;
@@ -58,25 +65,63 @@ function blockedBody(c: StatusChange): string {
   return message || tw("notify.blockedBody");
 }
 
-/** Starts the notifications and the tray; returns the stop function. */
+/** The session id an entry keeps, when the tab has one. */
+function sessionOf(tab: TerminalTab): { sessionId?: number } {
+  return typeof tab.sessionId === "number" && tab.sessionId >= 0 ? { sessionId: tab.sessionId } : {};
+}
+
+/**
+ * Starts the activity feed entries for agents, their OS notifications and
+ * the tray; returns the stop function.
+ */
 export function startAgentNotifications(deps: AgentNotificationDeps): () => void {
   // One flag per tab for the current waiting episode; it dies with the tab.
+  // `recorded`: the episode has its feed entry; `notified`: its OS notification.
+  const recorded = new WeakMap<TerminalTab, boolean>();
   const notified = new WeakMap<TerminalTab, boolean>();
-  // When each tab last notified from OSC: an agent's own reports are rate-limited.
+  // When each tab last made an OSC entry: an agent's own reports are rate-limited.
   const lastOscNotify = new WeakMap<TerminalTab, number>();
   const offStatus = onStatusChange((c) => {
     const next = c.tab.status;
     // A tab that left both waiting states starts a new episode.
-    if (next !== "blocked" && next !== "yourTurn") notified.delete(c.tab);
+    if (next !== "blocked" && next !== "yourTurn") {
+      recorded.delete(c.tab);
+      notified.delete(c.tab);
+    }
     // Replayed output after a window reload: the previous page had its chance
-    // to notify this waiting state, so it counts as notified, and the same
-    // state seen live next does not notify either.
+    // to record and notify this waiting state, so it counts as both, and the
+    // same state seen live next does neither.
     if (c.replay) {
-      if (next === "blocked" || next === "yourTurn") notified.set(c.tab, true);
+      if (next === "blocked" || next === "yourTurn") {
+        recorded.set(c.tab, true);
+        notified.set(c.tab, true);
+      }
       return;
     }
     // Exits are not emitted: read the tab itself.
     if (!c.tab.alive || next === "exited") return;
+    // The entry first; only a change that made one may be echoed to the OS.
+    const entry = agentEntryFor({ next, source: c.source }, { recorded: recorded.get(c.tab) === true });
+    if (!entry) return;
+    const now = Date.now();
+    if (c.source === "osc") {
+      const last = lastOscNotify.get(c.tab);
+      if (last !== undefined && now - last < OSC_NOTIFY_COOLDOWN_MS) return;
+    }
+    const label = deps.label(c.scope);
+    const repoPath = deps.repoOf(c.scope);
+    if (label === null || repoPath === null) return;
+    recorded.set(c.tab, true);
+    if (c.source === "osc") lastOscNotify.set(c.tab, now);
+    const name = deps.agentName(c.scope, c.tab);
+    deps.record({
+      kind: entry,
+      repoPath,
+      taskPath: c.scope,
+      title: tw(entry === "blocked" ? "feed.blocked" : "feed.yourTurn", name),
+      body: label,
+      ...sessionOf(c.tab),
+    });
     const kind = notificationFor(
       { prev: c.prev, next, source: c.source },
       {
@@ -87,17 +132,32 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
       },
     );
     if (!kind) return;
-    const now = Date.now();
-    if (c.source === "osc") {
-      const last = lastOscNotify.get(c.tab);
-      if (last !== undefined && now - last < OSC_NOTIFY_COOLDOWN_MS) return;
-    }
-    const label = deps.label(c.scope);
-    if (label === null) return;
     notified.set(c.tab, true);
-    if (c.source === "osc") lastOscNotify.set(c.tab, now);
     const body = kind === "blocked" ? blockedBody(c) : tw("notify.yourTurnBody");
     deps.notify(tw(kind === "blocked" ? "notify.blocked" : "notify.yourTurn", label), body);
+  });
+
+  // An agent tab whose process ended by itself (a tab the user closed is not
+  // announced): an entry, never an OS notification.
+  const offExit = onTabExit((scope, tab, code) => {
+    if (!tab.agentSeen) return;
+    const label = deps.label(scope);
+    const repoPath = deps.repoOf(scope);
+    if (label === null || repoPath === null) return;
+    const name = deps.agentName(scope, tab);
+    deps.record({
+      kind: code === 0 ? "agent-finished" : "agent-failed",
+      repoPath,
+      taskPath: scope,
+      title:
+        code === 0
+          ? tw("feed.agentFinished", name)
+          : code === null
+            ? tw("feed.agentKilled", name)
+            : tw("feed.agentFailed", name, code),
+      body: label,
+      ...sessionOf(tab),
+    });
   });
 
   // ─── Tray: the list, sent debounced and only when it changed ─────────
@@ -144,6 +204,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
       if (tab.status === "yourTurn") {
         tab.status = "idle";
         tab.statusSince = now;
+        recorded.delete(tab);
         notified.delete(tab);
       }
     }
@@ -166,6 +227,7 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
   return () => {
     stopped = true;
     offStatus();
+    offExit();
     stopEffect(read);
     if (timer !== null) clearTimeout(timer);
     timer = null;
