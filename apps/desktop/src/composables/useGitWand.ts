@@ -326,7 +326,19 @@ export function buildResolvedContent(
   return buildPartialContent(original, result.resolutions, shouldApply);
 }
 
-export function useGitWand() {
+/**
+ * What `openPath` leaves in `error` when the folder has no conflicted file. Classic shows
+ * it as is; the workspace residual reads it as "nothing to show" (it is not a failure).
+ */
+export const NO_CONFLICTED_FILES = "Aucun fichier en conflit trouvé dans ce dossier.";
+
+export function useGitWand(
+  opts: {
+    rememberFolders?: boolean;
+    /** false: saveAllFiles takes no Time Machine snapshot (the caller already took its own). */
+    snapshotOnSave?: boolean;
+  } = {},
+) {
   const { addToHistory } = useFolderHistory();
 
   const files = ref<ConflictFile[]>([]);
@@ -498,7 +510,7 @@ export function useGitWand() {
 
     try {
       folderPath.value = path;
-      addToHistory(path);
+      if (opts.rememberFolders !== false) addToHistory(path);
       await loadRealFiles(path);
     } catch (err: any) {
       console.error("openPath error:", err);
@@ -535,7 +547,7 @@ export function useGitWand() {
     const allPaths = Array.from(new Set([...conflictedPaths, ...treeConflicts.map(t => t.path)]));
 
     if (allPaths.length === 0) {
-      error.value = "Aucun fichier en conflit trouvé dans ce dossier.";
+      error.value = NO_CONFLICTED_FILES;
       files.value = [];
       return;
     }
@@ -1242,11 +1254,13 @@ export async function fetchUsers() {
     // The label is stored in the snapshot's commit message, so it stays in
     // English like the Rust-side labels and like git's own reflog subjects.
     // The UI localises the `kind`, not this string.
-    await useSnapshots().capture(
-      folderPath.value,
-      "resolution",
-      `Apply resolutions to ${files.value.length} file(s)`,
-    );
+    if (opts.snapshotOnSave !== false) {
+      await useSnapshots().capture(
+        folderPath.value,
+        "resolution",
+        `Apply resolutions to ${files.value.length} file(s)`,
+      );
+    }
 
     const failures: Array<{ index: number; path: string; err: unknown }> = [];
     await Promise.all(

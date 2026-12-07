@@ -16,6 +16,7 @@
  */
 import { computed, onScopeDispose, ref, shallowRef, watch, getCurrentScope, type Ref } from "vue";
 import { WATCH_DEBOUNCE_MS, type TreeWatcher } from "../composables/useLazyRepoTree";
+import type { RepoChangeKind } from "../composables/useRepoWatcher";
 import type { RepoFileEntry } from "../composables/useGitRepo";
 import type { GitStatus } from "../utils/backend";
 import { taskChanges, type TaskChangedFile, type TaskChanges } from "../utils/backend-task-changes";
@@ -42,7 +43,15 @@ export interface WatchedLoadOptions {
    */
   active?: Readonly<Ref<boolean>>;
   debounceMs?: number;
+  /**
+   * The watcher event kinds that schedule a reload. Defaults to
+   * `DEFAULT_WATCH_KINDS` (Files mode's list); Integration mode follows
+   * refs / head / index / mergeState instead.
+   */
+  kinds?: RepoChangeKind[];
 }
+
+const DEFAULT_WATCH_KINDS: RepoChangeKind[] = ["worktree", "index", "refs", "head"];
 
 export function useWatchedLoad<T>(
   path: Readonly<Ref<string>>,
@@ -118,7 +127,7 @@ export function useWatchedLoad<T>(
     }, debounceMs);
   }
 
-  const off = watcher?.on(["worktree", "index", "refs", "head"], schedule) ?? null;
+  const off = watcher?.on(opts.kinds ?? DEFAULT_WATCH_KINDS, schedule) ?? null;
   const onFocus = () => {
     if (opts.active?.value !== false) schedule();
   };

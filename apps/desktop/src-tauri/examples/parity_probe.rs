@@ -34,18 +34,19 @@
 // la fn elle-même est `pub`. Voir le bloc "Parity probe re-exports" dans lib.rs.
 use gitwand_desktop_lib::{
     agent_lock_parse_pid_parity, agent_lock_reason_parity, agent_permissions_parity,
-    ai_http_request_parity, claude_hooks_parity, command_parity, gh_disable_auto_merge_parity,
-    gh_enable_auto_merge_parity, git_bisect_status_parity, git_blame_parity, git_branches_parity,
-    git_combined_diff_parity, git_commit_submodule_changes_parity, git_diff_parity,
-    git_file_lineage_parity, git_log_parity, git_operation_action_parity, git_rebase_onto_parity,
-    git_remote_info_parity, git_show_parity, git_stash_list_parity, git_status_libgit2_parity,
-    git_status_parity, git_submodule_branches_parity, gl_disable_auto_merge_parity,
-    gl_enable_auto_merge_parity, list_repo_dir_parity, preview_cherry_pick_parity,
-    preview_merge_parity, preview_rebase_parity, read_commit_template_parity, read_file_parity,
-    scan_secrets_parity, snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity,
-    snapshot_restore_parity, task_changes_parity, task_file_diff_parity, tasks_mutation_parity,
-    tasks_sync_parity, terminal_parity, worktree_agent_lock_parity, worktree_guard_parity,
-    worktree_merge_back_check_parity, worktree_resolve_base_parity,
+    ai_http_request_parity, claude_hooks_parity, command_parity, get_conflicted_files_parity,
+    gh_disable_auto_merge_parity, gh_enable_auto_merge_parity, git_ahead_behind_parity,
+    git_bisect_status_parity, git_blame_parity, git_branches_parity, git_combined_diff_parity,
+    git_commit_submodule_changes_parity, git_diff_parity, git_file_lineage_parity, git_log_parity,
+    git_operation_action_parity, git_rebase_onto_parity, git_remote_info_parity, git_show_parity,
+    git_stash_list_parity, git_status_libgit2_parity, git_status_parity,
+    git_submodule_branches_parity, gl_disable_auto_merge_parity, gl_enable_auto_merge_parity,
+    list_repo_dir_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
+    read_commit_template_parity, read_file_parity, scan_secrets_parity, snapshot_create_parity,
+    snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity, task_changes_parity,
+    task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity, terminal_parity,
+    worktree_agent_lock_parity, worktree_guard_parity, worktree_merge_back_check_parity,
+    worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -55,7 +56,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: parity-probe <command>");
-        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, task-file-diff, worktree-agent-lock, lock-reason, parse-pid");
+        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, get-conflicted-files, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, git-ahead-behind, task-file-diff, worktree-agent-lock, lock-reason, parse-pid");
         return ExitCode::from(2);
     }
 
@@ -436,6 +437,17 @@ fn main() -> ExitCode {
             };
             to_json(task_changes_parity(cwd))
         }
+        "git-ahead-behind" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let r#ref = match must_str("ref") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(git_ahead_behind_parity(cwd, r#ref))
+        }
         "task-file-diff" => {
             let cwd = match must_str("cwd") {
                 Ok(v) => v,
@@ -521,6 +533,13 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(git_bisect_status_parity(cwd))
+        }
+        "get-conflicted-files" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(get_conflicted_files_parity(cwd))
         }
         "git-stash-list" => {
             let cwd = match must_str("cwd") {

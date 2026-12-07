@@ -5,6 +5,7 @@ import { resolveTerminalShortcut, useTerminalSessions, type TerminalShortcut } f
 import { leaveWarning, tw } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { TaskGroup } from "./useTasks";
+import type { TaskMode } from "./useTaskMode";
 
 type KeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
@@ -62,21 +63,28 @@ type ModeKeyLike = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey"
   Partial<Pick<KeyboardEvent, "getModifierState">>;
 
 /**
- * The mode chord: Ctrl+Cmd+1 / 2 on macOS, Ctrl+Shift+1 / 2 elsewhere. Matched
+ * The mode chord: Ctrl+Cmd+1 / 2 / 3 on macOS, Ctrl+Shift+1 / 2 / 3 elsewhere. Matched
  * on `code` (the physical key: Alt changes `key` on macOS). Not Ctrl+Alt on
  * Windows / Linux: that is AltGr, which types `~` (AZERTY AltGr+2, Czech AltGr+1)
  * or `²` (German), so the chord refuses Alt and a live AltGraph state. Plain
  * Cmd/Ctrl+1-9 stay the terminal's (and the file tabs') tab switch.
  */
-export function resolveModeShortcut(e: ModeKeyLike, isMac: boolean): "mode-session" | "mode-files" | null {
+export function resolveModeShortcut(e: ModeKeyLike, isMac: boolean): "mode-session" | "mode-files" | "mode-integration" | null {
   const chord = isMac
     ? e.ctrlKey && e.metaKey && !e.altKey && !e.shiftKey
     : e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && !e.getModifierState?.("AltGraph");
   if (!chord) return null;
   if (e.code === "Digit1") return "mode-session";
   if (e.code === "Digit2") return "mode-files";
+  if (e.code === "Digit3") return "mode-integration";
   return null;
 }
+
+const MODE_OF_SHORTCUT = {
+  "mode-session": "session",
+  "mode-files": "files",
+  "mode-integration": "integration",
+} as const satisfies Record<string, TaskMode>;
 
 /** A sidebar row: a worktree listed under two repositories has one row in each. */
 export interface TaskRowRef {
@@ -171,8 +179,8 @@ export function foreignTextFieldFocused(rootSelector: string, scope?: string): b
 export function useWorkspaceKeymap(handlers: {
   task(dir: "next" | "prev"): void;
   terminal(action: Exclude<TerminalShortcut, null>): void;
-  /** Ctrl+Cmd+1/2 (Ctrl+Shift+1/2): switch the selected task's mode. */
-  mode(mode: "session" | "files"): void;
+  /** Ctrl+Cmd+1/2/3 (Ctrl+Shift+1/2/3): switch the selected task's mode. */
+  mode(mode: TaskMode): void;
   /** The selected task shows Files mode: Cmd+W then belongs to its file tabs, never a terminal's. */
   filesShown(): boolean;
   /** Cmd+W in Files mode (the host closes the active file tab, if any). */
@@ -209,7 +217,7 @@ export function useWorkspaceKeymap(handlers: {
     if (mode) {
       e.preventDefault();
       e.stopPropagation();
-      handlers.mode(mode === "mode-files" ? "files" : "session");
+      handlers.mode(MODE_OF_SHORTCUT[mode]);
       return;
     }
     if (isClose && handlers.filesShown()) {

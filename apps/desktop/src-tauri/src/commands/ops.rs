@@ -4568,8 +4568,18 @@ pub(crate) async fn set_git_config(git_path: String) -> Result<(), String> {
 #[tauri::command]
 pub(crate) async fn get_conflicted_files(cwd: String) -> Result<Vec<String>, String> {
     let _repo = repo_lock::read(&cwd);
+    // `-z` => NUL-terminated, verbatim paths; `core.quotePath=false` too, so a
+    // non-ASCII name matches the one `git status` gives ("café.txt", not
+    // `"caf\303\251.txt"`), whatever the user's config.
     let output = git_cmd()
-        .args(["diff", "--name-only", "--diff-filter=U"])
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-only",
+            "-z",
+            "--diff-filter=U",
+        ])
         .current_dir(&cwd)
         .output()
         .map_err(|e| format!("Failed to run git: {}", e))?;
@@ -4580,8 +4590,7 @@ pub(crate) async fn get_conflicted_files(cwd: String) -> Result<Vec<String>, Str
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let files: Vec<String> = stdout
-        .trim()
-        .split('\n')
+        .split('\0')
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .collect();
@@ -7736,5 +7745,62 @@ mod push_branch_tests {
         repo.git(&["config", "branch.only-merge.merge", "refs/heads/only-merge"]);
         let err = push(&repo, "only-merge", &"0".repeat(40)).err().unwrap();
         assert_eq!(err, "only-merge has no upstream");
+    }
+}
+
+/// `get_conflicted_files` names paths exactly as `git status` does: with the
+/// default `core.quotePath=true`, `git diff --name-only` prints `"caf\303\251.txt"`,
+/// which no caller could match against the status list.
+#[cfg(test)]
+mod conflicted_files_tests {
+    use super::*;
+    use crate::git::git_binary;
+    use crate::worktree::test_support::TempRepo;
+
+    fn conflicted_repo(names: &[&str]) -> TempRepo {
+        let repo = TempRepo::new();
+        for n in names {
+            repo.write(n, "base\n");
+        }
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "base"]);
+        repo.git(&["checkout", "-q", "-b", "side"]);
+        for n in names {
+            repo.write(n, "side\n");
+        }
+        repo.git(&["commit", "-q", "-am", "side"]);
+        repo.git(&["checkout", "-q", "main"]);
+        for n in names {
+            repo.write(n, "main\n");
+        }
+        repo.git(&["commit", "-q", "-am", "main"]);
+        let merge = std::process::Command::new(git_binary())
+            .args(["merge", "side"])
+            .current_dir(&repo.path)
+            .output()
+            .unwrap();
+        assert!(!merge.status.success(), "the merge must conflict");
+        repo
+    }
+
+    fn conflicted(repo: &TempRepo) -> Vec<String> {
+        let cwd = repo.path.to_str().unwrap().to_string();
+        let mut files = tauri::async_runtime::block_on(get_conflicted_files(cwd)).unwrap();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn names_a_non_ascii_conflicted_path_unquoted() {
+        let repo = conflicted_repo(&["café.txt", "plain.txt"]);
+        repo.git(&["config", "core.quotePath", "true"]);
+        assert_eq!(conflicted(&repo), vec!["café.txt", "plain.txt"]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn names_a_path_git_would_c_quote_exactly() {
+        let repo = conflicted_repo(&["a\"b.txt", "sp ace.txt"]);
+        assert_eq!(conflicted(&repo), vec!["a\"b.txt", "sp ace.txt"]);
     }
 }

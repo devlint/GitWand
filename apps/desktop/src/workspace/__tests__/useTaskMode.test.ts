@@ -29,6 +29,9 @@ describe("watchedFolderFor", () => {
     expect(watchedFolderFor(true, "files", "/r/wt", "/r")).toBe("/r/wt");
   });
   it("the main task is the repository whatever its spelling: the same string, so the watch is not restarted", () => {
+    expect(watchedFolderFor(true, "integration", "/r-wt", "/r")).toBe("/r-wt");
+    expect(watchedFolderFor(true, "integration", "/r", "/r")).toBe("/r");
+    expect(watchedFolderFor(false, "integration", "/r-wt", "/r")).toBeNull();
     expect(watchedFolderFor(true, "files", "C:\\r\\", "C:/r")).toBe("C:/r");
     expect(watchedFolderFor(true, "files", "/r/", "/r")).toBe("/r");
   });

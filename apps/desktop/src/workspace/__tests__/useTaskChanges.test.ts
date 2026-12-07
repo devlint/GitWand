@@ -17,7 +17,7 @@ vi.mock("../../utils/backend-task-changes", () => ({
   taskFileDiff: vi.fn(),
 }));
 
-import { useTaskChanges, LOAD_STALL_MS } from "../useTaskChanges";
+import { useTaskChanges, useWatchedLoad, LOAD_STALL_MS } from "../useTaskChanges";
 import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
 
 function list(mergeBase: string, paths: string[]): TaskChanges {
@@ -355,6 +355,36 @@ describe("useTaskChanges", () => {
     await tick();
     expect(t.changes.value).toBeNull();
     expect(calls[1]!.cwd).toBe("/two");
+    scope.stop();
+  });
+});
+
+describe("useWatchedLoad kinds", () => {
+  it("listens_to_the_given_kinds_only", async () => {
+    vi.useFakeTimers();
+    const w = fakeWatcher();
+    const load = vi.fn(async () => 1);
+    const scope = effectScope();
+    scope.run(() => useWatchedLoad(ref("/task"), w.watcher, load, { kinds: ["refs", "mergeState"] }));
+    expect(w.handlers.map((h) => h.kinds)).toEqual([["refs", "mergeState"]]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    w.emit("worktree");
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    w.emit("mergeState");
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS);
+    expect(load).toHaveBeenCalledTimes(2);
+    scope.stop();
+  });
+
+  it("default_kinds_unchanged", () => {
+    const w = fakeWatcher();
+    const scope = effectScope();
+    scope.run(() => useWatchedLoad(ref("/task"), w.watcher, async () => 1));
+    expect(w.handlers.map((h) => h.kinds)).toEqual([["worktree", "index", "refs", "head"]]);
     scope.stop();
   });
 });

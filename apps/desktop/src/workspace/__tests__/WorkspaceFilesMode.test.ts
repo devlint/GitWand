@@ -1,53 +1,23 @@
 // @vitest-environment jsdom
 /**
  * The mode bar, the mode shortcuts, Cmd+W routing, the watcher and the
- * permission cards in Files mode, end to end in the shell. Same harness as
- * `WorkspaceArchive.test.ts`. `FilesMode.vue` is a stand-in (FilesMode.test.ts
+ * permission cards in Files mode, end to end in the shell. The harness is
+ * `workspaceShellHarness.ts` (shared with `WorkspaceIntegrationMode.test.ts`);
+ * `FilesMode.vue` is the stand-in of `workspaceShellMocks.ts` (FilesMode.test.ts
  * holds the real one): it counts mounts and keeps a number of "file tabs" per
  * task, and, like the real one, forwards a Cmd+W keydown inside it to its
  * editor area (so a double close shows).
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { nextTick, type App } from "vue";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const fakeFiles = vi.hoisted(() => ({
-  mounts: [] as string[],
-  tabs: {} as Record<string, number>,
-  /** Whether the active file tab of a task has unsaved edits. */
-  dirty: {} as Record<string, boolean>,
-  closed: [] as string[],
-  /** The `watcher` prop of every mounted FilesMode. */
-  watchers: [] as unknown[],
-  catchUps: [] as string[],
-  /** Whether the stub disposes its tabs on unmount, as the real one; off to pin the shell's own dispose. */
-  disposeOnUnmount: true,
-}));
-const focusState = vi.hoisted(() => ({ visible: true }));
-const menu = vi.hoisted(() => ({ actions: null as null | { closeTab(): void } }));
-let permEmit: ((e: unknown) => void) | null = null;
-
-vi.mock("../../utils/backend", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../../utils/backend")>();
-  return {
-    ...real,
-    isTauri: () => false,
-    setGitConfig: vi.fn(async () => {}),
-    pickFolder: vi.fn(async () => null),
-    registerBrowserFolderPicker: vi.fn(),
+vi.mock("../../utils/backend", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
     listDir: vi.fn(async () => {
       throw new Error("no listing in tests");
     }),
-    gitWorktreeList: vi.fn(),
-    terminalOpen: vi.fn(),
-    terminalWrite: vi.fn(async () => {}),
-    terminalResize: vi.fn(async () => {}),
-    terminalClose: vi.fn(async () => {}),
-    watchRepoStart: vi.fn(async () => 1),
-    watchRepoStop: vi.fn(async () => {}),
     clipboardReadText: vi.fn(async () => ""),
     clipboardWriteText: vi.fn(async () => true),
-    openInEditor: vi.fn(async () => {}),
     openExternalUrl: vi.fn(async () => {}),
     worktreeHooksTrust: vi.fn(),
     worktreeHooksTrustSet: vi.fn(async () => {}),
@@ -58,115 +28,46 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     worktreeRemove: vi.fn(),
     worktreeUnlock: vi.fn(async () => {}),
     snapshotRestoreAsWorktree: vi.fn(),
-  };
-});
-vi.mock("../../utils/backend-tasks", () => ({
-  tasksSync: vi.fn(),
-  taskRename: vi.fn(async () => {}),
-  taskArchive: vi.fn(async () => {}),
-  taskRestore: vi.fn(async () => {}),
-  taskForget: vi.fn(async () => {}),
-  taskDismissPr: vi.fn(async () => {}),
-  worktreeAgentLock: vi.fn(async () => "unchanged"),
-}));
-vi.mock("../FilesMode.vue", async () => {
-  const { defineComponent, h, ref, watch, onBeforeUnmount } = await import("vue");
-  const { useFileExplorer } = await import("../../composables/useFileExplorer");
-  return {
-    __esModule: true,
-    default: defineComponent({
-      props: { taskPath: { type: String, required: true }, shown: Boolean, watcher: { type: Object, default: null }, agentWorking: Boolean },
-      emits: ["request-close-tab", "open-in-editor"],
-      setup(props, { expose, emit }) {
-        // As the real one: a task that leaves lets go of its file tabs.
-        onBeforeUnmount(() => {
-          if (fakeFiles.disposeOnUnmount) useFileExplorer().disposeRepo(props.taskPath);
-        });
-        // As the real one: a Files mode hidden gives up the focus held inside it.
-        const root = ref<HTMLElement | null>(null);
-        watch(
-          () => props.shown,
-          (shown) => {
-            const el = document.activeElement as HTMLElement | null;
-            if (!shown && el && root.value?.contains(el)) el.blur();
-          },
-        );
-        fakeFiles.mounts.push(props.taskPath);
-        fakeFiles.watchers.push(props.watcher);
-        // As the real one: a dirty tab asks the host, a clean one closes.
-        function closeActive(): boolean {
-          if ((fakeFiles.tabs[props.taskPath] ?? 0) === 0) return false;
-          if (fakeFiles.dirty[props.taskPath]) emit("request-close-tab", 1);
-          else {
-            fakeFiles.tabs[props.taskPath]--;
-            fakeFiles.closed.push(props.taskPath);
-          }
-          return true;
-        }
-        expose({
-          closeActiveTab: closeActive,
-          forceCloseTab(): void {
-            fakeFiles.tabs[props.taskPath]--;
-            fakeFiles.dirty[props.taskPath] = false;
-            fakeFiles.closed.push(props.taskPath);
-          },
-          tabPath: () => "src/main.ts",
-          catchUp: () => fakeFiles.catchUps.push(props.taskPath),
-          dirtyCount: () => (fakeFiles.dirty[props.taskPath] ? 1 : 0),
-        });
-        return () =>
-          h("div", {
-            ref: root,
-            class: "fm fm-stub",
-            "data-scope": props.taskPath,
-            "data-shown": String(props.shown),
-            "data-agent-working": String(props.agentWorking),
-            // As FilesMode's `@keydown` -> `editor.onKeyDown`: Cmd/Ctrl+W closes the active tab.
-            onKeydown: (e: KeyboardEvent) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "w") closeActive();
-            },
-          }, [
-            h("input", { class: "fm-stub__input" }),
-            h("button", { class: "fm-stub__open", onClick: () => emit("open-in-editor", "src/main.ts") }),
-          ]);
-      },
-    }),
-  };
-});
-vi.mock("../workspaceMenu", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../workspaceMenu")>()),
-  useWorkspaceMenu: (actions: { closeTab(): void }) => {
-    menu.actions = actions;
-  },
-}));
-vi.mock("../../utils/backend-agent", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../utils/backend-agent")>()),
-  claudeHooksStatus: vi.fn(async () => ({ state: "absent", path: "/h/settings.json", planned: {} })),
-  agentPermissionsAttach: vi.fn(async () => {}),
-  agentPermissionsDetach: vi.fn(async () => {}),
-  agentPermissionsDetachOnUnload: vi.fn(() => true),
-  agentPermissionsPending: vi.fn(async () => []),
-  onAgentPermission: vi.fn(async (cb: (e: unknown) => void) => {
-    permEmit = cb;
-    return () => {};
   }),
-}));
-vi.mock("../../utils/focusVisible", () => ({ focusIsVisible: () => focusState.visible }));
+);
+vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
+vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
+vi.mock("../workspaceMenu", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
+);
+vi.mock("../../utils/backend-agent", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+);
+vi.mock("../../utils/focusVisible", async () => {
+  const { focusState } = await import("./workspaceShellMocks");
+  return { focusIsVisible: () => focusState.visible };
+});
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
-import WorkspaceShell from "../WorkspaceShell.vue";
-import { createGitWandApp } from "../../bootstrap";
-import { __resetTasksForTests, useTasks } from "../useTasks";
-import { useRepoTabs } from "../../composables/useRepoTabs";
-import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
-import { __resetOutputForTests } from "../../composables/terminalOutput";
+import { fakeFiles, focusState, menu, perm } from "./workspaceShellMocks";
+import {
+  X,
+  choose,
+  closeKey,
+  container,
+  entry,
+  key,
+  modeChord,
+  mountShell,
+  radio,
+  row,
+  settle,
+  task,
+  useShellHarness,
+  world,
+} from "./workspaceShellHarness";
+import { useTasks } from "../useTasks";
+import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import {
   clipboardWriteText,
   gitWorktreeList,
   openInEditor,
-  snapshotRestoreAsWorktree,
-  terminalOpen,
   watchRepoStart,
   watchRepoStop,
   worktreeGuard,
@@ -175,45 +76,11 @@ import {
   worktreeRemovePrepare,
   worktreeRunHook,
   type HookTrustStatus,
-  type WorktreeEntry,
 } from "../../utils/backend";
-import { tasksSync, type TaskEntry } from "../../utils/backend-tasks";
-import { __resetTaskModesForTests } from "../useTaskMode";
 import { IS_MAC } from "../../utils/platform";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
 import { switchInterface } from "../../utils/interfaceSwitchAction";
-
-const X = "/r1.worktrees/fix";
-
-function entry(path: string, branch: string, isMain: boolean): WorktreeEntry {
-  return {
-    path,
-    branch,
-    head: `${branch}0123456789`,
-    is_main: isMain,
-    is_locked: false,
-    lock_reason: null,
-    is_bare: false,
-    is_prunable: false,
-    prunable_reason: null,
-  };
-}
-
-function task(id: string, path: string, over: Partial<TaskEntry> = {}): TaskEntry {
-  return {
-    id,
-    path,
-    name: null,
-    state: "active",
-    createdAt: 1,
-    archivedAt: null,
-    removed: false,
-    snapshotId: null,
-    dismissedPr: null,
-    ...over,
-  };
-}
 
 const TRUSTED: HookTrustStatus = {
   hooks: { setup: "pnpm install", teardown: null, url: null },
@@ -222,55 +89,14 @@ const TRUSTED: HookTrustStatus = {
   repoRoot: "/r1",
 };
 
-let listings: Record<string, WorktreeEntry[]> = {};
-let registry: TaskEntry[] = [];
-let owned: string[] = [];
+useShellHarness();
 
-let frames: FrameRequestCallback[] = [];
-function paint() {
-  const run = frames;
-  frames = [];
-  for (const f of run) f(0);
-}
-
-let app: App | null = null;
-let container: HTMLElement;
-
+// This file's own: the worktree service (hook trust, setup, removal) answers as a trusted, owned task.
 beforeEach(() => {
-  __resetTasksForTests();
-  __resetTaskModesForTests();
-  fakeFiles.mounts = [];
-  fakeFiles.tabs = {};
-  fakeFiles.closed = [];
-  fakeFiles.dirty = {};
-  fakeFiles.watchers = [];
-  fakeFiles.disposeOnUnmount = true;
-  fakeFiles.catchUps = [];
-  focusState.visible = true;
-  menu.actions = null;
-  permEmit = null;
-  __resetForTests();
-  __resetOutputForTests();
-  for (const p of [X, "/r1"]) useFileExplorer().disposeRepo(p);
-  vi.clearAllMocks();
-  localStorage.clear();
-  listings = { "/r1": [entry("/r1", "main", true), entry(X, "task/fix", false)] };
-  registry = [task("t0", "/r1"), task("t1", X, { name: "Fix" })];
-  owned = [X];
-  let nextSession = 100;
-  vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => listings[cwd] ?? []);
-  vi.mocked(tasksSync).mockImplementation(async () => ({
-    tasks: registry,
-    owned,
-    defaultBranch: "main",
-    commonDir: "/r1/.git",
-    readonlyError: null,
-  }));
-  vi.mocked(terminalOpen).mockImplementation(async () => nextSession++);
   vi.mocked(worktreeHooksTrust).mockResolvedValue(TRUSTED);
   vi.mocked(worktreeRunHook).mockImplementation(async (_c, _p, _h, _hash, o) => {
     queueMicrotask(() => o.onExit?.(0));
-    return nextSession++;
+    return world.nextSession++;
   });
   vi.mocked(worktreeGuard).mockResolvedValue({
     untouchable: false,
@@ -284,86 +110,20 @@ beforeEach(() => {
   vi.mocked(worktreeRemovePrepare).mockResolvedValue({ survivors: [], snapshot: { id: "s1" } as never });
   vi.mocked(worktreeRemove).mockImplementation(async () => {
     // What Rust's `remove_worktree` does: the worktree goes, the task is archived with its snapshot.
-    listings["/r1"] = [entry("/r1", "main", true)];
-    registry = [
+    world.listings["/r1"] = [entry("/r1", "main", true)];
+    world.registry = [
       task("t0", "/r1"),
       task("t1", X, { name: "Fix", state: "archived", archivedAt: Math.floor(Date.now() / 1000), removed: true, snapshotId: "s1" }),
     ];
-    owned = [];
+    world.owned = [];
     return { branch_deleted: null, warnings: [] };
   });
-  const repoTabs = useRepoTabs();
-  for (const tab of [...repoTabs.tabs.value]) repoTabs.closeTab(tab.id);
-  repoTabs.openTab("/r1");
-  frames = [];
-  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
-  vi.stubGlobal("cancelAnimationFrame", () => {});
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(48);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-    width: 8 * 64, height: 16, left: 0, top: 0, right: 8 * 64, bottom: 16, x: 0, y: 0, toJSON() {},
-  } as DOMRect);
 });
-
-afterEach(() => {
-  useSettings().settings.value.liveRepoWatcher = true;
-  app?.unmount();
-  app = null;
-  container?.remove();
-  document.body.innerHTML = "";
-  __resetTasksForTests();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
-async function settle() {
-  for (let i = 0; i < 6; i++) {
-    await new Promise((r) => setTimeout(r, 0));
-    await nextTick();
-  }
-  paint();
-}
-
-async function mountShell() {
-  container = document.createElement("div");
-  document.body.appendChild(container);
-  app = createGitWandApp(WorkspaceShell);
-  app.mount(container);
-  await vi.waitFor(() => expect(container.querySelector(".ws-body")).not.toBeNull(), { timeout: 5000 });
-  await settle();
-}
-
 
 const selectedMode = () =>
   radio("files").getAttribute("aria-checked") === "true" ? "files" : "session";
-
-const row = (path: string) => container.querySelector<HTMLElement>(`.ws-row[data-path="${path}"]`);
-const radio = (mode: "session" | "files") => container.querySelector<HTMLButtonElement>(`.ws-mode[data-mode="${mode}"]`)!;
 const stubs = () => [...container.querySelectorAll<HTMLElement>(".fm-stub")];
 const stubShown = (path: string) => container.querySelector<HTMLElement>(`.fm-stub[data-scope="${path}"]`)?.dataset.shown;
-
-async function choose(mode: "session" | "files") {
-  radio(mode).click();
-  await settle();
-}
-function key(init: KeyboardEventInit, target: Element = document.body) {
-  const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-  target.dispatchEvent(ev);
-  return ev;
-}
-const closeKey = (): KeyboardEventInit => ({ key: "w", metaKey: true, ctrlKey: true });
-const modeChord = (digit: 1 | 2): KeyboardEventInit =>
-  IS_MAC
-    ? { key: String(digit), code: `Digit${digit}`, ctrlKey: true, metaKey: true }
-    : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, shiftKey: true };
 
 describe("WorkspaceShell — Session | Files modes", () => {
   it("shows a Session | Files radio group, Session checked", async () => {
@@ -565,8 +325,8 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await settle();
     const [asker, active] = sessions.tabsFor(X);
     expect(sessions.activeTabId(X)).toBe(active.id);
-    await vi.waitFor(() => expect(permEmit).not.toBeNull(), { timeout: 5000 });
-    permEmit!({
+    await vi.waitFor(() => expect(perm.emit).not.toBeNull(), { timeout: 5000 });
+    perm.emit!({
       kind: "added",
       request: {
         requestId: "a".repeat(32),
@@ -665,8 +425,8 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await sessions.openTab(X, X, () => {}, { type: "claude" });
     await settle();
     const [asker] = sessions.tabsFor(X);
-    await vi.waitFor(() => expect(permEmit).not.toBeNull(), { timeout: 5000 });
-    permEmit!({
+    await vi.waitFor(() => expect(perm.emit).not.toBeNull(), { timeout: 5000 });
+    perm.emit!({
       kind: "added",
       request: {
         requestId: "b".repeat(32),
@@ -694,8 +454,8 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await sessions.openTab(X, X, () => {}, { type: "claude" });
     await settle();
     const [asker] = sessions.tabsFor(X);
-    await vi.waitFor(() => expect(permEmit).not.toBeNull(), { timeout: 5000 });
-    permEmit!({
+    await vi.waitFor(() => expect(perm.emit).not.toBeNull(), { timeout: 5000 });
+    perm.emit!({
       kind: "added",
       request: {
         requestId: "c".repeat(32),
@@ -928,8 +688,8 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await sessions.openTab(X, X, () => {}, { type: "claude" });
     await settle();
     const [, second] = sessions.tabsFor(X);
-    await vi.waitFor(() => expect(permEmit).not.toBeNull(), { timeout: 5000 });
-    permEmit!({
+    await vi.waitFor(() => expect(perm.emit).not.toBeNull(), { timeout: 5000 });
+    perm.emit!({
       kind: "added",
       request: {
         requestId: "d".repeat(32),
@@ -951,14 +711,14 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await choose("files");
     expect(fakeFiles.mounts).toEqual([X]);
     // The worktree is removed behind the app's back, then made again at the same path.
-    listings["/r1"] = [entry("/r1", "main", true)];
-    registry = [task("t0", "/r1")];
-    owned = [];
+    world.listings["/r1"] = [entry("/r1", "main", true)];
+    world.registry = [task("t0", "/r1")];
+    world.owned = [];
     window.dispatchEvent(new Event("focus"));
     await vi.waitFor(() => expect(stubs()).toHaveLength(0), { timeout: 5000 });
-    listings["/r1"] = [entry("/r1", "main", true), entry(X, "task/fix", false)];
-    registry = [task("t0", "/r1"), task("t2", X, { name: "Fix again" })];
-    owned = [X];
+    world.listings["/r1"] = [entry("/r1", "main", true), entry(X, "task/fix", false)];
+    world.registry = [task("t0", "/r1"), task("t2", X, { name: "Fix again" })];
+    world.owned = [X];
     window.dispatchEvent(new Event("focus"));
     await vi.waitFor(() => expect(row(X)).not.toBeNull(), { timeout: 5000 });
     useTasks().select(X);
@@ -980,9 +740,9 @@ describe("WorkspaceShell — Session | Files modes", () => {
     }
     const dialog = () => document.querySelector<HTMLElement>("[role=alertdialog]");
     async function removeFromOutside() {
-      listings["/r1"] = [entry("/r1", "main", true)];
-      registry = [task("t0", "/r1")];
-      owned = [];
+      world.listings["/r1"] = [entry("/r1", "main", true)];
+      world.registry = [task("t0", "/r1")];
+      world.owned = [];
       window.dispatchEvent(new Event("focus"));
       await vi.waitFor(() => expect(row(X)).toBeNull(), { timeout: 5000 });
       await settle();
@@ -1224,10 +984,12 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await settle();
     expect(selectedMode()).toBe("session");
     expect(document.activeElement).toBe(radio("session"));
+    // End: the last mode, Integration (third).
     press({ key: "End" });
     await settle();
-    expect(selectedMode()).toBe("files");
-    expect(document.activeElement).toBe(radio("files"));
+    const integration = container.querySelector<HTMLButtonElement>('.ws-mode[data-mode="integration"]')!;
+    expect(integration.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(integration);
     press({ key: "Home" });
     await settle();
     expect(selectedMode()).toBe("session");

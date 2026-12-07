@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) mod diff;
+pub(crate) mod standing;
 
 /// Rows beyond this are dropped and `truncated` is set.
 const MAX_FILES: usize = 5000;

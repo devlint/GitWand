@@ -30,7 +30,7 @@ import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestac
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
 import { devCreateWorktree, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
-import { devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
+import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
 // node-pty provides a real PTY in dev mode — proper echo, backspace, unbuffered
 // output, resize, and control sequences without any manual workarounds.
@@ -4196,11 +4196,14 @@ async function handleRequest(req, res) {
 
       const resolvedCwd = resolve(cwd);
       try {
-        const stdout = execSync("git diff --name-only --diff-filter=U", {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-        });
-        const files = stdout.trim().split("\n").filter(Boolean);
+        // `-z` + core.quotePath=false: verbatim paths, named as git status
+        // names them ("café.txt", not "caf\303\251.txt"). Same as Rust.
+        const stdout = execFileSync(
+          GIT,
+          ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=U"],
+          { cwd: resolvedCwd, encoding: "utf-8" },
+        );
+        const files = stdout.split("\0").filter(Boolean);
         return jsonResponse(req, res, { cwd: resolvedCwd, files });
       } catch {
         // Not a git repo or no conflicts
@@ -5032,6 +5035,18 @@ async function handleRequest(req, res) {
         return jsonResponse(req, res, value);
       } catch (err) {
         // A request refused before running (invalid cwd, merge base or path) is a 400.
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
+      }
+    }
+
+    // v4 Integration mode — GET /api/git-ahead-behind?cwd=<path>&ref=<ref> — mirrors git_ahead_behind
+    if (url.pathname === "/api/git-ahead-behind" && req.method === "GET") {
+      const cwd = url.searchParams.get("cwd");
+      const ref = url.searchParams.get("ref");
+      if (cwd === null || ref === null) return jsonResponse(req, res, { error: "Missing cwd or ref param" }, 400);
+      try {
+        return jsonResponse(req, res, devGitAheadBehind(cwd, ref, { safeRepoPath }));
+      } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
       }
     }
@@ -12481,6 +12496,7 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/git-status?cwd=<path>`);
   console.log(`    GET  /api/git-diff?cwd=<path>&path=<file>&staged=<bool>`);
   console.log(`    GET  /api/task-changes?cwd=<path>`);
+  console.log(`    GET  /api/git-ahead-behind?cwd=<path>&ref=<ref>`);
   console.log(`    GET  /api/task-file-diff?cwd=<path>&path=<file>&mergeBase=<sha>&oldPath=<file>`);
   console.log(`    POST /api/scan-secrets { cwd, config }`);
   console.log(`    GET  /api/git-log?cwd=<path>&count=<n>&all=<bool>`);

@@ -52,11 +52,16 @@ const { isGenerating: aiExplainLoading, explain: aiExplain } = useHunkExplanatio
 const { findMatchingRule, executeRule } = useCustomAutomations();
 const { findMemory, saveMemory, markUsed, detectPattern: _dp, applyMemory: _am } = useResolutionMemory();
 
-const props = defineProps<{
-  file: ConflictFile;
-  /** Repo root, needed by custom automations and memory apply */
-  cwd?: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    file: ConflictFile;
+    /** Repo root, needed by custom automations and memory apply */
+    cwd?: string;
+    /** false: a manual choice never offers to remember itself (no toast, nothing saved). */
+    memoryOffer?: boolean;
+  }>(),
+  { memoryOffer: true },
+);
 
 type ManualChoice = "ours" | "theirs" | "both" | "both-theirs-first";
 
@@ -284,6 +289,7 @@ const memoryOfferContent = ref<string | null>(null);
 const fileMemory = computed(() => findMemory(props.file.path));
 
 function offerMemory(hunkIndex: number, strategy: ResolutionStrategy, resolvedContent: string | null = null) {
+  if (!props.memoryOffer) return;
   memoryOfferHunkIndex.value = hunkIndex;
   memoryOfferStrategy.value = strategy;
   memoryOfferContent.value = resolvedContent;

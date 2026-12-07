@@ -234,11 +234,15 @@ const BUDGETS = {
   //   2026-12-07 (v4 activity feed) 5116 KB — the lazy Activity panel, the
   //   feed store and PR sink, and their strings in the five workspace
   //   dictionaries; measured 5116, raised with the maintainer's approval.
+  //   2026-12-07 (v4 Integration mode) 5164 KB — the lazy IntegrationMode
+  //   chunk and MergeEditor, now reachable from the workspace, and their
+  //   strings in the five workspace dictionaries; measured 5164, raised with
+  //   the maintainer's approval.
   //
-  // Kept at 5116. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5164. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_116,
+  total_max_kb: 5_164,
 };
 
 if (!safeStatDir(DIST)) {

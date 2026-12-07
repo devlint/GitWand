@@ -3,7 +3,12 @@
 
 use crate::git::repo_lock;
 use crate::types::GitDiff;
-use crate::worktree::changes::{self, diff::task_file_diff_at, TaskChanges};
+use crate::worktree::changes::{
+    self,
+    diff::task_file_diff_at,
+    standing::{ref_standing_at, RefStanding},
+    TaskChanges,
+};
 use std::path::PathBuf;
 
 fn canonical_cwd(cwd: &str) -> Result<PathBuf, String> {
@@ -37,4 +42,17 @@ pub(crate) async fn task_file_diff(
     })
     .await
     .map_err(|e| format!("task file diff failed: {e}"))?
+}
+
+/// A ref's standing against the task's `HEAD`: commits each side has that the
+/// other lacks, plus the upstream and remote facts of the ref.
+#[tauri::command]
+pub(crate) async fn git_ahead_behind(cwd: String, r#ref: String) -> Result<RefStanding, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = canonical_cwd(&cwd)?;
+        let _repo = repo_lock::read(&root.to_string_lossy());
+        ref_standing_at(&root, &r#ref)
+    })
+    .await
+    .map_err(|e| format!("git ahead behind failed: {e}"))?
 }

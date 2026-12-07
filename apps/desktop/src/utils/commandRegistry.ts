@@ -174,6 +174,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   },
   gh_request_reviewers: { route: "/api/gh-request-reviewers" },
   gh_set_review_thread_resolved: { route: "/api/gh-set-review-thread-resolved" },
+  git_ahead_behind: { route: "/api/git-ahead-behind" },
   git_amend_commit: { route: "/api/git-amend-commit" },
   git_author_line_stats: { route: "/api/git-author-line-stats" },
   git_blame: { route: "/api/git-blame" },

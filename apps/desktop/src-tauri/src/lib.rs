@@ -815,6 +815,11 @@ pub fn git_bisect_status_parity(cwd: String) -> Result<types::BisectStatus, Stri
     tauri::async_runtime::block_on(commands::bisect::git_bisect_status(cwd))
 }
 
+/// Parity entry point for `get_conflicted_files` (`/api/conflicted-files`).
+pub fn get_conflicted_files_parity(cwd: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::block_on(commands::ops::get_conflicted_files(cwd))
+}
+
 /// Parity entry point for `gh_enable_auto_merge`. Only a repo with no forge
 /// remote is checkable here (see the refusal test in `tests/parity/`): no
 /// test arms an auto-merge on a live PR.
@@ -1176,6 +1181,7 @@ pub fn run() {
             commands::worktree_tasks::task_dismiss_pr,
             commands::task_changes::task_changes,
             commands::task_changes::task_file_diff,
+            commands::task_changes::git_ahead_behind,
             commands::worktree_trust::worktree_hooks_trust,
             commands::worktree_trust::worktree_hooks_trust_set,
             commands::read::preview_merge,
@@ -2147,6 +2153,13 @@ pub fn task_file_diff_parity(
     tauri::async_runtime::block_on(commands::task_changes::task_file_diff(
         cwd, path, merge_base, old_path,
     ))
+}
+
+/// Parity entry point for `git_ahead_behind`.
+pub fn git_ahead_behind_parity(cwd: String, r#ref: String) -> Result<serde_json::Value, String> {
+    let standing =
+        tauri::async_runtime::block_on(commands::task_changes::git_ahead_behind(cwd, r#ref))?;
+    serde_json::to_value(standing).map_err(|e| format!("serialize failure: {e}"))
 }
 
 /// Parity entry point for `worktree_agent_lock`. The lock reason carries the

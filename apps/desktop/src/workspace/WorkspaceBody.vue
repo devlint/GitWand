@@ -74,6 +74,7 @@ import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
+import { agentStateOf } from "./integrationRefusal";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
 const emit = defineEmits<{ ready: [] }>();
@@ -84,6 +85,7 @@ const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
+const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 
 const { t } = useI18n();
@@ -147,14 +149,15 @@ const waitingNow = useWaitingClock(() =>
 const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).length > 0));
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
-// ─── Modes: Session (terminals) or Files, per task ───────────────────
+// ─── Modes: Session (terminals), Files or Integration, per task ───────
 const selectedMode = computed<TaskMode>(() => (selectedPath.value === null ? "session" : modeOf(selectedPath.value)));
 const sessionShown = computed(() => selectedMode.value === "session");
-const MODES: readonly TaskMode[] = ["session", "files"];
+const MODES: readonly TaskMode[] = ["session", "files", "integration"];
+const MODE_LABEL = { session: "modeSession", files: "modeFiles", integration: "modeIntegration" } as const satisfies Record<TaskMode, string>;
 function chooseMode(mode: TaskMode) {
   if (selectedPath.value !== null) setMode(selectedPath.value, mode);
 }
-/** Arrow keys move between the two modes, Home / End jump to an end, as in any radio group. */
+/** Arrow keys move between the modes (wrapping), Home / End jump to an end, as in any radio group. */
 function onModeKeydown(e: KeyboardEvent) {
   if (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) return;
   const i = MODES.indexOf(selectedMode.value);
@@ -220,14 +223,46 @@ async function openInTaskEditor(taskPath: string, file: string) {
   const failure = await openInExternalEditor(taskPath, file, settings.value.editor);
   if (failure) reportError(failure);
 }
+/**
+ * The tasks whose Integration mode has been shown once: mounted on first use,
+ * then kept (hidden, it reads and polls nothing), as Files mode.
+ */
+const integrationSeen = ref<ReadonlySet<string>>(new Set());
 watch(
   [selectedPath, selectedMode],
   ([path, mode]) => {
     if (path !== null && mode === "files" && !filesSeen.value.has(path)) filesSeen.value = new Set([...filesSeen.value, path]);
+    if (path !== null && mode === "integration" && !integrationSeen.value.has(path))
+      integrationSeen.value = new Set([...integrationSeen.value, path]);
   },
   { immediate: true },
 );
 const filesPaths = computed(() => taskPaths.value.filter((p) => filesSeen.value.has(p)));
+const integrationPaths = computed(() => taskPaths.value.filter((p) => integrationSeen.value.has(p)));
+/**
+ * The task at `path`. The selected task is the one picked, in the repository it
+ * was picked under (a worktree listed under two repositories: the one the rest
+ * of the shell uses, `selected.repoPath`); another is its first listing.
+ */
+function taskAt(path: string): Task | undefined {
+  if (selected.value?.path === path) return selected.value;
+  for (const g of groups.value) {
+    const found = g.tasks.find((t) => t.path === path);
+    if (found) return found;
+  }
+  return undefined;
+}
+/** The repository the task's PR is asked of. */
+function taskRepoOf(path: string): string {
+  return taskAt(path)?.repoPath ?? path;
+}
+/**
+ * The task's branch, the PR's head. `""` when the task is not listed or its
+ * worktree is detached: `usePrStanding` reads `""` as "no PR" and asks nothing.
+ */
+function taskBranchOf(path: string): string {
+  return taskAt(path)?.branch ?? "";
+}
 // A task that leaves the list lets go of its mode and of its Files mode: a new
 // task at the same path (or a restored one) opens in Session, nothing mounted.
 // The titles come along so the warning names a gone task as the sidebar did.
@@ -247,6 +282,8 @@ watch(titlesByPath, (_titles, beforeTitles) => {
     void reportLostUnsaved(path, title, unsaved);
   }
   if ([...filesSeen.value].some((p) => !paths.includes(p))) filesSeen.value = new Set([...filesSeen.value].filter((p) => paths.includes(p)));
+  if ([...integrationSeen.value].some((p) => !paths.includes(p)))
+    integrationSeen.value = new Set([...integrationSeen.value].filter((p) => paths.includes(p)));
 });
 type FilesModeHandle = {
   closeActiveTab(): boolean;
@@ -259,6 +296,12 @@ const filesModes = new Map<string, FilesModeHandle>();
 function setFilesRef(path: string, el: unknown) {
   if (el) filesModes.set(path, el as FilesModeHandle);
   else filesModes.delete(path);
+}
+type IntegrationModeHandle = { catchUp(): void };
+const integrationModes = new Map<string, IntegrationModeHandle>();
+function setIntegrationRef(path: string, el: unknown) {
+  if (el) integrationModes.set(path, el as IntegrationModeHandle);
+  else integrationModes.delete(path);
 }
 
 // ─── Claude Code hooks: asked once, in a shell tab where claude runs ──
@@ -435,8 +478,8 @@ const perm = usePermissionUi({
   groups: () => groups.value,
   selectedRepo: () => selected.value?.repoPath ?? null,
   shownTab: () => (hooksTab.value ? { path: hooksTab.value.path, tabId: hooksTab.value.tab.id } : null),
-  // Files mode shows no terminal tab: every request of the task keeps its card.
-  wholeTask: () => (selectedMode.value === "files" ? selectedPath.value : null),
+  // Files and Integration show no terminal tab: every request of the task keeps its card.
+  wholeTask: () => (selectedMode.value !== "session" ? selectedPath.value : null),
   agentName: agentNameOf,
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   activate(scope, tabId) {
@@ -484,8 +527,8 @@ const offWatcher = repoWatcher.on(["refs", "head"], () => {
 watch(
   [selectedPath, () => selected.value?.repoPath ?? null, () => settings.value.liveRepoWatcher, selectedMode],
   ([path, repoPath, live, mode], old) => {
-    // Files mode shows no terminal: output there is not seen (null: tracked, none shown).
-    sessions.setShownScope(mode === "files" ? null : path);
+    // Files and Integration show no terminal: output there is not seen (null: tracked, none shown).
+    sessions.setShownScope(mode === "session" ? path : null);
     if (path !== null && mode === "session" && (path !== old?.[0] || old?.[3] !== "session")) {
       const active = sessions.activeTabId(path);
       if (active !== null) sessions.markRead(path, active);
@@ -500,14 +543,15 @@ watch(
 );
 
 // A restarted watch (mode or task changed) misses what happened before it was
-// up: once it is, the Files mode on screen reads everything again.
+// up: once it is, the Files or Integration mode on screen reads everything again.
 // Always, even right after the Files mode was entered: a write between the
 // git snapshot of that load and the watch going healthy is seen by neither.
 // A load already in flight absorbs the request (useWatchedLoad runs exactly
 // one more after it), so this never runs two at once.
 watch(repoWatcher.healthy, (up) => {
-  if (!up || !filesShown()) return;
-  filesModes.get(selectedPath.value!)?.catchUp();
+  if (!up || selectedPath.value === null) return;
+  if (selectedMode.value === "files") filesModes.get(selectedPath.value)?.catchUp();
+  else if (selectedMode.value === "integration") integrationModes.get(selectedPath.value)?.catchUp();
 });
 
 // Output in a task's terminal may have changed its worktree list (a branch
@@ -524,12 +568,16 @@ const onWindowFocus = () => void tasks.refreshAll();
  * Cmd+W (keymap and native menu). Files mode: the selected task's active file
  * tab, nothing when it has none (a terminal tab is never closed from there).
  * Session mode: the active terminal tab, only while a terminal has focus.
+ * Integration mode: nothing (it has no tabs; a hidden terminal is not closed).
  */
 const filesShown = () => selectedMode.value === "files" && selectedPath.value !== null;
 const closeTab = createCloseTab(
   // In Files mode, not from an unrelated text field (a sidebar rename, a card's
   // reason): there Cmd+W is that field's, as in Session mode. The key is swallowed regardless.
-  () => (filesShown() ? !foreignTextFieldFocused(".fm", selectedPath.value!) : sessions.terminalFocused.value),
+  () =>
+    filesShown()
+      ? !foreignTextFieldFocused(".fm", selectedPath.value!)
+      : selectedMode.value === "session" && sessions.terminalFocused.value,
   () => {
     if (filesShown()) filesModes.get(selectedPath.value!)?.closeActiveTab();
     else dispatchTerminalShortcut("close", selectedPath.value, () => {});
@@ -1114,7 +1162,7 @@ async function backToClassic() {
               :aria-checked="selectedMode === m"
               :tabindex="selectedMode === m ? 0 : -1"
               @click="chooseMode(m)"
-            >{{ m === "session" ? tw("modeSession") : tw("modeFiles") }}</button>
+            >{{ tw(MODE_LABEL[m]) }}</button>
           </div>
         </header>
         <ClaudeHooksBanner
@@ -1167,6 +1215,21 @@ async function backToClassic() {
           :watcher="repoWatcher"
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
+          @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
+        />
+        <!-- Mounted when a task first shows Integration mode, then kept (hidden, it reads nothing). -->
+        <IntegrationMode
+          v-for="path in integrationPaths"
+          :key="path"
+          :ref="(el: unknown) => setIntegrationRef(path, el)"
+          class="ws-centre__main ws-integration"
+          :task-path="path"
+          :repo-path="taskRepoOf(path)"
+          :branch="taskBranchOf(path)"
+          :shown="path === selectedPath && selectedMode === 'integration'"
+          :watcher="repoWatcher"
+          :agent-state="agentStateOf(tabsOf(path))"
+          @show-files="setMode(path, 'files')"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
         />
       </template>
