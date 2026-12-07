@@ -7,13 +7,14 @@
  */
 import { watch } from "vue";
 import type { ActivityFeed } from "./activityFeed";
+import type { TaskMode } from "./useTaskMode";
 
 export interface FeedReadingDeps {
   feed: Pick<ActivityFeed, "setSeen" | "markTaskRead">;
   selectedPath: () => string | null;
   hasFocus: () => boolean;
   /** The mode a task shows. */
-  modeOf: (taskPath: string) => "session" | "files";
+  modeOf: (taskPath: string) => TaskMode;
   /** The session id of the task's active tab; null when none. */
   activeSessionId: (taskPath: string) => number | null;
   target: Pick<Window, "addEventListener" | "removeEventListener">;

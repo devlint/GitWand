@@ -4,7 +4,7 @@
 import { reactive } from "vue";
 import { samePath } from "./paths";
 
-export type TaskMode = "session" | "files";
+export type TaskMode = "session" | "files" | "integration";
 
 const modes = reactive(new Map<string, TaskMode>());
 
@@ -29,14 +29,14 @@ export function forgetTaskModesExcept(paths: readonly string[]): void {
 /**
  * The folder the workspace watcher follows: nothing with the classic "live
  * watcher" setting off (Files mode then refreshes only when shown and on
- * window focus), the task's own folder in Files mode (a linked worktree's
+ * window focus), the task's own folder in Files and Integration modes (a linked worktree's
  * writes are seen there), the repository otherwise. The main task is the
  * repository itself, possibly spelled otherwise (`samePath`): it gets the
  * repository's string so toggling the mode does not restart the watch.
  */
 export function watchedFolderFor(live: boolean, mode: TaskMode, path: string | null, repoPath: string | null): string | null {
   if (!live) return null;
-  if (mode === "files" && path !== null && !(repoPath !== null && samePath(path, repoPath))) return path;
+  if (mode !== "session" && path !== null && !(repoPath !== null && samePath(path, repoPath))) return path;
   return repoPath;
 }
 

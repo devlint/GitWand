@@ -76,6 +76,13 @@ describe("resolveModeShortcut", () => {
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, shiftKey: true }), false)).toBe("mode-session");
     expect(resolveModeShortcut(k("Digit2", { ctrlKey: true, shiftKey: true }), false)).toBe("mode-files");
   });
+  it("maps Digit3 to the integration mode, on both chords", () => {
+    expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, metaKey: true }), true)).toBe("mode-integration");
+    expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, shiftKey: true }), false)).toBe("mode-integration");
+    expect(resolveModeShortcut({ ...k("Digit3", { ctrlKey: true, altKey: true }), key: "\"" } as never, false)).toBeNull();
+    const altGr = { ...k("Digit3", { ctrlKey: true, shiftKey: true }), getModifierState: (m: string) => m === "AltGraph" };
+    expect(resolveModeShortcut(altGr as never, false)).toBeNull();
+  });
   it("is not AltGr elsewhere: Ctrl+Alt+digit types a character (~ on AZERTY) and is left alone", () => {
     expect(resolveModeShortcut({ ...k("Digit2", { ctrlKey: true, altKey: true }), key: "~" } as never, false)).toBeNull();
     expect(resolveModeShortcut({ ...k("Digit1", { ctrlKey: true, altKey: true }), key: "~" } as never, false)).toBeNull();
@@ -98,7 +105,8 @@ describe("resolveModeShortcut", () => {
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, altKey: true }), true)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, shiftKey: true }), true)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true }), false)).toBeNull();
-    expect(resolveModeShortcut(k("Digit3", { ctrlKey: true, metaKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit4", { ctrlKey: true, metaKey: true }), true)).toBeNull();
+    expect(resolveModeShortcut(k("Digit4", { ctrlKey: true, shiftKey: true }), false)).toBeNull();
     expect(resolveModeShortcut(k("Digit1", { ctrlKey: true, metaKey: true, shiftKey: true }), true)).toBeNull();
   });
 });
@@ -329,7 +337,7 @@ describe("useWorkspaceKeymap", () => {
     expect(ev.defaultPrevented).toBe(true);
   });
 
-  const modeKey = (digit: 1 | 2): KeyboardEventInit =>
+  const modeKey = (digit: 1 | 2 | 3): KeyboardEventInit =>
     isMac
       ? { key: String(digit), code: `Digit${digit}`, ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }
       : { key: String(digit), code: `Digit${digit}`, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true };
@@ -347,6 +355,11 @@ describe("useWorkspaceKeymap", () => {
     expect(bubble).not.toHaveBeenCalled();
     child.dispatchEvent(new KeyboardEvent("keydown", modeKey(1)));
     expect(handlers.mode).toHaveBeenLastCalledWith("session");
+    const third = new KeyboardEvent("keydown", modeKey(3));
+    child.dispatchEvent(third);
+    expect(handlers.mode).toHaveBeenLastCalledWith("integration");
+    expect(third.defaultPrevented).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
   });
 
   it("an AltGr digit (Ctrl+Alt+2 = ~ on AZERTY) is not swallowed on non-mac, and the chord matches only when it is a chord", () => {
