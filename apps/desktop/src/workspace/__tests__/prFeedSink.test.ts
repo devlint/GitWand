@@ -18,6 +18,9 @@ const ev = (kind: LaunchpadEvent["kind"], over: Partial<LaunchpadEvent> = {}): L
 });
 const pr = (repoPath: string, branch: string, url = "u1") =>
   ({ repoPath, branch, url }) as unknown as PrWithRepo;
+/** The repositories polled this tick, all fetched. */
+const ok = (...paths: string[]) => paths.map((repoPath) => ({ repoPath, ok: true }));
+const failed = (...paths: string[]) => paths.map((repoPath) => ({ repoPath, ok: false }));
 
 function make(groups: TaskGroup[]) {
   const calls: string[] = [];
@@ -43,7 +46,8 @@ describe("feedKindOf", () => {
 describe("createPrFeedSink", () => {
   it("routes to the branch's task", () => {
     const { sink, record } = make(G);
-    sink([ev("new-pr")], [pr("/r", "feat")]);
+    sink([], [], ok("/r"));
+    sink([ev("new-pr")], [pr("/r", "feat")], ok("/r"));
     expect(record).toHaveBeenCalledWith(expect.objectContaining({
       kind: "pr-new", taskPath: "/r-wt", repoPath: "/r", prNumber: 7,
       title: notifyBody(ev("new-pr")), body: "repo",
@@ -51,7 +55,8 @@ describe("createPrFeedSink", () => {
   });
   it("falls back to the main task", () => {
     const { sink, record } = make(G);
-    sink([ev("new-pr")], [pr("/r", "other")]);
+    sink([], [], ok("/r"));
+    sink([ev("new-pr")], [pr("/r", "other")], ok("/r"));
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ taskPath: "/r" }));
   });
   it("routes by repository, not by branch alone", () => {
@@ -59,27 +64,84 @@ describe("createPrFeedSink", () => {
       group("/a", [task("/a", "/a", "main", true), task("/a", "/a-wt", "feat", false)]),
       group("/b", [task("/b", "/b", "main", true), task("/b", "/b-wt", "feat", false)]),
     ]);
-    sink([ev("new-pr")], [pr("/b", "feat")]);
+    sink([], [], ok("/a", "/b"));
+    sink([ev("new-pr")], [pr("/b", "feat")], ok("/a", "/b"));
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "/b", taskPath: "/b-wt" }));
   });
   it("a closed PR uses the previous tick", () => {
     const { sink, record } = make(G);
-    sink([], [pr("/r", "feat")]);
-    sink([ev("closed")], []);
+    sink([], [pr("/r", "feat")], ok("/r"));
+    sink([ev("closed")], [], ok("/r"));
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "pr-closed", taskPath: "/r-wt" }));
   });
   it("skips an unknown repository", () => {
     const { sink, record, echo } = make(G);
-    sink([ev("new-pr")], [pr("/zzz", "feat")]);
+    sink([], [], ok("/zzz"));
+    sink([ev("new-pr")], [pr("/zzz", "feat")], ok("/zzz"));
     expect(record).not.toHaveBeenCalled();
     expect(echo).not.toHaveBeenCalled();
   });
   it("records then echoes once with today's title and body", () => {
     const { sink, echo, calls } = make(G);
     const e = ev("new-comment");
-    sink([e], [pr("/r", "feat")]);
+    sink([e], [pr("/r", "feat")], ok("/r"));
     expect(echo).toHaveBeenCalledTimes(1);
     expect(echo).toHaveBeenCalledWith("repo", notifyBody(e));
     expect(calls).toEqual(["record", "echo"]);
+  });
+
+  it("opening a repository makes no entries; a PR opened after does", () => {
+    const { sink, record, echo } = make(G);
+    // The first tick that sees /r: every open PR is "new" to the diff.
+    sink([ev("new-pr", { prUrl: "u1" }), ev("new-pr", { prUrl: "u2" })], [pr("/r", "feat", "u1"), pr("/r", "main", "u2")], ok("/r"));
+    expect(record).not.toHaveBeenCalled();
+    expect(echo).not.toHaveBeenCalled();
+    sink([ev("new-pr", { prUrl: "u3" })], [pr("/r", "feat", "u1"), pr("/r", "main", "u2"), pr("/r", "x", "u3")], ok("/r"));
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "pr-new", taskPath: "/r" }));
+    expect(echo).toHaveBeenCalledTimes(1);
+  });
+  it("a repository added beside a polled one: only its PRs are dropped on its first tick", () => {
+    const G2 = [...G, group("/b", [task("/b", "/b", "main", true)])];
+    const { sink, record } = make(G2);
+    sink([], [pr("/r", "feat", "u1")], ok("/r"));
+    sink(
+      [ev("new-pr", { prUrl: "b1" }), ev("new-pr", { prUrl: "u2" })],
+      [pr("/r", "feat", "u1"), pr("/r", "main", "u2"), pr("/b", "main", "b1")],
+      ok("/r", "/b"),
+    );
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "/r" }));
+  });
+  it("a failed fetch makes no closed entries, and the recovery tick no new-pr entries", () => {
+    const { sink, record, echo } = make(G);
+    sink([], [pr("/r", "feat", "u1")], ok("/r"));
+    // listPRs failed: the repository returns no PR, the diff calls its PRs closed.
+    sink([ev("closed", { prUrl: "u1" })], [], failed("/r"));
+    // Back: the diff calls them new.
+    sink([ev("new-pr", { prUrl: "u1" })], [pr("/r", "feat", "u1")], ok("/r"));
+    expect(record).not.toHaveBeenCalled();
+    expect(echo).not.toHaveBeenCalled();
+    // And a real close afterwards is recorded.
+    sink([ev("closed", { prUrl: "u1" })], [], ok("/r"));
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "pr-closed" }));
+  });
+  it("a PR whose repository was not polled this tick (forge disconnected) is not closed", () => {
+    const { sink, record } = make(G);
+    sink([], [pr("/r", "feat", "u1")], ok("/r"));
+    sink([ev("closed", { prUrl: "u1" })], [], []);
+    expect(record).not.toHaveBeenCalled();
+  });
+  it("a failed repository does not hold back another one's events", () => {
+    const G2 = [...G, group("/b", [task("/b", "/b", "main", true)])];
+    const { sink, record } = make(G2);
+    sink([], [pr("/r", "feat", "u1"), pr("/b", "main", "b1")], ok("/r", "/b"));
+    sink(
+      [ev("closed", { prUrl: "b1" }), ev("new-comment", { prUrl: "u1" })],
+      [pr("/r", "feat", "u1")],
+      [...ok("/r"), ...failed("/b")],
+    );
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "pr-comment", repoPath: "/r" }));
   });
 });

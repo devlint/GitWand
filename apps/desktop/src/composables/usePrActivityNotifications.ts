@@ -39,6 +39,9 @@ export function notifyBody(ev: LaunchpadEvent): string {
   return ev.prTitle;
 }
 
+/** A repository of the tick's poll; `ok`: its PRs were fetched. */
+export type PolledRepo = { repoPath: string; ok: boolean };
+
 /**
  * PR Activity Notifications (v2.16), shared by both interfaces: background
  * poll → snapshot diff → an entry in the app log (Settings › Logs) and, when
@@ -54,10 +57,10 @@ export function usePrActivityNotifications(opts: {
   /** Replaces the default gate (the workspace has its own). */
   isEnabled?: () => boolean;
   /** Receives the allowed events (already logged); then no OS notification here, the receiver echoes. */
-  onEvents?: (events: LaunchpadEvent[], prs: readonly PrWithRepo[]) => void;
+  onEvents?: (events: LaunchpadEvent[], prs: readonly PrWithRepo[], polled: readonly PolledRepo[]) => void;
 }) {
   const { settings } = useSettings();
-  const { allPrs, refresh } = useLaunchpadPrs();
+  const { allPrs, refresh, repos: fetched } = useLaunchpadPrs();
   const { log } = useLogs();
 
   const poller = useLaunchpadPoller({
@@ -75,9 +78,10 @@ export function usePrActivityNotifications(opts: {
       if (repos.length === 0) return;
       await refresh(repos);
       const events = diffLaunchpad(allPrs.value);
+      const polled = fetched.value.map((r) => ({ repoPath: r.repoPath, ok: r.error === null }));
       // The sink also needs the call with no event: it remembers the PRs.
       if (events.length === 0) {
-        opts.onEvents?.([], allPrs.value);
+        opts.onEvents?.([], allPrs.value, polled);
         return;
       }
       // Emit OS notifications only when the window is in the background.
@@ -90,7 +94,7 @@ export function usePrActivityNotifications(opts: {
         if (opts.onEvents) allowed.push(ev);
         else if (hidden) void osNotify(ev.repoName, body);
       }
-      opts.onEvents?.(allowed, allPrs.value);
+      opts.onEvents?.(allowed, allPrs.value, polled);
     },
   });
 
