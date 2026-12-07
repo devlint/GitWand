@@ -61,7 +61,7 @@ import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
 import ActivityPanel from "./ActivityPanel.vue";
-import { confirmClear, createGoToEntry, feedLabel } from "./feedNavigation";
+import { confirmClear, createGoToEntry, feedLabel, openUnreadCount } from "./feedNavigation";
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
 import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
@@ -939,6 +939,8 @@ function toggleActivity(): void {
 watch(showRequests, (open) => {
   if (open) showActivity.value = false;
 });
+/** The bell's count: an entry of a gone task (its repository closed) cannot be opened, so it does not count. */
+const activityUnread = computed(() => openUnreadCount(feed.entries.value, groups.value));
 function feedLabelOf(e: FeedEntry): { task: string; gone: boolean } {
   return feedLabel(e, groups.value, twJoin);
 }
@@ -1040,7 +1042,7 @@ async function backToClassic() {
       :now="waitingNow"
       :request-count="perm.requestCount.value"
       :requests-open="showRequests"
-      :activity-unread="feed.unreadCount.value"
+      :activity-unread="activityUnread"
       :activity-open="showActivity"
       :feed-unread-by-task="feed.unreadByTask.value"
       :archive-failed="archiver.failed.value"

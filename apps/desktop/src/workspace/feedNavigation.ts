@@ -69,6 +69,16 @@ export function feedLabel(
   return { task: trimmed.split(/[\\/]/).pop() || e.taskPath, gone: true };
 }
 
+/**
+ * Pure. The bell's count: unread entries whose task is open (feedLabel's
+ * lookup: a task at that path in any group). A gone task's entries still list,
+ * dimmed, but cannot be opened; they count again when the task comes back.
+ */
+export function openUnreadCount(entries: readonly FeedEntry[], groups: readonly TaskGroup[]): number {
+  const open = new Set(groups.flatMap((g) => g.tasks.map((t) => t.path)));
+  return entries.reduce((n, e) => n + (!e.read && open.has(e.taskPath) ? 1 : 0), 0);
+}
+
 /** Clear: asks first (with the count), clears only on yes. */
 export async function confirmClear(deps: {
   count: number;

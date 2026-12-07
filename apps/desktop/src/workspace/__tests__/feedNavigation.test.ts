@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { confirmClear, createGoToEntry, feedLabel, isAgentKind } from "../feedNavigation";
+import { confirmClear, createGoToEntry, feedLabel, isAgentKind, openUnreadCount } from "../feedNavigation";
 import { twCount } from "../../utils/workspaceStrings";
 import type { FeedEntry, FeedKind } from "../activityFeed";
 import type { Task, TaskGroup } from "../useTasks";
@@ -136,5 +136,25 @@ describe("confirmClear", () => {
     answer(true);
     await done;
     expect(clear).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("openUnreadCount", () => {
+  const entries = [
+    entry("blocked", { id: "a", taskPath: "/wt/a" }),
+    entry("ci-failed", { id: "b", taskPath: "/wt/gone" }),
+    entry("pr-new", { id: "c", taskPath: "/wt/a", read: true }),
+    entry("pr-comment", { id: "d", taskPath: "/wt/b", repoPath: "/elsewhere" }),
+  ];
+  it("counts the unread entries of open tasks only (any repository listing them)", () => {
+    const groups = [group("/repo", "repo", [task("/wt/a"), task("/wt/b")])];
+    expect(openUnreadCount(entries, groups)).toBe(2);
+  });
+  it("a gone task's unread entries count again once it is back", () => {
+    const groups = [group("/repo", "repo", [task("/wt/a"), task("/wt/b"), task("/wt/gone")])];
+    expect(openUnreadCount(entries, groups)).toBe(3);
+  });
+  it("nothing open: nothing counts", () => {
+    expect(openUnreadCount(entries, [])).toBe(0);
   });
 });
