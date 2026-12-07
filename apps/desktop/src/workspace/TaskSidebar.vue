@@ -65,6 +65,8 @@ function ordered(tasks: TaskGroup["tasks"]) {
 <template>
   <nav class="ws-sidebar" :aria-label="tw('tasks')">
     <div class="ws-sidebar__tools">
+      <!-- Notices above the tools (the sessions no tab took after a reload). -->
+      <slot />
       <button
         type="button"
         class="btn btn--ghost btn--sm ws-sidebar__waiting"

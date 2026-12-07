@@ -24,11 +24,19 @@ import {
 } from "../composables/useTerminalSessions";
 import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
-import { adoptUnclaimed } from "../composables/terminalRestore";
+import { adoptUnclaimed, attachExisting } from "../composables/terminalRestore";
 import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
-import { clipboardWriteText, gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
+import {
+  clipboardWriteText,
+  gitRemoteInfo,
+  isTauri,
+  pickFolder,
+  registerBrowserFolderPicker,
+  setGitConfig,
+  terminalClose,
+} from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
 import { platformName } from "../utils/platform";
@@ -37,6 +45,8 @@ import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwit
 import { tw, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
+import UnclaimedSessions from "./UnclaimedSessions.vue";
+import { useUnclaimedSessions } from "./useUnclaimedSessions";
 import { taskTitle, uniqueTabTitle } from "./taskLabel";
 import { createTaskArchive } from "./useTaskArchive";
 import { createAgentLock } from "./useAgentLock";
@@ -367,6 +377,30 @@ watch([taskPaths, () => sessions.unclaimed.value], () => {
     .then(adoptByTask)
     .catch((err) => console.error("[terminal] adoption failed:", err));
 });
+
+// What the passes above leave (a subfolder, outside every task, ended): the
+// sidebar notice, until each is closed or opened in a task.
+const unclaimedNotice = useUnclaimedSessions({
+  unclaimed: () => sessions.unclaimed.value,
+  taskPaths: () => taskPaths.value,
+  async close(id) {
+    // Also removes an ended one from the backend's list.
+    await terminalClose(id);
+    sessions.takeUnclaimed(id);
+  },
+  async openInTask(path, info) {
+    // Taken first: a pass running meanwhile cannot list it a second time.
+    const taken = sessions.takeUnclaimed(info.id);
+    if (!taken) return;
+    const repoPath = groups.value.find((g) => g.tasks.some((t) => t.path === path))?.repoPath;
+    tasks.select(path, { repoPath });
+    await attachExisting(path, taken, null, { activate: true });
+  },
+  confirm,
+});
+function onUnclaimed(action: Promise<void>): void {
+  action.catch((err) => reportError(errorText(err)));
+}
 
 // ─── Permission requests: a card in the tab that asked, the Requests panel ──
 const permissions = startPermissionRequests({
@@ -932,7 +966,14 @@ async function backToClassic() {
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       @restore="archiver.restore"
       @forget="archiver.forget"
-    />
+    >
+      <UnclaimedSessions
+        :rows="unclaimedNotice.rows.value"
+        @close="(id) => onUnclaimed(unclaimedNotice.closeOne(id))"
+        @close-all="onUnclaimed(unclaimedNotice.closeAll())"
+        @open="(id) => onUnclaimed(unclaimedNotice.open(id))"
+      />
+    </TaskSidebar>
     <div
       class="ws-resizer"
       role="separator"
