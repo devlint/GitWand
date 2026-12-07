@@ -21,16 +21,18 @@ export const DETACHED_IDLE_MS = 600_000;
 const NL = 0x0a;
 
 /**
- * Appends `chunk` to `buffer` and keeps the last `REPLAY_CAP_BYTES` bytes. On
- * overflow the cut is rounded up to a char boundary, then moved to just after
- * the first `\n` in the next `TRIM_LINE_WINDOW_BYTES` bytes, unless the byte
- * before the cut already is one — exactly as `ReplayBuffer::push`.
+ * Appends `chunk` to a replay buffer `{ text, bytes }` (`bytes` is the UTF-8
+ * length of `text`, kept so a push under the cap counts only the chunk) and
+ * keeps the last `REPLAY_CAP_BYTES` bytes. On overflow the cut is rounded up
+ * to a char boundary, then moved to just after the first `\n` in the next
+ * `TRIM_LINE_WINDOW_BYTES` bytes, unless the byte before the cut already is
+ * one — exactly as `ReplayBuffer::push`. Returns the new buffer.
  */
-export function replayPush(buffer, chunk) {
-  const joined = buffer + chunk;
-  // Counting is cheaper than encoding: most pushes stay under the cap.
-  if (Buffer.byteLength(joined, "utf8") <= REPLAY_CAP_BYTES) return joined;
-  const bytes = Buffer.from(joined, "utf8");
+export function replayPush(state, chunk) {
+  const total = state.bytes + Buffer.byteLength(chunk, "utf8");
+  if (total <= REPLAY_CAP_BYTES) return { text: state.text + chunk, bytes: total };
+  // Only the trim encodes: once full, every push lands here.
+  const bytes = Buffer.from(state.text + chunk, "utf8");
   let cut = bytes.length - REPLAY_CAP_BYTES;
   // Continuation bytes are 10xxxxxx: skip them to reach a char's first byte.
   while (cut < bytes.length && (bytes[cut] & 0xc0) === 0x80) cut++;
@@ -39,7 +41,17 @@ export function replayPush(buffer, chunk) {
     const nl = bytes.indexOf(NL, cut);
     if (nl !== -1 && nl < windowEnd) cut = nl + 1;
   }
-  return bytes.subarray(cut).toString("utf8");
+  return { text: bytes.subarray(cut).toString("utf8"), bytes: bytes.length - cut };
+}
+
+/**
+ * The session's stream if it can still be written, else null. An exit can
+ * race a disconnect: the response is already destroyed while its `close`
+ * handler has not cleared the sink yet. That session is kept as ended, as
+ * Rust keeps one whose send failed.
+ */
+export function liveSink(res) {
+  return res && !res.destroyed && !res.writableEnded ? res : null;
 }
 
 /**

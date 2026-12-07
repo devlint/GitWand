@@ -13,19 +13,28 @@ const {
   ENDED_MAX,
   ENDED_TTL_MS,
   DETACHED_IDLE_MS,
-  replayPush,
+  replayPush: replayPushState,
   pruneEnded,
+  liveSink,
 } = sessions as {
   REPLAY_CAP_BYTES: number;
   TRIM_LINE_WINDOW_BYTES: number;
   ENDED_MAX: number;
   ENDED_TTL_MS: number;
   DETACHED_IDLE_MS: number;
-  replayPush: (buffer: string, chunk: string) => string;
+  replayPush: (state: { text: string; bytes: number }, chunk: string) => { text: string; bytes: number };
   pruneEnded: (ended: Array<[number, number]>, now: number) => number[];
+  liveSink: <T>(res: T | null) => T | null;
 };
 
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
+
+/** Pushes onto a buffer holding `buffer`, checks the running count, returns the text. */
+function replayPush(buffer: string, chunk: string): string {
+  const out = replayPushState({ text: buffer, bytes: bytes(buffer) }, chunk);
+  expect(out.bytes).toBe(bytes(out.text));
+  return out.text;
+}
 
 describe("dev-terminal-sessions constants", () => {
   it("match the Rust ones", () => {
@@ -91,6 +100,32 @@ describe("replayPush", () => {
     const out = replayPush("", "€".repeat(REPLAY_CAP_BYTES / 2));
     expect(bytes(out)).toBeLessThanOrEqual(REPLAY_CAP_BYTES);
     expect(bytes(out)).toBeGreaterThan(REPLAY_CAP_BYTES - 3);
+  });
+});
+
+describe("replayPush state", () => {
+  it("starts from an empty buffer and keeps the byte count across pushes", () => {
+    let state = { text: "", bytes: 0 };
+    state = replayPushState(state, "é€");
+    expect(state).toEqual({ text: "é€", bytes: 5 });
+    state = replayPushState(state, "x".repeat(REPLAY_CAP_BYTES));
+    expect(state.bytes).toBe(REPLAY_CAP_BYTES);
+    expect(state.bytes).toBe(bytes(state.text));
+  });
+});
+
+describe("liveSink", () => {
+  it("is the stream while it can still be written", () => {
+    const res = { destroyed: false, writableEnded: false };
+    expect(liveSink(res)).toBe(res);
+  });
+
+  it("is null for no stream, a destroyed one or an ended one", () => {
+    // An exit racing a disconnect: the response is gone before its close
+    // handler cleared the sink. The session must be kept as ended.
+    expect(liveSink(null)).toBe(null);
+    expect(liveSink({ destroyed: true, writableEnded: false })).toBe(null);
+    expect(liveSink({ destroyed: false, writableEnded: true })).toBe(null);
   });
 });
 

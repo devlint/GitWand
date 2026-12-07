@@ -20,7 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
-import { DETACHED_IDLE_MS, pruneEnded, replayPush } from "./dev-terminal-sessions.mjs";
+import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayPush } from "./dev-terminal-sessions.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -2419,9 +2419,10 @@ function resolveDefaultBranchName(resolvedCwd, configured) {
 let _mockGithubPolls = 0;
 
 // ── Terminal PTY state (dev:web only) ────────────────────────────────────────
-// Live sessions: id -> { proc, cwd (real path), kind, cols, rows, buffer,
-// sink: res | null, idleTimer }. A session outlives its SSE stream, as the
-// Rust ones outlive their page: a reloaded page lists and re-attaches them.
+// Live sessions: id -> { proc, cwd (real path), kind, cols, rows,
+// buffer: { text, bytes }, sink: res | null, idleTimer }. A session outlives
+// its SSE stream, as the Rust ones outlive their page: a reloaded page lists
+// and re-attaches them.
 // Only live entries live here (devStopProcessesIn walks this map).
 const devPtys = new Map();
 // Sessions that ended with no stream attached, kept for one attach:
@@ -2430,7 +2431,7 @@ const devEndedPtys = new Map();
 let devPtyNextId = 1;
 
 function devPtySend(res, payload) {
-  if (res && !res.writableEnded) res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  if (liveSink(res)) res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
 function devSseHeaders(req) {
@@ -2482,7 +2483,7 @@ function devPtyAttachSink(id, entry, req, res) {
  * by close or teardown before its exit is not kept.
  */
 function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
-  const entry = { proc, cwd, kind, cols, rows, buffer: "", sink: null, idleTimer: null };
+  const entry = { proc, cwd, kind, cols, rows, buffer: { text: "", bytes: 0 }, sink: null, idleTimer: null };
   devPtys.set(id, entry);
   devPtyAttachSink(id, entry, req, res);
   proc.onData((chunk) => {
@@ -2494,8 +2495,9 @@ function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
     const tracked = devPtys.get(id) === entry;
     devPtys.delete(id);
     const code = exitCode ?? null;
-    if (entry.sink) {
-      devPtySend(entry.sink, { eof: true, code });
+    const sink = liveSink(entry.sink);
+    if (sink) {
+      devPtySend(sink, { eof: true, code });
     } else if (tracked) {
       const { cwd: c, kind: k, cols: w, rows: h, buffer } = entry;
       devEndedPtys.set(id, { cwd: c, kind: k, cols: w, rows: h, buffer, code, endedAt: Date.now() });
@@ -12152,12 +12154,12 @@ async function handleRequest(req, res) {
       devPtySend(res, { id });
       if (live) {
         // Replay and sink in one tick: every chunk reaches the page once.
-        if (live.buffer) devPtySend(res, { replay: live.buffer });
+        if (live.buffer.text) devPtySend(res, { replay: live.buffer.text });
         devPtyAttachSink(id, live, req, res);
         return;
       }
       devEndedPtys.delete(id);
-      if (ended.buffer) devPtySend(res, { replay: ended.buffer });
+      if (ended.buffer.text) devPtySend(res, { replay: ended.buffer.text });
       devPtySend(res, { eof: true, code: ended.code });
       res.end();
       return;
