@@ -24,6 +24,7 @@ import {
 } from "../composables/useTerminalSessions";
 import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
+import { adoptUnclaimed } from "../composables/terminalRestore";
 import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
@@ -323,6 +324,7 @@ const permissions = startPermissionRequests({
     const at = sessions.tabBySession(sessionId);
     return at ? { scope: at.scope, tabId: at.tab.id } : null;
   },
+  ready: sessions.whenRestored(),
 });
 /** The agent a card names: what the tab has seen run, else Claude Code (the only agent with this hook). */
 function agentNameOf(r: PendingRequest): string {
@@ -399,6 +401,24 @@ watch(
     // Files mode reads the task's own folder (a linked worktree's writes are
     // seen there); Session keeps the repository (watchedFolderFor).
     repoWatcher.setFolderPath(watchedFolderFor(live, mode, path, repoPath));
+  },
+  { immediate: true },
+);
+
+// Sessions from before a window reload that no tab record claimed: a live one
+// started in a task's own folder becomes a tab of that task. One in a
+// subfolder, or ended, stays unclaimed for the sidebar notice. Again whenever
+// the task list or the unclaimed list changes (a repository listed late).
+let bodyGone = false;
+onBeforeUnmount(() => (bodyGone = true));
+watch(
+  [taskPaths, () => sessions.unclaimed.value],
+  () => {
+    if (sessions.unclaimed.value.length === 0) return;
+    void sessions.whenRestored().then(() => {
+      if (bodyGone) return;
+      for (const p of taskPaths.value) void adoptUnclaimed(p, (i) => i.alive && samePath(i.cwd, p));
+    });
   },
   { immediate: true },
 );

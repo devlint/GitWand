@@ -42,6 +42,7 @@ vi.mock("../../utils/backend", async (importOriginal) => {
     }),
     gitWorktreeList: vi.fn(),
     terminalOpen: vi.fn(),
+    terminalAttach: vi.fn(async () => {}),
     terminalWrite: vi.fn(async () => {}),
     terminalResize: vi.fn(async () => {}),
     terminalClose: vi.fn(async () => {}),
@@ -127,6 +128,7 @@ import {
   gitWorktreeList,
   pickFolder,
   registerBrowserFolderPicker,
+  terminalAttach,
   terminalClose,
   terminalOpen,
   watchRepoStop,
@@ -641,6 +643,38 @@ describe("WorkspaceShell", () => {
     expect(r2[0].querySelector(".ws-row__warn")).not.toBeNull();
     r2[0].dispatchEvent(new MouseEvent("mouseenter"));
     expect(document.querySelector(".gw-tooltip")?.textContent).toContain("not a git repository");
+  });
+});
+
+describe("WorkspaceShell — sessions from before a reload", () => {
+  const info = (id: number, cwd: string, kind: string, alive = true) => ({
+    id, cwd, kind, alive, exitCode: alive ? null : 0, cols: 80, rows: 24,
+  });
+
+  it("adopts a live unclaimed session whose cwd is a task's path, and only that one", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([
+      info(7, FEAT, "codex"),
+      info(8, `${FEAT}/src`, "shell"),
+      info(9, "/r2", "claude", false),
+    ]);
+    await mountShell();
+    await vi.waitFor(() => expect(s.tabsFor(FEAT)).toHaveLength(1));
+    expect(s.tabsFor(FEAT)[0]).toMatchObject({ type: "codex", sessionId: 7, agentSeen: "codex" });
+    expect(vi.mocked(terminalAttach).mock.calls.map((c) => c[0])).toEqual([7]);
+    // A subfolder of a task and an ended session stay for the notice.
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([8, 9]);
+    expect(s.tabsFor("/r2")).toHaveLength(0);
+    expect(terminalOpen).not.toHaveBeenCalled();
+  });
+
+  it("adopts a session that becomes unclaimed after the tasks are listed", async () => {
+    await mountShell();
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(11, "/r2", "shell")]);
+    await vi.waitFor(() => expect(s.tabsFor("/r2")).toHaveLength(1));
+    expect(s.tabsFor("/r2")[0]).toMatchObject({ type: "shell", sessionId: 11, readOnly: false });
+    expect(s.unclaimed.value).toEqual([]);
   });
 });
 

@@ -312,4 +312,55 @@ describe("usePermissionRequests", () => {
     expect(h.off).toHaveBeenCalled();
     expect(h.detach).toHaveBeenCalled();
   });
+
+  describe("ready (tabs being restored after a reload)", () => {
+    it("lists nothing until ready settles, then everything, located", async () => {
+      let done: () => void = () => {};
+      const ready = new Promise<void>((r) => (done = r));
+      h.pending = [req("a", 3, 10)];
+      const api = startPermissionRequests({ locate, ready });
+      await flush();
+      // Attached and subscribed at once: the hub's grace period keeps running.
+      expect(h.attach).toHaveBeenCalled();
+      expect(h.pendingFn).toHaveBeenCalled();
+      emit({ kind: "added", request: req("b", 9, 20) });
+      expect(api.list.value).toEqual([]);
+      expect(api.forTab("s", 7)).toEqual([]);
+      // The restore lists session 9's tab, then settles.
+      tabs[9] = { scope: "s", tabId: 8 };
+      done();
+      await flush();
+      expect(api.list.value.map((r) => [r.requestId, r.scope, r.tabId])).toEqual([
+        ["a", "s", 7],
+        ["b", "s", 8],
+      ]);
+      api.stop();
+    });
+
+    it("a ready that rejects still lists", async () => {
+      let fail: (e: Error) => void = () => {};
+      const ready = new Promise<void>((_, rej) => (fail = rej));
+      const api = startPermissionRequests({ locate, ready });
+      await flush();
+      emit({ kind: "added", request: req("a", 3, 10) });
+      expect(api.list.value).toEqual([]);
+      fail(new Error("restore failed"));
+      await flush();
+      expect(api.list.value.map((r) => r.requestId)).toEqual(["a"]);
+      api.stop();
+    });
+
+    it("with no ready, lists at once", async () => {
+      h.pending = [req("a", 3, 10)];
+      const api = startPermissionRequests({ locate });
+      await flush();
+      emit({ kind: "added", request: req("b", 9, 11) });
+      // Synchronously, with no settle in between.
+      expect(api.list.value.map((r) => [r.requestId, r.tabId])).toEqual([
+        ["a", 7],
+        ["b", null],
+      ]);
+      api.stop();
+    });
+  });
 });

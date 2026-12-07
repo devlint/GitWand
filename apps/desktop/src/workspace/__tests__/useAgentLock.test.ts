@@ -75,6 +75,19 @@ describe("createAgentLock", () => {
     s.lock.stop();
   });
 
+  it("re-takes the lock for a restored agent tab", async () => {
+    // After a window reload: the lock was lifted with the old page, the agent
+    // still runs, its tab comes back with the kind's agentSeen and no status yet.
+    const s = setup([MAIN, task({ isLocked: false })], {
+      [A]: [tab({ alive: true, agentSeen: "claude", status: "unknown" } as Partial<TerminalTab>)],
+    });
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(s.setLock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(s.setLock.mock.calls).toEqual([["/r", A, true]]);
+    s.lock.stop();
+  });
+
   it("lifts_a_lock_left_by_an_earlier_page_life", async () => {
     const s = setup([MAIN, task({ isLocked: true })], {});
     await vi.advanceTimersByTimeAsync(2000);
