@@ -346,10 +346,26 @@ describe("IntegrationMode — step 1, follow-ups", () => {
     await settle();
     const line = twCount(12, "integration.updatedOne", "integration.updatedOther");
     expect(text()).toContain(line);
+    await setState(snapshot({}, { behind: 12 }));
+    expect(text()).toContain(line); // a stale read from before the update
     await setState(snapshot({}, { behind: 0 }), { kind: "up-to-date" });
     expect(text()).toContain(line); // the update itself brought the task to 0
     await setState(snapshot({}, { behind: 3 }));
-    expect(text()).not.toContain(line);
+    expect(text()).not.toContain(line); // the target moved on
+  });
+
+  it("a refused click that leaves the button in place does not pull the focus later", async () => {
+    await mount();
+    await setState(snapshot({ status: { branch: "feat", staged: [], unstaged: [{ path: "a", status: "M" }], untracked: [], conflicted: [] } as never }));
+    const b = updateButton()!;
+    b.focus();
+    b.click();
+    await settle();
+    expect(text()).toContain(tw("integration.dirty"));
+    expect(document.activeElement).toBe(b);
+    b.blur();
+    await setState(snapshot({ status: { branch: "feat", staged: [{ path: "a", status: "M" }], unstaged: [], untracked: [], conflicted: [] } as never }));
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("the focus moves to the status line when Update anyway leaves", async () => {

@@ -149,18 +149,20 @@ watch([() => props.agentState, dirty], () => {
 watch(merging, (on) => {
   if (on) result.value = null;
 });
-// "Updated" / "Already up to date" describe the standing the update left: the
-// first state read after it is the baseline, and they go when `behind` moves from it.
-let resultBehind: number | null | undefined;
+// "Updated" / "Already up to date" hold until the target moves on: once a state
+// read after them says 0 behind, the next one above 0 clears them. A stale read
+// still carrying the count from before the update keeps them.
+let resultSeenZero = false;
 watch(result, () => {
-  resultBehind = undefined;
+  resultSeenZero = false;
 });
 watch(snapshot, (s) => {
   const k = result.value?.kind;
   if ((k !== "updated" && k !== "up-to-date") || updater.running.value) return;
-  const behind = s?.standing?.behind ?? null;
-  if (resultBehind === undefined) resultBehind = behind;
-  else if (behind !== resultBehind) result.value = null;
+  const behind = s?.standing?.behind;
+  if (behind === undefined) return;
+  if (behind === 0) resultSeenZero = true;
+  else if (resultSeenZero) result.value = null;
 });
 
 async function onUpdate(anyway = false) {
@@ -178,6 +180,8 @@ async function onUpdate(anyway = false) {
     estimate: p?.kind === "conflicts" ? p.estimate : 0,
   });
   if (out.kind === "closed") return;
+  // The state read after the update is what shows its outcome (the merge view, say).
+  stateAtResult = snapshot.value;
   if (out.kind === "refused") {
     refusal.value = out.refusal;
     return;
@@ -232,9 +236,16 @@ const runningLine = computed(() => {
 // to the step's status line, or to the merge view's heading.
 const statusEl = ref<HTMLElement | null>(null);
 const mergeHeadingEl = ref<HTMLElement | null>(null);
-let restoreFocus = false;
+/** The button that had the focus when clicked; null once its click has played out. */
+let focusOwner: EventTarget | null = null;
+/** The state when the update answered (undefined: no update since the click); settled once it changes. */
+let stateAtResult: unknown = undefined;
 function noteFocus(e: Event) {
-  restoreFocus = document.activeElement === e.currentTarget;
+  focusOwner = document.activeElement === e.currentTarget ? e.currentTarget : null;
+  stateAtResult = undefined;
+}
+function onFocusIn(e: FocusEvent) {
+  if (focusOwner && e.target !== focusOwner) focusOwner = null;
 }
 function focusLost(): boolean {
   const el = document.activeElement;
@@ -243,16 +254,22 @@ function focusLost(): boolean {
 watch(
   [merging, () => updater.running.value, refusal, result, snapshot],
   () => {
-    if (!restoreFocus || !props.shown || !focusLost()) return;
-    const target = merging.value ? mergeHeadingEl.value : statusEl.value;
-    if (!target) return;
-    target.focus();
-    restoreFocus = false;
+    if (!focusOwner || !props.shown) return;
+    if (focusLost()) {
+      const target = merging.value ? mergeHeadingEl.value : statusEl.value;
+      if (!target) return;
+      target.focus();
+      focusOwner = null;
+      return;
+    }
+    // The click has played out (no update running, the state after it read):
+    // a button still holding the focus keeps it, and nothing pulls it later.
+    if (!updater.running.value && (stateAtResult === undefined || snapshot.value !== stateAtResult)) focusOwner = null;
   },
   { flush: "post" },
 );
 watch(shown, (on) => {
-  if (!on) restoreFocus = false;
+  if (!on) focusOwner = null;
 });
 
 // ── Steps 2 and 3.
@@ -290,7 +307,7 @@ defineExpose({
 </script>
 
 <template>
-  <div v-show="shown" class="im" :data-scope="taskPath">
+  <div v-show="shown" class="im" :data-scope="taskPath" @focusin="onFocusIn">
     <header class="im__head">
       <span v-if="snapshot?.plan" class="im__target">{{ tw("integration.target", snapshot.plan.ref) }}</span>
     </header>
