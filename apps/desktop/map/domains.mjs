@@ -769,6 +769,9 @@ export const DOMAINS = {
       "workspace/useAgentAttention.ts",
       "workspace/useAgentLock.ts",
       "workspace/useIntegrationState.ts",
+      // Integration mode (v4): lazy, mounted per task; update from target, its residual, PR and CI.
+      "workspace/IntegrationMode.vue",
+      "workspace/IntegrationResidual.vue",
       "workspace/useMergedPrHints.ts",
       "workspace/usePrStanding.ts",
       "workspace/useTaskArchive.ts",
@@ -1124,6 +1127,8 @@ export const FATES = {
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
   "workspace/ChangesList.vue": { fate: "keep", note: "Files mode: what the task changed since its target, virtualized.", reviewed: false },
   "workspace/FilesMode.vue": { fate: "keep", note: "A task's Files mode: changes list or tree, plus the editor area (lazy).", reviewed: false },
+  "workspace/IntegrationMode.vue": { fate: "keep", note: "A task's Integration mode: update from target, the task's PR and CI (lazy).", reviewed: false },
+  "workspace/IntegrationResidual.vue": { fate: "keep", note: "Integration mode: the conflicts an update left, the merge editor, Finish and Abort.", reviewed: false },
   "workspace/TaskCommitPanel.vue": { fate: "keep", note: "Files mode: stage, discard and commit a task's changes through the classic commit gates.", reviewed: false },
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
