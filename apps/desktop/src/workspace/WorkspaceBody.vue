@@ -67,7 +67,7 @@ import { useNewTask } from "./useNewTask";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
-import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
+import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
@@ -885,6 +885,15 @@ usePrActivityNotifications({
 });
 const { entries: logEntries } = useLogs();
 
+/** The task at `scope` and its group (the first one, for a worktree listed under two repositories). */
+function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
+  for (const group of groups.value) {
+    const task = group.tasks.find((t) => t.path === scope);
+    if (task) return { group, task };
+  }
+  return null;
+}
+
 // The activity feed: what happened in the workspace, kept 7 days.
 const feed = useActivityFeed();
 
@@ -892,11 +901,8 @@ const feed = useActivityFeed();
 // notifications when a Claude Code session waits.
 const stopAgentNotifications = startAgentNotifications({
   label: (scope) => {
-    for (const g of groups.value) {
-      const task = g.tasks.find((t) => t.path === scope);
-      if (task) return taskTitle(task);
-    }
-    return null;
+    const at = taskGroupOf(scope);
+    return at ? taskTitle(at.task) : null;
   },
   shownScope: () => selectedPath.value,
   activeTabId: (scope) => sessions.activeTabId(scope),
@@ -905,7 +911,7 @@ const stopAgentNotifications = startAgentNotifications({
   notify: (title, body) => void osNotify(title, body),
   record: (e) => void feed.record(e),
   agentName: (_scope, tab) => agentNameOfTab(tab),
-  repoOf: (scope) => groups.value.find((g) => g.tasks.some((t) => t.path === scope))?.repoPath ?? null,
+  repoOf: (scope) => taskGroupOf(scope)?.group.repoPath ?? null,
   // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
   trayTasks: () =>
     trayTasks(groups.value, summaries.value, (tabId, path) => {

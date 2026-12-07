@@ -465,6 +465,8 @@ export function useTerminalSessions() {
       info.id,
       {
         // A session that had ended before the reload is not a new exit.
+        // `info.alive` is the list snapshot: a session that ends between the
+        // list and the attach is announced (the previous page never saw that exit).
         onExit: (code) => (info.alive ? exitLive(scope, tab, code) : markExited(tab, code)),
         // Output seen before the reload: no unread dot.
         onReplay: (chunk) => onChunk(tab.id, chunk, true),

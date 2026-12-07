@@ -308,7 +308,9 @@ describe("the activity feed", () => {
       oscChange(t, "blocked", "two");
       expect(record).toHaveBeenCalledTimes(1);
       oscChange(t, "working");
-      vi.setSystemTime(116_000);
+      // 11 s after the first entry, 6 s after the suppressed change: an entry
+      // only if the suppressed change did not restart the cooldown.
+      vi.setSystemTime(111_000);
       oscChange(t, "blocked", "three");
       expect(record).toHaveBeenCalledTimes(2);
     } finally {
