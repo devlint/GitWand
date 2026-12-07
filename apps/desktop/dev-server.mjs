@@ -12108,7 +12108,8 @@ async function handleRequest(req, res) {
       const entry = devPtys.get(id);
       if (entry && cols > 0 && rows > 0) {
         entry.proc.resize(cols, rows);
-        // Listed, so a re-attaching page sizes its emulator before the replay.
+        // Listed: a re-attaching page whose terminal is hidden (no size to
+        // fit) lays the replay out at this size.
         entry.cols = cols;
         entry.rows = rows;
       }

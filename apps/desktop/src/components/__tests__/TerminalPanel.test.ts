@@ -24,6 +24,7 @@ vi.mock("../../utils/backend", () => ({
   terminalWrite: vi.fn(async () => {}),
   terminalResize: vi.fn(async () => {}),
   terminalClose: vi.fn(async () => {}),
+  terminalAttach: vi.fn(async () => {}),
   worktreeRunHook: vi.fn(async () => 7),
   clipboardReadText: vi.fn(async () => ""),
   clipboardWriteText: vi.fn(async () => true),
@@ -40,7 +41,7 @@ import { useTerminalSessions, simulateChunkForTab, __resetForTests } from "../..
 import { routeOutput, openSession, __resetOutputForTests } from "../../composables/terminalOutput";
 import { useSettings } from "../../composables/useSettings";
 import { onStatusChange, type StatusChange } from "../../composables/useAgentStatus";
-import { terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
+import { terminalAttach, terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
 
 const REPO = "/repo";
 
@@ -267,6 +268,26 @@ describe("TerminalSurface — first-output resize kick", () => {
     routeOutput(tab.id, "more");
     // 40×3 cells: the kick shrinks by one row first.
     expect(vi.mocked(terminalResize)).toHaveBeenCalledWith(42, 40, 2);
+  });
+});
+
+describe("TerminalSurface — a restored session's replay", () => {
+  it("is laid out at the session's size when the host has no size to fit", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(0);
+    // 100 columns of output: an 80-column emulator would wrap it.
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => opts.onReplay?.("x".repeat(100)));
+    const sessions = useTerminalSessions();
+    await sessions.attachSession(
+      REPO,
+      { id: 9, cwd: REPO, kind: "shell", alive: true, exitCode: null, cols: 120, rows: 30 },
+      { type: "shell" },
+      (id, chunk, replay) => routeOutput(id, chunk, replay),
+    );
+    mountPanel();
+    await settle();
+    const rows = [...hosts()[0].querySelectorAll<HTMLElement>(".gw-vt-row")];
+    expect(rows).toHaveLength(30);
+    expect(rows[0].textContent!.trimEnd()).toBe("x".repeat(100));
   });
 });
 

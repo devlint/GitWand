@@ -287,6 +287,16 @@ export class DomTerminal {
     return true;
   }
 
+  /**
+   * Sets the grid size when the host has none to fit to (a hidden surface);
+   * the next fit on a sized host replaces it.
+   */
+  resize(cols: number, rows: number): void {
+    if (cols === this.emu.cols && rows === this.emu.rows) return;
+    this.emu.resize(cols, rows);
+    if (this.root) this.buildRows();
+  }
+
   setFontSize(px: number): void {
     if (px === this.fontSize || !this.root) return;
     this.fontSize = px;

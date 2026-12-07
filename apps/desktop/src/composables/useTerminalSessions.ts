@@ -93,6 +93,8 @@ export interface TerminalTab {
   agentSeen: AgentType | null;
   /** A hook has spoken for this tab. */
   hooked: boolean;
+  /** A reattached session's last PTY size: its replay was drawn for it. */
+  replaySize?: { cols: number; rows: number };
 }
 
 // État module (pattern store-composable, pas de Pinia).
@@ -415,6 +417,7 @@ export function useTerminalSessions() {
       statusSince: Date.now(),
       agentSeen: AGENT_KINDS.includes(info.kind) ? (info.kind as AgentType) : null,
       hooked: false,
+      replaySize: info.cols > 0 && info.rows > 0 ? { cols: info.cols, rows: info.rows } : undefined,
     });
     const list = listFor(scope);
     list.push(tab);
