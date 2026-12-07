@@ -12129,6 +12129,8 @@ async function handleRequest(req, res) {
     }
     // GET /api/terminal-list — mirrors terminal_list: live and ended, by id.
     if (url.pathname === "/api/terminal-list" && req.method === "GET") {
+      // Names the sessions and their directories: same-origin only, as attach.
+      if (rejectCrossOrigin(req, res)) return;
       devPruneEndedPtys();
       const list = [
         ...[...devPtys].map(([id, e]) => ({ id, cwd: e.cwd ?? "", kind: e.kind, alive: true, exitCode: null, cols: e.cols, rows: e.rows })),

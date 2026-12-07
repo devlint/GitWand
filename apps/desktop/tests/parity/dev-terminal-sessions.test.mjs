@@ -173,4 +173,13 @@ describe.skipIf(!posix)("dev-server terminal sessions", () => {
     expect(res.status).toBe(403);
     await res.body?.cancel();
   });
+
+  it("refuses a cross-origin list (it names the sessions and their directories)", async () => {
+    const res = await dev.fetch("/api/terminal-list", { headers: { "Sec-Fetch-Site": "cross-site" } });
+    expect(res.status).toBe(403);
+    await res.body?.cancel();
+    const other = await dev.fetch("/api/terminal-list", { headers: { Origin: "https://evil.example" } });
+    expect(other.status).toBe(403);
+    await other.body?.cancel();
+  });
 });
