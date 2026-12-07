@@ -143,7 +143,9 @@ describe("useWorkspaceMenu", () => {
     mount();
     await vi.waitFor(() => expect(h.installed).toHaveLength(1));
     useI18n().setLocale("fr");
-    await vi.waitFor(() => expect(h.installed).toHaveLength(2));
+    // At least twice: the View entry's label comes from the workspace dictionary,
+    // whose load lands after the switch and rebuilds the menu once more.
+    await vi.waitFor(() => expect(h.installed.length).toBeGreaterThanOrEqual(2));
   });
 
   it("is rebuilt with the new language's labels once its strings have loaded", async () => {
