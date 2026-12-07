@@ -770,6 +770,7 @@ export const DOMAINS = {
       "workspace/useAgentLock.ts",
       "workspace/useIntegrationState.ts",
       "workspace/useMergedPrHints.ts",
+      "workspace/usePrStanding.ts",
       "workspace/useTaskArchive.ts",
       "workspace/useTaskUpdate.ts",
       "workspace/useResidual.ts",

@@ -1,0 +1,219 @@
+import { describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
+import { ciRollup, createPrStanding, PR_IDLE_INTERVAL_MS } from "../usePrStanding";
+import type { CICheck } from "../../utils/backend-pr";
+
+const check = (conclusion: string, state = "COMPLETED"): CICheck => ({ name: "c", state, conclusion, detailsUrl: "" });
+const OK = check("SUCCESS");
+const RUNNING = check("", "IN_PROGRESS");
+const PR = { number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null };
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+function setup(opts: {
+  github?: boolean;
+  branch?: string;
+  branchPr?: (state: "open" | "merged") => Promise<unknown>;
+  checks?: () => Promise<CICheck[]>;
+  shown?: boolean;
+} = {}) {
+  const shown = ref(opts.shown ?? true);
+  let hidden = false;
+  let clock = 1_000_000;
+  const timers: { fn: () => void; ms: number; live: boolean }[] = [];
+  const listeners = new Map<string, Set<() => void>>();
+  const branchPr = vi.fn(async (_c: string, _b: string, state: "open" | "merged") =>
+    (opts.branchPr ? opts.branchPr(state) : state === "open" ? PR : null) as never);
+  const checks = vi.fn(async () => (opts.checks ? opts.checks() : [OK]) as never);
+  const events = {
+    addEventListener: vi.fn((t: string, fn: () => void) => {
+      if (!listeners.has(t)) listeners.set(t, new Set());
+      listeners.get(t)!.add(fn);
+    }),
+    removeEventListener: vi.fn((t: string, fn: () => void) => void listeners.get(t)?.delete(fn)),
+  };
+  const p = createPrStanding({
+    repoPath: () => "/r",
+    branch: () => opts.branch ?? "task/a",
+    shown,
+    isGithub: async () => opts.github ?? true,
+    branchPr: branchPr as never,
+    checks: checks as never,
+    now: () => clock,
+    setTimer: (fn, ms) => {
+      const t = { fn: () => { t.live = false; fn(); }, ms, live: true };
+      timers.push(t);
+      return () => { t.live = false; };
+    },
+    hidden: () => hidden,
+    events: events as never,
+  });
+  const live = () => timers.filter((t) => t.live);
+  return {
+    p, shown, branchPr, checks, timers, live, listeners,
+    setHidden: (h: boolean) => { hidden = h; },
+    advance: (ms: number) => { clock += ms; },
+    fire: (t: string) => listeners.get(t)?.forEach((f) => f()),
+  };
+}
+
+describe("ciRollup", () => {
+  it("[] is none", () => expect(ciRollup([])).toEqual({ kind: "none" }));
+  it("one failure among seven successes is failing", () => {
+    expect(ciRollup([check("FAILURE"), ...Array(7).fill(OK)])).toEqual({ kind: "failing", failing: 1, passing: 7 });
+  });
+  it("a running check among passing ones is running", () => {
+    expect(ciRollup([RUNNING, OK, OK])).toEqual({ kind: "running", running: 1, passing: 2 });
+  });
+  it("failing wins over running", () => {
+    expect(ciRollup([RUNNING, check("FAILURE")]).kind).toBe("failing");
+  });
+  it("all successes is passing", () => expect(ciRollup([OK, OK])).toEqual({ kind: "passing", passing: 2 }));
+});
+
+describe("usePrStanding", () => {
+  it("not github: unavailable, no gh call", async () => {
+    const s = setup({ github: false });
+    await s.p.refresh();
+    expect(s.p.standing.value).toEqual({ kind: "unavailable" });
+    expect(s.branchPr).not.toHaveBeenCalled();
+  });
+
+  it("open PR wins over merged", async () => {
+    const s = setup();
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", number: 7, state: "open" });
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+  });
+
+  it("merged when no open", async () => {
+    const s = setup({ branchPr: async (st) => (st === "merged" ? { ...PR, merged_at: "x" } : null) });
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "merged", url: PR.url });
+    expect(s.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged"]);
+  });
+
+  it("none when neither", async () => {
+    const s = setup({ branchPr: async () => null });
+    await s.p.refresh();
+    expect(s.p.standing.value).toEqual({ kind: "none" });
+    expect(s.checks).not.toHaveBeenCalled();
+  });
+
+  it("detached: none, no gh call", async () => {
+    const s = setup({ branch: "" });
+    await s.p.refresh();
+    expect(s.p.standing.value).toEqual({ kind: "none" });
+    expect(s.branchPr).not.toHaveBeenCalled();
+  });
+
+  it("checks follow the PR: ci null until they answer", async () => {
+    let release!: (c: CICheck[]) => void;
+    const s = setup({ checks: () => new Promise<CICheck[]>((r) => (release = r)) });
+    const done = s.p.refresh();
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: null });
+    release([OK]);
+    await done;
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: { kind: "passing", passing: 1 } });
+  });
+
+  it("gh error: unavailable; after an answer: kept", async () => {
+    let fail = true;
+    const s = setup({ branchPr: async (st) => { if (fail) throw new Error("gh"); return st === "open" ? PR : null; } });
+    await s.p.refresh();
+    expect(s.p.standing.value).toEqual({ kind: "unavailable" });
+    fail = false;
+    await s.p.refresh();
+    expect(s.p.standing.value.kind).toBe("pr");
+    fail = true;
+    await s.p.refresh();
+    expect(s.p.standing.value.kind).toBe("pr");
+  });
+
+  it("a checks error keeps the PR with ci null", async () => {
+    const s = setup({ checks: async () => { throw new Error("x"); } });
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: null });
+  });
+
+  it("polls every 15 s while a check runs, 60 s after 10 min, 60 s when idle", async () => {
+    const s = setup({ checks: async () => [RUNNING] });
+    await s.p.refresh();
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+    s.advance(10 * 60_000);
+    await s.p.refresh();
+    expect(s.live().map((t) => t.ms)).toEqual([60_000]);
+
+    const idle = setup();
+    await idle.p.refresh();
+    expect(idle.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
+  });
+
+  it("the running clock restarts once checks stop running", async () => {
+    let c: CICheck[] = [RUNNING];
+    const s = setup({ checks: async () => c });
+    await s.p.refresh();
+    s.advance(11 * 60_000);
+    c = [OK];
+    await s.p.refresh();
+    c = [RUNNING];
+    await s.p.refresh();
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+  });
+
+  it("a tick refreshes and schedules the next", async () => {
+    const s = setup();
+    await s.p.refresh();
+    s.live()[0].fn();
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(2);
+    expect(s.live()).toHaveLength(1);
+  });
+
+  it("no tick while not shown or while the document is hidden; shown again refreshes once", async () => {
+    const s = setup({ shown: false });
+    await flush();
+    expect(s.branchPr).not.toHaveBeenCalled();
+    expect(s.live()).toHaveLength(0);
+    s.shown.value = true;
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+    s.shown.value = false;
+    await flush();
+    expect(s.live()).toHaveLength(0);
+    s.setHidden(true);
+    s.shown.value = true;
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+    s.setHidden(false);
+    s.fire("visibilitychange");
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(2);
+  });
+
+  it("focus refreshes only when shown", async () => {
+    const s = setup({ shown: false });
+    s.fire("focus");
+    await flush();
+    expect(s.branchPr).not.toHaveBeenCalled();
+    s.shown.value = true;
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+    s.fire("focus");
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(2);
+  });
+
+  it("stop cancels the timer and listeners", async () => {
+    const s = setup();
+    await s.p.refresh();
+    s.p.stop();
+    expect(s.live()).toHaveLength(0);
+    expect(s.listeners.get("focus")?.size).toBe(0);
+    expect(s.listeners.get("visibilitychange")?.size).toBe(0);
+    s.shown.value = false;
+    s.shown.value = true;
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+  });
+});
