@@ -168,7 +168,11 @@ const BUDGETS = {
   // gate flow moved out of App.vue into useCommitPipeline, shared with the
   // workspace: the property names of its options and returned object cannot
   // be minified (about 1.3 KB), plus its busy flag.
-  main_max_kb: 1017,
+  // Session reattach slice: 1,021 KB (maintainer, 2026-12-07), measured at
+  // 1,045,195 bytes: the tab record and restore start before mount (main.ts,
+  // useTerminalSessions, terminalOutput), the replay flag through the
+  // emulator and the output path; the restore itself is a lazy chunk.
+  main_max_kb: 1021,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -223,11 +227,15 @@ const BUDGETS = {
   //   the lazy FilesMode chunk (about 13 KB of JS, 8 KB of CSS) and its
   //   strings in the five workspace dictionaries; measured 5081, raised to
   //   it with the maintainer's approval.
+  //   2026-12-07 (v4 sessions survive a reload) 5097 KB — the lazy restore
+  //   chunk, the unclaimed-sessions notice and its strings in the five
+  //   workspace dictionaries; measured 5097, raised with the maintainer's
+  //   approval.
   //
-  // Kept at 5081. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5097. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_081,
+  total_max_kb: 5_097,
 };
 
 if (!safeStatDir(DIST)) {
