@@ -33,10 +33,16 @@ export interface ResidualDeps {
 
 type HunkChoice = "ours" | "theirs" | "both" | "both-theirs-first";
 
-export function createResidual(path: () => string, deps: ResidualDeps) {
+/** A failed open of the same conflicted set is tried again after this long, not before. */
+export const REOPEN_RETRY_MS = 30_000;
+
+export function createResidual(path: () => string, deps: ResidualDeps, clock: { now(): number } = Date) {
+  const now = () => clock.now();
   const { session } = deps;
   const busy = ref(false);
   const error = ref<string | null>(null);
+  /** Conflicted files git reports that the session cannot list; set and cleared by `sync` only. */
+  const unreadable = ref<string | null>(null);
 
   let running = 0;
   async function track<T>(job: () => Promise<T>): Promise<T> {
@@ -108,16 +114,23 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
   // ─── git's conflicted set ──────────────────────────────
   /** The conflicted set the session was last opened for: never opened twice for the same one. */
   let openedFor: string | null = null;
+  /** When the last open of `openedFor` failed (session.error); null when it did not. */
+  let openFailedAt: number | null = null;
 
   async function follow(conflicted: readonly string[]): Promise<void> {
     const files = session.files;
     if (conflicted.length === 0) {
       openedFor = null;
+      openFailedAt = null;
+      unreadable.value = null;
       if (files.value.length > 0) session.reset();
       return;
     }
     const key = [...conflicted].sort().join("\n");
-    if (conflicted.some((p) => !files.value.some((f) => f.path === p)) && key !== openedFor) {
+    const missing = conflicted.some((p) => !files.value.some((f) => f.path === p));
+    if (!missing) {
+      unreadable.value = null;
+    } else if (key !== openedFor || (openFailedAt !== null && now() - openFailedAt >= REOPEN_RETRY_MS)) {
       openedFor = key;
       await track(() => reopen(conflicted));
     }
@@ -130,8 +143,9 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
   /**
    * Open the session over the worktree. The files already held keep their in-memory
    * edits (only the new ones come from disk) and the selection stays. A path git reports
-   * that the session still cannot list, or a failed open, is shown in `error`; the same
-   * set is not opened again (see `openedFor`), so an unreadable file cannot loop.
+   * that the session still cannot list, or a failed open, is shown in `unreadable`. A
+   * set is not opened again after a successful open (see `openedFor`), so a file the
+   * session cannot list does not loop; a failed open is retried after REOPEN_RETRY_MS.
    */
   async function reopen(conflicted: readonly string[]): Promise<void> {
     const files = session.files;
@@ -141,15 +155,17 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     await session.openPath(path());
     const failed = session.error.value;
     if (failed !== null) {
+      openFailedAt = now();
       if (held.size > 0) files.value = [...held.values()];
-      error.value = tw("integration.conflictsUnreadable", failed);
-    } else if (held.size > 0) {
-      files.value = files.value.map((f) => held.get(f.path) ?? f);
+      unreadable.value = tw("integration.conflictsUnreadable", failed);
+    } else {
+      openFailedAt = null;
+      if (held.size > 0) files.value = files.value.map((f) => held.get(f.path) ?? f);
     }
     if (selected && files.value.some((f) => f.path === selected)) session.selectFile(selected);
     if (failed === null) {
       const missing = conflicted.filter((p) => !files.value.some((f) => f.path === p));
-      if (missing.length > 0) error.value = tw("integration.conflictsUnreadable", missing.join(", "));
+      unreadable.value = missing.length > 0 ? tw("integration.conflictsUnreadable", missing.join(", ")) : null;
     }
   }
 
@@ -157,7 +173,7 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     // `follow` reaches only the session, whose methods do not throw (openPath keeps its
     // failure in `session.error`): this catch is a last guard, worded as the rest.
     return serial(() =>
-      follow(conflicted).catch((e) => void (error.value = tw("integration.conflictsUnreadable", message(e)))),
+      follow(conflicted).catch((e) => void (unreadable.value = tw("integration.conflictsUnreadable", message(e)))),
     );
   }
 
@@ -169,7 +185,8 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     try {
       await job();
     } catch (e) {
-      error.value = tw(failed, message(e));
+      // A decision queued before keeps its more specific message.
+      error.value ??= tw(failed, message(e));
     }
     try {
       await deps.refresh();
@@ -231,6 +248,7 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     abort,
     busy: busy as Ref<boolean>,
     error,
+    unreadable,
   };
 }
 

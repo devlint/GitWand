@@ -8,7 +8,7 @@ import { computed, ref } from "vue";
 import type { ConflictFile } from "../../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../../composables/useResolutionMemory";
 import { tw } from "../../utils/workspaceStrings";
-import { createResidual, type ResidualSession } from "../useResidual";
+import { createResidual, REOPEN_RETRY_MS, type ResidualSession } from "../useResidual";
 
 const CWD = "/repo/task";
 
@@ -83,7 +83,7 @@ function fakeSession(initial: ConflictFile[], calls: string[]) {
   return session;
 }
 
-function setup(initial: ConflictFile[], over: { confirm?: boolean; stageFails?: boolean } = {}) {
+function setup(initial: ConflictFile[], over: { confirm?: boolean; stageFails?: boolean; now?: () => number } = {}) {
   const calls: string[] = [];
   const session = fakeSession(initial, calls);
   const predicate = vi.fn(() => true);
@@ -105,7 +105,7 @@ function setup(initial: ConflictFile[], over: { confirm?: boolean; stageFails?: 
       calls.push("refresh");
     }),
   };
-  const residual = createResidual(() => CWD, deps);
+  const residual = createResidual(() => CWD, deps, { now: over.now ?? (() => 0) });
   return { residual, session, deps, calls, predicate };
 }
 
@@ -305,7 +305,7 @@ describe("createResidual", () => {
     const { residual, session } = setup([file("a.ts", 1)]);
     for (let i = 0; i < 3; i++) await residual.sync(["a.ts", "ghost.ts"]);
     expect(session.openPath).toHaveBeenCalledTimes(1);
-    expect(residual.error.value).toBe(tw("integration.conflictsUnreadable", "ghost.ts"));
+    expect(residual.unreadable.value).toBe(tw("integration.conflictsUnreadable", "ghost.ts"));
 
     await residual.sync(["a.ts", "ghost.ts", "new.ts"]);
     expect(session.openPath).toHaveBeenCalledTimes(2);
@@ -333,7 +333,7 @@ describe("createResidual", () => {
     });
     await residual.sync(["a.ts", "new.ts"]);
     expect(session.files.value).toEqual([a]);
-    expect(residual.error.value).toBe(tw("integration.conflictsUnreadable", "boom"));
+    expect(residual.unreadable.value).toBe(tw("integration.conflictsUnreadable", "boom"));
   });
 
   it("two decisions: the first save fails, only it is reported, the second stages", async () => {
@@ -387,5 +387,63 @@ describe("createResidual", () => {
     answer(false);
     await aborting;
     expect(deps.operation).not.toHaveBeenCalled();
+  });
+  it("unreadable survives a decision; it clears once the session holds every path", async () => {
+    const { residual, session } = setup([file("a.ts", 2)]);
+    await residual.sync(["a.ts", "ghost.ts"]);
+    const unreadable = tw("integration.conflictsUnreadable", "ghost.ts");
+    expect(residual.unreadable.value).toBe(unreadable);
+    await residual.resolveHunk("a.ts", 0, "ours");
+    expect(residual.unreadable.value).toBe(unreadable);
+    expect(residual.error.value).toBeNull();
+    await residual.sync(["a.ts"]);
+    expect(residual.unreadable.value).toBeNull();
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+  });
+
+  it("an empty set clears unreadable", async () => {
+    const { residual } = setup([]);
+    await residual.sync(["ghost.ts"]);
+    expect(residual.unreadable.value).not.toBeNull();
+    await residual.sync([]);
+    expect(residual.unreadable.value).toBeNull();
+  });
+
+  it("a failed open is retried for the same set after 30 s, not before", async () => {
+    let t = 1_000;
+    const { residual, session } = setup([], { now: () => t });
+    session.openPath.mockImplementation(async () => {
+      session.error.value = "boom";
+    });
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+    t += REOPEN_RETRY_MS - 1;
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+    t += 1;
+    session.openPath.mockImplementation(async () => {
+      session.files.value = [file("a.ts", 1)];
+    });
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
+    expect(residual.unreadable.value).toBeNull();
+  });
+
+  it("a path still missing after a successful open is not retried, even after 30 s", async () => {
+    let t = 0;
+    const { residual, session } = setup([file("a.ts", 1)], { now: () => t });
+    await residual.sync(["a.ts", "ghost.ts"]);
+    t += REOPEN_RETRY_MS * 2;
+    await residual.sync(["a.ts", "ghost.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+  });
+
+  it("a finish failing after a failed decision keeps the decision's error", async () => {
+    const { residual, deps } = setup([file("a.ts", 1)], { stageFails: true });
+    deps.operation.mockRejectedValueOnce(new Error("unmerged files"));
+    const deciding = residual.resolveHunk("a.ts", 0, "theirs");
+    const finishing = residual.finish();
+    await Promise.all([deciding, finishing]);
+    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "index.lock exists"));
   });
 });
