@@ -318,13 +318,32 @@ function reportLaunchError(type: TerminalTabType, err: unknown) {
   reportError(name ? t("terminal.agentOpenFailed", name()) : errorText(err));
 }
 
+// Sessions from before a window reload that no tab record claimed: a live one
+// started in a task's own folder becomes a tab of that task. One in a
+// subfolder, or ended, stays unclaimed for the sidebar notice.
+let bodyGone = false;
+onBeforeUnmount(() => (bodyGone = true));
+/** Lists the tabs synchronously; their attach goes on (a slow one must not hold the cards back). */
+function adoptByTask(): void {
+  if (bodyGone || sessions.unclaimed.value.length === 0) return;
+  for (const p of taskPaths.value) void adoptUnclaimed(p, (i) => i.alive && samePath(i.cwd, p));
+}
+/** The first pass, with the tasks listed by then: the permission cards wait for it. */
+const firstAdoption = sessions.whenRestored().then(adoptByTask);
+// Again whenever the task list or the unclaimed list changes (a repository
+// listed late). A session is taken at once, so overlapping passes adopt it once.
+watch([taskPaths, () => sessions.unclaimed.value], () => {
+  if (sessions.unclaimed.value.length > 0) void sessions.whenRestored().then(adoptByTask);
+});
+
 // ─── Permission requests: a card in the tab that asked, the Requests panel ──
 const permissions = startPermissionRequests({
   locate(sessionId) {
     const at = sessions.tabBySession(sessionId);
     return at ? { scope: at.scope, tabId: at.tab.id } : null;
   },
-  ready: sessions.whenRestored(),
+  // A card for a session the first pass adopts is never listed unlocated.
+  ready: firstAdoption,
 });
 /** The agent a card names: what the tab has seen run, else Claude Code (the only agent with this hook). */
 function agentNameOf(r: PendingRequest): string {
@@ -401,24 +420,6 @@ watch(
     // Files mode reads the task's own folder (a linked worktree's writes are
     // seen there); Session keeps the repository (watchedFolderFor).
     repoWatcher.setFolderPath(watchedFolderFor(live, mode, path, repoPath));
-  },
-  { immediate: true },
-);
-
-// Sessions from before a window reload that no tab record claimed: a live one
-// started in a task's own folder becomes a tab of that task. One in a
-// subfolder, or ended, stays unclaimed for the sidebar notice. Again whenever
-// the task list or the unclaimed list changes (a repository listed late).
-let bodyGone = false;
-onBeforeUnmount(() => (bodyGone = true));
-watch(
-  [taskPaths, () => sessions.unclaimed.value],
-  () => {
-    if (sessions.unclaimed.value.length === 0) return;
-    void sessions.whenRestored().then(() => {
-      if (bodyGone) return;
-      for (const p of taskPaths.value) void adoptUnclaimed(p, (i) => i.alive && samePath(i.cwd, p));
-    });
   },
   { immediate: true },
 );

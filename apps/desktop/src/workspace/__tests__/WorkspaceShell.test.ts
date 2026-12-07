@@ -25,6 +25,10 @@ const h = vi.hoisted(() => ({
   unlisten: vi.fn(),
   /** useLaunchpadPrs().refresh, as the PR-activity poll calls it. */
   prRefresh: vi.fn(async (_repos: unknown) => {}),
+  /** Where session 7 was located when the permission cards' `ready` settled ("pending" before). */
+  locatedAtReady: "pending" as unknown,
+  /** The `ready` the permission store was given. */
+  permReady: null as Promise<unknown> | null,
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) => {
@@ -117,6 +121,21 @@ vi.mock("../../components/SettingsPanel.vue", async () => {
   };
 });
 
+/** The real permission store, recording what `locate(7)` says once its `ready` settles. */
+vi.mock("../usePermissionRequests", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../usePermissionRequests")>();
+  return {
+    ...real,
+    startPermissionRequests: (deps: Parameters<typeof real.startPermissionRequests>[0]) => {
+      // Registered before the shell's own continuations: it runs the moment the cards are listed.
+      const record = () => (h.locatedAtReady = deps.locate(7));
+      h.permReady = deps.ready ?? null;
+      deps.ready?.then(record, record);
+      return real.startPermissionRequests(deps);
+    },
+  };
+});
+
 import WorkspaceShell from "../WorkspaceShell.vue";
 import { createGitWandApp } from "../../bootstrap";
 import { __resetTasksForTests, useTasks } from "../useTasks";
@@ -190,6 +209,7 @@ beforeEach(() => {
   h.order = [];
   h.tauri = false;
   h.listeners.clear();
+  h.locatedAtReady = "pending";
   vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => LISTINGS[cwd] ?? []);
   vi.mocked(terminalOpen).mockImplementation(async (_cwd, opts, onOutput) => {
     const id = h.nextSession++;
@@ -674,6 +694,68 @@ describe("WorkspaceShell — sessions from before a reload", () => {
     s.setUnclaimed([info(11, "/r2", "shell")]);
     await vi.waitFor(() => expect(s.tabsFor("/r2")).toHaveLength(1));
     expect(s.tabsFor("/r2")[0]).toMatchObject({ type: "shell", sessionId: 11, readOnly: false });
+    expect(s.unclaimed.value).toEqual([]);
+  });
+
+  it("the permission cards are listed only once the first adoption pass has listed its tabs", async () => {
+    const s = useTerminalSessions();
+    let restore: () => void = () => {};
+    s.beginRestore(new Promise<void>((r) => (restore = r)));
+    s.setUnclaimed([info(7, FEAT, "claude")]);
+    await mountShell();
+    expect(h.locatedAtReady).toBe("pending");
+    // Not the restore itself: the cards wait for the pass that follows it,
+    // whatever order the continuations on the restore were registered in.
+    expect(h.permReady).not.toBe(s.whenRestored());
+    restore();
+    await settle();
+    const tab = s.tabsFor(FEAT).find((t) => t.sessionId === 7)!;
+    expect(h.locatedAtReady).toEqual({ scope: FEAT, tabId: tab.id });
+  });
+
+  it("a workspace unmounted while the restore is pending adopts nothing", async () => {
+    const s = useTerminalSessions();
+    let restore: () => void = () => {};
+    s.beginRestore(new Promise<void>((r) => (restore = r)));
+    s.setUnclaimed([info(7, FEAT, "codex")]);
+    await mountShell();
+    app!.unmount();
+    app = null;
+    restore();
+    await settle();
+    expect(terminalAttach).not.toHaveBeenCalled();
+    expect(s.tabsFor(FEAT)).toHaveLength(0);
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([7]);
+  });
+
+  it("tasks and unclaimed sessions changing together adopt each session once", async () => {
+    const s = useTerminalSessions();
+    let restore: () => void = () => {};
+    s.beginRestore(new Promise<void>((r) => (restore = r)));
+    await mountShell();
+    // The same tick: a repository is opened (its tasks listed later) and the
+    // unclaimed list changes; then it changes again with the listing.
+    useRepoTabs().openTab("/r3");
+    s.setUnclaimed([info(7, FEAT, "codex"), info(12, "/wt/r3-x", "shell")]);
+    await settle();
+    s.setUnclaimed([...s.unclaimed.value]);
+    restore();
+    await vi.waitFor(() => expect(s.tabsFor("/wt/r3-x")).toHaveLength(1));
+    await settle();
+    expect(vi.mocked(terminalAttach).mock.calls.map((c) => c[0]).sort()).toEqual([12, 7].sort());
+    expect(s.tabsFor(FEAT)).toHaveLength(1);
+    expect(s.unclaimed.value).toEqual([]);
+  });
+
+  it("a session waits for its repository to be listed, then is adopted", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(12, "/wt/r3-x", "codex")]);
+    await mountShell();
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([12]);
+    expect(terminalAttach).not.toHaveBeenCalled();
+    useRepoTabs().openTab("/r3");
+    await vi.waitFor(() => expect(s.tabsFor("/wt/r3-x")).toHaveLength(1));
+    expect(s.tabsFor("/wt/r3-x")[0]).toMatchObject({ type: "codex", sessionId: 12 });
     expect(s.unclaimed.value).toEqual([]);
   });
 });
