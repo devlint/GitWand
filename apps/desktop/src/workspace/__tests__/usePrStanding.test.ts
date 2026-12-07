@@ -67,41 +67,44 @@ describe("ciRollup", () => {
   it("failing wins over running", () => {
     expect(ciRollup([RUNNING, check("FAILURE")]).kind).toBe("failing");
   });
+  it("neutral and skipped checks only roll up to none", () => {
+    expect(ciRollup([check("NEUTRAL"), check("SKIPPED")])).toEqual({ kind: "none" });
+  });
   it("all successes is passing", () => expect(ciRollup([OK, OK])).toEqual({ kind: "passing", passing: 2 }));
 });
 
 describe("usePrStanding", () => {
   it("not github: unavailable, no gh call", async () => {
     const s = setup({ github: false });
-    await s.p.refresh();
+    await flush();
     expect(s.p.standing.value).toEqual({ kind: "unavailable" });
     expect(s.branchPr).not.toHaveBeenCalled();
   });
 
   it("open PR wins over merged", async () => {
     const s = setup();
-    await s.p.refresh();
+    await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", number: 7, state: "open" });
     expect(s.branchPr).toHaveBeenCalledTimes(1);
   });
 
   it("merged when no open", async () => {
     const s = setup({ branchPr: async (st) => (st === "merged" ? { ...PR, merged_at: "x" } : null) });
-    await s.p.refresh();
+    await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "merged", url: PR.url });
     expect(s.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged"]);
   });
 
   it("none when neither", async () => {
     const s = setup({ branchPr: async () => null });
-    await s.p.refresh();
+    await flush();
     expect(s.p.standing.value).toEqual({ kind: "none" });
     expect(s.checks).not.toHaveBeenCalled();
   });
 
   it("detached: none, no gh call", async () => {
     const s = setup({ branch: "" });
-    await s.p.refresh();
+    await flush();
     expect(s.p.standing.value).toEqual({ kind: "none" });
     expect(s.branchPr).not.toHaveBeenCalled();
   });
@@ -109,18 +112,17 @@ describe("usePrStanding", () => {
   it("checks follow the PR: ci null until they answer", async () => {
     let release!: (c: CICheck[]) => void;
     const s = setup({ checks: () => new Promise<CICheck[]>((r) => (release = r)) });
-    const done = s.p.refresh();
     await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: null });
     release([OK]);
-    await done;
+    await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: { kind: "passing", passing: 1 } });
   });
 
   it("gh error: unavailable; after an answer: kept", async () => {
     let fail = true;
     const s = setup({ branchPr: async (st) => { if (fail) throw new Error("gh"); return st === "open" ? PR : null; } });
-    await s.p.refresh();
+    await flush();
     expect(s.p.standing.value).toEqual({ kind: "unavailable" });
     fail = false;
     await s.p.refresh();
@@ -132,27 +134,27 @@ describe("usePrStanding", () => {
 
   it("a checks error keeps the PR with ci null", async () => {
     const s = setup({ checks: async () => { throw new Error("x"); } });
-    await s.p.refresh();
+    await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: null });
   });
 
   it("polls every 15 s while a check runs, 60 s after 10 min, 60 s when idle", async () => {
     const s = setup({ checks: async () => [RUNNING] });
-    await s.p.refresh();
+    await flush();
     expect(s.live().map((t) => t.ms)).toEqual([15_000]);
     s.advance(10 * 60_000);
     await s.p.refresh();
     expect(s.live().map((t) => t.ms)).toEqual([60_000]);
 
     const idle = setup();
-    await idle.p.refresh();
+    await flush();
     expect(idle.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
   });
 
   it("the running clock restarts once checks stop running", async () => {
     let c: CICheck[] = [RUNNING];
     const s = setup({ checks: async () => c });
-    await s.p.refresh();
+    await flush();
     s.advance(11 * 60_000);
     c = [OK];
     await s.p.refresh();
@@ -163,7 +165,7 @@ describe("usePrStanding", () => {
 
   it("a tick refreshes and schedules the next", async () => {
     const s = setup();
-    await s.p.refresh();
+    await flush();
     s.live()[0].fn();
     await flush();
     expect(s.branchPr).toHaveBeenCalledTimes(2);
@@ -204,9 +206,40 @@ describe("usePrStanding", () => {
     expect(s.branchPr).toHaveBeenCalledTimes(2);
   });
 
+  it("shown and visible at creation: refreshes by itself, once", async () => {
+    const s = setup();
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+    expect(s.p.standing.value.kind).toBe("pr");
+  });
+
+  it("a timer firing while the document is hidden makes no call; visible again, one refresh", async () => {
+    const s = setup();
+    await flush();
+    s.setHidden(true);
+    s.live()[0].fn();
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+    s.setHidden(false);
+    s.fire("visibilitychange");
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(2);
+  });
+
+  it("a merged PR is final: no further poll, but focus still refreshes", async () => {
+    const s = setup({ branchPr: async (st) => (st === "merged" ? { ...PR, merged_at: "x" } : null) });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ state: "merged" });
+    expect(s.live()).toHaveLength(0);
+    s.fire("focus");
+    await flush();
+    expect(s.branchPr.mock.calls.length).toBe(4);
+    expect(s.live()).toHaveLength(0);
+  });
+
   it("stop cancels the timer and listeners", async () => {
     const s = setup();
-    await s.p.refresh();
+    await flush();
     s.p.stop();
     expect(s.live()).toHaveLength(0);
     expect(s.listeners.get("focus")?.size).toBe(0);

@@ -3,8 +3,9 @@
  * Integration mode's steps 2 and 3). GitHub only, polled only while the mode is
  * shown and the document visible. Not shared with the merged-PR hint, which
  * polls `merged` every 10 minutes for every task; this one serves the shown
- * task alone. The caller calls `refresh()` once at creation; after that, it
- * refreshes on show, on visibility and focus, and on its own timer.
+ * task alone. Created shown and visible, it refreshes by itself at once: callers
+ * must NOT call `refresh()` at mount. After that it refreshes on show, on
+ * visibility and focus, and on its own timer (none once the PR is merged).
  */
 import { shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import type { ghBranchPr, ghPrChecks, CICheck } from "../utils/backend-pr";
@@ -24,7 +25,8 @@ export type CiRollup =
   | { kind: "running"; running: number; passing: number }
   | { kind: "passing"; passing: number };
 
-/** Failing first, then pending, then passing. A neutral or skipped check counts for nothing. */
+/** Failing first, then pending, then passing. Neutral or skipped checks count for
+ *  nothing: when none fails, runs or passes, the rollup is `none`. */
 export function ciRollup(checks: readonly CICheck[]): CiRollup {
   if (checks.length === 0) return { kind: "none" };
   let failing = 0;
@@ -35,6 +37,7 @@ export function ciRollup(checks: readonly CICheck[]): CiRollup {
     else if (isCheckPending(c)) running++;
     else if ((c.conclusion || c.state || "").toUpperCase() === "SUCCESS") passing++;
   }
+  if (failing + running + passing === 0) return { kind: "none" };
   if (failing > 0) return { kind: "failing", failing, passing };
   if (running > 0) return { kind: "running", running, passing };
   return { kind: "passing", passing };
@@ -76,6 +79,7 @@ export function createPrStanding(deps: {
   function schedule(ci: CiRollup | null) {
     clearTimer();
     if (!active()) return;
+    if (standing.value.kind === "pr" && standing.value.state === "merged") return; // final
     let ms = PR_IDLE_INTERVAL_MS;
     if (ci?.kind === "running") {
       runningSince ??= deps.now();
@@ -85,7 +89,7 @@ export function createPrStanding(deps: {
     }
     cancelTimer = deps.setTimer(() => {
       cancelTimer = null;
-      void refresh();
+      if (active()) void refresh();
     }, ms);
   }
 
@@ -157,6 +161,8 @@ export function createPrStanding(deps: {
     },
     { flush: "sync" },
   );
+
+  if (active()) void refresh();
 
   function stop() {
     stopped = true;
