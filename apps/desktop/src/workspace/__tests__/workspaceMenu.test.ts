@@ -143,9 +143,14 @@ describe("useWorkspaceMenu", () => {
     mount();
     await vi.waitFor(() => expect(h.installed).toHaveLength(1));
     useI18n().setLocale("fr");
-    // At least twice: the View entry's label comes from the workspace dictionary,
-    // whose load lands after the switch and rebuilds the menu once more.
-    await vi.waitFor(() => expect(h.installed.length).toBeGreaterThanOrEqual(2));
+    // The View entry's label comes from the workspace dictionary, whose load
+    // lands after the switch and rebuilds the menu once more: wait for the French titles.
+    const fr = (await import("../../locales/fr")).default;
+    const fileMenu = () => {
+      const last = h.installed[h.installed.length - 1] as { items: Array<{ opts: { text: string } }> };
+      return last.items[1].opts.text;
+    };
+    await vi.waitFor(() => expect(fileMenu()).toBe(fr.menu.file));
   });
 
   it("is rebuilt with the new language's labels once its strings have loaded", async () => {

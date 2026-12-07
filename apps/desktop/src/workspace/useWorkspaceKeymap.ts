@@ -2,6 +2,8 @@ import { onBeforeUnmount, onMounted } from "vue";
 import { IS_MAC } from "../utils/platform";
 import { isTauri } from "../utils/backend";
 import { resolveTerminalShortcut, useTerminalSessions, type TerminalShortcut } from "../composables/useTerminalSessions";
+import { leaveWarning, tw } from "../utils/workspaceStrings";
+import type { ConfirmOptions } from "./useConfirmDialog";
 import type { TaskGroup } from "./useTasks";
 
 type KeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
@@ -17,15 +19,43 @@ export function resolveTaskShortcut(e: KeyLike, isMac: boolean): "next" | "prev"
   return null;
 }
 
+type ReloadKeyLike = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+
 /**
- * The reload chord: Cmd+Shift+R on macOS, Ctrl+Shift+R elsewhere. On macOS
+ * The reload chord: Cmd+Shift+R on macOS, Ctrl+Shift+R elsewhere. Matched on
+ * `code` (the physical key), so a non-Latin layout still reaches it. On macOS
  * under Tauri the native menu owns it; elsewhere (no menu) the keymap does.
  */
-export function resolveReloadShortcut(e: KeyLike, isMac: boolean): boolean {
+export function resolveReloadShortcut(e: ReloadKeyLike, isMac: boolean): boolean {
   const chord = isMac
     ? e.metaKey && !e.ctrlKey && e.shiftKey && !e.altKey
     : e.ctrlKey && !e.metaKey && e.shiftKey && !e.altKey;
-  return chord && e.key.toLowerCase() === "r";
+  return chord && e.code === "KeyR";
+}
+
+/**
+ * Reload Window. Terminal sessions survive a reload, so it only asks when
+ * file tabs hold unsaved edits (they would be lost). Never `disposeAll()`.
+ * A confirm already open is answered "no" by the next one (useConfirmDialog).
+ */
+export function createReloadWindow(deps: {
+  unsaved(): number;
+  confirm(o: ConfirmOptions): Promise<boolean>;
+  reload(): void;
+}): () => Promise<void> {
+  return async () => {
+    const unsaved = deps.unsaved();
+    if (unsaved > 0) {
+      const ok = await deps.confirm({
+        title: tw("menu.reloadWindow"),
+        message: leaveWarning(0, unsaved),
+        confirmLabel: tw("leave.discardReload"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    deps.reload();
+  };
 }
 
 type ModeKeyLike = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> &
@@ -163,8 +193,10 @@ export function useWorkspaceKeymap(handlers: {
     // active file tab; it does nothing otherwise.
     const isClose = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w";
     if (isClose) e.preventDefault();
-    // The native menu owns the chord on macOS under Tauri; the webview's own
-    // hard reload (dev:web) is the same thing, so it is taken here too.
+    // The native menu owns the chord on macOS under Tauri; elsewhere it is
+    // taken here (on dev:web it stands in for the browser's hard reload). It
+    // comes before the dialog check on purpose: it is a recovery action that a
+    // stuck modal must not block. It is not passed on to the terminal.
     if (!(IS_MAC && isTauri()) && resolveReloadShortcut(e, IS_MAC)) {
       e.preventDefault();
       e.stopPropagation();

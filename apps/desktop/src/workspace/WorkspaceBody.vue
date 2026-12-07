@@ -67,7 +67,7 @@ import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
-import { adjacentTask, createCloseTab, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
@@ -542,10 +542,17 @@ async function onRequestCloseTab(path: string, tabId: number) {
   if (ok) filesModes.get(path)?.forceCloseTab(tabId);
 }
 
-// Sessions survive a reload (they detach and re-attach), so no confirm and no disposeAll().
-function reloadWindow() {
-  window.location.reload();
-}
+// Sessions survive a reload (they detach and re-attach): no disposeAll(), and
+// a confirm only for unsaved file tabs, counted as backToClassic does.
+const reloadWindow = createReloadWindow({
+  unsaved: () => {
+    let n = 0;
+    for (const files of filesModes.values()) n += files.dirtyCount();
+    return n;
+  },
+  confirm,
+  reload: () => window.location.reload(),
+});
 
 useWorkspaceKeymap({
   task(dir) {
@@ -560,7 +567,7 @@ useWorkspaceKeymap({
   filesShown,
   closeFile: () => closeTab.fromKey(),
   noteClose: () => closeTab.noteKey(),
-  reload: reloadWindow,
+  reload: () => void reloadWindow(),
 });
 
 onMounted(() => {
@@ -919,7 +926,7 @@ useWorkspaceMenu({
   openRepository: () => void openRepo(),
   closeTab: closeTab.fromMenu,
   checkForUpdates: () => void runUpdateCheck(),
-  reloadWindow,
+  reloadWindow: () => void reloadWindow(),
 });
 
 async function backToClassic() {
