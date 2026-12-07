@@ -104,7 +104,8 @@ in `map/domains.mjs`, terminal domain):
   - `id` is the session id the frontend already calls `sessionId`.
 - **`terminal_attach(id, onOutput: Channel<TerminalEvent>) -> Result<(), String>`.**
   Under the session's `SessionOutput` lock:
-  1. send one `chunk` event carrying the whole buffer (when not empty);
+  1. send one `replay` event (`{"type":"replay","data":…}`) carrying the whole buffer
+     (when not empty), so the page knows which text is a replay;
   2. if the session has ended, send its `exit` event and remove it from `ended`;
   3. otherwise set the new channel as the sink.
 
@@ -162,7 +163,8 @@ and are closed with the window, as every session is today.
 
 ### Replay
 
-- The attach's first chunk goes to the tab's output path flagged as a replay. The
+- The attach's `replay` event goes to the tab's output path flagged as a replay; it
+  sets no unread dot and triggers no repository refresh. The
   emulator gets it through `emu.write(data, { replay: true })`.
 - During a replay write:
   - `respond()` sends nothing;
@@ -193,7 +195,8 @@ and are closed with the window, as every session is today.
 ### Recovery from a freeze
 
 - The workspace's macOS menu gets **View › Reload Window** (`Cmd+Shift+R`).
-- Elsewhere the same action is in the command palette.
+- Elsewhere (no native menu, and the workspace has no command palette) the same
+  action is the chord `Ctrl+Shift+R`.
 - It calls `location.reload()` without disposing anything. The confirm-free path is the
   point: what it reloads comes back.
 - The classic interface's menu is unchanged.
