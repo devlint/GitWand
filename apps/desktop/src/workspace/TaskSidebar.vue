@@ -5,7 +5,8 @@
  */
 import ArchivedSection from "./ArchivedSection.vue";
 import TaskRow from "./TaskRow.vue";
-import { tw } from "../utils/workspaceStrings";
+import { computed } from "vue";
+import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
 import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
 
@@ -27,6 +28,12 @@ const props = defineProps<{
   requestCount: number;
   /** The Requests panel (`#ws-requests-panel`) is open. */
   requestsOpen?: boolean;
+  /** Unread activity feed entries: the bell's badge (none at 0, "99+" above 99). */
+  activityUnread: number;
+  /** The Activity panel (`#ws-activity-panel`) is open. */
+  activityOpen?: boolean;
+  /** Unread feed entries per task path (a mark on each row). */
+  feedUnreadByTask?: ReadonlyMap<string, number>;
   /** Archived ids whose restore failed (Forget only). */
   archiveFailed?: ReadonlySet<string>;
   /** The merged-PR hint of a task (null for none). */
@@ -46,6 +53,8 @@ const emit = defineEmits<{
   "toggle-waiting-first": [];
   /** The Requests button: opens (or closes) the Requests panel. */
   requests: [];
+  /** The bell: opens (or closes) the Activity panel. */
+  activity: [];
   rename: [task: Task, name: string | null];
   archive: [task: Task];
   dismissPr: [task: Task, number: number];
@@ -56,6 +65,13 @@ const emit = defineEmits<{
 const NONE: ReadonlySet<string> = new Set();
 
 const NO_SESSION: SessionSummary = { live: 0, unread: false, agents: [], status: null, since: null, tabId: null };
+
+const activityBadge = computed(() => (props.activityUnread > 99 ? "99+" : String(props.activityUnread)));
+const activityLabel = computed(() =>
+  props.activityUnread > 0
+    ? twJoin([tw("feed.bell"), twCount(props.activityUnread, "feed.unreadOne", "feed.unreadOther")])
+    : tw("feed.bell"),
+);
 
 function ordered(tasks: TaskGroup["tasks"]) {
   return orderWaitingFirst(tasks, props.summaries, props.waitingFirst);
@@ -81,6 +97,21 @@ function ordered(tasks: TaskGroup["tasks"]) {
           <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
         </svg>
         {{ tw("waitingFirst") }}
+      </button>
+      <button
+        type="button"
+        class="btn btn--ghost btn--sm ws-sidebar__activity"
+        data-activity-toggle
+        aria-controls="ws-activity-panel"
+        :aria-expanded="activityOpen === true"
+        :aria-label="activityLabel"
+        @click="emit('activity')"
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" />
+        </svg>
+        <span class="ws-sidebar__activity-label" aria-hidden="true">{{ tw("feed.bell") }}</span>
+        <span v-if="activityUnread > 0" class="ws-sidebar__activity-badge" aria-hidden="true">{{ activityBadge }}</span>
       </button>
       <button
         v-if="requestCount > 0"
@@ -131,6 +162,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :selected="task.path === selected && group.repoPath === selectedRepo"
               :summary="summaries[task.path] ?? NO_SESSION"
               :now="now"
+              :feed-unread="feedUnreadByTask?.get(task.path) ?? 0"
               @select="emit('select', task.path, group.repoPath)"
               @rename="(name) => emit('rename', task, name)"
               :pr-merged="prHint?.(task) ?? null"
@@ -193,7 +225,8 @@ function ordered(tasks: TaskGroup["tasks"]) {
   color: var(--color-text);
   font-weight: var(--font-weight-semibold);
 }
-.ws-sidebar__requests-label {
+.ws-sidebar__requests-label,
+.ws-sidebar__activity-label {
   flex: 1;
   text-align: left;
 }
@@ -202,6 +235,21 @@ function ordered(tasks: TaskGroup["tasks"]) {
   padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   background: var(--color-warning);
+  color: var(--color-bg);
+  font-size: var(--font-size-sm);
+  line-height: 18px;
+  text-align: center;
+}
+.ws-sidebar__activity {
+  width: 100%;
+  justify-content: flex-start;
+  color: var(--color-text-muted);
+}
+.ws-sidebar__activity-badge {
+  min-width: 18px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
   color: var(--color-bg);
   font-size: var(--font-size-sm);
   line-height: 18px;

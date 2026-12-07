@@ -1,11 +1,29 @@
 import { describe, it, expect, vi } from "vitest";
-import { notificationFor, trayTasks } from "../agentAttention";
+import { agentEntryFor, notificationFor, trayTasks } from "../agentAttention";
 import type { SessionSummary } from "../taskSummary";
 import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import type { AgentStatus } from "../../utils/agentStatus";
 
 const hook = (prev: AgentStatus, next: AgentStatus) => ({ prev, next, source: "hook" as const });
 const ctx = { enabled: true, focused: true, shown: false, notified: false };
+
+describe("agentEntryFor", () => {
+  const rec = { recorded: false };
+  it("a live hook or OSC change into a waiting state, once per episode", () => {
+    expect(agentEntryFor({ next: "blocked", source: "hook" }, rec)).toBe("blocked");
+    expect(agentEntryFor({ next: "blocked", source: "osc" }, rec)).toBe("blocked");
+    expect(agentEntryFor({ next: "yourTurn", source: "hook" }, rec)).toBe("your-turn");
+    expect(agentEntryFor({ next: "yourTurn", source: "osc" }, rec)).toBe("your-turn");
+  });
+  it("nothing from a title, a replay, an episode already recorded, or another state", () => {
+    expect(agentEntryFor({ next: "blocked", source: "title" }, rec)).toBeNull();
+    expect(agentEntryFor({ next: "blocked", source: null }, rec)).toBeNull();
+    expect(agentEntryFor({ next: "blocked", source: "hook", replay: true }, rec)).toBeNull();
+    expect(agentEntryFor({ next: "blocked", source: "hook" }, { recorded: true })).toBeNull();
+    expect(agentEntryFor({ next: "working", source: "hook" }, rec)).toBeNull();
+    expect(agentEntryFor({ next: "exited", source: "process" }, rec)).toBeNull();
+  });
+});
 
 describe("notificationFor", () => {
   it("blocked notifies unless the task is on screen in a focused window", () => {

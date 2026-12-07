@@ -630,7 +630,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/terminal.rs"],
     tests: {
-      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalRestore, terminalTabRecord, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths; terminalSessions.devserver (the dev-server's replay buffer and mode tracker).",
+      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, useTerminalSessions.exit (onTabExit), terminalOutput, terminalRestore, terminalTabRecord, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths; terminalSessions.devserver (the dev-server's replay buffer and mode tracker).",
       parity: "terminal-reattach (replay buffer, its trim and its private-mode prefix, ended-list pruning, a detach / list / attach round trip, Rust vs dev-server); dev-terminal-sessions (the dev-server's list / attach / ended-session routes over real PTYs).",
       devWeb: "A real PTY session through the dev-server's terminal routes: rendering, input, resize, a page reload that re-attaches (the SSE stream closing detaches).",
       devWebCannot: "The Rust PTY and its exit events; the detach on a page load of the main webview and the View › Reload Window menu item (native); agents other than claude and codex; long sessions.",
@@ -728,6 +728,14 @@ export const DOMAINS = {
       // The workspace shell (v4 preview, behind the workspacePreview setting):
       // its own lazy chunk, imported only by main.ts.
       "workspace/ArchivedSection.vue",
+      // The activity feed store: persisted notification log (7 days / 500 entries).
+      "workspace/activityFeed.ts",
+      "workspace/prFeedSink.ts",
+      // The bell's panel listing the feed, and where a click on an entry goes.
+      "workspace/ActivityPanel.vue",
+      "workspace/feedNavigation.ts",
+      // Reading the feed by looking at it: the seen test, read on selection and on focus.
+      "workspace/useFeedReading.ts",
       "workspace/ClaudeHooksBanner.vue",
       // Files mode (v4): lazy, mounted per task; the task's changes list and its live data.
       "workspace/ChangesList.vue",
@@ -773,7 +781,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",
@@ -1104,6 +1112,7 @@ export const FATES = {
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
+  "workspace/ActivityPanel.vue": { fate: "keep", note: "The activity feed, newest first by day, from the sidebar's bell.", reviewed: false },
   "workspace/ArchivedSection.vue": { fate: "keep", note: "Archived tasks, restorable, under the task list.", reviewed: false },
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
   "workspace/ChangesList.vue": { fate: "keep", note: "Files mode: what the task changed since its target, virtualized.", reviewed: false },

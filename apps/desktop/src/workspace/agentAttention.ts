@@ -59,3 +59,19 @@ export function notificationFor(
   if (c.next === "yourTurn") return ctx.focused ? null : "yourTurn";
   return null;
 }
+
+/**
+ * Pure. Whether a status change makes an activity feed entry: a live change
+ * into blocked or your turn, from a hook or an OSC 7501 record (a title is a
+ * guess, a replay was seen before the reload), once per waiting episode
+ * (`recorded`). Independent of the notifications switch, focus and the echo.
+ */
+export function agentEntryFor(
+  c: { next: AgentStatus; source: StatusSource | null; replay?: boolean },
+  ctx: { recorded: boolean },
+): "blocked" | "your-turn" | null {
+  if (c.replay || ctx.recorded || (c.source !== "hook" && c.source !== "osc")) return null;
+  if (c.next === "blocked") return "blocked";
+  if (c.next === "yourTurn") return "your-turn";
+  return null;
+}

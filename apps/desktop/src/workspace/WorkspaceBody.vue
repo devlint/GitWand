@@ -15,6 +15,7 @@ import { usePrActivityNotifications } from "../composables/usePrActivityNotifica
 import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
 import { osNotify } from "../composables/useOsNotification";
+import { createPrFeedSink } from "./prFeedSink";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -42,7 +43,7 @@ import { ghBranchPr } from "../utils/backend-pr";
 import { platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
-import { tw, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
+import { tw, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
@@ -53,10 +54,14 @@ import { createAgentLock } from "./useAgentLock";
 import { createMergedPrHints } from "./useMergedPrHints";
 import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
+import { useActivityFeed, type FeedEntry } from "./activityFeed";
+import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
+import ActivityPanel from "./ActivityPanel.vue";
+import { confirmClear, createGoToEntry, feedLabel, openUnreadCount } from "./feedNavigation";
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
 import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
@@ -66,7 +71,7 @@ import { useNewTask } from "./useNewTask";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
-import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
+import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
@@ -321,6 +326,12 @@ const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   antigravity: () => t("terminal.menuAntigravity"),
 };
 
+/** The agent a tab has seen run, else Claude Code (the only agent with hooks). */
+function agentNameOfTab(tab: TerminalTab | undefined): string {
+  const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
+  return name ? name() : tw("perm.agent");
+}
+
 /** As the classic `reportAgentLaunchError`: a missing agent CLI gets a clear sentence. */
 function reportLaunchError(type: TerminalTabType, err: unknown) {
   console.error("Launch failed:", err);
@@ -413,9 +424,7 @@ const permissions = startPermissionRequests({
 });
 /** The agent a card names: what the tab has seen run, else Claude Code (the only agent with this hook). */
 function agentNameOf(r: PendingRequest): string {
-  const tab = r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId);
-  const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
-  return name ? name() : tw("perm.agent");
+  return agentNameOfTab(r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId));
 }
 /** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
 function tabLabelOf(r: PendingRequest): string | undefined {
@@ -874,26 +883,95 @@ onBeforeUnmount(() => clearTimeout(updateTimer));
 // Offline as useNetworkStatus says. Classic also ORs useConnectivity's probe,
 // but only its repository poller runs that probe: here it would stay "online".
 const { isOffline } = useNetworkStatus();
+// The activity feed: what happened in the workspace, kept 7 days. Before the poller, whose sink records into it.
+const feed = useActivityFeed();
 usePrActivityNotifications({
   repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
   isOffline: () => isOffline.value,
+  isEnabled: () => settings.value.notificationLevel !== "none" && !isOffline.value,
+  onEvents: createPrFeedSink({
+    groups: () => groups.value,
+    record: (e) => void feed.record(e),
+    echo: (title, body) => {
+      if (settings.value.notifications && document.hidden) void osNotify(title, body);
+    },
+  }),
 });
 const { entries: logEntries } = useLogs();
 
-// OS notifications when a Claude Code session waits (blocked, your turn).
+/** The task at `scope` and its group (the first one, for a worktree listed under two repositories). */
+function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
+  for (const group of groups.value) {
+    const task = group.tasks.find((t) => t.path === scope);
+    if (task) return { group, task };
+  }
+  return null;
+}
+
+// Looking at a task reads its entries; an entry on screen (its task, and its tab in Session mode for an agent's) is born read while the window has focus.
+const stopFeedReading = startFeedReading({
+  feed,
+  selectedPath: () => selectedPath.value,
+  hasFocus: () => document.hasFocus(),
+  modeOf,
+  activeSessionId: (path) => {
+    const id = sessions.activeTabId(path);
+    const tab = id === null ? undefined : tabsOf(path).find((x) => x.id === id);
+    // -1 until the PTY is spawned: such a tab's entries carry no session id.
+    return tab && tab.sessionId >= 0 ? tab.sessionId : null;
+  },
+  target: window,
+});
+onBeforeUnmount(stopFeedReading);
+
+// The Activity panel, from the sidebar's bell. One sidebar popover at a time:
+// it and the Requests panel close each other.
+const showActivity = ref(false);
+/** "Today" and "Yesterday" are read against the moment the panel opened. */
+const activityNow = ref(Date.now());
+function toggleActivity(): void {
+  showActivity.value = !showActivity.value;
+  if (showActivity.value) {
+    activityNow.value = Date.now();
+    showRequests.value = false;
+  }
+}
+watch(showRequests, (open) => {
+  if (open) showActivity.value = false;
+});
+/** The bell's count: an entry of a gone task (its repository closed) cannot be opened, so it does not count. */
+const activityUnread = computed(() => openUnreadCount(feed.entries.value, groups.value));
+function feedLabelOf(e: FeedEntry): { task: string; gone: boolean } {
+  return feedLabel(e, groups.value, twJoin);
+}
+const goToEntry = createGoToEntry({
+  markRead: (id) => feed.markRead(id),
+  select: (path, repoPath) => tasks.select(path, { repoPath }),
+  setMode,
+  tabBySession: (id) => sessions.tabBySession(id),
+  setActive: (scope, tabId) => sessions.setActive(scope, tabId),
+  markTabRead: (scope, tabId) => sessions.markRead(scope, tabId),
+  close: () => (showActivity.value = false),
+});
+function clearActivity(): void {
+  void confirmClear({ count: feed.entries.value.length, confirm, clear: () => feed.clear() });
+}
+
+// Agent events in the feed (blocked, your turn, ended), and their OS
+// notifications when a Claude Code session waits.
 const stopAgentNotifications = startAgentNotifications({
   label: (scope) => {
-    for (const g of groups.value) {
-      const task = g.tasks.find((t) => t.path === scope);
-      if (task) return taskTitle(task);
-    }
-    return null;
+    const at = taskGroupOf(scope);
+    return at ? taskTitle(at.task) : null;
   },
   shownScope: () => selectedPath.value,
   activeTabId: (scope) => sessions.activeTabId(scope),
   enabled: () => settings.value.notifications,
   focused: () => document.hasFocus(),
   notify: (title, body) => void osNotify(title, body),
+  record: (e) => void feed.record(e),
+  agentName: (_scope, tab) => agentNameOfTab(tab),
+  repoOf: (scope) => taskGroupOf(scope)?.group.repoPath ?? null,
   // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
   trayTasks: () =>
     trayTasks(groups.value, summaries.value, (tabId, path) => {
@@ -964,11 +1042,15 @@ async function backToClassic() {
       :now="waitingNow"
       :request-count="perm.requestCount.value"
       :requests-open="showRequests"
+      :activity-unread="activityUnread"
+      :activity-open="showActivity"
+      :feed-unread-by-task="feed.unreadByTask.value"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
       :pr-hint="mergedPrs.hintFor"
       @toggle-waiting-first="waitingFirst.toggle"
       @requests="perm.toggle"
+      @activity="toggleActivity"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
       @close-repo="closeRepo"
@@ -1098,6 +1180,16 @@ async function backToClassic() {
         @answer="perm.answerById"
         @go="perm.goTo"
         @close="perm.open.value = false"
+      />
+      <ActivityPanel
+        v-if="showActivity"
+        :entries="feed.entries.value"
+        :label-of="feedLabelOf"
+        :now="activityNow"
+        @go="goToEntry"
+        @mark-all-read="feed.markAllRead()"
+        @clear="clearActivity"
+        @close="showActivity = false"
       />
     </main>
 

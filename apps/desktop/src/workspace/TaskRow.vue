@@ -8,7 +8,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
-import { tw, twJoin } from "../utils/workspaceStrings";
+import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
 import { branchUnderName, taskTitle } from "./taskLabel";
@@ -21,6 +21,8 @@ const props = defineProps<{
   now: number;
   /** The task's branch has a merged pull request (and its number was not dismissed). */
   prMerged?: { number: number; url: string } | null;
+  /** Unread activity feed entries of this task (the mark shows above 0, never on the selected row). */
+  feedUnread?: number;
 }>();
 
 const emit = defineEmits<{
@@ -58,6 +60,11 @@ const rowTooltip = computed(() =>
         },
       },
 );
+const feedMark = computed(() => {
+  const n = props.feedUnread ?? 0;
+  if (n <= 0 || props.selected) return null;
+  return { text: n > 99 ? "99+" : String(n), label: twCount(n, "feed.unreadOne", "feed.unreadOther") };
+});
 const liveText = computed(() =>
   props.summary.live === 1 ? tw("liveOne") : tw("liveOther", props.summary.live),
 );
@@ -276,6 +283,12 @@ function onRenameKey(e: KeyboardEvent) {
       <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
       <!-- The leading space keeps it a separate word from the label. -->
       <span v-if="spokenSessions" class="ws-row__sr">{{ " " + spokenSessions }}</span>
+      <span v-if="feedMark" class="ws-row__feed" role="img" :aria-label="feedMark.label">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        </svg>
+        <span aria-hidden="true">{{ feedMark.text }}</span>
+      </span>
       <span v-if="summary.unread && !selected" class="ws-row__unread" role="img" :aria-label="tw('unread')" />
     </button>
     <button
@@ -482,6 +495,16 @@ function onRenameKey(e: KeyboardEvent) {
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+/* Unread feed events: a bell with the count, apart from the output dot. */
+.ws-row__feed {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-accent);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 .ws-row__unread {
   flex-shrink: 0;

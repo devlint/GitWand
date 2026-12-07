@@ -9,6 +9,7 @@ function tab(id: number, sessionId: number, extra: Partial<TerminalTab> = {}): T
     title: `t${id}`,
     titleManual: false,
     alive: true,
+    exitCode: null,
     type: "shell",
     hasUnread: false,
     cwd: "/r",

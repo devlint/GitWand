@@ -10,6 +10,16 @@ vi.mock("../../composables/useAgentStatus", () => ({
   },
 }));
 
+let exitListener: ((scope: string, tab: any, code: number | null) => void) | null = null;
+vi.mock("../../composables/useTerminalSessions", () => ({
+  onTabExit: (cb: (scope: string, tab: any, code: number | null) => void) => {
+    exitListener = cb;
+    return () => {
+      exitListener = null;
+    };
+  },
+}));
+
 const traySetTasks = vi.fn(async (..._args: unknown[]) => {});
 let trayListener: ((e: any) => void) | null = null;
 const trayUnlisten = vi.fn();
@@ -41,8 +51,12 @@ function setup(
   > = {},
 ) {
   const notify = vi.fn();
+  const record = vi.fn();
   const stop = startAgentNotifications({
     label: (s) => (s === "/wt" ? "fix-login" : null),
+    repoOf: (s) => (s === "/wt" ? "/repo" : null),
+    agentName: (_scope, t) => (t.agentSeen === "codex" ? "Codex" : "Claude Code"),
+    record,
     shownScope: () => over.shown ?? null,
     activeTabId: (scope) => (scope === over.shown ? (over.activeTab ?? 1) : null),
     enabled: () => over.enabled ?? true,
@@ -54,7 +68,7 @@ function setup(
     onSelect: over.onSelect ?? (() => {}),
     onSettings: over.onSettings ?? (() => {}),
   });
-  return { notify, stop };
+  return { notify, record, stop };
 }
 const tab = (status: string, alive = true, id = 1) => ({ status, alive, id }) as any;
 const change = (t: any, status: string, prev: string, event: any = { event: "Stop" }) => {
@@ -222,6 +236,145 @@ describe("startAgentNotifications", () => {
     const { stop } = setup();
     stop();
     expect(listener).toBeNull();
+  });
+});
+
+describe("the activity feed", () => {
+  beforeEach(() => {
+    listener = null;
+    exitListener = null;
+  });
+  const agentTab = (id = 1, sessionId = 40 + id) => ({ status: "working", alive: true, id, sessionId, agentSeen: "claude" }) as any;
+
+  it("an entry even with notifications off", () => {
+    const { notify, record } = setup({ enabled: false, focused: false });
+    change(agentTab(), "blocked", "working", { event: "Notification" });
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith({
+      kind: "blocked",
+      repoPath: "/repo",
+      taskPath: "/wt",
+      title: tw("feed.blocked", "Claude Code"),
+      body: "fix-login",
+      sessionId: 41,
+    });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("your turn makes a your-turn entry, even focused (no echo then)", () => {
+    const { notify, record } = setup({ focused: true });
+    change(agentTab(), "yourTurn", "working");
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "your-turn", title: tw("feed.yourTurn", "Claude Code") }));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("one entry per episode", () => {
+    const { record } = setup();
+    const t = agentTab();
+    change(t, "blocked", "working", { event: "Notification" });
+    change(t, "blocked", "blocked", { event: "Notification" });
+    change(t, "yourTurn", "blocked");
+    change(t, "working", "yourTurn", { event: "UserPromptSubmit" });
+    change(t, "blocked", "working", { event: "Notification" });
+    expect(record).toHaveBeenCalledTimes(2);
+  });
+
+  it("a change that makes no entry never notifies: from a title, or the episode already recorded", () => {
+    const { notify, record } = setup({ shown: "/wt", focused: true });
+    const t = agentTab();
+    t.status = "blocked";
+    listener!({ scope: "/wt", tab: t, prev: "working", source: "title" });
+    expect(record).not.toHaveBeenCalled();
+    t.status = "working";
+    listener!({ scope: "/wt", tab: t, prev: "blocked", source: "title" });
+    // Blocked on screen: an entry, no echo; then your turn in the same episode: nothing.
+    change(t, "blocked", "working", { event: "Notification" });
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+    change(t, "yourTurn", "blocked");
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("the OSC cooldown limits entries", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(100_000);
+      const { record } = setup({ shown: "/wt", focused: true });
+      const t = agentTab();
+      oscChange(t, "blocked", "one");
+      oscChange(t, "working");
+      vi.setSystemTime(105_000);
+      oscChange(t, "blocked", "two");
+      expect(record).toHaveBeenCalledTimes(1);
+      oscChange(t, "working");
+      // 11 s after the first entry, 6 s after the suppressed change: an entry
+      // only if the suppressed change did not restart the cooldown.
+      vi.setSystemTime(111_000);
+      oscChange(t, "blocked", "three");
+      expect(record).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a replayed change records nothing, nor the same state seen live next", () => {
+    const { notify, record } = setup({ focused: false });
+    const t = agentTab();
+    t.status = "blocked";
+    listener!({ scope: "/wt", tab: t, prev: "unknown", source: "hook", event: { event: "Notification" }, replay: true });
+    change(t, "blocked", "blocked", { event: "Notification" });
+    expect(record).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("an unknown scope records nothing", () => {
+    const { record } = setup();
+    listener!({ scope: "/other", tab: { ...agentTab(), status: "blocked" }, prev: "working", event: { event: "Notification" }, source: "hook" });
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("Mark all as read starts a new episode for a your-turn tab", async () => {
+    const t = agentTab();
+    const { record, stop } = setup({ tabs: () => [t] });
+    await Promise.resolve();
+    change(t, "yourTurn", "working");
+    trayListener!({ kind: "markAllRead" });
+    change(t, "yourTurn", "idle");
+    expect(record).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it("an agent tab's exit: finished on 0, failed on a code, stopped when killed; never echoed", () => {
+    const { notify, record } = setup({ focused: false });
+    exitListener!("/wt", { ...agentTab(), status: "exited", alive: false }, 0);
+    expect(record).toHaveBeenLastCalledWith({
+      kind: "agent-finished",
+      repoPath: "/repo",
+      taskPath: "/wt",
+      title: tw("feed.agentFinished", "Claude Code"),
+      body: "fix-login",
+      sessionId: 41,
+    });
+    exitListener!("/wt", agentTab(), 2);
+    expect(record).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "agent-failed", title: tw("feed.agentFailed", "Claude Code", 2) }),
+    );
+    exitListener!("/wt", { ...agentTab(), agentSeen: "codex" }, null);
+    expect(record).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "agent-failed", title: tw("feed.agentKilled", "Codex") }),
+    );
+    expect(record).toHaveBeenCalledTimes(3);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("no exit entry for a plain shell or an unknown scope; stop unsubscribes", () => {
+    const { record, stop } = setup();
+    exitListener!("/wt", { ...agentTab(), agentSeen: null, type: "shell" }, 0);
+    exitListener!("/other", agentTab(), 0);
+    expect(record).not.toHaveBeenCalled();
+    stop();
+    expect(exitListener).toBeNull();
   });
 });
 
