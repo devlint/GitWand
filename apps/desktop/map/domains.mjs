@@ -768,6 +768,7 @@ export const DOMAINS = {
       "workspace/taskSummary.ts",
       "workspace/useAgentAttention.ts",
       "workspace/useAgentLock.ts",
+      "workspace/useIntegrationState.ts",
       "workspace/useMergedPrHints.ts",
       "workspace/useTaskArchive.ts",
       "workspace/usePermissionRequests.ts",
