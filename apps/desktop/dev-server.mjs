@@ -20,6 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
+import { DETACHED_IDLE_MS, pruneEnded, replayPush } from "./dev-terminal-sessions.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -2418,8 +2419,92 @@ function resolveDefaultBranchName(resolvedCwd, configured) {
 let _mockGithubPolls = 0;
 
 // ── Terminal PTY state (dev:web only) ────────────────────────────────────────
-const devPtys = new Map(); // id -> { proc, cwd (real path) }
+// Live sessions: id -> { proc, cwd (real path), kind, cols, rows, buffer,
+// sink: res | null, idleTimer }. A session outlives its SSE stream, as the
+// Rust ones outlive their page: a reloaded page lists and re-attaches them.
+// Only live entries live here (devStopProcessesIn walks this map).
+const devPtys = new Map();
+// Sessions that ended with no stream attached, kept for one attach:
+// id -> { cwd, kind, cols, rows, buffer, code, endedAt }, oldest first.
+const devEndedPtys = new Map();
 let devPtyNextId = 1;
+
+function devPtySend(res, payload) {
+  if (res && !res.writableEnded) res.write(`data: ${JSON.stringify(payload)}\n\n`);
+}
+
+function devSseHeaders(req) {
+  const origin = req.headers.origin;
+  const allow = origin && ALLOWED_ORIGINS.has(origin) ? origin : "";
+  return {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    ...(allow ? { "Access-Control-Allow-Origin": allow, Vary: "Origin" } : {}),
+  };
+}
+
+/** Drops the ended sessions past their age or beyond the count cap (Rust's `prune_ended`). */
+function devPruneEndedPtys() {
+  const ids = pruneEnded([...devEndedPtys].map(([id, e]) => [id, e.endedAt]), Date.now());
+  for (const id of ids) devEndedPtys.delete(id);
+}
+
+/**
+ * Makes `res` the session's one stream (the last page to attach wins). When
+ * the stream closes the PTY keeps running with no sink, buffering, until a
+ * page attaches again — or `DETACHED_IDLE_MS` passes, since no window closing
+ * will end it here.
+ */
+function devPtyAttachSink(id, entry, req, res) {
+  const previous = entry.sink;
+  entry.sink = res;
+  if (previous && previous !== res && !previous.writableEnded) previous.end();
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = null;
+  req.on("close", () => {
+    if (entry.sink !== res) return;
+    entry.sink = null;
+    if (devPtys.get(id) !== entry) return;
+    entry.idleTimer = setTimeout(() => {
+      if (devPtys.get(id) !== entry || entry.sink) return;
+      devPtys.delete(id);
+      try { entry.proc.kill(); } catch (_) {}
+    }, DETACHED_IDLE_MS);
+    entry.idleTimer.unref?.();
+  });
+}
+
+/**
+ * Tracks a spawned PTY whose stream is `res`: output goes to the replay
+ * buffer, then to the sink if any. An exit with a sink ends the session there;
+ * without one it moves to `devEndedPtys` for a later attach. A session removed
+ * by close or teardown before its exit is not kept.
+ */
+function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
+  const entry = { proc, cwd, kind, cols, rows, buffer: "", sink: null, idleTimer: null };
+  devPtys.set(id, entry);
+  devPtyAttachSink(id, entry, req, res);
+  proc.onData((chunk) => {
+    entry.buffer = replayPush(entry.buffer, chunk);
+    devPtySend(entry.sink, { chunk });
+  });
+  proc.onExit(({ exitCode }) => {
+    clearTimeout(entry.idleTimer);
+    const tracked = devPtys.get(id) === entry;
+    devPtys.delete(id);
+    const code = exitCode ?? null;
+    if (entry.sink) {
+      devPtySend(entry.sink, { eof: true, code });
+    } else if (tracked) {
+      const { cwd: c, kind: k, cols: w, rows: h, buffer } = entry;
+      devEndedPtys.set(id, { cwd: c, kind: k, cols: w, rows: h, buffer, code, endedAt: Date.now() });
+      devPruneEndedPtys();
+    }
+    // Its permission requests can no longer be answered in its terminal.
+    permissionHub.sessionExited(id);
+  });
+}
 
 // ── Live Repo watcher state (dev:web only, v3.10.0) ──────────────────────────
 const devWatchers = new Map();
@@ -11946,14 +12031,7 @@ async function handleRequest(req, res) {
       const cols = Math.max(1, parseInt(url.searchParams.get("cols") || "80", 10));
       const rows = Math.max(1, parseInt(url.searchParams.get("rows") || "24", 10));
       const id = devPtyNextId++;
-      const sseOrigin = req.headers.origin;
-      const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive",
-        ...(sseAllowOrigin ? { "Access-Control-Allow-Origin": sseAllowOrigin, Vary: "Origin" } : {}),
-      });
+      res.writeHead(200, devSseHeaders(req));
       res.write(`data: ${JSON.stringify({ id })}\n\n`);
       // Real PTY via node-pty — handles echo, backspace, CRLF conversion,
       // unbuffered output, resize, and control sequences natively.
@@ -11969,19 +12047,11 @@ async function handleRequest(req, res) {
         res.end();
         return;
       }
-      proc.onData((chunk) => {
-        if (!res.writableEnded) res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
-      });
-      proc.onExit(({ exitCode }) => {
-        if (!res.writableEnded) res.write(`data: ${JSON.stringify({ eof: true, code: exitCode ?? null })}\n\n`);
-        devPtys.delete(id);
-        // Its permission requests can no longer be answered in its terminal.
-        permissionHub.sessionExited(id);
-      });
       let ptyCwd = null;
       try { ptyCwd = realpathSync.native(cwd); } catch (_) {}
-      devPtys.set(id, { proc, cwd: ptyCwd });
-      req.on("close", () => { try { proc.kill(); } catch (_) {} devPtys.delete(id); });
+      // An agent dev:web does not run falls back to a shell, as an unknown agent does in Rust.
+      const kind = program === agent ? agent : "shell";
+      devPtyTrack(id, proc, { cwd: ptyCwd, kind, cols, rows }, req, res);
       return;
     }
     // GET /api/worktree-run-hook?cwd&path&hook&hash&cols&rows — mirrors
@@ -11990,14 +12060,7 @@ async function handleRequest(req, res) {
       if (rejectCrossOrigin(req, res)) return;
       const cols = Math.max(1, parseInt(url.searchParams.get("cols") || "80", 10));
       const rows = Math.max(1, parseInt(url.searchParams.get("rows") || "24", 10));
-      const sseOrigin = req.headers.origin;
-      const sseAllowOrigin = sseOrigin && ALLOWED_ORIGINS.has(sseOrigin) ? sseOrigin : "";
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive",
-        ...(sseAllowOrigin ? { "Access-Control-Allow-Origin": sseAllowOrigin, Vary: "Origin" } : {}),
-      });
+      res.writeHead(200, devSseHeaders(req));
       let spec;
       try {
         spec = devSetupSpawn(
@@ -12021,17 +12084,7 @@ async function handleRequest(req, res) {
         return;
       }
       res.write(`data: ${JSON.stringify({ id })}\n\n`);
-      proc.onData((chunk) => {
-        if (!res.writableEnded) res.write(`data: ${JSON.stringify({ chunk })}\n\n`);
-      });
-      proc.onExit(({ exitCode }) => {
-        if (!res.writableEnded) res.write(`data: ${JSON.stringify({ eof: true, code: exitCode ?? null })}\n\n`);
-        devPtys.delete(id);
-        // Its permission requests can no longer be answered in its terminal.
-        permissionHub.sessionExited(id);
-      });
-      devPtys.set(id, { proc, cwd: spec.cwd });
-      req.on("close", () => { try { proc.kill(); } catch (_) {} devPtys.delete(id); });
+      devPtyTrack(id, proc, { cwd: spec.cwd, kind: "command", cols, rows }, req, res);
       return;
     }
     if (url.pathname === "/api/terminal-write" && req.method === "POST") {
@@ -12051,14 +12104,63 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/terminal-resize" && req.method === "POST") {
       const { id, cols, rows } = await readBody(req);
       const entry = devPtys.get(id);
-      if (entry && cols > 0 && rows > 0) entry.proc.resize(cols, rows);
+      if (entry && cols > 0 && rows > 0) {
+        entry.proc.resize(cols, rows);
+        // Listed, so a re-attaching page sizes its emulator before the replay.
+        entry.cols = cols;
+        entry.rows = rows;
+      }
       return jsonResponse(req, res, { ok: true });
     }
     if (url.pathname === "/api/terminal-close" && req.method === "POST") {
       const { id } = await readBody(req);
       const entry = devPtys.get(id);
-      if (entry) { try { entry.proc.kill(); } catch (_) {} devPtys.delete(id); }
+      if (entry) {
+        clearTimeout(entry.idleTimer);
+        try { entry.proc.kill(); } catch (_) {}
+        devPtys.delete(id);
+      }
+      // An ended session nobody attached to: closing it forgets it.
+      devEndedPtys.delete(id);
       return jsonResponse(req, res, { ok: true });
+    }
+    // GET /api/terminal-list — mirrors terminal_list: live and ended, by id.
+    if (url.pathname === "/api/terminal-list" && req.method === "GET") {
+      devPruneEndedPtys();
+      const list = [
+        ...[...devPtys].map(([id, e]) => ({ id, cwd: e.cwd ?? "", kind: e.kind, alive: true, exitCode: null, cols: e.cols, rows: e.rows })),
+        ...[...devEndedPtys].map(([id, e]) => ({ id, cwd: e.cwd ?? "", kind: e.kind, alive: false, exitCode: e.code, cols: e.cols, rows: e.rows })),
+      ].sort((a, b) => a.id - b.id);
+      return jsonResponse(req, res, list);
+    }
+    // GET /api/terminal-attach?id= — mirrors terminal_attach, same SSE
+    // protocol as /api/terminal-open: `{id}`, the buffer as one `{replay}`,
+    // then live `{chunk}`s, or `{eof}` for an ended session (then forgotten).
+    if (url.pathname === "/api/terminal-attach" && req.method === "GET") {
+      // Takes the stream away from the page that has it: same-origin only.
+      if (rejectCrossOrigin(req, res)) return;
+      const id = Number(url.searchParams.get("id"));
+      devPruneEndedPtys();
+      res.writeHead(200, devSseHeaders(req));
+      const live = devPtys.get(id);
+      const ended = live ? undefined : devEndedPtys.get(id);
+      if (!live && !ended) {
+        devPtySend(res, { error: "session not found" });
+        res.end();
+        return;
+      }
+      devPtySend(res, { id });
+      if (live) {
+        // Replay and sink in one tick: every chunk reaches the page once.
+        if (live.buffer) devPtySend(res, { replay: live.buffer });
+        devPtyAttachSink(id, live, req, res);
+        return;
+      }
+      devEndedPtys.delete(id);
+      if (ended.buffer) devPtySend(res, { replay: ended.buffer });
+      devPtySend(res, { eof: true, code: ended.code });
+      res.end();
+      return;
     }
 
     // ── Live Repo watcher (dev equivalent of the Tauri Channel) ───────────────

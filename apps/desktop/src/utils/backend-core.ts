@@ -144,15 +144,33 @@ export async function devTerminalOpen(
 }
 
 /**
- * The dev-server's PTY stream protocol, shared by `/api/terminal-open` and
- * `/api/worktree-run-hook`: `{id}` first, then `{chunk}`s, then `{eof, code}`.
- * An `{error}` before the id rejects (e.g. the hook's trust gate refused).
+ * Dev-mode `terminal_attach`: the `/api/terminal-attach` SSE stream. The
+ * server sends `{id}` first, then the session's buffer as one `{replay}` when
+ * it is not empty, then live `{chunk}`s, or `{eof, code}` for a session that
+ * already ended. An unknown id answers `{error: "session not found"}`.
+ */
+export async function devTerminalAttach(
+  id: number,
+  opts: { onExit?: (code: number | null) => void; onReplay?: (data: string) => void },
+  onOutput: (chunk: string) => void,
+): Promise<void> {
+  const params = new URLSearchParams({ id: String(id) });
+  await devPtyStream("/api/terminal-attach", params, opts.onExit, onOutput, opts.onReplay);
+}
+
+/**
+ * The dev-server's PTY stream protocol, shared by `/api/terminal-open`,
+ * `/api/worktree-run-hook` and `/api/terminal-attach`: `{id}` first, then a
+ * `{replay}` (attach only), then `{chunk}`s, then `{eof, code}`. An `{error}`
+ * before the id rejects (e.g. the hook's trust gate refused). A replay goes to
+ * `onReplay`, or to `onOutput` when there is none.
  */
 export function devPtyStream(
   route: string,
   params: URLSearchParams,
   onExit: ((code: number | null) => void) | undefined,
   onOutput: (chunk: string) => void,
+  onReplay?: (data: string) => void,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
     const es = new EventSource(`${DEV_SERVER}${route}?${params}`);
@@ -165,6 +183,8 @@ export function devPtyStream(
       } else if (!resolved && typeof payload?.id === "number") {
         resolved = true;
         resolve(payload.id);
+      } else if (typeof payload?.replay === "string") {
+        (onReplay ?? onOutput)(payload.replay);
       } else if (typeof payload?.chunk === "string") {
         onOutput(payload.chunk);
       } else if (payload?.eof) {
@@ -177,13 +197,12 @@ export function devPtyStream(
     };
     es.onerror = () => {
       if (resolved) {
-        // The dev server ties PTY lifetime to this SSE connection: req.on("close")
-        // kills the PTY the moment the connection drops (see dev-server.mjs). So
-        // once the shell is up, ANY onerror means the server-side PTY is already
-        // gone — close here rather than let EventSource auto-reconnect, which
-        // would re-hit /api/terminal-open and spawn an untracked orphan shell
-        // with a new id the frontend can't address. (Surviving a transient blip
-        // would require server-side reconnect-by-id; this is dev-mode only.)
+        // The PTY no longer dies with this stream: the dev server only drops
+        // its sink and keeps the session for a later /api/terminal-attach. Still
+        // close here rather than let EventSource auto-reconnect, which would
+        // re-hit the route — /api/terminal-open would spawn a second, untracked
+        // shell with an id the frontend can't address. Re-attaching is the
+        // caller's choice, by id, after a reload.
         es.close();
       } else {
         // Initial connection failure before the id arrived (dev server down,
