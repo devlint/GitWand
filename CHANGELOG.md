@@ -71,6 +71,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Reload Window** in the workspace: View › Reload Window (`Cmd+Shift+R`) on macOS, `Ctrl+Shift+R` elsewhere. It asks first only when file tabs are unsaved. It recovers a wedged interface; a page whose JavaScript is stuck still needs the app to be quit.
   - **Not there yet:** surviving an app restart; the interface switch still closes the terminals.
 
+- **Activity feed in the workspace preview.** What happened while you were away is no longer lost with a missed notification. A bell with an unread count in the task sidebar opens the Activity panel: each event with its time and task, newest first, grouped by day.
+  - **What goes in:** an agent that is blocked or whose turn it is (from Claude Code's hooks and OSC 7501, once per episode, never from a title), an agent tab that exits on its own (finished, or exited with its code), and the PR and CI events the background poll already detects (new or closed PR, CI failing or passing, review requested or given, new comment), each attached to the task whose branch is the PR's, else to its repository's main task. Opening a repository or a failed fetch makes no entry; a tab you close makes no "exited" entry; a reload replays nothing into it.
+  - **A click goes there:** the task is selected, in Session mode on the agent's tab for an agent event, in Files mode for a PR or CI event. An event of a task that is no longer open is shown dimmed, with "no longer open", and is not counted on the bell.
+  - **Read and unread:** task rows show a bell with their unread count; selecting a task reads its events, and an event arrives read when it is on screen (its task selected, the window focused, and for an agent its tab shown). Mark all as read, and Clear (asks first).
+  - **Kept 7 days, 500 events at most**, in this window's local storage. Events are written in the interface language of the moment.
+  - **OS notifications become the feed's echo.** Their rules and texts are unchanged, with two consequences: an agent change that makes no event sends no notification (a blocked state you saw, followed by its turn in the same episode, no longer notifies), and the 10 s OSC cooldown starts with the event. In the workspace, PRs are now polled whatever the Notifications switch says (the switch only governs the OS notification); the classic interface is unchanged.
+  - **Not there yet:** a click on an OS notification that selects its task, the feed in the classic interface (Today stays there), events while the app is closed.
+
 ### Changed
 
 - **A terminal tab keeps what it received while its repository is not shown.** Output that arrived while you were in another repository tab is shown when you come back (the last 4 Mi characters of each tab), instead of being lost.
