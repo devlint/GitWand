@@ -302,6 +302,8 @@ enum ModeScan {
     /// DCS / SOS / PM / APC: the emulator ignores what they hold.
     Str,
     StrEsc,
+    /// In a string, after 0xC2: a 0x9C next is U+009C, the C1 string terminator.
+    StrC2,
 }
 
 /// Follows the private modes over the output a trim drops, so a replay that
@@ -314,6 +316,8 @@ pub(crate) struct ModeTracker {
     scan: ModeScan,
     /// 0: no prefix, 1: `?`, 2: any other (the emulator ignores those).
     prefix: u8,
+    /// CSI intermediates. 0: none, 1: just `!` (DECSTR), 2: any other.
+    inter: u8,
     params: Vec<Option<u16>>,
     cur: Option<u16>,
     /// The mode that entered the alternate screen (47, 1047, 1049), or 0.
@@ -328,6 +332,7 @@ impl Default for ModeTracker {
         ModeTracker {
             scan: ModeScan::Ground,
             prefix: 0,
+            inter: 0,
             params: Vec::new(),
             cur: None,
             alt: 0,
@@ -360,6 +365,7 @@ impl ModeTracker {
                     self.params.clear();
                     self.cur = None;
                     self.prefix = 0;
+                    self.inter = 0;
                     Csi
                 }
                 b'P' | b'X' | b'^' | b'_' => Str,
@@ -405,16 +411,29 @@ impl ModeTracker {
                         for m in std::mem::take(&mut self.params).into_iter().flatten() {
                             self.set(m, b == b'h');
                         }
+                    } else if self.prefix == 0 && self.inter == 1 && b == b'p' {
+                        // DECSTR: the tracked modes the emulator's `softReset` resets.
+                        for (m, on) in [(1, false), (6, false), (7, true), (25, true)] {
+                            self.set(m, on);
+                        }
                     }
                     Ground
                 }
                 0x1b => Esc,
+                0x20..=0x2f => {
+                    self.inter = if self.inter == 0 && b == b'!' { 1 } else { 2 };
+                    Csi
+                }
                 0x00..=0x2f => Csi,
                 _ => Ground,
             },
-            Str => match b {
+            // The emulator reads decoded text: U+009C reaches it only as
+            // UTF-8 (C2 9C); a lone 0x9C byte was decoded as U+FFFD.
+            Str | StrC2 => match b {
                 0x1b => StrEsc,
                 0x07 => Ground,
+                0x9c if self.scan == StrC2 => Ground,
+                0xc2 => StrC2,
                 _ => Str,
             },
             StrEsc => {
@@ -2371,6 +2390,35 @@ mod tests {
         assert_eq!(modes_after(&["\x1b[?2004h\x1b[?1049h\x1bc"]), "");
         // An OSC body ends at the ESC that starts the next sequence.
         assert_eq!(modes_after(&["\x1b]0;title\x07\x1b[?2004h"]), "\x1b[?2004h");
+    }
+
+    #[test]
+    fn mode_tracker_follows_a_soft_reset_as_the_emulator_does() {
+        // DECSTR resets 1, 6, 7 and 25 (emulator `softReset`), nothing else.
+        assert_eq!(
+            modes_after(&["\x1b[?1;6;2004;1000;1049h\x1b[?7;25l", "\x1b[!p"]),
+            "\x1b[?1049h\x1b[?1000h\x1b[?2004h"
+        );
+        // Split, and with a param: still DECSTR.
+        assert_eq!(modes_after(&["\x1b[?25l\x1b[", "!", "p"]), "");
+        assert_eq!(modes_after(&["\x1b[?25l\x1b[0!p"]), "");
+        // Another prefix or intermediate is not DECSTR.
+        assert_eq!(
+            modes_after(&["\x1b[?25l\x1b[?!p\x1b[!!p\x1b[ !p"]),
+            "\x1b[?25l"
+        );
+    }
+
+    #[test]
+    fn mode_tracker_ends_a_dcs_at_the_c1_string_terminator() {
+        // U+009C as the emulator gets it: UTF-8 C2 9C, possibly split.
+        assert_eq!(modes_after(&["\x1bPq\u{9c}\x1b[?2004h"]), "\x1b[?2004h");
+        let mut t = ModeTracker::default();
+        t.feed(b"\x1bPq\xc2");
+        t.feed(b"\x9c\x1b[?2004h");
+        assert_eq!(t.prefix(), "\x1b[?2004h");
+        // A 0x9C continuation byte of another char does not end it.
+        assert_eq!(modes_after(&["\x1bP\u{71c}\x1b[?2004h"]), "");
     }
 
     #[test]

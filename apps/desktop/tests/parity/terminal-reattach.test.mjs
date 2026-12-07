@@ -80,6 +80,9 @@ const MODE_FIXTURES = {
   "a mode set after the cut is not in the prefix": ["\x1b[?1049h", fill, "\x1b[?2004h"],
   "a full reset clears them": ["\x1b[?2004h\x1bc", fill],
   "inside a DCS string: ignored": ["\x1bP\x1b[?2004h\x1b\\", fill],
+  "a soft reset (DECSTR) resets 1, 6, 7, 25 only": ["\x1b[?1;6;2004;1049h\x1b[?7;25l", "\x1b[!p", fill],
+  "a DCS ended by U+009C": ["\x1bPq\u009c\x1b[?2004h", fill],
+  "a 0x9C continuation byte does not end a DCS": ["\x1bP\u071c\x1b[?2004h", fill],
 };
 
 describe("terminal replay buffer: Rust vs dev", () => {
@@ -112,6 +115,9 @@ describe("terminal replay mode prefix: Rust vs dev", () => {
     expect(prefix(MODE_FIXTURES["a sequence split across chunks"])).toBe("\x1b[?1049h\x1b[?2004h");
     expect(prefix(MODE_FIXTURES["a sequence split across two trims"])).toBe("\x1b[?2004h");
     expect(prefix(MODE_FIXTURES["set then reset"])).toBe("");
+    expect(prefix(MODE_FIXTURES["a soft reset (DECSTR) resets 1, 6, 7, 25 only"])).toBe("\x1b[?1049h\x1b[?2004h");
+    expect(prefix(MODE_FIXTURES["a DCS ended by U+009C"])).toBe("\x1b[?2004h");
+    expect(prefix(MODE_FIXTURES["a 0x9C continuation byte does not end a DCS"])).toBe("");
     expect(prefix(MODE_FIXTURES["a mode set after the cut is not in the prefix"])).toBe("\x1b[?1049h");
   });
 });

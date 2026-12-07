@@ -200,6 +200,23 @@ describe("private modes a trim drops", () => {
     expect(modesAfter(["\x1b]0;title\x07\x1b[?2004h"])).toBe("\x1b[?2004h");
   });
 
+  it("follows a soft reset (DECSTR) as the emulator does", () => {
+    expect(modesAfter(["\x1b[?1;6;2004;1000;1049h\x1b[?7;25l", "\x1b[!p"])).toBe("\x1b[?1049h\x1b[?1000h\x1b[?2004h");
+    expect(modesAfter(["\x1b[?25l\x1b[", "!", "p"])).toBe("");
+    expect(modesAfter(["\x1b[?25l\x1b[0!p"])).toBe("");
+    expect(modesAfter(["\x1b[?25l\x1b[?!p\x1b[!!p\x1b[ !p"])).toBe("\x1b[?25l");
+  });
+
+  it("ends a DCS at the C1 string terminator U+009C (UTF-8 C2 9C)", () => {
+    expect(modesAfter(["\x1bPq\u009c\x1b[?2004h"])).toBe("\x1b[?2004h");
+    const t = newModeTracker();
+    trackModes(t, Buffer.from([0x1b, 0x50, 0x71, 0xc2]));
+    trackModes(t, Buffer.concat([Buffer.from([0x9c]), Buffer.from("\x1b[?2004h")]));
+    expect(modePrefix(t)).toBe("\x1b[?2004h");
+    // A 0x9C continuation byte of another char does not end it.
+    expect(modesAfter(["\x1bP\u071c\x1b[?2004h"])).toBe("");
+  });
+
   it("a replay starts with the modes set before the cut", () => {
     let state: ReplayState = { text: "", bytes: 0 };
     for (const c of ["\x1b[?1049h", "x".repeat(REPLAY_CAP_BYTES), "\x1b[?2004h"]) state = replayPushState(state, c);

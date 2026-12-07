@@ -72,6 +72,7 @@ const S_ESC_INTER = 2;
 const S_CSI = 3;
 const S_STR = 4; // DCS / SOS / PM / APC: the emulator ignores what they hold
 const S_STR_ESC = 5;
+const S_STR_C2 = 6; // in a string, after 0xC2: a 0x9C next is U+009C, the C1 string terminator
 
 /**
  * Follows the private modes over the output a trim drops, so a replay that
@@ -82,6 +83,7 @@ export function newModeTracker() {
   return {
     scan: S_GROUND,
     prefix: 0, // 0: none, 1: `?`, 2: any other (ignored)
+    inter: 0, // CSI intermediates. 0: none, 1: just `!` (DECSTR), 2: any other
     params: [],
     cur: -1,
     alt: 0, // the mode that entered the alternate screen, or 0
@@ -114,6 +116,7 @@ export function trackModes(t, bytes) {
           t.params = [];
           t.cur = -1;
           t.prefix = 0;
+          t.inter = 0;
           t.scan = S_CSI;
         } else if (b === 0x50 || b === 0x58 || b === 0x5e || b === 0x5f) t.scan = S_STR; // P X ^ _
         else if (b === 0x63) Object.assign(t, newModeTracker()); // RIS: ESC c
@@ -136,15 +139,23 @@ export function trackModes(t, bytes) {
           if ((t.cur >= 0 || t.params.length > 0) && t.params.length < MODE_MAX_PARAMS) t.params.push(t.cur);
           if (t.prefix === 1 && (b === 0x68 || b === 0x6c)) {
             for (const m of t.params) if (m >= 0) setMode(t, m, b === 0x68);
+          } else if (t.prefix === 0 && t.inter === 1 && b === 0x70) {
+            // DECSTR: the tracked modes the emulator's `softReset` resets.
+            for (const [m, on] of [[1, false], [6, false], [7, true], [25, true]]) setMode(t, m, on);
           }
           t.params = [];
           t.scan = S_GROUND;
         } else if (b === ESC) t.scan = S_ESC;
+        else if (b >= 0x20 && b <= 0x2f) t.inter = t.inter === 0 && b === 0x21 ? 1 : 2;
         else if (b > 0x2f) t.scan = S_GROUND;
         break;
+      // The emulator reads decoded text: U+009C reaches it only as UTF-8
+      // (C2 9C); a lone 0x9C byte was decoded as U+FFFD.
       case S_STR:
+      case S_STR_C2:
         if (b === ESC) t.scan = S_STR_ESC;
-        else if (b === 0x07) t.scan = S_GROUND;
+        else if (b === 0x07 || (b === 0x9c && t.scan === S_STR_C2)) t.scan = S_GROUND;
+        else t.scan = b === 0xc2 ? S_STR_C2 : S_STR;
         break;
       case S_STR_ESC:
         t.scan = b === 0x5c ? S_GROUND : S_STR;
