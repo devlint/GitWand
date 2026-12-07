@@ -10,6 +10,7 @@ const dict: Record<WorkspaceKey, string> = {
   "leave.unsavedOne": "1 pestaña de archivo tiene cambios sin guardar.",
   "leave.unsavedOther": "{0} pestañas de archivo tienen cambios sin guardar.",
   "leave.discardReload": "Descartar los cambios y recargar",
+  "menu.reloadWindow": "Recargar ventana",
   "tabTitleNth": "{0} ({1})",
   "task.listEmpty": "Ningún worktree listado",
   "task.registryError": "No se pudieron leer las tareas: {0}",

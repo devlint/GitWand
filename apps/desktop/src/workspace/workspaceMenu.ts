@@ -3,6 +3,7 @@ import { Menu, MenuItem, PredefinedMenuItem, Submenu, type PredefinedMenuItemOpt
 import { useI18n, type t as translate } from "../composables/useI18n";
 import { isTauri } from "../utils/backend";
 import { IS_MAC } from "../utils/platform";
+import { tw } from "../utils/workspaceStrings";
 
 /**
  * The workspace's native menu bar (macOS, under Tauri). Without one, Tauri
@@ -26,6 +27,8 @@ export interface WorkspaceMenuActions {
   closeTab(): void;
   /** The updater's check, as the classic menu's Help › Check for Updates. */
   checkForUpdates(): void;
+  /** View › Reload Window: the recovery after a freeze. Sessions survive it, so no confirm. */
+  reloadWindow(): void;
 }
 
 export type MenuEntry =
@@ -73,6 +76,12 @@ export function workspaceMenuSpec(t: typeof translate, a: WorkspaceMenuActions):
     {
       text: t("menu.edit"),
       items: [{ predefined: "Cut" }, { predefined: "Copy" }, { predefined: "Paste" }, SEP, { predefined: "SelectAll" }],
+    },
+    {
+      text: t("menu.view"),
+      items: [
+        { id: "reload-window", text: tw("menu.reloadWindow"), accelerator: "CmdOrCtrl+Shift+R", action: () => a.reloadWindow() },
+      ],
     },
     {
       text: t("menu.window"),

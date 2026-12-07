@@ -10,6 +10,7 @@ const dict: Record<WorkspaceKey, string> = {
   "leave.unsavedOne": "1 个文件标签页有未保存的更改。",
   "leave.unsavedOther": "{0} 个文件标签页有未保存的更改。",
   "leave.discardReload": "放弃更改并重新加载",
+  "menu.reloadWindow": "重新加载窗口",
   "tabTitleNth": "{0}（{1}）",
   "task.listEmpty": "未列出任何工作树",
   "task.registryError": "无法读取任务：{0}",

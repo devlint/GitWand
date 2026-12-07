@@ -542,6 +542,11 @@ async function onRequestCloseTab(path: string, tabId: number) {
   if (ok) filesModes.get(path)?.forceCloseTab(tabId);
 }
 
+// Sessions survive a reload (they detach and re-attach), so no confirm and no disposeAll().
+function reloadWindow() {
+  window.location.reload();
+}
+
 useWorkspaceKeymap({
   task(dir) {
     const row = adjacentTask(groups.value, selected.value, dir);
@@ -555,6 +560,7 @@ useWorkspaceKeymap({
   filesShown,
   closeFile: () => closeTab.fromKey(),
   noteClose: () => closeTab.noteKey(),
+  reload: reloadWindow,
 });
 
 onMounted(() => {
@@ -913,6 +919,7 @@ useWorkspaceMenu({
   openRepository: () => void openRepo(),
   closeTab: closeTab.fromMenu,
   checkForUpdates: () => void runUpdateCheck(),
+  reloadWindow,
 });
 
 async function backToClassic() {

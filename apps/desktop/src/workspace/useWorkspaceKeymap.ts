@@ -1,5 +1,6 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import { IS_MAC } from "../utils/platform";
+import { isTauri } from "../utils/backend";
 import { resolveTerminalShortcut, useTerminalSessions, type TerminalShortcut } from "../composables/useTerminalSessions";
 import type { TaskGroup } from "./useTasks";
 
@@ -14,6 +15,17 @@ export function resolveTaskShortcut(e: KeyLike, isMac: boolean): "next" | "prev"
   if (e.key === "ArrowDown") return "next";
   if (e.key === "ArrowUp") return "prev";
   return null;
+}
+
+/**
+ * The reload chord: Cmd+Shift+R on macOS, Ctrl+Shift+R elsewhere. On macOS
+ * under Tauri the native menu owns it; elsewhere (no menu) the keymap does.
+ */
+export function resolveReloadShortcut(e: KeyLike, isMac: boolean): boolean {
+  const chord = isMac
+    ? e.metaKey && !e.ctrlKey && e.shiftKey && !e.altKey
+    : e.ctrlKey && !e.metaKey && e.shiftKey && !e.altKey;
+  return chord && e.key.toLowerCase() === "r";
 }
 
 type ModeKeyLike = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> &
@@ -137,6 +149,8 @@ export function useWorkspaceKeymap(handlers: {
   closeFile(): void;
   /** Cmd+W repeat of a held key, ignored by the host (refreshes the menu dedupe). */
   noteClose(): void;
+  /** Ctrl+Shift+R where there is no native menu: reloads the window. */
+  reload(): void;
 }): void {
   const { terminalFocused } = useTerminalSessions();
 
@@ -149,6 +163,14 @@ export function useWorkspaceKeymap(handlers: {
     // active file tab; it does nothing otherwise.
     const isClose = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w";
     if (isClose) e.preventDefault();
+    // The native menu owns the chord on macOS under Tauri; the webview's own
+    // hard reload (dev:web) is the same thing, so it is taken here too.
+    if (!(IS_MAC && isTauri()) && resolveReloadShortcut(e, IS_MAC)) {
+      e.preventDefault();
+      e.stopPropagation();
+      handlers.reload();
+      return;
+    }
     if (dialogOpen()) return;
     // Before the terminal shortcuts: Ctrl+Cmd+1 also reads as Cmd+1 there.
     const mode = resolveModeShortcut(e, IS_MAC);

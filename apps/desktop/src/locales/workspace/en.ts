@@ -17,6 +17,7 @@ const en = {
   "leave.unsavedOne": "1 file tab has unsaved changes.",
   "leave.unsavedOther": "{0} file tabs have unsaved changes.",
   "leave.discardReload": "Discard changes and reload",
+  "menu.reloadWindow": "Reload Window",
   "tabTitleNth": "{0} ({1})",
   "task.listEmpty": "No worktree listed",
   "task.registryError": "Tasks could not be read: {0}",

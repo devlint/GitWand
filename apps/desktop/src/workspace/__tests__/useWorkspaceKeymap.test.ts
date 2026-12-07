@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
-import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, foreignTextFieldFocused, resolveModeShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, foreignTextFieldFocused, resolveModeShortcut, resolveReloadShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
 import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
@@ -24,6 +24,22 @@ describe("resolveTaskShortcut", () => {
     expect(resolveTaskShortcut({ key: "ArrowDown", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: true, ctrlKey: false, shiftKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: false, ctrlKey: false, shiftKey: false }, true)).toBeNull();
+  });
+});
+
+describe("resolveReloadShortcut", () => {
+  const k = (o: object) => ({ key: "R", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o });
+  it("is Cmd+Shift+R on macOS and Ctrl+Shift+R elsewhere", () => {
+    expect(resolveReloadShortcut(k({ metaKey: true, shiftKey: true }), true)).toBe(true);
+    expect(resolveReloadShortcut(k({ key: "r", metaKey: true, shiftKey: true }), true)).toBe(true);
+    expect(resolveReloadShortcut(k({ ctrlKey: true, shiftKey: true }), false)).toBe(true);
+  });
+  it("refuses Alt, a missing Shift and the other platform's modifier", () => {
+    expect(resolveReloadShortcut(k({ metaKey: true, shiftKey: true, altKey: true }), true)).toBe(false);
+    expect(resolveReloadShortcut(k({ metaKey: true }), true)).toBe(false);
+    expect(resolveReloadShortcut(k({ ctrlKey: true, shiftKey: true }), true)).toBe(false);
+    expect(resolveReloadShortcut(k({ metaKey: true, shiftKey: true }), false)).toBe(false);
+    expect(resolveReloadShortcut(k({ ctrlKey: true, shiftKey: true, key: "T" }), false)).toBe(false);
   });
 });
 
@@ -228,7 +244,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn() };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn() };
 
   function mount() {
     host = document.createElement("div");
