@@ -169,6 +169,17 @@ describe("activity feed", () => {
     feed.markRead("nope");
     env.advance(FEED_WRITE_DEBOUNCE_MS);
     expect(env.setItem).not.toHaveBeenCalled();
+
+    // A non-empty feed that is entirely read is a no-op too.
+    const rec = feed.record(n());
+    feed.markAllRead();
+    env.advance(FEED_WRITE_DEBOUNCE_MS);
+    env.setItem.mockClear();
+    feed.markAllRead();
+    feed.markRead(rec.id);
+    feed.markTaskRead("/r/a");
+    env.advance(FEED_WRITE_DEBOUNCE_MS);
+    expect(env.setItem).not.toHaveBeenCalled();
   });
 
   it("record itself keeps at most 500 entries", () => {

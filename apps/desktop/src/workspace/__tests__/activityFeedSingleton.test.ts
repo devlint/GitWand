@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useActivityFeed, __resetActivityFeedForTests, FEED_KEY } from "../activityFeed";
 
 const n = { kind: "blocked" as const, repoPath: "/r", taskPath: "/r/a", title: "t", body: "b" };
@@ -24,14 +24,33 @@ describe("useActivityFeed singleton", () => {
     expect(stored.entries).toHaveLength(1);
   });
 
-  it("a reset drops the old pagehide listener and the instance", () => {
-    const first = useActivityFeed();
+  it("a reset removes the old pagehide listener", () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    useActivityFeed();
+    const handler = add.mock.calls.find((c) => c[0] === "pagehide")?.[1];
+    expect(handler).toBeTypeOf("function");
     __resetActivityFeedForTests();
-    const second = useActivityFeed();
-    expect(second).not.toBe(first);
-    first.record(n);
-    window.dispatchEvent(new Event("pagehide"));
-    // Only the new instance's (empty) feed is written, not the first one's entry.
-    expect(JSON.parse(window.localStorage.getItem(FEED_KEY) ?? "null").entries).toEqual([]);
+    expect(remove).toHaveBeenCalledWith("pagehide", handler);
+    add.mockRestore();
+    remove.mockRestore();
+  });
+
+  it("falls back to memory when localStorage access throws", () => {
+    const desc = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() { throw new DOMException("blocked", "SecurityError"); },
+    });
+    try {
+      let feed!: ReturnType<typeof useActivityFeed>;
+      expect(() => { feed = useActivityFeed(); }).not.toThrow();
+      expect(() => feed.record(n)).not.toThrow();
+      expect(feed.entries.value).toHaveLength(1);
+      expect(() => window.dispatchEvent(new Event("pagehide"))).not.toThrow();
+    } finally {
+      if (desc) Object.defineProperty(window, "localStorage", desc);
+      else delete (window as unknown as Record<string, unknown>).localStorage;
+    }
   });
 });
