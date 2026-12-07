@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { agentStateOf, otherOperation, isDirty, updateRefusal } from "../integrationRefusal";
 import type { AgentStatus } from "../../utils/agentStatus";
+import type { TerminalTab } from "../../composables/useTerminalSessions";
+import type { GitStatus } from "../../utils/backend";
 
-const tab = (alive: boolean, status: AgentStatus, agentSeen: "claude" | null) => ({ alive, status, agentSeen });
+const tab = (alive: boolean, status: AgentStatus, agentSeen: TerminalTab["agentSeen"]) => ({ alive, status, agentSeen });
 
 describe("agentStateOf", () => {
   it("working for a live working tab", () => {
@@ -45,8 +47,15 @@ describe("isDirty", () => {
   it("staged only", () => expect(isDirty({ staged: [f], unstaged: [], conflicted: [] })).toBe(true));
   it("unstaged only", () => expect(isDirty({ staged: [], unstaged: [f], conflicted: [] })).toBe(true));
   it("conflicted only", () => expect(isDirty({ staged: [], unstaged: [], conflicted: ["a"] })).toBe(true));
-  it("untracked only is clean", () =>
-    expect(isDirty({ staged: [], unstaged: [], conflicted: [], untracked: ["u"] } as never)).toBe(false));
+  it("untracked only is clean", () => {
+    const status: Pick<GitStatus, "staged" | "unstaged" | "untracked" | "conflicted"> = {
+      staged: [],
+      unstaged: [],
+      untracked: ["u"],
+      conflicted: [],
+    };
+    expect(isDirty(status)).toBe(false);
+  });
   it("clean", () => expect(isDirty({ staged: [], unstaged: [], conflicted: [] })).toBe(false));
 });
 
