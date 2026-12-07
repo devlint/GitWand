@@ -326,7 +326,13 @@ export function buildResolvedContent(
   return buildPartialContent(original, result.resolutions, shouldApply);
 }
 
-export function useGitWand(opts: { rememberFolders?: boolean } = {}) {
+export function useGitWand(
+  opts: {
+    rememberFolders?: boolean;
+    /** false: saveAllFiles takes no Time Machine snapshot (the caller already took its own). */
+    snapshotOnSave?: boolean;
+  } = {},
+) {
   const { addToHistory } = useFolderHistory();
 
   const files = ref<ConflictFile[]>([]);
@@ -1242,11 +1248,13 @@ export async function fetchUsers() {
     // The label is stored in the snapshot's commit message, so it stays in
     // English like the Rust-side labels and like git's own reflog subjects.
     // The UI localises the `kind`, not this string.
-    await useSnapshots().capture(
-      folderPath.value,
-      "resolution",
-      `Apply resolutions to ${files.value.length} file(s)`,
-    );
+    if (opts.snapshotOnSave !== false) {
+      await useSnapshots().capture(
+        folderPath.value,
+        "resolution",
+        `Apply resolutions to ${files.value.length} file(s)`,
+      );
+    }
 
     const failures: Array<{ index: number; path: string; err: unknown }> = [];
     await Promise.all(

@@ -107,6 +107,7 @@ const on = {
         <MergeEditor
           :file="current"
           :cwd="cwd"
+          :memory-offer="false"
           @resolve="on.resolve"
           @resolve-hunk="on.resolveHunk"
           @resolve-hunk-custom="on.resolveHunkCustom"

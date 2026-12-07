@@ -33,6 +33,7 @@ const fakes = vi.hoisted(() => ({
   },
   residualHost: null as null | { refresh(): Promise<void> },
   editorEmit: null as null | ((event: string, ...args: unknown[]) => void),
+  sessionOpts: null as null | Record<string, unknown>,
   session: null as null | { files: { value: unknown[] }; selectFile: ReturnType<typeof import("vitest").vi.fn> },
 }));
 
@@ -93,7 +94,8 @@ vi.mock("../useResidual", async () => {
 vi.mock("../../composables/useGitWand", async () => {
   const { ref, computed } = await import("vue");
   return {
-    useGitWand: () => {
+    useGitWand: (opts: Record<string, unknown>) => {
+      fakes.sessionOpts = opts;
       const files = ref<Array<{ path: string }>>([]);
       const selected = ref<string | null>(null);
       fakes.session = { files, selectFile: vi.fn((p: string) => void (selected.value = p)) };
@@ -244,11 +246,30 @@ describe("IntegrationMode — step 1", () => {
     expect(updateButton()!.disabled).toBe(false);
   });
 
-  it("up to date disables Update", async () => {
+  it("behind 0 with a remote plan: Update stays enabled and pressing it runs the updater (it fetches first)", async () => {
     await mount();
     await setState(snapshot({}, { behind: 0 }), { kind: "up-to-date" });
+    expect(updateButton()!.disabled).toBe(false);
+    fakes.updater!.update.mockResolvedValue({ kind: "up-to-date" } satisfies UpdateResult);
+    updateButton()!.click();
+    await settle();
+    expect(fakes.updater!.update).toHaveBeenCalledWith(expect.objectContaining({ plan: PLAN }));
+    expect(text()).toContain(tw("integration.alreadyUpToDate"));
+  });
+
+  it("behind 0 with a local plan: nothing can change by pressing, Update stays disabled", async () => {
+    await mount();
+    await setState(
+      snapshot({ target: { ref: "develop", source: "default-branch" }, plan: { ref: "develop", fetchRemote: null } }, { behind: 0, localBranch: true }),
+      { kind: "up-to-date" },
+    );
     expect(text()).toContain(tw("integration.upToDate"));
-    expect(updateButton()!.disabled).toBe(true);
+    expect(button(tw("integration.update", "develop"))!.disabled).toBe(true);
+  });
+
+  it("the conflict session saves without its own snapshot", async () => {
+    await mount();
+    expect(fakes.sessionOpts).toEqual(expect.objectContaining({ rememberFolders: false, snapshotOnSave: false }));
   });
 
   it("an agent working: the click shows the refusal, no update", async () => {

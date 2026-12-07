@@ -12,6 +12,7 @@ import type { ConflictFile } from "../../composables/useGitWand";
 const editor = vi.hoisted(() => ({
   file: null as { path: string } | null,
   cwd: null as string | null,
+  memoryOffer: undefined as boolean | undefined,
   emit: null as ((event: string, ...args: unknown[]) => void) | null,
 }));
 
@@ -21,7 +22,7 @@ vi.mock("../../components/MergeEditor.vue", async () => {
     // A module namespace for defineAsyncComponent, which reads `__esModule` off it.
     __esModule: true,
     default: defineComponent({
-      props: { file: Object, cwd: String },
+      props: { file: Object, cwd: String, memoryOffer: { type: Boolean, default: true } },
       emits: [
         "resolve", "resolveHunk", "resolveHunkCustom", "resolveFileBulk", "applyFileMemory", "automationDone",
         "resolveTreeConflict", "reconstructConflict", "keepWorkingTree", "openExternally",
@@ -30,6 +31,7 @@ vi.mock("../../components/MergeEditor.vue", async () => {
         return () => {
           editor.file = p.file as { path: string };
           editor.cwd = p.cwd ?? null;
+          editor.memoryOffer = p.memoryOffer;
           editor.emit = emit as (event: string, ...args: unknown[]) => void;
           return h("div", { class: "stub-merge-editor", "data-path": (p.file as { path: string }).path });
         };
@@ -122,6 +124,8 @@ describe("IntegrationResidual", () => {
     expect(q(".ir__file[aria-current='true'] .ir__path")?.textContent).toBe("a.ts");
     expect(q(".stub-merge-editor")?.dataset.path).toBe("a.ts");
     expect(editor.cwd).toBe("/task");
+    // The resolution memory is out of this view: no "remember this?" after a manual choice.
+    expect(editor.memoryOffer).toBe(false);
   });
 
   it("shows the selected file, and a click selects another", async () => {

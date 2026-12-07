@@ -53,7 +53,7 @@ const shown = toRef(props, "shown");
 
 // ── The pieces: one conflict session per mounted mode, shared by the update
 // (its apply) and the residual (the decisions after it).
-const session = useGitWand({ rememberFolders: false });
+const session = useGitWand({ rememberFolders: false, snapshotOnSave: false });
 const updater = createTaskUpdate(() => props.taskPath, backendTaskUpdateDeps(session));
 // useIntegrationState takes the watcher as it is at call time: this always-open
 // pass-through follows the prop (it may arrive after mount, or change). Gating
@@ -371,7 +371,7 @@ defineExpose({
             <button
               type="button"
               class="btn btn--primary btn--sm im__update"
-              :disabled="updater.running.value || upToDate"
+              :disabled="updater.running.value || (upToDate && !snapshot.plan.fetchRemote)"
               @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(false); }"
             >{{ tw("integration.update", snapshot.plan.ref) }}</button>
           </div>
