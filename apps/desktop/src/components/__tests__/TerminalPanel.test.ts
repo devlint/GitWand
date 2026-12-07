@@ -39,6 +39,7 @@ import { vTooltip } from "../../directives/tooltip";
 import { useTerminalSessions, simulateChunkForTab, __resetForTests } from "../../composables/useTerminalSessions";
 import { routeOutput, openSession, __resetOutputForTests } from "../../composables/terminalOutput";
 import { useSettings } from "../../composables/useSettings";
+import { onStatusChange, type StatusChange } from "../../composables/useAgentStatus";
 import { terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
 
 const REPO = "/repo";
@@ -138,6 +139,27 @@ describe("TerminalPanel", () => {
     routeOutput(tab.id, "hello");
     paint();
     expect(hosts()[0].textContent).toContain("hello");
+  });
+
+  it("replayed output answers nothing; its title and OSC 7501 changes are flagged as replayed", async () => {
+    const changes: StatusChange[] = [];
+    const off = onStatusChange((c) => changes.push(c));
+    try {
+      mountPanel();
+      const tab = await openSession(REPO, REPO, "claude");
+      await settle();
+      routeOutput(tab.id, "\x1b[c\x1b]0;⠂ Working on it\x07\x1b]7501;state=blocked:app=codex\x07", true);
+      expect(terminalWrite).not.toHaveBeenCalled();
+      expect(tab.status).toBe("blocked");
+      expect(changes.map((c) => [c.source, c.replay])).toEqual([["title", true], ["osc", true]]);
+      await settle();
+      expect(terminalWrite).not.toHaveBeenCalled();
+      routeOutput(tab.id, "\x1b[c");
+      await settle();
+      expect(vi.mocked(terminalWrite).mock.calls.map((c) => c[1])).toEqual(["\x1b[?62;22c"]);
+    } finally {
+      off();
+    }
   });
 
   it("keeps output written before the terminal mounted", async () => {

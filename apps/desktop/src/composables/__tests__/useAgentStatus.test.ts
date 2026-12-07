@@ -69,8 +69,15 @@ describe("useAgentStatus", () => {
     applyOscToTab("/r", tab.id, { state: "working", id: "" }, 2000);
     expect(changes).toHaveLength(2);
     expect("replay" in changes[1]).toBe(false);
-    applyTitleToTab("/r", tab.id, "✳ Claude Code", true);
-    for (const c of changes.slice(2)) expect(c.replay).toBe(true);
+  });
+
+  it("a status change caused by a replayed title says so", async () => {
+    // A fresh tab: no OSC claim and no hook, so the title decides the status.
+    const fresh = await s.openTab("/r", "/r", () => {}, { spawn: async () => 60 });
+    changes.length = 0;
+    applyTitleToTab("/r", fresh.id, "⠂ Working on it", true);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ tab: fresh, source: "title", replay: true });
   });
 
   it("noteAnswered turns a blocked tab to working without an event", () => {

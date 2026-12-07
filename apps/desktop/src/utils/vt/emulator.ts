@@ -230,7 +230,10 @@ export class VtEmulator {
   private oscBuf = "";
   /** The current OSC string was longer than the buffer and got cut. */
   private oscOverflow = false;
-  /** Above 0 while a replayed write runs (a callback may write again). */
+  /**
+   * Above 0 while a replayed write runs (a callback may write again). A live
+   * write made from a callback during a replayed write is muted too; no caller does that.
+   */
   private replayDepth = 0;
 
   private readonly opts: VtOptions;
