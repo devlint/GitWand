@@ -319,6 +319,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   stack_status: { route: "/api/stack-status" },
   stack_unset: { route: "/api/stack-unset" },
   task_archive: { route: "/api/task-archive" },
+  git_ahead_behind: { route: "/api/git-ahead-behind" },
   task_changes: { route: "/api/task-changes" },
   task_dismiss_pr: { route: "/api/task-dismiss-pr" },
   task_file_diff: { route: "/api/task-file-diff" },
