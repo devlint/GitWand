@@ -844,3 +844,63 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
     ...(header.binary ? { binary: true } : {}),
   };
 }
+
+// ── git_ahead_behind ────────────────────────────────────────────────────────
+
+/** Rust `valid_ref`: not empty, not option-like, no control character. */
+const validRef = (r) => r !== "" && !r.startsWith("-") && !/[\u0000-\u001f\u007f-\u009f]/.test(r);
+
+/** Rust `counts`: `[behind, ahead]` of the ref against `HEAD`. */
+function standingCounts(root, oid, headOid) {
+  const num = (t) => {
+    if (!/^\d+$/.test(t ?? "")) throw new Error(`unexpected rev-list output: ${JSON.stringify(t ?? "")}`);
+    return Number(t);
+  };
+  if (headOid === null) {
+    const out = gitOk(root, ["rev-list", "--count", oid]);
+    if (out === null) throw new Error("git rev-list failed");
+    return [num(out.trim()), 0];
+  }
+  const out = gitOk(root, ["rev-list", "--left-right", "--count", `${oid}...${headOid}`]);
+  if (out === null) throw new Error("git rev-list failed");
+  const [behind, ahead] = out.split(/\s+/);
+  return [num(behind), num(ahead)];
+}
+
+/** Rust `remote_of_tracking`: the configured remote whose `<name>/` prefixes the ref, longest first. */
+function remoteOfTracking(root, ref) {
+  if (!refExists(root, `refs/remotes/${ref}`)) return null;
+  const names = (gitOk(root, ["remote"]) ?? "")
+    .split("\n")
+    .map((n) => n.trim())
+    .filter((n) => n !== "")
+    .sort((a, b) => b.length - a.length);
+  return names.find((n) => ref.startsWith(`${n}/`)) ?? null;
+}
+
+/**
+ * Mirror of `git_ahead_behind`: a ref's standing against the task's `HEAD`.
+ * A branch wins over a same-named tag; an unborn `HEAD` counts behind only.
+ */
+export function devGitAheadBehind(cwd, ref, deps) {
+  const root = canonicalCwd(cwd, deps);
+  ref = String(ref ?? "");
+  if (!validRef(ref)) throw invalid("invalid ref");
+  const full = `refs/heads/${ref}`;
+  const localBranch = refExists(root, full);
+  const oid = commitOf(root, localBranch ? full : ref);
+  if (oid === null) throw new Error(`unknown ref: ${ref}`);
+  const headOid = commitOf(root, "HEAD");
+  const [behind, ahead] = standingCounts(root, oid, headOid);
+  let upstream = null;
+  let remote;
+  if (localBranch) {
+    const configured = gitOk(root, ["config", "--get", `branch.${ref}.remote`]);
+    remote = configured === null || configured === "." ? null : configured;
+    const spec = `${ref}@{upstream}`;
+    if (commitOf(root, spec) !== null) upstream = gitOk(root, ["rev-parse", "--abbrev-ref", spec]);
+  } else {
+    remote = remoteOfTracking(root, ref);
+  }
+  return { oid, headOid, ahead, behind, localBranch, upstream, remote };
+}
