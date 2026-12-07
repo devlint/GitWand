@@ -239,17 +239,27 @@ watch(
 );
 const filesPaths = computed(() => taskPaths.value.filter((p) => filesSeen.value.has(p)));
 const integrationPaths = computed(() => taskPaths.value.filter((p) => integrationSeen.value.has(p)));
-/** The task at `path`, first listing (a worktree listed under two repositories): its repository and branch. */
+/**
+ * The task at `path`. The selected task is the one picked, in the repository it
+ * was picked under (a worktree listed under two repositories: the one the rest
+ * of the shell uses, `selected.repoPath`); another is its first listing.
+ */
 function taskAt(path: string): Task | undefined {
+  if (selected.value?.path === path) return selected.value;
   for (const g of groups.value) {
     const found = g.tasks.find((t) => t.path === path);
     if (found) return found;
   }
   return undefined;
 }
+/** The repository the task's PR is asked of. */
 function taskRepoOf(path: string): string {
   return taskAt(path)?.repoPath ?? path;
 }
+/**
+ * The task's branch, the PR's head. `""` when the task is not listed or its
+ * worktree is detached: `usePrStanding` reads `""` as "no PR" and asks nothing.
+ */
 function taskBranchOf(path: string): string {
   return taskAt(path)?.branch ?? "";
 }
