@@ -326,7 +326,7 @@ export function buildResolvedContent(
   return buildPartialContent(original, result.resolutions, shouldApply);
 }
 
-export function useGitWand() {
+export function useGitWand(opts: { rememberFolders?: boolean } = {}) {
   const { addToHistory } = useFolderHistory();
 
   const files = ref<ConflictFile[]>([]);
@@ -498,7 +498,7 @@ export function useGitWand() {
 
     try {
       folderPath.value = path;
-      addToHistory(path);
+      if (opts.rememberFolders !== false) addToHistory(path);
       await loadRealFiles(path);
     } catch (err: any) {
       console.error("openPath error:", err);
