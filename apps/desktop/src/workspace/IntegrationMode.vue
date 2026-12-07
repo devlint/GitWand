@@ -129,7 +129,7 @@ const predictionLine = computed(() => {
         p.manual > 0 ? twCount(p.manual, "integration.predictManualOne", "integration.predictManualOther") : "",
       ]);
       const head = twCount(p.files, "integration.predictConflictsOne", "integration.predictConflictsOther");
-      return parts ? `${head} — ${parts}` : head;
+      return parts ? `${head}${tw("integration.sepDash")}${parts}` : head;
     }
   }
   return "";
@@ -148,6 +148,19 @@ watch([() => props.agentState, dirty], () => {
 // A merge in progress shows the residual; what the update said before it is over.
 watch(merging, (on) => {
   if (on) result.value = null;
+});
+// "Updated" / "Already up to date" describe the standing the update left: the
+// first state read after it is the baseline, and they go when `behind` moves from it.
+let resultBehind: number | null | undefined;
+watch(result, () => {
+  resultBehind = undefined;
+});
+watch(snapshot, (s) => {
+  const k = result.value?.kind;
+  if ((k !== "updated" && k !== "up-to-date") || updater.running.value) return;
+  const behind = s?.standing?.behind ?? null;
+  if (resultBehind === undefined) resultBehind = behind;
+  else if (behind !== resultBehind) result.value = null;
 });
 
 async function onUpdate(anyway = false) {
@@ -211,7 +224,35 @@ const resultFailed = computed(() => result.value?.kind === "fetch-failed" || res
 
 const runningLine = computed(() => {
   const remote = snapshot.value?.plan?.fetchRemote;
-  return remote ? tw("integration.fetching", remote) : tw("integration.updating");
+  return updater.stage.value === "fetching" && remote ? tw("integration.fetching", remote) : tw("integration.updating");
+});
+
+// ── Focus: an Update / Update anyway button that had the focus may leave the
+// DOM (the refusal goes, the merge view replaces step 1): the focus then moves
+// to the step's status line, or to the merge view's heading.
+const statusEl = ref<HTMLElement | null>(null);
+const mergeHeadingEl = ref<HTMLElement | null>(null);
+let restoreFocus = false;
+function noteFocus(e: Event) {
+  restoreFocus = document.activeElement === e.currentTarget;
+}
+function focusLost(): boolean {
+  const el = document.activeElement;
+  return !el || el === document.body || !el.isConnected;
+}
+watch(
+  [merging, () => updater.running.value, refusal, result, snapshot],
+  () => {
+    if (!restoreFocus || !props.shown || !focusLost()) return;
+    const target = merging.value ? mergeHeadingEl.value : statusEl.value;
+    if (!target) return;
+    target.focus();
+    restoreFocus = false;
+  },
+  { flush: "post" },
+);
+watch(shown, (on) => {
+  if (!on) restoreFocus = false;
 });
 
 // ── Steps 2 and 3.
@@ -223,9 +264,9 @@ function ciLine(ci: CiRollup): string {
     case "none":
       return tw("integration.ciNone");
     case "failing":
-      return [twCount(ci.failing, "integration.ciFailingOne", "integration.ciFailingOther"), passing(ci.passing)].filter(Boolean).join(" · ");
+      return [twCount(ci.failing, "integration.ciFailingOne", "integration.ciFailingOther"), passing(ci.passing)].filter(Boolean).join(tw("integration.sepDot"));
     case "running":
-      return [twCount(ci.running, "integration.ciRunningOne", "integration.ciRunningOther"), passing(ci.passing)].filter(Boolean).join(" · ");
+      return [twCount(ci.running, "integration.ciRunningOne", "integration.ciRunningOther"), passing(ci.passing)].filter(Boolean).join(tw("integration.sepDot"));
     case "passing":
       return passing(ci.passing) || tw("integration.ciNone");
   }
@@ -269,7 +310,7 @@ defineExpose({
         <p v-else-if="snapshot.ownTarget" class="im__muted">{{ tw("integration.ownTarget") }}</p>
         <p v-else-if="otherOp" class="im__muted">{{ tw("integration.otherOp", tw(`integration.op.${otherOp}`)) }}</p>
         <template v-else-if="merging">
-          <p class="im__line">{{ tw("integration.mergeInProgress") }}</p>
+          <h3 ref="mergeHeadingEl" class="im__line im__subhead" tabindex="-1">{{ tw("integration.mergeInProgress") }}</h3>
           <IntegrationResidual
             :files="session.files.value"
             :selected="session.selectedFile.value?.path ?? null"
@@ -294,19 +335,27 @@ defineExpose({
         </template>
         <template v-else-if="snapshot.plan">
           <p v-if="predictionLine" class="im__line">{{ predictionLine }}</p>
-          <p v-if="refusalLine" class="im__line im__refusal" role="status">
-            {{ refusalLine }}
-            <button v-if="refusal?.kind === 'agent-unknown'" type="button" class="btn btn--ghost btn--sm" @click="onUpdate(true)">{{ tw("integration.updateAnyway") }}</button>
-            <button v-if="refusal?.kind === 'dirty'" type="button" class="btn btn--ghost btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
-          </p>
-          <p v-if="updater.running.value" class="im__line im__muted" role="status">{{ runningLine }}</p>
-          <p v-else-if="resultLine" class="im__line" :class="{ im__alert: resultFailed }" :role="resultFailed ? 'alert' : 'status'">{{ resultLine }}</p>
+          <!-- Where the focus goes when the button that had it leaves (tabindex -1: not a tab stop). -->
+          <div ref="statusEl" class="im__status" tabindex="-1">
+            <p v-if="refusalLine" class="im__line im__refusal" role="status">
+              {{ refusalLine }}
+              <button
+                v-if="refusal?.kind === 'agent-unknown'"
+                type="button"
+                class="btn btn--ghost btn--sm"
+                @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(true); }"
+              >{{ tw("integration.updateAnyway") }}</button>
+              <button v-if="refusal?.kind === 'dirty'" type="button" class="btn btn--ghost btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
+            </p>
+            <p v-if="updater.running.value" class="im__line im__muted" role="status">{{ runningLine }}</p>
+            <p v-else-if="resultLine" class="im__line" :class="{ im__alert: resultFailed }" :role="resultFailed ? 'alert' : 'status'">{{ resultLine }}</p>
+          </div>
           <div>
             <button
               type="button"
               class="btn btn--primary btn--sm im__update"
               :disabled="updater.running.value || upToDate"
-              @click="onUpdate(false)"
+              @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(false); }"
             >{{ tw("integration.update", snapshot.plan.ref) }}</button>
           </div>
         </template>
@@ -338,7 +387,7 @@ defineExpose({
         <span class="im__value">
           <template v-if="standing.kind === 'pr' && standing.ci">
             <span :class="{ im__fail: standing.ci.kind === 'failing' }">{{ ciLine(standing.ci) }}</span>
-            <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="openLink(`${standing.url}/checks`)">↗</button>
+            <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="openLink(`${standing.url}/checks`)">↗</button>
           </template>
           <template v-else-if="standing.kind === 'pr' || standing.kind === 'loading'">{{ tw("integration.loading") }}</template>
           <template v-else>{{ tw("integration.ciNone") }}</template>
@@ -360,6 +409,9 @@ defineExpose({
 .im__value { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--color-text-muted); }
 .im__step-body { display: flex; flex-direction: column; gap: var(--space-2); padding-left: calc(1.5em + var(--space-2)); min-height: 0; flex: 1; }
 .im__line { margin: 0; font-size: 12px; color: var(--color-text); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.im__subhead { font-weight: 600; }
+.im__subhead:focus-visible, .im__status:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.im__status { display: flex; flex-direction: column; gap: var(--space-2); }
 .im__muted { margin: 0; font-size: 12px; color: var(--color-text-muted); }
 .im__alert { margin: 0; font-size: 12px; color: var(--color-danger); }
 .im__fail { color: var(--color-danger); }

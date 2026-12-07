@@ -294,6 +294,10 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.ciRunningOne": "{0} en curso",
   "integration.ciRunningOther": "{0} en curso",
   "integration.loading": "Cargando…",
+  "integration.openChecks": "Abrir las comprobaciones en GitHub",
+  "integration.finishBlocked": "Resuelve todos los conflictos para terminar el merge.",
+  "integration.sepDot": " · ",
+  "integration.sepDash": " — ",
 };
 
 export default dict;

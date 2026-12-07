@@ -363,6 +363,43 @@ describe("createTaskUpdate on real repos", () => {
     expect(git(f.task, "rev-parse", "HEAD^2")).toBe(parent);
   });
 
+  it("stage: fetching during the fetch, updating after it, null once settled", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "task work\n", "task work");
+    push(f.other, "g.txt", "one\n", "upstream one");
+    const { deps } = realDeps();
+    const seen: Array<string | null> = [];
+    let u: ReturnType<typeof createTaskUpdate>;
+    u = createTaskUpdate(() => f.task, {
+      ...deps,
+      fetch: (cwd, remote) => (seen.push(`fetch:${u.stage.value}`), deps.fetch(cwd, remote)),
+      merge: (cwd, r) => (seen.push(`merge:${u.stage.value}`), deps.merge(cwd, r)),
+    });
+    expect(u.stage.value).toBeNull();
+    const out = await u.update({ plan: ORIGIN_MAIN, ...go });
+    expect(out.kind).toBe("updated");
+    expect(seen).toEqual(["fetch:fetching", "merge:updating"]);
+    expect(u.stage.value).toBeNull();
+  });
+
+  it("stage: updating at once with nothing to fetch", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    git(f.main, "branch", "parent", "main");
+    git(f.main, "checkout", "-q", "parent");
+    commit(f.main, "p.txt", "parent work\n", "parent work");
+    commit(f.task, "t.txt", "task work\n", "task work");
+    const { deps } = realDeps();
+    const seen: Array<string | null> = [];
+    let u: ReturnType<typeof createTaskUpdate>;
+    u = createTaskUpdate(() => f.task, {
+      ...deps,
+      standing: (cwd, r) => (seen.push(`standing:${u.stage.value}`), deps.standing(cwd, r)),
+    });
+    await u.update({ plan: { ref: "parent", fetchRemote: null }, ...go });
+    expect(seen[0]).toBe("standing:updating");
+    expect(u.stage.value).toBeNull();
+  });
+
   it("disposed mid-update runs no further step", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
     const f = fixture();
     commit(f.task, "t.txt", "task work\n", "task work");

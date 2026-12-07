@@ -22,6 +22,7 @@ const fakes = vi.hoisted(() => ({
   updater: null as null | {
     update: ReturnType<typeof import("vitest").vi.fn>;
     running: { value: boolean };
+    stage: { value: "fetching" | "updating" | null };
     dispose: ReturnType<typeof import("vitest").vi.fn>;
   },
   residual: null as null | Record<string, unknown> & {
@@ -31,6 +32,7 @@ const fakes = vi.hoisted(() => ({
     unreadable: { value: string | null };
   },
   residualHost: null as null | { refresh(): Promise<void> },
+  editorEmit: null as null | ((event: string, ...args: unknown[]) => void),
   session: null as null | { files: { value: unknown[] }; selectFile: ReturnType<typeof import("vitest").vi.fn> },
 }));
 
@@ -54,7 +56,7 @@ vi.mock("../useTaskUpdate", async () => {
   const { ref } = await import("vue");
   return {
     createTaskUpdate: () => {
-      fakes.updater = { update: vi.fn(), running: ref(false), dispose: vi.fn() };
+      fakes.updater = { update: vi.fn(), running: ref(false), stage: ref(null), dispose: vi.fn() };
       return fakes.updater;
     },
     backendTaskUpdateDeps: () => ({}),
@@ -110,7 +112,11 @@ vi.mock("../../components/MergeEditor.vue", async () => {
     __esModule: true,
     default: defineComponent({
       props: { file: Object, cwd: String },
-      setup: (p) => () => h("div", { class: "stub-merge-editor", "data-path": (p.file as { path: string }).path }),
+      emits: ["applyFileMemory", "resolve", "openExternally"],
+      setup: (p, { emit }) => () => {
+        fakes.editorEmit = emit as (event: string, ...args: unknown[]) => void;
+        return h("div", { class: "stub-merge-editor", "data-path": (p.file as { path: string }).path });
+      },
     }),
   };
 });
@@ -152,7 +158,8 @@ let emitted: Array<[string, ...unknown[]]> = [];
 async function settle(rounds = 10) {
   for (let i = 0; i < rounds; i++) {
     await nextTick();
-    await new Promise((r) => setTimeout(r, 1));
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(1);
+    else await new Promise((r) => setTimeout(r, 1));
   }
 }
 
@@ -198,6 +205,7 @@ beforeEach(() => {
   vi.mocked(gitRemoteInfo).mockReset().mockResolvedValue({ provider: "github" } as never);
 });
 afterEach(() => {
+  vi.useRealTimers();
   app?.unmount();
   app = null;
   host?.remove();
@@ -283,6 +291,7 @@ describe("IntegrationMode — step 1", () => {
     let done!: (r: UpdateResult) => void;
     fakes.updater!.update.mockImplementation(() => {
       fakes.updater!.running.value = true;
+      fakes.updater!.stage.value = "fetching";
       return new Promise<UpdateResult>((r) => (done = r));
     });
     updateButton()!.click();
@@ -290,7 +299,12 @@ describe("IntegrationMode — step 1", () => {
     expect(updateButton()!.disabled).toBe(true);
     expect(text()).toContain(tw("integration.fetching", "origin"));
     expect(fakes.stateOpts!.suspended.value).toBe(true);
+    fakes.updater!.stage.value = "updating";
+    await settle();
+    expect(text()).not.toContain(tw("integration.fetching", "origin"));
+    expect(text()).toContain(tw("integration.updating"));
     fakes.updater!.running.value = false;
+    fakes.updater!.stage.value = null;
     done({ kind: "updated", commits: 12, resolvedFiles: 0 });
     await settle();
     expect(text()).toContain(twCount(12, "integration.updatedOne", "integration.updatedOther"));
@@ -313,6 +327,60 @@ describe("IntegrationMode — step 1", () => {
     await settle();
     expect(text()).toContain(twCount(1, "integration.updatedOne", "integration.updatedOther"));
     expect(text()).toContain(twCount(2, "integration.resolvedOne", "integration.resolvedOther"));
+  });
+});
+
+describe("IntegrationMode — step 1, follow-ups", () => {
+  it("the prediction's parts follow its separator key", async () => {
+    await mount();
+    await setState(snapshot(), { kind: "conflicts", files: 3, auto: 2, manual: 1, estimate: 5 });
+    const head = twCount(3, "integration.predictConflictsOne", "integration.predictConflictsOther");
+    expect(text()).toContain(`${head}${tw("integration.sepDash")}`);
+  });
+
+  it("an Updated result goes when the standing moves afterwards", async () => {
+    await mount();
+    await setState(snapshot());
+    fakes.updater!.update.mockResolvedValue({ kind: "updated", commits: 12, resolvedFiles: 0 } satisfies UpdateResult);
+    updateButton()!.click();
+    await settle();
+    const line = twCount(12, "integration.updatedOne", "integration.updatedOther");
+    expect(text()).toContain(line);
+    await setState(snapshot({}, { behind: 0 }), { kind: "up-to-date" });
+    expect(text()).toContain(line); // the update itself brought the task to 0
+    await setState(snapshot({}, { behind: 3 }));
+    expect(text()).not.toContain(line);
+  });
+
+  it("the focus moves to the status line when Update anyway leaves", async () => {
+    await mount({ agentState: "unknown" });
+    await setState(snapshot());
+    fakes.updater!.update.mockResolvedValue({ kind: "up-to-date" } satisfies UpdateResult);
+    updateButton()!.click();
+    await settle();
+    const anyway = button(tw("integration.updateAnyway"))!;
+    anyway.focus();
+    anyway.click();
+    await settle();
+    expect(button(tw("integration.updateAnyway"))).toBeUndefined();
+    expect(document.activeElement).toBe(host.querySelector(".im__status"));
+  });
+
+  it("the focus moves to the merge view's heading when it replaces Update", async () => {
+    await mount();
+    await setState(snapshot());
+    fakes.updater!.update.mockResolvedValue({ kind: "residual", files: ["a.ts"], hunks: 1 } satisfies UpdateResult);
+    const b = updateButton()!;
+    b.focus();
+    b.click();
+    await settle();
+    await setState(
+      snapshot({
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "feat", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    expect(document.activeElement?.textContent).toBe(tw("integration.mergeInProgress"));
   });
 });
 
@@ -362,6 +430,23 @@ describe("IntegrationMode — the residual", () => {
     expect(fakes.state!.refresh).toHaveBeenCalled();
   });
 
+  it("wires the editor's and the residual view's events to the residual", async () => {
+    await mount();
+    fakes.session!.files.value = [{ path: "a.ts", result: { stats: { totalConflicts: 1 } } }];
+    await setState(merging([]));
+    const entry = { id: "m" };
+    fakes.editorEmit!("applyFileMemory", "a.ts", entry);
+    expect(fakes.residual!.applyMemory).toHaveBeenCalledWith("a.ts", entry);
+    fakes.editorEmit!("resolve", "a.ts");
+    expect(fakes.residual!.acceptProposal).toHaveBeenCalledWith("a.ts");
+    fakes.editorEmit!("openExternally", "a.ts");
+    expect(emitted).toContainEqual(["open-in-editor", "a.ts"]);
+    button(tw("integration.finish"))!.click();
+    expect(fakes.residual!.finish).toHaveBeenCalled();
+    button(tw("integration.abort"))!.click();
+    expect(fakes.residual!.abort).toHaveBeenCalled();
+  });
+
   it("shows the residual's error and its unreadable files", async () => {
     await mount();
     await setState(merging(["a.ts"]));
@@ -396,14 +481,41 @@ describe("IntegrationMode — steps 2 and 3", () => {
     ]);
     await mount();
     expect(text()).toContain(tw("integration.prOpen", 412));
-    const ci = `${twCount(1, "integration.ciFailingOne", "integration.ciFailingOther")} · ${twCount(7, "integration.ciPassingOne", "integration.ciPassingOther")}`;
+    const ci = `${twCount(1, "integration.ciFailingOne", "integration.ciFailingOther")}${tw("integration.sepDot")}${twCount(7, "integration.ciPassingOne", "integration.ciPassingOther")}`;
     expect(text()).toContain(ci);
-    const links = [...host.querySelectorAll(`button[aria-label="${tw("integration.openOnForge")}"]`)] as HTMLButtonElement[];
-    expect(links).toHaveLength(2);
-    links[0].click();
-    links[1].click();
+    expect(text()).toContain("1 failing · 7 passing");
+    const prLink = host.querySelector(`button[aria-label="${tw("integration.openOnForge")}"]`) as HTMLButtonElement;
+    const ciLink = host.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement;
+    expect(host.querySelectorAll(`button[aria-label="${tw("integration.openOnForge")}"]`)).toHaveLength(1);
+    prLink.click();
+    ciLink.click();
     expect(openExternalUrl).toHaveBeenNthCalledWith(1, PR_URL);
     expect(openExternalUrl).toHaveBeenNthCalledWith(2, `${PR_URL}/checks`);
+  });
+
+  it("unmount stops the PR poll", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount();
+    expect(ghBranchPr).toHaveBeenCalledTimes(2); // open, then merged
+    app!.unmount();
+    app = null;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(ghBranchPr).toHaveBeenCalledTimes(2);
+  });
+
+  it("hidden stops the poll; shown again reads at once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await mount();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(ghBranchPr).toHaveBeenCalledTimes(4); // the 60 s poll ran once
+    hostProps.shown = false;
+    await settle();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(ghBranchPr).toHaveBeenCalledTimes(4);
+    hostProps.shown = true;
+    await settle();
+    expect(ghBranchPr).toHaveBeenCalledTimes(6);
   });
 
   it("hidden: no PR lookup", async () => {

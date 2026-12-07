@@ -301,6 +301,10 @@ const en = {
   "integration.ciRunningOne": "{0} running",
   "integration.ciRunningOther": "{0} running",
   "integration.loading": "Loading…",
+  "integration.openChecks": "Open checks on GitHub",
+  "integration.finishBlocked": "Resolve every conflict to finish the merge.",
+  "integration.sepDot": " · ",
+  "integration.sepDash": " — ",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

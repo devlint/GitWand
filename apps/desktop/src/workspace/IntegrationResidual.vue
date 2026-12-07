@@ -9,7 +9,7 @@
  * set). While `busy` every action is disabled and the editor's events are
  * dropped. MergeEditor is lazy: its chunk loads only when a residual is shown.
  */
-import { computed, defineAsyncComponent, watch } from "vue";
+import { computed, defineAsyncComponent, useId, watch } from "vue";
 import type { ConflictFile } from "../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../composables/useResolutionMemory";
 import { tw, twCount } from "../utils/workspaceStrings";
@@ -56,6 +56,8 @@ watch(
   { immediate: true },
 );
 
+const finishHintId = useId();
+
 const hunksLeft = (f: ConflictFile) => f.result?.stats?.totalConflicts ?? 0;
 
 /** The editor's events, dropped while an action runs. */
@@ -101,6 +103,7 @@ const on = {
         </ul>
       </div>
       <fieldset v-if="current" class="ir__editor" :disabled="busy">
+        <legend class="ir__sr">{{ tw("integration.conflictedFiles") }}</legend>
         <MergeEditor
           :file="current"
           :cwd="cwd"
@@ -119,8 +122,15 @@ const on = {
     <p v-if="error" class="ir__alert" role="alert">{{ error }}</p>
     <p v-if="unreadable" class="ir__alert" role="alert">{{ unreadable }}</p>
     <div class="ir__actions">
-      <button type="button" class="btn btn--primary btn--sm" :disabled="!canFinish || busy" @click="emit('finish')">{{ tw("integration.finish") }}</button>
+      <button
+        type="button"
+        class="btn btn--primary btn--sm"
+        :disabled="!canFinish || busy"
+        :aria-describedby="canFinish ? undefined : finishHintId"
+        @click="emit('finish')"
+      >{{ tw("integration.finish") }}</button>
       <button type="button" class="btn btn--ghost btn--sm" :disabled="busy" @click="emit('abort')">{{ tw("integration.abort") }}</button>
+      <span v-if="!canFinish" :id="finishHintId" class="ir__hint">{{ tw("integration.finishBlocked") }}</span>
     </div>
   </div>
 </template>
@@ -140,5 +150,7 @@ const on = {
 .ir__left { color: var(--color-text-muted); font-size: var(--font-size-xs); }
 .ir__editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; }
 .ir__alert { margin: 0; font-size: 12px; color: var(--color-danger); }
-.ir__actions { display: flex; gap: var(--space-2); }
+.ir__actions { display: flex; align-items: center; gap: var(--space-2); }
+.ir__hint { font-size: 12px; color: var(--color-text-muted); }
+.ir__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

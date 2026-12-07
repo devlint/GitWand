@@ -143,6 +143,18 @@ describe("IntegrationResidual", () => {
     expect(events).toContainEqual(["finish"]);
   });
 
+  it("Finish disabled says why, through aria-describedby; the editor's fieldset has a legend", async () => {
+    await mount();
+    const finish = button(tw("integration.finish"))!;
+    const hint = document.getElementById(finish.getAttribute("aria-describedby") ?? "none");
+    expect(hint?.textContent).toBe(tw("integration.finishBlocked"));
+    expect(q(".ir__editor legend")?.textContent).toBe(tw("integration.conflictedFiles"));
+    props.canFinish = true;
+    await settle();
+    expect(finish.hasAttribute("aria-describedby")).toBe(false);
+    expect(host.textContent).not.toContain(tw("integration.finishBlocked"));
+  });
+
   it("Abort emits abort", async () => {
     await mount();
     button(tw("integration.abort"))!.click();

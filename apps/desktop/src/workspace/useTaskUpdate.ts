@@ -81,6 +81,8 @@ interface UpdateInput {
  */
 export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
   const running = ref(false);
+  /** What the running update is doing: fetching the target's remote, then updating (refusals checked, merge, engine). */
+  const stage = ref<"fetching" | "updating" | null>(null);
   let closed = false;
   let inflight: Promise<UpdateResult> | null = null;
 
@@ -112,6 +114,7 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
     if (refusal) return { kind: "refused", refusal };
 
     if (plan.fetchRemote) {
+      stage.value = "fetching";
       let fetched: { success: boolean; message: string };
       try {
         fetched = await d.fetch(cwd, plan.fetchRemote);
@@ -128,6 +131,7 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
       }
     }
 
+    stage.value = "updating";
     // What the fetch brought, not what was predicted before it.
     const standing = await d.standing(cwd, plan.ref);
     if (standing.behind === 0) return { kind: "up-to-date" };
@@ -178,6 +182,7 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
     } finally {
       inflight = null;
       running.value = false;
+      stage.value = null;
     }
   }
 
@@ -193,7 +198,7 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
     closed = true;
   }
 
-  return { update, running, dispose };
+  return { update, running, stage, dispose };
 }
 
 /** The backend wrappers, as App.vue wires the classic apply (`App.vue` "Apply from preview"). */
