@@ -234,6 +234,8 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.abortMessage": "La tâche revient à son état d'avant la mise à jour. L'instantané pris avant elle reste dans la Time Machine.",
   "integration.abortConfirm": "Abandonner le merge",
   "integration.saveFailed": "Impossible d'enregistrer {0} : {1}",
+  "integration.finishFailed": "Impossible de terminer le merge : {0}",
+  "integration.abortFailed": "Impossible d'abandonner le merge : {0}",
 };
 
 export default dict;

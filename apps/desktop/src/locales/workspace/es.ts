@@ -234,6 +234,8 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.abortMessage": "La tarea vuelve a como estaba antes de la actualización. La instantánea tomada antes sigue en la Time Machine.",
   "integration.abortConfirm": "Abortar merge",
   "integration.saveFailed": "No se pudo guardar {0}: {1}",
+  "integration.finishFailed": "No se pudo terminar el merge: {0}",
+  "integration.abortFailed": "No se pudo abortar el merge: {0}",
 };
 
 export default dict;

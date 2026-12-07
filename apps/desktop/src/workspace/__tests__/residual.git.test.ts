@@ -88,6 +88,7 @@ function worktreeSession(): ResidualSession & { cwd: () => string } {
   };
   const session = {
     files,
+    error: ref<string | null>(null),
     cwd: () => cwd,
     async openPath(path: string) {
       cwd = path;

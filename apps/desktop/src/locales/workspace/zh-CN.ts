@@ -234,6 +234,8 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.abortMessage": "任务将回到更新前的状态。更新前拍摄的快照仍保留在 Time Machine 中。",
   "integration.abortConfirm": "中止合并",
   "integration.saveFailed": "无法保存 {0}：{1}",
+  "integration.finishFailed": "无法完成合并：{0}",
+  "integration.abortFailed": "无法中止合并：{0}",
 };
 
 export default dict;

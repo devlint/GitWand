@@ -18,6 +18,7 @@ export type ResidualSession = Pick<
   ReturnType<typeof useGitWand>,
   | "files" | "openPath" | "resolveHunkManual" | "resolveHunkCustom" | "resolveFile" | "resolveFileBulk"
   | "resolveTreeConflictFile" | "resolveByStaging" | "reconstructAndResolve" | "applyMemoryToFile" | "saveFile" | "reset" | "selectFile"
+  | "error"
 >;
 
 export interface ResidualDeps {
@@ -58,7 +59,11 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     const file = session.files.value.find((f) => f.path === p);
     if (!file || file.markerless || file.tree || file.loadError) return;
     if (file.result.stats.totalConflicts > 0) return;
+    // saveFile never throws: a failed write only lands in the session's `error`. Staging
+    // after it would stage what is on disk, git's markers.
+    session.error.value = null;
     await session.saveFile(p);
+    if (session.error.value !== null) throw new Error(session.error.value);
     await deps.stage(path(), [p]);
     await deps.refresh();
   }
@@ -108,12 +113,12 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
   }
 
   // ─── Finish / Abort ────────────────────────────────────
-  async function settleOperation(job: () => Promise<void>): Promise<void> {
+  async function settleOperation(job: () => Promise<void>, failed: "integration.finishFailed" | "integration.abortFailed"): Promise<void> {
     error.value = null;
     try {
       await job();
     } catch (e) {
-      error.value = message(e);
+      error.value = tw(failed, message(e));
     }
     try {
       await deps.refresh();
@@ -123,7 +128,7 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
   }
 
   function finish(): Promise<void> {
-    return track(() => settleOperation(() => deps.operation(path(), "continue")));
+    return track(() => settleOperation(() => deps.operation(path(), "continue"), "integration.finishFailed"));
   }
 
   async function abort(): Promise<void> {
@@ -138,7 +143,7 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
       settleOperation(async () => {
         await deps.operation(path(), "abort");
         session.reset();
-      }),
+      }, "integration.abortFailed"),
     );
   }
 

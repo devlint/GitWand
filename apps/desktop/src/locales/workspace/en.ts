@@ -241,6 +241,8 @@ const en = {
   "integration.abortMessage": "The task goes back to where it was before the update. The snapshot taken before it stays in the Time Machine.",
   "integration.abortConfirm": "Abort merge",
   "integration.saveFailed": "Could not save {0}: {1}",
+  "integration.finishFailed": "Could not finish the merge: {0}",
+  "integration.abortFailed": "Could not abort the merge: {0}",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

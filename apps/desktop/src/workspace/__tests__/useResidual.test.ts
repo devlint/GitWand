@@ -28,6 +28,7 @@ function fakeSession(initial: ConflictFile[], calls: string[]) {
   };
   const session = {
     files,
+    error: ref<string | null>(null),
     openPath: vi.fn(async (cwd: string) => {
       calls.push(`open:${cwd}`);
     }),
@@ -235,8 +236,40 @@ describe("createResidual", () => {
     const { residual, deps, calls } = setup([]);
     deps.operation.mockRejectedValueOnce(new Error("Committing is not possible because you have unmerged files."));
     await expect(residual.finish()).resolves.toBeUndefined();
-    expect(residual.error.value).toBe("Committing is not possible because you have unmerged files.");
+    expect(residual.error.value).toBe(
+      tw("integration.finishFailed", "Committing is not possible because you have unmerged files."),
+    );
     expect(calls).toEqual(["refresh"]);
+  });
+
+  it("a failed save stages nothing and sets error", async () => {
+    const { residual, session, deps, calls } = setup([file("a.ts", 1)]);
+    session.error.value = "stale error from an earlier save";
+    session.saveFile.mockImplementationOnce(async (p: string) => {
+      calls.push(`save:${p}`);
+      session.error.value = "Erreur sauvegarde: EACCES";
+    });
+    await expect(residual.resolveHunk("a.ts", 0, "theirs")).resolves.toBeUndefined();
+    expect(deps.stage).not.toHaveBeenCalled();
+    expect(deps.refresh).not.toHaveBeenCalled();
+    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "Erreur sauvegarde: EACCES"));
+  });
+
+  it("a stale session error does not block a save that succeeds", async () => {
+    const { residual, session, deps } = setup([file("a.ts", 1)]);
+    session.error.value = "stale error from an earlier save";
+    await residual.resolveHunk("a.ts", 0, "theirs");
+    expect(deps.stage).toHaveBeenCalledWith(CWD, ["a.ts"]);
+    expect(residual.error.value).toBeNull();
+  });
+
+  it("a failing abort sets error with git's message; the session is kept", async () => {
+    const { residual, deps, session, calls } = setup([file("a.ts", 1)]);
+    deps.operation.mockRejectedValueOnce(new Error("fatal: There is no merge to abort"));
+    await residual.abort();
+    expect(residual.error.value).toBe(tw("integration.abortFailed", "fatal: There is no merge to abort"));
+    expect(session.reset).not.toHaveBeenCalled();
+    expect(calls).toEqual(["confirm", "refresh"]);
   });
 
   it("keep working tree, tree choice: the session stages, then refresh", async () => {
