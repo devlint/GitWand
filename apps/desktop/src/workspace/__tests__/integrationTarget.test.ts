@@ -63,6 +63,11 @@ describe("isOwnTarget", () => {
   it("is true when the target source is upstream", () => {
     expect(isOwnTarget({ ref: "origin/fix", source: "upstream" }, { branch: "fix", upstream: "origin/fix" }, plan)).toBe(true);
   });
+  it("is true on the upstream source alone", () => {
+    expect(
+      isOwnTarget({ ref: "origin/other", source: "upstream" }, { branch: "fix", upstream: "origin/fix" }, { ref: "origin/other", fetchRemote: "origin" }),
+    ).toBe(true);
+  });
   it("is true when the target is the task's branch", () => {
     expect(isOwnTarget({ ref: "fix", source: "created-from" }, { branch: "fix", upstream: null }, plan)).toBe(true);
   });
