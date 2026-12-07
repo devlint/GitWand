@@ -40,7 +40,8 @@ fn valid_ref(r: &str) -> bool {
 /// `(behind, ahead)` of the ref against `HEAD`.
 fn counts(root: &Path, oid: &str, head_oid: Option<&str>) -> Result<(u32, u32), String> {
     let Some(head) = head_oid else {
-        let out = git_ok(root, &["rev-list", "--count", oid])?.unwrap_or_default();
+        let out = git_ok(root, &["rev-list", "--count", oid])?
+            .ok_or_else(|| "git rev-list failed".to_string())?;
         return Ok((count(&out)?, 0));
     };
     let range = format!("{oid}...{head}");
@@ -81,12 +82,13 @@ pub(crate) fn ref_standing_at(root: &Path, r#ref: &str) -> Result<RefStanding, S
     if !valid_ref(r#ref) {
         return Err("invalid ref".to_string());
     }
-    let oid = commit_of(root, r#ref)?.ok_or_else(|| format!("unknown ref: {}", r#ref))?;
-    let head_oid = commit_of(root, "HEAD")?;
-    let (behind, ahead) = counts(root, &oid, head_oid.as_deref())?;
-
+    // A branch wins over a same-named tag, so `oid` agrees with `local_branch`.
     let full = format!("refs/heads/{}", r#ref);
     let local_branch = ref_exists(root, &full)?;
+    let rev = if local_branch { full.as_str() } else { r#ref };
+    let oid = commit_of(root, rev)?.ok_or_else(|| format!("unknown ref: {}", r#ref))?;
+    let head_oid = commit_of(root, "HEAD")?;
+    let (behind, ahead) = counts(root, &oid, head_oid.as_deref())?;
     let (upstream, remote) = if local_branch {
         let key = format!("branch.{}.remote", r#ref);
         let remote = git_try(root, &["config", "--get", &key])?
@@ -254,6 +256,23 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn branch_wins_over_same_named_tag() {
+        let repo = TempRepo::new();
+        let first = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["branch", "dup"]);
+        repo.git(&["tag", "dup"]);
+        repo.commit("m1", "x", "m1");
+        repo.git(&["checkout", "-q", "dup"]);
+        repo.commit("d1", "x", "d1");
+        let branch_oid = repo.git(&["rev-parse", "refs/heads/dup"]);
+        repo.git(&["checkout", "-q", "main"]);
+        let s = ref_standing_at(&repo.path, "dup").unwrap();
+        assert!(s.local_branch);
+        assert_eq!(s.oid, branch_oid);
+        assert_ne!(s.oid, first);
     }
 
     #[test]

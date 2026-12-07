@@ -4,7 +4,10 @@
 use crate::git::repo_lock;
 use crate::types::GitDiff;
 use crate::worktree::changes::{
-    self, diff::task_file_diff_at, standing::ref_standing_at, standing::RefStanding, TaskChanges,
+    self,
+    diff::task_file_diff_at,
+    standing::{ref_standing_at, RefStanding},
+    TaskChanges,
 };
 use std::path::PathBuf;
 
