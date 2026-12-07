@@ -12,7 +12,7 @@ vi.mock("../../utils/backend", () => ({
 import { useTerminalSessions, __resetForTests, simulateChunkForTab, onTabRemoved } from "../useTerminalSessions";
 import { terminalAttach, terminalClose, terminalOpen } from "../../utils/backend";
 import type { TerminalSessionInfo } from "../../utils/backend";
-import { TERMINAL_TABS_KEY, readRecord } from "../../utils/terminalTabRecord";
+import { TERMINAL_TABS_KEY, type TabRecord } from "../../utils/terminalTabRecord";
 
 describe("useTerminalSessions", () => {
   beforeEach(() => {
@@ -428,6 +428,7 @@ describe("useTerminalSessions — tab state changes are reactive", () => {
 
 describe("useTerminalSessions — restore and the tab record", () => {
   let store: Map<string, string>;
+  let readRecord: () => TabRecord | null;
   const flush = () => new Promise<void>((r) => setTimeout(r, 0));
   const info = (id: number, kind = "shell", cwd = "/t"): TerminalSessionInfo =>
     ({ id, cwd, kind, alive: true, exitCode: null, cols: 80, rows: 24 });
@@ -436,6 +437,7 @@ describe("useTerminalSessions — restore and the tab record", () => {
     __resetForTests();
     vi.clearAllMocks();
     store = new Map();
+    readRecord = () => JSON.parse(store.get(TERMINAL_TABS_KEY) ?? "null") as TabRecord | null;
     vi.stubGlobal("sessionStorage", {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
@@ -576,5 +578,66 @@ describe("useTerminalSessions — restore and the tab record", () => {
     expect(s.takeUnclaimed(2)?.id).toBe(2);
     expect(s.takeUnclaimed(2)).toBeNull();
     expect(s.unclaimed.value.map((i) => i.id)).toEqual([1]);
+  });
+
+  it("a failed restore keeps the old record; later changes write", async () => {
+    store.set(TERMINAL_TABS_KEY, "old");
+    const s = useTerminalSessions();
+    s.beginRestore(Promise.reject(new Error("down")));
+    await s.whenRestored();
+    await flush();
+    expect(s.restored.value).toBe(true);
+    expect(store.get(TERMINAL_TABS_KEY)).toBe("old");
+    await s.openTab("/r", "/r", () => {});
+    await flush();
+    expect(readRecord()?.scopes[0].tabs[0].sessionId).toBe(42);
+  });
+
+  it("after restore, openTab lists its tab in the same tick: a dispose right after closes it", async () => {
+    const s = useTerminalSessions();
+    s.beginRestore(Promise.resolve());
+    await s.whenRestored();
+    const opening = s.openTab("/r", "/r", () => {});
+    expect(s.tabsFor("/r")).toHaveLength(1);
+    await s.disposeScope("/r");
+    await opening;
+    expect(terminalClose).toHaveBeenCalledWith(42);
+    expect(s.tabsFor("/r")).toEqual([]);
+  });
+
+  it("a dispose while openTab waits for the restore cancels it: nothing spawns", async () => {
+    const s = useTerminalSessions();
+    let settle!: () => void;
+    s.beginRestore(new Promise<void>((r) => (settle = r)));
+    const exits: Array<number | null> = [];
+    const a = s.openTab("/r", "/r", () => {}, { onExit: (c) => exits.push(c) });
+    const b = s.openTab("/q", "/wt/x", () => {});
+    const c = s.openTab("/k", "/k", () => {});
+    const d = s.openTab("/z", "/z", () => {});
+    await s.disposeScope("/r");
+    await s.disposeCwd("/wt");
+    settle();
+    const [ta, tb] = await Promise.all([a, b]);
+    expect(ta).toMatchObject({ alive: false, sessionId: -1, status: "exited" });
+    expect(tb.alive).toBe(false);
+    expect(exits).toEqual([null]);
+    expect(s.tabsFor("/r")).toEqual([]);
+    expect(s.tabsFor("/q")).toEqual([]);
+    await c;
+    await d;
+    // Only the two not disposed spawned.
+    expect(terminalOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("disposeAll cancels every openTab waiting for the restore", async () => {
+    const s = useTerminalSessions();
+    let settle!: () => void;
+    s.beginRestore(new Promise<void>((r) => (settle = r)));
+    const a = s.openTab("/r", "/r", () => {});
+    await s.disposeAll();
+    settle();
+    expect((await a).alive).toBe(false);
+    expect(terminalOpen).not.toHaveBeenCalled();
+    expect(s.tabsFor("/r")).toEqual([]);
   });
 });

@@ -1,14 +1,7 @@
-import { worktreeRunHook, type TerminalSessionInfo } from "../utils/backend";
-import { typeForKind } from "../utils/terminalTabRecord";
+import { worktreeRunHook } from "../utils/backend";
 import { t } from "./useI18n";
 import { useSettings } from "./useSettings";
-import {
-  useTerminalSessions,
-  onTabRemoved,
-  defaultTabTitle,
-  type TerminalTab,
-  type TerminalTabType,
-} from "./useTerminalSessions";
+import { useTerminalSessions, onTabRemoved, type TerminalTab, type TerminalTabType } from "./useTerminalSessions";
 
 /** Output kept per tab while no terminal shows it; the oldest chunks go first. */
 export const MAX_BUFFERED_CHARS = 4 * 1024 * 1024;
@@ -124,57 +117,20 @@ let restoring: Promise<void> | null = null;
 
 /**
  * Puts back the tabs of the page before a window reload, once per page; the
- * planner lives in a lazy chunk. Never rejects: a failed restore just leaves
+ * planner, attachExisting and adoptUnclaimed live in the lazy
+ * composables/terminalRestore.ts. Never rejects: a failed restore just leaves
  * no tabs.
  */
 export function restoreTerminalSessions(): Promise<void> {
   if (!restoring) {
     const sessions = useTerminalSessions();
-    sessions.beginRestore(
-      import("./terminalRestore")
-        .then((m) => m.runRestore())
-        .catch((err) => console.error("[terminal] restore failed:", err)),
-    );
+    const work = import("./terminalRestore").then((m) => m.runRestore());
+    work.catch((err) => console.error("[terminal] restore failed:", err));
+    // Given the rejecting promise: a failed restore must keep the old record.
+    sessions.beginRestore(work);
     restoring = sessions.whenRestored();
   }
   return restoring;
-}
-
-type TabLook = { type: TerminalTabType; title?: string; titleManual?: boolean; readOnly?: boolean };
-
-/** A tab under `scope` for a session the backend holds; `look` null: from its kind. */
-export function attachExisting(
-  scope: string,
-  info: TerminalSessionInfo,
-  look?: TabLook | null,
-  opts?: { activate?: boolean },
-): Promise<TerminalTab> {
-  const sessions = useTerminalSessions();
-  const l = look ?? (({ type, readOnly }) => ({ type, readOnly, title: defaultTabTitle(type) }))(typeForKind(info.kind));
-  return sessions.attachSession(
-    scope,
-    info,
-    l,
-    (id, chunk, replay) => {
-      routeOutput(id, chunk, replay);
-      // Replayed output changed nothing in the repository since it was seen.
-      if (!replay) sessions.notifyOutput(scope);
-    },
-    opts,
-  );
-}
-
-/** Takes the unclaimed sessions `pick` accepts and lists them under `scope`. */
-export async function adoptUnclaimed(scope: string, pick: (info: TerminalSessionInfo) => boolean): Promise<void> {
-  const sessions = useTerminalSessions();
-  const picked = sessions.unclaimed.value.filter(pick);
-  await Promise.all(
-    picked.map((i) => {
-      const info = sessions.takeUnclaimed(i.id);
-      // A session gone meanwhile leaves no tab (attachSession removes it).
-      return info ? attachExisting(scope, info).catch(() => {}) : undefined;
-    }),
-  );
 }
 
 /** Reset all module-level state. Used in tests only. */

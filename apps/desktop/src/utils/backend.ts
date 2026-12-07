@@ -4262,6 +4262,21 @@ export async function worktreeCreate(
 }
 
 /**
+ * One channel for a terminal session's replay, output and exit: Tauri orders
+ * messages within a channel only.
+ */
+async function terminalChannel(
+  onOutput: (chunk: string) => void,
+  onExit?: (code: number | null) => void,
+  onReplay?: (data: string) => void,
+) {
+  const { Channel } = await import("@tauri-apps/api/core");
+  const channel = new Channel<TerminalEvent>();
+  channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, onExit, onReplay);
+  return channel;
+}
+
+/**
  * v3.13 — run the repository's `setup` hook for a worktree in a PTY, like
  * `terminalOpen`. `hash` is the one the user trusted; the backend refuses if
  * the hooks changed since.
@@ -4275,9 +4290,7 @@ export async function worktreeRunHook(
   onOutput: (chunk: string) => void,
 ): Promise<number> {
   if (isTauri()) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    const channel = new Channel<TerminalEvent>();
-    channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, opts.onExit);
+    const channel = await terminalChannel(onOutput, opts.onExit);
     return tauriInvoke<number>("worktree_run_hook", {
       cwd,
       path,
@@ -4546,10 +4559,7 @@ export async function terminalOpen(
   onOutput: (chunk: string) => void,
 ): Promise<number> {
   if (isTauri()) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    // One channel for output and exit: Tauri orders messages within a channel only.
-    const channel = new Channel<TerminalEvent>();
-    channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, opts.onExit);
+    const channel = await terminalChannel(onOutput, opts.onExit);
     return tauriInvoke<number>("terminal_open", {
       cwd,
       shell: opts.shell ?? null,
@@ -4595,10 +4605,7 @@ export async function terminalAttach(
   onOutput: (chunk: string) => void,
 ): Promise<void> {
   if (isTauri()) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    // One channel for replay, output and exit: Tauri orders messages within a channel only.
-    const channel = new Channel<TerminalEvent>();
-    channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, opts.onExit, opts.onReplay);
+    const channel = await terminalChannel(onOutput, opts.onExit, opts.onReplay);
     await tauriInvoke<void>("terminal_attach", { id, onOutput: channel });
     return;
   }

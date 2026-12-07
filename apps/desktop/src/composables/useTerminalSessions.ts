@@ -133,6 +133,14 @@ const restored = ref(false);
 // Sessions the backend holds that no restored tab claimed.
 const unclaimed = shallowRef<readonly TerminalSessionInfo[]>([]);
 let recordQueued = false;
+// openTab calls waiting for the restore. A dispose meanwhile cancels the ones
+// it covers: they spawn nothing once the restore settles, as if they had been
+// listed and closed.
+const waiting = new Set<{ scope: string; cwd: string; cancelled: boolean }>();
+
+function cancelWaiting(covered: (w: { scope: string; cwd: string }) => boolean): void {
+  for (const w of waiting) if (covered(w)) w.cancelled = true;
+}
 
 /** Writes the tab record once per burst of changes, after restore. */
 function saveRecord(): void {
@@ -205,6 +213,7 @@ export function __resetForTests(): void {
   restored.value = false;
   unclaimed.value = [];
   recordQueued = false;
+  waiting.clear();
 }
 
 export function useTerminalSessions() {
@@ -222,8 +231,6 @@ export function useTerminalSessions() {
     onChunk: (tabId: number, chunk: string) => void,
     opts?: OpenTabOptions,
   ): Promise<TerminalTab> {
-    // A new tab must not take a slot or a session a restored one owns.
-    if (restoreWork) await restoreWork;
     const tabType = opts?.type ?? "shell";
     // Reactive: the PTY callbacks below change hasUnread, alive and sessionId
     // through this very object, and what shows them must update.
@@ -243,6 +250,26 @@ export function useTerminalSessions() {
       agentSeen: tabType === "shell" || tabType === "setup" ? null : tabType,
       hooked: false,
     });
+    // A new tab must not take a slot or a session a restored one owns. Only
+    // while the restore runs: after it, the tab is listed in this very tick,
+    // so a dispose right after the call still finds it.
+    if (restoreWork && !restored.value) {
+      const w = { scope, cwd, cancelled: false };
+      waiting.add(w);
+      try {
+        await restoreWork;
+      } finally {
+        waiting.delete(w);
+      }
+      // Disposed meanwhile: like a tab closed during its spawn (Fix 3), the
+      // caller gets it unlisted and dead, and no session is opened.
+      // onExit too: runHookTab waits for it.
+      if (w.cancelled) {
+        markExited(tab);
+        opts?.onExit?.(null);
+        return tab;
+      }
+    }
     const list = listFor(scope);
     list.push(tab);
     activeByScope.set(scope, tab.id);
@@ -418,12 +445,13 @@ export function useTerminalSessions() {
 
   function beginRestore(work: Promise<unknown>): void {
     restoreWork = work.then(
-      () => {},
-      () => {},
-    ).then(() => {
+      () => true,
+      () => false,
+    ).then((ok) => {
       restored.value = true;
-      // The restored tabs, minus the sessions that were gone.
-      saveRecord();
+      // The restored tabs, minus the sessions that were gone. A failed
+      // restore keeps the old record: a later reload may still use it.
+      if (ok) saveRecord();
     });
   }
 
@@ -450,6 +478,7 @@ export function useTerminalSessions() {
   }
 
   async function disposeScope(scope: string): Promise<void> {
+    cancelWaiting((w) => w.scope === scope);
     const t = debounceTimers.get(scope);
     if (t) { clearTimeout(t); debounceTimers.delete(scope); }
     firstPendingAt.delete(scope);
@@ -482,6 +511,7 @@ export function useTerminalSessions() {
    * tabs' own directory rather than the scope they are listed under.
    */
   async function disposeCwd(root: string): Promise<void> {
+    cancelWaiting((w) => isUnderPath(w.cwd, root));
     const closing: Promise<unknown>[] = [];
     for (const [scope, list] of tabsByScope) {
       // Removed in place: a tab still spawning checks this very array once
@@ -515,6 +545,7 @@ export function useTerminalSessions() {
 
   /** `disposeScope` on every scope that has tabs. */
   async function disposeAll(): Promise<void> {
+    cancelWaiting(() => true);
     const scopes = [...tabsByScope].filter(([, list]) => list.length > 0).map(([scope]) => scope);
     await Promise.all(scopes.map((scope) => disposeScope(scope)));
   }

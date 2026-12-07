@@ -1,7 +1,8 @@
 import type { TerminalTab, TerminalTabType } from "../composables/useTerminalSessions";
 
 // The page's terminal tabs, kept in sessionStorage so a window reload can put
-// them back on the sessions the backend still holds. Main chunk: kept small.
+// them back on the sessions the backend still holds. Main chunk: kept small;
+// reading the record is in the lazy composables/terminalRestore.ts.
 export const TERMINAL_TABS_KEY = "gitwand-terminal-tabs";
 
 export interface SavedTab {
@@ -37,18 +38,9 @@ export function buildRecord(
 }
 
 // Reading `sessionStorage` itself can throw (storage disabled).
-function session(): Storage | null {
+export function session(): Storage | null {
   try {
     return globalThis.sessionStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export function readRecord(storage: Pick<Storage, "getItem"> | null = session()): TabRecord | null {
-  try {
-    const r = JSON.parse(storage?.getItem(TERMINAL_TABS_KEY) ?? "null");
-    return r?.v === 1 && Array.isArray(r.scopes) ? r : null;
   } catch {
     return null;
   }
@@ -62,10 +54,5 @@ export function writeRecord(record: TabRecord, storage: Pick<Storage, "setItem">
   }
 }
 
+/** The session kinds that are agents (the others are shells). */
 export const AGENT_KINDS: readonly string[] = ["claude", "codex", "opencode", "antigravity"];
-
-/** A backend session's kind as a tab: a run-hook `command` is a read-only shell. */
-export function typeForKind(kind: string): { type: TerminalTabType; readOnly: boolean } {
-  if (AGENT_KINDS.includes(kind)) return { type: kind as TerminalTabType, readOnly: false };
-  return { type: "shell", readOnly: kind === "command" };
-}

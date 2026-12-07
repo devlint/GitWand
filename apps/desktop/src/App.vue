@@ -143,8 +143,7 @@ import { useAppMenu } from "./composables/useAppMenu";
 import { useUpdateCheck } from "./composables/useUpdateCheck";
 import { useLogs } from "./composables/useLogs";
 import { useTerminalSessions, resolveTerminalShortcut, dispatchTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
-import { openSession, runHookTab, adoptUnclaimed } from "./composables/terminalOutput";
-import { isUnderPath } from "./utils/paths";
+import { openSession, runHookTab } from "./composables/terminalOutput";
 import { useFileExplorer } from "./composables/useFileExplorer";
 import {
   BRANCH_CREATE_REQUEST_KEY,
@@ -2102,12 +2101,16 @@ const showHelp = ref(false);
 const showTerminal = ref(false);
 const termSessions = useTerminalSessions();
 // Sessions from before a window reload that no saved tab claimed (live or
-// ended) join the repository they run in, once it is open; the others keep
-// running until the window closes.
+// ended) join the innermost open repository they run in, once it is the one
+// shown; the others keep running until the window closes. The adoption code
+// is lazy: most reloads leave nothing unclaimed.
 watch(repoFolderPath, async (repoPath) => {
   if (!repoPath) return;
   await termSessions.whenRestored();
-  await adoptUnclaimed(repoPath, (i) => isUnderPath(i.cwd, repoPath));
+  if (!termSessions.unclaimed.value.length) return;
+  const { adoptUnclaimed, deepestContaining } = await import("./composables/terminalRestore");
+  const roots = repoTabs.value.map((tab) => tab.path);
+  await adoptUnclaimed(repoPath, (i) => deepestContaining(i.cwd, [...roots, repoPath]) === repoPath);
 }, { immediate: true });
 
 // ─── v3.13 worktree setup tabs ───────────────────────────
@@ -2216,6 +2219,9 @@ async function toggleTerminal() {
   // Opening the terminal is a dock switch too: dismiss the File Explorer
   // (opt-out via its own filesHideOnNav setting), same as changing views.
   if (showFiles.value && settings.value.filesHideOnNav) showFiles.value = false;
+  // Restored tabs may still be on their way: do not open a shell beside them.
+  await termSessions.whenRestored();
+  if (!repoFolderPath.value) return;
   if (termSessions.tabsFor(repoFolderPath.value).length === 0) {
     await openTerminalTab();
   } else {

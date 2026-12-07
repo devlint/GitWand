@@ -18,9 +18,9 @@ import {
   runHookTab,
   MAX_BUFFERED_CHARS,
   restoreTerminalSessions,
-  adoptUnclaimed,
   __resetOutputForTests,
 } from "../terminalOutput";
+import { adoptUnclaimed } from "../terminalRestore";
 import { useSettings } from "../useSettings";
 import { terminalAttach, terminalList, terminalOpen, worktreeRunHook } from "../../utils/backend";
 import type { TerminalSessionInfo } from "../../utils/backend";
@@ -292,5 +292,15 @@ describe("terminalOutput — restore after a reload", () => {
     const s = useTerminalSessions();
     expect(s.tabsFor("/x")[0]).toMatchObject({ type: "shell", readOnly: true });
     expect(s.unclaimed.value).toEqual([]);
+  });
+
+  it("a failed restore leaves the old record in place", async () => {
+    vi.mocked(terminalList).mockRejectedValue(new Error("down"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    store.set(TERMINAL_TABS_KEY, "kept");
+    await restoreTerminalSessions();
+    await new Promise((r) => setTimeout(r, 0));
+    err.mockRestore();
+    expect(store.get(TERMINAL_TABS_KEY)).toBe("kept");
   });
 });

@@ -1,11 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  TERMINAL_TABS_KEY,
-  buildRecord,
-  readRecord,
-  writeRecord,
-  typeForKind,
-} from "../terminalTabRecord";
+import { TERMINAL_TABS_KEY, buildRecord, writeRecord } from "../terminalTabRecord";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 
 function tab(id: number, sessionId: number, extra: Partial<TerminalTab> = {}): TerminalTab {
@@ -84,19 +78,7 @@ describe("terminalTabRecord", () => {
     });
   });
 
-  it("readRecord is tolerant", () => {
-    const s = fakeStorage();
-    expect(readRecord(s)).toBeNull();
-    s.map.set(TERMINAL_TABS_KEY, "{");
-    expect(readRecord(s)).toBeNull();
-    s.map.set(TERMINAL_TABS_KEY, '{"v":2}');
-    expect(readRecord(s)).toBeNull();
-    s.map.set(TERMINAL_TABS_KEY, "null");
-    expect(readRecord(s)).toBeNull();
-    expect(readRecord(null)).toBeNull();
-  });
-
-  it("writeRecord / readRecord round-trip", () => {
+  it("writeRecord stores the record as JSON under its key", () => {
     const s = fakeStorage();
     const record = buildRecord(
       new Map([["/a", [tab(1, 10, { type: "codex" })]]]),
@@ -104,22 +86,12 @@ describe("terminalTabRecord", () => {
     );
     writeRecord(record, s);
     expect(s.map.has(TERMINAL_TABS_KEY)).toBe(true);
-    expect(readRecord(s)).toEqual(record);
+    expect(JSON.parse(s.map.get(TERMINAL_TABS_KEY)!)).toEqual(record);
   });
 
   it("writeRecord swallows a failing or absent storage", () => {
     const record = { v: 1 as const, scopes: [] };
     expect(() => writeRecord(record, { setItem: () => { throw new Error("quota"); } })).not.toThrow();
     expect(() => writeRecord(record, null)).not.toThrow();
-  });
-
-  it("typeForKind", () => {
-    expect(typeForKind("shell")).toEqual({ type: "shell", readOnly: false });
-    expect(typeForKind("claude")).toEqual({ type: "claude", readOnly: false });
-    expect(typeForKind("codex")).toEqual({ type: "codex", readOnly: false });
-    expect(typeForKind("opencode")).toEqual({ type: "opencode", readOnly: false });
-    expect(typeForKind("antigravity")).toEqual({ type: "antigravity", readOnly: false });
-    expect(typeForKind("command")).toEqual({ type: "shell", readOnly: true });
-    expect(typeForKind("zsh")).toEqual({ type: "shell", readOnly: false });
   });
 });
