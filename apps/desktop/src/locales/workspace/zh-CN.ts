@@ -236,6 +236,7 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.saveFailed": "无法保存 {0}：{1}",
   "integration.finishFailed": "无法完成合并：{0}",
   "integration.abortFailed": "无法中止合并：{0}",
+  "integration.conflictsUnreadable": "部分冲突文件无法读取：{0}",
 };
 
 export default dict;

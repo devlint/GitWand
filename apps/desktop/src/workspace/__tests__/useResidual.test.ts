@@ -4,7 +4,7 @@
  * fakes (the real git path is `residual.git.test.ts`).
  */
 import { describe, expect, it, vi } from "vitest";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { ConflictFile } from "../../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../../composables/useResolutionMemory";
 import { tw } from "../../utils/workspaceStrings";
@@ -26,8 +26,11 @@ function fakeSession(initial: ConflictFile[], calls: string[]) {
         : f,
     );
   };
+  const selectedPath = ref<string | null>(null);
   const session = {
     files,
+    selectedPath,
+    selectedFile: computed(() => files.value.find((f) => f.path === selectedPath.value) ?? null),
     error: ref<string | null>(null),
     openPath: vi.fn(async (cwd: string) => {
       calls.push(`open:${cwd}`);
@@ -74,6 +77,7 @@ function fakeSession(initial: ConflictFile[], calls: string[]) {
     }),
     selectFile: vi.fn((p: string) => {
       calls.push(`select:${p}`);
+      selectedPath.value = p;
     }),
   };
   return session;
@@ -291,8 +295,97 @@ describe("createResidual", () => {
     session.resolveHunkManual.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
     const p = residual.resolveHunk("a.ts", 0, "ours");
     expect(residual.busy.value).toBe(true);
+    await vi.waitFor(() => expect(session.resolveHunkManual).toHaveBeenCalled());
+    expect(residual.busy.value).toBe(true);
     release();
     await p;
     expect(residual.busy.value).toBe(false);
+  });
+  it("sync converges: a path the session never lists is opened for once, then reported", async () => {
+    const { residual, session } = setup([file("a.ts", 1)]);
+    for (let i = 0; i < 3; i++) await residual.sync(["a.ts", "ghost.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+    expect(residual.error.value).toBe(tw("integration.conflictsUnreadable", "ghost.ts"));
+
+    await residual.sync(["a.ts", "ghost.ts", "new.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
+  });
+
+  it("a re-open keeps the selection", async () => {
+    const { residual, session } = setup([file("a.ts", 1, "a edited"), file("b.ts", 1)]);
+    session.selectedPath.value = "b.ts";
+    session.openPath.mockImplementation(async () => {
+      session.files.value = [file("a.ts", 1, "a from disk"), file("b.ts", 1), file("new.ts", 1)];
+      session.selectedPath.value = "a.ts"; // useGitWand selects the first file it loads
+    });
+    await residual.sync(["a.ts", "b.ts", "new.ts"]);
+    expect(session.selectedFile.value?.path).toBe("b.ts");
+    expect(session.files.value.map((f) => f.content)).toEqual(["a edited", "b.ts content", "new.ts content"]);
+    expect(residual.error.value).toBeNull();
+  });
+
+  it("a failed re-open keeps the files held and reports it", async () => {
+    const { residual, session } = setup([file("a.ts", 1, "a edited")]);
+    const a = session.files.value[0];
+    session.openPath.mockImplementation(async () => {
+      session.error.value = "boom";
+      session.files.value = [];
+    });
+    await residual.sync(["a.ts", "new.ts"]);
+    expect(session.files.value).toEqual([a]);
+    expect(residual.error.value).toBe(tw("integration.conflictsUnreadable", "boom"));
+  });
+
+  it("two decisions: the first save fails, only it is reported, the second stages", async () => {
+    const { residual, session, deps } = setup([file("a.ts", 1), file("b.ts", 1)]);
+    session.saveFile.mockImplementation(async (p: string) => {
+      await new Promise((r) => setTimeout(r, 5));
+      if (p === "a.ts") session.error.value = "Erreur sauvegarde: EACCES";
+    });
+    await Promise.all([residual.resolveHunk("a.ts", 0, "theirs"), residual.resolveHunk("b.ts", 0, "theirs")]);
+    expect(deps.stage).toHaveBeenCalledTimes(1);
+    expect(deps.stage).toHaveBeenCalledWith(CWD, ["b.ts"]);
+    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "Erreur sauvegarde: EACCES"));
+  });
+
+  it("a decision issued during an in-flight sync is applied after it and survives", async () => {
+    const { residual, session } = setup([file("a.ts", 2, "a0")]);
+    let release!: () => void;
+    session.openPath.mockImplementation(async () => {
+      await new Promise<void>((r) => (release = r));
+      session.files.value = [file("a.ts", 2, "from disk"), file("new.ts", 1)];
+    });
+    const syncing = residual.sync(["a.ts", "new.ts"]);
+    const deciding = residual.resolveHunk("a.ts", 0, "ours");
+    await Promise.resolve();
+    expect(session.resolveHunkManual).not.toHaveBeenCalled();
+    release();
+    await Promise.all([syncing, deciding]);
+    expect(session.files.value.find((f) => f.path === "a.ts")?.content).toBe("a0+");
+    expect(session.files.value.find((f) => f.path === "a.ts")?.result.stats.totalConflicts).toBe(1);
+  });
+
+  it("a second finish while one runs does nothing", async () => {
+    const { residual, deps } = setup([]);
+    let release!: () => void;
+    deps.operation.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    const first = residual.finish();
+    const second = residual.finish();
+    await second;
+    await vi.waitFor(() => expect(deps.operation).toHaveBeenCalled());
+    release();
+    await first;
+    expect(deps.operation).toHaveBeenCalledTimes(1);
+  });
+
+  it("finish while an abort is being asked does nothing", async () => {
+    const { residual, deps } = setup([]);
+    let answer!: (ok: boolean) => void;
+    deps.confirm.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)));
+    const aborting = residual.abort();
+    await residual.finish();
+    answer(false);
+    await aborting;
+    expect(deps.operation).not.toHaveBeenCalled();
   });
 });

@@ -243,6 +243,7 @@ const en = {
   "integration.saveFailed": "Could not save {0}: {1}",
   "integration.finishFailed": "Could not finish the merge: {0}",
   "integration.abortFailed": "Could not abort the merge: {0}",
+  "integration.conflictsUnreadable": "Some conflicted files could not be read: {0}",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

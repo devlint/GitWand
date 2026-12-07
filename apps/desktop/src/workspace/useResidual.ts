@@ -18,7 +18,7 @@ export type ResidualSession = Pick<
   ReturnType<typeof useGitWand>,
   | "files" | "openPath" | "resolveHunkManual" | "resolveHunkCustom" | "resolveFile" | "resolveFileBulk"
   | "resolveTreeConflictFile" | "resolveByStaging" | "reconstructAndResolve" | "applyMemoryToFile" | "saveFile" | "reset" | "selectFile"
-  | "error"
+  | "error" | "selectedFile"
 >;
 
 export interface ResidualDeps {
@@ -51,6 +51,22 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
   }
 
   /**
+   * One queue for decisions, sync, Finish and Abort: each job sees what the previous one
+   * left, the `session.error` check after a save reads only that save, and a decision is
+   * never overwritten by a sync putting held files back. `deps.refresh` must not wait for
+   * a `sync` (it would wait for itself).
+   */
+  let queue: Promise<unknown> = Promise.resolve();
+  function serial<T>(job: () => Promise<T>): Promise<T> {
+    const run = queue.then(job, job);
+    queue = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
+  }
+
+  /**
    * A file whose conflicts are all decided is saved, staged, then the state refreshed.
    * A markerless, tree or unreadable file is never saved this way: its content is not
    * what an editor decided (keep / reconstruct / the tree choice settle those).
@@ -68,36 +84,42 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     await deps.refresh();
   }
 
-  /** One file action; errors go to `error`, never to the template. */
+  /**
+   * One file action; errors go to `error`, never to the template. `error` is cleared
+   * when the action is asked for, not when it runs: a queued action that succeeds does
+   * not hide the failure of the one before it.
+   */
   function act(p: string, action: () => Promise<unknown>, after: (p: string) => Promise<void>): Promise<void> {
-    return track(async () => {
-      error.value = null;
-      try {
-        await action();
-        await after(p);
-      } catch (e) {
-        error.value = tw("integration.saveFailed", p, message(e));
-      }
-    });
+    error.value = null;
+    return track(() =>
+      serial(async () => {
+        try {
+          await action();
+          await after(p);
+        } catch (e) {
+          error.value = tw("integration.saveFailed", p, message(e));
+        }
+      }),
+    );
   }
   const decide = (p: string, action: () => Promise<unknown>) => act(p, action, saveIfDecided);
   const refreshAfter = () => deps.refresh();
 
   // ─── git's conflicted set ──────────────────────────────
-  let syncing: Promise<void> = Promise.resolve();
+  /** The conflicted set the session was last opened for: never opened twice for the same one. */
+  let openedFor: string | null = null;
 
   async function follow(conflicted: readonly string[]): Promise<void> {
     const files = session.files;
     if (conflicted.length === 0) {
+      openedFor = null;
       if (files.value.length > 0) session.reset();
       return;
     }
-    const held = new Map(files.value.map((f) => [f.path, f]));
-    if (conflicted.some((p) => !held.has(p))) {
-      await track(() => session.openPath(path()));
-      // The files already held keep their in-memory edits: only the new ones come from disk.
-      if (held.size > 0) files.value = files.value.map((f) => held.get(f.path) ?? f);
-      return;
+    const key = [...conflicted].sort().join("\n");
+    if (conflicted.some((p) => !files.value.some((f) => f.path === p)) && key !== openedFor) {
+      openedFor = key;
+      await track(() => reopen(conflicted));
     }
     const want = new Set(conflicted);
     if (files.value.some((f) => !want.has(f.path))) {
@@ -105,16 +127,45 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     }
   }
 
-  /** One sync at a time: each sees what the previous one left. */
+  /**
+   * Open the session over the worktree. The files already held keep their in-memory
+   * edits (only the new ones come from disk) and the selection stays. A path git reports
+   * that the session still cannot list, or a failed open, is shown in `error`; the same
+   * set is not opened again (see `openedFor`), so an unreadable file cannot loop.
+   */
+  async function reopen(conflicted: readonly string[]): Promise<void> {
+    const files = session.files;
+    const held = new Map(files.value.map((f) => [f.path, f]));
+    const selected = session.selectedFile.value?.path ?? null;
+    session.error.value = null;
+    await session.openPath(path());
+    const failed = session.error.value;
+    if (failed !== null) {
+      if (held.size > 0) files.value = [...held.values()];
+      error.value = tw("integration.conflictsUnreadable", failed);
+    } else if (held.size > 0) {
+      files.value = files.value.map((f) => held.get(f.path) ?? f);
+    }
+    if (selected && files.value.some((f) => f.path === selected)) session.selectFile(selected);
+    if (failed === null) {
+      const missing = conflicted.filter((p) => !files.value.some((f) => f.path === p));
+      if (missing.length > 0) error.value = tw("integration.conflictsUnreadable", missing.join(", "));
+    }
+  }
+
   function sync(conflicted: readonly string[]): Promise<void> {
-    const run = () => follow(conflicted).catch((e) => void (error.value = message(e)));
-    syncing = syncing.then(run, run);
-    return syncing;
+    // `follow` reaches only the session, whose methods do not throw (openPath keeps its
+    // failure in `session.error`): this catch is a last guard, worded as the rest.
+    return serial(() =>
+      follow(conflicted).catch((e) => void (error.value = tw("integration.conflictsUnreadable", message(e)))),
+    );
   }
 
   // ─── Finish / Abort ────────────────────────────────────
+  /** Finish or Abort running (Abort from its question on): a second click does nothing. */
+  let operating = false;
+
   async function settleOperation(job: () => Promise<void>, failed: "integration.finishFailed" | "integration.abortFailed"): Promise<void> {
-    error.value = null;
     try {
       await job();
     } catch (e) {
@@ -123,28 +174,44 @@ export function createResidual(path: () => string, deps: ResidualDeps) {
     try {
       await deps.refresh();
     } catch (e) {
-      error.value ??= message(e);
+      error.value ??= tw(failed, message(e));
     }
   }
 
-  function finish(): Promise<void> {
-    return track(() => settleOperation(() => deps.operation(path(), "continue"), "integration.finishFailed"));
+  async function finish(): Promise<void> {
+    if (operating) return;
+    operating = true;
+    error.value = null;
+    try {
+      await track(() => serial(() => settleOperation(() => deps.operation(path(), "continue"), "integration.finishFailed")));
+    } finally {
+      operating = false;
+    }
   }
 
   async function abort(): Promise<void> {
-    const ok = await deps.confirm({
-      title: tw("integration.abortTitle"),
-      message: tw("integration.abortMessage"),
-      confirmLabel: tw("integration.abortConfirm"),
-      danger: true,
-    });
-    if (!ok) return;
-    await track(() =>
-      settleOperation(async () => {
-        await deps.operation(path(), "abort");
-        session.reset();
-      }, "integration.abortFailed"),
-    );
+    if (operating) return;
+    operating = true;
+    try {
+      const ok = await deps.confirm({
+        title: tw("integration.abortTitle"),
+        message: tw("integration.abortMessage"),
+        confirmLabel: tw("integration.abortConfirm"),
+        danger: true,
+      });
+      if (!ok) return;
+      error.value = null;
+      await track(() =>
+        serial(() =>
+          settleOperation(async () => {
+            await deps.operation(path(), "abort");
+            session.reset();
+          }, "integration.abortFailed"),
+        ),
+      );
+    } finally {
+      operating = false;
+    }
   }
 
   return {

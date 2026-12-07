@@ -7,7 +7,7 @@
  * mocked git layer).
  */
 import { describe, it, expect, afterEach } from "vitest";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,6 +89,7 @@ function worktreeSession(): ResidualSession & { cwd: () => string } {
   const session = {
     files,
     error: ref<string | null>(null),
+    selectedFile: computed(() => null),
     cwd: () => cwd,
     async openPath(path: string) {
       cwd = path;
