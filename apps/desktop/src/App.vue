@@ -143,7 +143,8 @@ import { useAppMenu } from "./composables/useAppMenu";
 import { useUpdateCheck } from "./composables/useUpdateCheck";
 import { useLogs } from "./composables/useLogs";
 import { useTerminalSessions, resolveTerminalShortcut, dispatchTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
-import { openSession, runHookTab } from "./composables/terminalOutput";
+import { openSession, runHookTab, adoptUnclaimed } from "./composables/terminalOutput";
+import { isUnderPath } from "./utils/paths";
 import { useFileExplorer } from "./composables/useFileExplorer";
 import {
   BRANCH_CREATE_REQUEST_KEY,
@@ -2100,6 +2101,14 @@ const showHelp = ref(false);
 // Mounted as a docked panel below the main content when toggled on.
 const showTerminal = ref(false);
 const termSessions = useTerminalSessions();
+// Sessions from before a window reload that no saved tab claimed (live or
+// ended) join the repository they run in, once it is open; the others keep
+// running until the window closes.
+watch(repoFolderPath, async (repoPath) => {
+  if (!repoPath) return;
+  await termSessions.whenRestored();
+  await adoptUnclaimed(repoPath, (i) => isUnderPath(i.cwd, repoPath));
+}, { immediate: true });
 
 // ─── v3.13 worktree setup tabs ───────────────────────────
 // A new worktree's `setup` runs in a read-only tab listed under `repoPath`;

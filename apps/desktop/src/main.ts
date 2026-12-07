@@ -1,6 +1,7 @@
 import App from "./App.vue";
 import { createGitWandApp } from "./bootstrap";
 import { storedInterface } from "./utils/interfaceSwitch";
+import { restoreTerminalSessions } from "./composables/terminalOutput";
 import type { Component } from "vue";
 
 // The GitWand 4 workspace preview is a lazy chunk; a failed load starts classic.
@@ -12,4 +13,6 @@ const root: Component | Promise<Component> =
         (e) => (console.error("[workspace] load failed:", e), App),
       )
     : App;
+// Before any tab opens: a window reload puts back the terminals Rust still holds.
+void restoreTerminalSessions();
 Promise.resolve(root).then((r) => createGitWandApp(r).mount("#app"));

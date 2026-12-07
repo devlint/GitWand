@@ -616,17 +616,21 @@ export const DOMAINS = {
       "utils/focusVisible.ts",
       // Output kept for a tab with no surface mounted, replayed on attach.
       "composables/terminalOutput.ts",
+      // Lazy: puts the tabs back on the backend's sessions after a window reload.
+      "composables/terminalRestore.ts",
       "composables/useAgentStatus.ts",
       "composables/useTerminalSessions.ts",
       "utils/agentPermissions.ts",
       "utils/agentStatus.ts",
       "utils/paths.ts",
       "utils/terminalEvents.ts",
+      // The tab record kept in sessionStorage across a reload.
+      "utils/terminalTabRecord.ts",
       "utils/vt/*.ts",
     ],
     rustModules: ["commands/terminal.rs"],
     tests: {
-      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths.",
+      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalRestore, terminalTabRecord, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths.",
       parity: "none",
       devWeb: "A real PTY session through the dev-server's terminal routes: rendering, input, resize.",
       devWebCannot: "The Rust PTY and its exit events; long sessions and recovery after a freeze, v4.0's largest risk.",
