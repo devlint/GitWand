@@ -71,6 +71,7 @@ export function usePrActivityNotifications(opts: {
       !opts.isOffline()),
     onTick: async () => {
       const repos = opts.repos();
+      // No repository: the sink's memory is not refreshed, harmless (nothing to route).
       if (repos.length === 0) return;
       await refresh(repos);
       const events = diffLaunchpad(allPrs.value);

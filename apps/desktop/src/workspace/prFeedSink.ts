@@ -14,6 +14,7 @@ export function feedKindOf(ev: LaunchpadEvent): FeedKind {
   switch (ev.kind) {
     case "new-pr": return "pr-new";
     case "closed": return "pr-closed";
+    // A ci-flip only ever carries SUCCESS or FAILURE (useLaunchpadNotifications lets nothing else through): not FAILURE means passed.
     case "ci-flip": return ev.detail === "FAILURE" ? "ci-failed" : "ci-passed";
     case "review-requested": return "review-requested";
     case "review-decided": return "review-decided";
