@@ -20,7 +20,7 @@ import { useGitWand } from "../composables/useGitWand";
 import { gitRemoteInfo } from "../utils/backend";
 import { ghBranchPr, ghPrChecks, openExternalUrl } from "../utils/backend-pr";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
-import { isDirty, otherOperation, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
+import { isDetached, isDirty, otherOperation, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
 import { createPrStanding, type CiRollup } from "./usePrStanding";
@@ -72,8 +72,10 @@ const residual = createResidual(
   backendResidualDeps(session, {
     // Another question open, or no provider: not asked means "no".
     confirm: async (o) => (!askConfirm || askConfirmBusy?.() ? false : !!(await askConfirm(o))),
-    // Never waits for `residual.sync` (it runs in the residual's queue: it would wait for itself).
+    // Neither waits for `residual.sync` (it runs in the residual's queue: it would wait for itself).
+    // Finish / Abort move HEAD: the whole state. A decision moves the index and files only.
     refresh: () => state.refresh(),
+    refreshSnapshot: () => state.refreshSnapshot(),
   }),
 );
 
@@ -102,7 +104,7 @@ const canFinish = computed(() => merging.value && snapshot.value!.status.conflic
 // The residual follows git's conflicted set whenever the state is read again
 // during a merge (not while an update runs: it drives the session itself).
 watch(snapshot, (s) => {
-  if (!s || updater.running.value || s.repoState.state !== "merge") return;
+  if (!s || updater.running.value || s.repoState.state !== "merge" || !s.target || s.ownTarget) return;
   void residual.sync(s.status.conflicted);
 });
 
@@ -145,9 +147,11 @@ const dirty = computed(() => (snapshot.value ? isDirty(snapshot.value.status) : 
 watch([() => props.agentState, dirty], () => {
   refusal.value = null;
 });
-// A merge in progress shows the residual; what the update said before it is over.
+// A merge in progress shows the residual: an update's "updated" / "up to date" is over,
+// but a failure that left the merge in progress (a hook refusing the merge commit, say)
+// keeps its reason above it. Once the merge is over, so is everything the update said.
 watch(merging, (on) => {
-  if (on) result.value = null;
+  if (!on || result.value?.kind !== "failed") result.value = null;
 });
 // "Updated" / "Already up to date" hold until the target moves on: once a state
 // read after them says 0 behind, the next one above 0 clears them. A stale read
@@ -170,7 +174,13 @@ async function onUpdate(anyway = false) {
   if (!s?.plan || updater.running.value) return;
   result.value = null;
   // Checked here too (the update checks again from git): a refusal never reaches git.
-  refusal.value = updateRefusal({ state: s.repoState.state, agent: props.agentState, dirty: isDirty(s.status), anyway });
+  refusal.value = updateRefusal({
+    state: s.repoState.state,
+    detached: isDetached(s.status.branch),
+    agent: props.agentState,
+    dirty: isDirty(s.status),
+    anyway,
+  });
   if (refusal.value) return;
   const p = state.prediction.value;
   const out = await updater.update({
@@ -199,6 +209,8 @@ const refusalLine = computed(() => {
       return tw("integration.agentWorking");
     case "dirty":
       return tw("integration.dirty");
+    case "detached":
+      return tw("integration.detached");
     case "operation":
       return tw("integration.otherOp", tw(`integration.op.${r.op}`));
   }
@@ -323,11 +335,14 @@ defineExpose({
       <div class="im__step-body">
         <p v-if="state.error.value" class="im__alert" role="alert">{{ state.error.value }}</p>
         <p v-if="!snapshot" class="im__muted" role="status">{{ tw("integration.loading") }}</p>
+        <!-- A merge with no target, or into the target itself (a conflicted pull): not this mode's to decide. -->
+        <p v-else-if="merging && (!snapshot.target || snapshot.ownTarget)" class="im__muted">{{ tw("integration.mergeElsewhere") }}</p>
         <p v-else-if="!snapshot.target" class="im__muted">{{ tw("integration.noTarget") }}</p>
         <p v-else-if="snapshot.ownTarget" class="im__muted">{{ tw("integration.ownTarget") }}</p>
         <p v-else-if="otherOp" class="im__muted">{{ tw("integration.otherOp", tw(`integration.op.${otherOp}`)) }}</p>
         <template v-else-if="merging">
           <h3 ref="mergeHeadingEl" class="im__line im__subhead" tabindex="-1">{{ tw("integration.mergeInProgress") }}</h3>
+          <p v-if="resultFailed" class="im__line im__alert" role="alert">{{ resultLine }}</p>
           <IntegrationResidual
             :files="session.files.value"
             :selected="session.selectedFile.value?.path ?? null"

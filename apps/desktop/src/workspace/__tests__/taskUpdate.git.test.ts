@@ -142,10 +142,12 @@ function realDeps(session: ConflictSession = engineSession()) {
       const unstaged: Array<{ path: string; status: "modified" }> = [];
       const untracked: string[] = [];
       const unmerged: string[] = [];
-      const parts = git(cwd, "status", "--porcelain=v2", "-z", "--untracked-files=all").split("\0").filter(Boolean);
+      let branch = "";
+      const parts = git(cwd, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all").split("\0").filter(Boolean);
       for (let i = 0; i < parts.length; i++) {
         const l = parts[i];
-        if (l.startsWith("? ")) untracked.push(l.slice(2));
+        if (l.startsWith("# branch.head ")) branch = l.slice("# branch.head ".length);
+        else if (l.startsWith("? ")) untracked.push(l.slice(2));
         else if (l.startsWith("u ")) unmerged.push(l.split(" ").slice(10).join(" "));
         else if (l.startsWith("1 ") || l.startsWith("2 ")) {
           const f = l.split(" ");
@@ -155,7 +157,7 @@ function realDeps(session: ConflictSession = engineSession()) {
           if (f[1][1] !== ".") unstaged.push({ path, status: "modified" });
         }
       }
-      return { staged, unstaged, untracked, conflicted: unmerged };
+      return { branch, staged, unstaged, untracked, conflicted: unmerged };
     },
     merge: async (cwd, r) => {
       const res = runGit(cwd, "merge", r);
@@ -311,6 +313,21 @@ describe("createTaskUpdate on real repos", () => {
 
     expect(out).toEqual({ kind: "refused", refusal: { kind: "operation", op: "rebase" } });
     expect(calls.fetch).toBe(0);
+  });
+
+  it("detached HEAD refused before anything", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    push(f.other, "g.txt", "one\n", "upstream one");
+    git(f.task, "checkout", "-q", "--detach");
+    const before = git(f.task, "rev-parse", "HEAD");
+    const { deps, calls } = realDeps();
+
+    const out = await createTaskUpdate(() => f.task, deps).update({ plan: ORIGIN_MAIN, ...go });
+
+    expect(out).toEqual({ kind: "refused", refusal: { kind: "detached" } });
+    expect(calls.fetch).toBe(0);
+    expect(calls.snapshot).toHaveLength(0);
+    expect(git(f.task, "rev-parse", "HEAD")).toBe(before);
   });
 
   it("fetch failure stops before the snapshot", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {

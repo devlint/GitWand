@@ -8,7 +8,7 @@
 // aborts by itself (the v3.11 apply rules).
 
 import { ref, type Ref } from "vue";
-import type { ApplyPredicate, useGitWand } from "../composables/useGitWand";
+import { NO_CONFLICTED_FILES, type ApplyPredicate, type useGitWand } from "../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../composables/useResolutionMemory";
 import { gitOperationAction, gitStage } from "../utils/backend";
 import { tw } from "../utils/workspaceStrings";
@@ -27,8 +27,10 @@ export interface ResidualDeps {
   operation(cwd: string, action: "continue" | "abort"): Promise<void>;
   applyPredicateFor(path: string): ApplyPredicate | undefined;
   confirm(o: { title: string; message: string; confirmLabel: string; danger: boolean }): Promise<boolean>;
-  /** The state's refresh (useIntegrationState). */
+  /** The whole state read again (useIntegrationState's `refresh`): after Finish / Abort, which move HEAD. */
   refresh(): Promise<void>;
+  /** The snapshot alone (`refreshSnapshot`): after a decision, which moves only the index and the files. */
+  refreshSnapshot(): Promise<void>;
 }
 
 type HunkChoice = "ours" | "theirs" | "both" | "both-theirs-first";
@@ -87,7 +89,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     await session.saveFile(p);
     if (session.error.value !== null) throw new Error(session.error.value);
     await deps.stage(path(), [p]);
-    await deps.refresh();
+    await deps.refreshSnapshot();
   }
 
   /**
@@ -109,7 +111,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     );
   }
   const decide = (p: string, action: () => Promise<unknown>) => act(p, action, saveIfDecided);
-  const refreshAfter = () => deps.refresh();
+  const refreshAfter = () => deps.refreshSnapshot();
 
   // ─── git's conflicted set ──────────────────────────────
   /** The conflicted set the session was last opened for: never opened twice for the same one. */
@@ -146,6 +148,8 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
    * that the session still cannot list, or a failed open, is shown in `unreadable`. A
    * set is not opened again after a successful open (see `openedFor`), so a file the
    * session cannot list does not loop; a failed open is retried after REOPEN_RETRY_MS.
+   * An open that finds no conflicted file (git decided them between the read and the
+   * open) has nothing to show: no message, and the same quiet retry.
    */
   async function reopen(conflicted: readonly string[]): Promise<void> {
     const files = session.files;
@@ -153,6 +157,13 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     const selected = session.selectedFile.value?.path ?? null;
     session.error.value = null;
     await session.openPath(path());
+    if (session.error.value === NO_CONFLICTED_FILES) {
+      session.error.value = null;
+      openFailedAt = now();
+      if (held.size > 0) files.value = [...held.values()];
+      unreadable.value = null;
+      return;
+    }
     const failed = session.error.value;
     if (failed !== null) {
       openFailedAt = now();
@@ -255,7 +266,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
 /** The backend wrappers (the same ones the update uses, `backendTaskUpdateDeps`). */
 export function backendResidualDeps(
   session: ResidualSession,
-  host: Pick<ResidualDeps, "confirm" | "refresh">,
+  host: Pick<ResidualDeps, "confirm" | "refresh" | "refreshSnapshot">,
 ): ResidualDeps {
   return {
     session,
@@ -267,6 +278,7 @@ export function backendResidualDeps(
     applyPredicateFor: selectionPredicate(session.files),
     confirm: host.confirm,
     refresh: host.refresh,
+    refreshSnapshot: host.refreshSnapshot,
   };
 }
 

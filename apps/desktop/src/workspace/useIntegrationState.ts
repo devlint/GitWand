@@ -22,6 +22,7 @@ import { useMergePreview } from "../composables/useMergePreview";
 import { getGitStatus, gitRepoState, type GitStatus, type RepoOperationState } from "../utils/backend";
 import { gitAheadBehind, type RefStanding } from "../utils/backend-integration";
 import { taskChanges, type TaskChanges, type TaskTarget } from "../utils/backend-task-changes";
+import { isDetached } from "./integrationRefusal";
 import { isOwnTarget, mergePlanFor, type MergePlan } from "./integrationTarget";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useWatchedLoad } from "./useTaskChanges";
@@ -74,7 +75,7 @@ export async function readIntegration(
   const branch = status.branch;
   let upstream: string | null = null;
   const decided = target.source === "upstream" || target.ref === branch;
-  if (!decided && branch && branch !== "HEAD") {
+  if (!decided && branch && !isDetached(branch)) {
     try {
       upstream = (await r.standing(path, branch)).upstream;
     } catch {
@@ -149,6 +150,8 @@ export function useIntegrationState(
   error: Readonly<Ref<string | null>>;
   prediction: ShallowRef<Prediction | null>;
   refresh(): Promise<void>;
+  /** The snapshot alone (status, operation, standing): not the target's changed files. */
+  refreshSnapshot(): Promise<void>;
   catchUp(): void;
 } {
   const readers = deps.readers ?? DEFAULT_READERS;
@@ -256,6 +259,7 @@ export function useIntegrationState(
       await changes.refresh();
       await snap.refresh();
     },
+    refreshSnapshot: () => snap.refresh(),
     catchUp: () => gated.catchUp(),
   };
 }

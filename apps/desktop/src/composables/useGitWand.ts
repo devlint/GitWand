@@ -326,6 +326,12 @@ export function buildResolvedContent(
   return buildPartialContent(original, result.resolutions, shouldApply);
 }
 
+/**
+ * What `openPath` leaves in `error` when the folder has no conflicted file. Classic shows
+ * it as is; the workspace residual reads it as "nothing to show" (it is not a failure).
+ */
+export const NO_CONFLICTED_FILES = "Aucun fichier en conflit trouvé dans ce dossier.";
+
 export function useGitWand(
   opts: {
     rememberFolders?: boolean;
@@ -541,7 +547,7 @@ export function useGitWand(
     const allPaths = Array.from(new Set([...conflictedPaths, ...treeConflicts.map(t => t.path)]));
 
     if (allPaths.length === 0) {
-      error.value = "Aucun fichier en conflit trouvé dans ce dossier.";
+      error.value = NO_CONFLICTED_FILES;
       files.value = [];
       return;
     }

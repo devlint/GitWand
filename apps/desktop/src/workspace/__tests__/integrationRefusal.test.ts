@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { agentStateOf, otherOperation, isDirty, updateRefusal } from "../integrationRefusal";
+import { agentStateOf, otherOperation, isDetached, isDirty, updateRefusal } from "../integrationRefusal";
 import type { AgentStatus } from "../../utils/agentStatus";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 import type { GitStatus } from "../../utils/backend";
@@ -59,13 +59,24 @@ describe("isDirty", () => {
   it("clean", () => expect(isDirty({ staged: [], unstaged: [], conflicted: [] })).toBe(false));
 });
 
+describe("isDetached", () => {
+  // libgit2's shorthand (Rust fast path) and porcelain v2's `branch.head` (CLI, dev-server).
+  it.each(["HEAD", "(detached)"])("%s is detached", (b) => expect(isDetached(b)).toBe(true));
+  it.each(["main", "feat/x", ""])("%j is not", (b) => expect(isDetached(b)).toBe(false));
+});
+
 describe("updateRefusal", () => {
-  const base = { state: "clean" as const, agent: null, dirty: false, anyway: false };
+  const base = { state: "clean" as const, detached: false, agent: null, dirty: false, anyway: false };
   it("operation first", () => {
     expect(updateRefusal({ ...base, state: "rebase", agent: "working", dirty: true })).toEqual({
       kind: "operation",
       op: "rebase",
     });
+  });
+  it("detached right after another operation, before the agents and the changes", () => {
+    expect(updateRefusal({ ...base, state: "rebase", detached: true })).toEqual({ kind: "operation", op: "rebase" });
+    expect(updateRefusal({ ...base, detached: true, agent: "working", dirty: true })).toEqual({ kind: "detached" });
+    expect(updateRefusal({ ...base, detached: true, agent: "unknown", anyway: true })).toEqual({ kind: "detached" });
   });
   it("refuses a bisect", () => {
     expect(updateRefusal({ ...base, state: "bisect" })).toEqual({ kind: "operation", op: "bisect" });

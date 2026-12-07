@@ -9,6 +9,7 @@ import type { ConflictFile } from "../../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../../composables/useResolutionMemory";
 import { tw } from "../../utils/workspaceStrings";
 import { createResidual, REOPEN_RETRY_MS, type ResidualSession } from "../useResidual";
+import { NO_CONFLICTED_FILES } from "../../composables/useGitWand";
 
 const CWD = "/repo/task";
 
@@ -104,16 +105,20 @@ function setup(initial: ConflictFile[], over: { confirm?: boolean; stageFails?: 
     refresh: vi.fn(async () => {
       calls.push("refresh");
     }),
+    refreshSnapshot: vi.fn(async () => {
+      calls.push("refresh-snapshot");
+    }),
   };
   const residual = createResidual(() => CWD, deps, { now: over.now ?? (() => 0) });
   return { residual, session, deps, calls, predicate };
 }
 
 describe("createResidual", () => {
-  it("a decided file is saved then staged then refreshed, in that order", async () => {
-    const { residual, calls } = setup([file("a.ts", 1)]);
+  it("a decided file is saved then staged then the snapshot read again, in that order (not the whole state)", async () => {
+    const { residual, calls, deps } = setup([file("a.ts", 1)]);
     await residual.resolveHunk("a.ts", 0, "theirs");
-    expect(calls).toEqual(["hunk:a.ts:0:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh"]);
+    expect(deps.refresh).not.toHaveBeenCalled();
+    expect(calls).toEqual(["hunk:a.ts:0:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh-snapshot"]);
     expect(residual.error.value).toBeNull();
     expect(residual.busy.value).toBe(false);
   });
@@ -123,8 +128,8 @@ describe("createResidual", () => {
     await residual.resolveHunkCustom("a.ts", 0, "x");
     await residual.resolveFileBulk("b.ts", "both");
     expect(calls).toEqual([
-      "custom:a.ts:0:x", "save:a.ts", `stage:${CWD}:a.ts`, "refresh",
-      "bulk:b.ts:both", "save:b.ts", `stage:${CWD}:b.ts`, "refresh",
+      "custom:a.ts:0:x", "save:a.ts", `stage:${CWD}:a.ts`, "refresh-snapshot",
+      "bulk:b.ts:both", "save:b.ts", `stage:${CWD}:b.ts`, "refresh-snapshot",
     ]);
   });
 
@@ -133,7 +138,7 @@ describe("createResidual", () => {
     const entry = { strategy: "theirs" } as ResolutionMemoryEntry;
     await residual.applyMemory("a.ts", entry);
     expect(session.applyMemoryToFile).toHaveBeenCalledWith("a.ts", entry);
-    expect(calls).toEqual(["memory:a.ts:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh"]);
+    expect(calls).toEqual(["memory:a.ts:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh-snapshot"]);
   });
 
   it("an undecided file is neither saved nor staged", async () => {
@@ -158,7 +163,7 @@ describe("createResidual", () => {
     await residual.acceptProposal("a.ts");
     expect(deps.applyPredicateFor).toHaveBeenCalledWith("a.ts");
     expect(session.resolveFile).toHaveBeenCalledWith("a.ts", { shouldApply: predicate });
-    expect(calls).toEqual(["proposal:a.ts", "save:a.ts", `stage:${CWD}:a.ts`, "refresh"]);
+    expect(calls).toEqual(["proposal:a.ts", "save:a.ts", `stage:${CWD}:a.ts`, "refresh-snapshot"]);
   });
 
   it("sync opens the session only for a new conflicted path", async () => {
@@ -233,6 +238,7 @@ describe("createResidual", () => {
     await expect(residual.resolveHunk("a.ts", 0, "theirs")).resolves.toBeUndefined();
     expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "index.lock exists"));
     expect(deps.refresh).not.toHaveBeenCalled();
+    expect(deps.refreshSnapshot).not.toHaveBeenCalled();
     expect(residual.busy.value).toBe(false);
   });
 
@@ -256,6 +262,7 @@ describe("createResidual", () => {
     await expect(residual.resolveHunk("a.ts", 0, "theirs")).resolves.toBeUndefined();
     expect(deps.stage).not.toHaveBeenCalled();
     expect(deps.refresh).not.toHaveBeenCalled();
+    expect(deps.refreshSnapshot).not.toHaveBeenCalled();
     expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "Erreur sauvegarde: EACCES"));
   });
 
@@ -276,11 +283,11 @@ describe("createResidual", () => {
     expect(calls).toEqual(["confirm", "refresh"]);
   });
 
-  it("keep working tree, tree choice: the session stages, then refresh", async () => {
+  it("keep working tree, tree choice: the session stages, then the snapshot is read again", async () => {
     const { residual, calls } = setup([file("m.ts", 0), file("t.ts", 0)]);
     await residual.keepWorkingTree("m.ts");
     await residual.resolveTree("t.ts", "delete");
-    expect(calls).toEqual(["keep:m.ts", "refresh", "tree:t.ts:delete", "refresh"]);
+    expect(calls).toEqual(["keep:m.ts", "refresh-snapshot", "tree:t.ts:delete", "refresh-snapshot"]);
   });
 
   it("reconstruct swaps in the markers, nothing saved", async () => {
@@ -407,6 +414,27 @@ describe("createResidual", () => {
     expect(residual.unreadable.value).not.toBeNull();
     await residual.sync([]);
     expect(residual.unreadable.value).toBeNull();
+  });
+
+  it("an open that finds no conflicted file shows nothing: not unreadable, not an error", async () => {
+    let t = 0;
+    const { residual, session } = setup([], { now: () => t });
+    session.openPath.mockImplementation(async () => {
+      session.error.value = NO_CONFLICTED_FILES;
+      session.files.value = [];
+    });
+    await residual.sync(["a.ts"]);
+    expect(residual.unreadable.value).toBeNull();
+    expect(residual.error.value).toBeNull();
+    expect(session.files.value).toEqual([]);
+    // git still says conflicted (a race): opened again later, quietly.
+    t += REOPEN_RETRY_MS;
+    session.openPath.mockImplementation(async () => {
+      session.files.value = [file("a.ts", 1)];
+    });
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
+    expect(session.files.value.map((f) => f.path)).toEqual(["a.ts"]);
   });
 
   it("a failed open is retried for the same set after 30 s, not before", async () => {

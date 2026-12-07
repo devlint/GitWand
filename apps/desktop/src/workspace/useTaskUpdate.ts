@@ -27,7 +27,7 @@ import {
   type RepoOperationState,
 } from "../utils/backend";
 import { gitAheadBehind, type RefStanding } from "../utils/backend-integration";
-import { isDirty, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
+import { isDetached, isDirty, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
 import type { MergePlan } from "./integrationTarget";
 
 /** What the apply needs from a conflict editor: a useGitWand({ rememberFolders: false }) instance. */
@@ -38,7 +38,7 @@ export interface ConflictSession {
   saveAllFiles(): Promise<void>;
 }
 
-type StatusSets = Pick<GitStatus, "staged" | "unstaged" | "untracked" | "conflicted">;
+type StatusSets = Pick<GitStatus, "branch" | "staged" | "unstaged" | "untracked" | "conflicted">;
 
 export interface TaskUpdateDeps {
   fetch(cwd: string, remote: string): Promise<{ success: boolean; message: string }>;
@@ -110,7 +110,13 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
     const cwd = path();
 
     const [state, status] = await Promise.all([d.repoState(cwd), d.status(cwd)]);
-    const refusal = updateRefusal({ state: state.state, agent, dirty: isDirty(status), anyway });
+    const refusal = updateRefusal({
+      state: state.state,
+      detached: isDetached(status.branch),
+      agent,
+      dirty: isDirty(status),
+      anyway,
+    });
     if (refusal) return { kind: "refused", refusal };
 
     if (plan.fetchRemote) {

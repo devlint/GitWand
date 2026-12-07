@@ -16,6 +16,7 @@ const fakes = vi.hoisted(() => ({
     error: { value: string | null };
     prediction: { value: unknown };
     refresh: ReturnType<typeof import("vitest").vi.fn>;
+    refreshSnapshot: ReturnType<typeof import("vitest").vi.fn>;
     catchUp: ReturnType<typeof import("vitest").vi.fn>;
   },
   stateOpts: null as null | { active: { value: boolean }; suspended: { value: boolean } },
@@ -31,7 +32,7 @@ const fakes = vi.hoisted(() => ({
     error: { value: string | null };
     unreadable: { value: string | null };
   },
-  residualHost: null as null | { refresh(): Promise<void> },
+  residualHost: null as null | { refresh(): Promise<void>; refreshSnapshot(): Promise<void> },
   editorEmit: null as null | ((event: string, ...args: unknown[]) => void),
   sessionOpts: null as null | Record<string, unknown>,
   session: null as null | { files: { value: unknown[] }; selectFile: ReturnType<typeof import("vitest").vi.fn> },
@@ -47,6 +48,7 @@ vi.mock("../useIntegrationState", async () => {
         error: ref(null),
         prediction: shallowRef(null),
         refresh: vi.fn(async () => {}),
+        refreshSnapshot: vi.fn(async () => {}),
         catchUp: vi.fn(),
       };
       return fakes.state;
@@ -85,7 +87,7 @@ vi.mock("../useResidual", async () => {
       };
       return fakes.residual;
     },
-    backendResidualDeps: (_s: unknown, host: { refresh(): Promise<void> }) => {
+    backendResidualDeps: (_s: unknown, host: { refresh(): Promise<void>; refreshSnapshot(): Promise<void> }) => {
       fakes.residualHost = host;
       return {};
     },
@@ -233,6 +235,46 @@ describe("IntegrationMode — step 1", () => {
     await setState(snapshot({ repoState: { state: "rebase_interactive", hasConflict: false, operationHead: null } as never }));
     expect(text()).toContain(tw("integration.otherOp", tw("integration.op.rebase")));
     expect(host.querySelector(".im__update")).toBeNull();
+  });
+
+  it("a merge in progress with no target: says so, and neither the residual nor Update", async () => {
+    await mount();
+    await setState(
+      snapshot({
+        target: null, plan: null, standing: null,
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "feat", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    expect(text()).toContain(tw("integration.mergeElsewhere"));
+    expect(text()).not.toContain(tw("integration.noTarget"));
+    expect(host.querySelector(".ir")).toBeNull();
+    expect(host.querySelector(".im__update")).toBeNull();
+    expect(fakes.residual!.sync).not.toHaveBeenCalled();
+  });
+
+  it("a merge in progress on its own target (a conflicted pull): says so, never the residual", async () => {
+    await mount();
+    await setState(
+      snapshot({
+        ownTarget: true,
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "main", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    expect(text()).toContain(tw("integration.mergeElsewhere"));
+    expect(text()).not.toContain(tw("integration.ownTarget"));
+    expect(host.querySelector(".ir")).toBeNull();
+    expect(fakes.residual!.sync).not.toHaveBeenCalled();
+  });
+
+  it("a detached HEAD: the click shows the refusal, no update", async () => {
+    await mount();
+    await setState(snapshot({ status: { branch: "HEAD", staged: [], unstaged: [], untracked: [], conflicted: [] } as never }));
+    updateButton()!.click();
+    await settle();
+    expect(text()).toContain(tw("integration.detached"));
+    expect(fakes.updater!.update).not.toHaveBeenCalled();
   });
 
   it("clean and behind: the standing, the prediction with its parts, and Update", async () => {
@@ -461,10 +503,40 @@ describe("IntegrationMode — the residual", () => {
     expect(fakes.residual!.sync).not.toHaveBeenCalled();
   });
 
-  it("the residual's refresh is the state's", async () => {
+  it("the residual's refreshes: a decision reads the snapshot only, Finish / Abort the whole state", async () => {
     await mount();
+    await fakes.residualHost!.refreshSnapshot();
+    expect(fakes.state!.refreshSnapshot).toHaveBeenCalledTimes(1);
+    expect(fakes.state!.refresh).not.toHaveBeenCalled();
     await fakes.residualHost!.refresh();
-    expect(fakes.state!.refresh).toHaveBeenCalled();
+    expect(fakes.state!.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed update that leaves the merge in progress keeps its reason above the residual", async () => {
+    await mount();
+    await setState(snapshot());
+    fakes.updater!.update.mockResolvedValue({ kind: "failed", message: "pre-commit hook rejected" } satisfies UpdateResult);
+    updateButton()!.click();
+    await settle();
+    await setState(merging([]));
+    const line = tw("integration.failed", "pre-commit hook rejected");
+    expect(text()).toContain(line);
+    expect(host.querySelector(".ir")).not.toBeNull();
+    // Finished elsewhere: the merge is over, and so is what the update said.
+    await setState(snapshot({}, { behind: 0 }));
+    expect(text()).not.toContain(line);
+  });
+
+  it("an update result that is not a failure goes when a merge starts", async () => {
+    await mount();
+    await setState(snapshot());
+    fakes.updater!.update.mockResolvedValue({ kind: "up-to-date" } satisfies UpdateResult);
+    updateButton()!.click();
+    await settle();
+    expect(text()).toContain(tw("integration.alreadyUpToDate"));
+    await setState(merging(["a.ts"]));
+    await setState(snapshot());
+    expect(text()).not.toContain(tw("integration.alreadyUpToDate"));
   });
 
   it("wires the editor's and the residual view's events to the residual", async () => {

@@ -244,6 +244,18 @@ describe("useIntegrationState", () => {
     expect(t.loadChanges.mock.calls.length).toBe(changes + 1);
   });
 
+  it("refreshSnapshot reads the snapshot again, never the target's changed files", async () => {
+    const t = setup();
+    await settle();
+    const changes = t.loadChanges.mock.calls.length;
+    const reads = t.readers.status.mock.calls.length;
+    await t.state.refreshSnapshot();
+    expect(t.readers.status.mock.calls.length).toBe(reads + 1);
+    expect(t.loadChanges.mock.calls.length).toBe(changes);
+    await t.state.refresh();
+    expect(t.loadChanges.mock.calls.length).toBe(changes + 1);
+  });
+
   it("hidden mode ignores the watcher and catches up on show", async () => {
     const t = setup();
     await settle();

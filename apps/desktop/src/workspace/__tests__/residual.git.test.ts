@@ -143,6 +143,7 @@ function worktreeSession(): ResidualSession & { cwd: () => string } {
 function residualOn(task: string, confirmAnswer = true) {
   const session = worktreeSession();
   let refreshes = 0;
+  let snapshotReads = 0;
   const residual = createResidual(() => task, {
     session,
     stage: async (cwd, paths) => {
@@ -156,14 +157,17 @@ function residualOn(task: string, confirmAnswer = true) {
     refresh: async () => {
       refreshes++;
     },
+    refreshSnapshot: async () => {
+      snapshotReads++;
+    },
   });
-  return { residual, session, refreshes: () => refreshes };
+  return { residual, session, refreshes: () => refreshes, snapshotReads: () => snapshotReads };
 }
 
 describe("createResidual on real repos", () => {
   it("residual then Finish", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
     const { task, before } = conflictedMerge();
-    const { residual, session, refreshes } = residualOn(task);
+    const { residual, session, refreshes, snapshotReads } = residualOn(task);
     await residual.sync(conflicted(task));
     expect(session.files.value.map((f) => f.path)).toEqual(["f.txt"]);
 
@@ -173,9 +177,11 @@ describe("createResidual on real repos", () => {
     expect(conflicted(task)).toEqual([]);
     expect(git(task, "diff", "--cached", "--name-only")).toBe("f.txt");
     expect(readFileSync(join(task, "f.txt"), "utf-8")).toBe("main side\n");
-    expect(refreshes()).toBe(1);
+    expect(snapshotReads()).toBe(1);
+    expect(refreshes()).toBe(0);
 
     await residual.finish();
+    expect(refreshes()).toBe(1);
     expect(residual.error.value).toBeNull();
     expect(merging(task)).toBe(false);
     expect(git(task, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3);

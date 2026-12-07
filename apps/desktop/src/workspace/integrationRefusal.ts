@@ -36,21 +36,33 @@ export function isDirty(s: Pick<GitStatus, "staged" | "unstaged" | "conflicted">
   return s.staged.length > 0 || s.unstaged.length > 0 || s.conflicted.length > 0;
 }
 
+/**
+ * HEAD is not on a branch: `git merge` would commit onto the detached HEAD. Both forms
+ * a GitStatus carries: "HEAD" (libgit2's shorthand, the Rust fast path) and
+ * "(detached)" (porcelain v2's `branch.head`, the CLI fallback and the dev-server).
+ */
+export function isDetached(branch: string): boolean {
+  return branch === "HEAD" || branch === "(detached)";
+}
+
 export type Refusal =
   | { kind: "operation"; op: OtherOperation }
+  | { kind: "detached" }
   | { kind: "agent-working" }
   | { kind: "agent-unknown" }
   | { kind: "dirty" };
 
-/** In this order: another operation, an agent working, an agent unknown (unless `anyway`), uncommitted changes. */
+/** In this order: another operation, a detached HEAD, an agent working, an agent unknown (unless `anyway`), uncommitted changes. */
 export function updateRefusal(i: {
   state: RepoOperationState["state"];
+  detached: boolean;
   agent: AgentState;
   dirty: boolean;
   anyway: boolean;
 }): Refusal | null {
   const op = otherOperation(i.state);
   if (op) return { kind: "operation", op };
+  if (i.detached) return { kind: "detached" };
   if (i.agent === "working") return { kind: "agent-working" };
   if (i.agent === "unknown" && !i.anyway) return { kind: "agent-unknown" };
   if (i.dirty) return { kind: "dirty" };
