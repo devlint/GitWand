@@ -19,7 +19,7 @@ import {
   type StatusState,
 } from "../utils/agentStatus";
 import type { ProgramStatusRecord } from "../utils/vt/programStatus";
-import { useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
+import { markAgentSeen, useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
 
 export interface StatusChange {
   scope: string;
@@ -104,7 +104,7 @@ function commit(
 
 function applyToTab(scope: string, tab: TerminalTab, ev: AgentHookEvent, now: number): void {
   // Only Claude Code sends hooks: one naming a shell tab tells us what runs there.
-  if (tab.agentSeen === null) tab.agentSeen = "claude";
+  markAgentSeen(tab, "claude");
   const cur = stateOf(tab);
   const next = applyHook(cur, ev, now);
   if (next !== cur) commit(scope, tab, next, ev, "hook", ev.message);
@@ -153,7 +153,7 @@ export function applyTitleToTab(scope: string, tabId: number, title: string, rep
   const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
   if (!tab) return;
   const reading = readTitle(title);
-  if (reading.agent && tab.agentSeen === null) tab.agentSeen = reading.agent;
+  if (reading.agent) markAgentSeen(tab, reading.agent);
   const changed = lastTitle.get(tab) !== title;
   lastTitle.set(tab, title);
   const cur = stateOf(tab);
@@ -170,7 +170,7 @@ export function applyOscToTab(
 ): void {
   const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
   if (!tab) return;
-  if (tab.agentSeen === null) tab.agentSeen = agentFromApp(r.app);
+  markAgentSeen(tab, agentFromApp(r.app));
   let records = oscRecords.get(tab);
   if (!records) {
     records = new Map();

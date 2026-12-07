@@ -61,6 +61,13 @@ describe("terminalTabRecord", () => {
     });
   });
 
+  it("buildRecord keeps the agent seen in a tab, and writes nothing for none", () => {
+    const tabs = new Map<string, TerminalTab[]>([["/a", [tab(1, 10, { agentSeen: "claude" }), tab(2, 11)]]]);
+    const [scope] = buildRecord(tabs, new Map([["/a", 1]])).scopes;
+    expect(scope.tabs[0]).toEqual({ sessionId: 10, type: "shell", title: "t1", titleManual: false, readOnly: false, cwd: "/r", agentSeen: "claude" });
+    expect("agentSeen" in scope.tabs[1]).toBe(false);
+  });
+
   it("buildRecord skips a tab still spawning and drops empty scopes", () => {
     const tabs = new Map<string, TerminalTab[]>([
       ["/a", [tab(1, 10), tab(2, -1)]],

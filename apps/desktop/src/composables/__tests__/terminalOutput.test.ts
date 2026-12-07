@@ -246,6 +246,18 @@ describe("terminalOutput — restore after a reload", () => {
     expect(s.restored.value).toBe(true);
   });
 
+  it("a shell tab keeps the agent seen in it; a damaged or missing one is none", async () => {
+    vi.mocked(terminalList).mockResolvedValue([info(1, "shell", "/t1"), info(2, "shell", "/t1"), info(3, "shell", "/t1")]);
+    const tab = (sessionId: number, extra: object) =>
+      ({ sessionId, type: "shell", title: "s", titleManual: false, readOnly: false, cwd: "/t1", ...extra });
+    store.set(TERMINAL_TABS_KEY, JSON.stringify({
+      v: 1,
+      scopes: [{ scope: "/t1", tabs: [tab(1, { agentSeen: "claude" }), tab(2, { agentSeen: "rm -rf" }), tab(3, {})], activeSessionId: 1 }],
+    }));
+    await restoreTerminalSessions();
+    expect(useTerminalSessions().tabsFor("/t1").map((t) => t.agentSeen)).toEqual(["claude", null, null]);
+  });
+
   it("a replayed chunk is routed flagged and refreshes nothing", async () => {
     vi.useFakeTimers();
     vi.mocked(terminalList).mockResolvedValue([info(5, "shell", "/t1")]);

@@ -61,6 +61,28 @@ describe("useAgentStatus", () => {
     expect(shell.status).toBe("idle");
   });
 
+  it("an agent seen in a shell tab is written to the tab record", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+    try {
+      s.beginRestore(Promise.resolve());
+      await s.whenRestored();
+      const shell = await s.openTab("/r", "/r", () => {}, { spawn: async () => 51 });
+      await new Promise((r) => setTimeout(r, 0));
+      const saved = () => JSON.parse(store.get("gitwand-terminal-tabs")!).scopes[0].tabs.find((t: { sessionId: number }) => t.sessionId === 51);
+      expect(saved().agentSeen).toBeUndefined();
+      handleHookEvent({ sessionId: 51, event: "SessionStart" }, 1000);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(saved().agentSeen).toBe("claude");
+      expect(shell.agentSeen).toBe("claude");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("a change caused by replayed output says so; a live one has no replay key", () => {
     applyOscToTab("/r", tab.id, { state: "blocked", id: "", app: "codex" }, 1000, true);
     expect(tab.status).toBe("blocked");

@@ -154,6 +154,13 @@ function saveRecord(): void {
   });
 }
 
+/** Records the agent first seen running in `tab` (a shell where one was started). */
+export function markAgentSeen(tab: TerminalTab, agent: AgentType | null): void {
+  if (tab.agentSeen !== null || agent === null) return;
+  tab.agentSeen = agent;
+  saveRecord();
+}
+
 /** Called for each tab that leaves a list (closed, disposed, failed to spawn). */
 export function onTabRemoved(cb: (tabId: number) => void): void {
   removedListeners.push(cb);
@@ -398,7 +405,7 @@ export function useTerminalSessions() {
   async function attachSession(
     scope: string,
     info: TerminalSessionInfo,
-    look: { type: TerminalTabType; title?: string; titleManual?: boolean; readOnly?: boolean },
+    look: { type: TerminalTabType; title?: string; titleManual?: boolean; readOnly?: boolean; agentSeen?: unknown },
     onChunk: (tabId: number, chunk: string, replay: boolean) => void,
     opts?: { activate?: boolean },
   ): Promise<TerminalTab> {
@@ -415,7 +422,9 @@ export function useTerminalSessions() {
       status: "unknown",
       statusSource: null,
       statusSince: Date.now(),
-      agentSeen: AGENT_KINDS.includes(info.kind) ? (info.kind as AgentType) : null,
+      // The session's own agent, else the one seen in the tab before the
+      // reload (read back from sessionStorage: checked, not trusted).
+      agentSeen: [info.kind, look.agentSeen].find((k): k is AgentType => AGENT_KINDS.includes(k as string)) ?? null,
       hooked: false,
       replaySize: info.cols > 0 && info.rows > 0 ? { cols: info.cols, rows: info.rows } : undefined,
     });

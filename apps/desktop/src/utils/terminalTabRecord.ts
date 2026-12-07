@@ -1,4 +1,4 @@
-import type { TerminalTab, TerminalTabType } from "../composables/useTerminalSessions";
+import type { AgentType, TerminalTab, TerminalTabType } from "../composables/useTerminalSessions";
 
 // The page's terminal tabs, kept in sessionStorage so a window reload can put
 // them back on the sessions the backend still holds. Main chunk: kept small;
@@ -12,6 +12,8 @@ export interface SavedTab {
   titleManual: boolean;
   readOnly: boolean;
   cwd: string;
+  /** The agent seen in a shell tab; absent for none (and in older records). */
+  agentSeen?: AgentType;
 }
 export interface SavedScope { scope: string; tabs: SavedTab[]; activeSessionId: number | null }
 export interface TabRecord { v: 1; scopes: SavedScope[] }
@@ -29,8 +31,8 @@ export function buildRecord(
     const active = kept.find((t) => t.id === activeByScope.get(scope));
     scopes.push({
       scope,
-      tabs: kept.map(({ sessionId, type, title, titleManual, readOnly, cwd }) =>
-        ({ sessionId, type, title, titleManual, readOnly, cwd })),
+      tabs: kept.map(({ sessionId, type, title, titleManual, readOnly, cwd, agentSeen }) =>
+        ({ sessionId, type, title, titleManual, readOnly, cwd, ...(agentSeen ? { agentSeen } : {}) })),
       activeSessionId: active ? active.sessionId : null,
     });
   }

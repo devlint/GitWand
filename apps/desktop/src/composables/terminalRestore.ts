@@ -71,6 +71,7 @@ export async function runRestore(): Promise<void> {
       title: saved.title,
       titleManual: saved.titleManual,
       readOnly: saved.readOnly,
+      agentSeen: saved.agentSeen,
     }).catch((err) => console.error("[terminal] reattach failed:", err)),
   );
   for (const { scope, sessionId } of plan.active) {
@@ -81,7 +82,7 @@ export async function runRestore(): Promise<void> {
   await Promise.all(attached);
 }
 
-type TabLook = { type: TerminalTabType; title?: string; titleManual?: boolean; readOnly?: boolean };
+type TabLook = { type: TerminalTabType; title?: string; titleManual?: boolean; readOnly?: boolean; agentSeen?: unknown };
 
 /** A tab under `scope` for a session the backend holds; `look` null: from its kind. */
 export function attachExisting(
