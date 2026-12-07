@@ -6,8 +6,10 @@ import { useTerminalSessions, onTabRemoved, type TerminalTab, type TerminalTabTy
 /** Output kept per tab while no terminal shows it; the oldest chunks go first. */
 export const MAX_BUFFERED_CHARS = 4 * 1024 * 1024;
 
-const buffers = new Map<number, { chunks: string[]; size: number }>();
-const sinks = new Map<number, (chunk: string) => void>();
+// `replay`: the chunk is output fed again after a window reload (see VtEmulator.write).
+type Sink = (chunk: string, replay: boolean) => void;
+const buffers = new Map<number, { chunks: { chunk: string; replay: boolean }[]; size: number }>();
+const sinks = new Map<number, Sink>();
 // Removed tabs: their late output (last PTY chunk, a hook's exit line) is
 // dropped rather than buffered forever. Ids are never reused.
 const removed = new Set<number>();
@@ -20,24 +22,24 @@ function forget(tabId: number): void {
 onTabRemoved(forget);
 
 /** A tab's output: to the terminal attached to it, else buffered. */
-export function routeOutput(tabId: number, chunk: string): void {
+export function routeOutput(tabId: number, chunk: string, replay = false): void {
   if (removed.has(tabId)) return;
   const sink = sinks.get(tabId);
-  if (sink) return sink(chunk);
+  if (sink) return sink(chunk, replay);
   let buf = buffers.get(tabId);
   if (!buf) buffers.set(tabId, (buf = { chunks: [], size: 0 }));
-  buf.chunks.push(chunk);
+  buf.chunks.push({ chunk, replay });
   buf.size += chunk.length;
   // A single chunk over the cap goes too: the buffer then ends empty.
-  while (buf.size > MAX_BUFFERED_CHARS) buf.size -= buf.chunks.shift()!.length;
+  while (buf.size > MAX_BUFFERED_CHARS) buf.size -= buf.chunks.shift()!.chunk.length;
 }
 
 /** Flushes the tab's buffer to `sink`, then streams to it until detached. */
-export function attachTerminal(tabId: number, sink: (chunk: string) => void): () => void {
+export function attachTerminal(tabId: number, sink: Sink): () => void {
   const chunks = buffers.get(tabId)?.chunks ?? [];
   // Taken out first: a sink that throws mid-flush gets nothing twice.
   buffers.delete(tabId);
-  for (const chunk of chunks) sink(chunk);
+  for (const { chunk, replay } of chunks) sink(chunk, replay);
   sinks.set(tabId, sink);
   return () => {
     if (sinks.get(tabId) === sink) sinks.delete(tabId);
@@ -111,8 +113,29 @@ export async function runHookTab(
   return { code: await exited, tabId };
 }
 
+let restoring: Promise<void> | null = null;
+
+/**
+ * Puts back the tabs of the page before a window reload, once per page; the
+ * planner, attachExisting and adoptUnclaimed live in the lazy
+ * composables/terminalRestore.ts. Never rejects: a failed restore just leaves
+ * no tabs.
+ */
+export function restoreTerminalSessions(): Promise<void> {
+  if (!restoring) {
+    const sessions = useTerminalSessions();
+    const work = import("./terminalRestore").then((m) => m.runRestore());
+    work.catch((err) => console.error("[terminal] restore failed:", err));
+    // Given the rejecting promise: a failed restore must keep the old record.
+    sessions.beginRestore(work);
+    restoring = sessions.whenRestored();
+  }
+  return restoring;
+}
+
 /** Reset all module-level state. Used in tests only. */
 export function __resetOutputForTests(): void {
+  restoring = null;
   buffers.clear();
   sinks.clear();
   removed.clear();

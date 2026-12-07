@@ -93,6 +93,18 @@ describe("DomTerminal", () => {
     expect(sent).toEqual(["\x1b[1;1R"]);
   });
 
+  it("a replayed write answers no query; titles still come, flagged as replayed", () => {
+    const { term, sent } = setup();
+    const titles: Array<[string, boolean]> = [];
+    term.onTitleChange((t) => titles.push([t, term.replaying]));
+    term.write("\x1b[c\x1b]0;old\x07", { replay: true });
+    expect(sent).toEqual([]);
+    expect(titles).toEqual([["old", true]]);
+    expect(term.replaying).toBe(false);
+    term.write("\x1b[c");
+    expect(sent).toEqual(["\x1b[?62;22c"]);
+  });
+
   it("sends typed keys, honouring application cursor mode", () => {
     const { term, sent, input } = setup();
     key(input, "a");

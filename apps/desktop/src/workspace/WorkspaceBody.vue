@@ -24,10 +24,19 @@ import {
 } from "../composables/useTerminalSessions";
 import { useFileExplorer } from "../composables/useFileExplorer";
 import { openSession, runHookTab } from "../composables/terminalOutput";
+import { adoptUnclaimed, attachUnclaimed } from "../composables/terminalRestore";
 import { registerSetupRunner, useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
-import { clipboardWriteText, gitRemoteInfo, isTauri, pickFolder, registerBrowserFolderPicker, setGitConfig } from "../utils/backend";
+import {
+  clipboardWriteText,
+  gitRemoteInfo,
+  isTauri,
+  pickFolder,
+  registerBrowserFolderPicker,
+  setGitConfig,
+  terminalClose,
+} from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
 import { platformName } from "../utils/platform";
@@ -36,6 +45,8 @@ import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwit
 import { tw, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
+import UnclaimedSessions from "./UnclaimedSessions.vue";
+import { useUnclaimedSessions } from "./useUnclaimedSessions";
 import { taskTitle, uniqueTabTitle } from "./taskLabel";
 import { createTaskArchive } from "./useTaskArchive";
 import { createAgentLock } from "./useAgentLock";
@@ -56,7 +67,7 @@ import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type TaskGroup } from "./useTasks";
-import { adjacentTask, createCloseTab, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
+import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { useWorkspaceMenu } from "./workspaceMenu";
 
@@ -317,12 +328,88 @@ function reportLaunchError(type: TerminalTabType, err: unknown) {
   reportError(name ? t("terminal.agentOpenFailed", name()) : errorText(err));
 }
 
+// Sessions from before a window reload that no tab record claimed: a live one
+// started in a task's own folder becomes a tab of that task. One in a
+// subfolder, or ended, stays unclaimed for the sidebar notice.
+let bodyGone = false;
+onBeforeUnmount(() => (bodyGone = true));
+/** Lists the tabs synchronously; their attach goes on (a slow one must not hold the cards back). */
+function adoptByTask(): void {
+  if (bodyGone || sessions.unclaimed.value.length === 0) return;
+  for (const p of taskPaths.value) void adoptUnclaimed(p, (i) => i.alive && samePath(i.cwd, p));
+}
+/** Longest the permission cards wait for the open repositories' first listing. */
+const FIRST_LISTING_CAP_MS = 5_000;
+/**
+ * Every open repository listed once (a failed listing counts: it shows a
+ * group too), or the cap: a listing that never returns must not hold the
+ * cards back forever.
+ */
+function firstListing(): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => done(), FIRST_LISTING_CAP_MS);
+    let off: (() => void) | null = null;
+    let finished = false;
+    function done() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      off?.();
+      resolve();
+    }
+    off = watch(() => loadingRepos.value.length === 0, (all) => all && done(), { immediate: true });
+    if (finished) off();
+    onBeforeUnmount(done);
+  });
+}
+/**
+ * The first pass, once the restore has settled and the open repositories are
+ * listed: the permission cards wait for it, so a card for a session it adopts
+ * is never listed unlocated.
+ */
+const firstAdoption = Promise.all([sessions.whenRestored(), firstListing()]).then(adoptByTask);
+// Again whenever the task list or the unclaimed list changes (a repository
+// opened later). A session is taken at once, so overlapping passes adopt it once.
+watch([taskPaths, () => sessions.unclaimed.value], () => {
+  if (sessions.unclaimed.value.length === 0) return;
+  void sessions
+    .whenRestored()
+    .then(adoptByTask)
+    .catch((err) => console.error("[terminal] adoption failed:", err));
+});
+
+// What the passes above leave (a subfolder, outside every task, ended): the
+// sidebar notice, until each is closed or opened in a task.
+const unclaimedNotice = useUnclaimedSessions({
+  unclaimed: () => sessions.unclaimed.value,
+  taskPaths: () => taskPaths.value,
+  async close(id) {
+    // Also removes an ended one from the backend's list.
+    await terminalClose(id);
+    sessions.takeUnclaimed(id);
+  },
+  async openInTask(path, info) {
+    // Taken off the list at once (a pass running meanwhile cannot list it
+    // twice); back on it if the attach fails while the session still runs.
+    const attached = attachUnclaimed(path, info.id, { activate: true });
+    const repoPath = groups.value.find((g) => g.tasks.some((t) => t.path === path))?.repoPath;
+    tasks.select(path, { repoPath });
+    await attached;
+  },
+  confirm,
+});
+function onUnclaimed(action: Promise<void>): void {
+  action.catch((err) => reportError(errorText(err)));
+}
+
 // ─── Permission requests: a card in the tab that asked, the Requests panel ──
 const permissions = startPermissionRequests({
   locate(sessionId) {
     const at = sessions.tabBySession(sessionId);
     return at ? { scope: at.scope, tabId: at.tab.id } : null;
   },
+  // A card for a session the first pass adopts is never listed unlocated.
+  ready: firstAdoption,
 });
 /** The agent a card names: what the tab has seen run, else Claude Code (the only agent with this hook). */
 function agentNameOf(r: PendingRequest): string {
@@ -455,6 +542,18 @@ async function onRequestCloseTab(path: string, tabId: number) {
   if (ok) filesModes.get(path)?.forceCloseTab(tabId);
 }
 
+// Sessions survive a reload (they detach and re-attach): no disposeAll(), and
+// a confirm only for unsaved file tabs, counted as backToClassic does.
+const reloadWindow = createReloadWindow({
+  unsaved: () => {
+    let n = 0;
+    for (const files of filesModes.values()) n += files.dirtyCount();
+    return n;
+  },
+  confirm,
+  reload: () => window.location.reload(),
+});
+
 useWorkspaceKeymap({
   task(dir) {
     const row = adjacentTask(groups.value, selected.value, dir);
@@ -468,6 +567,7 @@ useWorkspaceKeymap({
   filesShown,
   closeFile: () => closeTab.fromKey(),
   noteClose: () => closeTab.noteKey(),
+  reload: () => void reloadWindow(),
 });
 
 onMounted(() => {
@@ -826,6 +926,7 @@ useWorkspaceMenu({
   openRepository: () => void openRepo(),
   closeTab: closeTab.fromMenu,
   checkForUpdates: () => void runUpdateCheck(),
+  reloadWindow: () => void reloadWindow(),
 });
 
 async function backToClassic() {
@@ -879,7 +980,14 @@ async function backToClassic() {
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       @restore="archiver.restore"
       @forget="archiver.forget"
-    />
+    >
+      <UnclaimedSessions
+        :rows="unclaimedNotice.rows.value"
+        @close="(id) => onUnclaimed(unclaimedNotice.closeOne(id))"
+        @close-all="onUnclaimed(unclaimedNotice.closeAll())"
+        @open="(id) => onUnclaimed(unclaimedNotice.open(id))"
+      />
+    </TaskSidebar>
     <div
       class="ws-resizer"
       role="separator"

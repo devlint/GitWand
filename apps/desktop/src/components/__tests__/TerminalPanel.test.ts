@@ -24,6 +24,7 @@ vi.mock("../../utils/backend", () => ({
   terminalWrite: vi.fn(async () => {}),
   terminalResize: vi.fn(async () => {}),
   terminalClose: vi.fn(async () => {}),
+  terminalAttach: vi.fn(async () => {}),
   worktreeRunHook: vi.fn(async () => 7),
   clipboardReadText: vi.fn(async () => ""),
   clipboardWriteText: vi.fn(async () => true),
@@ -39,7 +40,8 @@ import { vTooltip } from "../../directives/tooltip";
 import { useTerminalSessions, simulateChunkForTab, __resetForTests } from "../../composables/useTerminalSessions";
 import { routeOutput, openSession, __resetOutputForTests } from "../../composables/terminalOutput";
 import { useSettings } from "../../composables/useSettings";
-import { terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
+import { onStatusChange, type StatusChange } from "../../composables/useAgentStatus";
+import { terminalAttach, terminalClose, terminalOpen, terminalResize, terminalWrite } from "../../utils/backend";
 
 const REPO = "/repo";
 
@@ -138,6 +140,27 @@ describe("TerminalPanel", () => {
     routeOutput(tab.id, "hello");
     paint();
     expect(hosts()[0].textContent).toContain("hello");
+  });
+
+  it("replayed output answers nothing; its title and OSC 7501 changes are flagged as replayed", async () => {
+    const changes: StatusChange[] = [];
+    const off = onStatusChange((c) => changes.push(c));
+    try {
+      mountPanel();
+      const tab = await openSession(REPO, REPO, "claude");
+      await settle();
+      routeOutput(tab.id, "\x1b[c\x1b]0;⠂ Working on it\x07\x1b]7501;state=blocked:app=codex\x07", true);
+      expect(terminalWrite).not.toHaveBeenCalled();
+      expect(tab.status).toBe("blocked");
+      expect(changes.map((c) => [c.source, c.replay])).toEqual([["title", true], ["osc", true]]);
+      await settle();
+      expect(terminalWrite).not.toHaveBeenCalled();
+      routeOutput(tab.id, "\x1b[c");
+      await settle();
+      expect(vi.mocked(terminalWrite).mock.calls.map((c) => c[1])).toEqual(["\x1b[?62;22c"]);
+    } finally {
+      off();
+    }
   });
 
   it("keeps output written before the terminal mounted", async () => {
@@ -245,6 +268,26 @@ describe("TerminalSurface — first-output resize kick", () => {
     routeOutput(tab.id, "more");
     // 40×3 cells: the kick shrinks by one row first.
     expect(vi.mocked(terminalResize)).toHaveBeenCalledWith(42, 40, 2);
+  });
+});
+
+describe("TerminalSurface — a restored session's replay", () => {
+  it("is laid out at the session's size when the host has no size to fit", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(0);
+    // 100 columns of output: an 80-column emulator would wrap it.
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => opts.onReplay?.("x".repeat(100)));
+    const sessions = useTerminalSessions();
+    await sessions.attachSession(
+      REPO,
+      { id: 9, cwd: REPO, kind: "shell", alive: true, exitCode: null, cols: 120, rows: 30 },
+      { type: "shell" },
+      (id, chunk, replay) => routeOutput(id, chunk, replay),
+    );
+    mountPanel();
+    await settle();
+    const rows = [...hosts()[0].querySelectorAll<HTMLElement>(".gw-vt-row")];
+    expect(rows).toHaveLength(30);
+    expect(rows[0].textContent!.trimEnd()).toBe("x".repeat(100));
   });
 });
 

@@ -616,20 +616,24 @@ export const DOMAINS = {
       "utils/focusVisible.ts",
       // Output kept for a tab with no surface mounted, replayed on attach.
       "composables/terminalOutput.ts",
+      // Lazy: puts the tabs back on the backend's sessions after a window reload.
+      "composables/terminalRestore.ts",
       "composables/useAgentStatus.ts",
       "composables/useTerminalSessions.ts",
       "utils/agentPermissions.ts",
       "utils/agentStatus.ts",
       "utils/paths.ts",
       "utils/terminalEvents.ts",
+      // The tab record kept in sessionStorage across a reload.
+      "utils/terminalTabRecord.ts",
       "utils/vt/*.ts",
     ],
     rustModules: ["commands/terminal.rs"],
     tests: {
-      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths.",
-      parity: "none",
-      devWeb: "A real PTY session through the dev-server's terminal routes: rendering, input, resize.",
-      devWebCannot: "The Rust PTY and its exit events; long sessions and recovery after a freeze, v4.0's largest risk.",
+      unit: "DomTerminal, emulator, keys (utils/vt), useTerminalSessions, terminalOutput, terminalRestore, terminalTabRecord, terminalEvents, terminalShortcuts, TerminalPanel, AgentIcon, paths; terminalSessions.devserver (the dev-server's replay buffer and mode tracker).",
+      parity: "terminal-reattach (replay buffer, its trim and its private-mode prefix, ended-list pruning, a detach / list / attach round trip, Rust vs dev-server); dev-terminal-sessions (the dev-server's list / attach / ended-session routes over real PTYs).",
+      devWeb: "A real PTY session through the dev-server's terminal routes: rendering, input, resize, a page reload that re-attaches (the SSE stream closing detaches).",
+      devWebCannot: "The Rust PTY and its exit events; the detach on a page load of the main webview and the View › Reload Window menu item (native); agents other than claude and codex; long sessions.",
       packagedOnly: "ConPTY exit events on Windows (Real-machine checklist); an all-day session in the packaged app.",
     },
   },
@@ -741,6 +745,9 @@ export const DOMAINS = {
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
+      // Terminal sessions from before a reload that no tab took: the sidebar notice.
+      "workspace/UnclaimedSessions.vue",
+      "workspace/useUnclaimedSessions.ts",
       "workspace/WorkspaceBody.vue",
       "workspace/WorkspaceShell.vue",
       "workspace/agentAttention.ts",
@@ -766,7 +773,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",
@@ -1105,6 +1112,7 @@ export const FATES = {
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
+  "workspace/UnclaimedSessions.vue": { fate: "keep", note: "Terminal sessions from before a reload that no tab took, at the top of the task sidebar.", reviewed: false },
   "workspace/WorkspaceBody.vue": { fate: "keep", reviewed: false },
   "workspace/WorkspaceShell.vue": { fate: "keep", note: "The workspace shell's first slice; App.vue's replacement.", reviewed: false },
 };

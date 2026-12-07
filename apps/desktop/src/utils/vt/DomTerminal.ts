@@ -237,10 +237,15 @@ export class DomTerminal {
     this.fit();
   }
 
-  write(data: string): void {
+  /** True while a replayed write runs: read by title and status listeners. */
+  get replaying(): boolean {
+    return this.emu.replaying;
+  }
+
+  write(data: string, opts?: { replay?: boolean }): void {
     if (this.disposed) return;
     const wasSync = this.emu.modes.syncOutput;
-    this.emu.write(data);
+    this.emu.write(data, opts);
     if (this.emu.modes.syncOutput && !wasSync) this.syncSince = performance.now();
     this.scheduleRender();
   }
@@ -280,6 +285,16 @@ export class DomTerminal {
     }
     this.renderNow();
     return true;
+  }
+
+  /**
+   * Sets the grid size when the host has none to fit to (a hidden surface);
+   * the next fit on a sized host replaces it.
+   */
+  resize(cols: number, rows: number): void {
+    if (cols === this.emu.cols && rows === this.emu.rows) return;
+    this.emu.resize(cols, rows);
+    if (this.root) this.buildRows();
   }
 
   setFontSize(px: number): void {

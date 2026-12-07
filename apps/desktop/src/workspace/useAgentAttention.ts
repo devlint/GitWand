@@ -68,6 +68,13 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     const next = c.tab.status;
     // A tab that left both waiting states starts a new episode.
     if (next !== "blocked" && next !== "yourTurn") notified.delete(c.tab);
+    // Replayed output after a window reload: the previous page had its chance
+    // to notify this waiting state, so it counts as notified, and the same
+    // state seen live next does not notify either.
+    if (c.replay) {
+      if (next === "blocked" || next === "yourTurn") notified.set(c.tab, true);
+      return;
+    }
     // Exits are not emitted: read the tab itself.
     if (!c.tab.alive || next === "exited") return;
     const kind = notificationFor(

@@ -143,6 +143,7 @@ import { useAppMenu } from "./composables/useAppMenu";
 import { useUpdateCheck } from "./composables/useUpdateCheck";
 import { useLogs } from "./composables/useLogs";
 import { useTerminalSessions, resolveTerminalShortcut, dispatchTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
+import { rememberTerminalPanel, terminalPanelWasOpen } from "./utils/terminalTabRecord";
 import { openSession, runHookTab } from "./composables/terminalOutput";
 import { useFileExplorer } from "./composables/useFileExplorer";
 import {
@@ -2097,9 +2098,32 @@ function openLogsTab() {
 const showHelp = ref(false);
 
 // ─── Integrated git terminal (v2.0) ──────────────────────
-// Mounted as a docked panel below the main content when toggled on.
-const showTerminal = ref(false);
+// Mounted as a docked panel below the main content when toggled on. Kept
+// across a window reload, as its tabs are.
+const showTerminal = ref(terminalPanelWasOpen());
+watch(showTerminal, (open) => rememberTerminalPanel(open));
 const termSessions = useTerminalSessions();
+// Sessions from before a window reload that no saved tab claimed (live or
+// ended) join the innermost open repository they run in, once it is the one
+// shown; the others keep running until the window closes. The adoption code
+// is lazy: most reloads leave nothing unclaimed.
+// toggleTerminal waits for the adoption of its repository, in flight here.
+const adopting = new Map<string, Promise<void>>();
+async function adoptForRepo(repoPath: string): Promise<void> {
+  await termSessions.whenRestored();
+  if (!termSessions.unclaimed.value.length) return;
+  const { adoptUnclaimed, deepestContaining } = await import("./composables/terminalRestore");
+  const roots = repoTabs.value.map((tab) => tab.path);
+  await adoptUnclaimed(repoPath, (i) => deepestContaining(i.cwd, [...roots, repoPath]) === repoPath);
+}
+watch(repoFolderPath, (repoPath) => {
+  if (!repoPath) return;
+  const run = adoptForRepo(repoPath).catch((err) => console.error("[terminal] adoption failed:", err));
+  adopting.set(repoPath, run);
+  void run.finally(() => {
+    if (adopting.get(repoPath) === run) adopting.delete(repoPath);
+  });
+}, { immediate: true });
 
 // ─── v3.13 worktree setup tabs ───────────────────────────
 // A new worktree's `setup` runs in a read-only tab listed under `repoPath`;
@@ -2207,6 +2231,11 @@ async function toggleTerminal() {
   // Opening the terminal is a dock switch too: dismiss the File Explorer
   // (opt-out via its own filesHideOnNav setting), same as changing views.
   if (showFiles.value && settings.value.filesHideOnNav) showFiles.value = false;
+  // Restored or adopted tabs may still be on their way: do not open a shell
+  // beside them.
+  await termSessions.whenRestored();
+  if (repoFolderPath.value) await adopting.get(repoFolderPath.value);
+  if (!repoFolderPath.value) return;
   if (termSessions.tabsFor(repoFolderPath.value).length === 0) {
     await openTerminalTab();
   } else {

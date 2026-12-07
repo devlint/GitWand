@@ -22,7 +22,7 @@
 
 // ─── Infrastructure (shared with sub-modules via backend-core.ts) ────────────
 import { dispatchTerminalEvent, type TerminalEvent } from "./terminalEvents";
-import { isTauri, tauriInvoke, devFetch, devGet, DEV_SERVER, IPC_TIMEOUT, devTerminalOpen, devPtyStream, devWatchRepoOpen, devWatchRepoClose, devGitClone, devGitFetch } from './backend-core';
+import { isTauri, tauriInvoke, devFetch, devGet, DEV_SERVER, IPC_TIMEOUT, devTerminalOpen, devTerminalAttach, devPtyStream, devWatchRepoOpen, devWatchRepoClose, devGitClone, devGitFetch } from './backend-core';
 export { isTauri };
 // ─── Cross-module type imports for workspace helpers ─────────────────────────
 // PullRequest is defined in backend-pr.ts but used by workspacePrsAll here.
@@ -4262,6 +4262,21 @@ export async function worktreeCreate(
 }
 
 /**
+ * One channel for a terminal session's replay, output and exit: Tauri orders
+ * messages within a channel only.
+ */
+async function terminalChannel(
+  onOutput: (chunk: string) => void,
+  onExit?: (code: number | null) => void,
+  onReplay?: (data: string) => void,
+) {
+  const { Channel } = await import("@tauri-apps/api/core");
+  const channel = new Channel<TerminalEvent>();
+  channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, onExit, onReplay);
+  return channel;
+}
+
+/**
  * v3.13 — run the repository's `setup` hook for a worktree in a PTY, like
  * `terminalOpen`. `hash` is the one the user trusted; the backend refuses if
  * the hooks changed since.
@@ -4275,9 +4290,7 @@ export async function worktreeRunHook(
   onOutput: (chunk: string) => void,
 ): Promise<number> {
   if (isTauri()) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    const channel = new Channel<TerminalEvent>();
-    channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, opts.onExit);
+    const channel = await terminalChannel(onOutput, opts.onExit);
     return tauriInvoke<number>("worktree_run_hook", {
       cwd,
       path,
@@ -4546,10 +4559,7 @@ export async function terminalOpen(
   onOutput: (chunk: string) => void,
 ): Promise<number> {
   if (isTauri()) {
-    const { Channel } = await import("@tauri-apps/api/core");
-    // One channel for output and exit: Tauri orders messages within a channel only.
-    const channel = new Channel<TerminalEvent>();
-    channel.onmessage = (event) => dispatchTerminalEvent(event, onOutput, opts.onExit);
+    const channel = await terminalChannel(onOutput, opts.onExit);
     return tauriInvoke<number>("terminal_open", {
       cwd,
       shell: opts.shell ?? null,
@@ -4562,6 +4572,44 @@ export async function terminalOpen(
   // Dev mode : SSE. Le serveur renvoie l'id en premier message JSON, puis
   // les chunks bruts.
   return devTerminalOpen(cwd, opts, onOutput);
+}
+
+/** A session the backend still holds, live or ended (`TerminalSessionInfo` in Rust). */
+export interface TerminalSessionInfo {
+  id: number;
+  /** The canonical (real) path the session runs in. */
+  cwd: string;
+  /** `"shell"`, the agent's name, or `"command"` (run-hook sessions). */
+  kind: string;
+  alive: boolean;
+  exitCode: number | null;
+  cols: number;
+  rows: number;
+}
+
+/** Every session the backend holds, live and ended, in id order. */
+export async function terminalList(): Promise<TerminalSessionInfo[]> {
+  if (isTauri()) {
+    return tauriInvoke<TerminalSessionInfo[]>("terminal_list");
+  }
+  return devGet<TerminalSessionInfo[]>("/api/terminal-list", {}, "terminal list");
+}
+
+/**
+ * Re-attaches a listed session: its buffer once (onReplay), then live output,
+ * or then its exit. Rejects on an unknown id. The last page to attach wins.
+ */
+export async function terminalAttach(
+  id: number,
+  opts: { onExit?: (code: number | null) => void; onReplay?: (data: string) => void },
+  onOutput: (chunk: string) => void,
+): Promise<void> {
+  if (isTauri()) {
+    const channel = await terminalChannel(onOutput, opts.onExit, opts.onReplay);
+    await tauriInvoke<void>("terminal_attach", { id, onOutput: channel });
+    return;
+  }
+  return devTerminalAttach(id, opts, onOutput);
 }
 
 export async function terminalWrite(id: number, data: string): Promise<void> {

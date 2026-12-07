@@ -6,19 +6,25 @@ vi.mock("../../utils/backend", () => ({
   terminalResize: vi.fn(async () => {}),
   terminalClose: vi.fn(async () => {}),
   worktreeRunHook: vi.fn(async () => 7),
+  terminalList: vi.fn(async () => []),
+  terminalAttach: vi.fn(async () => {}),
 }));
 
-import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
+import { useTerminalSessions, __resetForTests, defaultTabTitle } from "../useTerminalSessions";
 import {
   routeOutput,
   attachTerminal,
   openSession,
   runHookTab,
   MAX_BUFFERED_CHARS,
+  restoreTerminalSessions,
   __resetOutputForTests,
 } from "../terminalOutput";
+import { adoptUnclaimed } from "../terminalRestore";
 import { useSettings } from "../useSettings";
-import { terminalOpen, worktreeRunHook } from "../../utils/backend";
+import { terminalAttach, terminalList, terminalOpen, worktreeRunHook } from "../../utils/backend";
+import type { TerminalSessionInfo } from "../../utils/backend";
+import { TERMINAL_TABS_KEY, type TabRecord } from "../../utils/terminalTabRecord";
 
 describe("terminalOutput", () => {
   beforeEach(() => {
@@ -37,6 +43,16 @@ describe("terminalOutput", () => {
     attachTerminal(1, (c) => got.push(c));
     routeOutput(1, "c");
     expect(got).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps the replay flag of each chunk, buffered or streamed", () => {
+    routeOutput(1, "old", true);
+    routeOutput(1, "new");
+    const got: Array<[string, boolean]> = [];
+    attachTerminal(1, (c, replay) => got.push([c, replay]));
+    routeOutput(1, "more", true);
+    routeOutput(1, "live");
+    expect(got).toEqual([["old", true], ["new", false], ["more", true], ["live", false]]);
   });
 
   it("buffers again after detach", () => {
@@ -177,6 +193,142 @@ describe("terminalOutput", () => {
     await s.closeTab("/wt/a", s.tabsFor("/wt/a")[0].id);
     exit(null);
     const { tabId } = await done;
+    const got: string[] = [];
+    attachTerminal(tabId, (c) => got.push(c));
+    expect(got).toEqual([]);
+  });
+});
+
+describe("terminalOutput — restore after a reload", () => {
+  let store: Map<string, string>;
+  const info = (id: number, kind: string, cwd: string): TerminalSessionInfo =>
+    ({ id, cwd, kind, alive: true, exitCode: null, cols: 80, rows: 24 });
+
+  beforeEach(() => {
+    __resetForTests();
+    __resetOutputForTests();
+    vi.clearAllMocks();
+    store = new Map();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("restores once per page, the record's tabs in order, the rest unclaimed", async () => {
+    vi.mocked(terminalList).mockResolvedValue([info(1, "claude", "/t1"), info(2, "shell", "/t1"), info(3, "shell", "/x")]);
+    const record: TabRecord = {
+      v: 1,
+      scopes: [{
+        scope: "/t1",
+        tabs: [
+          { sessionId: 2, type: "shell", title: "two", titleManual: true, readOnly: false, cwd: "/t1" },
+          { sessionId: 1, type: "claude", title: "Claude Code", titleManual: false, readOnly: false, cwd: "/t1" },
+        ],
+        activeSessionId: 1,
+      }],
+    };
+    store.set(TERMINAL_TABS_KEY, JSON.stringify(record));
+    const first = restoreTerminalSessions();
+    const second = restoreTerminalSessions();
+    await Promise.all([first, second]);
+    expect(terminalList).toHaveBeenCalledTimes(1);
+    const s = useTerminalSessions();
+    const tabs = s.tabsFor("/t1");
+    expect(tabs.map((t) => t.sessionId)).toEqual([2, 1]);
+    expect(tabs[0]).toMatchObject({ title: "two", titleManual: true });
+    expect(s.activeTabId("/t1")).toBe(tabs[1].id);
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([3]);
+    expect(s.restored.value).toBe(true);
+  });
+
+  it("a shell tab keeps the agent seen in it; a damaged or missing one is none", async () => {
+    vi.mocked(terminalList).mockResolvedValue([info(1, "shell", "/t1"), info(2, "shell", "/t1"), info(3, "shell", "/t1")]);
+    const tab = (sessionId: number, extra: object) =>
+      ({ sessionId, type: "shell", title: "s", titleManual: false, readOnly: false, cwd: "/t1", ...extra });
+    store.set(TERMINAL_TABS_KEY, JSON.stringify({
+      v: 1,
+      scopes: [{ scope: "/t1", tabs: [tab(1, { agentSeen: "claude" }), tab(2, { agentSeen: "rm -rf" }), tab(3, {})], activeSessionId: 1 }],
+    }));
+    await restoreTerminalSessions();
+    expect(useTerminalSessions().tabsFor("/t1").map((t) => t.agentSeen)).toEqual(["claude", null, null]);
+  });
+
+  it("a replayed chunk is routed flagged and refreshes nothing", async () => {
+    vi.useFakeTimers();
+    vi.mocked(terminalList).mockResolvedValue([info(5, "shell", "/t1")]);
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => { opts.onReplay?.("old"); });
+    store.set(TERMINAL_TABS_KEY, JSON.stringify({
+      v: 1,
+      scopes: [{ scope: "/t1", tabs: [{ sessionId: 5, type: "shell", title: "s", titleManual: false, readOnly: false, cwd: "/t1" }], activeSessionId: 5 }],
+    }));
+    const s = useTerminalSessions();
+    const refreshed: string[] = [];
+    s.setMutationHandler((scope) => refreshed.push(scope));
+    await restoreTerminalSessions();
+    const got: Array<[string, boolean]> = [];
+    attachTerminal(s.tabsFor("/t1")[0].id, (c, replay) => got.push([c, replay]));
+    vi.advanceTimersByTime(5000);
+    expect(got).toEqual([["old", true]]);
+    expect(refreshed).toEqual([]);
+  });
+
+  it("a failed list still settles restore, with no tabs", async () => {
+    vi.mocked(terminalList).mockRejectedValue(new Error("down"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(restoreTerminalSessions()).resolves.toBeUndefined();
+    err.mockRestore();
+    const s = useTerminalSessions();
+    expect(s.restored.value).toBe(true);
+    expect(s.tabsFor("/t1")).toEqual([]);
+  });
+
+  it("adoptUnclaimed attaches the picked sessions with the kind's look", async () => {
+    vi.mocked(terminalList).mockResolvedValue([info(3, "shell", "/x"), info(4, "shell", "/y")]);
+    await restoreTerminalSessions();
+    const s = useTerminalSessions();
+    await adoptUnclaimed("/x", (i) => i.cwd === "/x");
+    expect(s.tabsFor("/x")).toHaveLength(1);
+    expect(s.tabsFor("/x")[0]).toMatchObject({ sessionId: 3, type: "shell", title: defaultTabTitle("shell"), readOnly: false });
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([4]);
+  });
+
+  it("adoptUnclaimed makes a command session a read-only shell", async () => {
+    vi.mocked(terminalList).mockResolvedValue([info(3, "command", "/x")]);
+    await restoreTerminalSessions();
+    await adoptUnclaimed("/x", () => true);
+    const s = useTerminalSessions();
+    expect(s.tabsFor("/x")[0]).toMatchObject({ type: "shell", readOnly: true });
+    expect(s.unclaimed.value).toEqual([]);
+  });
+
+  it("a failed restore leaves the old record in place", async () => {
+    vi.mocked(terminalList).mockRejectedValue(new Error("down"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    store.set(TERMINAL_TABS_KEY, "kept");
+    await restoreTerminalSessions();
+    await new Promise((r) => setTimeout(r, 0));
+    err.mockRestore();
+    expect(store.get(TERMINAL_TABS_KEY)).toBe("kept");
+  });
+
+  it("a hook tab cancelled while waiting for the restore keeps no output buffered", async () => {
+    let list!: (l: TerminalSessionInfo[]) => void;
+    vi.mocked(terminalList).mockImplementationOnce(() => new Promise((r) => (list = r)));
+    const restoring = restoreTerminalSessions();
+    const s = useTerminalSessions();
+    const done = runHookTab("setup", "/wt/a", "/repo", "/wt/a", "a", "h");
+    await vi.waitFor(() => expect(list).toBeTypeOf("function"));
+    await s.disposeScope("/wt/a");
+    list([]);
+    await restoring;
+    const { code, tabId } = await done;
+    expect(code).toBeNull();
+    expect(worktreeRunHook).not.toHaveBeenCalled();
     const got: string[] = [];
     attachTerminal(tabId, (c) => got.push(c));
     expect(got).toEqual([]);

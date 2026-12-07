@@ -310,9 +310,9 @@ async function mountTab(tab: TerminalTab) {
     });
     term.onTitleChange((title: string) => {
       sessions.setTitleFromShell(props.scope, tab.id, title);
-      applyTitleToTab(props.scope, tab.id, title);
+      applyTitleToTab(props.scope, tab.id, title, term.replaying);
     });
-    term.onProgramStatus((r) => applyOscToTab(props.scope, tab.id, r));
+    term.onProgramStatus((r) => applyOscToTab(props.scope, tab.id, r, undefined, term.replaying));
 
     // Copy-on-select — mirror the selection to the clipboard as soon as it is
     // made (opt-in via settings). Empty selections (a plain click clears it) are
@@ -342,8 +342,12 @@ async function mountTab(tab: TerminalTab) {
     // it buffered while no terminal showed this tab. The first output from the
     // child means it has booted: kick the PTY size so a TUI that latched 80×24
     // at boot snaps to full — counted only once a kick really resized.
-    entry.detach = attachTerminal(tab.id, (chunk) => {
-      term.write(chunk);
+    // A hidden host (unselected task, Files mode) has no size to fit to: a
+    // reattached session's replay is laid out at the size it was drawn for,
+    // not at the emulator's 80×24 (a later resize does not reflow it).
+    if (!term.fit() && tab.replaySize) term.resize(tab.replaySize.cols, tab.replaySize.rows);
+    entry.detach = attachTerminal(tab.id, (chunk, replay) => {
+      term.write(chunk, { replay });
       if (!kicked.has(tab.id) && kickResize(tab)) kicked.add(tab.id);
     });
 

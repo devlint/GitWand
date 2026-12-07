@@ -19,7 +19,7 @@ import {
   type StatusState,
 } from "../utils/agentStatus";
 import type { ProgramStatusRecord } from "../utils/vt/programStatus";
-import { useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
+import { markAgentSeen, useTerminalSessions, type TerminalTab } from "./useTerminalSessions";
 
 export interface StatusChange {
   scope: string;
@@ -36,6 +36,8 @@ export interface StatusChange {
   source: StatusSource | null;
   /** The text the agent gave: the hook's message, or the deciding record's msg. */
   message?: string;
+  /** Set only when replayed output (after a window reload) caused the change: never notified. */
+  replay?: true;
 }
 
 const RETRY_MS = 500;
@@ -85,6 +87,7 @@ function commit(
   event: AgentHookEvent | null,
   source: StatusSource | null,
   message?: string,
+  replay = false,
 ): void {
   const prev = tab.status;
   tab.status = next.status;
@@ -93,12 +96,15 @@ function commit(
   tab.hooked = next.hooked;
   if (next.osc) oscTabs.add(tab);
   else oscTabs.delete(tab);
-  emit(message === undefined ? { scope, tab, prev, event, source } : { scope, tab, prev, event, source, message });
+  const change: StatusChange = { scope, tab, prev, event, source };
+  if (message !== undefined) change.message = message;
+  if (replay) change.replay = true;
+  emit(change);
 }
 
 function applyToTab(scope: string, tab: TerminalTab, ev: AgentHookEvent, now: number): void {
   // Only Claude Code sends hooks: one naming a shell tab tells us what runs there.
-  if (tab.agentSeen === null) tab.agentSeen = "claude";
+  markAgentSeen(tab, "claude");
   const cur = stateOf(tab);
   const next = applyHook(cur, ev, now);
   if (next !== cur) commit(scope, tab, next, ev, "hook", ev.message);
@@ -143,22 +149,28 @@ export function handleHookEvent(ev: AgentHookEvent, now: number = Date.now()): v
   if (retryTimer === null) retryTimer = setInterval(retryPending, RETRY_MS);
 }
 
-export function applyTitleToTab(scope: string, tabId: number, title: string): void {
+export function applyTitleToTab(scope: string, tabId: number, title: string, replay = false): void {
   const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
   if (!tab) return;
   const reading = readTitle(title);
-  if (reading.agent && tab.agentSeen === null) tab.agentSeen = reading.agent;
+  if (reading.agent) markAgentSeen(tab, reading.agent);
   const changed = lastTitle.get(tab) !== title;
   lastTitle.set(tab, title);
   const cur = stateOf(tab);
   const next = applyTitle(cur, reading, Date.now(), changed);
-  if (next !== cur) commit(scope, tab, next, null, "title");
+  if (next !== cur) commit(scope, tab, next, null, "title", undefined, replay);
 }
 
-export function applyOscToTab(scope: string, tabId: number, r: ProgramStatusRecord, now: number = Date.now()): void {
+export function applyOscToTab(
+  scope: string,
+  tabId: number,
+  r: ProgramStatusRecord,
+  now: number = Date.now(),
+  replay = false,
+): void {
   const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
   if (!tab) return;
-  if (tab.agentSeen === null) tab.agentSeen = agentFromApp(r.app);
+  markAgentSeen(tab, agentFromApp(r.app));
   let records = oscRecords.get(tab);
   if (!records) {
     records = new Map();
@@ -181,7 +193,7 @@ export function applyOscToTab(scope: string, tabId: number, r: ProgramStatusReco
     else oscTabs.delete(tab);
     return;
   }
-  commit(scope, tab, next, null, "osc", reading.message);
+  commit(scope, tab, next, null, "osc", reading.message, replay);
 }
 
 /**

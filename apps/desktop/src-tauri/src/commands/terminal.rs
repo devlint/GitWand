@@ -217,43 +217,529 @@ pub(crate) struct SpawnSpec {
     pub rows: u16,
 }
 
-/// What `terminal_open` streams on its one channel: output chunks, then one
-/// `Exit`, last. One channel, because Tauri only orders messages within a
-/// channel (a large payload is fetched, a small one evaluated directly): an
+/// What `terminal_open` (and `terminal_attach`) streams on its one channel:
+/// for an attach, first one `Replay` of the session's buffer; then output
+/// chunks, then one `Exit`, last. One channel, because Tauri only orders
+/// messages within a channel (a large payload is fetched, a small one
+/// evaluated directly): an
 /// exit on a second channel could overtake the last chunk. `code` is `None`
 /// when GitWand closed the session, or the status could not be read.
 #[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TerminalEvent {
-    Chunk { data: String },
-    Exit { code: Option<i32> },
+    Chunk {
+        data: String,
+    },
+    /// The session's buffer, sent once by an attach, before any live chunk.
+    Replay {
+        data: String,
+    },
+    Exit {
+        code: Option<i32>,
+    },
 }
 
-/// `spawn_session`'s two callbacks, both sending to one ordered `send`.
-pub(crate) type ChunkSink = Box<dyn FnMut(String) -> bool + Send>;
-pub(crate) type ExitSink = Box<dyn FnOnce(Option<i32>) + Send>;
+/// One ordered consumer of a session's events; returns false once gone.
+pub(crate) type EventSink = Box<dyn FnMut(TerminalEvent) -> bool + Send>;
 
-pub(crate) fn event_sinks(
-    send: impl Fn(TerminalEvent) -> bool + Send + Sync + 'static,
-) -> (ChunkSink, ExitSink) {
-    let send = Arc::new(send);
-    let for_exit = Arc::clone(&send);
-    (
-        Box::new(move |data| send(TerminalEvent::Chunk { data })),
-        Box::new(move |code| {
-            let _ = for_exit(TerminalEvent::Exit { code });
-        }),
-    )
+/// Test helper: one sink from a chunk callback and an exit callback. A
+/// replay goes to `on_chunk`, like output.
+#[cfg(all(test, unix))]
+pub(crate) fn split_sink(
+    mut on_chunk: impl FnMut(String) -> bool + Send + 'static,
+    on_exit: impl FnOnce(Option<i32>) + Send + 'static,
+) -> EventSink {
+    let mut on_exit = Some(on_exit);
+    Box::new(move |event| match event {
+        TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => on_chunk(data),
+        TerminalEvent::Exit { code } => {
+            if let Some(f) = on_exit.take() {
+                f(code);
+            }
+            true
+        }
+    })
 }
 
-/// Opens a PTY session and starts streaming its output. `on_chunk` gets each
-/// UTF-8 chunk and returns false once its consumer is gone; `on_exit` is
-/// called exactly once, after the last chunk.
-pub(crate) fn spawn_session(
-    spec: SpawnSpec,
-    mut on_chunk: ChunkSink,
-    on_exit: ExitSink,
-) -> Result<u64, String> {
+/// How much output a session keeps for a page that attaches later (a
+/// reload): enough to rebuild a scrollback, small enough for one IPC message.
+pub(crate) const REPLAY_CAP: usize = 1 << 20;
+/// A trim looks this far for a line start, so a replay rarely starts mid-line.
+pub(crate) const TRIM_LINE_WINDOW: usize = 4096;
+/// Sessions that ended with no page attached, kept for the next page: at
+/// most this many…
+pub(crate) const ENDED_MAX: usize = 16;
+/// …each for at most this long.
+pub(crate) const ENDED_TTL: Duration = Duration::from_secs(600);
+
+/// The last `REPLAY_CAP` bytes of a session's output, always valid UTF-8.
+/// A trim only moves `start`; the dead prefix is dropped once it is as big as
+/// the cap, so a busy session does not copy 1 MiB for every chunk.
+#[derive(Default)]
+pub(crate) struct ReplayBuffer {
+    buf: String,
+    start: usize,
+    /// The private modes in force where the kept text starts.
+    modes: ModeTracker,
+}
+
+/// The private modes (`CSI ? Pm h` / `l`) the frontend emulator implements
+/// (`setPrivateModes` in src/utils/vt/emulator.ts) that do not start in the
+/// state they are in.
+const DEFAULT_ON: [u16; 2] = [7, 25];
+/// The on/off ones, in the order a replay prefix sets them.
+const FLAG_MODES: [u16; 8] = [1, 6, 7, 25, 1004, 1006, 2004, 2026];
+/// The emulator keeps at most this many params per sequence.
+const MODE_MAX_PARAMS: usize = 32;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum ModeScan {
+    #[default]
+    Ground,
+    Esc,
+    EscIntermediate,
+    Csi,
+    /// DCS / SOS / PM / APC: the emulator ignores what they hold.
+    Str,
+    StrEsc,
+    /// In a string, after 0xC2: a 0x9C next is U+009C, the C1 string terminator.
+    StrC2,
+}
+
+/// Follows the private modes over the output a trim drops, so a replay that
+/// lost the sequence setting one (bracketed paste, the alternate screen, mouse
+/// reporting…) can start by setting it again. Not a VT parser: just enough
+/// state to see those sequences where the emulator acts on them, across any
+/// split. Mirrored in dev-terminal-sessions.mjs.
+#[derive(Clone, Debug)]
+pub(crate) struct ModeTracker {
+    scan: ModeScan,
+    /// 0: no prefix, 1: `?`, 2: any other (the emulator ignores those).
+    prefix: u8,
+    /// CSI intermediates. 0: none, 1: just `!` (DECSTR), 2: any other.
+    inter: u8,
+    params: Vec<Option<u16>>,
+    cur: Option<u16>,
+    /// The mode that entered the alternate screen (47, 1047, 1049), or 0.
+    alt: u16,
+    /// The mouse tracking mode (9, 1000, 1002, 1003), or 0.
+    mouse: u16,
+    flags: [bool; FLAG_MODES.len()],
+}
+
+impl Default for ModeTracker {
+    fn default() -> Self {
+        ModeTracker {
+            scan: ModeScan::Ground,
+            prefix: 0,
+            inter: 0,
+            params: Vec::new(),
+            cur: None,
+            alt: 0,
+            mouse: 0,
+            flags: FLAG_MODES.map(|m| DEFAULT_ON.contains(&m)),
+        }
+    }
+}
+
+impl ModeTracker {
+    pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.byte(b);
+        }
+    }
+
+    fn byte(&mut self, b: u8) {
+        use ModeScan::*;
+        self.scan = match self.scan {
+            Ground => {
+                if b == 0x1b {
+                    Esc
+                } else {
+                    Ground
+                }
+            }
+            Esc => match b {
+                0x18 | 0x1a => Ground,
+                b'[' => {
+                    self.params.clear();
+                    self.cur = None;
+                    self.prefix = 0;
+                    self.inter = 0;
+                    Csi
+                }
+                b'P' | b'X' | b'^' | b'_' => Str,
+                b'c' => {
+                    *self = ModeTracker::default();
+                    Ground
+                }
+                // ESC itself and the other C0 controls leave the escape open.
+                0x00..=0x1f => Esc,
+                0x20..=0x2f => EscIntermediate,
+                _ => Ground,
+            },
+            EscIntermediate => match b {
+                0x20..=0x2f => EscIntermediate,
+                _ => Ground,
+            },
+            Csi => match b {
+                b'0'..=b'9' => {
+                    let v = u32::from(self.cur.unwrap_or(0)) * 10 + u32::from(b - b'0');
+                    self.cur = Some(v.min(0xffff) as u16);
+                    Csi
+                }
+                b';' | b':' => {
+                    if self.params.len() < MODE_MAX_PARAMS {
+                        self.params.push(self.cur);
+                    }
+                    self.cur = None;
+                    Csi
+                }
+                0x3c..=0x3f => {
+                    if self.params.is_empty() && self.cur.is_none() {
+                        self.prefix = if self.prefix == 0 && b == b'?' { 1 } else { 2 };
+                    }
+                    Csi
+                }
+                0x40..=0x7e => {
+                    if (self.cur.is_some() || !self.params.is_empty())
+                        && self.params.len() < MODE_MAX_PARAMS
+                    {
+                        self.params.push(self.cur);
+                    }
+                    if self.prefix == 1 && (b == b'h' || b == b'l') {
+                        for m in std::mem::take(&mut self.params).into_iter().flatten() {
+                            self.set(m, b == b'h');
+                        }
+                    } else if self.prefix == 0 && self.inter == 1 && b == b'p' {
+                        // DECSTR: the tracked modes the emulator's `softReset` resets.
+                        for (m, on) in [(1, false), (6, false), (7, true), (25, true)] {
+                            self.set(m, on);
+                        }
+                    }
+                    Ground
+                }
+                0x1b => Esc,
+                0x20..=0x2f => {
+                    self.inter = if self.inter == 0 && b == b'!' { 1 } else { 2 };
+                    Csi
+                }
+                0x00..=0x2f => Csi,
+                _ => Ground,
+            },
+            // The emulator reads decoded text: U+009C reaches it only as
+            // UTF-8 (C2 9C); a lone 0x9C byte was decoded as U+FFFD.
+            Str | StrC2 => match b {
+                0x1b => StrEsc,
+                0x07 => Ground,
+                0x9c if self.scan == StrC2 => Ground,
+                0xc2 => StrC2,
+                _ => Str,
+            },
+            StrEsc => {
+                if b == b'\\' {
+                    Ground
+                } else {
+                    Str
+                }
+            }
+        };
+    }
+
+    fn set(&mut self, mode: u16, on: bool) {
+        match mode {
+            9 | 1000 | 1002 | 1003 => self.mouse = if on { mode } else { 0 },
+            47 | 1047 | 1049 => {
+                if !on {
+                    self.alt = 0;
+                } else if self.alt == 0 {
+                    self.alt = mode;
+                }
+            }
+            _ => {
+                if let Some(i) = FLAG_MODES.iter().position(|&m| m == mode) {
+                    self.flags[i] = on;
+                }
+            }
+        }
+    }
+
+    /// The sequences that put a fresh emulator in these modes: the alternate
+    /// screen, the mouse mode, then each flag not in its default state.
+    pub(crate) fn prefix(&self) -> String {
+        let mut out = String::new();
+        for m in [self.alt, self.mouse] {
+            if m != 0 {
+                out.push_str(&format!("\x1b[?{m}h"));
+            }
+        }
+        for (i, &m) in FLAG_MODES.iter().enumerate() {
+            if self.flags[i] != DEFAULT_ON.contains(&m) {
+                let end = if self.flags[i] { 'h' } else { 'l' };
+                out.push_str(&format!("\x1b[?{m}{end}"));
+            }
+        }
+        out
+    }
+}
+
+impl ReplayBuffer {
+    pub(crate) fn push(&mut self, s: &str) {
+        self.buf.push_str(s);
+        if self.buf.len() - self.start <= REPLAY_CAP {
+            return;
+        }
+        let mut cut = self.buf.len() - REPLAY_CAP;
+        while !self.buf.is_char_boundary(cut) {
+            cut += 1;
+        }
+        let bytes = self.buf.as_bytes();
+        if bytes[cut - 1] != b'\n' {
+            let window_end = (cut + TRIM_LINE_WINDOW).min(bytes.len());
+            let window = &bytes[cut..window_end];
+            if let Some(nl) = window.iter().position(|&b| b == b'\n') {
+                // `\n` is one byte: what follows it is a char boundary.
+                cut += nl + 1;
+            } else if let Some(esc) = window.iter().position(|&b| b == 0x1b) {
+                // No line start: a sequence start, so the replay does not
+                // open mid-sequence. ESC is one byte, a char boundary.
+                cut += esc;
+            }
+        }
+        self.modes.feed(&self.buf.as_bytes()[self.start..cut]);
+        self.start = cut;
+        if self.start >= REPLAY_CAP {
+            self.buf.drain(..self.start);
+            self.start = 0;
+        }
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.buf[self.start..]
+    }
+
+    /// What an attach sends: the modes the trimmed output had set, then the
+    /// kept text.
+    pub(crate) fn replay(&self) -> String {
+        let mut out = self.modes.prefix();
+        out.push_str(self.as_str());
+        out
+    }
+
+    /// Drops the trimmed prefix and the spare capacity: an ended session's
+    /// buffer no longer grows, and may wait 10 minutes for an attach.
+    pub(crate) fn compact(&mut self) {
+        self.buf.drain(..self.start);
+        self.start = 0;
+        self.buf.shrink_to_fit();
+    }
+}
+
+/// Pure: given ended (id, ended_at) oldest first, the ids to drop at `now`:
+/// those past `ENDED_TTL`, then the oldest beyond `ENDED_MAX`.
+pub(crate) fn prune_ended(ended: &[(u64, Instant)], now: Instant) -> Vec<u64> {
+    let (expired, kept): (Vec<_>, Vec<_>) = ended
+        .iter()
+        .partition(|(_, at)| now.saturating_duration_since(*at) >= ENDED_TTL);
+    let excess = kept.len().saturating_sub(ENDED_MAX);
+    expired
+        .into_iter()
+        .chain(kept.into_iter().take(excess))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// What a page learns about a session it may attach to.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalSessionInfo {
+    pub id: u64,
+    pub cwd: String,
+    /// `"shell"`, the agent's name, or `"command"` (run-hook sessions).
+    pub kind: String,
+    pub alive: bool,
+    pub exit_code: Option<i32>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// A session's output, shared by its reader thread and attaches. Its lock
+/// orders the buffer, the live stream and the exit, so an attach sees each
+/// chunk exactly once: in its replay, or live.
+struct SessionOutput {
+    buffer: ReplayBuffer,
+    sink: Option<EventSink>,
+    /// Set once the session ended (`Some(code)`).
+    exit: Option<Option<i32>>,
+}
+
+/// A session as the pages see it. It lives from the spawn until its exit
+/// reaches a sink, it is attached after its exit, it is closed, or it is
+/// pruned — so it can outlive its PTY (`sessions()`), which goes at EOF.
+struct SessionRecord {
+    cwd: PathBuf,
+    kind: String,
+    /// The last (cols, rows) the PTY was given.
+    size: Mutex<(u16, u16)>,
+    output: Mutex<SessionOutput>,
+}
+
+impl SessionRecord {
+    fn output(&self) -> std::sync::MutexGuard<'_, SessionOutput> {
+        self.output.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Lock order: a record's `output`, then the registry; never the reverse.
+#[derive(Default)]
+struct Registry {
+    records: HashMap<u64, Arc<SessionRecord>>,
+    /// Records whose session ended with no page attached, oldest first.
+    ended: Vec<(u64, Instant)>,
+}
+
+impl Registry {
+    fn remove(&mut self, id: u64) -> Option<Arc<SessionRecord>> {
+        self.ended.retain(|(e, _)| *e != id);
+        self.records.remove(&id)
+    }
+
+    fn prune(&mut self, now: Instant) {
+        for id in prune_ended(&self.ended, now) {
+            self.remove(id);
+        }
+    }
+
+    fn mark_ended(&mut self, id: u64, now: Instant) {
+        self.ended.push((id, now));
+        self.prune(now);
+    }
+}
+
+fn lock_registry() -> std::sync::MutexGuard<'static, Registry> {
+    static R: OnceLock<Mutex<Registry>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(Registry::default()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn find_record(id: u64) -> Option<Arc<SessionRecord>> {
+    lock_registry().records.get(&id).cloned()
+}
+
+/// Adds a chunk to the session's buffer and sends it to its sink, if any. A
+/// failed send drops the sink; the reader goes on, so the program never
+/// blocks on a full PTY.
+fn deliver_chunk(record: &SessionRecord, data: String) {
+    let mut out = record.output();
+    out.buffer.push(&data);
+    if let Some(sink) = out.sink.as_mut() {
+        if !sink(TerminalEvent::Chunk { data }) {
+            out.sink = None;
+        }
+    }
+}
+
+/// The session ended. Under the output lock, so an attach either comes
+/// before (its sink gets the exit here) or after (it finds `exit` set). With
+/// no sink to take it, a record GitWand did not close waits in `ended`.
+fn deliver_exit(id: u64, record: &Arc<SessionRecord>, code: Option<i32>) {
+    let mut out = record.output();
+    out.exit = Some(code);
+    out.buffer.compact();
+    let mut registry = lock_registry();
+    let registered = registry.records.contains_key(&id);
+    if let Some(mut sink) = out.sink.take() {
+        // Gone from the list before the exit is seen.
+        registry.remove(id);
+        if sink(TerminalEvent::Exit { code }) || !registered {
+            return;
+        }
+        registry.records.insert(id, Arc::clone(record));
+    } else if !registered {
+        return;
+    }
+    registry.mark_ended(id, Instant::now());
+}
+
+/// The record `id`, once the ended ones past their time are pruned: an
+/// expired session is gone even if no list ran since it expired.
+fn attachable(registry: &mut Registry, id: u64, now: Instant) -> Option<Arc<SessionRecord>> {
+    registry.prune(now);
+    registry.records.get(&id).cloned()
+}
+
+/// Gives the session's output to `sink`: its buffer as one `Replay`, then
+/// either its exit (and the record goes) or the live stream, replacing any
+/// previous sink (the last page wins).
+pub(crate) fn attach_session(id: u64, mut sink: EventSink) -> Result<(), String> {
+    let record = attachable(&mut lock_registry(), id, Instant::now()).ok_or("session not found")?;
+    let mut out = record.output();
+    let replay = out.buffer.replay();
+    if !replay.is_empty() && !sink(TerminalEvent::Replay { data: replay }) {
+        return Err("output channel closed".to_string());
+    }
+    if let Some(code) = out.exit {
+        lock_registry().remove(id);
+        let _ = sink(TerminalEvent::Exit { code });
+    } else {
+        out.sink = Some(sink);
+    }
+    Ok(())
+}
+
+/// Drops the session's sink; its output keeps going to the buffer. The app
+/// only detaches all at once (a reload); one session is what tests need.
+pub(crate) fn detach(id: u64) {
+    if let Some(record) = find_record(id) {
+        record.output().sink = None;
+    }
+}
+
+/// Drops every session's sink: the page that held them is going away (a
+/// reload), and the next one attaches again.
+pub(crate) fn detach_all() {
+    let records: Vec<Arc<SessionRecord>> = lock_registry().records.values().cloned().collect();
+    for record in records {
+        record.output().sink = None;
+    }
+}
+
+/// Every session a page can attach to, live or ended, in id order.
+pub(crate) fn list_sessions() -> Vec<TerminalSessionInfo> {
+    let mut records: Vec<(u64, Arc<SessionRecord>)> = {
+        let mut registry = lock_registry();
+        registry.prune(Instant::now());
+        registry
+            .records
+            .iter()
+            .map(|(id, r)| (*id, Arc::clone(r)))
+            .collect()
+    };
+    records.sort_unstable_by_key(|(id, _)| *id);
+    records
+        .into_iter()
+        .map(|(id, r)| {
+            let exit = r.output().exit;
+            let (cols, rows) = *r.size.lock().unwrap_or_else(|e| e.into_inner());
+            TerminalSessionInfo {
+                id,
+                cwd: r.cwd.to_string_lossy().into_owned(),
+                kind: r.kind.clone(),
+                alive: exit.is_none(),
+                exit_code: exit.flatten(),
+                cols,
+                rows,
+            }
+        })
+        .collect()
+}
+
+/// Opens a PTY session and starts streaming its output to `sink`: UTF-8
+/// chunks, then exactly one `Exit`, last — unless the sink is dropped
+/// (detach) or gone, in which case the output waits in the session's buffer
+/// for an attach.
+pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, String> {
     if let Some(key) = spec
         .env
         .keys()
@@ -263,6 +749,12 @@ pub(crate) fn spawn_session(
             "environment variable not allowed for a terminal session: {key}"
         ));
     }
+
+    let kind_label = match &spec.kind {
+        SpawnKind::Shell(_) => "shell".to_string(),
+        SpawnKind::Agent(agent) => agent.clone(),
+        SpawnKind::Command { .. } => "command".to_string(),
+    };
 
     // First-class agent vs shell resolution. Each agent is resolved via its
     // dedicated binary resolver (same logic as detect_*_cli) rather than
@@ -282,8 +774,7 @@ pub(crate) fn spawn_session(
                 // Unknown agent names keep the historical behavior: a shell.
                 _ => return spawn_session(
                     SpawnSpec { kind: SpawnKind::Shell(None), ..spec },
-                    on_chunk,
-                    on_exit,
+                    sink,
                 ),
             };
             // An agent is never a login shell.
@@ -401,6 +892,17 @@ pub(crate) fn spawn_session(
         Arc::new(Mutex::new(pair.master));
     let writer_arc: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(writer));
 
+    let record = Arc::new(SessionRecord {
+        cwd: spec.cwd.clone(),
+        kind: kind_label,
+        size: Mutex::new((spec.cols, spec.rows)),
+        output: Mutex::new(SessionOutput {
+            buffer: ReplayBuffer::default(),
+            sink: Some(sink),
+            exit: None,
+        }),
+    });
+    lock_registry().records.insert(id, Arc::clone(&record));
     lock_sessions().insert(
         id,
         PtyHandle {
@@ -444,8 +946,8 @@ pub(crate) fn spawn_session(
                     };
 
                     carry = remainder;
-                    if !chunk.is_empty() && !on_chunk(chunk) {
-                        break; // frontend parti
+                    if !chunk.is_empty() {
+                        deliver_chunk(&record, chunk);
                     }
                 }
                 Err(_) => break, // EIO on Linux once the slave side is closed
@@ -453,7 +955,7 @@ pub(crate) fn spawn_session(
         }
         // Flush any remaining carry bytes on EOF.
         if !carry.is_empty() {
-            let _ = on_chunk(String::from_utf8_lossy(&carry).to_string());
+            deliver_chunk(&record, String::from_utf8_lossy(&carry).to_string());
         }
         // Nettoyage : retirer la session du registre quand le PTY se ferme,
         // puis lire le code de sortie du leader. Si `terminal_close` l'a déjà
@@ -462,7 +964,7 @@ pub(crate) fn spawn_session(
         let code = handle.and_then(|mut h| exit_code(&mut *h.child));
         // Its permission requests can no longer be answered in its terminal.
         super::agent_permissions::session_ended(id);
-        on_exit(code);
+        deliver_exit(id, &record, code);
     });
 
     Ok(id)
@@ -479,6 +981,145 @@ fn exit_code(child: &mut (dyn portable_pty::Child + Send + Sync)) -> Option<i32>
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => return None,
         }
+    }
+}
+
+/// Parity probe entry (`parity-probe terminal`): the buffer rule, the ended
+/// list rule and a detach/list/attach round trip, for comparison with
+/// `dev-terminal-sessions.mjs`.
+///
+/// `replay-buffer { chunks }` → `{ text }`; `prune-ended { ages }` (seconds
+/// before now, oldest first) → `{ drop }` (indexes); `reattach { cwd, line }`
+/// → `{ listed, replayHasLine, events }`.
+pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    match action {
+        "replay-buffer" => {
+            let chunks = args
+                .get("chunks")
+                .and_then(|v| v.as_array())
+                .ok_or("missing chunks")?;
+            let mut buffer = ReplayBuffer::default();
+            for c in chunks {
+                buffer.push(c.as_str().ok_or("chunk is not a string")?);
+            }
+            Ok(json!({ "text": buffer.as_str(), "replay": buffer.replay() }))
+        }
+        "prune-ended" => {
+            let ages = args
+                .get("ages")
+                .and_then(|v| v.as_array())
+                .ok_or("missing ages")?;
+            // `now` is pushed forward so that no age can underflow `Instant`.
+            let now = Instant::now() + Duration::from_secs(100_000);
+            let ended: Vec<(u64, Instant)> = ages
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let secs = a.as_f64().ok_or("age is not a number")?;
+                    Ok((i as u64, now - Duration::from_secs_f64(secs)))
+                })
+                .collect::<Result<_, String>>()?;
+            Ok(json!({ "drop": prune_ended(&ended, now) }))
+        }
+        "reattach" => {
+            let cwd = args
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .ok_or("missing cwd")?;
+            let line = args
+                .get("line")
+                .and_then(|v| v.as_str())
+                .ok_or("missing line")?;
+            let canon = safe_repo_path(cwd, ".").map_err(|e| format!("invalid cwd: {e}"))?;
+            let seen = Arc::new(Mutex::new((String::new(), Instant::now())));
+            let sink_seen = Arc::clone(&seen);
+            let id = spawn_session(
+                SpawnSpec {
+                    cwd: canon,
+                    kind: SpawnKind::Shell(Some("/bin/sh".to_string())),
+                    env: HashMap::new(),
+                    cols: 80,
+                    rows: 24,
+                },
+                Box::new(move |event| {
+                    if let TerminalEvent::Chunk { data } = event {
+                        let mut seen = sink_seen.lock().unwrap_or_else(|e| e.into_inner());
+                        seen.0.push_str(&data);
+                        seen.1 = Instant::now();
+                    }
+                    true
+                }),
+            )?;
+            let result = (|| {
+                // The empty quotes make the shell's echo of this command differ
+                // from its output: only the output holds `line`.
+                let (head, tail) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
+                terminal_write(id, format!("printf '%s\\n' {head}''{tail}\n"))?;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !seen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0
+                    .contains(line)
+                {
+                    if Instant::now() > deadline {
+                        return Err("timed out waiting for the line".to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                // Wait for the output to go quiet (150 ms, capped at 3 s), so
+                // a late login-shell prompt cannot land after the detach.
+                let cap = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < cap
+                    && seen.lock().unwrap_or_else(|e| e.into_inner()).1.elapsed()
+                        < Duration::from_millis(150)
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                detach(id);
+                let listed = list_sessions().into_iter().find(|s| s.id == id);
+                let replay = Arc::new(Mutex::new(String::new()));
+                let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+                let (r, e) = (Arc::clone(&replay), Arc::clone(&events));
+                attach_session(
+                    id,
+                    Box::new(move |event| {
+                        let kind = match event {
+                            TerminalEvent::Replay { data } => {
+                                r.lock().unwrap_or_else(|e| e.into_inner()).push_str(&data);
+                                "replay"
+                            }
+                            TerminalEvent::Chunk { .. } => "chunk",
+                            TerminalEvent::Exit { .. } => "exit",
+                        };
+                        e.lock().unwrap_or_else(|e| e.into_inner()).push(kind);
+                        true
+                    }),
+                )?;
+                // No event marks "nothing more is coming": a bounded collect.
+                std::thread::sleep(Duration::from_millis(300));
+                let replay_has_line = replay
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(line);
+                let events = events.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                Ok(json!({
+                    "listed": listed.map(|s| json!({
+                        "kind": s.kind,
+                        "alive": s.alive,
+                        "exitCode": s.exit_code,
+                        "cols": s.cols,
+                        "rows": s.rows,
+                    })),
+                    "replayHasLine": replay_has_line,
+                    "events": events,
+                }))
+            })();
+            close_session_ids(&[id]);
+            result
+        }
+        other => Err(format!("unknown terminal parity action: {other}")),
     }
 }
 
@@ -505,7 +1146,6 @@ pub(crate) fn terminal_open(
         Some(a) => SpawnKind::Agent(a.to_string()),
         None => SpawnKind::Shell(shell),
     };
-    let (on_chunk, on_exit) = event_sinks(move |event| on_output.send(event).is_ok());
     spawn_session(
         SpawnSpec {
             cwd: canon,
@@ -514,9 +1154,22 @@ pub(crate) fn terminal_open(
             cols,
             rows,
         },
-        on_chunk,
-        on_exit,
+        Box::new(move |event| on_output.send(event).is_ok()),
     )
+}
+
+/// Every session a page can attach to: live ones, and those that ended with
+/// no page attached (kept `ENDED_MAX` at most, `ENDED_TTL` each).
+#[tauri::command]
+pub(crate) fn terminal_list() -> Vec<TerminalSessionInfo> {
+    list_sessions()
+}
+
+/// Streams a session to a new page: its buffer as one `replay` event, then
+/// its exit or its live output. An unknown id is an error.
+#[tauri::command]
+pub(crate) fn terminal_attach(id: u64, on_output: Channel<TerminalEvent>) -> Result<(), String> {
+    attach_session(id, Box::new(move |event| on_output.send(event).is_ok()))
 }
 
 #[tauri::command]
@@ -559,12 +1212,20 @@ pub(crate) fn terminal_resize(id: u64, cols: u16, rows: u16) -> Result<(), Strin
             pixel_height: 0,
         })
         .map_err(|e| format!("resize failed: {e}"));
+    if result.is_ok() {
+        if let Some(record) = find_record(id) {
+            *record.size.lock().unwrap_or_else(|e| e.into_inner()) = (cols, rows);
+        }
+    }
     result
 }
 
 /// Async, with the shutdown on a blocking thread: it waits for the processes.
 #[tauri::command]
 pub(crate) async fn terminal_close(id: u64) -> Result<(), String> {
+    // The record first: a session GitWand closed never waits in `ended`. An
+    // ended one has no PTY left; removing its record is the whole close.
+    lock_registry().remove(id);
     let handle = lock_sessions().remove(&id);
     if let Some(h) = handle {
         tauri::async_runtime::spawn_blocking(move || close_sessions(vec![h], true))
@@ -590,6 +1251,12 @@ pub(crate) fn sessions_under(root: &std::path::Path) -> Vec<u64> {
 /// Closes these sessions like `terminal_close`, and returns their leaders'
 /// pids (their session ids on Unix).
 pub(crate) fn close_session_ids(ids: &[u64]) -> std::collections::HashSet<u32> {
+    {
+        let mut registry = lock_registry();
+        for id in ids {
+            registry.remove(*id);
+        }
+    }
     let handles: Vec<PtyHandle> = {
         let mut map = lock_sessions();
         ids.iter().filter_map(|id| map.remove(id)).collect()
@@ -603,6 +1270,7 @@ pub(crate) fn close_session_ids(ids: &[u64]) -> std::collections::HashSet<u32> {
 /// boucle d'événements) : grâce SIGHUP courte (100 ms au total, pas par
 /// session), sans attendre les leaders ensuite.
 pub(crate) fn terminal_close_all() {
+    *lock_registry() = Registry::default();
     let handles: Vec<PtyHandle> = lock_sessions().drain().map(|(_, h)| h).collect();
     close_sessions(handles, false);
 }
@@ -951,13 +1619,15 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         spawn_session(
             spec(&dir, kind, env),
-            Box::new(move |c| {
-                sink.lock().unwrap().push_str(&c);
-                true
-            }),
-            Box::new(move |code| {
-                let _ = tx.send(code);
-            }),
+            split_sink(
+                move |c| {
+                    sink.lock().unwrap().push_str(&c);
+                    true
+                },
+                move |code| {
+                    let _ = tx.send(code);
+                },
+            ),
         )
         .unwrap();
         let code = rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
@@ -982,18 +1652,16 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::<TerminalEvent>::new()));
         let (tx, rx) = std::sync::mpsc::channel();
         let sink = Arc::clone(&events);
-        let (on_chunk, on_exit) = event_sinks(move |e: TerminalEvent| {
-            let exit = matches!(e, TerminalEvent::Exit { .. });
-            sink.lock().unwrap().push(e);
-            if exit {
-                let _ = tx.send(());
-            }
-            true
-        });
         spawn_session(
             spec(&dir, sh("printf out; exit 4"), HashMap::new()),
-            on_chunk,
-            on_exit,
+            Box::new(move |e: TerminalEvent| {
+                let exit = matches!(e, TerminalEvent::Exit { .. });
+                sink.lock().unwrap().push(e);
+                if exit {
+                    let _ = tx.send(());
+                }
+                true
+            }),
         )
         .unwrap();
         rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
@@ -1033,13 +1701,15 @@ mod tests {
                 sh("printf '%s|%s|%s' \"$GITWAND_SESSION\" \"$GITWAND_HOOK_URL\" \"$GITWAND_HOOK_NONCE\""),
                 HashMap::new(),
             ),
-            Box::new(move |c| {
-                sink.lock().unwrap().push_str(&c);
-                true
-            }),
-            Box::new(move |code| {
-                let _ = tx.send(code);
-            }),
+            split_sink(
+                move |c| {
+                    sink.lock().unwrap().push_str(&c);
+                    true
+                },
+                move |code| {
+                    let _ = tx.send(code);
+                },
+            ),
         )
         .unwrap();
         rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
@@ -1062,10 +1732,12 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let id = spawn_session(
             spec(&dir, sh("sleep 1"), HashMap::new()),
-            Box::new(|_| true),
-            Box::new(move |code| {
-                let _ = tx.send(code);
-            }),
+            split_sink(
+                |_| true,
+                move |code| {
+                    let _ = tx.send(code);
+                },
+            ),
         )
         .unwrap();
         let input = serde_json::json!({ "command": "ls" });
@@ -1100,12 +1772,8 @@ mod tests {
     fn callers_cannot_set_the_hook_variables() {
         let dir = scratch_dir("hook-env-refused");
         let env = HashMap::from([("GITWAND_HOOK_URL".to_string(), "http://evil".to_string())]);
-        let err = spawn_session(
-            spec(&dir, sh("true"), env),
-            Box::new(|_| true),
-            Box::new(|_| {}),
-        )
-        .unwrap_err();
+        let err =
+            spawn_session(spec(&dir, sh("true"), env), split_sink(|_| true, |_| {})).unwrap_err();
         assert!(err.contains("GITWAND_HOOK_URL"), "{err}");
     }
 
@@ -1113,12 +1781,8 @@ mod tests {
     fn env_outside_allowlist_is_refused() {
         let dir = scratch_dir("env-refused");
         let env = HashMap::from([("ANTHROPIC_API_KEY".to_string(), "x".to_string())]);
-        let err = spawn_session(
-            spec(&dir, sh("true"), env),
-            Box::new(|_| true),
-            Box::new(|_| {}),
-        )
-        .unwrap_err();
+        let err =
+            spawn_session(spec(&dir, sh("true"), env), split_sink(|_| true, |_| {})).unwrap_err();
         assert!(err.contains("ANTHROPIC_API_KEY"), "{err}");
     }
 
@@ -1127,8 +1791,7 @@ mod tests {
         let dir = scratch_dir("leader");
         let id = spawn_session(
             spec(&dir, sh("sleep 5"), HashMap::new()),
-            Box::new(|_| true),
-            Box::new(|_| {}),
+            split_sink(|_| true, |_| {}),
         )
         .unwrap();
         let handle = lock_sessions().remove(&id).expect("session registered");
@@ -1147,8 +1810,7 @@ mod tests {
                 sh("set -m; sleep 300 & echo BG:$!; wait"),
                 HashMap::new(),
             ),
-            Box::new(move |c| tx.send(c).is_ok()),
-            Box::new(|_| {}),
+            split_sink(move |c| tx.send(c).is_ok(), |_| {}),
         )
         .unwrap();
         let mut out = String::new();
@@ -1186,8 +1848,7 @@ mod tests {
         let open = |d: &std::path::Path| {
             spawn_session(
                 spec(d, sh("sleep 30"), HashMap::new()),
-                Box::new(|_| true),
-                Box::new(|_| {}),
+                split_sink(|_| true, |_| {}),
             )
             .unwrap()
         };
@@ -1268,5 +1929,539 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "hup\n");
         assert!(wait_gone(child));
         let _ = std::fs::remove_file(marker);
+    }
+
+    // --- Sessions that outlive their page ---------------------------------
+
+    #[test]
+    fn replay_buffer_keeps_the_last_mib() {
+        let mut b = ReplayBuffer::default();
+        let chunk = "x".repeat(8 * 1024);
+        for _ in 0..(3 * REPLAY_CAP / 2 / chunk.len()) {
+            b.push(&chunk);
+        }
+        assert_eq!(b.as_str().len(), REPLAY_CAP);
+    }
+
+    #[test]
+    fn replay_buffer_trims_to_the_next_line() {
+        let line = format!("L{}\n", ".".repeat(98));
+        assert_eq!(line.len(), 100);
+        let mut b = ReplayBuffer::default();
+        // About 50 bytes over the cap: the byte cut falls inside the first line.
+        let lines = (REPLAY_CAP + 50) / 100;
+        for _ in 0..lines {
+            b.push(&line);
+        }
+        assert!(lines * 100 > REPLAY_CAP);
+        assert!(b.as_str().starts_with('L'), "{:?}", &b.as_str()[..20]);
+        assert_eq!(b.as_str().len(), (lines - 1) * 100);
+
+        // No `\n` in the first 4 KiB of what remains: the byte cut stays.
+        let mut b = ReplayBuffer::default();
+        let mut text = "z".repeat(50);
+        text.push_str(&"x".repeat(TRIM_LINE_WINDOW + 1000));
+        text.push('\n');
+        text.push_str(&"x".repeat(REPLAY_CAP - TRIM_LINE_WINDOW - 1001));
+        assert_eq!(text.len(), REPLAY_CAP + 50);
+        b.push(&text);
+        assert_eq!(b.as_str().len(), REPLAY_CAP);
+        assert!(b.as_str().starts_with('x'));
+    }
+
+    #[test]
+    fn replay_buffer_cuts_on_a_char_boundary() {
+        let mut b = ReplayBuffer::default();
+        b.push(&"é".repeat(REPLAY_CAP / 2));
+        // 1 MiB + 1 byte: the byte cut falls inside the first `é`.
+        b.push("a");
+        let s = b.as_str();
+        assert!(std::str::from_utf8(s.as_bytes()).is_ok());
+        assert!(s.len() <= REPLAY_CAP);
+        assert!(s.starts_with('é') && s.ends_with('a'));
+    }
+
+    #[test]
+    fn prune_ended_caps_count_and_age() {
+        let now = Instant::now() + Duration::from_secs(3600);
+        let fresh: Vec<(u64, Instant)> = (1..=17).map(|i| (i, now)).collect();
+        assert_eq!(prune_ended(&fresh, now), vec![1]);
+        let old = [
+            (1, now - Duration::from_secs(601)),
+            (2, now - Duration::from_secs(599)),
+        ];
+        assert_eq!(prune_ended(&old, now), vec![1]);
+    }
+
+    /// Collects a sink's events; `rx` sees each one as it arrives.
+    fn collecting_sink() -> (
+        EventSink,
+        Arc<Mutex<Vec<TerminalEvent>>>,
+        std::sync::mpsc::Receiver<TerminalEvent>,
+    ) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let store = Arc::clone(&events);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink: EventSink = Box::new(move |e: TerminalEvent| {
+            store.lock().unwrap().push(e.clone());
+            let _ = tx.send(e);
+            true
+        });
+        (sink, events, rx)
+    }
+
+    /// A sink whose consumer is gone from the first event on.
+    fn gone_sink() -> EventSink {
+        Box::new(|_| false)
+    }
+
+    fn info(id: u64) -> Option<TerminalSessionInfo> {
+        list_sessions().into_iter().find(|s| s.id == id)
+    }
+
+    fn wait_ended(id: u64) -> TerminalSessionInfo {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(s) = info(id).filter(|s| !s.alive) {
+                return s;
+            }
+            assert!(Instant::now() < deadline, "session {id} never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_exit(rx: &std::sync::mpsc::Receiver<TerminalEvent>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(TerminalEvent::Exit { .. }) => return,
+                Ok(_) => {}
+                Err(_) => panic!("no exit"),
+            }
+        }
+    }
+
+    #[test]
+    fn output_without_sink_is_buffered_and_never_blocks() {
+        let dir = scratch_dir("no-sink");
+        let id = spawn_session(
+            spec(
+                &dir,
+                sh("head -c 3145728 /dev/zero | tr '\\000' x; echo DONE"),
+                HashMap::new(),
+            ),
+            gone_sink(),
+        )
+        .unwrap();
+        let ended = wait_ended(id);
+        assert_eq!(ended.exit_code, Some(0));
+        let (sink, events, rx) = collecting_sink();
+        attach_session(id, sink).unwrap();
+        wait_exit(&rx);
+        let events = events.lock().unwrap();
+        match &events[..] {
+            [TerminalEvent::Replay { data }, TerminalEvent::Exit { code: Some(0) }] => {
+                assert!(
+                    data.trim_end().ends_with("DONE"),
+                    "{:?}",
+                    &data[data.len() - 20..]
+                );
+                assert!(data.len() <= REPLAY_CAP);
+            }
+            other => panic!("{:?}", other.len()),
+        }
+    }
+
+    #[test]
+    fn reattach_has_no_gap_and_no_duplicate() {
+        let dir = scratch_dir("reattach");
+        let (sink_a, _, rx_a) = collecting_sink();
+        let id = spawn_session(
+            spec(
+                &dir,
+                sh("i=0; while [ $i -lt 2000 ]; do echo $i; i=$((i+1)); done; sleep 1"),
+                HashMap::new(),
+            ),
+            sink_a,
+        )
+        .unwrap();
+        rx_a.recv_timeout(Duration::from_secs(10)).expect("a chunk");
+        detach(id);
+        let (sink_b, events_b, rx_b) = collecting_sink();
+        attach_session(id, sink_b).unwrap();
+        wait_exit(&rx_b);
+        let events = events_b.lock().unwrap();
+        let mut text = String::new();
+        let mut exits = 0;
+        for (i, e) in events.iter().enumerate() {
+            match e {
+                TerminalEvent::Replay { data } => {
+                    assert_eq!(i, 0, "the replay comes first");
+                    text.push_str(data);
+                }
+                TerminalEvent::Chunk { data } => text.push_str(data),
+                TerminalEvent::Exit { .. } => exits += 1,
+            }
+        }
+        assert_eq!(exits, 1);
+        assert!(matches!(events.last(), Some(TerminalEvent::Exit { .. })));
+        let got: Vec<String> = text
+            .lines()
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let want: Vec<String> = (0..2000).map(|i| i.to_string()).collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn ended_session_is_listed_then_gone_after_attach() {
+        let dir = scratch_dir("ended-listed");
+        let id = spawn_session(
+            spec(&dir, sh("printf out; exit 5"), HashMap::new()),
+            gone_sink(),
+        )
+        .unwrap();
+        let ended = wait_ended(id);
+        assert_eq!(ended.exit_code, Some(5));
+        assert_eq!(ended.kind, "command");
+        assert_eq!(ended.cwd, dir.to_string_lossy());
+        let (sink, events, _rx) = collecting_sink();
+        attach_session(id, sink).unwrap();
+        let events = events.lock().unwrap().clone();
+        match &events[..] {
+            [TerminalEvent::Replay { data }, TerminalEvent::Exit { code: Some(5) }] => {
+                assert!(data.starts_with("out"), "{data:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(info(id).is_none());
+        let (sink, _, _) = collecting_sink();
+        assert_eq!(
+            attach_session(id, sink),
+            Err("session not found".to_string())
+        );
+    }
+
+    #[test]
+    fn close_removes_an_ended_session() {
+        let dir = scratch_dir("close-ended");
+        let id = spawn_session(
+            spec(&dir, sh("printf out; exit 5"), HashMap::new()),
+            gone_sink(),
+        )
+        .unwrap();
+        wait_ended(id);
+        tauri::async_runtime::block_on(terminal_close(id)).unwrap();
+        assert!(info(id).is_none());
+        assert_eq!(
+            tauri::async_runtime::block_on(terminal_close(u64::MAX)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn attach_unknown_id_is_an_error() {
+        let (sink, _, _) = collecting_sink();
+        assert_eq!(
+            attach_session(u64::MAX, sink),
+            Err("session not found".to_string())
+        );
+    }
+
+    #[test]
+    fn failed_send_keeps_the_reader_going() {
+        let dir = scratch_dir("failed-send");
+        let id = spawn_session(
+            spec(
+                &dir,
+                sh("printf BEFORE; sleep 0.3; printf AFTER"),
+                HashMap::new(),
+            ),
+            gone_sink(),
+        )
+        .unwrap();
+        wait_ended(id);
+        let (sink, events, _rx) = collecting_sink();
+        attach_session(id, sink).unwrap();
+        let events = events.lock().unwrap();
+        match events.first() {
+            Some(TerminalEvent::Replay { data }) => {
+                assert!(data.contains("AFTER"), "{data:?}")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn run_hook_sessions_are_listed_as_command() {
+        let dir = scratch_dir("listed-live");
+        let id = spawn_session(
+            spec(&dir, sh("sleep 30"), HashMap::new()),
+            split_sink(|_| true, |_| {}),
+        )
+        .unwrap();
+        let s = info(id).expect("listed");
+        assert_eq!(
+            (s.kind.as_str(), s.alive, s.exit_code, s.cols, s.rows),
+            ("command", true, None, 80, 24)
+        );
+        terminal_resize(id, 100, 30).unwrap();
+        let s = info(id).expect("listed");
+        assert_eq!((s.cols, s.rows), (100, 30));
+        close_session_ids(&[id]);
+        assert!(info(id).is_none());
+    }
+
+    #[test]
+    fn exit_and_attach_race_never_loses_the_session() {
+        let dir = scratch_dir("race");
+        for i in 0..50 {
+            let id = spawn_session(spec(&dir, sh("exit 0"), HashMap::new()), gone_sink()).unwrap();
+            // Every other iteration forces the window: the output lock is held
+            // until the reader is past EOF (its PTY handle gone, so it waits
+            // in `deliver_exit`) and the attach has looked the record up, so
+            // both contend for the lock at once.
+            // The program prints nothing: the reader never needs this lock
+            // before EOF.
+            let held = (i % 2 == 0).then(|| find_record(id).expect("registered"));
+            let guard = held.as_ref().map(|record| record.output());
+            if guard.is_some() {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while lock_sessions().contains_key(&id) {
+                    assert!(Instant::now() < deadline, "reader never reached EOF");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let events = Arc::new(Mutex::new(Vec::<TerminalEvent>::new()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let store = Arc::clone(&events);
+            let attacher = std::thread::spawn(move || loop {
+                let (store, tx) = (Arc::clone(&store), tx.clone());
+                let sink: EventSink = Box::new(move |e: TerminalEvent| {
+                    store.lock().unwrap().push(e.clone());
+                    let _ = tx.send(e);
+                    true
+                });
+                if attach_session(id, sink).is_ok() {
+                    return;
+                }
+                std::thread::yield_now();
+            });
+            if guard.is_some() {
+                // Let the attach reach the lock, then release both at once.
+                std::thread::sleep(Duration::from_millis(20));
+                drop(guard);
+            }
+            attacher.join().unwrap();
+            wait_exit(&rx);
+            let exits = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| matches!(e, TerminalEvent::Exit { .. }))
+                .count();
+            assert_eq!(exits, 1);
+            assert!(info(id).is_none());
+        }
+    }
+
+    #[test]
+    fn replay_buffer_compact_keeps_the_text_and_drops_the_rest() {
+        let mut b = ReplayBuffer::default();
+        b.push(&"x".repeat(REPLAY_CAP / 2));
+        b.push(&"y".repeat(REPLAY_CAP / 2 + 1000));
+        let before = b.as_str().to_string();
+        assert!(b.buf.len() > REPLAY_CAP, "a trim leaves a dead prefix");
+        b.compact();
+        assert_eq!(b.as_str(), before);
+        assert!(b.buf.capacity() <= REPLAY_CAP + 64, "{}", b.buf.capacity());
+    }
+
+    fn ended_record() -> Arc<SessionRecord> {
+        Arc::new(SessionRecord {
+            cwd: PathBuf::from("/x"),
+            kind: "command".into(),
+            size: Mutex::new((80, 24)),
+            output: Mutex::new(SessionOutput {
+                buffer: ReplayBuffer::default(),
+                sink: None,
+                exit: Some(Some(0)),
+            }),
+        })
+    }
+
+    /// A local registry: pruning the global one with a far `now` would drop
+    /// the ended sessions of tests running in parallel.
+    #[test]
+    fn an_expired_ended_record_is_not_attachable() {
+        let now = Instant::now() + Duration::from_secs(3600);
+        let mut registry = Registry::default();
+        registry.records.insert(1, ended_record());
+        registry.records.insert(2, ended_record());
+        registry
+            .ended
+            .push((1, now - ENDED_TTL - Duration::from_secs(1)));
+        registry.ended.push((2, now - Duration::from_secs(1)));
+        assert!(attachable(&mut registry, 1, now).is_none());
+        assert!(attachable(&mut registry, 2, now).is_some());
+        assert!(!registry.records.contains_key(&1));
+    }
+
+    #[test]
+    fn terminal_event_serializes_replay() {
+        assert_eq!(
+            serde_json::to_string(&TerminalEvent::Replay { data: "a".into() }).unwrap(),
+            r#"{"type":"replay","data":"a"}"#
+        );
+        let info = TerminalSessionInfo {
+            id: 1,
+            cwd: "/x".into(),
+            kind: "shell".into(),
+            alive: false,
+            exit_code: Some(2),
+            cols: 80,
+            rows: 24,
+        };
+        assert_eq!(
+            serde_json::to_string(&info).unwrap(),
+            r#"{"id":1,"cwd":"/x","kind":"shell","alive":false,"exitCode":2,"cols":80,"rows":24}"#
+        );
+    }
+
+    // --- Private modes a trim drops ---------------------------------------
+
+    fn modes_after(chunks: &[&str]) -> String {
+        let mut t = ModeTracker::default();
+        for c in chunks {
+            t.feed(c.as_bytes());
+        }
+        t.prefix()
+    }
+
+    #[test]
+    fn mode_tracker_prefixes_the_modes_not_in_their_default_state() {
+        assert_eq!(modes_after(&[]), "");
+        assert_eq!(
+            modes_after(&["\x1b[?2004h\x1b[?1049h\x1b[?25l\x1b[?1002h"]),
+            "\x1b[?1049h\x1b[?1002h\x1b[?25l\x1b[?2004h"
+        );
+        // Every tracked flag, in the fixed order.
+        assert_eq!(
+            modes_after(&["\x1b[?2026;2004;1006;1004;25;7;6;1h"]),
+            "\x1b[?1h\x1b[?6h\x1b[?1004h\x1b[?1006h\x1b[?2004h\x1b[?2026h"
+        );
+        assert_eq!(modes_after(&["\x1b[?7l"]), "\x1b[?7l");
+    }
+
+    #[test]
+    fn mode_tracker_reads_several_params_and_sequences_split_across_feeds() {
+        assert_eq!(
+            modes_after(&["\x1b", "[", "?10", "00;10", "06h"]),
+            "\x1b[?1000h\x1b[?1006h"
+        );
+        assert_eq!(
+            modes_after(&["\x1b[?1000;1006h", "\x1b[?1000l"]),
+            "\x1b[?1006h"
+        );
+    }
+
+    #[test]
+    fn mode_tracker_set_then_reset_leaves_nothing() {
+        assert_eq!(modes_after(&["\x1b[?2004h", "text", "\x1b[?2004l"]), "");
+        assert_eq!(modes_after(&["\x1b[?1049h\x1b[?47l"]), "");
+        // A second alt-screen set while on keeps the first (the emulator ignores it).
+        assert_eq!(modes_after(&["\x1b[?47h\x1b[?1049h"]), "\x1b[?47h");
+        assert_eq!(modes_after(&["\x1b[?1000h\x1b[?1003h"]), "\x1b[?1003h");
+        assert_eq!(modes_after(&["\x1b[?1003h\x1b[?1000l"]), "");
+    }
+
+    #[test]
+    fn mode_tracker_ignores_what_the_emulator_ignores() {
+        // Not private, another prefix, an untracked mode.
+        assert_eq!(
+            modes_after(&["\x1b[2004h\x1b[>2004h\x1b[??2004h\x1b[?1015h"]),
+            ""
+        );
+        // Inside a DCS string.
+        assert_eq!(modes_after(&["\x1bP\x1b[?2004h\x1b\\"]), "");
+        // A full reset (RIS) puts every mode back.
+        assert_eq!(modes_after(&["\x1b[?2004h\x1b[?1049h\x1bc"]), "");
+        // An OSC body ends at the ESC that starts the next sequence.
+        assert_eq!(modes_after(&["\x1b]0;title\x07\x1b[?2004h"]), "\x1b[?2004h");
+    }
+
+    #[test]
+    fn mode_tracker_follows_a_soft_reset_as_the_emulator_does() {
+        // DECSTR resets 1, 6, 7 and 25 (emulator `softReset`), nothing else.
+        assert_eq!(
+            modes_after(&["\x1b[?1;6;2004;1000;1049h\x1b[?7;25l", "\x1b[!p"]),
+            "\x1b[?1049h\x1b[?1000h\x1b[?2004h"
+        );
+        // Split, and with a param: still DECSTR.
+        assert_eq!(modes_after(&["\x1b[?25l\x1b[", "!", "p"]), "");
+        assert_eq!(modes_after(&["\x1b[?25l\x1b[0!p"]), "");
+        // Another prefix or intermediate is not DECSTR.
+        assert_eq!(
+            modes_after(&["\x1b[?25l\x1b[?!p\x1b[!!p\x1b[ !p"]),
+            "\x1b[?25l"
+        );
+    }
+
+    #[test]
+    fn mode_tracker_ends_a_dcs_at_the_c1_string_terminator() {
+        // U+009C as the emulator gets it: UTF-8 C2 9C, possibly split.
+        assert_eq!(modes_after(&["\x1bPq\u{9c}\x1b[?2004h"]), "\x1b[?2004h");
+        let mut t = ModeTracker::default();
+        t.feed(b"\x1bPq\xc2");
+        t.feed(b"\x9c\x1b[?2004h");
+        assert_eq!(t.prefix(), "\x1b[?2004h");
+        // A 0x9C continuation byte of another char does not end it.
+        assert_eq!(modes_after(&["\x1bP\u{71c}\x1b[?2004h"]), "");
+    }
+
+    #[test]
+    fn replay_starts_with_the_modes_set_before_the_cut() {
+        let mut b = ReplayBuffer::default();
+        b.push("\x1b[?1049h");
+        b.push(&"x".repeat(REPLAY_CAP));
+        // Set after the cut: in the replay itself, not in the prefix.
+        b.push("\x1b[?2004h");
+        assert!(b.as_str().ends_with("\x1b[?2004h"));
+        assert_eq!(b.replay(), format!("\x1b[?1049h{}", b.as_str()));
+        // Under the cap nothing was dropped: no prefix.
+        let mut b = ReplayBuffer::default();
+        b.push("\x1b[?1049hx");
+        assert_eq!(b.replay(), "\x1b[?1049hx");
+    }
+
+    #[test]
+    fn replay_buffer_trims_to_an_escape_when_no_line_starts_in_the_window() {
+        let mut b = ReplayBuffer::default();
+        let mut text = "z".repeat(50);
+        text.push_str(&"x".repeat(1000));
+        text.push_str("\x1b[31m");
+        text.push_str(&"x".repeat(REPLAY_CAP - 1005));
+        assert_eq!(text.len(), REPLAY_CAP + 50);
+        b.push(&text);
+        assert!(b.as_str().starts_with("\x1b[31m"), "{:?}", &b.as_str()[..8]);
+
+        // A line start in the window still wins over an earlier escape.
+        let mut b = ReplayBuffer::default();
+        let mut text = "z".repeat(50);
+        text.push_str("ab\x1b[1mcd\nline");
+        text.push_str(&"x".repeat(REPLAY_CAP - 12));
+        b.push(&text);
+        assert!(b.as_str().starts_with("line"), "{:?}", &b.as_str()[..8]);
+
+        // An escape past the window: the byte cut stays.
+        let mut b = ReplayBuffer::default();
+        let mut text = "z".repeat(50);
+        text.push_str(&"x".repeat(TRIM_LINE_WINDOW));
+        text.push_str("\x1b[31m");
+        text.push_str(&"x".repeat(REPLAY_CAP - TRIM_LINE_WINDOW - 5));
+        b.push(&text);
+        assert_eq!(b.as_str().len(), REPLAY_CAP);
     }
 }

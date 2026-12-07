@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, defineComponent, h, type App } from "vue";
-import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, foreignTextFieldFocused, resolveModeShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import { adjacentTask, CLOSE_TAB_DEDUPE_MS, createCloseTab, createReloadWindow, foreignTextFieldFocused, resolveModeShortcut, resolveReloadShortcut, resolveTaskShortcut, useWorkspaceKeymap } from "../useWorkspaceKeymap";
+import type { ConfirmOptions } from "../useConfirmDialog";
 import { taskGroup, type Task, type TaskGroup } from "../useTasks";
 import { IS_MAC } from "../../utils/vt/DomTerminal";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
@@ -24,6 +25,42 @@ describe("resolveTaskShortcut", () => {
     expect(resolveTaskShortcut({ key: "ArrowDown", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: true, ctrlKey: false, shiftKey: false }, false)).toBeNull();
     expect(resolveTaskShortcut({ key: "ArrowDown", metaKey: true, altKey: false, ctrlKey: false, shiftKey: false }, true)).toBeNull();
+  });
+});
+
+describe("resolveReloadShortcut", () => {
+  const k = (o: object) => ({ code: "KeyR", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o });
+  it("is Cmd+Shift+R on macOS and Ctrl+Shift+R elsewhere, on the physical key", () => {
+    expect(resolveReloadShortcut(k({ metaKey: true, shiftKey: true }), true)).toBe(true);
+    expect(resolveReloadShortcut(k({ ctrlKey: true, shiftKey: true }), false)).toBe(true);
+  });
+  it("refuses Alt, a missing Shift, the other platform's modifier and another key", () => {
+    expect(resolveReloadShortcut(k({ metaKey: true, shiftKey: true, altKey: true }), true)).toBe(false);
+    expect(resolveReloadShortcut(k({ metaKey: true }), true)).toBe(false);
+    expect(resolveReloadShortcut(k({ ctrlKey: true, shiftKey: true }), true)).toBe(false);
+    expect(resolveReloadShortcut(k({ metaKey: true, shiftKey: true }), false)).toBe(false);
+    expect(resolveReloadShortcut(k({ ctrlKey: true, shiftKey: true, code: "KeyT" }), false)).toBe(false);
+  });
+});
+
+describe("createReloadWindow", () => {
+  it("reloads with no confirm when no file tab is unsaved", async () => {
+    const confirm = vi.fn(async () => true);
+    const reload = vi.fn();
+    await createReloadWindow({ unsaved: () => 0, confirm, reload })();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+  it("asks when file tabs are unsaved, and reloads only on yes", async () => {
+    const reload = vi.fn();
+    const confirm = vi.fn(async (_o: ConfirmOptions) => false);
+    await createReloadWindow({ unsaved: () => 2, confirm, reload })();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject({ danger: true });
+    expect(reload).not.toHaveBeenCalled();
+    confirm.mockResolvedValue(true);
+    await createReloadWindow({ unsaved: () => 2, confirm, reload })();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -228,7 +265,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn() };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn() };
 
   function mount() {
     host = document.createElement("div");
@@ -265,6 +302,7 @@ describe("useWorkspaceKeymap", () => {
     handlers.mode.mockReset();
     handlers.closeFile.mockReset();
     handlers.filesShown.mockReset().mockReturnValue(false);
+    handlers.reload.mockReset();
   });
 
   it("catches a task shortcut and stops it before the target's own listener", () => {

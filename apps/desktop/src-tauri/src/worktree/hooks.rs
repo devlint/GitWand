@@ -376,7 +376,7 @@ pub(crate) fn url_for(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::commands::terminal::{event_sinks, spawn_session, TerminalEvent};
+    use crate::commands::terminal::{spawn_session, TerminalEvent};
     use crate::commands::worktree_trust::{hooks_from_rc_text, hooks_hash, save_store};
     use crate::worktree::create::{create_worktree, CreateRequest};
     use crate::worktree::record::Kind;
@@ -539,16 +539,21 @@ mod tests {
         let out = Arc::new(Mutex::new(String::new()));
         let sink = Arc::clone(&out);
         let (tx, rx) = std::sync::mpsc::channel();
-        let (on_chunk, on_exit) = event_sinks(move |e| {
-            match e {
-                TerminalEvent::Chunk { data } => sink.lock().unwrap().push_str(&data),
-                TerminalEvent::Exit { code } => {
-                    let _ = tx.send(code);
+        spawn_session(
+            spec,
+            Box::new(move |e| {
+                match e {
+                    TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
+                        sink.lock().unwrap().push_str(&data)
+                    }
+                    TerminalEvent::Exit { code } => {
+                        let _ = tx.send(code);
+                    }
                 }
-            }
-            true
-        });
-        spawn_session(spec, on_chunk, on_exit).unwrap();
+                true
+            }),
+        )
+        .unwrap();
         let code = rx.recv_timeout(Duration::from_secs(10)).expect("no exit");
         let out = out.lock().unwrap().clone();
         assert!(out.contains(&wt.to_string_lossy().to_string()), "{out:?}");

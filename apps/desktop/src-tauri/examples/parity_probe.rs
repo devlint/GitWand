@@ -44,7 +44,7 @@ use gitwand_desktop_lib::{
     preview_merge_parity, preview_rebase_parity, read_commit_template_parity, read_file_parity,
     scan_secrets_parity, snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity,
     snapshot_restore_parity, task_changes_parity, task_file_diff_parity, tasks_mutation_parity,
-    tasks_sync_parity, worktree_agent_lock_parity, worktree_guard_parity,
+    tasks_sync_parity, terminal_parity, worktree_agent_lock_parity, worktree_guard_parity,
     worktree_merge_back_check_parity, worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
@@ -55,7 +55,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: parity-probe <command>");
-        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, tasks-sync, task-changes, task-file-diff, worktree-agent-lock, lock-reason, parse-pid");
+        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, task-file-diff, worktree-agent-lock, lock-reason, parse-pid");
         return ExitCode::from(2);
     }
 
@@ -319,6 +319,14 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(agent_permissions_parity(action, input.clone()))
+        }
+        // `{ action, ...args }`: see `terminal_parity`.
+        "terminal" => {
+            let action = match must_str("action") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(terminal_parity(action, input.clone()))
         }
         "read-commit-template" => {
             let cwd = match must_str("cwd") {

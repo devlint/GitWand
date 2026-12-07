@@ -6,10 +6,13 @@ vi.mock("../../utils/backend", () => ({
   terminalWrite: vi.fn(async () => {}),
   terminalResize: vi.fn(async () => {}),
   terminalClose: vi.fn(async () => {}),
+  terminalAttach: vi.fn(async () => {}),
 }));
 
 import { useTerminalSessions, __resetForTests, simulateChunkForTab, onTabRemoved } from "../useTerminalSessions";
-import { terminalClose, terminalOpen } from "../../utils/backend";
+import { terminalAttach, terminalClose, terminalOpen } from "../../utils/backend";
+import type { TerminalSessionInfo } from "../../utils/backend";
+import { TERMINAL_TABS_KEY, type TabRecord } from "../../utils/terminalTabRecord";
 
 describe("useTerminalSessions", () => {
   beforeEach(() => {
@@ -420,5 +423,221 @@ describe("useTerminalSessions — tab state changes are reactive", () => {
     // The tab openTab returns is the one listed.
     expect(s.tabsFor("/repo/a").includes(tab)).toBe(true);
     expect(s.tabsFor("/repo/a").indexOf(tab)).toBe(0);
+  });
+});
+
+describe("useTerminalSessions — restore and the tab record", () => {
+  let store: Map<string, string>;
+  let readRecord: () => TabRecord | null;
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+  const info = (id: number, kind = "shell", cwd = "/t"): TerminalSessionInfo =>
+    ({ id, cwd, kind, alive: true, exitCode: null, cols: 80, rows: 24 });
+
+  beforeEach(() => {
+    __resetForTests();
+    vi.clearAllMocks();
+    store = new Map();
+    readRecord = () => JSON.parse(store.get(TERMINAL_TABS_KEY) ?? "null") as TabRecord | null;
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("writes the record when a tab gets its session, not while it spawns", async () => {
+    const s = useTerminalSessions();
+    s.beginRestore(Promise.resolve());
+    await s.whenRestored();
+    let resolve!: (id: number) => void;
+    vi.mocked(terminalOpen).mockImplementationOnce(() => new Promise<number>((r) => (resolve = r)));
+    const opening = s.openTab("/r", "/r", () => {});
+    await flush();
+    expect(terminalOpen).toHaveBeenCalled();
+    expect(readRecord()?.scopes ?? []).toEqual([]);
+    resolve(9);
+    await opening;
+    await flush();
+    expect(readRecord()?.scopes).toEqual([{
+      scope: "/r",
+      tabs: [{ sessionId: 9, type: "shell", title: "shell", titleManual: false, readOnly: false, cwd: "/r" }],
+      activeSessionId: 9,
+    }]);
+  });
+
+  it("does not write before restore settles", async () => {
+    const s = useTerminalSessions();
+    let settle!: () => void;
+    s.beginRestore(new Promise<void>((r) => (settle = r)));
+    const tab = await s.attachSession("/r", info(4), { type: "shell" }, () => {});
+    s.renameTab("/r", tab.id, "named");
+    await flush();
+    expect(store.has(TERMINAL_TABS_KEY)).toBe(false);
+    expect(s.restored.value).toBe(false);
+    settle();
+    await s.whenRestored();
+    await flush();
+    expect(s.restored.value).toBe(true);
+    expect(readRecord()?.scopes[0].tabs[0]).toMatchObject({ sessionId: 4, title: "named", titleManual: true });
+  });
+
+  it("openTab waits for restore", async () => {
+    const s = useTerminalSessions();
+    let settle!: () => void;
+    s.beginRestore(new Promise<void>((r) => (settle = r)));
+    const opening = s.openTab("/r", "/r", () => {});
+    await flush();
+    expect(terminalOpen).not.toHaveBeenCalled();
+    settle();
+    await opening;
+    expect(terminalOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("openTab still opens when restore failed", async () => {
+    const s = useTerminalSessions();
+    s.beginRestore(Promise.reject(new Error("no")));
+    await s.openTab("/r", "/r", () => {});
+    expect(terminalOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("attachSession restores a tab in place", async () => {
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts, onOutput) => {
+      opts.onReplay?.("old");
+      onOutput("new");
+    });
+    const s = useTerminalSessions();
+    s.setShownScope("/elsewhere"); // off screen: live output marks it unread
+    const seen: Array<[number, string, boolean]> = [];
+    const pending = s.attachSession(
+      "/r",
+      info(6, "claude", "/r/wt"),
+      { type: "claude", title: "mine", titleManual: true, readOnly: false },
+      (id, chunk, replay) => seen.push([id, chunk, replay]),
+    );
+    // Listed before the attach resolves, already holding its session.
+    expect(s.tabsFor("/r")[0]).toMatchObject({ sessionId: 6, cwd: "/r/wt" });
+    const tab = await pending;
+    expect(terminalAttach).toHaveBeenCalledWith(6, expect.anything(), expect.any(Function));
+    expect(tab).toMatchObject({
+      sessionId: 6, cwd: "/r/wt", type: "claude", title: "mine", titleManual: true, readOnly: false,
+      agentSeen: "claude", alive: true,
+    });
+    expect(seen).toEqual([[tab.id, "old", true], [tab.id, "new", false]]);
+    expect(s.activeTabId("/r")).toBe(tab.id);
+  });
+
+  it("a replay alone leaves the tab read", async () => {
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
+      opts.onReplay?.("old");
+    });
+    const s = useTerminalSessions();
+    s.setShownScope("/elsewhere");
+    const tab = await s.attachSession("/r", info(6), { type: "shell" }, () => {});
+    expect(tab.hasUnread).toBe(false);
+    expect(tab.title).toBe("shell");
+    expect(tab.agentSeen).toBeNull();
+  });
+
+  it("an ended session comes back exited", async () => {
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
+      opts.onReplay?.("bye");
+      opts.onExit?.(3);
+    });
+    const s = useTerminalSessions();
+    const tab = await s.attachSession("/r", { ...info(8), alive: false, exitCode: 3 }, { type: "shell" }, () => {});
+    expect(tab).toMatchObject({ alive: false, status: "exited", statusSource: "process" });
+  });
+
+  it("attachSession of an unknown id removes the tab", async () => {
+    vi.mocked(terminalAttach).mockRejectedValueOnce(new Error("session not found"));
+    const s = useTerminalSessions();
+    const removed: number[] = [];
+    onTabRemoved((id) => removed.push(id));
+    const pending = s.attachSession("/r", info(99), { type: "shell" }, () => {});
+    const id = s.tabsFor("/r")[0].id;
+    await expect(pending).rejects.toThrow("session not found");
+    expect(s.tabsFor("/r")).toEqual([]);
+    expect(s.activeTabId("/r")).toBeNull();
+    expect(removed).toEqual([id]);
+  });
+
+  it("does not take the active tab unless asked, once the scope has one", async () => {
+    const s = useTerminalSessions();
+    const a = await s.attachSession("/r", info(1), { type: "shell" }, () => {});
+    await s.attachSession("/r", info(2), { type: "shell" }, () => {});
+    expect(s.activeTabId("/r")).toBe(a.id);
+    const c = await s.attachSession("/r", info(3), { type: "shell" }, () => {}, { activate: true });
+    expect(s.activeTabId("/r")).toBe(c.id);
+  });
+
+  it("unclaimed sessions are set and taken one by one", () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(1), info(2)]);
+    expect(s.takeUnclaimed(2)?.id).toBe(2);
+    expect(s.takeUnclaimed(2)).toBeNull();
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([1]);
+  });
+
+  it("a failed restore keeps the old record; later changes write", async () => {
+    store.set(TERMINAL_TABS_KEY, "old");
+    const s = useTerminalSessions();
+    s.beginRestore(Promise.reject(new Error("down")));
+    await s.whenRestored();
+    await flush();
+    expect(s.restored.value).toBe(true);
+    expect(store.get(TERMINAL_TABS_KEY)).toBe("old");
+    await s.openTab("/r", "/r", () => {});
+    await flush();
+    expect(readRecord()?.scopes[0].tabs[0].sessionId).toBe(42);
+  });
+
+  it("after restore, openTab lists its tab in the same tick: a dispose right after closes it", async () => {
+    const s = useTerminalSessions();
+    s.beginRestore(Promise.resolve());
+    await s.whenRestored();
+    const opening = s.openTab("/r", "/r", () => {});
+    expect(s.tabsFor("/r")).toHaveLength(1);
+    await s.disposeScope("/r");
+    await opening;
+    expect(terminalClose).toHaveBeenCalledWith(42);
+    expect(s.tabsFor("/r")).toEqual([]);
+  });
+
+  it("a dispose while openTab waits for the restore cancels it: nothing spawns", async () => {
+    const s = useTerminalSessions();
+    let settle!: () => void;
+    s.beginRestore(new Promise<void>((r) => (settle = r)));
+    const exits: Array<number | null> = [];
+    const a = s.openTab("/r", "/r", () => {}, { onExit: (c) => exits.push(c) });
+    const b = s.openTab("/q", "/wt/x", () => {});
+    const c = s.openTab("/k", "/k", () => {});
+    const d = s.openTab("/z", "/z", () => {});
+    await s.disposeScope("/r");
+    await s.disposeCwd("/wt");
+    settle();
+    const [ta, tb] = await Promise.all([a, b]);
+    expect(ta).toMatchObject({ alive: false, sessionId: -1, status: "exited" });
+    expect(tb.alive).toBe(false);
+    expect(exits).toEqual([null]);
+    expect(s.tabsFor("/r")).toEqual([]);
+    expect(s.tabsFor("/q")).toEqual([]);
+    await c;
+    await d;
+    // Only the two not disposed spawned.
+    expect(terminalOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("disposeAll cancels every openTab waiting for the restore", async () => {
+    const s = useTerminalSessions();
+    let settle!: () => void;
+    s.beginRestore(new Promise<void>((r) => (settle = r)));
+    const a = s.openTab("/r", "/r", () => {});
+    await s.disposeAll();
+    settle();
+    expect((await a).alive).toBe(false);
+    expect(terminalOpen).not.toHaveBeenCalled();
+    expect(s.tabsFor("/r")).toEqual([]);
   });
 });

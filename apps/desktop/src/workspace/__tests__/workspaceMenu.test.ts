@@ -46,6 +46,7 @@ const actions = (): WorkspaceMenuActions => ({
   openRepository: vi.fn(),
   closeTab: vi.fn(),
   checkForUpdates: vi.fn(),
+  reloadWindow: vi.fn(),
 });
 const entries = (a: WorkspaceMenuActions) => workspaceMenuSpec(t, a).flatMap((s) => s.items);
 const custom = (a: WorkspaceMenuActions) =>
@@ -97,7 +98,22 @@ describe("workspaceMenuSpec", () => {
   it("keeps the standard edit items and Quit, and only the workspace's own entries", () => {
     const a = actions();
     expect(predefined(a)).toEqual(expect.arrayContaining(["Cut", "Copy", "Paste", "SelectAll", "Quit", "Hide"]));
-    expect(custom(a).map((e) => e.id).sort()).toEqual(["app-check-updates", "app-settings", "close-tab", "open-repository"]);
+    expect(custom(a).map((e) => e.id).sort()).toEqual(["app-check-updates", "app-settings", "close-tab", "open-repository", "reload-window"]);
+  });
+});
+
+describe("workspaceMenuSpec View menu", () => {
+  it("holds Reload Window on CmdOrCtrl+Shift+R, between Edit and Window", () => {
+    const a = actions();
+    const spec = workspaceMenuSpec(t, a);
+    const i = spec.findIndex((s) => s.text === t("menu.view"));
+    expect(i).toBe(spec.findIndex((s) => s.text === t("menu.edit")) + 1);
+    expect(spec[i + 1].text).toBe(t("menu.window"));
+    const item = spec[i].items.find((e) => "id" in e && e.id === "reload-window") as Extract<MenuEntry, { id: string }>;
+    expect(item.accelerator).toBe("CmdOrCtrl+Shift+R");
+    item.action();
+    expect(a.reloadWindow).toHaveBeenCalledTimes(1);
+    expect(predefined(a)).not.toContain("CloseWindow");
   });
 });
 
@@ -127,7 +143,14 @@ describe("useWorkspaceMenu", () => {
     mount();
     await vi.waitFor(() => expect(h.installed).toHaveLength(1));
     useI18n().setLocale("fr");
-    await vi.waitFor(() => expect(h.installed).toHaveLength(2));
+    // The View entry's label comes from the workspace dictionary, whose load
+    // lands after the switch and rebuilds the menu once more: wait for the French titles.
+    const fr = (await import("../../locales/fr")).default;
+    const fileMenu = () => {
+      const last = h.installed[h.installed.length - 1] as { items: Array<{ opts: { text: string } }> };
+      return last.items[1].opts.text;
+    };
+    await vi.waitFor(() => expect(fileMenu()).toBe(fr.menu.file));
   });
 
   it("is rebuilt with the new language's labels once its strings have loaded", async () => {

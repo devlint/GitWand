@@ -230,6 +230,11 @@ export class VtEmulator {
   private oscBuf = "";
   /** The current OSC string was longer than the buffer and got cut. */
   private oscOverflow = false;
+  /**
+   * Above 0 while a replayed write runs (a callback may write again). A live
+   * write made from a callback during a replayed write is muted too; no caller does that.
+   */
+  private replayDepth = 0;
 
   private readonly opts: VtOptions;
 
@@ -246,7 +251,26 @@ export class VtEmulator {
 
   // ─── Public API ──────────────────────────────────────
 
-  write(data: string): void {
+  /**
+   * Output fed again after a window reload. The program already had its
+   * answers from the previous page: none goes out again. Callbacks run during
+   * the write read `replaying` to know where the output came from.
+   */
+  get replaying(): boolean {
+    return this.replayDepth > 0;
+  }
+
+  write(data: string, opts?: { replay?: boolean }): void {
+    if (!opts?.replay) return this.feed(data);
+    this.replayDepth++;
+    try {
+      this.feed(data);
+    } finally {
+      this.replayDepth--;
+    }
+  }
+
+  private feed(data: string): void {
     const len = data.length;
     for (let i = 0; i < len; i++) {
       let code = data.charCodeAt(i);
@@ -693,6 +717,7 @@ export class VtEmulator {
   }
 
   private respond(s: string): void {
+    if (this.replayDepth > 0) return;
     this.opts.onResponse?.(s);
   }
 

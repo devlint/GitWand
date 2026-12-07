@@ -222,7 +222,7 @@ fn terminate(_pids: &[u32]) {}
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::commands::terminal::{spawn_session, SpawnKind, SpawnSpec};
+    use crate::commands::terminal::{spawn_session, split_sink, SpawnKind, SpawnSpec};
     use std::collections::{HashMap, HashSet};
 
     struct Repo {
@@ -393,10 +393,12 @@ mod tests {
                 cols: 80,
                 rows: 24,
             },
-            Box::new(move |c| tx.send(c).is_ok()),
-            Box::new(move |code| {
-                let _ = etx.send(code);
-            }),
+            split_sink(
+                move |c| tx.send(c).is_ok(),
+                move |code| {
+                    let _ = etx.send(code);
+                },
+            ),
         )
         .unwrap();
         erx.recv_timeout(Duration::from_secs(10))
@@ -433,8 +435,7 @@ mod tests {
                 cols: 80,
                 rows: 24,
             },
-            Box::new(|_| true),
-            Box::new(|_| {}),
+            split_sink(|_| true, |_| {}),
         )
         .unwrap();
         let _ = id;

@@ -23,8 +23,19 @@ export interface PermissionRequestsApi {
 
 export function startPermissionRequests(deps: {
   locate(sessionId: number): { scope: string; tabId: number } | null;
+  /** Cards are listed once this settles: before, a restored tab's card would show unlocated. */
+  ready?: Promise<unknown>;
 }): PermissionRequestsApi {
   const raw = shallowRef<PermissionRequestInfo[]>([]);
+  // Only the listing waits: the hub attach below starts at once, so its grace
+  // period for a page that went away keeps running while the tabs come back.
+  const listed = shallowRef(deps.ready === undefined);
+  if (deps.ready) {
+    const show = () => {
+      listed.value = true;
+    };
+    deps.ready.then(show, show);
+  }
   let stopped = false;
   let off: (() => void) | null = null;
 
@@ -128,7 +139,7 @@ export function startPermissionRequests(deps: {
   page?.addEventListener("pageshow", onPageShow);
 
   const list = computed<PendingRequest[]>(() =>
-    raw.value.map((r) => {
+    (listed.value ? raw.value : []).map((r) => {
       const at = deps.locate(r.sessionId);
       return { ...r, scope: at?.scope ?? null, tabId: at?.tabId ?? null };
     }),

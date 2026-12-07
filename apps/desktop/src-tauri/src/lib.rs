@@ -364,6 +364,14 @@ pub fn agent_permissions_parity(
     }
 }
 
+/// `terminal { action, ...args }`: see `commands::terminal::parity`.
+pub fn terminal_parity(
+    action: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    commands::terminal::parity(&action, args)
+}
+
 /// Parity entry point for `ai_http_request`. Its open-endpoint gate, whose
 /// native question the dev-server cannot mirror (and says so), is replaced by
 /// a loopback-only one: the gate lets loopback through without asking, and
@@ -1443,6 +1451,8 @@ pub fn run() {
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_close,
+            commands::terminal::terminal_list,
+            commands::terminal::terminal_attach,
             // ── v4 agent status: Claude Code hooks ──
             commands::claude_hooks::claude_hooks_status,
             commands::claude_hooks::claude_hooks_install,
@@ -1476,6 +1486,9 @@ pub fn run() {
                     if let Some(hub) = commands::agent_permissions::HUB.get() {
                         hub.detach(std::time::Instant::now());
                     }
+                    // A reload keeps its sessions; the new page re-attaches.
+                    // Until then their output goes to their replay buffers.
+                    commands::terminal::detach_all();
                 }
             }
             // The webview came up: this launch got past the EGL abort.
