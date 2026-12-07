@@ -217,8 +217,9 @@ pub(crate) struct SpawnSpec {
     pub rows: u16,
 }
 
-/// What `terminal_open` streams on its one channel: output chunks, then one
-/// `Exit`, last. One channel, because Tauri only orders messages within a
+/// What `terminal_open` (and `terminal_attach`) streams on its one channel:
+/// for an attach, first one `Replay` of the session's buffer; then output
+/// chunks, then one `Exit`, last. One channel, because Tauri only orders messages within a
 /// channel (a large payload is fetched, a small one evaluated directly): an
 /// exit on a second channel could overtake the last chunk. `code` is `None`
 /// when GitWand closed the session, or the status could not be read.
@@ -242,7 +243,7 @@ pub(crate) type EventSink = Box<dyn FnMut(TerminalEvent) -> bool + Send>;
 
 /// Test helper: one sink from a chunk callback and an exit callback. A
 /// replay goes to `on_chunk`, like output.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn split_sink(
     mut on_chunk: impl FnMut(String) -> bool + Send + 'static,
     on_exit: impl FnOnce(Option<i32>) + Send + 'static,
@@ -306,6 +307,14 @@ impl ReplayBuffer {
 
     pub(crate) fn as_str(&self) -> &str {
         &self.buf[self.start..]
+    }
+
+    /// Drops the trimmed prefix and the spare capacity: an ended session's
+    /// buffer no longer grows, and may wait 10 minutes for an attach.
+    pub(crate) fn compact(&mut self) {
+        self.buf.drain(..self.start);
+        self.start = 0;
+        self.buf.shrink_to_fit();
     }
 }
 
@@ -420,6 +429,7 @@ fn deliver_chunk(record: &SessionRecord, data: String) {
 fn deliver_exit(id: u64, record: &Arc<SessionRecord>, code: Option<i32>) {
     let mut out = record.output();
     out.exit = Some(code);
+    out.buffer.compact();
     let mut registry = lock_registry();
     let registered = registry.records.contains_key(&id);
     if let Some(mut sink) = out.sink.take() {
@@ -435,11 +445,18 @@ fn deliver_exit(id: u64, record: &Arc<SessionRecord>, code: Option<i32>) {
     registry.mark_ended(id, Instant::now());
 }
 
+/// The record `id`, once the ended ones past their time are pruned: an
+/// expired session is gone even if no list ran since it expired.
+fn attachable(registry: &mut Registry, id: u64, now: Instant) -> Option<Arc<SessionRecord>> {
+    registry.prune(now);
+    registry.records.get(&id).cloned()
+}
+
 /// Gives the session's output to `sink`: its buffer as one `Replay`, then
 /// either its exit (and the record goes) or the live stream, replacing any
 /// previous sink (the last page wins).
 pub(crate) fn attach_session(id: u64, mut sink: EventSink) -> Result<(), String> {
-    let record = find_record(id).ok_or("session not found")?;
+    let record = attachable(&mut lock_registry(), id, Instant::now()).ok_or("session not found")?;
     let mut out = record.output();
     let replay = out.buffer.as_str();
     if !replay.is_empty()
@@ -460,7 +477,7 @@ pub(crate) fn attach_session(id: u64, mut sink: EventSink) -> Result<(), String>
 
 /// Drops the session's sink; its output keeps going to the buffer. The app
 /// only detaches all at once (a reload); one session is what tests need.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(all(test, unix)), allow(dead_code))]
 pub(crate) fn detach(id: u64) {
     if let Some(record) = find_record(id) {
         record.output().sink = None;
@@ -1849,12 +1866,27 @@ mod tests {
     #[test]
     fn exit_and_attach_race_never_loses_the_session() {
         let dir = scratch_dir("race");
-        for _ in 0..50 {
+        for i in 0..50 {
             let id = spawn_session(spec(&dir, sh("exit 0"), HashMap::new()), gone_sink()).unwrap();
+            // Every other iteration forces the window: the output lock is held
+            // until the reader is past EOF (its PTY handle gone, so it waits
+            // in `deliver_exit`) and the attach has looked the record up, so
+            // both contend for the lock at once.
+            // The program prints nothing: the reader never needs this lock
+            // before EOF.
+            let held = (i % 2 == 0).then(|| find_record(id).expect("registered"));
+            let guard = held.as_ref().map(|record| record.output());
+            if guard.is_some() {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while lock_sessions().contains_key(&id) {
+                    assert!(Instant::now() < deadline, "reader never reached EOF");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
             let events = Arc::new(Mutex::new(Vec::<TerminalEvent>::new()));
             let (tx, rx) = std::sync::mpsc::channel();
             let store = Arc::clone(&events);
-            std::thread::spawn(move || loop {
+            let attacher = std::thread::spawn(move || loop {
                 let (store, tx) = (Arc::clone(&store), tx.clone());
                 let sink: EventSink = Box::new(move |e: TerminalEvent| {
                     store.lock().unwrap().push(e.clone());
@@ -1865,9 +1897,13 @@ mod tests {
                     return;
                 }
                 std::thread::yield_now();
-            })
-            .join()
-            .unwrap();
+            });
+            if guard.is_some() {
+                // Let the attach reach the lock, then release both at once.
+                std::thread::sleep(Duration::from_millis(20));
+                drop(guard);
+            }
+            attacher.join().unwrap();
             wait_exit(&rx);
             let exits = events
                 .lock()
@@ -1878,6 +1914,48 @@ mod tests {
             assert_eq!(exits, 1);
             assert!(info(id).is_none());
         }
+    }
+
+    #[test]
+    fn replay_buffer_compact_keeps_the_text_and_drops_the_rest() {
+        let mut b = ReplayBuffer::default();
+        b.push(&"x".repeat(REPLAY_CAP / 2));
+        b.push(&"y".repeat(REPLAY_CAP / 2 + 1000));
+        let before = b.as_str().to_string();
+        assert!(b.buf.len() > REPLAY_CAP, "a trim leaves a dead prefix");
+        b.compact();
+        assert_eq!(b.as_str(), before);
+        assert!(b.buf.capacity() <= REPLAY_CAP + 64, "{}", b.buf.capacity());
+    }
+
+    fn ended_record() -> Arc<SessionRecord> {
+        Arc::new(SessionRecord {
+            cwd: PathBuf::from("/x"),
+            kind: "command".into(),
+            size: Mutex::new((80, 24)),
+            output: Mutex::new(SessionOutput {
+                buffer: ReplayBuffer::default(),
+                sink: None,
+                exit: Some(Some(0)),
+            }),
+        })
+    }
+
+    /// A local registry: pruning the global one with a far `now` would drop
+    /// the ended sessions of tests running in parallel.
+    #[test]
+    fn an_expired_ended_record_is_not_attachable() {
+        let now = Instant::now() + Duration::from_secs(3600);
+        let mut registry = Registry::default();
+        registry.records.insert(1, ended_record());
+        registry.records.insert(2, ended_record());
+        registry
+            .ended
+            .push((1, now - ENDED_TTL - Duration::from_secs(1)));
+        registry.ended.push((2, now - Duration::from_secs(1)));
+        assert!(attachable(&mut registry, 1, now).is_none());
+        assert!(attachable(&mut registry, 2, now).is_some());
+        assert!(!registry.records.contains_key(&1));
     }
 
     #[test]
