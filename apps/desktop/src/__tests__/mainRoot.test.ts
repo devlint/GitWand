@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   created: [] as unknown[],
   mount: vi.fn(),
   shellFails: false,
+  /** Mount calls already made at each restore call. */
+  restoreCalls: [] as number[],
 }));
 
 vi.mock("../bootstrap", () => ({
@@ -20,6 +22,18 @@ vi.mock("../bootstrap", () => ({
   }),
 }));
 vi.mock("../App.vue", () => ({ default: { name: "ClassicAppStub" } }));
+// The real restore is fire-and-forget: its dynamic import of terminalRestore
+// outlived the test and, after the next run's vi.resetModules, raced that
+// run's import of main.ts for a fresh terminalOutput — main.ts could get the
+// module still evaluating ("Cannot access 'restoring' before
+// initialization"). Not under test here, and it would call an unmocked
+// backend: stubbed, only its call is checked.
+vi.mock("../composables/terminalOutput", () => ({
+  restoreTerminalSessions: vi.fn(() => {
+    h.restoreCalls.push(h.mount.mock.calls.length);
+    return Promise.resolve();
+  }),
+}));
 
 async function runMain() {
   vi.resetModules();
@@ -39,6 +53,7 @@ describe("main.ts root", () => {
     h.created.length = 0;
     h.mount.mockClear();
     h.shellFails = false;
+    h.restoreCalls.length = 0;
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
@@ -49,6 +64,11 @@ describe("main.ts root", () => {
   it("mounts the classic App when the preview is off", async () => {
     const { App, root } = await runMain();
     expect(root).toBe(App);
+  });
+
+  it("starts the terminal restore once, before the app mounts", async () => {
+    await runMain();
+    expect(h.restoreCalls).toEqual([0]);
   });
 
   it("mounts the workspace shell when the preview is on", async () => {
