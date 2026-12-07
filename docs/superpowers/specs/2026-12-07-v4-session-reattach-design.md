@@ -197,8 +197,9 @@ and are closed with the window, as every session is today.
 - The workspace's macOS menu gets **View › Reload Window** (`Cmd+Shift+R`).
 - Elsewhere (no native menu, and the workspace has no command palette) the same
   action is the chord `Ctrl+Shift+R`.
-- It calls `location.reload()` without disposing anything. The confirm-free path is the
-  point: what it reloads comes back.
+- It calls `location.reload()` without disposing anything, with no confirm: what it
+  reloads comes back. Unsaved file tabs (Files mode) do not, so when there are any it
+  asks first, with the same warning as Back to classic.
 - The classic interface's menu is unchanged.
 
 ### dev:web
@@ -268,7 +269,8 @@ request closes. It moves to the Rust model:
 - **The interface switch still closes terminals.** It already confirms, and the two
   interfaces key tabs differently.
 - **Unclaimed sessions are shown, never killed.**
-- **A reload entry in the workspace menu**, with no confirm.
+- **A reload entry in the workspace menu**, with no confirm unless file tabs are
+  unsaved (they do not come back).
 
 ## What is left to the builder
 
