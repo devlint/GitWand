@@ -1176,6 +1176,7 @@ pub fn run() {
             commands::worktree_tasks::task_dismiss_pr,
             commands::task_changes::task_changes,
             commands::task_changes::task_file_diff,
+            commands::task_changes::git_ahead_behind,
             commands::worktree_trust::worktree_hooks_trust,
             commands::worktree_trust::worktree_hooks_trust_set,
             commands::read::preview_merge,
@@ -2147,6 +2148,13 @@ pub fn task_file_diff_parity(
     tauri::async_runtime::block_on(commands::task_changes::task_file_diff(
         cwd, path, merge_base, old_path,
     ))
+}
+
+/// Parity entry point for `git_ahead_behind`.
+pub fn git_ahead_behind_parity(cwd: String, r#ref: String) -> Result<serde_json::Value, String> {
+    let standing =
+        tauri::async_runtime::block_on(commands::task_changes::git_ahead_behind(cwd, r#ref))?;
+    serde_json::to_value(standing).map_err(|e| format!("serialize failure: {e}"))
 }
 
 /// Parity entry point for `worktree_agent_lock`. The lock reason carries the
