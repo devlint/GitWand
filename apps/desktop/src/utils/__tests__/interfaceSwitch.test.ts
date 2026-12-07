@@ -6,9 +6,17 @@ const disposeAll = vi.fn(async () => {
   order.push("disposeAll");
 });
 
+const unclaimed: { value: Array<{ id: number }> } = { value: [] };
+const setUnclaimed = vi.fn((list: Array<{ id: number }>) => {
+  unclaimed.value = [...list];
+});
 vi.mock("../../composables/useTerminalSessions", () => ({
-  useTerminalSessions: () => ({ disposeAll }),
+  useTerminalSessions: () => ({ disposeAll, unclaimed, setUnclaimed }),
 }));
+const terminalClose = vi.fn(async (id: number) => {
+  order.push(`close ${id}`);
+});
+vi.mock("../backend", () => ({ terminalClose: (id: number) => terminalClose(id) }));
 
 import { storedInterface } from "../interfaceSwitch";
 import { BEFORE_SWITCH_TIMEOUT_MS, onBeforeInterfaceSwitch, switchInterface } from "../interfaceSwitchAction";
@@ -100,6 +108,17 @@ describe("switchInterface", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("also closes the sessions no tab claimed, then empties their list", async () => {
+    unclaimed.value = [{ id: 3 }, { id: 4 }];
+    terminalClose.mockImplementationOnce(async (id: number) => {
+      order.push(`close ${id}`);
+      throw new Error("gone");
+    });
+    await switchInterface(true);
+    expect(order).toEqual(["disposeAll", "close 3", "close 4", "reload"]);
+    expect(unclaimed.value).toEqual([]);
   });
 
   it("switchInterface reloads even when disposal fails", async () => {

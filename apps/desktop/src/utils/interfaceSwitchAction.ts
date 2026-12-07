@@ -1,5 +1,6 @@
 import { loadSettings, saveSettings } from "../composables/useSettings";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
+import { terminalClose } from "./backend";
 
 /** Work the mounted interface must finish before the window reloads (a reload does not unmount). */
 const beforeSwitch = new Set<() => Promise<void>>();
@@ -20,7 +21,7 @@ export function onBeforeInterfaceSwitch(fn: () => Promise<void>): () => void {
 /**
  * Switches the interface `main.ts` mounts: saves the preview setting, runs the
  * pre-switch work (bounded, a failure does not stop the switch), closes every
- * terminal session (likewise), then reloads the window. It asks nothing: the
+ * terminal session, the unclaimed ones too (likewise), then reloads the window. It asks nothing: the
  * caller confirms first.
  *
  * Its own module, imported only by lazy code: next to `storedInterface`,
@@ -40,10 +41,15 @@ export async function switchInterface(workspace: boolean): Promise<void> {
         }),
     ),
   );
+  const sessions = useTerminalSessions();
   try {
-    await useTerminalSessions().disposeAll();
+    await sessions.disposeAll();
   } catch {
     // Reload anyway: the setting is saved, the switch must not hang on a session.
   }
+  // The sessions no tab claimed after the last reload go too: the user
+  // confirmed closing every terminal. A failed close does not stop the switch.
+  await Promise.allSettled(sessions.unclaimed.value.map((info) => terminalClose(info.id)));
+  sessions.setUnclaimed([]);
   window.location.reload();
 }
