@@ -143,6 +143,7 @@ import { useAppMenu } from "./composables/useAppMenu";
 import { useUpdateCheck } from "./composables/useUpdateCheck";
 import { useLogs } from "./composables/useLogs";
 import { useTerminalSessions, resolveTerminalShortcut, dispatchTerminalShortcut, type TerminalTabType } from "./composables/useTerminalSessions";
+import { rememberTerminalPanel, terminalPanelWasOpen } from "./utils/terminalTabRecord";
 import { openSession, runHookTab } from "./composables/terminalOutput";
 import { useFileExplorer } from "./composables/useFileExplorer";
 import {
@@ -2097,8 +2098,10 @@ function openLogsTab() {
 const showHelp = ref(false);
 
 // ─── Integrated git terminal (v2.0) ──────────────────────
-// Mounted as a docked panel below the main content when toggled on.
-const showTerminal = ref(false);
+// Mounted as a docked panel below the main content when toggled on. Kept
+// across a window reload, as its tabs are.
+const showTerminal = ref(terminalPanelWasOpen());
+watch(showTerminal, (open) => rememberTerminalPanel(open));
 const termSessions = useTerminalSessions();
 // Sessions from before a window reload that no saved tab claimed (live or
 // ended) join the innermost open repository they run in, once it is the one

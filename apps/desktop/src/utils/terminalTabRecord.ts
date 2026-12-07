@@ -56,5 +56,24 @@ export function writeRecord(record: TabRecord, storage: Pick<Storage, "setItem">
   }
 }
 
+const PANEL_KEY = "gitwand-terminal-panel";
+
+/** Whether the classic terminal panel was open before the reload. */
+export function terminalPanelWasOpen(storage: Pick<Storage, "getItem"> | null = session()): boolean {
+  try {
+    return storage?.getItem(PANEL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function rememberTerminalPanel(open: boolean, storage: Pick<Storage, "setItem"> | null = session()): void {
+  try {
+    storage?.setItem(PANEL_KEY, open ? "1" : "0");
+  } catch {
+    // No storage: the panel starts closed after a reload.
+  }
+}
+
 /** The session kinds that are agents (the others are shells). */
 export const AGENT_KINDS: readonly string[] = ["claude", "codex", "opencode", "antigravity"];

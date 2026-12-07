@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { TERMINAL_TABS_KEY, buildRecord, writeRecord } from "../terminalTabRecord";
+import { TERMINAL_TABS_KEY, buildRecord, writeRecord, terminalPanelWasOpen, rememberTerminalPanel } from "../terminalTabRecord";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 
 function tab(id: number, sessionId: number, extra: Partial<TerminalTab> = {}): TerminalTab {
@@ -100,5 +100,18 @@ describe("terminalTabRecord", () => {
     const record = { v: 1 as const, scopes: [] };
     expect(() => writeRecord(record, { setItem: () => { throw new Error("quota"); } })).not.toThrow();
     expect(() => writeRecord(record, null)).not.toThrow();
+  });
+
+  it("remembers whether the classic terminal panel was open", () => {
+    const st = fakeStorage();
+    expect(terminalPanelWasOpen(st)).toBe(false);
+    rememberTerminalPanel(true, st);
+    expect(terminalPanelWasOpen(st)).toBe(true);
+    rememberTerminalPanel(false, st);
+    expect(terminalPanelWasOpen(st)).toBe(false);
+    expect(terminalPanelWasOpen(null)).toBe(false);
+    const throwing = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("full"); } };
+    expect(() => rememberTerminalPanel(true, throwing)).not.toThrow();
+    expect(terminalPanelWasOpen(throwing)).toBe(false);
   });
 });
