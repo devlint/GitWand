@@ -145,8 +145,10 @@ describe.skipIf(!posix)("terminal reattach: Rust vs dev-server", () => {
   /** The round trip on the dev side, in the shape the probe answers. */
   async function devReattach(line) {
     const a = sse(`/api/terminal-open?cwd=${encodeURIComponent(dir)}&shell=/bin/sh&cols=80&rows=24`);
-    const { id } = await until(() => a.events[0], "the session id");
+    let b;
+    let id;
     try {
+      ({ id } = await until(() => a.events[0], "the session id"));
       await post("/api/terminal-write", { id, data: `printf '%s\\n' ${line[0]}''${line.slice(1)}\n` });
       await until(() => output(a.events).includes(line), "the line");
       // Output quiet for 150 ms (capped at 3 s): a late prompt cannot land after the detach.
@@ -159,7 +161,7 @@ describe.skipIf(!posix)("terminal reattach: Rust vs dev-server", () => {
       await a.ended;
       await sleep(100);
       const e = (await dev.fetch("/api/terminal-list").then((r) => r.json())).find((s) => s.id === id);
-      const b = sse(`/api/terminal-attach?id=${id}`);
+      b = sse(`/api/terminal-attach?id=${id}`);
       // No event marks "nothing more is coming": a bounded collect.
       await sleep(300);
       b.close();
@@ -170,7 +172,9 @@ describe.skipIf(!posix)("terminal reattach: Rust vs dev-server", () => {
         events: types,
       };
     } finally {
-      await post("/api/terminal-close", { id }).catch(() => {});
+      a.close();
+      b?.close();
+      if (id !== undefined) await post("/api/terminal-close", { id }).catch(() => {});
     }
   }
 
