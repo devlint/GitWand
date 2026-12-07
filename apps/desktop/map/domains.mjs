@@ -731,6 +731,9 @@ export const DOMAINS = {
       // The activity feed store: persisted notification log (7 days / 500 entries).
       "workspace/activityFeed.ts",
       "workspace/prFeedSink.ts",
+      // The bell's panel listing the feed, and where a click on an entry goes.
+      "workspace/ActivityPanel.vue",
+      "workspace/feedNavigation.ts",
       "workspace/ClaudeHooksBanner.vue",
       // Files mode (v4): lazy, mounted per task; the task's changes list and its live data.
       "workspace/ChangesList.vue",
@@ -776,7 +779,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",
@@ -1107,6 +1110,7 @@ export const FATES = {
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
+  "workspace/ActivityPanel.vue": { fate: "keep", note: "The activity feed, newest first by day, from the sidebar's bell.", reviewed: false },
   "workspace/ArchivedSection.vue": { fate: "keep", note: "Archived tasks, restorable, under the task list.", reviewed: false },
   "workspace/ClaudeHooksBanner.vue": { fate: "keep", reviewed: false },
   "workspace/ChangesList.vue": { fate: "keep", note: "Files mode: what the task changed since its target, virtualized.", reviewed: false },

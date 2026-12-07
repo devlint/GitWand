@@ -43,7 +43,7 @@ import { ghBranchPr } from "../utils/backend-pr";
 import { platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
-import { tw, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
+import { tw, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
@@ -54,11 +54,13 @@ import { createAgentLock } from "./useAgentLock";
 import { createMergedPrHints } from "./useMergedPrHints";
 import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
-import { useActivityFeed } from "./activityFeed";
+import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
+import ActivityPanel from "./ActivityPanel.vue";
+import { confirmClear, createGoToEntry, feedLabel } from "./feedNavigation";
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
 import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
@@ -906,6 +908,37 @@ function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
 // The activity feed: what happened in the workspace, kept 7 days.
 const feed = useActivityFeed();
 
+// The Activity panel, from the sidebar's bell. One sidebar popover at a time:
+// it and the Requests panel close each other.
+const showActivity = ref(false);
+/** "Today" and "Yesterday" are read against the moment the panel opened. */
+const activityNow = ref(Date.now());
+function toggleActivity(): void {
+  showActivity.value = !showActivity.value;
+  if (showActivity.value) {
+    activityNow.value = Date.now();
+    showRequests.value = false;
+  }
+}
+watch(showRequests, (open) => {
+  if (open) showActivity.value = false;
+});
+function feedLabelOf(e: FeedEntry): { task: string; gone: boolean } {
+  return feedLabel(e, groups.value, twJoin);
+}
+const goToEntry = createGoToEntry({
+  markRead: (id) => feed.markRead(id),
+  select: (path, repoPath) => tasks.select(path, { repoPath }),
+  setMode,
+  tabBySession: (id) => sessions.tabBySession(id),
+  setActive: (scope, tabId) => sessions.setActive(scope, tabId),
+  markTabRead: (scope, tabId) => sessions.markRead(scope, tabId),
+  close: () => (showActivity.value = false),
+});
+function clearActivity(): void {
+  void confirmClear({ count: feed.entries.value.length, confirm, clear: () => feed.clear() });
+}
+
 // Agent events in the feed (blocked, your turn, ended), and their OS
 // notifications when a Claude Code session waits.
 const stopAgentNotifications = startAgentNotifications({
@@ -991,11 +1024,14 @@ async function backToClassic() {
       :now="waitingNow"
       :request-count="perm.requestCount.value"
       :requests-open="showRequests"
+      :activity-unread="feed.unreadCount.value"
+      :activity-open="showActivity"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
       :pr-hint="mergedPrs.hintFor"
       @toggle-waiting-first="waitingFirst.toggle"
       @requests="perm.toggle"
+      @activity="toggleActivity"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
       @close-repo="closeRepo"
@@ -1125,6 +1161,16 @@ async function backToClassic() {
         @answer="perm.answerById"
         @go="perm.goTo"
         @close="perm.open.value = false"
+      />
+      <ActivityPanel
+        v-if="showActivity"
+        :entries="feed.entries.value"
+        :label-of="feedLabelOf"
+        :now="activityNow"
+        @go="goToEntry"
+        @mark-all-read="feed.markAllRead()"
+        @clear="clearActivity"
+        @close="showActivity = false"
       />
     </main>
 
