@@ -198,6 +198,7 @@ describe("parity: task-changes", () => {
     expect(c.target).toEqual({ ref: "parent", source: "stack-parent" });
   });
 
+  // Several fixture repos, each probed through both backends: the 20 s default is too tight under the full parallel suite.
   it("default branch: origin/HEAD, then main, then master, then the remote-tracking ref", async () => {
     // origin/HEAD names `trunk`, which wins over main.
     let cwd = repo();
@@ -220,7 +221,7 @@ describe("parity: task-changes", () => {
     git(cwd, "checkout", "-q", "-b", "task");
     git(cwd, "branch", "-D", "main");
     expect((await changes(cwd)).target).toEqual({ ref: "origin/main", source: "default-branch" });
-  });
+  }, 60_000);
 
   it("upstream target: only for a branch that is its own target", async () => {
     const cwd = repo();
@@ -407,7 +408,7 @@ describe("parity: task-changes", () => {
     const dir = restored("d", "d");
     mkdirSync(join(dir, "d"));
     expect(paths(await changes(dir))).not.toContain("l");
-  });
+  }, 60_000);
 
   it.skipIf(WINDOWS)("a restored path that changed type is a typechange", async () => {
     // Same text, other type: same object id, still a `T` row.
@@ -429,7 +430,7 @@ describe("parity: task-changes", () => {
     cwd = repo();
     restoredTyped(cwd, "one\n", "two\n");
     expect(row(await changes(cwd), "f").status).toBe("M");
-  });
+  }, 60_000);
 
   it.skipIf(WINDOWS)("core.symlinks off: a restored link back as a plain file is not a typechange", async () => {
     const cwd = repo();
@@ -438,7 +439,7 @@ describe("parity: task-changes", () => {
     expect(paths(await changes(cwd))).not.toContain("f");
     write(cwd, "f", "other");
     expect(row(await changes(cwd), "f").status).toBe("M");
-  });
+  }, 60_000);
 
   it.skipIf(WINDOWS)("a restored link to a directory, relative or absolute, is compared as text", async () => {
     let cwd = repo();
@@ -455,7 +456,7 @@ describe("parity: task-changes", () => {
       restoredDirLink(cwd, t, ">shared2");
       expect(row(await changes(cwd), "docs").status, t).toBe("M");
     }
-  });
+  }, 60_000);
 
   it("a directory replaced by a file is an addition, not a restored path", async () => {
     const cwd = repo();
@@ -1138,7 +1139,7 @@ describe("parity: task-file-diff", () => {
     const d = await diff(cwd, mb, "f");
     expect(linesOf(d, "delete")).toEqual(["a"]);
     expect(linesOf(d, "add")).toEqual(["b"]);
-  });
+  }, 60_000);
 
   it.skipIf(WINDOWS)("a restored link to a directory is diffed as link text", async () => {
     const cwd = baseRepo();
