@@ -11,7 +11,13 @@ function setup(selected: string | null, focused: boolean) {
     setTimeout: () => 0,
     clearTimeout: () => {},
   });
-  const state = { selected: ref<string | null>(selected), focused };
+  const state = {
+    selected: ref<string | null>(selected),
+    focused,
+    mode: "session" as "session" | "files",
+    /** The session id of each task's active tab. */
+    activeSession: new Map<string, number | null>(),
+  };
   const listeners = new Set<() => void>();
   const target = {
     addEventListener: (type: string, fn: () => void) => void (type === "focus" && listeners.add(fn)),
@@ -21,6 +27,8 @@ function setup(selected: string | null, focused: boolean) {
     feed,
     selectedPath: () => state.selected.value,
     hasFocus: () => state.focused,
+    modeOf: () => state.mode,
+    activeSessionId: (p) => state.activeSession.get(p) ?? null,
     target: target as never,
   });
   const focus = () => {
@@ -29,7 +37,11 @@ function setup(selected: string | null, focused: boolean) {
   };
   return { feed, state, stop, focus, listeners };
 }
-const n = (taskPath: string): NewEntry => ({ kind: "blocked", repoPath: "/r", taskPath, title: "t", body: "b" });
+const n = (taskPath: string, sessionId?: number): NewEntry => ({
+  kind: "blocked", repoPath: "/r", taskPath, title: "t", body: "b",
+  ...(sessionId === undefined ? {} : { sessionId }),
+});
+const prEntry = (taskPath: string): NewEntry => ({ kind: "ci-failed", repoPath: "/r", taskPath, title: "t", body: "b", prNumber: 7 });
 
 describe("feed reading", () => {
   it("an entry for the selected task with the window focused is born read", () => {
@@ -58,6 +70,48 @@ describe("feed reading", () => {
     focus();
     expect(feed.unreadByTask.value.get("/r/a")).toBeUndefined();
     expect(feed.unreadByTask.value.get("/r/b")).toBe(1);
+  });
+
+  it("an agent entry for another tab of the selected task stays unread", () => {
+    const { feed, state } = setup("/r/a", true);
+    state.activeSession.set("/r/a", 1);
+    expect(feed.record(n("/r/a", 2)).read).toBe(false);
+  });
+
+  it("an agent entry for the active tab stays unread in Files mode", () => {
+    const { feed, state } = setup("/r/a", true);
+    state.activeSession.set("/r/a", 1);
+    state.mode = "files";
+    expect(feed.record(n("/r/a", 1)).read).toBe(false);
+  });
+
+  it("an agent entry for the active tab in Session mode is born read", () => {
+    const { feed, state } = setup("/r/a", true);
+    state.activeSession.set("/r/a", 1);
+    expect(feed.record(n("/r/a", 1)).read).toBe(true);
+  });
+
+  it("a PR entry for the selected task is born read, in either mode", () => {
+    const { feed, state } = setup("/r/a", true);
+    expect(feed.record(prEntry("/r/a")).read).toBe(true);
+    state.mode = "files";
+    expect(feed.record(prEntry("/r/a")).read).toBe(true);
+    state.focused = false;
+    expect(feed.record(prEntry("/r/a")).read).toBe(false);
+  });
+
+  it("selecting a task reads all its entries, those of other tabs too", async () => {
+    const { feed, state } = setup("/r/b", true);
+    state.activeSession.set("/r/a", 1);
+    state.selected.value = "/r/a";
+    await nextTick();
+    feed.record(n("/r/a", 2));
+    expect(feed.unreadCount.value).toBe(1);
+    state.selected.value = "/r/b";
+    await nextTick();
+    state.selected.value = "/r/a";
+    await nextTick();
+    expect(feed.unreadCount.value).toBe(0);
   });
 
   it("selecting a task reads its entries", async () => {

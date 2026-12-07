@@ -61,9 +61,10 @@ describe("activity feed", () => {
 
   it("seen task records as read", () => {
     const feed = createActivityFeed(fakeEnv().deps);
-    feed.setSeen((p) => p === "/r/a");
+    feed.setSeen((e) => e.taskPath === "/r/a" && e.sessionId === undefined);
     expect(feed.record(n({ taskPath: "/r/a" })).read).toBe(true);
     expect(feed.record(n({ taskPath: "/r/b" })).read).toBe(false);
+    expect(feed.record(n({ taskPath: "/r/a", sessionId: 3 })).read).toBe(false);
   });
 
   it("prunes by age then by count", () => {

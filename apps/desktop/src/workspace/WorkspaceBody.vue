@@ -908,11 +908,18 @@ function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
   return null;
 }
 
-// Looking at a task reads its entries; entries for it are born read while the window has focus.
+// Looking at a task reads its entries; an entry on screen (its task, and its tab in Session mode for an agent's) is born read while the window has focus.
 const stopFeedReading = startFeedReading({
   feed,
   selectedPath: () => selectedPath.value,
   hasFocus: () => document.hasFocus(),
+  modeOf,
+  activeSessionId: (path) => {
+    const id = sessions.activeTabId(path);
+    const tab = id === null ? undefined : tabsOf(path).find((x) => x.id === id);
+    // -1 until the PTY is spawned: such a tab's entries carry no session id.
+    return tab && tab.sessionId >= 0 ? tab.sessionId : null;
+  },
   target: window,
 });
 onBeforeUnmount(stopFeedReading);

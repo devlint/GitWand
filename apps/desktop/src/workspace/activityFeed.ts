@@ -82,8 +82,8 @@ export interface ActivityFeed {
   markTaskRead(taskPath: string): void;
   markAllRead(): void;
   clear(): void;
-  /** "You are looking at this task": entries recorded for it are born read. */
-  setSeen(fn: ((taskPath: string) => boolean) | null): void;
+  /** "You are looking at this": an entry it accepts is born read. */
+  setSeen(fn: ((e: NewEntry) => boolean) | null): void;
   flush(): void;
 }
 
@@ -100,7 +100,7 @@ export function createActivityFeed(deps: {
     initial = [];
   }
   const entries = ref<FeedEntry[]>(initial);
-  let seen: ((taskPath: string) => boolean) | null = null;
+  let seen: ((e: NewEntry) => boolean) | null = null;
   let counter = 0;
   let timer: unknown = null;
 
@@ -137,7 +137,7 @@ export function createActivityFeed(deps: {
         ...e,
         id: `${at.toString(36)}-${counter++}`,
         at,
-        read: seen ? seen(e.taskPath) : false,
+        read: seen ? seen(e) : false,
       };
       entries.value = pruneEntries([entry, ...entries.value], at);
       schedule();
