@@ -772,6 +772,7 @@ export const DOMAINS = {
       "workspace/useMergedPrHints.ts",
       "workspace/useTaskArchive.ts",
       "workspace/useTaskUpdate.ts",
+      "workspace/useResidual.ts",
       "workspace/usePermissionRequests.ts",
       "workspace/usePermissionUi.ts",
       "workspace/useClaudeHooksConsent.ts",

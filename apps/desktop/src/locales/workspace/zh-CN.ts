@@ -230,6 +230,10 @@ const dict: Record<WorkspaceKey, string> = {
   filesCommitCollapse: "折叠提交区域",
   filesCommitExpand: "展开提交区域",
   filesCommitNothing: "没有未提交的更改",
+  "integration.abortTitle": "中止合并？",
+  "integration.abortMessage": "任务将回到更新前的状态。更新前拍摄的快照仍保留在 Time Machine 中。",
+  "integration.abortConfirm": "中止合并",
+  "integration.saveFailed": "无法保存 {0}：{1}",
 };
 
 export default dict;

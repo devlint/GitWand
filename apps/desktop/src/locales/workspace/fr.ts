@@ -230,6 +230,10 @@ const dict: Record<WorkspaceKey, string> = {
   filesCommitCollapse: "Replier la section commit",
   filesCommitExpand: "Déplier la section commit",
   filesCommitNothing: "Aucune modification non commitée",
+  "integration.abortTitle": "Abandonner le merge ?",
+  "integration.abortMessage": "La tâche revient à son état d'avant la mise à jour. L'instantané pris avant elle reste dans la Time Machine.",
+  "integration.abortConfirm": "Abandonner le merge",
+  "integration.saveFailed": "Impossible d'enregistrer {0} : {1}",
 };
 
 export default dict;

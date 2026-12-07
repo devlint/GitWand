@@ -1,0 +1,185 @@
+// useResidual.ts — the conflicts an update left in a task's worktree (v4 Integration mode).
+//
+// A merge in progress, decided through a useGitWand instance: each hunk / file action,
+// then the rule of App.vue's `checkAndSaveIfResolved` (a file with no conflict left is
+// saved, staged, and the state refreshed) without its auto-advance. Which files are
+// shown follows git's conflicted set (`sync`), never the in-memory list. Finish runs
+// `merge --continue`, Abort asks first then runs `merge --abort`. Never continues or
+// aborts by itself (the v3.11 apply rules).
+
+import { ref, type Ref } from "vue";
+import type { ApplyPredicate, useGitWand } from "../composables/useGitWand";
+import type { ResolutionMemoryEntry } from "../composables/useResolutionMemory";
+import { gitOperationAction, gitStage } from "../utils/backend";
+import { tw } from "../utils/workspaceStrings";
+import { selectionPredicate } from "./useTaskUpdate";
+
+export type ResidualSession = Pick<
+  ReturnType<typeof useGitWand>,
+  | "files" | "openPath" | "resolveHunkManual" | "resolveHunkCustom" | "resolveFile" | "resolveFileBulk"
+  | "resolveTreeConflictFile" | "resolveByStaging" | "reconstructAndResolve" | "applyMemoryToFile" | "saveFile" | "reset" | "selectFile"
+>;
+
+export interface ResidualDeps {
+  session: ResidualSession;
+  stage(cwd: string, paths: string[]): Promise<void>;
+  operation(cwd: string, action: "continue" | "abort"): Promise<void>;
+  applyPredicateFor(path: string): ApplyPredicate | undefined;
+  confirm(o: { title: string; message: string; confirmLabel: string; danger: boolean }): Promise<boolean>;
+  /** The state's refresh (useIntegrationState). */
+  refresh(): Promise<void>;
+}
+
+type HunkChoice = "ours" | "theirs" | "both" | "both-theirs-first";
+
+export function createResidual(path: () => string, deps: ResidualDeps) {
+  const { session } = deps;
+  const busy = ref(false);
+  const error = ref<string | null>(null);
+
+  let running = 0;
+  async function track<T>(job: () => Promise<T>): Promise<T> {
+    running++;
+    busy.value = true;
+    try {
+      return await job();
+    } finally {
+      running--;
+      busy.value = running > 0;
+    }
+  }
+
+  /**
+   * A file whose conflicts are all decided is saved, staged, then the state refreshed.
+   * A markerless, tree or unreadable file is never saved this way: its content is not
+   * what an editor decided (keep / reconstruct / the tree choice settle those).
+   */
+  async function saveIfDecided(p: string): Promise<void> {
+    const file = session.files.value.find((f) => f.path === p);
+    if (!file || file.markerless || file.tree || file.loadError) return;
+    if (file.result.stats.totalConflicts > 0) return;
+    await session.saveFile(p);
+    await deps.stage(path(), [p]);
+    await deps.refresh();
+  }
+
+  /** One file action; errors go to `error`, never to the template. */
+  function act(p: string, action: () => Promise<unknown>, after: (p: string) => Promise<void>): Promise<void> {
+    return track(async () => {
+      error.value = null;
+      try {
+        await action();
+        await after(p);
+      } catch (e) {
+        error.value = tw("integration.saveFailed", p, message(e));
+      }
+    });
+  }
+  const decide = (p: string, action: () => Promise<unknown>) => act(p, action, saveIfDecided);
+  const refreshAfter = () => deps.refresh();
+
+  // ─── git's conflicted set ──────────────────────────────
+  let syncing: Promise<void> = Promise.resolve();
+
+  async function follow(conflicted: readonly string[]): Promise<void> {
+    const files = session.files;
+    if (conflicted.length === 0) {
+      if (files.value.length > 0) session.reset();
+      return;
+    }
+    const held = new Map(files.value.map((f) => [f.path, f]));
+    if (conflicted.some((p) => !held.has(p))) {
+      await track(() => session.openPath(path()));
+      // The files already held keep their in-memory edits: only the new ones come from disk.
+      if (held.size > 0) files.value = files.value.map((f) => held.get(f.path) ?? f);
+      return;
+    }
+    const want = new Set(conflicted);
+    if (files.value.some((f) => !want.has(f.path))) {
+      files.value = files.value.filter((f) => want.has(f.path));
+    }
+  }
+
+  /** One sync at a time: each sees what the previous one left. */
+  function sync(conflicted: readonly string[]): Promise<void> {
+    const run = () => follow(conflicted).catch((e) => void (error.value = message(e)));
+    syncing = syncing.then(run, run);
+    return syncing;
+  }
+
+  // ─── Finish / Abort ────────────────────────────────────
+  async function settleOperation(job: () => Promise<void>): Promise<void> {
+    error.value = null;
+    try {
+      await job();
+    } catch (e) {
+      error.value = message(e);
+    }
+    try {
+      await deps.refresh();
+    } catch (e) {
+      error.value ??= message(e);
+    }
+  }
+
+  function finish(): Promise<void> {
+    return track(() => settleOperation(() => deps.operation(path(), "continue")));
+  }
+
+  async function abort(): Promise<void> {
+    const ok = await deps.confirm({
+      title: tw("integration.abortTitle"),
+      message: tw("integration.abortMessage"),
+      confirmLabel: tw("integration.abortConfirm"),
+      danger: true,
+    });
+    if (!ok) return;
+    await track(() =>
+      settleOperation(async () => {
+        await deps.operation(path(), "abort");
+        session.reset();
+      }),
+    );
+  }
+
+  return {
+    sync,
+    resolveHunk: (p: string, i: number, c: HunkChoice) => decide(p, () => session.resolveHunkManual(p, i, c)),
+    resolveHunkCustom: (p: string, i: number, content: string) =>
+      decide(p, () => session.resolveHunkCustom(p, i, content)),
+    acceptProposal: (p: string) => decide(p, () => session.resolveFile(p, { shouldApply: deps.applyPredicateFor(p) })),
+    resolveFileBulk: (p: string, c: "ours" | "theirs" | "both") => decide(p, () => session.resolveFileBulk(p, c)),
+    applyMemory: (p: string, entry: ResolutionMemoryEntry) => decide(p, () => session.applyMemoryToFile(p, entry)),
+    resolveTree: (p: string, c: "ours" | "theirs" | "delete") =>
+      act(p, () => session.resolveTreeConflictFile(p, c), refreshAfter),
+    keepWorkingTree: (p: string) => act(p, () => session.resolveByStaging(p), refreshAfter),
+    /** The markers rebuilt from the index; the file then goes through the hunk actions. */
+    reconstruct: (p: string) => act(p, () => session.reconstructAndResolve(p), async () => {}),
+    finish,
+    abort,
+    busy: busy as Ref<boolean>,
+    error,
+  };
+}
+
+/** The backend wrappers (the same ones the update uses, `backendTaskUpdateDeps`). */
+export function backendResidualDeps(
+  session: ResidualSession,
+  host: Pick<ResidualDeps, "confirm" | "refresh">,
+): ResidualDeps {
+  return {
+    session,
+    stage: (cwd, paths) => gitStage(cwd, paths),
+    // Throws when git refused; a halt on a further conflict is progress (merge never halts).
+    operation: async (cwd, action) => {
+      await gitOperationAction(cwd, "merge", action);
+    },
+    applyPredicateFor: selectionPredicate(session.files),
+    confirm: host.confirm,
+    refresh: host.refresh,
+  };
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

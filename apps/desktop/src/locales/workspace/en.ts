@@ -237,6 +237,10 @@ const en = {
   filesCommitCollapse: "Collapse the commit section",
   filesCommitExpand: "Expand the commit section",
   filesCommitNothing: "No uncommitted changes",
+  "integration.abortTitle": "Abort the merge?",
+  "integration.abortMessage": "The task goes back to where it was before the update. The snapshot taken before it stays in the Time Machine.",
+  "integration.abortConfirm": "Abort merge",
+  "integration.saveFailed": "Could not save {0}: {1}",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

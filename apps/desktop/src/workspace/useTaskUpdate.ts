@@ -198,7 +198,6 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
 
 /** The backend wrappers, as App.vue wires the classic apply (`App.vue` "Apply from preview"). */
 export function backendTaskUpdateDeps(session: ConflictSession): TaskUpdateDeps {
-  const selection = useResolutionSelection();
   return {
     fetch: (cwd, remote) => gitFetch(cwd, undefined, remote),
     standing: (cwd, r) => gitAheadBehind(cwd, r),
@@ -215,14 +214,23 @@ export function backendTaskUpdateDeps(session: ConflictSession): TaskUpdateDeps 
     // snapshot that could not be laid down must not block the update.
     snapshot: (cwd, kind, label) => snapshotCreate(cwd, kind, label).catch(() => null),
     session,
-    // Undefined when nothing is filtered, so `buildResolvedContent` keeps the engine's shortcut.
-    applyPredicateFor: (p) => {
-      const file = session.files.value.find((f) => f.path === p);
-      if (!file) return undefined;
-      if (selection.minScore.value <= 0 && selection.excludedCount(p) === 0) return undefined;
-      const stamp = contentStamp(file.content);
-      return (index, resolution) => selection.shouldApply(p, index, resolution as never, stamp);
-    },
+    applyPredicateFor: selectionPredicate(session.files),
+  };
+}
+
+/**
+ * The predicate the apply paths consult, from the shared selection store, as App.vue's
+ * `applyPredicateFor`. Undefined when nothing is filtered, so `buildResolvedContent`
+ * keeps the engine's shortcut.
+ */
+export function selectionPredicate(files: Ref<ConflictFile[]>): (path: string) => ApplyPredicate | undefined {
+  const selection = useResolutionSelection();
+  return (p) => {
+    const file = files.value.find((f) => f.path === p);
+    if (!file) return undefined;
+    if (selection.minScore.value <= 0 && selection.excludedCount(p) === 0) return undefined;
+    const stamp = contentStamp(file.content);
+    return (index, resolution) => selection.shouldApply(p, index, resolution as never, stamp);
   };
 }
 

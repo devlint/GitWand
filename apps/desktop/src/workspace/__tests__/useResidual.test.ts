@@ -1,0 +1,265 @@
+/**
+ * useResidual — the order of the calls a decision makes, and how the session
+ * follows git's conflicted set. The session and the git deps are recording
+ * fakes (the real git path is `residual.git.test.ts`).
+ */
+import { describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
+import type { ConflictFile } from "../../composables/useGitWand";
+import type { ResolutionMemoryEntry } from "../../composables/useResolutionMemory";
+import { tw } from "../../utils/workspaceStrings";
+import { createResidual, type ResidualSession } from "../useResidual";
+
+const CWD = "/repo/task";
+
+function file(path: string, conflicts: number, content = `${path} content`): ConflictFile {
+  return { path, content, result: { stats: { totalConflicts: conflicts } } } as unknown as ConflictFile;
+}
+
+/** Each resolving method takes one conflict off the file (or all, for the whole-file ones). */
+function fakeSession(initial: ConflictFile[], calls: string[]) {
+  const files = ref<ConflictFile[]>(initial);
+  const decide = (p: string, all: boolean) => {
+    files.value = files.value.map((f) =>
+      f.path === p
+        ? { ...f, ...file(p, all ? 0 : Math.max(0, f.result.stats.totalConflicts - 1), `${f.content}+`) }
+        : f,
+    );
+  };
+  const session = {
+    files,
+    openPath: vi.fn(async (cwd: string) => {
+      calls.push(`open:${cwd}`);
+    }),
+    resolveHunkManual: vi.fn(async (p: string, i: number, c: string) => {
+      calls.push(`hunk:${p}:${i}:${c}`);
+      decide(p, false);
+    }),
+    resolveHunkCustom: vi.fn(async (p: string, i: number, content: string) => {
+      calls.push(`custom:${p}:${i}:${content}`);
+      decide(p, false);
+    }),
+    resolveFile: vi.fn(async (p: string) => {
+      calls.push(`proposal:${p}`);
+      decide(p, true);
+    }),
+    resolveFileBulk: vi.fn(async (p: string, c: string) => {
+      calls.push(`bulk:${p}:${c}`);
+      decide(p, true);
+      return { applied: 1, total: 1 };
+    }),
+    applyMemoryToFile: vi.fn(async (p: string, e: ResolutionMemoryEntry) => {
+      calls.push(`memory:${p}:${e.strategy}`);
+      decide(p, true);
+      return { applied: 1, total: 1 };
+    }),
+    resolveTreeConflictFile: vi.fn(async (p: string, c: string) => {
+      calls.push(`tree:${p}:${c}`);
+      files.value = files.value.filter((f) => f.path !== p);
+    }),
+    resolveByStaging: vi.fn(async (p: string) => {
+      calls.push(`keep:${p}`);
+      files.value = files.value.filter((f) => f.path !== p);
+    }),
+    reconstructAndResolve: vi.fn(async (p: string) => {
+      calls.push(`reconstruct:${p}`);
+    }),
+    saveFile: vi.fn(async (p: string) => {
+      calls.push(`save:${p}`);
+    }),
+    reset: vi.fn(() => {
+      calls.push("reset");
+      files.value = [];
+    }),
+    selectFile: vi.fn((p: string) => {
+      calls.push(`select:${p}`);
+    }),
+  };
+  return session;
+}
+
+function setup(initial: ConflictFile[], over: { confirm?: boolean; stageFails?: boolean } = {}) {
+  const calls: string[] = [];
+  const session = fakeSession(initial, calls);
+  const predicate = vi.fn(() => true);
+  const deps = {
+    session: session as unknown as ResidualSession,
+    stage: vi.fn(async (cwd: string, paths: string[]) => {
+      calls.push(`stage:${cwd}:${paths.join(",")}`);
+      if (over.stageFails) throw new Error("index.lock exists");
+    }),
+    operation: vi.fn(async (cwd: string, action: "continue" | "abort") => {
+      calls.push(`${action}:${cwd}`);
+    }),
+    applyPredicateFor: vi.fn((_p: string) => predicate),
+    confirm: vi.fn(async () => {
+      calls.push("confirm");
+      return over.confirm ?? true;
+    }),
+    refresh: vi.fn(async () => {
+      calls.push("refresh");
+    }),
+  };
+  const residual = createResidual(() => CWD, deps);
+  return { residual, session, deps, calls, predicate };
+}
+
+describe("createResidual", () => {
+  it("a decided file is saved then staged then refreshed, in that order", async () => {
+    const { residual, calls } = setup([file("a.ts", 1)]);
+    await residual.resolveHunk("a.ts", 0, "theirs");
+    expect(calls).toEqual(["hunk:a.ts:0:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh"]);
+    expect(residual.error.value).toBeNull();
+    expect(residual.busy.value).toBe(false);
+  });
+
+  it("each decision applies the same save rule (custom, bulk)", async () => {
+    const { residual, calls } = setup([file("a.ts", 1), file("b.ts", 2)]);
+    await residual.resolveHunkCustom("a.ts", 0, "x");
+    await residual.resolveFileBulk("b.ts", "both");
+    expect(calls).toEqual([
+      "custom:a.ts:0:x", "save:a.ts", `stage:${CWD}:a.ts`, "refresh",
+      "bulk:b.ts:both", "save:b.ts", `stage:${CWD}:b.ts`, "refresh",
+    ]);
+  });
+
+  it("apply memory calls applyMemoryToFile with the entry, then the same save rule", async () => {
+    const { residual, session, calls } = setup([file("a.ts", 2)]);
+    const entry = { strategy: "theirs" } as ResolutionMemoryEntry;
+    await residual.applyMemory("a.ts", entry);
+    expect(session.applyMemoryToFile).toHaveBeenCalledWith("a.ts", entry);
+    expect(calls).toEqual(["memory:a.ts:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh"]);
+  });
+
+  it("an undecided file is neither saved nor staged", async () => {
+    const { residual, session, deps, calls } = setup([file("a.ts", 2)]);
+    await residual.resolveHunk("a.ts", 0, "ours");
+    expect(calls).toEqual(["hunk:a.ts:0:ours"]);
+    expect(session.saveFile).not.toHaveBeenCalled();
+    expect(deps.stage).not.toHaveBeenCalled();
+    expect(deps.refresh).not.toHaveBeenCalled();
+  });
+
+  it("a markerless file is not saved by a decision on it: keeping or reconstructing is the user's choice", async () => {
+    const markerless = { ...file("m.ts", 0), markerless: { reconstructed: "<<<<<<<" } } as ConflictFile;
+    const { residual, session, deps } = setup([markerless]);
+    await residual.resolveFileBulk("m.ts", "ours");
+    expect(session.saveFile).not.toHaveBeenCalled();
+    expect(deps.stage).not.toHaveBeenCalled();
+  });
+
+  it("accept proposal passes the selection predicate", async () => {
+    const { residual, session, deps, predicate, calls } = setup([file("a.ts", 3)]);
+    await residual.acceptProposal("a.ts");
+    expect(deps.applyPredicateFor).toHaveBeenCalledWith("a.ts");
+    expect(session.resolveFile).toHaveBeenCalledWith("a.ts", { shouldApply: predicate });
+    expect(calls).toEqual(["proposal:a.ts", "save:a.ts", `stage:${CWD}:a.ts`, "refresh"]);
+  });
+
+  it("sync opens the session only for a new conflicted path", async () => {
+    const { residual, session } = setup([]);
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+    expect(session.openPath).toHaveBeenCalledWith(CWD);
+
+    session.files.value = [file("a.ts", 1)];
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+
+    await residual.sync(["a.ts", "new.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
+  });
+
+  it("a new conflict keeps the in-memory edits of the files still conflicted", async () => {
+    const { residual, session } = setup([file("a.ts", 1, "a edited")]);
+    session.openPath.mockImplementation(async () => {
+      session.files.value = [file("a.ts", 2, "a from disk"), file("new.ts", 1)];
+    });
+    await residual.sync(["a.ts", "new.ts"]);
+    expect(session.files.value.map((f) => [f.path, f.content])).toEqual([
+      ["a.ts", "a edited"],
+      ["new.ts", "new.ts content"],
+    ]);
+  });
+
+  it("catch-up keeps partial edits and drops files resolved elsewhere", async () => {
+    const { residual, session } = setup([file("a.ts", 2, "a partly edited"), file("b.ts", 1)]);
+    const a = session.files.value[0];
+    await residual.sync(["a.ts"]);
+    expect(session.files.value.map((f) => f.path)).toEqual(["a.ts"]);
+    expect(session.files.value[0]).toBe(a);
+    expect(session.files.value[0].content).toBe("a partly edited");
+    expect(session.openPath).not.toHaveBeenCalled();
+  });
+
+  it("an empty conflicted set leaves no files", async () => {
+    const { residual, session } = setup([file("a.ts", 1)]);
+    await residual.sync([]);
+    expect(session.files.value).toEqual([]);
+    expect(session.openPath).not.toHaveBeenCalled();
+  });
+
+  it("finish continues the merge, then refreshes", async () => {
+    const { residual, calls } = setup([]);
+    await residual.finish();
+    expect(calls).toEqual([`continue:${CWD}`, "refresh"]);
+  });
+
+  it("abort asks first; a no changes nothing", async () => {
+    const { residual, deps, calls } = setup([file("a.ts", 1)], { confirm: false });
+    await residual.abort();
+    expect(deps.confirm).toHaveBeenCalledWith({
+      title: tw("integration.abortTitle"),
+      message: tw("integration.abortMessage"),
+      confirmLabel: tw("integration.abortConfirm"),
+      danger: true,
+    });
+    expect(calls).toEqual(["confirm"]);
+  });
+
+  it("abort confirmed: merge --abort, the session reset, then refresh", async () => {
+    const { residual, calls } = setup([file("a.ts", 1)]);
+    await residual.abort();
+    expect(calls).toEqual(["confirm", `abort:${CWD}`, "reset", "refresh"]);
+  });
+
+  it("a failing stage sets error, nothing thrown", async () => {
+    const { residual, deps } = setup([file("a.ts", 1)], { stageFails: true });
+    await expect(residual.resolveHunk("a.ts", 0, "theirs")).resolves.toBeUndefined();
+    expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "index.lock exists"));
+    expect(deps.refresh).not.toHaveBeenCalled();
+    expect(residual.busy.value).toBe(false);
+  });
+
+  it("a failing finish sets error, nothing thrown, and still refreshes", async () => {
+    const { residual, deps, calls } = setup([]);
+    deps.operation.mockRejectedValueOnce(new Error("Committing is not possible because you have unmerged files."));
+    await expect(residual.finish()).resolves.toBeUndefined();
+    expect(residual.error.value).toBe("Committing is not possible because you have unmerged files.");
+    expect(calls).toEqual(["refresh"]);
+  });
+
+  it("keep working tree, tree choice: the session stages, then refresh", async () => {
+    const { residual, calls } = setup([file("m.ts", 0), file("t.ts", 0)]);
+    await residual.keepWorkingTree("m.ts");
+    await residual.resolveTree("t.ts", "delete");
+    expect(calls).toEqual(["keep:m.ts", "refresh", "tree:t.ts:delete", "refresh"]);
+  });
+
+  it("reconstruct swaps in the markers, nothing saved", async () => {
+    const { residual, calls } = setup([file("m.ts", 0)]);
+    await residual.reconstruct("m.ts");
+    expect(calls).toEqual(["reconstruct:m.ts"]);
+  });
+
+  it("busy while an action runs", async () => {
+    const { residual, session } = setup([file("a.ts", 2)]);
+    let release!: () => void;
+    session.resolveHunkManual.mockImplementationOnce(() => new Promise<void>((r) => (release = r)));
+    const p = residual.resolveHunk("a.ts", 0, "ours");
+    expect(residual.busy.value).toBe(true);
+    release();
+    await p;
+    expect(residual.busy.value).toBe(false);
+  });
+});
