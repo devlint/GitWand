@@ -10,7 +10,7 @@ vi.mock("../../utils/backend", () => ({
   worktreeRunHook: vi.fn(async () => 7),
 }));
 
-import { planRestore, readRecord, typeForKind, deepestContaining, adoptUnclaimed, attachUnclaimed } from "../terminalRestore";
+import { planRestore, readRecord, typeForKind, deepestContaining, adoptUnclaimed, attachUnclaimed, __resetRestoreForTests } from "../terminalRestore";
 import { terminalAttach } from "../../utils/backend";
 import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
 import { TERMINAL_TABS_KEY, buildRecord, writeRecord, type TabRecord, type SavedTab } from "../../utils/terminalTabRecord";
@@ -140,6 +140,7 @@ describe("deepestContaining", () => {
 describe("a failed attach of an unclaimed session", () => {
   beforeEach(() => {
     __resetForTests();
+    __resetRestoreForTests();
     vi.mocked(terminalAttach).mockClear();
   });
 
@@ -194,5 +195,42 @@ describe("a failed attach of an unclaimed session", () => {
   it("attachUnclaimed does nothing for an id no longer unclaimed", async () => {
     await expect(attachUnclaimed("/a", 999)).resolves.toBeNull();
     expect(terminalAttach).not.toHaveBeenCalled();
+  });
+
+  it("the test reset forgets the failed attaches", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(110, "/a")]);
+    vi.mocked(terminalAttach).mockRejectedValueOnce("IPC timeout");
+    await adoptUnclaimed("/a", () => true);
+    __resetRestoreForTests();
+    vi.mocked(terminalAttach).mockClear();
+    await adoptUnclaimed("/a", () => true);
+    expect(terminalAttach).toHaveBeenCalledTimes(1);
+    expect(s.unclaimed.value).toEqual([]);
+  });
+
+  it("a successful attach clears the failed mark", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(111, "/a")]);
+    vi.mocked(terminalAttach).mockRejectedValueOnce("IPC timeout");
+    await adoptUnclaimed("/a", () => true);
+    // Open in task, by hand: this time it attaches.
+    await attachUnclaimed("/a", 111);
+    // Listed as unclaimed again (a later restore): adopted like any other.
+    s.setUnclaimed([info(111, "/a")]);
+    vi.mocked(terminalAttach).mockClear();
+    await adoptUnclaimed("/a", () => true);
+    expect(terminalAttach).toHaveBeenCalledTimes(1);
+  });
+
+  it("the put-back does not duplicate a row listed again meanwhile", async () => {
+    const s = useTerminalSessions();
+    s.setUnclaimed([info(112, "/a")]);
+    vi.mocked(terminalAttach).mockImplementationOnce(async () => {
+      s.setUnclaimed([info(112, "/a")]);
+      throw new Error("boom");
+    });
+    await expect(attachUnclaimed("/a", 112)).rejects.toThrow("boom");
+    expect(s.unclaimed.value.map((i) => i.id)).toEqual([112]);
   });
 });

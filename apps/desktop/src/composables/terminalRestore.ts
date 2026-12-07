@@ -115,6 +115,11 @@ function sessionGone(err: unknown): boolean {
 // list changes, so a retry would loop). Ids are never reused.
 const attachFailed = new Set<number>();
 
+/** Tests only. Kept here, not in the store's reset: the store is main chunk and this module is lazy. */
+export function __resetRestoreForTests(): void {
+  attachFailed.clear();
+}
+
 /**
  * Takes unclaimed session `id` and lists it under `scope`. Null when it is no
  * longer unclaimed, or when the backend no longer holds it (dropped). Any
@@ -129,12 +134,17 @@ export async function attachUnclaimed(
   const info = sessions.takeUnclaimed(id);
   if (!info) return null;
   try {
-    return await attachExisting(scope, info, null, opts);
+    const tab = await attachExisting(scope, info, null, opts);
+    attachFailed.delete(id);
+    return tab;
   } catch (err) {
     if (sessionGone(err)) return null;
     attachFailed.add(id);
-    // attachSession has removed the tab it listed: the session is a row again.
-    sessions.setUnclaimed([...sessions.unclaimed.value, info].sort((a, b) => a.id - b.id));
+    // attachSession has removed the tab it listed: the session is a row again
+    // (once: the list may have been set again while the attach ran).
+    if (!sessions.unclaimed.value.some((i) => i.id === id)) {
+      sessions.setUnclaimed([...sessions.unclaimed.value, info].sort((a, b) => a.id - b.id));
+    }
     throw err;
   }
 }
