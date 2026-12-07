@@ -104,9 +104,7 @@ pub(crate) fn worktree_run_hook(
         cols,
         rows,
     )?;
-    let (on_chunk, on_exit) =
-        super::terminal::event_sinks(move |event| on_output.send(event).is_ok());
-    super::terminal::spawn_session(spec, on_chunk, on_exit)
+    super::terminal::spawn_session(spec, Box::new(move |event| on_output.send(event).is_ok()))
 }
 
 /// How long `url` may run (spec §10.1).

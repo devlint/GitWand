@@ -1443,6 +1443,8 @@ pub fn run() {
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_close,
+            commands::terminal::terminal_list,
+            commands::terminal::terminal_attach,
             // ── v4 agent status: Claude Code hooks ──
             commands::claude_hooks::claude_hooks_status,
             commands::claude_hooks::claude_hooks_install,
@@ -1476,6 +1478,9 @@ pub fn run() {
                     if let Some(hub) = commands::agent_permissions::HUB.get() {
                         hub.detach(std::time::Instant::now());
                     }
+                    // A reload keeps its sessions; the new page re-attaches.
+                    // Until then their output goes to their replay buffers.
+                    commands::terminal::detach_all();
                 }
             }
             // The webview came up: this launch got past the EGL abort.
