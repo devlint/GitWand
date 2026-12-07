@@ -103,6 +103,7 @@ const dict: Record<WorkspaceKey, string> = {
   "feed.today": "今天",
   "feed.yesterday": "昨天",
   "feed.gone": "已不再打开",
+  "feed.unreadRow": "未读",
   "tray.waiting": "等待中",
   "tray.working": "工作中",
   "tray.markAllRead": "全部标为已读",

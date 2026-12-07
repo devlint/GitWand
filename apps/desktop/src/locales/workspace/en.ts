@@ -110,6 +110,7 @@ const en = {
   "feed.today": "Today",
   "feed.yesterday": "Yesterday",
   "feed.gone": "no longer open",
+  "feed.unreadRow": "Unread",
   "tray.waiting": "Waiting",
   "tray.working": "Working",
   "tray.markAllRead": "Mark all as read",

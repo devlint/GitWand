@@ -103,6 +103,7 @@ const dict: Record<WorkspaceKey, string> = {
   "feed.today": "Hoy",
   "feed.yesterday": "Ayer",
   "feed.gone": "ya no está abierta",
+  "feed.unreadRow": "Sin leer",
   "tray.waiting": "En espera",
   "tray.working": "Trabajando",
   "tray.markAllRead": "Marcar todo como leído",

@@ -25,6 +25,7 @@ const mounted: Array<() => void> = [];
 function render(
   entries: FeedEntry[],
   labelOf: (e: FeedEntry) => { task: string; gone: boolean } = (e) => ({ task: `task-${e.id}`, gone: false }),
+  now = NOW,
 ) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -36,7 +37,7 @@ function render(
       h(ActivityPanel, {
         entries: list.value,
         labelOf: label.value,
-        now: NOW,
+        now,
         onGo: (e: FeedEntry) => events.push(["go", e.id]),
         onMarkAllRead: () => events.push(["markAllRead"]),
         onClear: () => events.push(["clear"]),
@@ -228,8 +229,70 @@ describe("ActivityPanel", () => {
   });
 
   it("never takes the focus on opening", async () => {
-    render([entry("a", NOW - HOUR)]);
-    await nextTick();
-    expect(document.activeElement).toBe(document.body);
+    const elsewhere = document.createElement("input");
+    document.body.appendChild(elsewhere);
+    try {
+      elsewhere.focus();
+      render([entry("a", NOW - HOUR)]);
+      await nextTick();
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  it("Esc or a click outside leaves the focus where it is (a terminal keeps it)", () => {
+    const bell = document.createElement("button");
+    bell.setAttribute("data-activity-toggle", "");
+    const terminal = document.createElement("textarea");
+    document.body.append(bell, terminal);
+    try {
+      const { events } = render([entry("a", NOW - HOUR)]);
+      terminal.focus();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(events).toEqual([["close"]]);
+      expect(document.activeElement).toBe(terminal);
+      terminal.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      expect(events).toEqual([["close"], ["close"]]);
+      expect(document.activeElement).toBe(terminal);
+    } finally {
+      bell.remove();
+      terminal.remove();
+    }
+  });
+
+  it("Esc with the focus in the panel gives it to the bell", () => {
+    const bell = document.createElement("button");
+    bell.setAttribute("data-activity-toggle", "");
+    document.body.appendChild(bell);
+    try {
+      const { host } = render([entry("a", NOW - HOUR)]);
+      (rows(host)[0] as HTMLButtonElement).focus();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(document.activeElement).toBe(bell);
+    } finally {
+      bell.remove();
+    }
+  });
+
+  it("an entry recorded after midnight while open is under Today", () => {
+    const lateEvening = new Date(2026, 11, 6, 23, 0, 0).getTime();
+    const afterMidnight = new Date(2026, 11, 7, 0, 30, 0).getTime();
+    const { host } = render([entry("new", afterMidnight), entry("old", lateEvening - HOUR)], undefined, lateEvening);
+    const heads = [...host.querySelectorAll(".ws-activity__day")].map((d) => d.textContent?.trim());
+    expect(heads).toEqual([tw("feed.today"), tw("feed.yesterday")]);
+  });
+
+  it("asks each row's label once per render", () => {
+    let calls = 0;
+    render([entry("a", NOW - HOUR), entry("b", NOW - 2 * HOUR)], (e) => (calls++, { task: `task-${e.id}`, gone: false }));
+    expect(calls).toBe(2);
+  });
+
+  it("an unread row says so to a screen reader", () => {
+    const { host } = render([entry("a", NOW - HOUR), entry("b", NOW - 2 * HOUR, "blocked", { read: true })]);
+    const [a, b] = rows(host);
+    expect(a.querySelector(".ws-activity__sr")?.textContent).toBe(tw("feed.unreadRow"));
+    expect(b.querySelector(".ws-activity__sr")).toBeNull();
   });
 });

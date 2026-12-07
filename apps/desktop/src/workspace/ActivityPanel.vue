@@ -31,13 +31,18 @@ function dayKey(at: number): string {
   const d = new Date(at);
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
-function dayLabel(at: number): string {
-  if (dayKey(at) === dayKey(props.now)) return tw("feed.today");
-  const y = new Date(props.now);
+/**
+ * What "Today" is read against: the clock, or the newest entry when it is
+ * later (an entry recorded after midnight while the panel stays open).
+ */
+const today = computed(() => props.entries.reduce((max, e) => Math.max(max, e.at), props.now));
+function dayLabel(at: number, anchor: number): string {
+  if (dayKey(at) === dayKey(anchor)) return tw("feed.today");
+  const y = new Date(anchor);
   y.setDate(y.getDate() - 1);
   if (dayKey(at) === dayKey(y.getTime())) return tw("feed.yesterday");
   const opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
-  if (new Date(at).getFullYear() !== new Date(props.now).getFullYear()) opts.year = "numeric";
+  if (new Date(at).getFullYear() !== new Date(anchor).getFullYear()) opts.year = "numeric";
   try {
     return new Date(at).toLocaleDateString(locale.value, opts);
   } catch {
@@ -53,14 +58,17 @@ function timeOf(at: number): string {
   }
 }
 
+/** The rows by day, each with its task label (asked once per row). */
 const days = computed(() => {
-  const out: Array<{ key: string; label: string; entries: FeedEntry[] }> = [];
+  const out: Array<{ key: string; label: string; rows: Array<{ e: FeedEntry; label: { task: string; gone: boolean } }> }> = [];
   const sorted = [...props.entries].sort((a, b) => b.at - a.at);
+  const anchor = today.value;
   for (const e of sorted) {
     const key = dayKey(e.at);
+    const row = { e, label: props.labelOf(e) };
     const last = out[out.length - 1];
-    if (last && last.key === key) last.entries.push(e);
-    else out.push({ key, label: dayLabel(e.at), entries: [e] });
+    if (last && last.key === key) last.rows.push(row);
+    else out.push({ key, label: dayLabel(e.at, anchor), rows: [row] });
   }
   return out;
 });
@@ -88,9 +96,16 @@ const MODAL_OPEN = '[aria-modal="true"], dialog[open]';
 function focusBell(): void {
   document.querySelector<HTMLElement>("[data-activity-toggle]")?.focus();
 }
+/**
+ * Closes, and gives the focus back to the bell only when it was in the panel
+ * or nowhere: an Esc typed in a terminal closes the panel and leaves the
+ * terminal its focus.
+ */
 function closeToBell(): void {
+  const active = document.activeElement;
+  const ours = !active || active === document.body || (root.value?.contains(active) ?? false);
   emit("close");
-  focusBell();
+  if (ours) focusBell();
 }
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
@@ -140,19 +155,20 @@ onBeforeUnmount(() => {
       <section v-for="day in days" :key="day.key" class="ws-activity__group">
         <h3 class="ws-activity__day">{{ day.label }}</h3>
         <ul class="ws-activity__entries">
-          <li v-for="e in day.entries" :key="e.id">
+          <li v-for="{ e, label } in day.rows" :key="e.id">
             <component
-              :is="labelOf(e).gone ? 'div' : 'button'"
-              :type="labelOf(e).gone ? undefined : 'button'"
+              :is="label.gone ? 'div' : 'button'"
+              :type="label.gone ? undefined : 'button'"
               class="ws-activity__row"
               :class="{
                 'ws-activity__row--unread': !e.read,
-                'ws-activity__row--gone': labelOf(e).gone,
+                'ws-activity__row--gone': label.gone,
                 'ws-activity__row--alert': ALERT.has(e.kind),
               }"
               :data-entry="e.id"
-              @click="!labelOf(e).gone && emit('go', e)"
+              @click="!label.gone && emit('go', e)"
             >
+              <span v-if="!e.read" class="ws-activity__sr">{{ tw("feed.unreadRow") }}</span>
               <span class="ws-activity__icon" aria-hidden="true">
                 <svg v-if="FAMILY[e.kind] === 'waiting'" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" />
@@ -176,8 +192,8 @@ onBeforeUnmount(() => {
               <span class="ws-activity__text">
                 <span class="ws-activity__meta">
                   <span class="ws-activity__time">{{ timeOf(e.at) }}</span>
-                  <span class="ws-activity__task">{{ labelOf(e).task }}</span>
-                  <span v-if="labelOf(e).gone" class="ws-activity__gone">{{ tw("feed.gone") }}</span>
+                  <span class="ws-activity__task">{{ label.task }}</span>
+                  <span v-if="label.gone" class="ws-activity__gone">{{ tw("feed.gone") }}</span>
                 </span>
                 <span class="ws-activity__title">{{ e.title }}</span>
                 <span v-if="e.body" class="ws-activity__body">{{ e.body }}</span>
@@ -248,6 +264,7 @@ onBeforeUnmount(() => {
   padding: 0 var(--space-2);
 }
 .ws-activity__row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
@@ -276,8 +293,17 @@ button.ws-activity__row:focus-visible {
 .ws-activity__row--unread .ws-activity__title {
   font-weight: var(--font-weight-semibold);
 }
-.ws-activity__row--gone {
-  opacity: 0.6;
+/* A gone task: its label dimmed, the rest at full contrast ("no longer open" readable). */
+.ws-activity__row--gone .ws-activity__task {
+  opacity: 0.7;
+}
+.ws-activity__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 .ws-activity__row--alert .ws-activity__icon {
   color: var(--color-warning);
