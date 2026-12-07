@@ -31,6 +31,9 @@ overrides:
   # cross-spawn 7.1.1: command/argument injection on Windows (batch files,
   # backslashes before a quote); via the MCP SDK, so it ships in @gitwand/mcp.
   "cross-spawn@7": "^7.1.1"
+  # @hono/node-server 2.1.6: backslash path-separator bypass, ECONNRESET crash on
+  # WebSocket upgrade; via the MCP SDK (#177, #178).
+  "@hono/node-server@2": "^2.1.6"
   zod: "^4.6.6" # memory exhaustion on oversized constrained collections (#162)
   "ws@8": ">=8.23.0" # 8.23.0: pong memory-exhaustion DoS; 8.20.1: CVE-2026-45736; via jsdom (#15)
   # minimatch: escape() mismatch + globparts DoS, patched only in 11.0.8; via
