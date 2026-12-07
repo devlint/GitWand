@@ -144,14 +144,17 @@ export function createActivityFeed(deps: {
       return entry;
     },
     markRead(id) {
+      if (!entries.value.some((e) => e.id === id && !e.read)) return;
       entries.value = entries.value.map((e) => (e.id === id && !e.read ? { ...e, read: true } : e));
       schedule();
     },
     markTaskRead(taskPath) {
+      if (!entries.value.some((e) => e.taskPath === taskPath && !e.read)) return;
       entries.value = entries.value.map((e) => (e.taskPath === taskPath && !e.read ? { ...e, read: true } : e));
       schedule();
     },
     markAllRead() {
+      if (unreadCount.value === 0) return;
       entries.value = entries.value.map((e) => (e.read ? e : { ...e, read: true }));
       schedule();
     },
@@ -172,8 +175,15 @@ let pagehide: (() => void) | null = null;
 /** The window-wide feed over localStorage; flushed when the page is hidden. */
 export function useActivityFeed(): ActivityFeed {
   if (!singleton) {
+    let storage: Pick<Storage, "getItem" | "setItem">;
+    try {
+      storage = window.localStorage;
+    } catch {
+      // Storage blocked (SecurityError): keep the feed in memory.
+      storage = { getItem: () => null, setItem: () => {} };
+    }
     const feed = createActivityFeed({
-      storage: window.localStorage,
+      storage,
       now: () => Date.now(),
       setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
       clearTimeout: (h) => globalThis.clearTimeout(h as ReturnType<typeof setTimeout>),

@@ -160,4 +160,31 @@ describe("activity feed", () => {
     env.advance(FEED_WRITE_DEBOUNCE_MS);
     expect(env.setItem).toHaveBeenCalledTimes(4);
   });
+
+  it("markAllRead with nothing unread schedules no write", () => {
+    const env = fakeEnv();
+    const feed = createActivityFeed(env.deps);
+    feed.markAllRead();
+    feed.markTaskRead("/r/a");
+    feed.markRead("nope");
+    env.advance(FEED_WRITE_DEBOUNCE_MS);
+    expect(env.setItem).not.toHaveBeenCalled();
+  });
+
+  it("record itself keeps at most 500 entries", () => {
+    const env = fakeEnv();
+    const feed = createActivityFeed(env.deps);
+    const first = feed.record(n());
+    for (let i = 0; i < FEED_MAX_ENTRIES; i++) {
+      env.tick(1);
+      feed.record(n());
+    }
+    expect(feed.entries.value).toHaveLength(FEED_MAX_ENTRIES);
+    expect(feed.entries.value.some((e) => e.id === first.id)).toBe(false);
+  });
+
+  it("readFeed drops an entry whose sessionId is a string", () => {
+    const bad = { ...entry({ at: 1000 }), sessionId: "7" };
+    expect(readFeed(JSON.stringify({ v: 1, entries: [bad] }), 1000)).toEqual([]);
+  });
 });
