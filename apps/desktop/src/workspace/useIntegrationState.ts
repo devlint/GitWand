@@ -98,10 +98,16 @@ export type Prediction =
   | { kind: "conflicts"; files: number; auto: number; manual: number; estimate: number }
   | { kind: "failed"; message: string };
 
-/** `${headOid}\n${oid}` when the state is clean, behind > 0 and HEAD is born; null otherwise. */
+/** A failed prediction is retried on the same key at most this often. */
+export const FAILED_RETRY_MS = 60_000;
+
+/**
+ * `${headOid}\n${oid}` when the state is clean, behind > 0, HEAD is born and the
+ * task is not its own target (nothing to update, so nothing to predict); null otherwise.
+ */
 export function predictionKey(s: IntegrationSnapshot): string | null {
   const st = s.standing;
-  if (!st || s.repoState.state !== "clean" || st.behind <= 0 || !st.headOid) return null;
+  if (!st || s.ownTarget || s.repoState.state !== "clean" || st.behind <= 0 || !st.headOid) return null;
   return `${st.headOid}\n${st.oid}`;
 }
 
@@ -129,6 +135,8 @@ export interface IntegrationDeps {
   readers?: IntegrationReaders;
   loadChanges?: (path: string) => Promise<TaskChanges>;
   preview?: (cwd: string, oid: string) => Promise<PreviewResult>;
+  /** The clock for the failed-prediction retry delay. */
+  now?: () => number;
 }
 
 export function useIntegrationState(
@@ -145,6 +153,7 @@ export function useIntegrationState(
 } {
   const readers = deps.readers ?? DEFAULT_READERS;
   const preview = deps.preview ?? defaultPreview;
+  const now = deps.now ?? Date.now;
   const gated = useGatedWatcher(shallowRef(watcher), opts.active);
   const { active, suspended } = opts;
 
@@ -164,7 +173,10 @@ export function useIntegrationState(
       if (suspended.value) return held?.value ?? null;
       const c = changes.data.value;
       if (!c) return null;
-      return readIntegration(p, c.target, readers);
+      const read = await readIntegration(p, c.target, readers);
+      // An update started while this read ran: it may have seen the merge half-done.
+      if (suspended.value) return held?.value ?? null;
+      return read;
     },
     { active, kinds: ["refs", "head", "index", "mergeState"] },
   );
@@ -189,6 +201,7 @@ export function useIntegrationState(
   const prediction = shallowRef<Prediction | null>(null);
   let lastKey: string | null = null;
   let predSeq = 0;
+  let failedAt = 0;
   watch(
     snap.data,
     (s) => {
@@ -196,14 +209,23 @@ export function useIntegrationState(
       if (key === null) {
         predSeq++;
         lastKey = null;
-        prediction.value =
-          s?.standing && s.standing.behind <= 0 ? { kind: "up-to-date" } : null;
+        if (s && !s.ownTarget && s.standing && s.standing.behind <= 0) {
+          if (prediction.value?.kind !== "up-to-date") prediction.value = { kind: "up-to-date" };
+        } else {
+          prediction.value = null;
+        }
         return;
       }
-      if (key === lastKey && prediction.value?.kind !== "failed") return;
+      let retry = false;
+      if (key === lastKey) {
+        const cur = prediction.value;
+        if (cur?.kind !== "failed" || now() - failedAt < FAILED_RETRY_MS) return;
+        retry = true; // keep showing `failed` until the new result arrives
+      }
       lastKey = key;
+      if (retry) failedAt = now();
       const mine = ++predSeq;
-      prediction.value = { kind: "pending" };
+      if (!retry) prediction.value = { kind: "pending" };
       void (async () => {
         let next: Prediction;
         try {
@@ -216,7 +238,9 @@ export function useIntegrationState(
         } catch (err) {
           next = { kind: "failed", message: err instanceof Error ? err.message : String(err) };
         }
-        if (mine === predSeq) prediction.value = next;
+        if (mine !== predSeq) return;
+        if (next.kind === "failed") failedAt = now();
+        prediction.value = next;
       })();
     },
     { flush: "sync" },

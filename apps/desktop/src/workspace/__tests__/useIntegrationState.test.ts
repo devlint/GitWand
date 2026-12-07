@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ref, nextTick } from "vue";
-import { predictionKey, useIntegrationState, type IntegrationReaders, type IntegrationSnapshot } from "../useIntegrationState";
+import { FAILED_RETRY_MS, predictionKey, useIntegrationState, type IntegrationReaders, type IntegrationSnapshot } from "../useIntegrationState";
 import { WATCH_DEBOUNCE_MS, type TreeWatcher } from "../../composables/useLazyRepoTree";
 import type { RepoChangeKind } from "../../composables/useRepoWatcher";
 import type { GitStatus, RepoOperationState } from "../../utils/backend";
@@ -38,18 +38,32 @@ function fakeWatcher() {
   };
 }
 
-function setup(over: { standing?: () => RefStanding; repoState?: () => RepoOperationState } = {}) {
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+function setup(
+  over: {
+    standing?: () => RefStanding;
+    repoState?: () => RepoOperationState;
+    status?: () => Promise<GitStatus>;
+    changes?: () => Promise<TaskChanges>;
+    now?: () => number;
+  } = {},
+) {
   const w = fakeWatcher();
   const readers = {
     standing: vi.fn(async () => (over.standing ?? (() => standing()))()),
     repoState: vi.fn(async () => (over.repoState ?? (() => CLEAN))()),
-    status: vi.fn(async () => STATUS),
+    status: vi.fn(over.status ?? (async () => STATUS)),
   } satisfies IntegrationReaders;
-  const loadChanges = vi.fn(async () => CHANGES);
+  const loadChanges = vi.fn(over.changes ?? (async () => CHANGES));
   const preview = vi.fn(async (_cwd: string, _oid: string) => ({ ok: true as const, files: 0, auto: 0, manual: 0, estimate: 0 }));
   const active = ref(true);
   const suspended = ref(false);
-  const state = useIntegrationState(ref("/repo/task"), w.watcher, { active, suspended }, { readers, loadChanges, preview });
+  const state = useIntegrationState(ref("/repo/task"), w.watcher, { active, suspended }, { readers, loadChanges, preview, now: over.now });
   return { w, readers, loadChanges, preview, active, suspended, state };
 }
 
@@ -112,6 +126,95 @@ describe("useIntegrationState", () => {
     expect(t.state.snapshot.value).not.toBeNull();
   });
 
+  it("no prediction when the task is its own target", async () => {
+    const t = setup({ changes: async () => ({ ...CHANGES, target: { ref: "task", source: "default-branch" } }) });
+    await settle();
+    expect(t.state.snapshot.value?.ownTarget).toBe(true);
+    expect(t.preview).not.toHaveBeenCalled();
+    expect(t.state.prediction.value).toBeNull();
+  });
+
+  it("a failed prediction is retried on the same key at most once per 60 s, without flipping to pending", async () => {
+    let clock = 1_000;
+    const t = setup({ now: () => clock });
+    t.preview.mockRejectedValue(new Error("boom"));
+    await settle();
+    expect(t.preview).toHaveBeenCalledTimes(1);
+    expect(t.state.prediction.value?.kind).toBe("failed");
+
+    clock += FAILED_RETRY_MS - 1;
+    await t.state.refresh();
+    expect(t.preview).toHaveBeenCalledTimes(1);
+
+    clock += 1;
+    const d = deferred<{ ok: true; files: number; auto: number; manual: number; estimate: number }>();
+    t.preview.mockReturnValue(d.promise);
+    await t.state.refresh();
+    expect(t.preview).toHaveBeenCalledTimes(2);
+    expect(t.state.prediction.value?.kind).toBe("failed"); // not pending while retrying
+    await t.state.refresh(); // the retry is in flight: no third preview
+    expect(t.preview).toHaveBeenCalledTimes(2);
+    d.resolve({ ok: true, files: 0, auto: 0, manual: 0, estimate: 0 });
+    await settle();
+    expect(t.state.prediction.value).toEqual({ kind: "clean" });
+  });
+
+  it("two up-to-date snapshots share one prediction object", async () => {
+    const t = setup({ standing: () => standing({ behind: 0 }) });
+    await settle();
+    const first = t.state.prediction.value;
+    expect(first).toEqual({ kind: "up-to-date" });
+    t.w.emit("index");
+    await settle();
+    expect(t.state.prediction.value).toBe(first);
+  });
+
+  it("a preview resolved after the key changed is dropped", async () => {
+    let oid = "A";
+    const t = setup({ standing: () => standing({ oid }) });
+    const a = deferred<{ ok: true; files: number; auto: number; manual: number; estimate: number }>();
+    t.preview.mockReturnValueOnce(a.promise);
+    await settle();
+    expect(t.preview).toHaveBeenLastCalledWith("/repo/task", "A");
+    oid = "B";
+    t.preview.mockResolvedValueOnce({ ok: true, files: 2, auto: 1, manual: 1, estimate: 1 });
+    await t.state.refresh();
+    await settle();
+    expect(t.state.prediction.value).toMatchObject({ kind: "conflicts", files: 2 });
+    a.resolve({ ok: true, files: 0, auto: 0, manual: 0, estimate: 0 });
+    await settle();
+    expect(t.state.prediction.value).toMatchObject({ kind: "conflicts", files: 2 });
+  });
+
+  it("a read in flight when an update starts does not overwrite the snapshot", async () => {
+    const t = setup();
+    await settle();
+    const before = t.state.snapshot.value;
+    const d = deferred<GitStatus>();
+    t.readers.status.mockReturnValueOnce(d.promise);
+    t.w.emit("index");
+    await settle();
+    t.suspended.value = true;
+    await nextTick();
+    d.resolve({ ...STATUS, branch: "mid-update" });
+    await settle();
+    expect(t.state.snapshot.value).toBe(before);
+  });
+
+  it("suspended then resumed before the target loaded reads once the target is there", async () => {
+    const d = deferred<TaskChanges>();
+    const t = setup({ changes: () => d.promise });
+    t.suspended.value = true;
+    await nextTick();
+    t.suspended.value = false;
+    await settle();
+    expect(t.state.snapshot.value).toBeNull();
+    expect(t.readers.status).not.toHaveBeenCalled();
+    d.resolve(CHANGES);
+    await settle();
+    expect(t.state.snapshot.value?.target).toEqual(CHANGES.target);
+  });
+
   it("suspended skips the load, then one refresh", async () => {
     const t = setup();
     await settle();
@@ -172,6 +275,7 @@ describe("predictionKey", () => {
     ["unborn HEAD", snap({ standing: standing({ headOid: null }) })],
     ["up to date", snap({ standing: standing({ behind: 0 }) })],
     ["no standing", snap({ standing: null })],
+    ["own target", snap({ ownTarget: true })],
     ["merge", snap({ repoState: { ...CLEAN, state: "merge" } })],
   ])("is null for %s", (_n, s) => expect(predictionKey(s)).toBeNull());
 });

@@ -11,7 +11,7 @@ import { join, isAbsolute } from "node:path";
 // @ts-expect-error — plain .mjs module without declarations
 import { devGitAheadBehind } from "../../../dev-task-changes.mjs";
 import { readIntegration, type IntegrationReaders } from "../useIntegrationState";
-import type { GitStatus, RepoOperationState } from "../../utils/backend";
+import type { FileChange, GitStatus, RepoOperationState } from "../../utils/backend";
 
 const GIT_TEST_TIMEOUT_MS = 60_000;
 const ENV = {
@@ -61,12 +61,33 @@ const readers: IntegrationReaders = {
     const conflicted = git(cwd, "diff", "--name-only", "--diff-filter=U");
     return { state, hasConflict: conflicted !== "", operationHead: null, targetBranch: null, step: 0, total: 0 };
   },
-  status: async (cwd): Promise<GitStatus> => ({
-    branch: git(cwd, "branch", "--show-current"),
-    remote: null, remoteBranchExists: false, ahead: 0, behind: 0, mainCommitCount: 0, pushRemote: null, aheadPush: 0,
-    staged: [], unstaged: [], untracked: [],
-    conflicted: git(cwd, "diff", "--name-only", "--diff-filter=U").split("\n").filter(Boolean),
-  }),
+  status: async (cwd): Promise<GitStatus> => {
+    const staged: FileChange[] = [];
+    const unstaged: FileChange[] = [];
+    const untracked: string[] = [];
+    const conflicted: string[] = [];
+    const kind = (c: string): FileChange["status"] => (c === "A" ? "added" : c === "D" ? "deleted" : c === "R" ? "renamed" : "modified");
+    const out = git(cwd, "status", "--porcelain=v2", "-z", "--untracked-files=all");
+    const parts = out.split("\0").filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      const l = parts[i];
+      if (l.startsWith("? ")) untracked.push(l.slice(2));
+      else if (l.startsWith("u ")) conflicted.push(l.split(" ").slice(10).join(" "));
+      else if (l.startsWith("1 ") || l.startsWith("2 ")) {
+        const f = l.split(" ");
+        const xy = f[1];
+        const path = l.startsWith("1 ") ? f.slice(8).join(" ") : f.slice(9).join(" ");
+        if (l.startsWith("2 ")) i++; // the original path follows
+        if (xy[0] !== ".") staged.push({ path, status: kind(xy[0]) });
+        if (xy[1] !== ".") unstaged.push({ path, status: kind(xy[1]) });
+      }
+    }
+    return {
+      branch: git(cwd, "branch", "--show-current"),
+      remote: null, remoteBranchExists: false, ahead: 0, behind: 0, mainCommitCount: 0, pushRemote: null, aheadPush: 0,
+      staged, unstaged, untracked, conflicted,
+    };
+  },
 };
 
 /** origin (bare) <- main checkout tracking origin/main, plus a linked worktree `task`. */
@@ -113,6 +134,18 @@ describe("readIntegration on real repos", () => {
     expect(s.plan).toBeNull();
     expect(s.standing).toBeNull();
     expect(s.ownTarget).toBe(false);
+  });
+
+  it("reads staged, unstaged and untracked files", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    writeFileSync(join(f.task, "f.txt"), "unstaged edit\n");
+    writeFileSync(join(f.task, "new.txt"), "staged add\n");
+    git(f.task, "add", "new.txt");
+    writeFileSync(join(f.task, "loose.txt"), "x\n");
+    const s = await readIntegration(f.task, { ref: "main", source: "default-branch" }, readers);
+    expect(s.status.staged).toEqual([{ path: "new.txt", status: "added" }]);
+    expect(s.status.unstaged).toEqual([{ path: "f.txt", status: "modified" }]);
+    expect(s.status.untracked).toEqual(["loose.txt"]);
   });
 
   it("merge in progress", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
