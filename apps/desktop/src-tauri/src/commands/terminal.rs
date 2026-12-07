@@ -219,8 +219,9 @@ pub(crate) struct SpawnSpec {
 
 /// What `terminal_open` (and `terminal_attach`) streams on its one channel:
 /// for an attach, first one `Replay` of the session's buffer; then output
-/// chunks, then one `Exit`, last. One channel, because Tauri only orders messages within a
-/// channel (a large payload is fetched, a small one evaluated directly): an
+/// chunks, then one `Exit`, last. One channel, because Tauri only orders
+/// messages within a channel (a large payload is fetched, a small one
+/// evaluated directly): an
 /// exit on a second channel could overtake the last chunk. `code` is `None`
 /// when GitWand closed the session, or the status could not be read.
 #[derive(Serialize, Clone, Debug)]
