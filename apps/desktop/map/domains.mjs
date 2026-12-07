@@ -760,6 +760,7 @@ export const DOMAINS = {
       "workspace/WorkspaceBody.vue",
       "workspace/WorkspaceShell.vue",
       "workspace/agentAttention.ts",
+      "workspace/integrationTarget.ts",
       "workspace/paths.ts",
       "workspace/permissionAnswers.ts",
       "workspace/taskLabel.ts",
