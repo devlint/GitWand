@@ -55,6 +55,7 @@ import { createMergedPrHints } from "./useMergedPrHints";
 import { trayTasks } from "./agentAttention";
 import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
+import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
@@ -907,6 +908,14 @@ function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
 
 // The activity feed: what happened in the workspace, kept 7 days.
 const feed = useActivityFeed();
+// Looking at a task reads its entries; entries for it are born read while the window has focus.
+const stopFeedReading = startFeedReading({
+  feed,
+  selectedPath: () => selectedPath.value,
+  hasFocus: () => document.hasFocus(),
+  target: window,
+});
+onBeforeUnmount(stopFeedReading);
 
 // The Activity panel, from the sidebar's bell. One sidebar popover at a time:
 // it and the Requests panel close each other.
@@ -1026,6 +1035,7 @@ async function backToClassic() {
       :requests-open="showRequests"
       :activity-unread="feed.unreadCount.value"
       :activity-open="showActivity"
+      :feed-unread-by-task="feed.unreadByTask.value"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
       :pr-hint="mergedPrs.hintFor"

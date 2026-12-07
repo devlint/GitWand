@@ -734,6 +734,8 @@ export const DOMAINS = {
       // The bell's panel listing the feed, and where a click on an entry goes.
       "workspace/ActivityPanel.vue",
       "workspace/feedNavigation.ts",
+      // Reading the feed by looking at it: the seen test, read on selection and on focus.
+      "workspace/useFeedReading.ts",
       "workspace/ClaudeHooksBanner.vue",
       // Files mode (v4): lazy, mounted per task; the task's changes list and its live data.
       "workspace/ChangesList.vue",
@@ -779,7 +781,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",

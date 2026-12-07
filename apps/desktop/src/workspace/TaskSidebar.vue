@@ -32,6 +32,8 @@ const props = defineProps<{
   activityUnread: number;
   /** The Activity panel (`#ws-activity-panel`) is open. */
   activityOpen?: boolean;
+  /** Unread feed entries per task path (a mark on each row). */
+  feedUnreadByTask?: ReadonlyMap<string, number>;
   /** Archived ids whose restore failed (Forget only). */
   archiveFailed?: ReadonlySet<string>;
   /** The merged-PR hint of a task (null for none). */
@@ -160,6 +162,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :selected="task.path === selected && group.repoPath === selectedRepo"
               :summary="summaries[task.path] ?? NO_SESSION"
               :now="now"
+              :feed-unread="feedUnreadByTask?.get(task.path) ?? 0"
               @select="emit('select', task.path, group.repoPath)"
               @rename="(name) => emit('rename', task, name)"
               :pr-merged="prHint?.(task) ?? null"
