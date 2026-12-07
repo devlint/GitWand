@@ -478,7 +478,6 @@ pub(crate) fn attach_session(id: u64, mut sink: EventSink) -> Result<(), String>
 
 /// Drops the session's sink; its output keeps going to the buffer. The app
 /// only detaches all at once (a reload); one session is what tests need.
-#[cfg_attr(not(all(test, unix)), allow(dead_code))]
 pub(crate) fn detach(id: u64) {
     if let Some(record) = find_record(id) {
         record.output().sink = None;
@@ -770,6 +769,137 @@ fn exit_code(child: &mut (dyn portable_pty::Child + Send + Sync)) -> Option<i32>
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => return None,
         }
+    }
+}
+
+/// Parity probe entry (`parity-probe terminal`): the buffer rule, the ended
+/// list rule and a detach/list/attach round trip, for comparison with
+/// `dev-terminal-sessions.mjs`.
+///
+/// `replay-buffer { chunks }` → `{ text }`; `prune-ended { ages }` (seconds
+/// before now, oldest first) → `{ drop }` (indexes); `reattach { cwd, line }`
+/// → `{ listed, replayHasLine, events }`.
+pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    match action {
+        "replay-buffer" => {
+            let chunks = args
+                .get("chunks")
+                .and_then(|v| v.as_array())
+                .ok_or("missing chunks")?;
+            let mut buffer = ReplayBuffer::default();
+            for c in chunks {
+                buffer.push(c.as_str().ok_or("chunk is not a string")?);
+            }
+            Ok(json!({ "text": buffer.as_str() }))
+        }
+        "prune-ended" => {
+            let ages = args
+                .get("ages")
+                .and_then(|v| v.as_array())
+                .ok_or("missing ages")?;
+            // `now` is pushed forward so that no age can underflow `Instant`.
+            let now = Instant::now() + Duration::from_secs(100_000);
+            let ended: Vec<(u64, Instant)> = ages
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let secs = a.as_f64().ok_or("age is not a number")?;
+                    Ok((i as u64, now - Duration::from_secs_f64(secs)))
+                })
+                .collect::<Result<_, String>>()?;
+            Ok(json!({ "drop": prune_ended(&ended, now) }))
+        }
+        "reattach" => {
+            let cwd = args
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .ok_or("missing cwd")?;
+            let line = args
+                .get("line")
+                .and_then(|v| v.as_str())
+                .ok_or("missing line")?;
+            let canon = safe_repo_path(cwd, ".").map_err(|e| format!("invalid cwd: {e}"))?;
+            let seen = Arc::new(Mutex::new(String::new()));
+            let sink_seen = Arc::clone(&seen);
+            let id = spawn_session(
+                SpawnSpec {
+                    cwd: canon,
+                    kind: SpawnKind::Shell(Some("/bin/sh".to_string())),
+                    env: HashMap::new(),
+                    cols: 80,
+                    rows: 24,
+                },
+                Box::new(move |event| {
+                    if let TerminalEvent::Chunk { data } = event {
+                        sink_seen
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push_str(&data);
+                    }
+                    true
+                }),
+            )?;
+            let result = (|| {
+                // The empty quotes make the shell's echo of this command differ
+                // from its output: only the output holds `line`.
+                let (head, tail) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
+                terminal_write(id, format!("printf '%s\\n' {head}''{tail}\n"))?;
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !seen
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(line)
+                {
+                    if Instant::now() > deadline {
+                        return Err("timed out waiting for the line".to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                // Let the prompt after the output land before detaching.
+                std::thread::sleep(Duration::from_millis(300));
+                detach(id);
+                let listed = list_sessions().into_iter().find(|s| s.id == id);
+                let replay = Arc::new(Mutex::new(String::new()));
+                let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+                let (r, e) = (Arc::clone(&replay), Arc::clone(&events));
+                attach_session(
+                    id,
+                    Box::new(move |event| {
+                        let kind = match event {
+                            TerminalEvent::Replay { data } => {
+                                r.lock().unwrap_or_else(|e| e.into_inner()).push_str(&data);
+                                "replay"
+                            }
+                            TerminalEvent::Chunk { .. } => "chunk",
+                            TerminalEvent::Exit { .. } => "exit",
+                        };
+                        e.lock().unwrap_or_else(|e| e.into_inner()).push(kind);
+                        true
+                    }),
+                )?;
+                std::thread::sleep(Duration::from_millis(300));
+                let replay_has_line = replay
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(line);
+                let events = events.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                Ok(json!({
+                    "listed": listed.map(|s| json!({
+                        "kind": s.kind,
+                        "alive": s.alive,
+                        "exitCode": s.exit_code,
+                        "cols": s.cols,
+                        "rows": s.rows,
+                    })),
+                    "replayHasLine": replay_has_line,
+                    "events": events,
+                }))
+            })();
+            close_session_ids(&[id]);
+            result
+        }
+        other => Err(format!("unknown terminal parity action: {other}")),
     }
 }
 

@@ -364,6 +364,14 @@ pub fn agent_permissions_parity(
     }
 }
 
+/// `terminal { action, ...args }`: see `commands::terminal::parity`.
+pub fn terminal_parity(
+    action: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    commands::terminal::parity(&action, args)
+}
+
 /// Parity entry point for `ai_http_request`. Its open-endpoint gate, whose
 /// native question the dev-server cannot mirror (and says so), is replaced by
 /// a loopback-only one: the gate lets loopback through without asking, and
