@@ -1224,10 +1224,12 @@ describe("WorkspaceShell — Session | Files modes", () => {
     await settle();
     expect(selectedMode()).toBe("session");
     expect(document.activeElement).toBe(radio("session"));
+    // End: the last mode, Integration (third).
     press({ key: "End" });
     await settle();
-    expect(selectedMode()).toBe("files");
-    expect(document.activeElement).toBe(radio("files"));
+    const integration = container.querySelector<HTMLButtonElement>('.ws-mode[data-mode="integration"]')!;
+    expect(integration.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(integration);
     press({ key: "Home" });
     await settle();
     expect(selectedMode()).toBe("session");

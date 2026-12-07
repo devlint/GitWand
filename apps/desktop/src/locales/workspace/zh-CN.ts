@@ -19,6 +19,7 @@ const dict: Record<WorkspaceKey, string> = {
   modes: "模式",
   modeSession: "会话",
   modeFiles: "文件",
+  modeIntegration: "集成",
   closeRepo: "关闭仓库",
   closeRepoConfirm: "关闭 {0}？",
   closeFileConfirm: "不保存就关闭？",

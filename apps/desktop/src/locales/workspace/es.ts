@@ -19,6 +19,7 @@ const dict: Record<WorkspaceKey, string> = {
   modes: "Modos",
   modeSession: "Sesión",
   modeFiles: "Archivos",
+  modeIntegration: "Integración",
   closeRepo: "Cerrar repositorio",
   closeRepoConfirm: "¿Cerrar {0}?",
   closeFileConfirm: "¿Cerrar sin guardar?",

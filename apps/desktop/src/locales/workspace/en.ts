@@ -26,6 +26,7 @@ const en = {
   modes: "Modes",
   modeSession: "Session",
   modeFiles: "Files",
+  modeIntegration: "Integration",
   closeRepo: "Close repository",
   closeRepoConfirm: "Close {0}?",
   closeFileConfirm: "Close without saving?",
