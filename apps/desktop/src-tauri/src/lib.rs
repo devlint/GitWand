@@ -815,6 +815,11 @@ pub fn git_bisect_status_parity(cwd: String) -> Result<types::BisectStatus, Stri
     tauri::async_runtime::block_on(commands::bisect::git_bisect_status(cwd))
 }
 
+/// Parity entry point for `get_conflicted_files` (`/api/conflicted-files`).
+pub fn get_conflicted_files_parity(cwd: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::block_on(commands::ops::get_conflicted_files(cwd))
+}
+
 /// Parity entry point for `gh_enable_auto_merge`. Only a repo with no forge
 /// remote is checkable here (see the refusal test in `tests/parity/`): no
 /// test arms an auto-merge on a live PR.

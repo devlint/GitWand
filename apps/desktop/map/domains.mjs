@@ -409,7 +409,7 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "MergeEditor-*, MergePreviewPanel-*, useGitWand-* (bulk, races, reset, base recovery), useMergePreview-*, useApplyFromPreview, useAiHunkQueue, useConflictHistory, coreEngine, llm-fallback-integration, mergeEditor-cwd-wiring; real-repo mergeAbort.git and operationAction.git. The engine itself is tested in packages/core.",
-      parity: "preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action.",
+      parity: "preview-merge, preview-rebase, preview-cherry-pick, apply-from-preview, auto-merge-refusal, git-operation-action, get-conflicted-files.",
       devWeb: "Conflicts on a real repository, merge preview and apply, the merge editor, resolution with the engine in its Web Worker.",
       devWebCannot: "AI hunk resolution and explanations: the dev-server spawns the provider with spawnSync, so a batch runs serialized and blocks every other request (measured 10.1 s); git_conflict_check and shell_exec (a custom automation's shell step) have no route.",
       packagedOnly: "The AI hunk queue's responsiveness while a real batch runs (Real-machine checklist, issue #196).",

@@ -673,3 +673,32 @@ export function fixtureBisect(pathspec = false) {
   git("bisect", "good");
   return cwd;
 }
+
+/**
+ * Fixture « conflicted » : `main` and `side` change each of `names`, and
+ * `git merge side` stops with every one of them conflicted. `core.quotePath`
+ * is left at git's default (true), the case that C-quotes non-ASCII names.
+ */
+export function fixtureConflicted(names) {
+  const cwd = mkTempRepo("gw-conflicted-");
+  const write = (content) => names.forEach((n) => writeFileSync(join(cwd, n), content));
+  const commitAll = (msg, i) =>
+    execFileSync("git", ["-C", cwd, "commit", "--quiet", "-am", msg], {
+      env: { ...process.env, ...commitEnv(i) },
+    });
+  write("base\n");
+  execFileSync("git", ["-C", cwd, "add", "-A"]);
+  commitAll("base", 0);
+  execFileSync("git", ["-C", cwd, "checkout", "--quiet", "-b", "side"]);
+  write("side\n");
+  commitAll("side", 1);
+  execFileSync("git", ["-C", cwd, "checkout", "--quiet", "main"]);
+  write("main\n");
+  commitAll("main", 2);
+  try {
+    execFileSync("git", ["-C", cwd, "merge", "side"], { stdio: "ignore" });
+  } catch {
+    return cwd; // the merge stops on the conflicts, as wanted
+  }
+  throw new Error("fixtureConflicted: the merge did not conflict");
+}

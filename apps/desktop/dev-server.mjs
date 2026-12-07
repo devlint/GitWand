@@ -4196,11 +4196,14 @@ async function handleRequest(req, res) {
 
       const resolvedCwd = resolve(cwd);
       try {
-        const stdout = execSync("git diff --name-only --diff-filter=U", {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-        });
-        const files = stdout.trim().split("\n").filter(Boolean);
+        // `-z` + core.quotePath=false: verbatim paths, named as git status
+        // names them ("café.txt", not "caf\303\251.txt"). Same as Rust.
+        const stdout = execFileSync(
+          "git",
+          ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=U"],
+          { cwd: resolvedCwd, encoding: "utf-8" },
+        );
+        const files = stdout.split("\0").filter(Boolean);
         return jsonResponse(req, res, { cwd: resolvedCwd, files });
       } catch {
         // Not a git repo or no conflicts
