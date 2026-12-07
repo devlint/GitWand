@@ -71,6 +71,19 @@ describe("startAgentNotifications", () => {
     listener = null;
   });
 
+  it("a replayed waiting state never notifies, nor does the same state seen live next", () => {
+    const { notify } = setup({ focused: false });
+    const t = tab("working");
+    t.status = "blocked";
+    listener!({ scope: "/wt", tab: t, prev: "unknown", source: "osc", replay: true });
+    expect(notify).not.toHaveBeenCalled();
+    oscChange(t, "blocked");
+    expect(notify).not.toHaveBeenCalled();
+    oscChange(t, "working");
+    oscChange(t, "blocked");
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it("blocked: the hook message is the body, else the default one", () => {
     const { notify } = setup();
     change(tab("working"), "blocked", "working", { event: "Notification", message: "Allow Bash?" });

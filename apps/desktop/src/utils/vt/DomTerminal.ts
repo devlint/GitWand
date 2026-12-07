@@ -237,10 +237,15 @@ export class DomTerminal {
     this.fit();
   }
 
-  write(data: string): void {
+  /** True while a replayed write runs: read by title and status listeners. */
+  get replaying(): boolean {
+    return this.emu.replaying;
+  }
+
+  write(data: string, opts?: { replay?: boolean }): void {
     if (this.disposed) return;
     const wasSync = this.emu.modes.syncOutput;
-    this.emu.write(data);
+    this.emu.write(data, opts);
     if (this.emu.modes.syncOutput && !wasSync) this.syncSince = performance.now();
     this.scheduleRender();
   }

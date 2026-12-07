@@ -39,6 +39,16 @@ describe("terminalOutput", () => {
     expect(got).toEqual(["a", "b", "c"]);
   });
 
+  it("keeps the replay flag of each chunk, buffered or streamed", () => {
+    routeOutput(1, "old", true);
+    routeOutput(1, "new");
+    const got: Array<[string, boolean]> = [];
+    attachTerminal(1, (c, replay) => got.push([c, replay]));
+    routeOutput(1, "more", true);
+    routeOutput(1, "live");
+    expect(got).toEqual([["old", true], ["new", false], ["more", true], ["live", false]]);
+  });
+
   it("buffers again after detach", () => {
     const got: string[] = [];
     const detach = attachTerminal(1, (c) => got.push(c));

@@ -61,6 +61,18 @@ describe("useAgentStatus", () => {
     expect(shell.status).toBe("idle");
   });
 
+  it("a change caused by replayed output says so; a live one has no replay key", () => {
+    applyOscToTab("/r", tab.id, { state: "blocked", id: "", app: "codex" }, 1000, true);
+    expect(tab.status).toBe("blocked");
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ source: "osc", replay: true });
+    applyOscToTab("/r", tab.id, { state: "working", id: "" }, 2000);
+    expect(changes).toHaveLength(2);
+    expect("replay" in changes[1]).toBe(false);
+    applyTitleToTab("/r", tab.id, "✳ Claude Code", true);
+    for (const c of changes.slice(2)) expect(c.replay).toBe(true);
+  });
+
   it("noteAnswered turns a blocked tab to working without an event", () => {
     handleHookEvent({ sessionId: 42, event: "PermissionRequest", toolName: "Bash" });
     expect(tab.status).toBe("blocked");

@@ -430,3 +430,34 @@ describe("VtEmulator — OSC 7501 program status", () => {
     expect(replies).toEqual([]);
   });
 });
+
+describe("VtEmulator — replay", () => {
+  const QUERIES = "\x1b[c\x1b[>c\x1b[5n\x1b[6n\x1b[?2026$p\x1b[>q\x1b]11;?\x07\x1b]7501;?\x07";
+
+  it("a replayed write answers nothing; a live one answers every query", () => {
+    const { e, replies } = emu();
+    e.write(QUERIES, { replay: true });
+    expect(replies).toEqual([]);
+    expect(e.replaying).toBe(false);
+    e.write(QUERIES);
+    expect(replies).toHaveLength(8);
+  });
+
+  it("titles and OSC 7501 records still come through, flagged as replayed", () => {
+    const seen: Array<[string, boolean]> = [];
+    const e: VtEmulator = new VtEmulator(10, 4, {
+      onTitle: (t) => seen.push([t, e.replaying]),
+      onProgramStatus: (r) => seen.push([r.state, e.replaying]),
+    });
+    e.write("\x1b]0;title\x07\x1b]7501;state=blocked:app=codex\x07", { replay: true });
+    expect(seen).toEqual([["title", true], ["blocked", true]]);
+    e.write("\x1b]0;live\x07");
+    expect(seen[seen.length - 1]).toEqual(["live", false]);
+  });
+
+  it("the flag is cleared even when a callback throws", () => {
+    const e: VtEmulator = new VtEmulator(10, 4, { onTitle: () => { throw new Error("boom"); } });
+    expect(() => e.write("\x1b]0;x\x07", { replay: true })).toThrow("boom");
+    expect(e.replaying).toBe(false);
+  });
+});
