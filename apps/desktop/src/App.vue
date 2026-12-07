@@ -2104,13 +2104,22 @@ const termSessions = useTerminalSessions();
 // ended) join the innermost open repository they run in, once it is the one
 // shown; the others keep running until the window closes. The adoption code
 // is lazy: most reloads leave nothing unclaimed.
-watch(repoFolderPath, async (repoPath) => {
-  if (!repoPath) return;
+// toggleTerminal waits for the adoption of its repository, in flight here.
+const adopting = new Map<string, Promise<void>>();
+async function adoptForRepo(repoPath: string): Promise<void> {
   await termSessions.whenRestored();
   if (!termSessions.unclaimed.value.length) return;
   const { adoptUnclaimed, deepestContaining } = await import("./composables/terminalRestore");
   const roots = repoTabs.value.map((tab) => tab.path);
   await adoptUnclaimed(repoPath, (i) => deepestContaining(i.cwd, [...roots, repoPath]) === repoPath);
+}
+watch(repoFolderPath, (repoPath) => {
+  if (!repoPath) return;
+  const run = adoptForRepo(repoPath).catch((err) => console.error("[terminal] adoption failed:", err));
+  adopting.set(repoPath, run);
+  void run.finally(() => {
+    if (adopting.get(repoPath) === run) adopting.delete(repoPath);
+  });
 }, { immediate: true });
 
 // ─── v3.13 worktree setup tabs ───────────────────────────
@@ -2219,8 +2228,10 @@ async function toggleTerminal() {
   // Opening the terminal is a dock switch too: dismiss the File Explorer
   // (opt-out via its own filesHideOnNav setting), same as changing views.
   if (showFiles.value && settings.value.filesHideOnNav) showFiles.value = false;
-  // Restored tabs may still be on their way: do not open a shell beside them.
+  // Restored or adopted tabs may still be on their way: do not open a shell
+  // beside them.
   await termSessions.whenRestored();
+  if (repoFolderPath.value) await adopting.get(repoFolderPath.value);
   if (!repoFolderPath.value) return;
   if (termSessions.tabsFor(repoFolderPath.value).length === 0) {
     await openTerminalTab();

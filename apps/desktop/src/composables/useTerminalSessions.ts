@@ -264,8 +264,10 @@ export function useTerminalSessions() {
       // Disposed meanwhile: like a tab closed during its spawn (Fix 3), the
       // caller gets it unlisted and dead, and no session is opened.
       // onExit too: runHookTab waits for it.
+      // emitRemoved: its output (runHookTab's exit line) must not stay buffered.
       if (w.cancelled) {
         markExited(tab);
+        emitRemoved(tab.id);
         opts?.onExit?.(null);
         return tab;
       }

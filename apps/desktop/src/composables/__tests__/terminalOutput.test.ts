@@ -303,4 +303,22 @@ describe("terminalOutput — restore after a reload", () => {
     err.mockRestore();
     expect(store.get(TERMINAL_TABS_KEY)).toBe("kept");
   });
+
+  it("a hook tab cancelled while waiting for the restore keeps no output buffered", async () => {
+    let list!: (l: TerminalSessionInfo[]) => void;
+    vi.mocked(terminalList).mockImplementationOnce(() => new Promise((r) => (list = r)));
+    const restoring = restoreTerminalSessions();
+    const s = useTerminalSessions();
+    const done = runHookTab("setup", "/wt/a", "/repo", "/wt/a", "a", "h");
+    await vi.waitFor(() => expect(list).toBeTypeOf("function"));
+    await s.disposeScope("/wt/a");
+    list([]);
+    await restoring;
+    const { code, tabId } = await done;
+    expect(code).toBeNull();
+    expect(worktreeRunHook).not.toHaveBeenCalled();
+    const got: string[] = [];
+    attachTerminal(tabId, (c) => got.push(c));
+    expect(got).toEqual([]);
+  });
 });
