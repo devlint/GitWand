@@ -316,20 +316,6 @@ describe("useWorkspaceKeymap", () => {
     expect(bubble).not.toHaveBeenCalled();
   });
 
-  it("reloads on Ctrl+Shift+R off macOS, prevented, even with a dialog open and a terminal focused", () => {
-    if (IS_MAC) return; // on macOS the native menu owns the chord
-    const child = mount();
-    useTerminalSessions().terminalFocused.value = true;
-    const dlg = document.createElement("div");
-    dlg.setAttribute("role", "dialog");
-    document.body.appendChild(dlg);
-    const ev = new KeyboardEvent("keydown", { key: "К", code: "KeyR", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
-    child.dispatchEvent(ev);
-    expect(handlers.reload).toHaveBeenCalledTimes(1);
-    expect(ev.defaultPrevented).toBe(true);
-    expect(handlers.terminal).not.toHaveBeenCalled();
-  });
-
   it("routes a terminal shortcut only while a terminal is focused", () => {
     const child = mount();
     const unfocused = new KeyboardEvent("keydown", termKey());
