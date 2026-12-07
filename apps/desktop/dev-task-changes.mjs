@@ -874,7 +874,7 @@ function remoteOfTracking(root, ref) {
     .split("\n")
     .map((n) => n.trim())
     .filter((n) => n !== "")
-    .sort((a, b) => b.length - a.length);
+    .sort((a, b) => Buffer.byteLength(b) - Buffer.byteLength(a));
   return names.find((n) => ref.startsWith(`${n}/`)) ?? null;
 }
 

@@ -160,6 +160,24 @@ describe("parity: git-ahead-behind", () => {
     expect(node.oid).not.toBe(first);
   });
 
+  it("a detached HEAD stands against main", async () => {
+    const cwd = repo();
+    commit(cwd, "m1");
+    git(cwd, "checkout", "-q", "--detach", "main~1");
+    commit(cwd, "d1");
+    const { node } = await parity(cwd, "main");
+    expect([node.behind, node.ahead]).toEqual([1, 1]);
+    expect(node.localBranch).toBe(true);
+  });
+
+  it("a ref that is a tag only", async () => {
+    const cwd = repo();
+    git(cwd, "tag", "v1");
+    commit(cwd, "m1");
+    const { node } = await parity(cwd, "v1");
+    expect(node).toMatchObject({ localBranch: false, upstream: null, remote: null, behind: 0, ahead: 1 });
+  });
+
   /** Both backends refuse with the same message; the dev route answers `status`. */
   async function assertBothRefuse(cwd, ref, message, status) {
     const c = call(cwd, ref);
