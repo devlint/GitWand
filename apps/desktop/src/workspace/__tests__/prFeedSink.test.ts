@@ -1,0 +1,85 @@
+import { describe, it, expect, vi } from "vitest";
+import { createPrFeedSink, feedKindOf } from "../prFeedSink";
+import { notifyBody } from "../../composables/usePrActivityNotifications";
+import type { LaunchpadEvent } from "../../composables/useLaunchpadNotifications";
+import type { PrWithRepo } from "../../composables/useLaunchpadPrs";
+import type { TaskGroup, Task } from "../useTasks";
+
+const task = (repoPath: string, path: string, branch: string, isMain: boolean): Task => ({
+  repoPath, path, branch, head: "", isMain, isLocked: false, error: null,
+  id: null, name: null, owned: false, dismissedPr: null,
+});
+const group = (repoPath: string, tasks: Task[]): TaskGroup => ({
+  repoPath, name: repoPath, tasks, archived: [], defaultBranch: null,
+  registryError: null, showsArchive: true, commonDir: null,
+});
+const ev = (kind: LaunchpadEvent["kind"], over: Partial<LaunchpadEvent> = {}): LaunchpadEvent => ({
+  kind, prUrl: "u1", prNumber: 7, prTitle: "Fix it", repoName: "repo", author: "alice", ...over,
+});
+const pr = (repoPath: string, branch: string, url = "u1") =>
+  ({ repoPath, branch, url }) as unknown as PrWithRepo;
+
+function make(groups: TaskGroup[]) {
+  const calls: string[] = [];
+  const record = vi.fn(() => void calls.push("record"));
+  const echo = vi.fn(() => void calls.push("echo"));
+  const sink = createPrFeedSink({ groups: () => groups, record, echo });
+  return { sink, record, echo, calls };
+}
+const G = [group("/r", [task("/r", "/r", "main", true), task("/r", "/r-wt", "feat", false)])];
+
+describe("feedKindOf", () => {
+  it("maps the six kinds and both CI details", () => {
+    expect(feedKindOf(ev("new-pr"))).toBe("pr-new");
+    expect(feedKindOf(ev("closed"))).toBe("pr-closed");
+    expect(feedKindOf(ev("ci-flip", { detail: "FAILURE" }))).toBe("ci-failed");
+    expect(feedKindOf(ev("ci-flip", { detail: "SUCCESS" }))).toBe("ci-passed");
+    expect(feedKindOf(ev("review-requested"))).toBe("review-requested");
+    expect(feedKindOf(ev("review-decided"))).toBe("review-decided");
+    expect(feedKindOf(ev("new-comment"))).toBe("pr-comment");
+  });
+});
+
+describe("createPrFeedSink", () => {
+  it("routes to the branch's task", () => {
+    const { sink, record } = make(G);
+    sink([ev("new-pr")], [pr("/r", "feat")]);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "pr-new", taskPath: "/r-wt", repoPath: "/r", prNumber: 7,
+      title: notifyBody(ev("new-pr")), body: "repo",
+    }));
+  });
+  it("falls back to the main task", () => {
+    const { sink, record } = make(G);
+    sink([ev("new-pr")], [pr("/r", "other")]);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ taskPath: "/r" }));
+  });
+  it("routes by repository, not by branch alone", () => {
+    const { sink, record } = make([
+      group("/a", [task("/a", "/a", "main", true), task("/a", "/a-wt", "feat", false)]),
+      group("/b", [task("/b", "/b", "main", true), task("/b", "/b-wt", "feat", false)]),
+    ]);
+    sink([ev("new-pr")], [pr("/b", "feat")]);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ repoPath: "/b", taskPath: "/b-wt" }));
+  });
+  it("a closed PR uses the previous tick", () => {
+    const { sink, record } = make(G);
+    sink([], [pr("/r", "feat")]);
+    sink([ev("closed")], []);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "pr-closed", taskPath: "/r-wt" }));
+  });
+  it("skips an unknown repository", () => {
+    const { sink, record, echo } = make(G);
+    sink([ev("new-pr")], [pr("/zzz", "feat")]);
+    expect(record).not.toHaveBeenCalled();
+    expect(echo).not.toHaveBeenCalled();
+  });
+  it("records then echoes once with today's title and body", () => {
+    const { sink, echo, calls } = make(G);
+    const e = ev("new-comment");
+    sink([e], [pr("/r", "feat")]);
+    expect(echo).toHaveBeenCalledTimes(1);
+    expect(echo).toHaveBeenCalledWith("repo", notifyBody(e));
+    expect(calls).toEqual(["record", "echo"]);
+  });
+});

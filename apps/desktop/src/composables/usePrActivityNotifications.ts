@@ -2,7 +2,7 @@ import { onMounted } from "vue";
 import type { WorkspaceRepo } from "../utils/backend";
 import { t } from "./useI18n";
 import { useLaunchpadPoller } from "./useLaunchpadPoller";
-import { useLaunchpadPrs } from "./useLaunchpadPrs";
+import { useLaunchpadPrs, type PrWithRepo } from "./useLaunchpadPrs";
 import { diffLaunchpad, isBotAuthor, type LaunchpadEvent } from "./useLaunchpadNotifications";
 import { useLogs } from "./useLogs";
 import { osNotify } from "./useOsNotification";
@@ -27,7 +27,7 @@ export function notifyEventAllowed(
 }
 
 /** Localised one-line body for an event. */
-function notifyBody(ev: LaunchpadEvent): string {
+export function notifyBody(ev: LaunchpadEvent): string {
   switch (ev.kind) {
     case "new-pr": return t("notify.newPr", ev.prNumber, ev.prTitle);
     case "closed": return t("notify.closed", ev.prNumber, ev.prTitle);
@@ -51,34 +51,45 @@ export function usePrActivityNotifications(opts: {
   /** The repositories to poll: the open repository tabs. */
   repos: () => WorkspaceRepo[];
   isOffline: () => boolean;
+  /** Replaces the default gate (the workspace has its own). */
+  isEnabled?: () => boolean;
+  /** Receives the allowed events (already logged); then no OS notification here, the receiver echoes. */
+  onEvents?: (events: LaunchpadEvent[], prs: readonly PrWithRepo[]) => void;
 }) {
   const { settings } = useSettings();
   const { allPrs, refresh } = useLaunchpadPrs();
   const { log } = useLogs();
 
   const poller = useLaunchpadPoller({
-    isEnabled: () =>
+    isEnabled: opts.isEnabled ?? (() =>
       // Skip work when the Launchpad has been removed from the dock — the user
       // opted out of that surface, so there's no reason to spend a cross-repo PR
       // poll (and GitHub quota) on its notifications.
       !settings.value.dockHideLaunchpad &&
       settings.value.notifications &&
       settings.value.notificationLevel !== "none" &&
-      !opts.isOffline(),
+      !opts.isOffline()),
     onTick: async () => {
       const repos = opts.repos();
       if (repos.length === 0) return;
       await refresh(repos);
       const events = diffLaunchpad(allPrs.value);
-      if (events.length === 0) return;
+      // The sink also needs the call with no event: it remembers the PRs.
+      if (events.length === 0) {
+        opts.onEvents?.([], allPrs.value);
+        return;
+      }
       // Emit OS notifications only when the window is in the background.
       const hidden = typeof document !== "undefined" && document.hidden;
+      const allowed: LaunchpadEvent[] = [];
       for (const ev of events) {
         if (!notifyEventAllowed(ev, settings.value)) continue;
         const body = notifyBody(ev);
         log("info", `${ev.repoName}: ${body}`, "notifications");
-        if (hidden) void osNotify(ev.repoName, body);
+        if (opts.onEvents) allowed.push(ev);
+        else if (hidden) void osNotify(ev.repoName, body);
       }
+      opts.onEvents?.(allowed, allPrs.value);
     },
   });
 

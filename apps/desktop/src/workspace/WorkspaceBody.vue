@@ -15,6 +15,7 @@ import { usePrActivityNotifications } from "../composables/usePrActivityNotifica
 import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
 import { osNotify } from "../composables/useOsNotification";
+import { createPrFeedSink } from "./prFeedSink";
 import { refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -882,6 +883,14 @@ const { isOffline } = useNetworkStatus();
 usePrActivityNotifications({
   repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
   isOffline: () => isOffline.value,
+  isEnabled: () => settings.value.notificationLevel !== "none" && !isOffline.value,
+  onEvents: createPrFeedSink({
+    groups: () => groups.value,
+    record: (e) => void feed.record(e),
+    echo: (title, body) => {
+      if (settings.value.notifications && document.hidden) void osNotify(title, body);
+    },
+  }),
 });
 const { entries: logEntries } = useLogs();
 
