@@ -231,11 +231,14 @@ const BUDGETS = {
   //   chunk, the unclaimed-sessions notice and its strings in the five
   //   workspace dictionaries; measured 5097, raised with the maintainer's
   //   approval.
+  //   2026-12-07 (v4 activity feed) 5116 KB — the lazy Activity panel, the
+  //   feed store and PR sink, and their strings in the five workspace
+  //   dictionaries; measured 5116, raised with the maintainer's approval.
   //
-  // Kept at 5097. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5116. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_097,
+  total_max_kb: 5_116,
 };
 
 if (!safeStatDir(DIST)) {
