@@ -14,7 +14,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pruneEnded, replayPush } from "../../dev-terminal-sessions.mjs";
+import { pruneEnded, replayData, replayPush } from "../../dev-terminal-sessions.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
 
@@ -26,7 +26,8 @@ const probe = (args) => {
   return r.value;
 };
 
-const devFold = (chunks) => chunks.reduce(replayPush, { text: "", bytes: 0 }).text;
+const devState = (chunks) => chunks.reduce(replayPush, { text: "", bytes: 0 });
+const devFold = (chunks) => devState(chunks).text;
 
 const MiB = 1 << 20;
 const lines = (n, width) => Array.from({ length: n }, (_, i) => String(i).padStart(width - 1, "0") + "\n");
@@ -51,15 +52,68 @@ const BUFFER_FIXTURES = {
   "newline at offset 4097 past the cut: outside the window, cut stays": [nlAfterCut(4097)],
   "emoji": ["😀".repeat(MiB / 4 + 3)],
   "under the cap": ["hello\n", "world"],
+  // No `\n` in the window: the cut moves to the first ESC there, if any.
+  "no newline, an ESC 1000 bytes after the cut: cut moves to the ESC": [
+    "a".repeat(1100) + "\x1b[31m" + "b".repeat(MiB - 1005),
+  ],
+  "no newline, an ESC at offset 4095 past the cut: inside the window": [
+    "a".repeat(100 + 4095) + "\x1b[0m" + "b".repeat(MiB - 4095 - 4),
+  ],
+  "no newline, an ESC at offset 4096 past the cut: outside the window, cut stays": [
+    "a".repeat(100 + 4096) + "\x1b[0m" + "b".repeat(MiB - 4096 - 4),
+  ],
+  "an ESC before a newline in the window: the newline wins": [
+    "a".repeat(110) + "\x1b[1m" + "c".repeat(10) + "\n" + "b".repeat(MiB - 36),
+  ],
+};
+
+/** Streams that overflow the cap after setting or resetting private modes. */
+const fill = "x".repeat(MiB);
+const MODE_FIXTURES = {
+  "bracketed paste, alt screen, hidden cursor": ["\x1b[?2004h\x1b[?1049h\x1b[?25l", fill],
+  "several params in one sequence": ["\x1b[?1000;1006;1004h", fill],
+  "a sequence split across chunks": ["\x1b[?10", "49", "h\x1b", "[?2004h", fill],
+  // The first trim cuts inside the sequence (no ESC or `\n` to move to), the
+  // second drops the rest of it: the tracker carries its state across.
+  "a sequence split across two trims": ["\x1b[?2004h" + "x".repeat(MiB - 8), "abc", "y".repeat(10)],
+  "set then reset": ["\x1b[?2004h\x1b[?1002h", "\x1b[?2004l\x1b[?1002l", fill],
+  "a mode set after the cut is not in the prefix": ["\x1b[?1049h", fill, "\x1b[?2004h"],
+  "a full reset clears them": ["\x1b[?2004h\x1bc", fill],
+  "inside a DCS string: ignored": ["\x1bP\x1b[?2004h\x1b\\", fill],
 };
 
 describe("terminal replay buffer: Rust vs dev", () => {
   for (const [name, chunks] of Object.entries(BUFFER_FIXTURES)) {
     it(name, () => {
-      const rust = probe({ action: "replay-buffer", chunks }).text;
-      expect(rust === devFold(chunks)).toBe(true);
+      const rust = probe({ action: "replay-buffer", chunks });
+      expect(rust.text === devFold(chunks)).toBe(true);
+      expect(rust.replay === replayData(devState(chunks))).toBe(true);
     });
   }
+});
+
+describe("terminal replay mode prefix: Rust vs dev", () => {
+  for (const [name, chunks] of Object.entries(MODE_FIXTURES)) {
+    it(name, () => {
+      const rust = probe({ action: "replay-buffer", chunks });
+      const dev = replayData(devState(chunks));
+      // The prefix (what precedes the kept text) is short: compare it as text.
+      expect(rust.replay.slice(0, rust.replay.length - rust.text.length)).toBe(dev.slice(0, dev.length - devFold(chunks).length));
+      expect(rust.replay === dev).toBe(true);
+    });
+  }
+
+  it("the prefixes are the expected ones", () => {
+    const prefix = (chunks) => {
+      const st = devState(chunks);
+      return replayData(st).slice(0, -st.text.length);
+    };
+    expect(prefix(MODE_FIXTURES["bracketed paste, alt screen, hidden cursor"])).toBe("\x1b[?1049h\x1b[?25l\x1b[?2004h");
+    expect(prefix(MODE_FIXTURES["a sequence split across chunks"])).toBe("\x1b[?1049h\x1b[?2004h");
+    expect(prefix(MODE_FIXTURES["a sequence split across two trims"])).toBe("\x1b[?2004h");
+    expect(prefix(MODE_FIXTURES["set then reset"])).toBe("");
+    expect(prefix(MODE_FIXTURES["a mode set after the cut is not in the prefix"])).toBe("\x1b[?1049h");
+  });
 });
 
 describe("terminal ended list: Rust vs dev", () => {

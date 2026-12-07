@@ -279,6 +279,189 @@ pub(crate) const ENDED_TTL: Duration = Duration::from_secs(600);
 pub(crate) struct ReplayBuffer {
     buf: String,
     start: usize,
+    /// The private modes in force where the kept text starts.
+    modes: ModeTracker,
+}
+
+/// The private modes (`CSI ? Pm h` / `l`) the frontend emulator implements
+/// (`setPrivateModes` in src/utils/vt/emulator.ts) that do not start in the
+/// state they are in.
+const DEFAULT_ON: [u16; 2] = [7, 25];
+/// The on/off ones, in the order a replay prefix sets them.
+const FLAG_MODES: [u16; 8] = [1, 6, 7, 25, 1004, 1006, 2004, 2026];
+/// The emulator keeps at most this many params per sequence.
+const MODE_MAX_PARAMS: usize = 32;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum ModeScan {
+    #[default]
+    Ground,
+    Esc,
+    EscIntermediate,
+    Csi,
+    /// DCS / SOS / PM / APC: the emulator ignores what they hold.
+    Str,
+    StrEsc,
+}
+
+/// Follows the private modes over the output a trim drops, so a replay that
+/// lost the sequence setting one (bracketed paste, the alternate screen, mouse
+/// reporting…) can start by setting it again. Not a VT parser: just enough
+/// state to see those sequences where the emulator acts on them, across any
+/// split. Mirrored in dev-terminal-sessions.mjs.
+#[derive(Clone, Debug)]
+pub(crate) struct ModeTracker {
+    scan: ModeScan,
+    /// 0: no prefix, 1: `?`, 2: any other (the emulator ignores those).
+    prefix: u8,
+    params: Vec<Option<u16>>,
+    cur: Option<u16>,
+    /// The mode that entered the alternate screen (47, 1047, 1049), or 0.
+    alt: u16,
+    /// The mouse tracking mode (9, 1000, 1002, 1003), or 0.
+    mouse: u16,
+    flags: [bool; FLAG_MODES.len()],
+}
+
+impl Default for ModeTracker {
+    fn default() -> Self {
+        ModeTracker {
+            scan: ModeScan::Ground,
+            prefix: 0,
+            params: Vec::new(),
+            cur: None,
+            alt: 0,
+            mouse: 0,
+            flags: FLAG_MODES.map(|m| DEFAULT_ON.contains(&m)),
+        }
+    }
+}
+
+impl ModeTracker {
+    pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.byte(b);
+        }
+    }
+
+    fn byte(&mut self, b: u8) {
+        use ModeScan::*;
+        self.scan = match self.scan {
+            Ground => {
+                if b == 0x1b {
+                    Esc
+                } else {
+                    Ground
+                }
+            }
+            Esc => match b {
+                0x18 | 0x1a => Ground,
+                b'[' => {
+                    self.params.clear();
+                    self.cur = None;
+                    self.prefix = 0;
+                    Csi
+                }
+                b'P' | b'X' | b'^' | b'_' => Str,
+                b'c' => {
+                    *self = ModeTracker::default();
+                    Ground
+                }
+                // ESC itself and the other C0 controls leave the escape open.
+                0x00..=0x1f => Esc,
+                0x20..=0x2f => EscIntermediate,
+                _ => Ground,
+            },
+            EscIntermediate => match b {
+                0x20..=0x2f => EscIntermediate,
+                _ => Ground,
+            },
+            Csi => match b {
+                b'0'..=b'9' => {
+                    let v = u32::from(self.cur.unwrap_or(0)) * 10 + u32::from(b - b'0');
+                    self.cur = Some(v.min(0xffff) as u16);
+                    Csi
+                }
+                b';' | b':' => {
+                    if self.params.len() < MODE_MAX_PARAMS {
+                        self.params.push(self.cur);
+                    }
+                    self.cur = None;
+                    Csi
+                }
+                0x3c..=0x3f => {
+                    if self.params.is_empty() && self.cur.is_none() {
+                        self.prefix = if self.prefix == 0 && b == b'?' { 1 } else { 2 };
+                    }
+                    Csi
+                }
+                0x40..=0x7e => {
+                    if (self.cur.is_some() || !self.params.is_empty())
+                        && self.params.len() < MODE_MAX_PARAMS
+                    {
+                        self.params.push(self.cur);
+                    }
+                    if self.prefix == 1 && (b == b'h' || b == b'l') {
+                        for m in std::mem::take(&mut self.params).into_iter().flatten() {
+                            self.set(m, b == b'h');
+                        }
+                    }
+                    Ground
+                }
+                0x1b => Esc,
+                0x00..=0x2f => Csi,
+                _ => Ground,
+            },
+            Str => match b {
+                0x1b => StrEsc,
+                0x07 => Ground,
+                _ => Str,
+            },
+            StrEsc => {
+                if b == b'\\' {
+                    Ground
+                } else {
+                    Str
+                }
+            }
+        };
+    }
+
+    fn set(&mut self, mode: u16, on: bool) {
+        match mode {
+            9 | 1000 | 1002 | 1003 => self.mouse = if on { mode } else { 0 },
+            47 | 1047 | 1049 => {
+                if !on {
+                    self.alt = 0;
+                } else if self.alt == 0 {
+                    self.alt = mode;
+                }
+            }
+            _ => {
+                if let Some(i) = FLAG_MODES.iter().position(|&m| m == mode) {
+                    self.flags[i] = on;
+                }
+            }
+        }
+    }
+
+    /// The sequences that put a fresh emulator in these modes: the alternate
+    /// screen, the mouse mode, then each flag not in its default state.
+    pub(crate) fn prefix(&self) -> String {
+        let mut out = String::new();
+        for m in [self.alt, self.mouse] {
+            if m != 0 {
+                out.push_str(&format!("\x1b[?{m}h"));
+            }
+        }
+        for (i, &m) in FLAG_MODES.iter().enumerate() {
+            if self.flags[i] != DEFAULT_ON.contains(&m) {
+                let end = if self.flags[i] { 'h' } else { 'l' };
+                out.push_str(&format!("\x1b[?{m}{end}"));
+            }
+        }
+        out
+    }
 }
 
 impl ReplayBuffer {
@@ -294,11 +477,17 @@ impl ReplayBuffer {
         let bytes = self.buf.as_bytes();
         if bytes[cut - 1] != b'\n' {
             let window_end = (cut + TRIM_LINE_WINDOW).min(bytes.len());
-            if let Some(nl) = bytes[cut..window_end].iter().position(|&b| b == b'\n') {
+            let window = &bytes[cut..window_end];
+            if let Some(nl) = window.iter().position(|&b| b == b'\n') {
                 // `\n` is one byte: what follows it is a char boundary.
                 cut += nl + 1;
+            } else if let Some(esc) = window.iter().position(|&b| b == 0x1b) {
+                // No line start: a sequence start, so the replay does not
+                // open mid-sequence. ESC is one byte, a char boundary.
+                cut += esc;
             }
         }
+        self.modes.feed(&self.buf.as_bytes()[self.start..cut]);
         self.start = cut;
         if self.start >= REPLAY_CAP {
             self.buf.drain(..self.start);
@@ -308,6 +497,14 @@ impl ReplayBuffer {
 
     pub(crate) fn as_str(&self) -> &str {
         &self.buf[self.start..]
+    }
+
+    /// What an attach sends: the modes the trimmed output had set, then the
+    /// kept text.
+    pub(crate) fn replay(&self) -> String {
+        let mut out = self.modes.prefix();
+        out.push_str(self.as_str());
+        out
     }
 
     /// Drops the trimmed prefix and the spare capacity: an ended session's
@@ -459,12 +656,8 @@ fn attachable(registry: &mut Registry, id: u64, now: Instant) -> Option<Arc<Sess
 pub(crate) fn attach_session(id: u64, mut sink: EventSink) -> Result<(), String> {
     let record = attachable(&mut lock_registry(), id, Instant::now()).ok_or("session not found")?;
     let mut out = record.output();
-    let replay = out.buffer.as_str();
-    if !replay.is_empty()
-        && !sink(TerminalEvent::Replay {
-            data: replay.to_string(),
-        })
-    {
+    let replay = out.buffer.replay();
+    if !replay.is_empty() && !sink(TerminalEvent::Replay { data: replay }) {
         return Err("output channel closed".to_string());
     }
     if let Some(code) = out.exit {
@@ -791,7 +984,7 @@ pub(crate) fn parity(action: &str, args: serde_json::Value) -> Result<serde_json
             for c in chunks {
                 buffer.push(c.as_str().ok_or("chunk is not a string")?);
             }
-            Ok(json!({ "text": buffer.as_str() }))
+            Ok(json!({ "text": buffer.as_str(), "replay": buffer.replay() }))
         }
         "prune-ended" => {
             let ages = args
@@ -2116,5 +2309,111 @@ mod tests {
             serde_json::to_string(&info).unwrap(),
             r#"{"id":1,"cwd":"/x","kind":"shell","alive":false,"exitCode":2,"cols":80,"rows":24}"#
         );
+    }
+
+    // --- Private modes a trim drops ---------------------------------------
+
+    fn modes_after(chunks: &[&str]) -> String {
+        let mut t = ModeTracker::default();
+        for c in chunks {
+            t.feed(c.as_bytes());
+        }
+        t.prefix()
+    }
+
+    #[test]
+    fn mode_tracker_prefixes_the_modes_not_in_their_default_state() {
+        assert_eq!(modes_after(&[]), "");
+        assert_eq!(
+            modes_after(&["\x1b[?2004h\x1b[?1049h\x1b[?25l\x1b[?1002h"]),
+            "\x1b[?1049h\x1b[?1002h\x1b[?25l\x1b[?2004h"
+        );
+        // Every tracked flag, in the fixed order.
+        assert_eq!(
+            modes_after(&["\x1b[?2026;2004;1006;1004;25;7;6;1h"]),
+            "\x1b[?1h\x1b[?6h\x1b[?1004h\x1b[?1006h\x1b[?2004h\x1b[?2026h"
+        );
+        assert_eq!(modes_after(&["\x1b[?7l"]), "\x1b[?7l");
+    }
+
+    #[test]
+    fn mode_tracker_reads_several_params_and_sequences_split_across_feeds() {
+        assert_eq!(
+            modes_after(&["\x1b", "[", "?10", "00;10", "06h"]),
+            "\x1b[?1000h\x1b[?1006h"
+        );
+        assert_eq!(
+            modes_after(&["\x1b[?1000;1006h", "\x1b[?1000l"]),
+            "\x1b[?1006h"
+        );
+    }
+
+    #[test]
+    fn mode_tracker_set_then_reset_leaves_nothing() {
+        assert_eq!(modes_after(&["\x1b[?2004h", "text", "\x1b[?2004l"]), "");
+        assert_eq!(modes_after(&["\x1b[?1049h\x1b[?47l"]), "");
+        // A second alt-screen set while on keeps the first (the emulator ignores it).
+        assert_eq!(modes_after(&["\x1b[?47h\x1b[?1049h"]), "\x1b[?47h");
+        assert_eq!(modes_after(&["\x1b[?1000h\x1b[?1003h"]), "\x1b[?1003h");
+        assert_eq!(modes_after(&["\x1b[?1003h\x1b[?1000l"]), "");
+    }
+
+    #[test]
+    fn mode_tracker_ignores_what_the_emulator_ignores() {
+        // Not private, another prefix, an untracked mode.
+        assert_eq!(
+            modes_after(&["\x1b[2004h\x1b[>2004h\x1b[??2004h\x1b[?1015h"]),
+            ""
+        );
+        // Inside a DCS string.
+        assert_eq!(modes_after(&["\x1bP\x1b[?2004h\x1b\\"]), "");
+        // A full reset (RIS) puts every mode back.
+        assert_eq!(modes_after(&["\x1b[?2004h\x1b[?1049h\x1bc"]), "");
+        // An OSC body ends at the ESC that starts the next sequence.
+        assert_eq!(modes_after(&["\x1b]0;title\x07\x1b[?2004h"]), "\x1b[?2004h");
+    }
+
+    #[test]
+    fn replay_starts_with_the_modes_set_before_the_cut() {
+        let mut b = ReplayBuffer::default();
+        b.push("\x1b[?1049h");
+        b.push(&"x".repeat(REPLAY_CAP));
+        // Set after the cut: in the replay itself, not in the prefix.
+        b.push("\x1b[?2004h");
+        assert!(b.as_str().ends_with("\x1b[?2004h"));
+        assert_eq!(b.replay(), format!("\x1b[?1049h{}", b.as_str()));
+        // Under the cap nothing was dropped: no prefix.
+        let mut b = ReplayBuffer::default();
+        b.push("\x1b[?1049hx");
+        assert_eq!(b.replay(), "\x1b[?1049hx");
+    }
+
+    #[test]
+    fn replay_buffer_trims_to_an_escape_when_no_line_starts_in_the_window() {
+        let mut b = ReplayBuffer::default();
+        let mut text = "z".repeat(50);
+        text.push_str(&"x".repeat(1000));
+        text.push_str("\x1b[31m");
+        text.push_str(&"x".repeat(REPLAY_CAP - 1005));
+        assert_eq!(text.len(), REPLAY_CAP + 50);
+        b.push(&text);
+        assert!(b.as_str().starts_with("\x1b[31m"), "{:?}", &b.as_str()[..8]);
+
+        // A line start in the window still wins over an earlier escape.
+        let mut b = ReplayBuffer::default();
+        let mut text = "z".repeat(50);
+        text.push_str("ab\x1b[1mcd\nline");
+        text.push_str(&"x".repeat(REPLAY_CAP - 12));
+        b.push(&text);
+        assert!(b.as_str().starts_with("line"), "{:?}", &b.as_str()[..8]);
+
+        // An escape past the window: the byte cut stays.
+        let mut b = ReplayBuffer::default();
+        let mut text = "z".repeat(50);
+        text.push_str(&"x".repeat(TRIM_LINE_WINDOW));
+        text.push_str("\x1b[31m");
+        text.push_str(&"x".repeat(REPLAY_CAP - TRIM_LINE_WINDOW - 5));
+        b.push(&text);
+        assert_eq!(b.as_str().len(), REPLAY_CAP);
     }
 }

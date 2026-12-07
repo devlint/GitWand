@@ -14,6 +14,10 @@ const {
   ENDED_TTL_MS,
   DETACHED_IDLE_MS,
   replayPush: replayPushState,
+  replayData,
+  newModeTracker,
+  trackModes,
+  modePrefix,
   pruneEnded,
   liveSink,
 } = sessions as {
@@ -22,10 +26,16 @@ const {
   ENDED_MAX: number;
   ENDED_TTL_MS: number;
   DETACHED_IDLE_MS: number;
-  replayPush: (state: { text: string; bytes: number }, chunk: string) => { text: string; bytes: number };
+  replayPush: (state: ReplayState, chunk: string) => ReplayState;
+  replayData: (state: ReplayState) => string;
+  newModeTracker: () => object;
+  trackModes: (t: object, bytes: Uint8Array) => void;
+  modePrefix: (t: object) => string;
   pruneEnded: (ended: Array<[number, number]>, now: number) => number[];
   liveSink: <T>(res: T | null) => T | null;
 };
+
+type ReplayState = { text: string; bytes: number; modes?: object };
 
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
@@ -150,5 +160,61 @@ describe("pruneEnded", () => {
 
   it("treats a future time as fresh", () => {
     expect(pruneEnded([[1, now + 5_000]], now)).toEqual([]);
+  });
+});
+
+/** Mirrors the Rust `mode_tracker_*` and trim tests in commands/terminal.rs. */
+describe("private modes a trim drops", () => {
+  const modesAfter = (chunks: string[]) => {
+    const t = newModeTracker();
+    for (const c of chunks) trackModes(t, Buffer.from(c, "utf8"));
+    return modePrefix(t);
+  };
+
+  it("prefixes the modes not in their default state, in a fixed order", () => {
+    expect(modesAfter([])).toBe("");
+    expect(modesAfter(["\x1b[?2004h\x1b[?1049h\x1b[?25l\x1b[?1002h"])).toBe("\x1b[?1049h\x1b[?1002h\x1b[?25l\x1b[?2004h");
+    expect(modesAfter(["\x1b[?2026;2004;1006;1004;25;7;6;1h"])).toBe(
+      "\x1b[?1h\x1b[?6h\x1b[?1004h\x1b[?1006h\x1b[?2004h\x1b[?2026h",
+    );
+    expect(modesAfter(["\x1b[?7l"])).toBe("\x1b[?7l");
+  });
+
+  it("reads several params and sequences split across feeds", () => {
+    expect(modesAfter(["\x1b", "[", "?10", "00;10", "06h"])).toBe("\x1b[?1000h\x1b[?1006h");
+    expect(modesAfter(["\x1b[?1000;1006h", "\x1b[?1000l"])).toBe("\x1b[?1006h");
+  });
+
+  it("set then reset leaves nothing", () => {
+    expect(modesAfter(["\x1b[?2004h", "text", "\x1b[?2004l"])).toBe("");
+    expect(modesAfter(["\x1b[?1049h\x1b[?47l"])).toBe("");
+    expect(modesAfter(["\x1b[?47h\x1b[?1049h"])).toBe("\x1b[?47h");
+    expect(modesAfter(["\x1b[?1000h\x1b[?1003h"])).toBe("\x1b[?1003h");
+    expect(modesAfter(["\x1b[?1003h\x1b[?1000l"])).toBe("");
+  });
+
+  it("ignores what the emulator ignores", () => {
+    expect(modesAfter(["\x1b[2004h\x1b[>2004h\x1b[??2004h\x1b[?1015h"])).toBe("");
+    expect(modesAfter(["\x1bP\x1b[?2004h\x1b\\"])).toBe("");
+    expect(modesAfter(["\x1b[?2004h\x1b[?1049h\x1bc"])).toBe("");
+    expect(modesAfter(["\x1b]0;title\x07\x1b[?2004h"])).toBe("\x1b[?2004h");
+  });
+
+  it("a replay starts with the modes set before the cut", () => {
+    let state: ReplayState = { text: "", bytes: 0 };
+    for (const c of ["\x1b[?1049h", "x".repeat(REPLAY_CAP_BYTES), "\x1b[?2004h"]) state = replayPushState(state, c);
+    expect(state.text.endsWith("\x1b[?2004h")).toBe(true);
+    expect(replayData(state)).toBe("\x1b[?1049h" + state.text);
+    expect(replayData(replayPushState({ text: "", bytes: 0 }, "\x1b[?1049hx"))).toBe("\x1b[?1049hx");
+  });
+
+  it("trims to an escape when no line starts in the window", () => {
+    const fold = (chunks: string[]) => chunks.reduce(replayPushState, { text: "", bytes: 0 }).text;
+    expect(fold(["z".repeat(50) + "x".repeat(1000) + "\x1b[31m" + "x".repeat(REPLAY_CAP_BYTES - 1005)]).startsWith("\x1b[31m")).toBe(true);
+    // A line start in the window still wins over an earlier escape.
+    expect(fold(["z".repeat(50) + "ab\x1b[1mcd\nline" + "x".repeat(REPLAY_CAP_BYTES - 12)]).startsWith("line")).toBe(true);
+    // An escape past the window: the byte cut stays.
+    const past = fold(["z".repeat(50) + "x".repeat(TRIM_LINE_WINDOW_BYTES) + "\x1b[31m" + "x".repeat(REPLAY_CAP_BYTES - TRIM_LINE_WINDOW_BYTES - 5)]);
+    expect(bytes(past)).toBe(REPLAY_CAP_BYTES);
   });
 });

@@ -20,7 +20,7 @@ import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
-import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayPush } from "./dev-terminal-sessions.mjs";
+import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -12154,12 +12154,12 @@ async function handleRequest(req, res) {
       devPtySend(res, { id });
       if (live) {
         // Replay and sink in one tick: every chunk reaches the page once.
-        if (live.buffer.text) devPtySend(res, { replay: live.buffer.text });
+        if (live.buffer.text) devPtySend(res, { replay: replayData(live.buffer) });
         devPtyAttachSink(id, live, req, res);
         return;
       }
       devEndedPtys.delete(id);
-      if (ended.buffer.text) devPtySend(res, { replay: ended.buffer.text });
+      if (ended.buffer.text) devPtySend(res, { replay: replayData(ended.buffer) });
       devPtySend(res, { eof: true, code: ended.code });
       res.end();
       return;
