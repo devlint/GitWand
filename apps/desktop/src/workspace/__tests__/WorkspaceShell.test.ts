@@ -713,6 +713,43 @@ describe("WorkspaceShell — sessions from before a reload", () => {
     expect(h.locatedAtReady).toEqual({ scope: FEAT, tabId: tab.id });
   });
 
+  it("the cards also wait for the first listing when the restore settles first", async () => {
+    let list: () => void = () => {};
+    const held = new Promise<void>((r) => (list = r));
+    vi.mocked(gitWorktreeList).mockImplementation(async (cwd: string) => {
+      if (cwd === "/r1") await held;
+      return LISTINGS[cwd] ?? [];
+    });
+    const s = useTerminalSessions();
+    // No restore begun: it has settled already.
+    s.setUnclaimed([info(7, FEAT, "claude")]);
+    await mountShell();
+    expect(h.locatedAtReady).toBe("pending");
+    expect(s.tabsFor(FEAT)).toHaveLength(0);
+    list();
+    await vi.waitFor(() => expect(h.locatedAtReady).not.toBe("pending"));
+    const tab = s.tabsFor(FEAT).find((t) => t.sessionId === 7)!;
+    expect(h.locatedAtReady).toEqual({ scope: FEAT, tabId: tab.id });
+  });
+
+  it("a listing that never returns holds the cards back only up to the cap", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      vi.mocked(gitWorktreeList).mockImplementation((cwd: string) =>
+        cwd === "/r2" ? new Promise(() => {}) : Promise.resolve(LISTINGS[cwd] ?? []),
+      );
+      useTerminalSessions().setUnclaimed([info(7, FEAT, "claude")]);
+      await mountShell();
+      expect(h.locatedAtReady).toBe("pending");
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.waitFor(() => expect(h.locatedAtReady).not.toBe("pending"));
+      // /r1 was listed meanwhile: its session was adopted by the first pass.
+      expect(h.locatedAtReady).toMatchObject({ scope: FEAT });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a workspace unmounted while the restore is pending adopts nothing", async () => {
     const s = useTerminalSessions();
     let restore: () => void = () => {};

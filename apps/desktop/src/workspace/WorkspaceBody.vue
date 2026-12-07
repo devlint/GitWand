@@ -328,12 +328,44 @@ function adoptByTask(): void {
   if (bodyGone || sessions.unclaimed.value.length === 0) return;
   for (const p of taskPaths.value) void adoptUnclaimed(p, (i) => i.alive && samePath(i.cwd, p));
 }
-/** The first pass, with the tasks listed by then: the permission cards wait for it. */
-const firstAdoption = sessions.whenRestored().then(adoptByTask);
+/** Longest the permission cards wait for the open repositories' first listing. */
+const FIRST_LISTING_CAP_MS = 5_000;
+/**
+ * Every open repository listed once (a failed listing counts: it shows a
+ * group too), or the cap: a listing that never returns must not hold the
+ * cards back forever.
+ */
+function firstListing(): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => done(), FIRST_LISTING_CAP_MS);
+    let off: (() => void) | null = null;
+    let finished = false;
+    function done() {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      off?.();
+      resolve();
+    }
+    off = watch(() => loadingRepos.value.length === 0, (all) => all && done(), { immediate: true });
+    if (finished) off();
+    onBeforeUnmount(done);
+  });
+}
+/**
+ * The first pass, once the restore has settled and the open repositories are
+ * listed: the permission cards wait for it, so a card for a session it adopts
+ * is never listed unlocated.
+ */
+const firstAdoption = Promise.all([sessions.whenRestored(), firstListing()]).then(adoptByTask);
 // Again whenever the task list or the unclaimed list changes (a repository
-// listed late). A session is taken at once, so overlapping passes adopt it once.
+// opened later). A session is taken at once, so overlapping passes adopt it once.
 watch([taskPaths, () => sessions.unclaimed.value], () => {
-  if (sessions.unclaimed.value.length > 0) void sessions.whenRestored().then(adoptByTask);
+  if (sessions.unclaimed.value.length === 0) return;
+  void sessions
+    .whenRestored()
+    .then(adoptByTask)
+    .catch((err) => console.error("[terminal] adoption failed:", err));
 });
 
 // ─── Permission requests: a card in the tab that asked, the Requests panel ──
