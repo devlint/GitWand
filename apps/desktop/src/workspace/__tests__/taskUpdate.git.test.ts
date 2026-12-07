@@ -395,6 +395,30 @@ describe("createTaskUpdate on real repos", () => {
     }
   });
 
+  it("a second update while one is in flight returns the same promise", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "task work\n", "task work");
+    push(f.other, "g.txt", "one\n", "upstream one");
+    const { deps, calls } = realDeps();
+    const u = createTaskUpdate(() => f.task, deps);
+
+    const first = u.update({ plan: ORIGIN_MAIN, ...go });
+    const second = u.update({ plan: ORIGIN_MAIN, ...go });
+
+    expect(second).toBe(first);
+    expect(u.running.value).toBe(true);
+    const out = await first;
+    expect(out).toEqual({ kind: "updated", commits: 1, resolvedFiles: 0 });
+    expect(calls.fetch).toBe(1);
+    expect(deps.snapshot).toHaveBeenCalledTimes(1);
+    expect(u.running.value).toBe(false);
+
+    // Once settled, a new call runs again (and finds nothing left to merge).
+    const third = u.update({ plan: ORIGIN_MAIN, ...go });
+    expect(third).not.toBe(first);
+    expect(await third).toEqual({ kind: "up-to-date" });
+  });
+
   it("an update started after dispose is closed and touches nothing", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
     const f = fixture();
     push(f.other, "g.txt", "one\n", "upstream one");

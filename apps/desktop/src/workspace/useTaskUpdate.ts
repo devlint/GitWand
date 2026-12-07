@@ -14,7 +14,6 @@ import {
 } from "../composables/useApplyFromPreview";
 import type { ApplyPredicate, ConflictFile } from "../composables/useGitWand";
 import { contentStamp, useResolutionSelection } from "../composables/useResolutionSelection";
-import { useSnapshots } from "../composables/useSnapshots";
 import {
   getGitStatus,
   gitFetch,
@@ -22,6 +21,7 @@ import {
   gitOperationAction,
   gitRepoState,
   gitStage,
+  snapshotCreate,
   type GitPushPullResult,
   type GitStatus,
   type RepoOperationState,
@@ -64,9 +64,25 @@ export type UpdateResult =
 
 const CLOSED = "closed";
 
+interface UpdateInput {
+  plan: MergePlan;
+  agent: AgentState;
+  anyway: boolean;
+  estimate: number;
+}
+
+/**
+ * One update at a time per instance: a call while one is in flight returns that same
+ * promise (`running` stays true until it settles).
+ *
+ * After `closed` (disposed mid-update) the worktree may hold a merge in progress, with
+ * files resolved on disk but not staged: callers read the state from git, never from
+ * the UpdateResult.
+ */
 export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
   const running = ref(false);
   let closed = false;
+  let inflight: Promise<UpdateResult> | null = null;
 
   /** Every dep goes through here: once disposed, no further step reaches git. */
   function live(): void {
@@ -153,22 +169,24 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
     }
   }
 
-  async function update(i: {
-    plan: MergePlan;
-    agent: AgentState;
-    anyway: boolean;
-    estimate: number;
-  }): Promise<UpdateResult> {
-    if (closed) return { kind: "closed" };
-    running.value = true;
+  async function settle(i: UpdateInput): Promise<UpdateResult> {
     try {
       const out = await run(i.plan, i.agent, i.anyway, i.estimate);
       return closed ? { kind: "closed" } : out;
     } catch (e) {
       return closed ? { kind: "closed" } : { kind: "failed", message: message(e) };
     } finally {
+      inflight = null;
       running.value = false;
     }
+  }
+
+  function update(i: UpdateInput): Promise<UpdateResult> {
+    if (inflight) return inflight;
+    if (closed) return Promise.resolve({ kind: "closed" });
+    running.value = true;
+    inflight = settle(i);
+    return inflight;
   }
 
   function dispose(): void {
@@ -180,7 +198,6 @@ export function createTaskUpdate(path: () => string, deps: TaskUpdateDeps) {
 
 /** The backend wrappers, as App.vue wires the classic apply (`App.vue` "Apply from preview"). */
 export function backendTaskUpdateDeps(session: ConflictSession): TaskUpdateDeps {
-  const snapshots = useSnapshots();
   const selection = useResolutionSelection();
   return {
     fetch: (cwd, remote) => gitFetch(cwd, undefined, remote),
@@ -193,7 +210,10 @@ export function backendTaskUpdateDeps(session: ConflictSession): TaskUpdateDeps 
     continueMerge: async (cwd) => {
       await gitOperationAction(cwd, "merge", "continue");
     },
-    snapshot: (cwd, kind, label) => snapshots.capture(cwd, kind, label),
+    // The backend directly, not useSnapshots().capture: that one also prepends into the
+    // list the classic Time Machine shows. Same contract as capture: never throws, a
+    // snapshot that could not be laid down must not block the update.
+    snapshot: (cwd, kind, label) => snapshotCreate(cwd, kind, label).catch(() => null),
     session,
     // Undefined when nothing is filtered, so `buildResolvedContent` keeps the engine's shortcut.
     applyPredicateFor: (p) => {
