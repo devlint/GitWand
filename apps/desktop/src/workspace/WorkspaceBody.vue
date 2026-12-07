@@ -883,6 +883,8 @@ onBeforeUnmount(() => clearTimeout(updateTimer));
 // Offline as useNetworkStatus says. Classic also ORs useConnectivity's probe,
 // but only its repository poller runs that probe: here it would stay "online".
 const { isOffline } = useNetworkStatus();
+// The activity feed: what happened in the workspace, kept 7 days. Before the poller, whose sink records into it.
+const feed = useActivityFeed();
 usePrActivityNotifications({
   repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
   isOffline: () => isOffline.value,
@@ -906,8 +908,6 @@ function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
   return null;
 }
 
-// The activity feed: what happened in the workspace, kept 7 days.
-const feed = useActivityFeed();
 // Looking at a task reads its entries; entries for it are born read while the window has focus.
 const stopFeedReading = startFeedReading({
   feed,
