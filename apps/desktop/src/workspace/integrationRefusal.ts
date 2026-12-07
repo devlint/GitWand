@@ -40,6 +40,8 @@ export function isDirty(s: Pick<GitStatus, "staged" | "unstaged" | "conflicted">
  * HEAD is not on a branch: `git merge` would commit onto the detached HEAD. Both forms
  * a GitStatus carries: "HEAD" (libgit2's shorthand, the Rust fast path) and
  * "(detached)" (porcelain v2's `branch.head`, the CLI fallback and the dev-server).
+ * git accepts a real branch named `(detached)`, and porcelain v2 prints it exactly like a
+ * detached HEAD: such a branch is refused too. That fails closed (no merge), on purpose.
  */
 export function isDetached(branch: string): boolean {
   return branch === "HEAD" || branch === "(detached)";

@@ -61,8 +61,9 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   /**
    * One queue for decisions, sync, Finish and Abort: each job sees what the previous one
    * left, the `session.error` check after a save reads only that save, and a decision is
-   * never overwritten by a sync putting held files back. `deps.refresh` must not wait for
-   * a `sync` (it would wait for itself).
+   * never overwritten by a sync putting held files back. Neither `deps.refresh` nor
+   * `deps.refreshSnapshot` (the one each decision calls) may wait for a `sync`: both run
+   * inside this queue, so they would wait for themselves.
    */
   let queue: Promise<unknown> = Promise.resolve();
   function serial<T>(job: () => Promise<T>): Promise<T> {

@@ -106,8 +106,11 @@ export function normalize(command, value) {
 
     case "get-conflicted-files":
       // Rust returns the list; the route wraps it as `{ cwd, files }`. Sorted:
-      // the set of paths is what counts.
-      return [...(Array.isArray(camel) ? camel : camel.files)].sort();
+      // the set of paths is what counts. Anything else (an error object) is
+      // passed through as is, so the parity diff shows it.
+      if (Array.isArray(camel)) return [...camel].sort();
+      if (Array.isArray(camel?.files)) return [...camel.files].sort();
+      return camel;
 
     default:
       return camel;

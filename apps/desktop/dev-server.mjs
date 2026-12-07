@@ -4199,7 +4199,7 @@ async function handleRequest(req, res) {
         // `-z` + core.quotePath=false: verbatim paths, named as git status
         // names them ("café.txt", not "caf\303\251.txt"). Same as Rust.
         const stdout = execFileSync(
-          "git",
+          GIT,
           ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--diff-filter=U"],
           { cwd: resolvedCwd, encoding: "utf-8" },
         );
