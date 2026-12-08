@@ -242,11 +242,16 @@ const BUDGETS = {
   //   Publish and Merge steps, the integration actions and PR standing, and
   //   their strings in the five workspace dictionaries; measured 5217, raised
   //   with the maintainer's approval.
+  //   2026-12-08 (v4 workspace identity, tool rail, palette) 5238 KB — the
+  //   tool rail, the v3 windows and the palette in the lazy WorkspaceBody
+  //   chunk, the lazy tool icons and their strings in the five workspace
+  //   dictionaries; measured 5238, raised with the maintainer's approval for
+  //   this slice.
   //
-  // Kept at 5217. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5238. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_217,
+  total_max_kb: 5_238,
 };
 
 if (!safeStatDir(DIST)) {
