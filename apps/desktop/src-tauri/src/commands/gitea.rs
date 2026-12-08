@@ -383,6 +383,7 @@ fn map_pr_detail(v: &serde_json::Value) -> PullRequestDetail {
         labels: jnames(v, "labels", "name"),
         reviewers: jnames(v, "requested_reviewers", "login"),
         mergeable: mergeable_str(v),
+        merge_state_status: String::new(),
         checks_status: String::new(),
         // Gitea exposes no cheap per-viewer merge permission here. `None` means
         // unknown, which the UI must read as "allowed, gate on errors".

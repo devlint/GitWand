@@ -163,6 +163,11 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   gh_pr_comments: { route: "/api/gh-pr-comments" },
   gh_pr_count: { route: "/api/gh-pr-count" },
   gh_pr_detail: { route: "/api/gh-pr-detail" },
+  gh_pr_ready: {
+    route: "/api/gh-pr-ready",
+    cliPathOnly:
+      "The dev-server always shells out to the `gh` CLI; the Rust command uses the REST API whenever a token is configured, so the two run different code.",
+  },
   gh_pr_diff: { route: "/api/gh-pr-diff" },
   gh_pr_issue_comments: { route: "/api/gh-pr-issue-comments" },
   gh_pr_review_threads: { route: "/api/gh-pr-review-threads" },
@@ -508,10 +513,6 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   gh_pr_edit: {
     desktopOnly:
       "GAP: no dev-server route for editing a PR's title or body; the wrapper throws \"requires Tauri\".",
-  },
-  gh_pr_ready: {
-    desktopOnly:
-      "GAP: no dev-server route for marking a draft PR ready; the wrapper throws \"requires Tauri\".",
   },
 
   // ── Azure DevOps ──

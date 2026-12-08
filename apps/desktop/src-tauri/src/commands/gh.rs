@@ -808,20 +808,55 @@ pub(crate) async fn gh_checkout_pr(cwd: String, number: i64) -> Result<(), Strin
         .map_err(|e| e.to_string())?
 }
 
-fn gh_merge_pr_inner(cwd: String, number: i64, method: String) -> Result<(), String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_merge_pr(&cwd, number, &method, tok)
-    }) {
-        return r;
-    }
-    let merge_flag = match method.as_str() {
+/// A pin is a full lowercase commit id: refused before any call otherwise.
+fn valid_head_sha(sha: &str) -> bool {
+    sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The `gh pr merge` arguments. `pin` makes gh refuse a PR whose head moved
+/// (`--match-head-commit`); `keep` drops `--delete-branch`, which would make
+/// gh delete the local branch and switch the worktree.
+fn gh_merge_args(number: i64, method: &str, pin: Option<&str>, keep: bool) -> Vec<String> {
+    let merge_flag = match method {
         "squash" => "--squash",
         "rebase" => "--rebase",
         _ => "--merge",
     };
+    let mut args: Vec<String> = ["pr", "merge", &number.to_string(), merge_flag]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    if let Some(sha) = pin {
+        args.push("--match-head-commit".to_string());
+        args.push(sha.to_string());
+    }
+    if !keep {
+        args.push("--delete-branch".to_string());
+    }
+    args
+}
 
-    let num = number.to_string();
-    let mut cmd = gh_merge_cmd(&cwd, &["pr", "merge", &num, merge_flag, "--delete-branch"])?;
+fn gh_merge_pr_inner(
+    cwd: String,
+    number: i64,
+    method: String,
+    match_head_sha: Option<String>,
+    keep_branch: Option<bool>,
+) -> Result<(), String> {
+    if let Some(sha) = &match_head_sha {
+        if !valid_head_sha(sha) {
+            return Err("invalid head sha".to_string());
+        }
+    }
+    let keep = keep_branch == Some(true);
+    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
+        github_api::rest_merge_pr(&cwd, number, &method, match_head_sha.as_deref(), keep, tok)
+    }) {
+        return r;
+    }
+    let args = gh_merge_args(number, &method, match_head_sha.as_deref(), keep);
+    let arg_refs: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
+    let mut cmd = gh_merge_cmd(&cwd, &arg_refs)?;
     let output = cmd
         .current_dir(&cwd)
         .output()
@@ -835,12 +870,22 @@ fn gh_merge_pr_inner(cwd: String, number: i64, method: String) -> Result<(), Str
     Ok(())
 }
 
-/// Merge a PR using `gh` CLI.
+/// Merge a PR using `gh` CLI. `match_head_sha` pins the merge to the head the
+/// caller saw; `keep_branch` leaves the head branch (and the local checkout)
+/// alone. Both absent: the classic merge.
 #[tauri::command]
-pub(crate) async fn gh_merge_pr(cwd: String, number: i64, method: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_merge_pr_inner(cwd, number, method))
-        .await
-        .map_err(|e| e.to_string())?
+pub(crate) async fn gh_merge_pr(
+    cwd: String,
+    number: i64,
+    method: String,
+    match_head_sha: Option<String>,
+    keep_branch: Option<bool>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_merge_pr_inner(cwd, number, method, match_head_sha, keep_branch)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn gh_enable_auto_merge_inner(cwd: String, number: i64, method: String) -> Result<(), String> {
@@ -1523,7 +1568,7 @@ fn gh_pr_detail_inner(cwd: String, number: i64) -> Result<PullRequestDetail, Str
     let mut cmd = gh_base_cmd(&cwd)?;
     cmd.args([
         "pr", "view", &num,
-        "--json", "number,title,body,state,author,headRefName,headRefOid,baseRefName,isDraft,createdAt,updatedAt,mergedAt,url,additions,deletions,changedFiles,comments,reviewRequests,labels,reviews,mergeable,statusCheckRollup,autoMergeRequest",
+        "--json", "number,title,body,state,author,headRefName,headRefOid,baseRefName,isDraft,createdAt,updatedAt,mergedAt,url,additions,deletions,changedFiles,comments,reviewRequests,labels,reviews,mergeable,mergeStateStatus,statusCheckRollup,autoMergeRequest",
     ]);
     let output = cmd
         .current_dir(&cwd)
@@ -3643,5 +3688,41 @@ mod gh_api_failure_tests {
             gh_api_failure("gh api GET x", "error connecting to api.github.com\n", ""),
             "gh api GET x: error connecting to api.github.com"
         );
+    }
+}
+
+#[cfg(test)]
+mod merge_args_tests {
+    use super::*;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn merge_args_keep_branch_omits_delete() {
+        let kept = gh_merge_args(7, "squash", None, true);
+        assert!(!kept.iter().any(|a| a == "--delete-branch"));
+        let classic = gh_merge_args(7, "squash", None, false);
+        assert_eq!(classic, ["pr", "merge", "7", "--squash", "--delete-branch"]);
+    }
+
+    #[test]
+    fn merge_args_pin_adds_match_head_commit() {
+        let a = gh_merge_args(7, "merge", Some(SHA), true);
+        assert_eq!(
+            a,
+            ["pr", "merge", "7", "--merge", "--match-head-commit", SHA]
+        );
+    }
+
+    #[test]
+    fn merge_refuses_bad_sha() {
+        let r = gh_merge_pr_inner(
+            "/nonexistent".into(),
+            7,
+            "merge".into(),
+            Some("abc".into()),
+            Some(true),
+        );
+        assert_eq!(r, Err("invalid head sha".to_string()));
     }
 }

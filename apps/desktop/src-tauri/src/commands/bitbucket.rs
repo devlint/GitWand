@@ -412,6 +412,7 @@ fn bb_pr_to_detail(pr: &serde_json::Value) -> PullRequestDetail {
         review_comments: 0,
         labels: jlabels(pr, "labels"),
         reviewers,
+        merge_state_status: String::new(),
         mergeable: String::new(),     // Not directly available in v2.10
         checks_status: String::new(), // Bitbucket Pipelines needs a separate call
         // Bitbucket merge permission needs a separate privileges call —

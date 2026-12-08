@@ -844,6 +844,7 @@ fn json_to_detail(pr: &serde_json::Value) -> PullRequestDetail {
         labels: jlogins(pr, "labels", "name"),
         reviewers: jlogins(pr, "requested_reviewers", "login"),
         mergeable,
+        merge_state_status: js(pr, "mergeable_state").to_uppercase(),
         checks_status: String::new(),
         // Filled in by rest_pr_detail via an explicit repo lookup — the pulls
         // response does not embed `permissions` on the nested base repo.
@@ -1977,22 +1978,38 @@ pub(crate) fn rest_create_pr(
     Ok(json_to_pr(&created))
 }
 
-pub(crate) fn rest_merge_pr(
-    cwd: &str,
-    number: i64,
-    method: &str,
-    token: &str,
-) -> Result<(), String> {
+/// The body of `PUT .../merge`. `sha` makes GitHub refuse (409) a PR whose
+/// head is no longer that commit.
+fn rest_merge_payload(method: &str, pin: Option<&str>) -> serde_json::Value {
     let merge_method = match method {
         "squash" => "squash",
         "rebase" => "rebase",
         _ => "merge",
     };
+    let mut payload = serde_json::json!({ "merge_method": merge_method });
+    if let Some(sha) = pin {
+        payload["sha"] = serde_json::Value::String(sha.to_string());
+    }
+    payload
+}
+
+pub(crate) fn rest_merge_pr(
+    cwd: &str,
+    number: i64,
+    method: &str,
+    pin: Option<&str>,
+    keep_branch: bool,
+    token: &str,
+) -> Result<(), String> {
     // Resolve the base repo (where the merge happens) and the head branch.
     let (repo, pr) = get_base_pr_json(cwd, number, token)?;
-    let cleanup = head_branch_to_delete(&pr);
+    let cleanup = if keep_branch {
+        None
+    } else {
+        head_branch_to_delete(&pr)
+    };
 
-    let payload = serde_json::json!({ "merge_method": merge_method });
+    let payload = rest_merge_payload(method, pin);
     let url = format!("{}/repos/{}/pulls/{}/merge", API_BASE, repo, number);
     api_json("PUT", &url, token, Some(&payload.to_string()))?;
 
@@ -3024,6 +3041,26 @@ pub(crate) fn rest_pr_attachment_urls(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn rest_merge_payload_includes_sha() {
+        let p = rest_merge_payload("squash", Some("a".repeat(40).as_str()));
+        assert_eq!(p["merge_method"], "squash");
+        assert_eq!(p["sha"], "a".repeat(40));
+        let q = rest_merge_payload("merge", None);
+        assert!(q.get("sha").is_none());
+    }
+
+    #[test]
+    fn detail_reads_merge_state_status() {
+        let v = serde_json::json!({"number":1,"mergeable_state":"blocked"});
+        assert_eq!(json_to_detail(&v).merge_state_status, "BLOCKED");
+        assert_eq!(
+            json_to_detail(&serde_json::json!({"number":1})).merge_state_status,
+            ""
+        );
+    }
     #[test]
     fn rest_json_maps_head_sha_and_base_ref() {
         let v = json!({"number":812,"base":{"ref":"step-1"},"head":{"sha":"bbb","ref":"step-2"},"merged_at":null,"html_url":"u"});

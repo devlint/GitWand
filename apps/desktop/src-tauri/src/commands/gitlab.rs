@@ -251,6 +251,7 @@ fn gl_mr_to_detail(mr: &serde_json::Value) -> PullRequestDetail {
         labels: jlabels(mr, "labels"),
         reviewers: jusernames(mr, "reviewers"),
         mergeable,
+        merge_state_status: String::new(),
         checks_status: String::new(),
         // GitLab's single-MR endpoint carries `user.can_merge` for the caller.
         can_merge: mr

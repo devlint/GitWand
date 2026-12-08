@@ -7888,6 +7888,7 @@ async function handleRequest(req, res) {
           labels: (pr.labels ?? []).map((l) => l.name),
           reviewers: (pr.requested_reviewers ?? []).map((r) => r.login ?? ""),
           mergeable: pr.mergeable_state ?? "unknown",
+          merge_state_status: (pr.mergeable_state ?? "").toUpperCase(),
           checks_status: "",
           head_sha: pr.head?.sha ?? "",
         });
@@ -9597,17 +9598,23 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/gh-merge-pr  { cwd, number, method }
+    // POST /api/gh-merge-pr  { cwd, number, method, matchHeadSha?, keepBranch? }
     if (url.pathname === "/api/gh-merge-pr" && req.method === "POST") {
       try {
-        const { cwd, number, method } = await readBody(req);
+        const { cwd, number, method, matchHeadSha, keepBranch } = await readBody(req);
         if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
         const prNumber = devPrNumber(number);
         if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
         const mergeFlag = method === "squash" ? "--squash"
           : method === "rebase" ? "--rebase"
           : "--merge";
-        const spawn = await ghMergeSpawn(resolve(cwd), prNumber, ["pr", "merge", String(prNumber), mergeFlag, "--delete-branch"]);
+        if (matchHeadSha != null && !/^[0-9a-f]{40}$/.test(matchHeadSha)) {
+          return jsonResponse(req, res, { error: "invalid head sha" }, 400);
+        }
+        const mergeArgs = ["pr", "merge", String(prNumber), mergeFlag];
+        if (matchHeadSha != null) mergeArgs.push("--match-head-commit", matchHeadSha);
+        if (keepBranch !== true) mergeArgs.push("--delete-branch");
+        const spawn = await ghMergeSpawn(resolve(cwd), prNumber, mergeArgs);
         const r = spawnSync(GH, spawn.args, {
           cwd: resolve(cwd),
           env: spawn.env,
@@ -9616,6 +9623,24 @@ async function handleRequest(req, res) {
         if (r.status !== 0) {
           const detail = (r.stderr || r.stdout || "").trim() || "gh pr merge failed";
           return jsonResponse(req, res, { error: detail }, 500);
+        }
+        return jsonResponse(req, res, { ok: true });
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // POST /api/gh-pr-ready  { cwd, number }
+    if (url.pathname === "/api/gh-pr-ready" && req.method === "POST") {
+      try {
+        const { cwd, number } = await readBody(req);
+        if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
+        const prNumber = devPrNumber(number);
+        if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
+        const spawn = await ghMergeSpawn(resolve(cwd), prNumber, ["pr", "ready", String(prNumber)]);
+        const r = spawnSync(GH, spawn.args, { cwd: resolve(cwd), env: spawn.env, encoding: "utf-8" });
+        if (r.status !== 0) {
+          return jsonResponse(req, res, { error: spawnFailureDetail(r, "gh pr ready failed") }, 500);
         }
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
