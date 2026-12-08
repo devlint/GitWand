@@ -232,6 +232,13 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 - **Left for later slices**: asking the agent to open the PR; reviewers, labels, assignees, milestones and a template picker in the form, editing a PR, changing its base; auto-merge, the merge queue, deleting the remote branch; post-merge rebuild commands and refreshing the main checkout's target; forges other than GitHub for PR and merge; a feed entry for a push, a PR or a merge; choosing another target; a 403 on the checks read in the desktop backend still reads as "no checks" (shared with the classic interface); commit statuses (Vercel, Netlify…) are not read, only GitHub's merge state reflects them.
 - **Manual QA owed (eleventh slice)**: Tauri (packaged macOS): a real push, a PR opened, Ready, and a merge with each method; the REST-token path and the `gh` path; a real agent opening the PR from its terminal; the step layout during a merge with conflicts (step 1 bounded, scrolling inside); Windows and Linux.
 
+**Twelfth slice — design pass on the workspace (planned, decided 2026-12-08)**: with the three modes in place, the frame is checked and set before new surfaces (guardrails, the Integrate view, the instruments) are built on it. Scope bounded by "rebuild what the workspace touches": the workspace's own components only, the classic interface does not move.
+
+- **Against the mockups** — compare what the eleven slices built (sidebar, mode bar, Session, Files, Integration, Requests and Activity panels, permission cards) with the mockups linked in the 4.x direction above; list the gaps, decide each (follow the mockup, or update the mockup to what the slices taught), then fix the ones kept.
+- **One button system, in the workspace first** — the "Design: one button system" item below, applied to the workspace components: every local button class mapped to a `.btn` variant or a justified new one, before/after screenshots per batch, light and dark. The classic interface follows later or not at all.
+- **Consistency across modes** — spacing, header heights, empty and loading states, focus rings and keyboard paths the same in the three modes and the two panels.
+- **Bundle**: no growth expected (CSS and markup), main at its budget with no headroom.
+
 **The environment**
 
 - **Task sidebar, always there** — one row per task (a worktree and its branch), across repositories, grouped by repository; on top, what waits for an answer. Each row: agent or human, status, files changed, PR state, predicted conflict with another task. Replaces the repository tabs, the toolbar and the dock.
