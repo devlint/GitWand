@@ -134,6 +134,15 @@ describe("readIntegration on real repos", () => {
     expect(s.plan).toBeNull();
     expect(s.standing).toBeNull();
     expect(s.ownTarget).toBe(false);
+    // The HEAD still read (the merge rule needs it without a target).
+    expect(s.head).toBe(git(f.task, "rev-parse", "HEAD"));
+  });
+
+  it("no target on a detached HEAD: head unknown", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    git(f.task, "checkout", "-q", "--detach");
+    const s = await readIntegration(f.task, null, readers);
+    expect(s.head).toBeNull();
   });
 
   it("reads staged, unstaged and untracked files", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {

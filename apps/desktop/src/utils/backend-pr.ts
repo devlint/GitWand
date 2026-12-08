@@ -509,18 +509,37 @@ export async function ghCheckoutPr(cwd: string, number: number): Promise<void> {
  * Merge a PR (requires `gh` CLI).
  * @param method - "merge", "squash", or "rebase"
  */
-export async function ghMergePr(cwd: string, number: number, method: string = "merge"): Promise<void> {
+export async function ghMergePr(
+  cwd: string,
+  number: number,
+  method: string = "merge",
+  opts: GhMergeOpts = {},
+): Promise<void> {
   if (isTauri()) {
-    await tauriInvoke("gh_merge_pr", { cwd, number, method });
+    // Absent options are left out of the payload: the classic call is unchanged.
+    await tauriInvoke("gh_merge_pr", { cwd, number, method, ...opts });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-merge-pr`, {
+  await devPostChecked("gh-merge-pr", { cwd, number, method, ...opts });
+}
+
+/** Dev-server POST whose JSON reply carries an `error` string on failure. */
+async function devPostChecked(route: string, body: unknown): Promise<void> {
+  const resp = await devFetch(`${DEV_SERVER}/api/${route}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number, method }),
+    body: JSON.stringify(body),
   });
   const data = await resp.json();
   if (data.error) throw new Error(data.error);
+}
+
+/** Options of a merge that is pinned to a head and leaves the branch alone. */
+export interface GhMergeOpts {
+  /** Refuse the merge unless the PR's head is this 40-hex commit. */
+  matchHeadSha?: string;
+  /** Keep the head branch (no `--delete-branch`, no local checkout change). */
+  keepBranch?: boolean;
 }
 
 /**
@@ -536,13 +555,7 @@ export async function ghEnableAutoMerge(
     await tauriInvoke("gh_enable_auto_merge", { cwd, number, method });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-enable-auto-merge`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number, method }),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
+  await devPostChecked("gh-enable-auto-merge", { cwd, number, method });
 }
 
 /** Cancel a queued auto-merge on a PR. */
@@ -551,19 +564,13 @@ export async function ghDisableAutoMerge(cwd: string, number: number): Promise<v
     await tauriInvoke("gh_disable_auto_merge", { cwd, number });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-disable-auto-merge`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number }),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
+  await devPostChecked("gh-disable-auto-merge", { cwd, number });
 }
 
 /** Convert a draft PR to ready-for-review via `gh pr ready`. */
 export async function ghPrReady(cwd: string, number: number): Promise<void> {
-  if (!isTauri()) throw new Error("ghPrReady requires Tauri");
-  return tauriInvoke<void>("gh_pr_ready", { cwd, number });
+  if (isTauri()) return tauriInvoke<void>("gh_pr_ready", { cwd, number });
+  await devPostChecked("gh-pr-ready", { cwd, number });
 }
 
 /** Edit a PR's title and/or description; an omitted field is left unchanged. */
@@ -586,16 +593,19 @@ export interface BranchPr {
   url: string;
   /** The merge commit on the base, once merged; null for an open PR. */
   merge_commit_oid: string | null;
+  /** A draft PR. */
+  is_draft: boolean;
 }
 
 /**
- * The PR whose head is `branch` and that is `open` or `merged` (never an
- * unmerged one for `merged`), or null when there is none.
+ * The PR whose head is `branch` and that is `open`, `merged` (never an
+ * unmerged one) or `closed` (closed without merging, the most recent), or
+ * null when there is none.
  */
 export async function ghBranchPr(
   cwd: string,
   branch: string,
-  state: "open" | "merged",
+  state: "open" | "merged" | "closed",
 ): Promise<BranchPr | null> {
   if (isTauri()) {
     return tauriInvoke<BranchPr | null>("gh_branch_pr", { cwd, branch, state }, IPC_TIMEOUT.NETWORK);
@@ -693,6 +703,8 @@ export interface PullRequestDetail {
   labels: string[];
   reviewers: string[];
   mergeable: string;
+  /** Uppercased merge state (CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, DRAFT, HAS_HOOKS); "" unknown. */
+  mergeStateStatus: string;
   checksStatus: string;
   /**
    * Whether the current viewer can merge this PR. `null` when the forge does
@@ -828,6 +840,7 @@ export async function ghPrDetail(cwd: string, number: number): Promise<PullReque
       labels: string[];
       reviewers: string[];
       mergeable: string;
+      merge_state_status?: string;
       checks_status: string;
       can_merge: boolean | null;
       head_sha?: string;
@@ -855,6 +868,7 @@ export async function ghPrDetail(cwd: string, number: number): Promise<PullReque
       labels: raw.labels,
       reviewers: raw.reviewers,
       mergeable: raw.mergeable,
+      mergeStateStatus: raw.merge_state_status ?? "",
       checksStatus: raw.checks_status,
       canMerge: raw.can_merge ?? null,
       headSha: raw.head_sha ?? "",
@@ -873,7 +887,7 @@ export async function ghPrDetail(cwd: string, number: number): Promise<PullReque
     createdAt: raw.created_at, updatedAt: raw.updated_at, mergedAt: raw.merged_at,
     url: raw.url, additions: raw.additions, deletions: raw.deletions,
     changedFiles: raw.changed_files, comments: raw.comments, reviewComments: raw.review_comments,
-    labels: raw.labels, reviewers: raw.reviewers, mergeable: raw.mergeable, checksStatus: raw.checks_status,
+    labels: raw.labels, reviewers: raw.reviewers, mergeable: raw.mergeable, mergeStateStatus: raw.merge_state_status ?? "", checksStatus: raw.checks_status,
     canMerge: raw.can_merge ?? null,
     headSha: raw.head_sha ?? "",
     autoMerge: raw.autoMerge ?? CLOSED_AUTO_MERGE,
@@ -1481,6 +1495,7 @@ export async function azPrDetail(cwd: string, number: number): Promise<PullReque
       labels: raw.labels,
       reviewers: raw.reviewers,
       mergeable: raw.mergeable,
+      mergeStateStatus: raw.merge_state_status ?? "",
       checksStatus: raw.checks_status,
       canMerge: raw.can_merge ?? null,
       headSha: raw.head_sha ?? "",

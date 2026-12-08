@@ -844,6 +844,7 @@ fn json_to_detail(pr: &serde_json::Value) -> PullRequestDetail {
         labels: jlogins(pr, "labels", "name"),
         reviewers: jlogins(pr, "requested_reviewers", "login"),
         mergeable,
+        merge_state_status: js(pr, "mergeable_state").to_uppercase(),
         checks_status: String::new(),
         // Filled in by rest_pr_detail via an explicit repo lookup — the pulls
         // response does not embed `permissions` on the nested base repo.
@@ -1977,22 +1978,38 @@ pub(crate) fn rest_create_pr(
     Ok(json_to_pr(&created))
 }
 
-pub(crate) fn rest_merge_pr(
-    cwd: &str,
-    number: i64,
-    method: &str,
-    token: &str,
-) -> Result<(), String> {
+/// The body of `PUT .../merge`. `sha` makes GitHub refuse (409) a PR whose
+/// head is no longer that commit.
+fn rest_merge_payload(method: &str, pin: Option<&str>) -> serde_json::Value {
     let merge_method = match method {
         "squash" => "squash",
         "rebase" => "rebase",
         _ => "merge",
     };
+    let mut payload = serde_json::json!({ "merge_method": merge_method });
+    if let Some(sha) = pin {
+        payload["sha"] = serde_json::Value::String(sha.to_string());
+    }
+    payload
+}
+
+pub(crate) fn rest_merge_pr(
+    cwd: &str,
+    number: i64,
+    method: &str,
+    pin: Option<&str>,
+    keep_branch: bool,
+    token: &str,
+) -> Result<(), String> {
     // Resolve the base repo (where the merge happens) and the head branch.
     let (repo, pr) = get_base_pr_json(cwd, number, token)?;
-    let cleanup = head_branch_to_delete(&pr);
+    let cleanup = if keep_branch {
+        None
+    } else {
+        head_branch_to_delete(&pr)
+    };
 
-    let payload = serde_json::json!({ "merge_method": merge_method });
+    let payload = rest_merge_payload(method, pin);
     let url = format!("{}/repos/{}/pulls/{}/merge", API_BASE, repo, number);
     api_json("PUT", &url, token, Some(&payload.to_string()))?;
 
@@ -2197,33 +2214,33 @@ pub(crate) fn branch_pr_from_rest_json(v: &serde_json::Value) -> Option<crate::t
         merged_at,
         url: js(v, "html_url"),
         merge_commit_oid,
+        is_draft: v.get("draft").and_then(|x| x.as_bool()).unwrap_or(false),
     })
 }
 
 /// The PR list URL for `branch` pushed by `owner`, in the base repo `repo`.
-/// A merged PR is a closed one, so `merged` lists `closed` (100 per page: the
-/// merged PR can sit behind many closed ones).
+/// A merged PR is a closed one, so `merged` and `closed` list `closed` (100 per
+/// page: the merged PR can sit behind many closed ones).
 fn branch_pr_url(repo: &str, owner: &str, branch: &str, state: &str) -> String {
     format!(
         "{}/repos/{}/pulls?state={}&head={}&per_page=100",
         API_BASE,
         repo,
-        if state == "merged" { "closed" } else { "open" },
+        if state == "open" { "open" } else { "closed" },
         enc_nwo(&format!("{}:{}", owner, branch)),
     )
 }
 
 /// The PR of `branch` in the base repo (the fork's parent for a fork), by REST.
-/// `merged` lists closed PRs and keeps the newest merged one; `open` takes the
-/// first. The head filter names the `origin` owner: that is where the branch
-/// is pushed.
+/// `merged` and `closed` list closed PRs, then `pick_branch_pr` chooses (the
+/// newest merged one; the first that did not merge). The head filter names the
+/// `origin` owner: that is where the branch is pushed.
 pub(crate) fn rest_branch_pr(
     cwd: &str,
     branch: &str,
     state: &str,
     token: &str,
 ) -> Result<Option<crate::types::BranchPr>, String> {
-    let merged = state == "merged";
     let (owner, _) = owner_repo(cwd)?;
     let repo = base_owner_repo(cwd, token)?;
     let url = branch_pr_url(&repo, &owner, branch, state);
@@ -2232,11 +2249,7 @@ pub(crate) fn rest_branch_pr(
         .as_array()
         .map(|a| a.iter().filter_map(branch_pr_from_rest_json).collect())
         .unwrap_or_default();
-    Ok(if merged {
-        super::gh::newest_merged(prs)
-    } else {
-        prs.into_iter().next()
-    })
+    Ok(super::gh::pick_branch_pr(prs, state))
 }
 
 /// The PATCH payload that retargets a PR.
@@ -3024,6 +3037,27 @@ pub(crate) fn rest_pr_attachment_urls(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn rest_merge_payload_includes_sha() {
+        let p = rest_merge_payload("squash", Some("a".repeat(40).as_str()));
+        assert_eq!(p["merge_method"], "squash");
+        assert_eq!(p["sha"], "a".repeat(40));
+        let q = rest_merge_payload("merge", None);
+        assert!(q.get("sha").is_none());
+    }
+
+    #[test]
+    fn detail_reads_merge_state_status() {
+        let v = serde_json::json!({"number":1,"mergeable_state":"blocked"});
+        assert_eq!(json_to_detail(&v).merge_state_status, "BLOCKED");
+        assert_eq!(
+            json_to_detail(&serde_json::json!({"number":1})).merge_state_status,
+            ""
+        );
+    }
+
     #[test]
     fn rest_json_maps_head_sha_and_base_ref() {
         let v = json!({"number":812,"base":{"ref":"step-1"},"head":{"sha":"bbb","ref":"step-2"},"merged_at":null,"html_url":"u"});
@@ -3043,6 +3077,39 @@ mod tests {
         assert_eq!(
             branch_pr_from_rest_json(&open).unwrap().merge_commit_oid,
             None
+        );
+    }
+
+    #[test]
+    fn rest_json_reads_draft_and_defaults_to_false() {
+        let d = json!({"number":1,"base":{"ref":"m"},"head":{"sha":"h"},"merged_at":null,"draft":true,"html_url":"u"});
+        assert!(branch_pr_from_rest_json(&d).unwrap().is_draft);
+        let n = json!({"number":1,"base":{"ref":"m"},"head":{"sha":"h"},"merged_at":null,"html_url":"u"});
+        assert!(!branch_pr_from_rest_json(&n).unwrap().is_draft);
+    }
+
+    #[test]
+    fn rest_closed_lists_closed_and_closed_filter_skips_merged() {
+        assert!(branch_pr_url("o/r", "me", "b", "closed").contains("state=closed&"));
+        let prs: Vec<crate::types::BranchPr> = [
+            json!({"number":5,"base":{"ref":"m"},"head":{"sha":"a"},"merged_at":"2026-11-20T00:00:00Z","html_url":"u"}),
+            json!({"number":4,"base":{"ref":"m"},"head":{"sha":"b"},"merged_at":null,"html_url":"u"}),
+        ]
+        .iter()
+        .filter_map(branch_pr_from_rest_json)
+        .collect();
+        // The same choice as `rest_branch_pr` makes.
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs.clone(), "closed").map(|p| p.number),
+            Some(4)
+        );
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs.clone(), "merged").map(|p| p.number),
+            Some(5)
+        );
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs, "open").map(|p| p.number),
+            Some(5)
         );
     }
 

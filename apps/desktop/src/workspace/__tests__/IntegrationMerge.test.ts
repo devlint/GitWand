@@ -1,0 +1,216 @@
+// @vitest-environment jsdom
+/**
+ * IntegrationMerge — step 3 of the Integration mode: the PR's CI, Merge with its
+ * method, or the sentence that blocks it; once merged, Archive the task.
+ * Props in, events out: no backend is reached.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
+import IntegrationMerge from "../IntegrationMerge.vue";
+import type { PrStanding } from "../usePrStanding";
+import type { MergeBlock } from "../mergeBlock";
+import type { MergeMethod } from "../useIntegrationActions";
+import type { Refusal } from "../integrationRefusal";
+import { tw } from "../../utils/workspaceStrings";
+
+const PR_URL = "https://github.com/o/r/pull/412";
+const OPEN: PrStanding = {
+  kind: "pr", number: 412, url: PR_URL, base: "main", headOid: "h", state: "open",
+  ci: { kind: "passing", passing: 3 },
+  merge: { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never,
+};
+
+type Props = {
+  pr: PrStanding;
+  block: MergeBlock | null;
+  method: MergeMethod;
+  busy: string | null;
+  error: string;
+  refusal: Refusal | null;
+  retrying: boolean;
+};
+
+let app: App | null = null;
+let host: HTMLElement;
+let emitted: Array<[string, ...unknown[]]> = [];
+
+async function mount(over: Partial<Props> = {}) {
+  emitted = [];
+  const props: Props = reactive({ pr: OPEN, block: null, method: "merge", busy: null, error: "", refusal: null, retrying: false, ...over }) as Props;
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  const on = (name: string) => (...args: unknown[]) => emitted.push([name, ...args]);
+  app = createApp(
+    defineComponent({
+      setup: () => () =>
+        h(IntegrationMerge, {
+          ...props,
+          onMerge: on("merge"),
+          "onMerge-anyway": on("merge-anyway"),
+          "onUpdate:method": on("update:method"),
+          onArchive: on("archive"),
+          onOpen: on("open"),
+          onRetry: on("retry"),
+        }),
+    }),
+  );
+  app.mount(host);
+  await nextTick();
+  return props;
+}
+
+const text = () => host.textContent ?? "";
+const button = (label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+const mergeButton = () => button(tw("integration.merge"));
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  host?.remove();
+});
+
+describe("IntegrationMerge", () => {
+  it("an open PR, nothing blocking: the method and Merge", async () => {
+    await mount();
+    const select = host.querySelector("select") as HTMLSelectElement;
+    expect(select.value).toBe("merge");
+    select.value = "squash";
+    select.dispatchEvent(new Event("change"));
+    mergeButton()!.click();
+    expect(emitted).toEqual([["update:method", "squash"], ["merge"]]);
+  });
+
+  it("each block shows its sentence and no Merge", async () => {
+    const cases: Array<[MergeBlock, string]> = [
+      [{ kind: "unpushed" }, tw("integration.block.unpushed")],
+      [{ kind: "pr-ahead" }, tw("integration.block.prAhead")],
+      [{ kind: "ci-failing" }, tw("integration.block.ciFailing")],
+      [{ kind: "ci-running" }, tw("integration.block.ciRunning")],
+      [{ kind: "conflicts" }, tw("integration.block.conflicts", "main")],
+      [{ kind: "github-blocked" }, tw("integration.block.githubBlocked")],
+      [{ kind: "behind-base" }, tw("integration.block.behindBase", "main")],
+      [{ kind: "no-permission" }, tw("integration.block.noPermission")],
+      [{ kind: "unknown" }, tw("integration.block.unknown")],
+      [{ kind: "ci-unreadable" }, tw("integration.block.ciUnreadable")],
+      [{ kind: "checks-starting" }, tw("integration.block.checksStarting")],
+      [{ kind: "github-unstable" }, tw("integration.block.githubUnstable")],
+    ];
+    for (const [block, sentence] of cases) {
+      await mount({ block });
+      expect(text(), block.kind).toContain(sentence);
+      expect(mergeButton(), block.kind).toBeUndefined();
+      app!.unmount();
+      app = null;
+      host.remove();
+    }
+  });
+
+  it("no PR, or no PR information: the header says nothing about checks (C6)", async () => {
+    for (const pr of [{ kind: "none", previous: null }, { kind: "unavailable" }] as PrStanding[]) {
+      await mount({ pr });
+      expect(host.querySelector(".im__value")!.textContent!.trim(), pr.kind).toBe("");
+      app!.unmount();
+      app = null;
+      host.remove();
+    }
+  });
+
+  it("an agent unknown: the refusal with Merge anyway", async () => {
+    await mount({ refusal: { kind: "agent-unknown" } });
+    expect(text()).toContain(tw("integration.agentUnknown"));
+    expect(text()).not.toContain(tw("integration.mergeAgentWorking"));
+    button(tw("integration.mergeAnyway"))!.click();
+    expect(emitted).toEqual([["merge-anyway"]]);
+  });
+
+  it("busy disables Merge; an error is an alert", async () => {
+    await mount({ busy: "merge", error: "GitHub said no" });
+    expect(button(tw("integration.merging"))!.disabled).toBe(true);
+    expect(host.querySelector("[role='alert']")?.textContent).toContain("GitHub said no");
+  });
+
+  it("a draft cannot be merged: says so, no Merge", async () => {
+    await mount({ pr: { ...OPEN, state: "draft" } as PrStanding });
+    expect(text()).toContain(tw("integration.draftNoMerge"));
+    expect(mergeButton()).toBeUndefined();
+  });
+
+  it("merged offers Archive", async () => {
+    await mount({ pr: { ...OPEN, state: "merged" } as PrStanding });
+    expect(text()).toContain(tw("integration.mergedInto", "main"));
+    expect(mergeButton()).toBeUndefined();
+    button(tw("integration.archive"))!.click();
+    expect(emitted).toEqual([["archive"]]);
+  });
+
+  it("checks unreadable (D2): the header says so, not Loading, with the checks link; the body offers Retry", async () => {
+    await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" } });
+    const head = host.querySelector(".im__value")!;
+    expect(head.textContent).toContain(tw("integration.ciUnreadable"));
+    expect(text()).not.toContain(tw("integration.loading"));
+    expect(text()).not.toContain(tw("integration.block.unknown"));
+    expect(text()).toContain(tw("integration.block.ciUnreadable"));
+    expect(mergeButton()).toBeUndefined();
+    (head.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement).click();
+    button(tw("integration.retry"))!.click();
+    expect(emitted).toEqual([["open", `${PR_URL}/checks`], ["retry"]]);
+  });
+
+  it("github-unstable links to the checks from its sentence (I1)", async () => {
+    await mount({ pr: { ...OPEN, ci: { kind: "none" } } as PrStanding, block: { kind: "github-unstable" } });
+    const line = [...host.querySelectorAll(".im__line")].find((l) => l.textContent?.includes(tw("integration.block.githubUnstable")))!;
+    (line.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement).click();
+    expect(emitted).toEqual([["open", `${PR_URL}/checks`]]);
+  });
+
+  it("Retry shows it is reading: aria-disabled (it keeps the focus), its own label, a click does nothing (m3, n1)", async () => {
+    await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" }, retrying: true });
+    const b = button(tw("integration.retrying"))!;
+    expect(b.getAttribute("aria-disabled")).toBe("true");
+    expect(b.disabled).toBe(false);
+    expect(button(tw("integration.retry"))).toBeUndefined();
+    b.click();
+    expect(emitted).toEqual([]);
+  });
+
+  it("Retry failing again: the focus stays on Retry (n1)", async () => {
+    const props = await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" } });
+    const b = button(tw("integration.retry"))!;
+    b.focus();
+    b.click();
+    props.retrying = true;
+    await nextTick();
+    props.pr = { ...OPEN, ci: null, ciUnreadable: true } as PrStanding;
+    props.retrying = false;
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(button(tw("integration.retry")));
+  });
+
+  it("Retry leaving with the focus: the focus goes to the step's status line, not the page (m3)", async () => {
+    const props = await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" } });
+    const b = button(tw("integration.retry"))!;
+    b.focus();
+    b.click();
+    props.retrying = true;
+    await nextTick();
+    props.pr = OPEN;
+    props.block = null;
+    props.retrying = false;
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(host.querySelector(".im__status"));
+  });
+
+  it("checks not read yet (no failure): Loading in the header", async () => {
+    await mount({ pr: { ...OPEN, ci: null } as PrStanding, block: { kind: "unknown" } });
+    expect(host.querySelector(".im__value")!.textContent).toContain(tw("integration.loading"));
+  });
+
+  it("the CI line links to the checks", async () => {
+    await mount();
+    (host.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement).click();
+    expect(emitted).toEqual([["open", `${PR_URL}/checks`]]);
+  });
+});

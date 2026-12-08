@@ -7,7 +7,12 @@
  *    predicted), the refusals, the update and its result; during a merge in
  *    progress, the residual view (IntegrationResidual). The state comes from
  *    git (`useIntegrationState`), never from what an update returned.
- * 2. / 3. The branch's PR and its CI, read-only (`usePrStanding`, GitHub only).
+ * 2. Push the branch, and the branch's PR: its line, Ready for review, or the
+ *    form that opens one (IntegrationPublish).
+ * 3. The PR's CI and Merge, or why it cannot be merged; once merged, Archive
+ *    the task (IntegrationMerge). The PR comes from `usePrStanding` (GitHub
+ *    only); what a click does is `useIntegrationFlow`'s, over the actions of
+ *    `useIntegrationActions` (which re-read before acting).
  *
  * Mounted like FilesMode (lazy, once its task first shows Integration, then
  * kept): hidden, it reads nothing and polls nothing; shown, everything is read
@@ -15,15 +20,25 @@
  */
 import { computed, inject, onBeforeUnmount, ref, shallowRef, toRef, watch } from "vue";
 import IntegrationResidual from "./IntegrationResidual.vue";
+import IntegrationPublish from "./IntegrationPublish.vue";
+import IntegrationMerge from "./IntegrationMerge.vue";
 import type { TreeWatcher } from "../composables/useLazyRepoTree";
 import { useGitWand } from "../composables/useGitWand";
 import { gitRemoteInfo } from "../utils/backend";
-import { ghBranchPr, ghPrChecks, openExternalUrl } from "../utils/backend-pr";
+import { ghBranchPr, ghPrChecks, ghPrDetail, openExternalUrl } from "../utils/backend-pr";
+import { usePrDescription } from "../composables/usePrDescription";
+import { useAIProvider } from "../composables/useAIProvider";
+import { getTemplateLang } from "../composables/useAiTemplates";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
-import { isDetached, isDirty, otherOperation, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
+import { isDetached, isDirty, otherOperation, refusalSentence, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
+import { readSubjects } from "./prDraft";
+import { backendIntegrationActionDeps, createIntegrationActions } from "./useIntegrationActions";
+import { createIntegrationFlow, type ConfirmOptions } from "./useIntegrationFlow";
+import "./integrationSteps.css";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
-import { createPrStanding, type CiRollup } from "./usePrStanding";
+import { createPrStanding } from "./usePrStanding";
+import { branchPublished } from "./pushStanding";
 import { backendResidualDeps, createResidual } from "./useResidual";
 import { backendTaskUpdateDeps, createTaskUpdate, type UpdateResult } from "./useTaskUpdate";
 
@@ -40,12 +55,16 @@ const props = defineProps<{
   watcher: TreeWatcher | null;
   /** Agents in this task's tabs: working refuses the update, unknown asks first. */
   agentState: AgentState;
+  /** The task's label: the PR title when the branch adds several commits (the branch by default). */
+  label?: string;
 }>();
 
 const emit = defineEmits<{
   /** The update is refused on uncommitted changes: show Files mode (its commit section). */
   "show-files": [];
   "open-in-editor": [path: string];
+  /** The PR is merged and the user asked to archive the task. */
+  archive: [];
 }>();
 
 const taskPath = toRef(props, "taskPath");
@@ -62,22 +81,29 @@ const followedWatcher = useGatedWatcher(toRef(props, "watcher"), ref(true));
 const state = useIntegrationState(taskPath, followedWatcher, { active: shown, suspended: updater.running });
 const snapshot = state.snapshot;
 
-type ConfirmOptions = { title: string; message: string; confirmLabel?: string; danger?: boolean };
 const askConfirm = inject<((o: ConfirmOptions) => Promise<boolean>) | null>("askConfirm", null);
 // The shell's dialog holds one question at a time (a new one answers the open one "no").
 const askConfirmBusy = inject<(() => boolean) | null>("askConfirmBusy", null);
+/** Another question open, or no provider: not asked means "no". */
+const ask = async (o: ConfirmOptions) => (!askConfirm || askConfirmBusy?.() ? false : !!(await askConfirm(o)));
 
 const residual = createResidual(
   () => props.taskPath,
   backendResidualDeps(session, {
-    // Another question open, or no provider: not asked means "no".
-    confirm: async (o) => (!askConfirm || askConfirmBusy?.() ? false : !!(await askConfirm(o))),
+    confirm: ask,
     // Neither waits for `residual.sync` (it runs in the residual's queue: it would wait for itself).
     // Finish / Abort move HEAD: the whole state. A decision moves the index and files only.
     refresh: () => state.refresh(),
     refreshSnapshot: () => state.refreshSnapshot(),
   }),
 );
+
+/** The task's HEAD: undefined until the state is read, null when unknown (see `localHead` of usePrStanding). */
+function localHead(): string | null | undefined {
+  const s = snapshot.value;
+  if (!s) return undefined;
+  return (s.standing ? s.standing.headOid : s.head) ?? null;
+}
 
 const pr = createPrStanding({
   repoPath: () => props.repoPath,
@@ -86,6 +112,12 @@ const pr = createPrStanding({
   isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
   branchPr: ghBranchPr,
   checks: ghPrChecks,
+  localHead,
+  published: async () => {
+    const s = snapshot.value?.status;
+    return s ? branchPublished(props.taskPath, s) : null;
+  },
+  detail: ghPrDetail,
   now: () => Date.now(),
   setTimer: (fn, ms) => {
     const id = setTimeout(fn, ms);
@@ -200,22 +232,7 @@ async function onUpdate(anyway = false) {
   if (out.kind === "updated") void pr.refresh();
 }
 
-const refusalLine = computed(() => {
-  const r = refusal.value;
-  if (!r) return "";
-  switch (r.kind) {
-    case "agent-working":
-    case "agent-unknown":
-      return tw("integration.agentWorking");
-    case "dirty":
-      return tw("integration.dirty");
-    case "detached":
-      return tw("integration.detached");
-    case "operation":
-      return tw("integration.otherOp", tw(`integration.op.${r.op}`));
-  }
-  return "";
-});
+const refusalLine = computed(() => refusalSentence(refusal.value, "integration.agentWorking"));
 
 const resultLine = computed(() => {
   const r = result.value;
@@ -284,20 +301,45 @@ watch(shown, (on) => {
   if (!on) focusOwner = null;
 });
 
-// ── Steps 2 and 3.
+// ── Steps 2 and 3: push, the PR, merge (what a click does is the flow's).
 const standing = pr.standing;
+// A merged PR is not polled: a new local commit must read it again (it is no longer
+// the task's), or "merged / Archive" would stay until a focus event. The first read of
+// the state counts too (undefined to a head, or to null): the standing waits for it.
+// Hidden: nothing (showing the mode reads at once).
+watch(localHead, () => {
+  if (shown.value) void pr.refresh();
+});
+const actions = createIntegrationActions(() => props.taskPath, () => props.repoPath, backendIntegrationActionDeps());
+const describer = usePrDescription();
+const ai = useAIProvider();
+const flow = createIntegrationFlow({
+  taskPath: () => props.taskPath,
+  repoPath: () => props.repoPath,
+  branch: () => props.branch,
+  label: () => props.label ?? "",
+  agentState: () => props.agentState,
+  snapshot,
+  standing,
+  actions,
+  ask,
+  generate: (repoPath, head, base) => describer.generate(repoPath, head, base, { locale: getTemplateLang("pr", repoPath) }),
+  readSubjects: (cwd, baseRef) => readSubjects(cwd, baseRef),
+  refresh: () => Promise.allSettled([state.refresh(), pr.refresh()]),
+  expectChecks: () => pr.expectChecks(),
+  checksStarting: () => pr.checksStarting(),
+});
+const { push, prBase, block, mismatch, form, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
 
-function ciLine(ci: CiRollup): string {
-  const passing = (n: number) => (n > 0 ? twCount(n, "integration.ciPassingOne", "integration.ciPassingOther") : "");
-  switch (ci.kind) {
-    case "none":
-      return tw("integration.ciNone");
-    case "failing":
-      return [twCount(ci.failing, "integration.ciFailingOne", "integration.ciFailingOther"), passing(ci.passing)].filter(Boolean).join(tw("integration.sepDot"));
-    case "running":
-      return [twCount(ci.running, "integration.ciRunningOne", "integration.ciRunningOther"), passing(ci.passing)].filter(Boolean).join(tw("integration.sepDot"));
-    case "passing":
-      return passing(ci.passing) || tw("integration.ciNone");
+// Retry after the checks could not be read: the button says it is reading meanwhile.
+const retrying = ref(false);
+async function onRetry(): Promise<void> {
+  if (retrying.value) return;
+  retrying.value = true;
+  try {
+    await pr.refresh();
+  } finally {
+    retrying.value = false;
   }
 }
 
@@ -307,6 +349,7 @@ function openLink(url: string) {
 
 onBeforeUnmount(() => {
   updater.dispose();
+  actions.dispose();
   pr.stop();
 });
 
@@ -325,7 +368,7 @@ defineExpose({
     </header>
 
     <!-- Step 1 -->
-    <section class="im__step im__step--grow" :aria-labelledby="snapshot?.plan ? 'im-step1' : undefined">
+    <section class="im__step" :aria-labelledby="snapshot?.plan ? 'im-step1' : undefined">
       <div class="im__step-head">
         <span class="im__num" aria-hidden="true">1</span>
         <!-- No plan (no target yet, or none): the step's sentence stands alone. -->
@@ -394,59 +437,41 @@ defineExpose({
       </div>
     </section>
 
-    <!-- Step 2 -->
-    <section class="im__step" aria-labelledby="im-step2">
-      <div class="im__step-head">
-        <span class="im__num" aria-hidden="true">2</span>
-        <h2 id="im-step2" class="im__title">{{ tw("integration.step2") }}</h2>
-        <span class="im__value">
-          <template v-if="standing.kind === 'loading'">{{ tw("integration.loading") }}</template>
-          <template v-else-if="standing.kind === 'unavailable'">{{ tw("integration.noPrInfo") }}</template>
-          <template v-else-if="standing.kind === 'none'">{{ tw("integration.noPr") }}</template>
-          <template v-else>
-            {{ standing.state === "merged" ? tw("integration.prMerged", standing.number) : tw("integration.prOpen", standing.number) }}
-            <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="openLink(standing.url)">↗</button>
-          </template>
-        </span>
-      </div>
-    </section>
-
-    <!-- Step 3 -->
-    <section class="im__step" aria-labelledby="im-step3">
-      <div class="im__step-head">
-        <span class="im__num" aria-hidden="true">3</span>
-        <h2 id="im-step3" class="im__title">{{ tw("integration.step3") }}</h2>
-        <span class="im__value">
-          <template v-if="standing.kind === 'pr' && standing.ci">
-            <span :class="{ im__fail: standing.ci.kind === 'failing' }">{{ ciLine(standing.ci) }}</span>
-            <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="openLink(`${standing.url}/checks`)">↗</button>
-          </template>
-          <template v-else-if="standing.kind === 'pr' || standing.kind === 'loading'">{{ tw("integration.loading") }}</template>
-          <template v-else>{{ tw("integration.ciNone") }}</template>
-        </span>
-      </div>
-    </section>
+    <IntegrationPublish
+      :push="push"
+      :dirty="dirty"
+      :pr="standing"
+      :target="snapshot?.target ?? null"
+      :base="prBase"
+      :form="form"
+      :busy="actions.busy.value"
+      :error="publishError"
+      :notice="publishNotice"
+      :refusal="pushRefused"
+      :ai-available="ai.isAvailable.value"
+      :generating="generating"
+      :mismatch="mismatch"
+      @update:form="flow.setForm"
+      @push="(anyway: boolean) => void flow.onPush(anyway)"
+      @create="flow.onCreate"
+      @ready="flow.onReady"
+      @generate="flow.onGenerate"
+      @show-files="emit('show-files')"
+      @open="openLink"
+    />
+    <IntegrationMerge
+      v-model:method="method"
+      :pr="standing"
+      :block="block"
+      :busy="actions.busy.value"
+      :error="mergeError"
+      :refusal="mergeRefused"
+      @merge="flow.onMerge(false)"
+      @merge-anyway="flow.onMerge(true)"
+      @archive="emit('archive')"
+      @open="openLink"
+      :retrying="retrying"
+      @retry="onRetry"
+    />
   </div>
 </template>
-
-<style scoped>
-.im { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; height: 100%; padding: var(--space-3) var(--space-4); gap: var(--space-3); background: var(--color-bg); overflow-y: auto; }
-.im__head { display: flex; justify-content: flex-end; font-size: 12px; color: var(--color-text-muted); }
-.im__target { font-family: var(--font-mono); }
-.im__step { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
-.im__step--grow { flex: 1 0 auto; min-height: 0; }
-.im__step-head { display: flex; align-items: baseline; gap: var(--space-2); }
-.im__num { width: 1.5em; flex-shrink: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.im__title { margin: 0; font-size: var(--font-size-sm, 13px); font-weight: 600; color: var(--color-text); }
-.im__value { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--color-text-muted); }
-.im__step-body { display: flex; flex-direction: column; gap: var(--space-2); padding-left: calc(1.5em + var(--space-2)); min-height: 0; flex: 1; }
-.im__line { margin: 0; font-size: 12px; color: var(--color-text); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.im__subhead { font-weight: 600; }
-.im__subhead:focus-visible, .im__status:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.im__status { display: flex; flex-direction: column; gap: var(--space-2); }
-.im__muted { margin: 0; font-size: 12px; color: var(--color-text-muted); }
-.im__alert { margin: 0; font-size: 12px; color: var(--color-danger); }
-.im__fail { color: var(--color-danger); }
-.im__link { padding: 0 var(--space-1); background: transparent; color: var(--color-accent); border-radius: var(--radius-sm); }
-.im__link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
-</style>

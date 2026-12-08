@@ -6,9 +6,11 @@
  * task alone. Created shown and visible, it refreshes by itself at once: callers
  * must NOT call `refresh()` at mount. After that it refreshes on show, on
  * visibility and focus, and on its own timer (none once the PR is merged).
+ * `expectChecks()` after an action that starts CI: GitHub registers the checks
+ * a few seconds later, so the live interval holds for a while with none read.
  */
 import { shallowRef, watch, type Ref, type ShallowRef } from "vue";
-import type { ghBranchPr, ghPrChecks, CICheck } from "../utils/backend-pr";
+import type { ghBranchPr, ghPrChecks, ghPrDetail, CICheck } from "../utils/backend-pr";
 import { isCheckFailing, isCheckPending } from "../utils/ciChecks";
 
 // Re-declared from composables/usePrPanel.ts (CHECKS_LIVE_*): that module drags
@@ -18,6 +20,10 @@ const CHECKS_LIVE_SLOW_AFTER_MS = 10 * 60_000;
 const CHECKS_LIVE_SLOW_INTERVAL_MS = 60_000;
 
 export const PR_IDLE_INTERVAL_MS = 60_000;
+/** After an action that starts CI (open, ready, push): how long the checks are read at the live interval, none showing. */
+export const EXPECT_CHECKS_MS = 2 * 60_000;
+/** After such an action: how long a read of no checks holds Merge (`checksStarting`), GitHub not having registered them yet. */
+export const CHECKS_STARTING_MS = 20_000;
 
 export type CiRollup =
   | { kind: "none" }
@@ -43,11 +49,31 @@ export function ciRollup(checks: readonly CICheck[]): CiRollup {
   return { kind: "passing", passing };
 }
 
+export interface MergeFacts {
+  headSha: string;
+  mergeable: string;
+  mergeStateStatus: string;
+  canMerge: boolean | null;
+}
+
 export type PrStanding =
   | { kind: "loading" }
   | { kind: "unavailable" }
-  | { kind: "none" }
-  | { kind: "pr"; number: number; url: string; state: "open" | "merged"; ci: CiRollup | null };
+  | { kind: "none"; previous: { number: number; url: string; state: "merged" | "closed" } | null }
+  | {
+      kind: "pr";
+      number: number;
+      url: string;
+      base: string;
+      headOid: string;
+      state: "open" | "draft" | "closed" | "merged";
+      ci: CiRollup | null;
+      /** Set (with `ci` null) when the latest checks read failed and no answer for this head was kept. */
+      ciUnreadable?: true;
+      /** Set (with `ci` none) when read within `CHECKS_STARTING_MS` of `expectChecks()`. */
+      checksStarting?: true;
+      merge: MergeFacts | null;
+    };
 
 export function createPrStanding(deps: {
   repoPath(): string;
@@ -56,18 +82,47 @@ export function createPrStanding(deps: {
   isGithub(repoPath: string): Promise<boolean>;
   branchPr: typeof ghBranchPr;
   checks: typeof ghPrChecks;
+  /**
+   * The task's HEAD oid; null when unknown (unborn, detached: a merged / closed PR is then
+   * taken as the task's); undefined while not read yet (nothing is looked up: an old merged
+   * PR on a reused branch must not show as the task's meanwhile). The caller refreshes once
+   * it is read.
+   */
+  localHead(): string | null | undefined;
+  /** The branch has ever been pushed (`branchPublished`); null when unknown. Asked only before the closed lookup. */
+  published(): Promise<boolean | null>;
+  detail: typeof ghPrDetail;
   now(): number;
   setTimer(fn: () => void, ms: number): () => void;
   hidden(): boolean;
   events: Pick<Window, "addEventListener" | "removeEventListener">;
-}): { standing: ShallowRef<PrStanding>; refresh(): Promise<void>; stop(): void } {
+}): {
+  standing: ShallowRef<PrStanding>;
+  refresh(): Promise<void>;
+  expectChecks(): void;
+  /** Within `CHECKS_STARTING_MS` of the last `expectChecks()`. */
+  checksStarting(): boolean;
+  stop(): void;
+} {
   const standing = shallowRef<PrStanding>({ kind: "loading" });
   let answered = false;
   let cancelTimer: (() => void) | null = null;
   let runningSince: number | null = null;
+  /** Until when checks are expected (`expectChecks`): the live interval even with none read. */
+  let expectUntil = 0;
+  /** Until when a read of no checks is marked `checksStarting`. */
+  let startingUntil = 0;
   let generation = 0;
   let stopped = false;
   let key = "";
+  /** The latest read: a refresh it overtook settles with it. */
+  let inflight: Promise<void> = Promise.resolve();
+  /**
+   * Repositories known to be on GitHub, for the standing's life. Only a "yes" is kept: a
+   * "no" may be a transient failure (the dev-server reads a failed remote read as provider
+   * "unknown"), so it is asked again on the next read.
+   */
+  const github = new Set<string>();
 
   const active = () => !stopped && deps.shown.value && !deps.hidden();
 
@@ -81,41 +136,102 @@ export function createPrStanding(deps: {
     if (!active()) return;
     if (standing.value.kind === "pr" && standing.value.state === "merged") return; // final
     let ms = PR_IDLE_INTERVAL_MS;
-    if (ci?.kind === "running") {
+    const s = standing.value;
+    // GitHub's UNKNOWN (mergeability being computed) is transient: read it again at the live pace.
+    const mergeUnknown =
+      s.kind === "pr" &&
+      s.merge !== null &&
+      (!s.merge.headSha || s.merge.headSha === s.headOid) &&
+      (s.merge.mergeStateStatus.toUpperCase() === "UNKNOWN" || s.merge.mergeable.toUpperCase() === "UNKNOWN");
+    if (ci?.kind === "running" || mergeUnknown) {
       runningSince ??= deps.now();
       ms = deps.now() - runningSince >= CHECKS_LIVE_SLOW_AFTER_MS ? CHECKS_LIVE_SLOW_INTERVAL_MS : CHECKS_LIVE_INTERVAL_MS;
     } else {
       runningSince = null;
+      if (deps.now() < expectUntil) ms = CHECKS_LIVE_INTERVAL_MS;
     }
+    // The checks-starting window's end is read on time: the display moves on by itself.
+    const left = startingUntil - deps.now();
+    if (left > 0) ms = Math.min(ms, left);
     cancelTimer = deps.setTimer(() => {
       cancelTimer = null;
       if (active()) void refresh();
     }, ms);
   }
 
-  async function lookup(repoPath: string, branch: string): Promise<PrStanding> {
-    if (!(await deps.isGithub(repoPath))) return { kind: "unavailable" };
-    if (!branch) return { kind: "none" };
-    const open = await deps.branchPr(repoPath, branch, "open");
-    const pr = open ?? (await deps.branchPr(repoPath, branch, "merged"));
-    if (!pr) return { kind: "none" };
-    return { kind: "pr", number: pr.number, url: pr.url, state: open ? "open" : "merged", ci: null };
+  async function isGithub(repoPath: string): Promise<boolean> {
+    if (github.has(repoPath)) return true;
+    const on = await deps.isGithub(repoPath);
+    if (on) github.add(repoPath);
+    return on;
   }
 
+  async function lookup(repoPath: string, branch: string, head: string | null): Promise<PrStanding> {
+    if (!(await isGithub(repoPath))) return { kind: "unavailable" };
+    if (!branch) return { kind: "none", previous: null };
+    const open = await deps.branchPr(repoPath, branch, "open");
+    let pr = open;
+    let state: "open" | "draft" | "closed" | "merged" = open?.is_draft ? "draft" : "open";
+    if (!pr) {
+      pr = await deps.branchPr(repoPath, branch, "merged");
+      state = "merged";
+    }
+    // A branch never pushed has no closed PR to find (an unpublished branch cannot head one).
+    if (!pr && (await deps.published()) !== false) {
+      pr = await deps.branchPr(repoPath, branch, "closed");
+      state = "closed";
+    }
+    if (!pr) return { kind: "none", previous: null };
+    if (state === "merged" || state === "closed") {
+      // An old PR on a branch the task has since moved past is not the task's.
+      if (head !== null && pr.head_ref_oid !== head) {
+        return { kind: "none", previous: { number: pr.number, url: pr.url, state } };
+      }
+    }
+    return { kind: "pr", number: pr.number, url: pr.url, base: pr.base, headOid: pr.head_ref_oid, state, ci: null, merge: null };
+  }
+
+  /**
+   * Read again. Resolves once the standing holds a read started after the call: when a newer
+   * read overtakes this one (a poll, a focus), it waits for that one too, so a caller keying a
+   * sentence to the standing after it never keys it to a state about to be replaced.
+   */
   async function refresh(): Promise<void> {
+    let p = read();
+    inflight = p;
+    await p;
+    while (inflight !== p) {
+      p = inflight;
+      await p;
+    }
+  }
+
+  async function read(): Promise<void> {
     if (stopped) return;
+    const head = deps.localHead();
     const mine = ++generation;
     const repoPath = deps.repoPath();
     const branch = deps.branch();
+    // Every refresh looks up afresh (so a new local head is read); only another repo or branch resets to loading.
     if (`${repoPath}\n${branch}` !== key) {
+      // Another task's branch: the fast windows were about the earlier one (not the first read's).
+      if (key !== "") {
+        expectUntil = 0;
+        startingUntil = 0;
+      }
       key = `${repoPath}\n${branch}`;
       answered = false;
       runningSince = null;
       standing.value = { kind: "loading" };
     }
+    // The local head not read yet: nothing to decide a merged / closed PR with.
+    if (head === undefined) {
+      clearTimer();
+      return;
+    }
     let next: PrStanding;
     try {
-      next = await lookup(repoPath, branch);
+      next = await lookup(repoPath, branch, head);
     } catch {
       if (mine !== generation || stopped) return;
       if (!answered) standing.value = { kind: "unavailable" };
@@ -130,17 +246,40 @@ export function createPrStanding(deps: {
       return;
     }
     const before = standing.value;
-    const kept = before.kind === "pr" && before.number === next.number ? before.ci : null;
-    standing.value = { ...next, ci: kept };
-    let ci: CiRollup | null = kept;
-    try {
-      ci = ciRollup(await deps.checks(repoPath, next.number));
-    } catch {
-      // The PR stays; its CI keeps the last answer, if any.
-    }
+    // CI and merge facts are about one head: a new head starts from nothing.
+    const same = before.kind === "pr" && before.number === next.number && before.headOid === next.headOid ? before : null;
+    const keptCi = same ? same.ci : null;
+    // Still unreadable while this read runs (an answer clears it, a failure keeps it).
+    const keptUnreadable = keptCi === null && same?.ciUnreadable ? ({ ciUnreadable: true } as const) : {};
+    let merge: MergeFacts | null = same ? same.merge : null;
+    standing.value = { ...next, ci: keptCi, ...keptUnreadable, ...starting(keptCi), merge };
+    let ci: CiRollup | null = keptCi;
+    const wantsMerge = next.state === "open" || next.state === "draft";
+    const [checksRes, detailRes] = await Promise.allSettled([
+      deps.checks(repoPath, next.number),
+      wantsMerge ? deps.detail(repoPath, next.number) : Promise.resolve(null),
+    ]);
     if (mine !== generation || stopped) return;
-    standing.value = { ...next, ci };
+    // A failure keeps the last answer, if any.
+    if (checksRes.status === "fulfilled") ci = ciRollup(checksRes.value);
+    if (!wantsMerge) merge = null;
+    else if (detailRes.status === "fulfilled" && detailRes.value) {
+      const d = detailRes.value;
+      merge = { headSha: d.headSha, mergeable: d.mergeable, mergeStateStatus: d.mergeStateStatus, canMerge: d.canMerge };
+    }
+    // No answer for this head and the read failed: unreadable, not "not read yet".
+    const unreadable = ci === null && checksRes.status === "rejected" ? ({ ciUnreadable: true } as const) : {};
+    standing.value = { ...next, ci, ...unreadable, ...starting(ci), merge };
     schedule(ci);
+  }
+
+  function checksStarting(): boolean {
+    return deps.now() < startingUntil;
+  }
+
+  /** No checks read within the starting window: GitHub may not have registered them yet. */
+  function starting(ci: CiRollup | null): { checksStarting?: true } {
+    return ci?.kind === "none" && checksStarting() ? { checksStarting: true } : {};
   }
 
   function onVisible() {
@@ -164,6 +303,18 @@ export function createPrStanding(deps: {
 
   if (active()) void refresh();
 
+  /**
+   * An action that starts CI just ran: read the checks at the live interval for
+   * `EXPECT_CHECKS_MS`, none showing. A pending idle timer is replaced at once; the
+   * usual gating holds (nothing while hidden, not shown or stopped).
+   */
+  function expectChecks() {
+    if (stopped) return;
+    expectUntil = deps.now() + EXPECT_CHECKS_MS;
+    startingUntil = deps.now() + CHECKS_STARTING_MS;
+    if (cancelTimer && active()) schedule(standing.value.kind === "pr" ? standing.value.ci : null);
+  }
+
   function stop() {
     stopped = true;
     generation++;
@@ -173,5 +324,5 @@ export function createPrStanding(deps: {
     deps.events.removeEventListener("visibilitychange", onVisible);
   }
 
-  return { standing, refresh, stop };
+  return { standing, refresh, expectChecks, checksStarting, stop };
 }

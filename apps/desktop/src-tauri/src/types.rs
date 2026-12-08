@@ -212,6 +212,8 @@ pub struct BranchPr {
     pub url: String,
     /// The merge commit on the base, once merged (`None` for an open PR).
     pub merge_commit_oid: Option<String>,
+    /// A draft PR (`isDraft` / `draft`; false when the forge says nothing).
+    pub is_draft: bool,
 }
 
 // ─── Git log types ─────────────────────────────────────────────────
@@ -667,6 +669,8 @@ pub struct GhPrDetailRaw {
     pub reviews: Vec<serde_json::Value>,
     #[serde(default)]
     pub mergeable: Option<String>,
+    #[serde(rename = "mergeStateStatus", default)]
+    pub merge_state_status: Option<String>,
     #[serde(rename = "statusCheckRollup", default)]
     pub status_check_rollup: Vec<GhPrStatusCheck>,
     /// Present and non-null when a forge-side merge is queued on this PR.
@@ -748,6 +752,10 @@ pub struct PullRequestDetail {
     pub labels: Vec<String>,
     pub reviewers: Vec<String>,
     pub mergeable: String,
+    /// Uppercased merge state (`CLEAN`, `BLOCKED`, `BEHIND`, `DIRTY`,
+    /// `UNSTABLE`, `DRAFT`, `HAS_HOOKS`); empty when the forge gives none.
+    #[serde(default)]
+    pub merge_state_status: String,
     pub checks_status: String,
     /// Whether the current viewer has permission to merge this PR.
     /// `None` when the forge does not cheaply expose it (Azure, Bitbucket) —

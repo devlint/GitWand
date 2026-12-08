@@ -808,20 +808,55 @@ pub(crate) async fn gh_checkout_pr(cwd: String, number: i64) -> Result<(), Strin
         .map_err(|e| e.to_string())?
 }
 
-fn gh_merge_pr_inner(cwd: String, number: i64, method: String) -> Result<(), String> {
-    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
-        github_api::rest_merge_pr(&cwd, number, &method, tok)
-    }) {
-        return r;
-    }
-    let merge_flag = match method.as_str() {
+/// A pin is a full lowercase commit id: refused before any call otherwise.
+fn valid_head_sha(sha: &str) -> bool {
+    sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The `gh pr merge` arguments. `pin` makes gh refuse a PR whose head moved
+/// (`--match-head-commit`); `keep` drops `--delete-branch`, which would make
+/// gh delete the local branch and switch the worktree.
+fn gh_merge_args(number: i64, method: &str, pin: Option<&str>, keep: bool) -> Vec<String> {
+    let merge_flag = match method {
         "squash" => "--squash",
         "rebase" => "--rebase",
         _ => "--merge",
     };
+    let mut args: Vec<String> = ["pr", "merge", &number.to_string(), merge_flag]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    if let Some(sha) = pin {
+        args.push("--match-head-commit".to_string());
+        args.push(sha.to_string());
+    }
+    if !keep {
+        args.push("--delete-branch".to_string());
+    }
+    args
+}
 
-    let num = number.to_string();
-    let mut cmd = gh_merge_cmd(&cwd, &["pr", "merge", &num, merge_flag, "--delete-branch"])?;
+fn gh_merge_pr_inner(
+    cwd: String,
+    number: i64,
+    method: String,
+    match_head_sha: Option<String>,
+    keep_branch: Option<bool>,
+) -> Result<(), String> {
+    if let Some(sha) = &match_head_sha {
+        if !valid_head_sha(sha) {
+            return Err("invalid head sha".to_string());
+        }
+    }
+    let keep = keep_branch == Some(true);
+    if let Some(r) = github_api::with_rest_pr(&cwd, |tok| {
+        github_api::rest_merge_pr(&cwd, number, &method, match_head_sha.as_deref(), keep, tok)
+    }) {
+        return r;
+    }
+    let args = gh_merge_args(number, &method, match_head_sha.as_deref(), keep);
+    let arg_refs: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
+    let mut cmd = gh_merge_cmd(&cwd, &arg_refs)?;
     let output = cmd
         .current_dir(&cwd)
         .output()
@@ -835,12 +870,22 @@ fn gh_merge_pr_inner(cwd: String, number: i64, method: String) -> Result<(), Str
     Ok(())
 }
 
-/// Merge a PR using `gh` CLI.
+/// Merge a PR using `gh` CLI. `match_head_sha` pins the merge to the head the
+/// caller saw; `keep_branch` leaves the head branch (and the local checkout)
+/// alone. Both absent: the classic merge.
 #[tauri::command]
-pub(crate) async fn gh_merge_pr(cwd: String, number: i64, method: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || gh_merge_pr_inner(cwd, number, method))
-        .await
-        .map_err(|e| e.to_string())?
+pub(crate) async fn gh_merge_pr(
+    cwd: String,
+    number: i64,
+    method: String,
+    match_head_sha: Option<String>,
+    keep_branch: Option<bool>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        gh_merge_pr_inner(cwd, number, method, match_head_sha, keep_branch)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn gh_enable_auto_merge_inner(cwd: String, number: i64, method: String) -> Result<(), String> {
@@ -989,7 +1034,7 @@ pub(crate) async fn gh_pr_edit(
 // ─── Branch PR lookup and retarget (stacked branches) ───────────────────────
 
 /// Parse `gh pr list --json number,baseRefName,headRefOid,mergedAt,url,
-/// headRepositoryOwner,mergeCommit`, keeping each entry's head-owner login (empty when
+/// headRepositoryOwner,mergeCommit,isDraft`, keeping each entry's head-owner login (empty when
 /// gh reports none).
 fn parse_gh_branch_prs(stdout: &str) -> Result<Vec<(String, BranchPr)>, String> {
     let v: serde_json::Value = serde_json::from_str(stdout.trim())
@@ -1023,6 +1068,7 @@ fn parse_gh_branch_prs(stdout: &str) -> Result<Vec<(String, BranchPr)>, String> 
                     merged_at,
                     url: s(x, "url"),
                     merge_commit_oid,
+                    is_draft: x.get("isDraft").and_then(|y| y.as_bool()).unwrap_or(false),
                 },
             ))
         })
@@ -1037,11 +1083,24 @@ pub(crate) fn newest_merged(prs: Vec<BranchPr>) -> Option<BranchPr> {
         .max_by(|a, b| a.merged_at.cmp(&b.merged_at))
 }
 
+/// The branch's PR for `state` out of a list in the forge's order (most recent
+/// first), shared by the `gh` and REST paths: `merged` keeps the newest merged
+/// one and never falls back to an unmerged PR; `closed` takes the first PR that
+/// did not merge; `open` (any other value) takes the first.
+pub(crate) fn pick_branch_pr(prs: Vec<BranchPr>, state: &str) -> Option<BranchPr> {
+    match state {
+        "merged" => newest_merged(prs),
+        "closed" => prs.into_iter().find(|p| p.merged_at.is_none()),
+        _ => prs.into_iter().next(),
+    }
+}
+
 /// The PR `gh pr list` reports for a branch. Only PRs whose head repository
 /// belongs to `origin_owner` (case-insensitive) count: `--head` carries no
 /// owner, so a fork's same-named branch would otherwise match. An entry
 /// without an owner is dropped (fail closed). `merged` keeps the newest merged
-/// one and never falls back to an unmerged PR; `open` takes the first.
+/// one and never falls back to an unmerged PR; `closed` takes the first PR that
+/// did not merge (gh lists the most recent first); `open` takes the first.
 pub(crate) fn parse_gh_branch_pr_json(
     stdout: &str,
     state: &str,
@@ -1052,11 +1111,7 @@ pub(crate) fn parse_gh_branch_pr_json(
         .filter(|(owner, _)| !owner.is_empty() && owner.eq_ignore_ascii_case(origin_owner))
         .map(|(_, p)| p)
         .collect();
-    Ok(if state == "merged" {
-        newest_merged(prs)
-    } else {
-        prs.into_iter().next()
-    })
+    Ok(pick_branch_pr(prs, state))
 }
 
 /// A branch name headed for a `gh`/REST argument: never empty, never an option.
@@ -1084,7 +1139,7 @@ fn check_pr_number(number: i64) -> Result<(), String> {
 fn check_branch_pr_args(branch: &str, state: &str) -> Result<(), String> {
     check_branch_arg(branch)?;
     match state {
-        "open" | "merged" => Ok(()),
+        "open" | "merged" | "closed" => Ok(()),
         _ => Err(format!("invalid PR state: {}", state)),
     }
 }
@@ -1109,7 +1164,7 @@ fn gh_branch_pr_inner(
         "--head",
         &branch,
         "--json",
-        "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit",
+        "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit,isDraft",
         "--limit",
         "100",
     ]);
@@ -1130,8 +1185,9 @@ fn gh_branch_pr_inner(
     parse_gh_branch_pr_json(&String::from_utf8_lossy(&output.stdout), &state, &owner)
 }
 
-/// The GitHub PR of `branch` (`state` is `open` or `merged`), `None` when
-/// there is none. A hint source for stacks, never a source of truth.
+/// The GitHub PR of `branch` (`state` is `open`, `merged` or `closed`, the
+/// last one closed without merging), `None` when there is none. A hint source
+/// for stacks, never a source of truth.
 #[tauri::command]
 pub(crate) async fn gh_branch_pr(
     cwd: String,
@@ -1265,6 +1321,43 @@ mod branch_pr_tests {
     }
 
     #[test]
+    fn closed_state_is_accepted() {
+        assert!(check_branch_pr_args("b", "closed").is_ok());
+        assert!(check_branch_pr_args("b", "all").is_err());
+    }
+
+    #[test]
+    fn closed_skips_merged_entries() {
+        let s = r#"[{"number":5,"baseRefName":"m","headRefOid":"a","mergedAt":"2026-11-20T00:00:00Z","url":"u5","headRepositoryOwner":{"login":"o"}},
+                   {"number":4,"baseRefName":"m","headRefOid":"b","mergedAt":null,"url":"u4","headRepositoryOwner":{"login":"o"}}]"#;
+        let pr = parse_gh_branch_pr_json(s, "closed", "o").unwrap().unwrap();
+        assert_eq!(pr.number, 4);
+        let only_merged = r#"[{"number":5,"baseRefName":"m","headRefOid":"a","mergedAt":"2026-11-20T00:00:00Z","url":"u5","headRepositoryOwner":{"login":"o"}}]"#;
+        assert_eq!(
+            parse_gh_branch_pr_json(only_merged, "closed", "o").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn is_draft_is_read() {
+        let d = r#"[{"number":1,"baseRefName":"m","headRefOid":"a","mergedAt":null,"url":"u","headRepositoryOwner":{"login":"o"},"isDraft":true}]"#;
+        assert!(
+            parse_gh_branch_pr_json(d, "open", "o")
+                .unwrap()
+                .unwrap()
+                .is_draft
+        );
+        let n = r#"[{"number":1,"baseRefName":"m","headRefOid":"a","mergedAt":null,"url":"u","headRepositoryOwner":{"login":"o"}}]"#;
+        assert!(
+            !parse_gh_branch_pr_json(n, "open", "o")
+                .unwrap()
+                .unwrap()
+                .is_draft
+        );
+    }
+
+    #[test]
     fn set_base_rejects_dash_and_empty() {
         assert_eq!(check_pr_base("").unwrap_err(), "base must not be empty");
         assert_eq!(check_pr_base("-x").unwrap_err(), "invalid branch name: -x");
@@ -1273,9 +1366,8 @@ mod branch_pr_tests {
 
     #[test]
     fn branch_pr_rejects_unknown_state_and_dash_branch() {
-        let err =
-            gh_branch_pr_inner("/nonexistent".into(), "b".into(), "closed".into()).unwrap_err();
-        assert_eq!(err, "invalid PR state: closed");
+        let err = gh_branch_pr_inner("/nonexistent".into(), "b".into(), "all".into()).unwrap_err();
+        assert_eq!(err, "invalid PR state: all");
         let err =
             gh_branch_pr_inner("/nonexistent".into(), "-b".into(), "open".into()).unwrap_err();
         assert_eq!(err, "invalid branch name: -b");
@@ -1485,7 +1577,7 @@ fn gh_pr_detail_inner(cwd: String, number: i64) -> Result<PullRequestDetail, Str
     let mut cmd = gh_base_cmd(&cwd)?;
     cmd.args([
         "pr", "view", &num,
-        "--json", "number,title,body,state,author,headRefName,headRefOid,baseRefName,isDraft,createdAt,updatedAt,mergedAt,url,additions,deletions,changedFiles,comments,reviewRequests,labels,reviews,mergeable,statusCheckRollup,autoMergeRequest",
+        "--json", "number,title,body,state,author,headRefName,headRefOid,baseRefName,isDraft,createdAt,updatedAt,mergedAt,url,additions,deletions,changedFiles,comments,reviewRequests,labels,reviews,mergeable,mergeStateStatus,statusCheckRollup,autoMergeRequest",
     ]);
     let output = cmd
         .current_dir(&cwd)
@@ -3605,5 +3697,41 @@ mod gh_api_failure_tests {
             gh_api_failure("gh api GET x", "error connecting to api.github.com\n", ""),
             "gh api GET x: error connecting to api.github.com"
         );
+    }
+}
+
+#[cfg(test)]
+mod merge_args_tests {
+    use super::*;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn merge_args_keep_branch_omits_delete() {
+        let kept = gh_merge_args(7, "squash", None, true);
+        assert!(!kept.iter().any(|a| a == "--delete-branch"));
+        let classic = gh_merge_args(7, "squash", None, false);
+        assert_eq!(classic, ["pr", "merge", "7", "--squash", "--delete-branch"]);
+    }
+
+    #[test]
+    fn merge_args_pin_adds_match_head_commit() {
+        let a = gh_merge_args(7, "merge", Some(SHA), true);
+        assert_eq!(
+            a,
+            ["pr", "merge", "7", "--merge", "--match-head-commit", SHA]
+        );
+    }
+
+    #[test]
+    fn merge_refuses_bad_sha() {
+        let r = gh_merge_pr_inner(
+            "/nonexistent".into(),
+            7,
+            "merge".into(),
+            Some("abc".into()),
+            Some(true),
+        );
+        assert_eq!(r, Err("invalid head sha".to_string()));
     }
 }

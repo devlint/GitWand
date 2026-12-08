@@ -36,6 +36,8 @@ const fakes = vi.hoisted(() => ({
   editorEmit: null as null | ((event: string, ...args: unknown[]) => void),
   sessionOpts: null as null | Record<string, unknown>,
   session: null as null | { files: { value: unknown[] }; selectFile: ReturnType<typeof import("vitest").vi.fn> },
+  aiOn: false,
+  generate: null as null | ReturnType<typeof import("vitest").vi.fn>,
 }));
 
 vi.mock("../useIntegrationState", async () => {
@@ -124,19 +126,46 @@ vi.mock("../../components/MergeEditor.vue", async () => {
     }),
   };
 });
+vi.mock("../../composables/usePrDescription", async () => {
+  const { ref } = await import("vue");
+  return {
+    usePrDescription: () => {
+      fakes.generate = vi.fn(async () => ({ title: "Gen", body: "Gen body" }));
+      return { generate: fakes.generate, isGenerating: ref(false), lastError: ref(null) };
+    },
+  };
+});
+vi.mock("../../composables/useAIProvider", async () => {
+  const { ref } = await import("vue");
+  return { useAIProvider: () => ({ isAvailable: ref(fakes.aiOn) }) };
+});
+vi.mock("../../utils/backend-integration", () => ({
+  gitAheadBehind: vi.fn(async () => ({ remote: "origin" })),
+}));
+vi.mock("../../composables/useAiTemplates", () => ({ getTemplateLang: () => "en" }));
 vi.mock("../../utils/backend-pr", () => ({
+  ghCreatePr: vi.fn(),
+  ghForkInfo: vi.fn(async () => ({ isFork: false, origin: "", parent: "" })),
+  ghMergePr: vi.fn(),
+  ghPrReady: vi.fn(),
   ghBranchPr: vi.fn(async () => null),
   ghPrChecks: vi.fn(async () => []),
+  ghPrDetail: vi.fn(async () => ({ headSha: "", mergeable: "", mergeStateStatus: "", canMerge: null })),
   openExternalUrl: vi.fn(async () => {}),
 }));
 vi.mock("../../utils/backend", () => ({
   gitRemoteInfo: vi.fn(async () => ({ provider: "github" })),
+  getGitStatus: vi.fn(),
+  gitFetch: vi.fn(),
+  gitPush: vi.fn(),
+  gitExec: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),
 }));
 
 import IntegrationMode from "../IntegrationMode.vue";
 import { tw, twCount } from "../../utils/workspaceStrings";
-import { ghBranchPr, ghPrChecks, openExternalUrl } from "../../utils/backend-pr";
-import { gitRemoteInfo } from "../../utils/backend";
+import { ghBranchPr, ghMergePr, ghPrChecks, ghPrDetail, ghPrReady, openExternalUrl } from "../../utils/backend-pr";
+import { getGitStatus, gitExec, gitFetch, gitPush, gitRemoteInfo } from "../../utils/backend";
+import { mergeConfirmMessage } from "../prDraft";
 import type { AgentState } from "../integrationRefusal";
 
 const PLAN = { ref: "origin/main", fetchRemote: "origin" };
@@ -167,6 +196,9 @@ async function settle(rounds = 10) {
   }
 }
 
+let confirmAnswer: boolean | null = null;
+const confirmAsked: Array<{ title: string; message: string }> = [];
+
 async function mount(over: Partial<typeof hostProps> = {}) {
   emitted = [];
   hostProps = reactive({ shown: true, agentState: null, ...over }) as typeof hostProps;
@@ -184,9 +216,14 @@ async function mount(over: Partial<typeof hostProps> = {}) {
           agentState: hostProps.agentState,
           "onShow-files": () => emitted.push(["show-files"]),
           "onOpen-in-editor": (p: string) => emitted.push(["open-in-editor", p]),
+          onArchive: () => emitted.push(["archive"]),
         }),
     }),
   );
+  if (confirmAnswer !== null) {
+    const answer = confirmAnswer;
+    app.provide("askConfirm", async (o: { title: string; message: string }) => (confirmAsked.push(o), answer));
+  }
   app.mount(host);
   await settle();
 }
@@ -207,8 +244,12 @@ beforeEach(() => {
   vi.mocked(ghPrChecks).mockReset().mockResolvedValue([]);
   vi.mocked(openExternalUrl).mockClear();
   vi.mocked(gitRemoteInfo).mockReset().mockResolvedValue({ provider: "github" } as never);
+  vi.mocked(gitExec).mockReset().mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 } as never);
 });
 afterEach(() => {
+  confirmAnswer = null;
+  confirmAsked.length = 0;
+  fakes.aiOn = false;
   vi.useRealTimers();
   app?.unmount();
   app = null;
@@ -216,6 +257,13 @@ afterEach(() => {
 });
 
 describe("IntegrationMode — step 1", () => {
+  it("no step grows to the pane's height: steps 2 and 3 follow step 1 (C1)", async () => {
+    await mount();
+    await setState(snapshot());
+    expect(host.querySelectorAll(".im__step")).toHaveLength(3);
+    expect(host.querySelector(".im__step--grow")).toBeNull();
+  });
+
   it("no target: says so and offers no update", async () => {
     await mount();
     await setState(snapshot({ target: null, plan: null, standing: null }));
@@ -329,7 +377,8 @@ describe("IntegrationMode — step 1", () => {
     fakes.updater!.update.mockResolvedValue({ kind: "up-to-date" } satisfies UpdateResult);
     updateButton()!.click();
     await settle();
-    expect(text()).toContain(tw("integration.agentWorking"));
+    expect(text()).toContain(tw("integration.agentUnknown"));
+    expect(text()).not.toContain(tw("integration.agentWorking"));
     expect(fakes.updater!.update).not.toHaveBeenCalled();
     button(tw("integration.updateAnyway"))!.click();
     await settle();
@@ -571,11 +620,13 @@ describe("IntegrationMode — steps 2 and 3", () => {
   it("not GitHub: no PR information", async () => {
     vi.mocked(gitRemoteInfo).mockResolvedValue({ provider: "gitlab" } as never);
     await mount();
+    await setState(snapshot());
     expect(text()).toContain(tw("integration.noPrInfo"));
   });
 
   it("no PR for the branch", async () => {
     await mount();
+    await setState(snapshot());
     expect(ghBranchPr).toHaveBeenCalledWith("/repo", "feat", "open");
     expect(text()).toContain(tw("integration.noPr"));
   });
@@ -589,6 +640,7 @@ describe("IntegrationMode — steps 2 and 3", () => {
       ...Array.from({ length: 7 }, (_, i) => ({ name: `p${i}`, state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" })),
     ]);
     await mount();
+    await setState(snapshot());
     expect(text()).toContain(tw("integration.prOpen", 412));
     const ci = `${twCount(1, "integration.ciFailingOne", "integration.ciFailingOther")}${tw("integration.sepDot")}${twCount(7, "integration.ciPassingOne", "integration.ciPassingOther")}`;
     expect(text()).toContain(ci);
@@ -605,32 +657,264 @@ describe("IntegrationMode — steps 2 and 3", () => {
   it("unmount stops the PR poll", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await mount();
-    expect(ghBranchPr).toHaveBeenCalledTimes(2); // open, then merged
+    await setState(snapshot());
+    expect(ghBranchPr).toHaveBeenCalledTimes(3); // open, merged, then closed
     app!.unmount();
     app = null;
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(ghBranchPr).toHaveBeenCalledTimes(2);
+    expect(ghBranchPr).toHaveBeenCalledTimes(3);
   });
 
   it("hidden stops the poll; shown again reads at once", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await mount();
+    await setState(snapshot());
     await vi.advanceTimersByTimeAsync(60_000);
     await settle();
-    expect(ghBranchPr).toHaveBeenCalledTimes(4); // the 60 s poll ran once
+    expect(ghBranchPr).toHaveBeenCalledTimes(6); // the 60 s poll ran once
     hostProps.shown = false;
     await settle();
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(ghBranchPr).toHaveBeenCalledTimes(4);
+    expect(ghBranchPr).toHaveBeenCalledTimes(6);
     hostProps.shown = true;
     await settle();
-    expect(ghBranchPr).toHaveBeenCalledTimes(6);
+    expect(ghBranchPr).toHaveBeenCalledTimes(9);
+  });
+
+  it("before the state is read the PR is not looked up: an old merged PR never shows as the task's", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, st) =>
+      st === "merged" ? ({ number: 9, url: PR_URL, base: "main", head_ref_oid: "old", merged_at: "x", merge_commit_oid: "m", is_draft: false } as never) : null,
+    );
+    await mount();
+    expect(ghBranchPr).not.toHaveBeenCalled();
+    expect(button(tw("integration.archive"))).toBeUndefined();
+    await setState(snapshot());
+    expect(ghBranchPr).toHaveBeenCalledWith("/repo", "feat", "merged");
+    expect(button(tw("integration.archive"))).toBeUndefined();
+  });
+
+  it("an upstream whose remote branch is gone still looks up the closed PR (\"#N was closed\" stays)", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, st) =>
+      st === "closed" ? ({ number: 5, url: PR_URL, base: "main", head_ref_oid: "old", merged_at: null, merge_commit_oid: null, is_draft: false } as never) : null,
+    );
+    vi.mocked(gitExec).mockImplementation(async (_c, args) =>
+      ({ stdout: args.join(" ") === "config --get branch.feat.remote" ? "origin\n" : "", stderr: "", exitCode: 0 }) as never);
+    await mount();
+    await setState(snapshot({
+      status: { branch: "feat", remote: null, pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: false, staged: [], unstaged: [], untracked: [], conflicted: [] } as never,
+    }));
+    expect(ghBranchPr).toHaveBeenCalledWith("/repo", "feat", "closed");
+    expect(gitExec).toHaveBeenCalledWith("/task", ["config", "--get", "branch.feat.remote"]);
+    expect(text()).toContain(tw("integration.prevClosed", 5));
+  });
+
+  it("Generate reads in the repository, whose AI template applies", async () => {
+    fakes.aiOn = true;
+    await mount();
+    await setState(snapshot({
+      status: { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] } as never,
+    }));
+    button(tw("integration.generate"))!.click();
+    await settle();
+    expect(fakes.generate).toHaveBeenCalledWith("/repo", "feat", "origin/main", { locale: "en" });
   });
 
   it("hidden: no PR lookup", async () => {
     await mount({ shown: false });
     expect(gitRemoteInfo).not.toHaveBeenCalled();
     expect(ghBranchPr).not.toHaveBeenCalled();
+  });
+});
+
+describe("IntegrationMode — push, PR and merge wired", () => {
+  const OPEN_PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+
+  function openPr(state: "open" | "merged" = "open") {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === state ? (OPEN_PR as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+  }
+
+  it("Merge asks first, then merges pinned to the shown head and remembers the method", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset().mockResolvedValue(undefined as never);
+    // The merge re-reads the task: pushed, at the shown head.
+    vi.mocked(getGitStatus).mockReset().mockResolvedValue(GIT_STATUS as never);
+    vi.mocked(gitExec).mockImplementation(async (_c, args) =>
+      ({ stdout: args[0] === "rev-parse" ? "h\n" : "", stderr: "", exitCode: 0 }) as never);
+    confirmAnswer = true;
+    localStorage.clear();
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    const select = host.querySelector("select") as HTMLSelectElement;
+    select.value = "squash";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    button(tw("integration.merge"))!.click();
+    await settle();
+    const confirm = mergeConfirmMessage({ number: 412, base: "main", method: "squash" });
+    expect(confirmAsked).toEqual([expect.objectContaining({ title: confirm.title, message: confirm.message })]);
+    expect(ghMergePr).toHaveBeenCalledWith("/repo", 412, "squash", { matchHeadSha: "h", keepBranch: true });
+    expect(getGitStatus).toHaveBeenCalledWith("/task");
+    expect(gitExec).toHaveBeenCalledWith("/task", ["rev-parse", "--verify", "-q", "HEAD"]);
+    expect(localStorage.getItem("gitwand.integration.mergeMethod:/repo")).toBe("squash");
+    expect(fakes.state!.refresh).toHaveBeenCalled();
+  });
+
+  it("Merge declined: nothing merged", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset();
+    confirmAnswer = false;
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.merge"))!.click();
+    await settle();
+    expect(confirmAsked).toHaveLength(1);
+    expect(ghMergePr).not.toHaveBeenCalled();
+  });
+
+  it("an agent working refuses the merge before asking", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset();
+    confirmAnswer = true;
+    await mount({ agentState: "working" });
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.merge"))!.click();
+    await settle();
+    expect(text()).toContain(tw("integration.mergeAgentWorking"));
+    expect(confirmAsked).toHaveLength(0);
+    expect(ghMergePr).not.toHaveBeenCalled();
+  });
+
+  it("Push with nothing to push after the fetch: says so", async () => {
+    const ahead = { ...GIT_STATUS, ahead: 1 };
+    vi.mocked(getGitStatus).mockReset().mockResolvedValueOnce(ahead as never).mockResolvedValue(GIT_STATUS as never);
+    vi.mocked(gitFetch).mockReset().mockResolvedValue({ success: true, message: "" } as never);
+    vi.mocked(gitPush).mockReset();
+    await mount();
+    await setState(snapshot({ status: ahead as never }));
+    button(tw("integration.push"))!.click();
+    await settle();
+    expect(gitFetch).toHaveBeenCalledWith("/task", undefined, "origin");
+    expect(gitPush).not.toHaveBeenCalled();
+    expect(text()).toContain(tw("integration.stopped.upToDate"));
+  });
+
+  it("no checks read while GitHub says UNSTABLE: no Merge, GitHub's report said with the checks link (D1, I1)", async () => {
+    openPr();
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "UNSTABLE", canMerge: true } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(text()).toContain(tw("integration.block.githubUnstable"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+  });
+
+  it("CI registered after the mode's read: the merge re-reads the checks and refuses (D1)", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset();
+    vi.mocked(getGitStatus).mockReset().mockResolvedValue(GIT_STATUS as never);
+    vi.mocked(gitExec).mockImplementation(async (_c, args) =>
+      ({ stdout: args[0] === "rev-parse" ? "h\n" : "", stderr: "", exitCode: 0 }) as never);
+    confirmAnswer = true;
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(button(tw("integration.merge"))).toBeDefined();
+    vi.mocked(ghPrChecks).mockResolvedValue([{ name: "ci", state: "IN_PROGRESS", conclusion: "", detailsUrl: "" }]);
+    button(tw("integration.merge"))!.click();
+    await settle();
+    expect(ghMergePr).not.toHaveBeenCalled();
+    expect(text()).toContain(tw("integration.block.ciRunning"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+  });
+
+  it("marked ready: no checks yet holds Merge for 20 s, then it shows by itself (m6)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let draft = true;
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...OPEN_PR, is_draft: draft } as never) : null));
+    vi.mocked(ghPrDetail).mockImplementation(async () => ({ state: "OPEN", draft, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true }) as never);
+    vi.mocked(ghPrReady).mockReset().mockImplementation(async () => void (draft = false));
+    vi.mocked(getGitStatus).mockReset().mockResolvedValue(GIT_STATUS as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.ready"))!.click();
+    await settle();
+    expect(text()).toContain(tw("integration.block.checksStarting"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await settle();
+    expect(text()).not.toContain(tw("integration.block.checksStarting"));
+    expect(button(tw("integration.merge"))).toBeDefined();
+  });
+
+  it("marked ready: the PR is read again at the live interval, no checks showing (D1)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...OPEN_PR, is_draft: true } as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: true, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    vi.mocked(ghPrReady).mockReset().mockResolvedValue(undefined as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.ready"))!.click();
+    await settle();
+    expect(ghPrReady).toHaveBeenCalledWith("/repo", 412);
+    const before = vi.mocked(ghPrChecks).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(15_000);
+    await settle();
+    expect(vi.mocked(ghPrChecks).mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("checks unreadable: said so with the checks link, no Merge; Retry reads again and recovers (D2)", async () => {
+    openPr();
+    vi.mocked(ghPrChecks).mockRejectedValue(new Error("HTTP 403"));
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(text()).toContain(tw("integration.ciUnreadable"));
+    expect(text()).toContain(tw("integration.block.ciUnreadable"));
+    expect(text()).not.toContain(tw("integration.block.unknown"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+    expect(host.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`)).toBeTruthy();
+    vi.mocked(ghPrChecks).mockResolvedValue([{ name: "ci", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" }]);
+    button(tw("integration.retry"))!.click();
+    await settle();
+    expect(text()).not.toContain(tw("integration.ciUnreadable"));
+    expect(button(tw("integration.merge"))).toBeDefined();
+  });
+
+  it("merged: Archive the task goes up", async () => {
+    openPr("merged");
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.archive"))!.click();
+    expect(emitted).toEqual([["archive"]]);
+  });
+});
+
+describe("IntegrationMode — the PR follows the local HEAD", () => {
+  const MERGED = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: "2026-12-07T10:00:00Z", merge_commit_oid: "m", is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+
+  it("a new local commit after the merge reads the PR again: the standing is none, with the merged one as previous", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "merged" ? (MERGED as never) : null));
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(button(tw("integration.archive"))).toBeTruthy();
+    const before = vi.mocked(ghBranchPr).mock.calls.length;
+    await setState(snapshot({ status: GIT_STATUS as never }, { headOid: "h2" }));
+    expect(vi.mocked(ghBranchPr).mock.calls.length).toBeGreaterThan(before);
+    expect(button(tw("integration.archive"))).toBeUndefined();
+  });
+
+  it("a local HEAD change while hidden reads nothing; shown again, the PR is read against the new head", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "merged" ? (MERGED as never) : null));
+    await mount({ shown: false });
+    await setState(snapshot({ status: GIT_STATUS as never }, { headOid: "h" }));
+    await setState(snapshot({ status: GIT_STATUS as never }, { headOid: "h2" }));
+    expect(ghBranchPr).not.toHaveBeenCalled();
+    hostProps.shown = true;
+    await settle();
+    expect(ghBranchPr).toHaveBeenCalledWith("/repo", "feat", "merged");
+    // Read against h2: the PR merged at h is no longer the task's.
+    expect(button(tw("integration.archive"))).toBeUndefined();
+    expect(text()).toContain(tw("integration.prevMerged", 412));
   });
 });
 

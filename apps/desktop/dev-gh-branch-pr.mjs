@@ -6,11 +6,12 @@
 // the server.
 
 /** `parse_gh_branch_pr_json`: of `gh pr list --json number,baseRefName,
- *  headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit`, only the PRs whose head repo
- *  owner is `originOwner` (ASCII case-insensitive; an entry with no owner is
- *  dropped — `--head` carries no owner, so a fork's same-named branch would
- *  match). `merged` keeps the newest merged one and never falls back to an
- *  unmerged PR; `open` takes the first. null when there is none. */
+ *  headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit,isDraft`, only the
+ *  PRs whose head repo owner is `originOwner` (ASCII case-insensitive; an
+ *  entry with no owner is dropped — `--head` carries no owner, so a fork's
+ *  same-named branch would match). `merged` keeps the newest merged one and
+ *  never falls back to an unmerged PR; `closed` takes the first one that did
+ *  not merge; `open` takes the first. null when there is none. */
 export function devParseGhBranchPr(stdout, state, originOwner) {
   let v;
   try {
@@ -38,8 +39,10 @@ export function devParseGhBranchPr(stdout, state, originOwner) {
         merged_at: mergedAt,
         url: str(x, "url"),
         merge_commit_oid: mergedAt !== null ? oid : null,
+        is_draft: x.isDraft === true,
       };
     });
+  if (state === "closed") return prs.find((p) => p.merged_at === null) ?? null;
   if (state !== "merged") return prs[0] ?? null;
   // `newest_merged`: RFC 3339 strings order like the instants; `max_by`
   // returns the last of equal maxima.

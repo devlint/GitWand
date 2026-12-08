@@ -7888,6 +7888,7 @@ async function handleRequest(req, res) {
           labels: (pr.labels ?? []).map((l) => l.name),
           reviewers: (pr.requested_reviewers ?? []).map((r) => r.login ?? ""),
           mergeable: pr.mergeable_state ?? "unknown",
+          merge_state_status: (pr.mergeable_state ?? "").toUpperCase(),
           checks_status: "",
           head_sha: pr.head?.sha ?? "",
         });
@@ -9597,25 +9598,48 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/gh-merge-pr  { cwd, number, method }
+    // POST /api/gh-merge-pr  { cwd, number, method, matchHeadSha?, keepBranch? }
     if (url.pathname === "/api/gh-merge-pr" && req.method === "POST") {
       try {
-        const { cwd, number, method } = await readBody(req);
+        const { cwd, number, method, matchHeadSha, keepBranch } = await readBody(req);
         if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
         const prNumber = devPrNumber(number);
         if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
         const mergeFlag = method === "squash" ? "--squash"
           : method === "rebase" ? "--rebase"
           : "--merge";
-        const spawn = await ghMergeSpawn(resolve(cwd), prNumber, ["pr", "merge", String(prNumber), mergeFlag, "--delete-branch"]);
+        if (matchHeadSha != null && (typeof matchHeadSha !== "string" || !/^[0-9a-f]{40}$/.test(matchHeadSha))) {
+          return jsonResponse(req, res, { error: "invalid head sha" }, 400);
+        }
+        const mergeArgs = ["pr", "merge", String(prNumber), mergeFlag];
+        if (matchHeadSha != null) mergeArgs.push("--match-head-commit", matchHeadSha);
+        if (keepBranch !== true) mergeArgs.push("--delete-branch");
+        const spawn = await ghMergeSpawn(resolve(cwd), prNumber, mergeArgs);
         const r = spawnSync(GH, spawn.args, {
           cwd: resolve(cwd),
           env: spawn.env,
           encoding: "utf-8",
         });
         if (r.status !== 0) {
-          const detail = (r.stderr || r.stdout || "").trim() || "gh pr merge failed";
-          return jsonResponse(req, res, { error: detail }, 500);
+          return jsonResponse(req, res, { error: spawnFailureDetail(r, "gh pr merge failed") }, 500);
+        }
+        return jsonResponse(req, res, { ok: true });
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // POST /api/gh-pr-ready  { cwd, number }
+    if (url.pathname === "/api/gh-pr-ready" && req.method === "POST") {
+      try {
+        const { cwd, number } = await readBody(req);
+        if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
+        const prNumber = devPrNumber(number);
+        if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
+        const spawn = await ghMergeSpawn(resolve(cwd), prNumber, ["pr", "ready", String(prNumber)]);
+        const r = spawnSync(GH, spawn.args, { cwd: resolve(cwd), env: spawn.env, encoding: "utf-8" });
+        if (r.status !== 0) {
+          return jsonResponse(req, res, { error: spawnFailureDetail(r, "gh pr ready failed") }, 500);
         }
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
@@ -9770,23 +9794,25 @@ async function handleRequest(req, res) {
 
     // POST /api/gh-branch-pr  { cwd, branch, state }  -> BranchPr | null
     // Mirrors `gh_branch_pr` (commands/gh.rs) on its gh CLI path: the same
-    // argument checks, `gh pr list --head`, then only the PRs whose head repo
-    // belongs to origin's owner (`--head` has no owner), and `merged` never
-    // falls back to an unmerged PR. PRs are listed from the base repo (the
-    // fork parent when origin is a fork), as `gh_base_cmd` does; github.com
-    // origins only, like every dev-server gh route.
+    // argument checks (state `open`, `merged` or `closed`), `gh pr list --head`,
+    // then only the PRs whose head repo belongs to origin's owner (`--head` has
+    // no owner); `merged` never falls back to an unmerged PR, `closed` takes the
+    // first one that did not merge, and each answer carries `is_draft`. PRs
+    // are listed from the base repo (the fork parent when origin is a fork),
+    // as `gh_base_cmd` does; github.com origins only, like every dev-server gh
+    // route.
     if (url.pathname === "/api/gh-branch-pr" && req.method === "POST") {
       const { cwd, branch, state } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       const resolvedCwd = resolve(cwd);
       try {
         if (typeof branch !== "string" || branch.startsWith("-")) throw new Error(`invalid branch name: ${branch}`);
-        if (state !== "open" && state !== "merged") throw new Error(`invalid PR state: ${state}`);
+        if (state !== "open" && state !== "merged" && state !== "closed") throw new Error(`invalid PR state: ${state}`);
         const nwo = getRepoNwo(resolvedCwd);
         const baseNwo = devGhBaseNwo(resolvedCwd);
         const r = spawnSync(GH, [
           "pr", "list", "--state", state, "--head", branch,
-          "--json", "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit",
+          "--json", "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit,isDraft",
           "--limit", "100",
         ], { cwd: resolvedCwd, encoding: "utf-8", env: ghRepoEnv(baseNwo), timeout: 20_000 });
         if (r.error) throw new Error(`Failed to run gh pr list (is GitHub CLI installed?): ${r.error.message}`);
@@ -12504,6 +12530,8 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/gh-pr-count?cwd=<path>&state=<state>`);
   console.log(`    GET  /api/gh-pr-freshness?cwd=<path>`);
   console.log(`    POST /api/gh-create-pr  { cwd, title, body, base?, draft?, reviewers? }`);
+  console.log(`    POST /api/gh-merge-pr  { cwd, number, method, matchHeadSha?, keepBranch? }`);
+  console.log(`    POST /api/gh-pr-ready  { cwd, number }`);
   console.log(`    GET  /api/gh-issue-available?cwd=<path>`);
   console.log(`    GET  /api/gh-issue-targets?cwd=<path>`);
   console.log(`    POST /api/gh-create-issue  { cwd, input }`);

@@ -138,7 +138,8 @@ const on = {
 
 <style scoped>
 .ir { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; flex: 1; }
-.ir__body { display: flex; flex: 1; min-height: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
+/* Bounded: step 1 keeps its own height so steps 2 and 3 follow it; the list and the editor scroll inside. */
+.ir__body { display: flex; flex: none; height: clamp(320px, 60vh, 720px); min-height: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
 .ir__list { display: flex; flex-direction: column; width: 240px; flex-shrink: 0; min-height: 0; border-right: 1px solid var(--color-border); overflow-y: auto; }
 .ir__heading { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--font-size-xs); font-weight: 600; color: var(--color-text-muted); }
 .ir__empty { margin: 0; padding: var(--space-2) var(--space-3); font-size: 12px; color: var(--color-text-muted); }

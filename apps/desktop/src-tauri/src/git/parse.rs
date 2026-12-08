@@ -732,6 +732,7 @@ pub(crate) fn gh_pr_detail_raw_to_detail(r: GhPrDetailRaw) -> PullRequestDetail 
         labels,
         reviewers,
         mergeable: r.mergeable.unwrap_or_default(),
+        merge_state_status: r.merge_state_status.unwrap_or_default().to_uppercase(),
         checks_status,
         // Filled in by the caller (gh_pr_detail) via a `gh repo view`
         // viewerPermission lookup — `gh pr view` doesn't carry it.

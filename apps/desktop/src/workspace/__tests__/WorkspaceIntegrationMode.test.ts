@@ -43,7 +43,7 @@ vi.mock("../IntegrationMode.vue", async () => {
         watcher: { type: Object, default: null },
         agentState: { type: String, default: null },
       },
-      emits: ["show-files", "open-in-editor"],
+      emits: ["show-files", "open-in-editor", "archive"],
       setup(props, { expose, emit }) {
         fakeIntegration.mounts.push(props.taskPath);
         fakeIntegration.props[props.taskPath] = props;
@@ -57,6 +57,7 @@ vi.mock("../IntegrationMode.vue", async () => {
           }, [
             h("button", { class: "im-stub__files", onClick: () => emit("show-files") }),
             h("button", { class: "im-stub__open", onClick: () => emit("open-in-editor", "src/conflict.ts") }),
+            h("button", { class: "im-stub__archive", onClick: () => emit("archive") }),
           ]);
       },
     }),
@@ -85,8 +86,10 @@ import { useTasks } from "../useTasks";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, simulateChunkForTab } from "../../composables/useTerminalSessions";
 import { openInEditor, watchRepoStart } from "../../utils/backend";
+import { worktreeAgentLock } from "../../utils/backend-tasks";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
+import { t } from "../../composables/useI18n";
 
 useShellHarness();
 beforeEach(() => {
@@ -99,6 +102,9 @@ beforeEach(() => {
 const MODES_SHOWN: Mode[] = ["session", "files", "integration"];
 const selectedMode = () => MODES_SHOWN.find((m) => radio(m).getAttribute("aria-checked") === "true");
 const stubs = () => [...container.querySelectorAll<HTMLElement>(".im-stub")];
+/** The worktree removal dialog the archive opens, for X ("fix"). */
+const removeDialog = () =>
+  document.querySelector<HTMLElement>(`[role=alertdialog][aria-label="${t("worktree.removeTitle", "fix")}"]`);
 const stubShown = (path: string) => container.querySelector<HTMLElement>(`.im-stub[data-scope="${path}"]`)?.dataset.shown;
 
 describe("WorkspaceShell — Integration mode", () => {
@@ -293,6 +299,20 @@ describe("WorkspaceShell — Integration mode", () => {
     container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__open`)!.click();
     await settle();
     expect(openInEditor).toHaveBeenCalledWith(X, "src/conflict.ts", "nvim");
+  });
+
+  it("archive from Integration runs the archiver for that task", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__archive`)!.click();
+    await settle();
+    // X is an owned task: the archiver lifts its agent lock before the removal dialog.
+    expect(worktreeAgentLock).toHaveBeenCalledWith("/r1", X, false);
+    expect(worktreeAgentLock).toHaveBeenCalledTimes(1);
+    // ...and the removal it started is that task's: the dialog names its worktree.
+    await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
   });
 
   it("a task leaving the list unmounts its IntegrationMode", async () => {

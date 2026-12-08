@@ -19,7 +19,23 @@ describe("devParseGhBranchPr", () => {
       merged_at: "2026-11-20T00:00:00Z",
       url: "u2",
       merge_commit_oid: null,
+      is_draft: false,
     });
+  });
+
+  it("reads isDraft, absent is false", () => {
+    const d = `[{"number":1,"baseRefName":"m","headRefOid":"a","mergedAt":null,"url":"u","headRepositoryOwner":{"login":"o"},"isDraft":true}]`;
+    expect(devParseGhBranchPr(d, "open", "o").is_draft).toBe(true);
+    const n = `[{"number":1,"baseRefName":"m","headRefOid":"a","mergedAt":null,"url":"u","headRepositoryOwner":{"login":"o"}}]`;
+    expect(devParseGhBranchPr(n, "open", "o").is_draft).toBe(false);
+  });
+
+  it("closed skips merged entries", () => {
+    const s = `[{"number":5,"baseRefName":"m","headRefOid":"a","mergedAt":"2026-11-20T00:00:00Z","url":"u5","headRepositoryOwner":{"login":"o"}},
+                {"number":4,"baseRefName":"m","headRefOid":"b","mergedAt":null,"url":"u4","headRepositoryOwner":{"login":"o"}}]`;
+    expect(devParseGhBranchPr(s, "closed", "o").number).toBe(4);
+    const onlyMerged = `[{"number":5,"baseRefName":"m","headRefOid":"a","mergedAt":"2026-11-20T00:00:00Z","url":"u5","headRepositoryOwner":{"login":"o"}}]`;
+    expect(devParseGhBranchPr(onlyMerged, "closed", "o")).toBe(null);
   });
 
   it("a merged PR carries its merge commit, an open one none (I-2)", () => {

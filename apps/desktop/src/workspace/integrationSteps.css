@@ -1,0 +1,24 @@
+/*
+ * The Integration mode's step layout (v4): one column of numbered steps, their
+ * lines, alerts and links. Shared by IntegrationMode (step 1) and its step
+ * components IntegrationPublish (step 2) and IntegrationMerge (step 3), which
+ * import it; the `im__` prefix keeps these unscoped rules to the mode.
+ */
+.im { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; height: 100%; padding: var(--space-3) var(--space-4); gap: var(--space-3); background: var(--color-bg); overflow-y: auto; }
+.im__head { display: flex; justify-content: flex-end; font-size: 12px; color: var(--color-text-muted); }
+.im__target { font-family: var(--font-mono); }
+.im__step { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
+.im__step-head { display: flex; align-items: baseline; gap: var(--space-2); }
+.im__num { width: 1.5em; flex-shrink: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.im__title { margin: 0; font-size: var(--font-size-sm, 13px); font-weight: 600; color: var(--color-text); }
+.im__value { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--color-text-muted); }
+.im__step-body { display: flex; flex-direction: column; gap: var(--space-2); padding-left: calc(1.5em + var(--space-2)); min-height: 0; flex: 1; }
+.im__line { margin: 0; font-size: 12px; color: var(--color-text); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.im__subhead { font-weight: 600; }
+.im__subhead:focus-visible, .im__status:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.im__status { display: flex; flex-direction: column; gap: var(--space-2); }
+.im__muted { margin: 0; font-size: 12px; color: var(--color-text-muted); }
+.im__alert { margin: 0; font-size: 12px; color: var(--color-danger); }
+.im__fail { color: var(--color-danger); }
+.im__link { padding: 0 var(--space-1); background: transparent; color: var(--color-accent); border-radius: var(--radius-sm); }
+.im__link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }

@@ -3,6 +3,8 @@
 
 import type { TerminalTab } from "../composables/useTerminalSessions";
 import type { RepoOperationState, GitStatus } from "../utils/backend";
+import type { WorkspaceKey } from "../locales/workspace/en";
+import { tw } from "../utils/workspaceStrings";
 
 export type AgentState = "working" | "unknown" | null;
 
@@ -69,4 +71,42 @@ export function updateRefusal(i: {
   if (i.agent === "unknown" && !i.anyway) return { kind: "agent-unknown" };
   if (i.dirty) return { kind: "dirty" };
   return null;
+}
+
+type PublishRefusalInput = {
+  state: RepoOperationState["state"];
+  detached: boolean;
+  agent: AgentState;
+  anyway: boolean;
+};
+
+/** Same order as `updateRefusal`, without uncommitted changes: a push sends commits only. */
+export function pushRefusal(i: PublishRefusalInput): Refusal | null {
+  return updateRefusal({ ...i, dirty: false });
+}
+
+/** Merging the PR changes the remote, not the working tree: the same rule as a push. */
+export function mergeRefusal(i: PublishRefusalInput): Refusal | null {
+  return updateRefusal({ ...i, dirty: false });
+}
+
+/**
+ * The sentence a refusal shows. An agent working names the action through `agentKey`
+ * (update, push, merge); an agent whose state is unknown is not said to be working (its
+ * "… anyway" button names the action); the others say the same whatever was refused. Null: "".
+ */
+export function refusalSentence(r: Refusal | null, agentKey: WorkspaceKey): string {
+  if (!r) return "";
+  switch (r.kind) {
+    case "agent-working":
+      return tw(agentKey);
+    case "agent-unknown":
+      return tw("integration.agentUnknown");
+    case "dirty":
+      return tw("integration.dirty");
+    case "detached":
+      return tw("integration.detached");
+    case "operation":
+      return tw("integration.otherOp", tw(`integration.op.${r.op}`));
+  }
 }

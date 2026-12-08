@@ -120,7 +120,7 @@ export async function glGetMr(cwd: string, iid: number): Promise<PullRequestDeta
     url: raw.url, additions: raw.additions, deletions: raw.deletions,
     changedFiles: raw.changed_files, comments: raw.comments,
     reviewComments: raw.review_comments, labels: raw.labels, reviewers: raw.reviewers,
-    mergeable: raw.mergeable, checksStatus: raw.checks_status,
+    mergeable: raw.mergeable, mergeStateStatus: "", checksStatus: raw.checks_status,
     canMerge: raw.can_merge ?? null, headSha: raw.head_sha ?? "",
     autoMerge: raw.autoMerge ?? CLOSED_AUTO_MERGE,
     autoMergeSupport: raw.autoMergeSupport ?? UNSUPPORTED_AUTO_MERGE,
