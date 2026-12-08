@@ -385,6 +385,7 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.taskError": "Não foi possível ler o worktree desta tarefa.",
   "rail.palette": "Pesquisar",
   "rail.paletteTip": "Pesquisar ({0})",
+  "rail.withShortcut": "{0} ({1})",
   "palette.newTask": "Nova tarefa…",
   "palette.openRepo": "Abrir repositório…",
   "palette.backToClassic": "Voltar à interface clássica",
@@ -393,6 +394,8 @@ const dict: Record<WorkspaceKey, string> = {
   "notice.open": "Abrir",
   "worktreeRemove.noTask": "{0} não é uma tarefa do espaço de trabalho: não pode ser arquivada daqui.",
   "worktreeRemove.main": "O checkout principal não é uma tarefa que possa ser arquivada.",
+  "archive.noRecord": "{0} não pode ser arquivada agora: a lista de tarefas do repositório não pôde ser lida.",
+  "archive.busy": "Já há um arquivamento em andamento: tente novamente quando ele terminar.",
 };
 
 export default dict;

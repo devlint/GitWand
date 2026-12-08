@@ -385,14 +385,17 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.taskError": "Le worktree de cette tâche n'a pas pu être lu.",
   "rail.palette": "Rechercher",
   "rail.paletteTip": "Rechercher ({0})",
+  "rail.withShortcut": "{0} ({1})",
   "palette.newTask": "Nouvelle tâche…",
   "palette.openRepo": "Ouvrir un dépôt…",
   "palette.backToClassic": "Revenir à l'interface classique",
-  "palette.toggleTheme": "Basculer thème clair / sombre",
+  "palette.toggleTheme": "Basculer entre thème clair et sombre",
   "notice.issueCreated": "Issue #{0} créée",
   "notice.open": "Ouvrir",
   "worktreeRemove.noTask": "{0} n'est pas une tâche de l'espace de travail : elle ne peut pas être archivée d'ici.",
   "worktreeRemove.main": "Le checkout principal n'est pas une tâche à archiver.",
+  "archive.noRecord": "{0} ne peut pas être archivée pour l'instant : la liste des tâches de son dépôt n'a pas pu être lue.",
+  "archive.busy": "Un archivage est déjà en cours : réessayez une fois qu'il est terminé.",
 };
 
 export default dict;

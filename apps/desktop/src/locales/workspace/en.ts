@@ -392,6 +392,7 @@ const en = {
   "rail.taskError": "This task's worktree could not be read.",
   "rail.palette": "Search",
   "rail.paletteTip": "Search ({0})",
+  "rail.withShortcut": "{0} ({1})",
   "palette.newTask": "New task…",
   "palette.openRepo": "Open repository…",
   "palette.backToClassic": "Back to the classic interface",
@@ -400,6 +401,8 @@ const en = {
   "notice.open": "Open",
   "worktreeRemove.noTask": "{0} is not a task of the workspace: it cannot be archived from here.",
   "worktreeRemove.main": "The main checkout is not a task to archive.",
+  "archive.noRecord": "{0} cannot be archived now: the task list of its repository could not be read.",
+  "archive.busy": "An archive is already under way: try again once it is done.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

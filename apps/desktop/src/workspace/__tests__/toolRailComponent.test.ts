@@ -45,16 +45,40 @@ describe("ToolRail", () => {
     expect(events).toEqual([["run", "tags"]]);
   });
 
-  it("disabled with a reason when the task has an error", () => {
-    const b = mount({ disabledReason: "worktree unreadable", issueAvailable: true, releaseNotesAvailable: true });
+  it("disabled with a reason when the task has an error: focusable, announced, not actionable", () => {
+    const events: Array<[string, ...unknown[]]> = [];
+    const b = mount({ disabledReason: "worktree unreadable", issueAvailable: true, releaseNotesAvailable: true }, events);
     const actions = b.slice(0, -1);
     expect(actions).toHaveLength(6);
     for (const el of actions) {
-      expect(el.disabled).toBe(true);
+      // Not the `disabled` attribute: a disabled button takes no hover nor focus, its reason would be unreachable.
+      expect(el.disabled).toBe(false);
+      expect(el.getAttribute("aria-disabled")).toBe("true");
       expect(String(tooltips.get(el))).toContain("worktree unreadable");
       expect(String(tooltips.get(el))).toContain("L-");
+      expect(el.getAttribute("aria-label")).toMatch(/^L-.+: worktree unreadable$/);
+      el.click();
     }
-    expect(b[b.length - 1].disabled).toBe(false);
+    expect(events).toEqual([]);
+    const search = b[b.length - 1];
+    expect(search.getAttribute("aria-disabled")).toBeNull();
+    search.click();
+    expect(events).toEqual([["palette"]]);
+  });
+
+  it("an enabled action's aria-label is its name alone", () => {
+    const b = mount(open);
+    expect(b[0].getAttribute("aria-label")).toBe("L-stash");
+    expect(b[0].getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("the issue button's tooltip shows its shortcut", () => {
+    const b = mount(open);
+    const issue = b[4];
+    expect(issue.getAttribute("aria-label")).toBe("L-issue");
+    expect(String(tooltips.get(issue))).toContain("L-issue");
+    expect(String(tooltips.get(issue))).toContain(IS_MAC ? "⌘⇧I" : "Ctrl+Alt+I");
+    expect(String(tooltips.get(b[0]))).toBe("L-stash");
   });
 
   it("arrow keys move focus, one tab stop", async () => {
@@ -93,19 +117,27 @@ describe("ToolRail", () => {
     b.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
   const stops = (b: HTMLButtonElement[]) => b.filter((el) => el.tabIndex === 0);
 
-  it("when every action is disabled, search holds the only tab stop and keys never move it to a disabled button", () => {
+  it("disabled actions stay in the arrow-key order (APG toolbar), one tab stop", async () => {
     const b = mount({ disabledReason: "no", issueAvailable: true, releaseNotesAvailable: true });
     const search = b[b.length - 1];
     expect(stops(b)).toEqual([search]);
-    search.focus();
-    for (const k of ["ArrowUp", "Home", "ArrowDown", "End"]) {
-      key(search, k);
-      expect(stops(b)).toEqual([search]);
-      expect(document.activeElement).toBe(search);
-    }
+    b[0].focus();
+    key(b[0], "ArrowDown");
+    expect(document.activeElement).toBe(b[1]);
+    key(b[1], "End");
+    expect(document.activeElement).toBe(search);
+    key(search, "ArrowDown");
+    expect(document.activeElement).toBe(b[0]);
+    key(b[0], "ArrowUp");
+    expect(document.activeElement).toBe(search);
+    key(search, "ArrowUp");
+    expect(document.activeElement).toBe(b[5]);
+    await nextTick();
+    // The tab stop follows the focus onto a disabled action: it is reachable.
+    expect(stops(b)).toEqual([b[5]]);
   });
 
-  it("keeps exactly one enabled tab stop when the list shrinks under the stop", async () => {
+  it("keeps exactly one tab stop when the list shrinks under the stop", async () => {
     const b = mount(open);
     b[b.length - 1].focus();
     key(b[b.length - 1], "End");
@@ -114,6 +146,5 @@ describe("ToolRail", () => {
     const now = Array.from(document.querySelectorAll("button"));
     expect(now).toHaveLength(6);
     expect(stops(now)).toHaveLength(1);
-    expect(stops(now)[0].disabled).toBe(false);
   });
 });

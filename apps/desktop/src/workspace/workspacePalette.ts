@@ -25,23 +25,27 @@ const OTHER: readonly { id: WsPaletteId; icon: ToolIconName }[] = [
 /**
  * Rail actions first (only when they can run, "issue" only when available),
  * then the modes (only with a task), then the rest. New task needs a
- * repository to create it in (`hasRepo`, true when not given): a row that
- * does nothing is not shown.
+ * repository to create it in (`hasRepo`): a row that does nothing is not
+ * shown. The new issue row shows its chord (`issueHint`), as v3's does.
  */
 export function workspacePaletteActions(ctx: {
   rail: RailState;
   hasTask: boolean;
-  hasRepo?: boolean;
+  hasRepo: boolean;
+  issueHint?: string;
   label(id: WsPaletteId): string;
 }): PaletteAction[] {
   const out: PaletteAction[] = [];
-  const add = (id: WsPaletteId, icon: ToolIconName) => out.push({ id, label: ctx.label(id), icon });
+  const add = (id: WsPaletteId, icon: ToolIconName) => {
+    const hint = id === "rail:issue" ? ctx.issueHint : undefined;
+    out.push(hint ? { id, label: ctx.label(id), hint, icon } : { id, label: ctx.label(id), icon });
+  };
   if (ctx.hasTask && ctx.rail.disabledReason === null) {
     for (const a of visibleRailActions(ctx.rail)) add(`rail:${a}`, RAIL_ICON[a]);
   }
   if (ctx.hasTask) for (const m of MODES) add(`mode:${m}`, m);
   for (const o of OTHER) {
-    if (o.id === "new-task" && ctx.hasRepo === false) continue;
+    if (o.id === "new-task" && !ctx.hasRepo) continue;
     add(o.id, o.icon);
   }
   return out;

@@ -55,4 +55,47 @@ describe("useWorkspaceNotices", () => {
     scope.stop();
     expect(clear).toHaveBeenCalledTimes(1);
   });
+
+  it("pause holds a notice past its time; resume gives it the full time again", () => {
+    const { notices, push, pause, resume } = useWorkspaceNotices();
+    push({ text: "a" });
+    const id = notices.value[0].id;
+    vi.advanceTimersByTime(NOTICE_MS - 100);
+    pause(id);
+    vi.advanceTimersByTime(NOTICE_MS * 3);
+    expect(notices.value).toHaveLength(1);
+    resume(id);
+    vi.advanceTimersByTime(NOTICE_MS - 1);
+    expect(notices.value).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(notices.value).toHaveLength(0);
+  });
+
+  it("hover and focus hold it together: it goes only once both are gone", () => {
+    const { notices, push, pause, resume } = useWorkspaceNotices();
+    push({ text: "a" });
+    const id = notices.value[0].id;
+    pause(id); // hover
+    pause(id); // focus
+    resume(id); // the pointer leaves, the focus stays
+    vi.advanceTimersByTime(NOTICE_MS * 2);
+    expect(notices.value).toHaveLength(1);
+    resume(id);
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(notices.value).toHaveLength(0);
+  });
+
+  it("an extra resume, or one for a closed notice, does nothing", () => {
+    const set = vi.fn((fn: () => void, ms: number) => setTimeout(fn, ms));
+    const { notices, push, resume, dismiss } = useWorkspaceNotices({ set, clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) });
+    push({ text: "a" });
+    const id = notices.value[0].id;
+    resume(id);
+    expect(set).toHaveBeenCalledTimes(1);
+    dismiss(id);
+    resume(id);
+    expect(set).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(notices.value).toHaveLength(0);
+  });
 });

@@ -8,7 +8,7 @@ const ready: RailState = { disabledReason: null, issueAvailable: true, releaseNo
 
 describe("workspacePaletteActions", () => {
   it("rail actions first, with their icons", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, label });
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
     expect(list.slice(0, 6).map((a) => a.id)).toEqual([
       "rail:stash", "rail:tags", "rail:worktrees", "rail:submodules", "rail:issue", "rail:release-notes",
     ]);
@@ -21,20 +21,26 @@ describe("workspacePaletteActions", () => {
   });
 
   it("no rail or mode entries without a task", () => {
-    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false, releaseNotesAvailable: false }, hasTask: false, label });
+    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false, releaseNotesAvailable: false }, hasTask: false, hasRepo: true, label });
     expect(list.map((a) => a.id)).toEqual(["new-task", "open-repo", "settings", "back-to-classic", "toggle-theme"]);
   });
 
   it("keeps the modes but not the rail when the task's worktree cannot be read", () => {
-    const list = workspacePaletteActions({ rail: { disabledReason: "unreadable", issueAvailable: true, releaseNotesAvailable: true }, hasTask: true, label });
+    const list = workspacePaletteActions({ rail: { disabledReason: "unreadable", issueAvailable: true, releaseNotesAvailable: true }, hasTask: true, hasRepo: true, label });
     expect(list.some((a) => a.id.startsWith("rail:"))).toBe(false);
     expect(list.filter((a) => a.id.startsWith("mode:"))).toHaveLength(3);
   });
 
   it("issue left out when unavailable", () => {
-    const list = workspacePaletteActions({ rail: { ...ready, issueAvailable: false }, hasTask: true, label });
+    const list = workspacePaletteActions({ rail: { ...ready, issueAvailable: false }, hasTask: true, hasRepo: true, label });
     expect(list.some((a) => a.id === "rail:issue")).toBe(false);
     expect(list.filter((a) => a.id.startsWith("rail:"))).toHaveLength(5);
+  });
+
+  it("the new issue row shows its chord, the others no hint", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, issueHint: "⌘⇧I", label });
+    expect(list.find((a) => a.id === "rail:issue")?.hint).toBe("⌘⇧I");
+    expect(list.filter((a) => a.hint !== undefined).map((a) => a.id)).toEqual(["rail:issue"]);
   });
 
   it("release notes left out without an AI provider", () => {
@@ -50,7 +56,7 @@ describe("workspacePaletteActions", () => {
   });
 
   it("every entry has an icon", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, label });
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
     expect(list).toHaveLength(14);
     for (const a of list) {
       expect(a.icon, a.id).toBeDefined();

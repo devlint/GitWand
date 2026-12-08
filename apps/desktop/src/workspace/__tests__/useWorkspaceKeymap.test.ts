@@ -275,7 +275,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn(), palette: vi.fn(), newIssue: vi.fn() };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn(), palette: vi.fn(), newIssue: vi.fn(), busy: vi.fn(() => false) };
 
   function mount() {
     host = document.createElement("div");
@@ -315,6 +315,7 @@ describe("useWorkspaceKeymap", () => {
     handlers.reload.mockReset();
     handlers.palette.mockReset();
     handlers.newIssue.mockReset();
+    handlers.busy.mockReset().mockReturnValue(false);
   });
 
   it("catches a task shortcut and stops it before the target's own listener", () => {
@@ -513,5 +514,17 @@ describe("useWorkspaceKeymap", () => {
     child.dispatchEvent(new KeyboardEvent("keydown", issueKey()));
     expect(handlers.palette).not.toHaveBeenCalled();
     expect(handlers.newIssue).not.toHaveBeenCalled();
+  });
+
+  it("not while a dialog is open whose lazy chunk has not rendered yet (busy)", () => {
+    const child = mount();
+    handlers.busy.mockReturnValue(true);
+    child.dispatchEvent(new KeyboardEvent("keydown", paletteKey()));
+    child.dispatchEvent(new KeyboardEvent("keydown", issueKey()));
+    expect(handlers.palette).not.toHaveBeenCalled();
+    expect(handlers.newIssue).not.toHaveBeenCalled();
+    handlers.busy.mockReturnValue(false);
+    child.dispatchEvent(new KeyboardEvent("keydown", paletteKey()));
+    expect(handlers.palette).toHaveBeenCalledTimes(1);
   });
 });

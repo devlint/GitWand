@@ -385,6 +385,7 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.taskError": "无法读取此任务的工作树。",
   "rail.palette": "搜索",
   "rail.paletteTip": "搜索（{0}）",
+  "rail.withShortcut": "{0}（{1}）",
   "palette.newTask": "新建任务…",
   "palette.openRepo": "打开仓库…",
   "palette.backToClassic": "返回经典界面",
@@ -393,6 +394,8 @@ const dict: Record<WorkspaceKey, string> = {
   "notice.open": "打开",
   "worktreeRemove.noTask": "{0} 不是工作区中的任务：无法在此归档。",
   "worktreeRemove.main": "主检出不是可归档的任务。",
+  "archive.noRecord": "暂时无法归档 {0}：无法读取其仓库的任务列表。",
+  "archive.busy": "已有归档正在进行：请在其完成后重试。",
 };
 
 export default dict;

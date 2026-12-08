@@ -44,7 +44,7 @@ import {
 } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
-import { platformName } from "../utils/platform";
+import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
 import { tw, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
@@ -86,7 +86,7 @@ import ToolWindows from "./ToolWindows.vue";
 import type { RailAction, RailState } from "./toolRail";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
-import { CREATE_ISSUE_KEY, useCreateIssue } from "../composables/useCreateIssue";
+import { CREATE_ISSUE_KEY, newIssueShortcutLabel, useCreateIssue } from "../composables/useCreateIssue";
 import { githubProvider } from "../composables/forge/useForge";
 import { useTheme } from "../composables/useTheme";
 import { useAIProvider } from "../composables/useAIProvider";
@@ -203,6 +203,24 @@ const discarding = new Set<string>();
  * worktree was removed from outside): there is nowhere left to save, so the
  * warning offers the paths.
  */
+/**
+ * A dialog of the shell is open, by its state: true before its lazy chunk has
+ * rendered (when `dialogOpen()`, which reads the DOM, cannot see it yet).
+ */
+function shellDialogOpen(): boolean {
+  return (
+    pendingConfirm.value !== null ||
+    removal.value !== null ||
+    newTask.repoPath.value !== null ||
+    hookTrust.pending.value !== null ||
+    showSettings.value ||
+    pendingUpdate.value !== null ||
+    showFolderPicker.value ||
+    showPalette.value ||
+    toolWindows.open.value !== null ||
+    createIssue.isOpen.value
+  );
+}
 async function reportLostUnsaved(taskPath: string, name: string, files: string[]) {
   const message = tw("unsaved.goneMessage", name, "\n" + files.join("\n"));
   // A question or dialog the user has open is theirs: opening this one would
@@ -210,16 +228,7 @@ async function reportLostUnsaved(taskPath: string, name: string, files: string[]
   // would close both a removal / new-task / trust dialog and this warning. Then
   // the error line carries the paths alone.
   // An async dialog whose chunk has not rendered yet is not in the DOM: ask the state too.
-  if (
-    pendingConfirm.value !== null ||
-    removal.value ||
-    newTask.repoPath.value !== null ||
-    hookTrust.pending.value ||
-    showSettings.value ||
-    pendingUpdate.value ||
-    showFolderPicker.value ||
-    dialogOpen()
-  ) {
+  if (shellDialogOpen() || dialogOpen()) {
     reportError(message);
     return;
   }
@@ -380,7 +389,14 @@ function dismissError(text: string) {
 setTasksReport(reportError);
 onBeforeUnmount(() => setTasksReport(null));
 /** Informational lines beside the errors (an issue created), each gone after 8 s. */
-const { notices, push: pushNotice, dismiss: dismissNotice } = useWorkspaceNotices();
+const { notices, push: pushNotice, dismiss: dismissNotice, pause: pauseNotice, resume: resumeNotice } = useWorkspaceNotices();
+/** The focus entering or leaving a notice (not moving inside it) holds or releases it. */
+function onNoticeFocus(e: FocusEvent, id: number, entering: boolean): void {
+  const box = e.currentTarget as HTMLElement;
+  if (e.relatedTarget instanceof Node && box.contains(e.relatedTarget)) return;
+  if (entering) pauseNotice(id);
+  else resumeNotice(id);
+}
 const errorText = (err: unknown) => (err as { message?: string })?.message ?? String(err);
 const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   claude: () => t("terminal.menuClaude"),
@@ -668,6 +684,7 @@ useWorkspaceKeymap({
   newIssue: () => {
     if (railState.value.disabledReason === null && createIssue.available.value) void createIssue.openFromShortcut();
   },
+  busy: shellDialogOpen,
 });
 
 onMounted(() => {
@@ -964,11 +981,24 @@ const createIssue = useCreateIssue({
     pushNotice({ text: tw("notice.issueCreated", issue.number), link: { label: tw("notice.open"), url: issue.url } }),
 });
 provide(CREATE_ISSUE_KEY, createIssue);
-watch(issueCwd, () => {
-  // The previous task's answer must not show the button for this one.
-  createIssue.forgetAvailability();
-  void createIssue.refreshAvailability();
-}, { immediate: true });
+// Asked again only when the repository or the worktree's readability changes:
+// switching between two tasks of one repository keeps the answer (no flicker).
+watch(
+  [() => selected.value?.repoPath ?? null, () => (selected.value ? selected.value.error === null : null)],
+  () => {
+    // The previous repository's answer must not show the button for this one.
+    createIssue.forgetAvailability();
+    void createIssue.refreshAvailability();
+  },
+  { immediate: true },
+);
+// A `gh auth login` done meanwhile can make issues possible: asked again when
+// the window comes back, as v3 does.
+const onIssueVisibility = () => {
+  if (document.visibilityState === "visible") void createIssue.refreshAvailability();
+};
+onMounted(() => document.addEventListener("visibilitychange", onIssueVisibility));
+onBeforeUnmount(() => document.removeEventListener("visibilitychange", onIssueVisibility));
 /**
  * Release notes are written by the AI provider: offered only when one is set
  * up, as v3's header does. Read again when Settings closes (the provider's
@@ -1061,8 +1091,14 @@ function onRail(action: RailAction): void {
 const showPalette = ref(false);
 const { toggle: toggleTheme } = useTheme();
 function paletteLabel(id: WsPaletteId): string {
-  if (id.startsWith("rail:")) return railLabel(id.slice(5) as RailAction);
   switch (id) {
+    case "rail:stash":
+    case "rail:tags":
+    case "rail:worktrees":
+    case "rail:submodules":
+    case "rail:issue":
+    case "rail:release-notes":
+      return railLabel(id.slice(5) as RailAction);
     case "mode:session": return tw(MODE_LABEL.session);
     case "mode:files": return tw(MODE_LABEL.files);
     case "mode:integration": return tw(MODE_LABEL.integration);
@@ -1070,13 +1106,23 @@ function paletteLabel(id: WsPaletteId): string {
     case "open-repo": return tw("palette.openRepo");
     case "settings": return tw("settings");
     case "back-to-classic": return tw("palette.backToClassic");
-    default: return tw("palette.toggleTheme");
+    case "toggle-theme": return tw("palette.toggleTheme");
+    default: {
+      const unknown: never = id;
+      return unknown;
+    }
   }
 }
 /** The repository a new task goes in: the selected task's, else the first listed. */
 const newTaskRepo = computed(() => selected.value?.repoPath ?? groups.value[0]?.repoPath ?? null);
 const paletteActions = computed(() =>
-  workspacePaletteActions({ rail: railState.value, hasTask: selected.value != null, hasRepo: newTaskRepo.value !== null, label: paletteLabel }),
+  workspacePaletteActions({
+    rail: railState.value,
+    hasTask: selected.value != null,
+    hasRepo: newTaskRepo.value !== null,
+    issueHint: newIssueShortcutLabel(IS_MAC),
+    label: paletteLabel,
+  }),
 );
 function onPaletteAction(id: string): void {
   routeWorkspacePaletteAction(id, {
@@ -1336,14 +1382,25 @@ async function backToClassic() {
         </button>
       </div>
 
-      <div v-for="n in notices" :key="n.id" class="ws-error ws-notice" role="status">
-        <span class="ws-error__text">{{ n.text }}</span>
-        <button v-if="n.link" type="button" class="btn btn--secondary btn--sm" @click="openExternalUrl(n.link.url)">{{ n.link.label }}</button>
-        <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissNotice(n.id)">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
+      <!-- One live region, always there: a region inserted with its text is not announced. -->
+      <div class="ws-notices" role="status" aria-live="polite">
+        <div
+          v-for="n in notices"
+          :key="n.id"
+          class="ws-error ws-notice"
+          @mouseenter="pauseNotice(n.id)"
+          @mouseleave="resumeNotice(n.id)"
+          @focusin="(e: FocusEvent) => onNoticeFocus(e, n.id, true)"
+          @focusout="(e: FocusEvent) => onNoticeFocus(e, n.id, false)"
+        >
+          <span class="ws-error__text">{{ n.text }}</span>
+          <button v-if="n.link" type="button" class="btn btn--secondary btn--sm" @click="openExternalUrl(n.link.url)">{{ n.link.label }}</button>
+          <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissNotice(n.id)">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div v-if="noRepo" class="ws-centre__empty ws-centre__norepo">
@@ -1604,6 +1661,12 @@ async function backToClassic() {
 .ws-error__text:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+/* The notices' live region: a column of lines, nothing when empty. */
+.ws-notices {
+  display: flex;
+  flex-direction: column;
+  flex: none;
 }
 /* The informational variant: same line, the accent's soft tint instead of the danger's. */
 .ws-notice {

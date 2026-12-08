@@ -35,6 +35,7 @@ describe("useWorkspaceKeymap reload chord", () => {
     reload: vi.fn(),
     palette: vi.fn(),
     newIssue: vi.fn(),
+    busy: vi.fn(() => false),
   };
 
   function mount() {

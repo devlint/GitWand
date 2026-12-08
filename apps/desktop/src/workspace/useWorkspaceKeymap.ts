@@ -195,6 +195,12 @@ export function useWorkspaceKeymap(handlers: {
   palette(): void;
   /** Cmd+Shift+I (Ctrl+Alt+I outside a terminal): a new issue, when the task's repository takes one. */
   newIssue(): void;
+  /**
+   * A dialog of the shell is open by its state, its lazy chunk perhaps not
+   * rendered yet (so `dialogOpen()` cannot see it): the palette and the new
+   * issue do not open over it.
+   */
+  busy(): boolean;
 }): void {
   const { terminalFocused } = useTerminalSessions();
 
@@ -223,13 +229,13 @@ export function useWorkspaceKeymap(handlers: {
     if (resolvePaletteShortcut(e, IS_MAC, terminalFocused.value)) {
       e.preventDefault();
       e.stopPropagation();
-      handlers.palette();
+      if (!handlers.busy()) handlers.palette();
       return;
     }
     if (isNewIssueShortcut(e, IS_MAC) && (IS_MAC || !terminalFocused.value)) {
       e.preventDefault();
       e.stopPropagation();
-      handlers.newIssue();
+      if (!handlers.busy()) handlers.newIssue();
       return;
     }
     // Before the terminal shortcuts: Ctrl+Cmd+1 also reads as Cmd+1 there.
