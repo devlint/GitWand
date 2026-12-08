@@ -520,10 +520,15 @@ export async function ghMergePr(
     await tauriInvoke("gh_merge_pr", { cwd, number, method, ...opts });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-merge-pr`, {
+  await devPostChecked("gh-merge-pr", { cwd, number, method, ...opts });
+}
+
+/** Dev-server POST whose JSON reply carries an `error` string on failure. */
+async function devPostChecked(route: string, body: unknown): Promise<void> {
+  const resp = await devFetch(`${DEV_SERVER}/api/${route}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number, method, ...opts }),
+    body: JSON.stringify(body),
   });
   const data = await resp.json();
   if (data.error) throw new Error(data.error);
@@ -550,13 +555,7 @@ export async function ghEnableAutoMerge(
     await tauriInvoke("gh_enable_auto_merge", { cwd, number, method });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-enable-auto-merge`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number, method }),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
+  await devPostChecked("gh-enable-auto-merge", { cwd, number, method });
 }
 
 /** Cancel a queued auto-merge on a PR. */
@@ -565,25 +564,13 @@ export async function ghDisableAutoMerge(cwd: string, number: number): Promise<v
     await tauriInvoke("gh_disable_auto_merge", { cwd, number });
     return;
   }
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-disable-auto-merge`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number }),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
+  await devPostChecked("gh-disable-auto-merge", { cwd, number });
 }
 
 /** Convert a draft PR to ready-for-review via `gh pr ready`. */
 export async function ghPrReady(cwd: string, number: number): Promise<void> {
   if (isTauri()) return tauriInvoke<void>("gh_pr_ready", { cwd, number });
-  const resp = await devFetch(`${DEV_SERVER}/api/gh-pr-ready`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, number }),
-  });
-  const data = await resp.json();
-  if (data.error) throw new Error(data.error);
+  await devPostChecked("gh-pr-ready", { cwd, number });
 }
 
 /** Edit a PR's title and/or description; an omitted field is left unchanged. */
