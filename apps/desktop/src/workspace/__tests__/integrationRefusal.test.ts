@@ -110,7 +110,8 @@ describe("updateRefusal", () => {
 describe("refusalSentence", () => {
   it("an agent names the refused action; the others are the same for every action", () => {
     expect(refusalSentence({ kind: "agent-working" }, "integration.pushAgentWorking")).toBe(tw("integration.pushAgentWorking"));
-    expect(refusalSentence({ kind: "agent-unknown" }, "integration.mergeAgentWorking")).toBe(tw("integration.mergeAgentWorking"));
+    // Unknown is not working (C3): its own sentence, whatever the action.
+    expect(refusalSentence({ kind: "agent-unknown" }, "integration.mergeAgentWorking")).toBe(tw("integration.agentUnknown"));
     expect(refusalSentence({ kind: "dirty" }, "integration.agentWorking")).toBe(tw("integration.dirty"));
     expect(refusalSentence({ kind: "detached" }, "integration.pushAgentWorking")).toBe(tw("integration.detached"));
     expect(refusalSentence({ kind: "operation", op: "cherry_pick" }, "integration.pushAgentWorking")).toBe(

@@ -91,15 +91,17 @@ export function mergeRefusal(i: PublishRefusalInput): Refusal | null {
 }
 
 /**
- * The sentence a refusal shows. An agent's refusal names the action through `agentKey`
- * (update, push, merge); the others say the same whatever was refused. Null: "".
+ * The sentence a refusal shows. An agent working names the action through `agentKey`
+ * (update, push, merge); an agent whose state is unknown is not said to be working (its
+ * "… anyway" button names the action); the others say the same whatever was refused. Null: "".
  */
 export function refusalSentence(r: Refusal | null, agentKey: WorkspaceKey): string {
   if (!r) return "";
   switch (r.kind) {
     case "agent-working":
-    case "agent-unknown":
       return tw(agentKey);
+    case "agent-unknown":
+      return tw("integration.agentUnknown");
     case "dirty":
       return tw("integration.dirty");
     case "detached":

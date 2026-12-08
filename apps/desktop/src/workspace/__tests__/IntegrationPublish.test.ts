@@ -28,6 +28,7 @@ type Props = {
   refusal: Refusal | null;
   aiAvailable: boolean;
   generating: boolean;
+  mismatch: { prBase: string; target: string } | null;
 };
 
 let app: App | null = null;
@@ -49,6 +50,7 @@ async function mount(over: Partial<Props> = {}) {
     refusal: null,
     aiAvailable: true,
     generating: false,
+    mismatch: null,
     ...over,
   }) as Props;
   host = document.createElement("div");
@@ -100,7 +102,8 @@ describe("IntegrationPublish", () => {
 
   it("an agent unknown: the refusal with Push anyway", async () => {
     await mount({ push: { kind: "ahead", ahead: 1 }, refusal: { kind: "agent-unknown" } });
-    expect(text()).toContain(tw("integration.pushAgentWorking"));
+    expect(text()).toContain(tw("integration.agentUnknown"));
+    expect(text()).not.toContain(tw("integration.pushAgentWorking"));
     button(tw("integration.pushAnyway"))!.click();
     expect(emitted).toEqual([["push", true]]);
   });
@@ -112,10 +115,51 @@ describe("IntegrationPublish", () => {
     expect(emitted).toEqual([["show-files"]]);
   });
 
-  it("form hidden while commits are unpushed", async () => {
-    await mount({ push: { kind: "ahead", ahead: 2 } });
+  it("form hidden while commits are unpushed: on a published branch, the commits need pushing (C2)", async () => {
+    for (const push of [
+      { kind: "ahead", ahead: 2 },
+      { kind: "diverged", ahead: 1, behind: 1 },
+      { kind: "untracked", ahead: 1, behind: 0 },
+    ] as PushStanding[]) {
+      await mount({ push });
+      expect(host.querySelector("form"), push.kind).toBeNull();
+      expect(text(), push.kind).toContain(tw("integration.pushCommitsFirst"));
+      expect(text(), push.kind).not.toContain(tw("integration.pushFirst"));
+      app!.unmount();
+      app = null;
+      host.remove();
+    }
+  });
+
+  it("the base mismatch is under the PR line (C5), for an open PR and a draft", async () => {
+    const open = { kind: "pr", number: 412, url: PR_URL, base: "qa", headOid: "h", state: "open", ci: null, merge: null } as PrStanding;
+    for (const pr of [open, { ...open, state: "draft" } as PrStanding]) {
+      await mount({ pr, mismatch: { prBase: "qa", target: "main" } });
+      const lines = [...host.querySelectorAll(".im__line")].map((l) => l.textContent ?? "");
+      const prAt = lines.findIndex((l) => l.includes(`#412`));
+      expect(lines[prAt + 1]).toContain(tw("integration.baseMismatch", "qa", "main"));
+      app!.unmount();
+      app = null;
+      host.remove();
+    }
+  });
+
+  it("no mismatch, or a merged PR: no warning", async () => {
+    await mount({ pr: { kind: "pr", number: 412, url: PR_URL, base: "qa", headOid: "h", state: "merged", ci: null, merge: null }, mismatch: { prBase: "qa", target: "main" } });
+    expect(text()).not.toContain(tw("integration.baseMismatch", "qa", "main"));
+  });
+
+  it("form hidden on an unpublished branch: push the branch", async () => {
+    await mount({ push: { kind: "unpublished" } });
     expect(host.querySelector("form")).toBeNull();
     expect(text()).toContain(tw("integration.pushFirst"));
+  });
+
+  it("behind: the push line says it, no push sentence below", async () => {
+    await mount({ push: { kind: "behind", behind: 2 } });
+    expect(host.querySelector("form")).toBeNull();
+    expect(text()).not.toContain(tw("integration.pushFirst"));
+    expect(text()).not.toContain(tw("integration.pushCommitsFirst"));
   });
 
   it("a target that is not a branch offers no form", async () => {

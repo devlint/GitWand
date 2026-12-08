@@ -34,6 +34,8 @@ const props = defineProps<{
   refusal: Refusal | null;
   aiAvailable: boolean;
   generating: boolean;
+  /** The PR's base is not the task's target: a warning under the PR line, Merge stays. */
+  mismatch: { prBase: string; target: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -170,9 +172,17 @@ watch(
           @click="(e: MouseEvent) => { noteFocus(e); emit('ready'); }"
         >{{ busy === "ready" ? tw("integration.readying") : tw("integration.ready") }}</button>
       </p>
+      <p
+        v-if="mismatch && pr.kind === 'pr' && (pr.state === 'open' || pr.state === 'draft')"
+        class="im__line im__warn"
+      >{{ tw("integration.baseMismatch", mismatch.prBase, mismatch.target) }}</p>
 
       <!-- The form: no open PR, the branch published with nothing unpushed, a branch target -->
-      <p v-if="offer === 'push-first'" class="im__line im__muted">{{ tw("integration.pushFirst") }}</p>
+      <!-- Behind: the push line already says to update or pull. -->
+      <template v-if="offer === 'push-first'">
+        <p v-if="push?.kind === 'unpublished'" class="im__line im__muted">{{ tw("integration.pushFirst") }}</p>
+        <p v-else-if="push?.kind !== 'behind'" class="im__line im__muted">{{ tw("integration.pushCommitsFirst") }}</p>
+      </template>
       <p v-else-if="offer === 'not-branch'" class="im__line im__muted">{{ tw("integration.targetNotBranch") }}</p>
       <form v-else-if="offer === 'form'" class="im__form" @submit.prevent="emit('create')">
         <label class="im__field">
@@ -230,6 +240,7 @@ watch(
 <style scoped>
 /* The step's shared rules (im__step, im__line, im__link…) are in integrationSteps.css. */
 .im__status:empty { display: none; }
+.im__warn { color: var(--color-warning, var(--color-text)); }
 .im__form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 640px; }
 .im__field { display: flex; flex-direction: column; gap: var(--space-1); font-size: 12px; }
 .im__label { color: var(--color-text-muted); }

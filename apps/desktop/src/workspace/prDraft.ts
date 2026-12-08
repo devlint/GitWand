@@ -94,7 +94,8 @@ export function mergeConfirmMessage(i: { number: number; base: string; method: M
 } {
   return {
     title: tw("integration.mergeConfirmTitle"),
-    message: tw("integration.mergeConfirmMessage", i.number, i.base, tw(`integration.method.${i.method}`)),
+    // A sentence per method: the option's label ("Squash and merge") does not read inside one.
+    message: tw(`integration.mergeConfirmMessage.${i.method}`, i.number, i.base),
     confirmLabel: tw("integration.mergeConfirm"),
   };
 }

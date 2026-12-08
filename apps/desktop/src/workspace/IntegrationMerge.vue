@@ -17,8 +17,6 @@ const props = defineProps<{
   pr: PrStanding;
   /** The first reason the open PR cannot be merged, or null. */
   block: MergeBlock | null;
-  /** The PR's base is not the task's target: a warning, Merge stays. */
-  mismatch: { prBase: string; target: string } | null;
   method: MergeMethod;
   busy: string | null;
   error: string;
@@ -97,7 +95,7 @@ watch(
           <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
         </template>
         <template v-else-if="pr.kind === 'pr' || pr.kind === 'loading'">{{ tw("integration.loading") }}</template>
-        <template v-else>{{ tw("integration.ciNone") }}</template>
+        <!-- No PR (or no PR information): no checks to speak of. -->
       </span>
     </div>
     <div class="im__step-body">
@@ -114,7 +112,6 @@ watch(
         </template>
         <p v-else-if="pr.kind === 'pr' && pr.state === 'draft'" class="im__line im__muted">{{ tw("integration.draftNoMerge") }}</p>
         <template v-else-if="open">
-          <p v-if="mismatch" class="im__line im__warn">{{ tw("integration.baseMismatch", mismatch.prBase, mismatch.target) }}</p>
           <p v-if="refusalLine" class="im__line" role="status">
             {{ refusalLine }}
             <button
@@ -161,7 +158,6 @@ watch(
 
 <style scoped>
 /* The step's shared rules (im__step, im__line, im__link…) are in integrationSteps.css. */
-.im__warn { color: var(--color-warning, var(--color-text)); }
 .im__select { font: inherit; font-size: 12px; padding: var(--space-1) var(--space-2); color: var(--color-text); background: var(--color-bg-secondary, var(--color-bg)); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .im__select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 0; }
 </style>

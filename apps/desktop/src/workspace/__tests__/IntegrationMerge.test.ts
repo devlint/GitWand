@@ -23,7 +23,6 @@ const OPEN: PrStanding = {
 type Props = {
   pr: PrStanding;
   block: MergeBlock | null;
-  mismatch: { prBase: string; target: string } | null;
   method: MergeMethod;
   busy: string | null;
   error: string;
@@ -36,7 +35,7 @@ let emitted: Array<[string, ...unknown[]]> = [];
 
 async function mount(over: Partial<Props> = {}) {
   emitted = [];
-  const props: Props = reactive({ pr: OPEN, block: null, mismatch: null, method: "merge", busy: null, error: "", refusal: null, ...over }) as Props;
+  const props: Props = reactive({ pr: OPEN, block: null, method: "merge", busy: null, error: "", refusal: null, ...over }) as Props;
   host = document.createElement("div");
   document.body.appendChild(host);
   const on = (name: string) => (...args: unknown[]) => emitted.push([name, ...args]);
@@ -104,15 +103,20 @@ describe("IntegrationMerge", () => {
     }
   });
 
-  it("mismatch warns and Merge stays", async () => {
-    await mount({ mismatch: { prBase: "main", target: "feat/x" } });
-    expect(text()).toContain(tw("integration.baseMismatch", "main", "feat/x"));
-    expect(mergeButton()).toBeDefined();
+  it("no PR, or no PR information: the header says nothing about checks (C6)", async () => {
+    for (const pr of [{ kind: "none", previous: null }, { kind: "unavailable" }] as PrStanding[]) {
+      await mount({ pr });
+      expect(host.querySelector(".im__value")!.textContent!.trim(), pr.kind).toBe("");
+      app!.unmount();
+      app = null;
+      host.remove();
+    }
   });
 
   it("an agent unknown: the refusal with Merge anyway", async () => {
     await mount({ refusal: { kind: "agent-unknown" } });
-    expect(text()).toContain(tw("integration.mergeAgentWorking"));
+    expect(text()).toContain(tw("integration.agentUnknown"));
+    expect(text()).not.toContain(tw("integration.mergeAgentWorking"));
     button(tw("integration.mergeAnyway"))!.click();
     expect(emitted).toEqual([["merge-anyway"]]);
   });

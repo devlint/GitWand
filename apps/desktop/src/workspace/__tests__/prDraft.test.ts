@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPrForms, formAvailability, mergeConfirmMessage, prBaseOf, prefill, readSubjects } from "../prDraft";
 import type { PrStanding } from "../usePrStanding";
+import { tw } from "../../utils/workspaceStrings";
 import type { TerminalResult } from "../../utils/backend";
 
 const GIT_TEST_TIMEOUT_MS = 60_000;
@@ -112,6 +113,16 @@ describe("createPrForms", () => {
 });
 
 describe("mergeConfirmMessage", () => {
+  it("each method has its own phrasing, never the option label inside a sentence (C4)", () => {
+    for (const method of ["merge", "squash", "rebase"] as const) {
+      const m = mergeConfirmMessage({ number: 42, base: "release/1.0", method });
+      expect(m.message).toBe(tw(`integration.mergeConfirmMessage.${method}`, 42, "release/1.0"));
+      expect(m.message).not.toContain(tw(`integration.method.${method}`));
+      expect(m.message).toContain("#42");
+      expect(m.message).toContain("release/1.0");
+    }
+  });
+
   it("confirm message names base, number and method", () => {
     const m = mergeConfirmMessage({ number: 42, base: "main", method: "squash" });
     expect(m.message).toContain("#42");

@@ -257,6 +257,13 @@ afterEach(() => {
 });
 
 describe("IntegrationMode — step 1", () => {
+  it("no step grows to the pane's height: steps 2 and 3 follow step 1 (C1)", async () => {
+    await mount();
+    await setState(snapshot());
+    expect(host.querySelectorAll(".im__step")).toHaveLength(3);
+    expect(host.querySelector(".im__step--grow")).toBeNull();
+  });
+
   it("no target: says so and offers no update", async () => {
     await mount();
     await setState(snapshot({ target: null, plan: null, standing: null }));
@@ -370,7 +377,8 @@ describe("IntegrationMode — step 1", () => {
     fakes.updater!.update.mockResolvedValue({ kind: "up-to-date" } satisfies UpdateResult);
     updateButton()!.click();
     await settle();
-    expect(text()).toContain(tw("integration.agentWorking"));
+    expect(text()).toContain(tw("integration.agentUnknown"));
+    expect(text()).not.toContain(tw("integration.agentWorking"));
     expect(fakes.updater!.update).not.toHaveBeenCalled();
     button(tw("integration.updateAnyway"))!.click();
     await settle();

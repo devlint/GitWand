@@ -355,7 +355,7 @@ defineExpose({
     </header>
 
     <!-- Step 1 -->
-    <section class="im__step im__step--grow" :aria-labelledby="snapshot?.plan ? 'im-step1' : undefined">
+    <section class="im__step" :aria-labelledby="snapshot?.plan ? 'im-step1' : undefined">
       <div class="im__step-head">
         <span class="im__num" aria-hidden="true">1</span>
         <!-- No plan (no target yet, or none): the step's sentence stands alone. -->
@@ -437,6 +437,7 @@ defineExpose({
       :refusal="pushRefused"
       :ai-available="ai.isAvailable.value"
       :generating="generating"
+      :mismatch="mismatch"
       @update:form="flow.setForm"
       @push="(anyway: boolean) => void flow.onPush(anyway)"
       @create="flow.onCreate"
@@ -449,7 +450,6 @@ defineExpose({
       v-model:method="method"
       :pr="standing"
       :block="block"
-      :mismatch="mismatch"
       :busy="actions.busy.value"
       :error="mergeError"
       :refusal="mergeRefused"
