@@ -391,6 +391,8 @@ const en = {
   "rail.noTask": "Select a task to use these tools.",
   "rail.taskError": "This task's worktree could not be read.",
   "rail.palette": "Search",
+  "worktreeRemove.noTask": "{0} is not a task of the workspace: it cannot be archived from here.",
+  "worktreeRemove.main": "The main checkout is not a task to archive.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

@@ -36,6 +36,16 @@ const props = defineProps<{
   suggestedBranch?: string;
   /** If true, open the quick-create form immediately (e.g. triggered by ⌘⇧N). */
   openQuickCreate?: boolean;
+  /**
+   * The workspace: a removal is handed to the parent (`request-remove`), which
+   * archives the worktree's task, instead of this window's own removal dialog.
+   */
+  removeExternally?: boolean;
+  /**
+   * The workspace: the key a retried setup's tab is listed under for this
+   * worktree (its task). Absent: this window's `cwd`, as in v3.
+   */
+  setupScope?: (path: string) => string;
 }>();
 
 const emit = defineEmits<{
@@ -48,6 +58,8 @@ const emit = defineEmits<{
   (e: "open-setup-log", payload: { repoPath: string; tabId: number }): void;
   /** v3.13: bring a worktree's work back (App opens the merge-back dialog). */
   (e: "merge-back", payload: { cwd: string; path: string }): void;
+  /** With `removeExternally`: the parent removes this worktree. */
+  (e: "request-remove", path: string): void;
 }>();
 
 const flow = useWorktreeCreation();
@@ -75,7 +87,7 @@ function setupStateFor(path: string) {
 async function retrySetup(path: string) {
   const name = slugifyWorktreeName(path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "") ?? "";
   try {
-    await flow.retrySetup(props.cwd, props.cwd, path, name);
+    await flow.retrySetup(props.setupScope?.(path) ?? props.cwd, props.cwd, path, name);
   } catch (err: any) {
     error.value = t("worktree.setupStartFailed", String(err?.message ?? err));
   }
@@ -263,6 +275,10 @@ async function createWorktree() {
 
 function requestRemove(path: string) {
   error.value = null;
+  if (props.removeExternally) {
+    emit("request-remove", path);
+    return;
+  }
   confirmRemovePath.value = path;
 }
 

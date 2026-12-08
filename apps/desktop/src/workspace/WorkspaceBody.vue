@@ -83,7 +83,8 @@ import { useWorkspaceMenu } from "./workspaceMenu";
 import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
 import type { RailAction, RailState } from "./toolRail";
-import { createToolWindows, RAIL_LABEL_KEY } from "./toolWindows";
+import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
+import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 
 const emit = defineEmits<{ ready: [] }>();
 
@@ -951,7 +952,7 @@ function refreshTask(path: string): void {
   void tasks.refresh(task?.repoPath ?? path);
   filesModes.get(task?.path ?? path)?.catchUp();
 }
-async function selectTaskAt(path: string, mode?: TaskMode, tabHint?: "setup"): Promise<void> {
+async function selectTaskAt(path: string, mode?: TaskMode, tabHint?: "setup", tabId?: number): Promise<void> {
   let task = findTask(path);
   // A worktree the listing has not seen yet (just created): list again first.
   if (!task) {
@@ -962,17 +963,35 @@ async function selectTaskAt(path: string, mode?: TaskMode, tabHint?: "setup"): P
   tasks.select(task.path, { repoPath: task.repoPath });
   if (mode) setMode(task.path, mode);
   if (tabHint === "setup") {
-    // The newest setup (or teardown) tab of the task.
-    const tab = [...tabsOf(task.path)].reverse().find((x) => x.type === "setup");
+    // The tab asked for, else the newest setup (or teardown) tab of the task.
+    const tab = setupTabOf(tabsOf(task.path), tabId);
     if (tab) {
       sessions.setActive(task.path, tab.id);
       sessions.markRead(task.path, tab.id);
     }
   }
 }
+/**
+ * A worktree created from the worktree manager: what v3's `onWorktreeCreated`
+ * does, through the workspace's pieces. Its include warnings, its repository
+ * listed again, the new task selected when asked (quick create), then its
+ * setup run under the new task, so the setup tab shows in that task's surface
+ * (as after a new task), not in the task the manager was opened on.
+ */
+async function afterWorktreeCreated(e: WorktreeCreatedEvent): Promise<void> {
+  const { created } = e;
+  if (created.warnings.length > 0) {
+    reportError(t("worktree.includeWarnings", created.warnings.map((w) => `${w.path} (${w.reason})`).join(", ")));
+  }
+  await tasks.refresh(findTask(e.cwd)?.repoPath ?? e.cwd);
+  if (e.open) await selectTaskAt(created.path);
+  // Not awaited: a long setup runs in its tab. A runner that cannot start is reported by the runner.
+  void creation.runSetup(findTask(created.path)?.path ?? created.path, e.cwd, created, e.decision);
+}
 const toolWindows = createToolWindows({
   refreshTask,
-  selectTask: (path, mode, tabHint) => void selectTaskAt(path, mode, tabHint),
+  selectTask: (path, mode, tabHint, tabId) =>
+    void selectTaskAt(path, mode, tabHint, tabId).catch((err) => reportError(errorText(err))),
   openRepository: openRepoAt,
   loadBranches: (repoPath) => getGitBranches(repoPath, settings.value.defaultBranch),
   async submoduleUpdates(cwd) {
@@ -980,8 +999,10 @@ const toolWindows = createToolWindows({
     for (const u of await gitSubmoduleCheckUpdates(cwd)) map[u.path] = u.behind;
     return map;
   },
-  // Task 6 adds the include warnings, the open flag and the setup run; meanwhile the new task is listed.
-  afterCreated: (e) => refreshTask(e.cwd),
+  afterCreated: (e) => void afterWorktreeCreated(e).catch((err) => reportError(errorText(err))),
+  taskAt: (path) => findTask(path) ?? null,
+  archive: (task) => void archiver.archive(task).catch((err) => reportError(errorText(err))),
+  report: reportError,
 });
 function onRail(action: RailAction): void {
   const task = selected.value;

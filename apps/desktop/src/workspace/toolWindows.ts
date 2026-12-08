@@ -8,6 +8,8 @@ import { readonly, ref, type Ref } from "vue";
 import type { LocaleKey } from "../locales/en";
 import type { GitBranch } from "../utils/backend";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
+import type { TerminalTab } from "../composables/useTerminalSessions";
+import { tw } from "../utils/workspaceStrings";
 import type { RailAction } from "./toolRail";
 import type { TaskMode } from "./useTaskMode";
 import type { Task } from "./useTasks";
@@ -25,8 +27,11 @@ export interface OpenWindow {
 export interface ToolWindowDeps {
   /** Lists the task's repository again, and reloads the task's Files data if mounted. */
   refreshTask(path: string): void;
-  /** Selects a task (listing it first if needed); `tabHint` "setup" shows its setup tab. */
-  selectTask(path: string, mode?: TaskMode, tabHint?: "setup"): void;
+  /**
+   * Selects a task (listing it first if needed); `tabHint` "setup" shows its
+   * setup tab: `tabId` when the task has it, its newest setup tab otherwise.
+   */
+  selectTask(path: string, mode?: TaskMode, tabHint?: "setup", tabId?: number): void;
   /** Opens a folder (a submodule) as a repository of the workspace. */
   openRepository(path: string): void;
   loadBranches(repoPath: string): Promise<GitBranch[]>;
@@ -34,6 +39,17 @@ export interface ToolWindowDeps {
   submoduleUpdates(cwd: string): Promise<Record<string, number>>;
   /** What follows a creation from the worktree manager (include warnings, the open flag, the setup run). */
   afterCreated(e: WorktreeCreatedEvent): void;
+  /** The task listed at `path`, under any spelling of it. */
+  taskAt(path: string): Task | null;
+  /** The workspace's archive flow (its confirmation, teardown and unlock). */
+  archive(task: Task): void;
+  /** An error line of the workspace. */
+  report(message: string): void;
+}
+
+/** The setup tab "Open the log" shows: `tabId` when the task has it, else its newest setup tab. */
+export function setupTabOf<T extends Pick<TerminalTab, "id" | "type">>(tabs: readonly T[], tabId?: number): T | undefined {
+  return (tabId !== undefined ? tabs.find((x) => x.id === tabId) : undefined) ?? [...tabs].reverse().find((x) => x.type === "setup");
 }
 
 /** The v3 label key (main locale) of each rail action, as App.vue / AppHeader.vue show them. */
@@ -116,8 +132,24 @@ export function createToolWindows(deps: ToolWindowDeps) {
     worktreeMergeBack(path: string): void {
       leaveTo(() => deps.selectTask(path, "integration"));
     },
-    worktreeOpenSetupLog(path: string): void {
-      leaveTo(() => deps.selectTask(path, "session", "setup"));
+    worktreeOpenSetupLog(path: string, tabId?: number): void {
+      leaveTo(() => deps.selectTask(path, "session", "setup", tabId));
+    },
+    /**
+     * The manager's removal, through the task's archive. The manager closes
+     * first: the archive's own confirmation must not stack under it, and a
+     * refusal goes to the workspace's error lines, which the window would hide.
+     */
+    worktreeRemove(path: string): void {
+      const task = deps.taskAt(path);
+      close();
+      if (!task) deps.report(tw("worktreeRemove.noTask", path));
+      else if (task.isMain) deps.report(tw("worktreeRemove.main"));
+      else deps.archive(task);
+    },
+    /** The task a setup retried from the manager runs under: its tab shows in that task. */
+    worktreeSetupScope(path: string): string {
+      return deps.taskAt(path)?.path ?? path;
     },
     worktreeCreated(e: WorktreeCreatedEvent): void {
       // Asked to open it (quick create): the new task is selected behind the window.

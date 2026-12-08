@@ -3,7 +3,9 @@
  * The v3 window the tool rail opened, on the folder it was opened with. Each
  * is lazy, as in App.vue; their events go to `windows.handlers`.
  * TagsPanel's `create-tag` is not offered (v3's tag dialog is App.vue's own):
- * `hide-create` removes its entries.
+ * `hide-create` removes its entries. WorktreeManager hands a removal to the
+ * workspace's archive (`remove-externally`) and lists a retried setup under
+ * the worktree's own task (`setup-scope`).
  */
 import { computed, defineAsyncComponent } from "vue";
 import type { GitBranch } from "../utils/backend";
@@ -42,12 +44,15 @@ const close = () => props.windows.close();
       :key="open.cwd"
       :cwd="open.cwd"
       :branches="branches"
+      remove-externally
+      :setup-scope="on.worktreeSetupScope"
       @close="close"
       @load-branches="on.worktreeLoadBranches()"
       @open-tab="on.worktreeOpenTab"
       @created="on.worktreeCreated"
-      @open-setup-log="(p) => on.worktreeOpenSetupLog(p.repoPath)"
+      @open-setup-log="(p) => on.worktreeOpenSetupLog(p.repoPath, p.tabId)"
       @merge-back="(p) => on.worktreeMergeBack(p.path)"
+      @request-remove="on.worktreeRemove"
     />
     <SubmodulePanel
       v-else-if="open.action === 'submodules'"
