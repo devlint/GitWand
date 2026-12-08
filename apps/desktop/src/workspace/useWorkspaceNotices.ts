@@ -13,6 +13,9 @@ export interface Notice {
 
 export const NOTICE_MS = 8000;
 
+/** What holds a notice on screen: the pointer over it, the focus inside it. */
+export type HoldSource = "hover" | "focus";
+
 interface Timers {
   set(fn: () => void, ms: number): unknown;
   clear(h: unknown): void;
@@ -27,15 +30,15 @@ export function useWorkspaceNotices(timers: Timers = realTimers): {
   notices: Readonly<Ref<Notice[]>>;
   push(n: Omit<Notice, "id">): void;
   dismiss(id: number): void;
-  /** The pointer or the focus is on the notice: it stays (one call per source). */
-  pause(id: number): void;
-  /** One source left; once none is left, the notice has its full time again. */
-  resume(id: number): void;
+  /** The pointer or the focus is on the notice: it stays while either holds it. */
+  pause(id: number, source: HoldSource): void;
+  /** That source let go; once none holds it, the notice has its full time again. */
+  resume(id: number, source: HoldSource): void;
 } {
   const notices = ref<Notice[]>([]);
   const pending = new Map<number, unknown>();
-  /** Notice id → how many sources (hover, focus) hold it. */
-  const held = new Map<number, number>();
+  /** Notice id → the sources holding it. */
+  const held = new Map<number, Set<HoldSource>>();
   let nextId = 1;
 
   const listed = (id: number) => notices.value.some((n) => n.id === id);
@@ -67,19 +70,18 @@ export function useWorkspaceNotices(timers: Timers = realTimers): {
     startTimer(id);
   }
 
-  function pause(id: number): void {
+  function pause(id: number, source: HoldSource): void {
     if (!listed(id)) return;
-    held.set(id, (held.get(id) ?? 0) + 1);
+    const by = held.get(id) ?? new Set<HoldSource>();
+    by.add(source);
+    held.set(id, by);
     stopTimer(id);
   }
 
-  function resume(id: number): void {
-    const count = held.get(id);
-    if (count === undefined || !listed(id)) return;
-    if (count > 1) {
-      held.set(id, count - 1);
-      return;
-    }
+  function resume(id: number, source: HoldSource): void {
+    const by = held.get(id);
+    if (!by || !by.delete(source) || !listed(id)) return;
+    if (by.size > 0) return;
     held.delete(id);
     startTimer(id);
   }

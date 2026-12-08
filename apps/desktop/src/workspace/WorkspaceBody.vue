@@ -90,7 +90,7 @@ import { useWorkspaceNotices } from "./useWorkspaceNotices";
 import { CREATE_ISSUE_KEY, newIssueShortcutLabel, useCreateIssue } from "../composables/useCreateIssue";
 import { githubProvider } from "../composables/forge/useForge";
 import { useTheme } from "../composables/useTheme";
-import { useAIProvider } from "../composables/useAIProvider";
+import { useAiAvailability } from "./useAiAvailability";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 
@@ -395,8 +395,17 @@ const { notices, push: pushNotice, dismiss: dismissNotice, pause: pauseNotice, r
 function onNoticeFocus(e: FocusEvent, id: number, entering: boolean): void {
   const box = e.currentTarget as HTMLElement;
   if (e.relatedTarget instanceof Node && box.contains(e.relatedTarget)) return;
-  if (entering) pauseNotice(id);
-  else resumeNotice(id);
+  if (entering) pauseNotice(id, "focus");
+  else resumeNotice(id, "focus");
+}
+/**
+ * "Open": the click leaves the focus on the button (Chromium, Windows,
+ * Linux), which would hold the notice for good once the pointer leaves. The
+ * link is followed, so the focus no longer holds it.
+ */
+function openNoticeLink(id: number, url: string): void {
+  void openExternalUrl(url);
+  resumeNotice(id, "focus");
 }
 const errorText = (err: unknown) => (err as { message?: string })?.message ?? String(err);
 const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
@@ -1003,10 +1012,11 @@ onMounted(() => document.addEventListener("visibilitychange", onIssueVisibility)
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onIssueVisibility));
 /**
  * Release notes are written by the AI provider: offered only when one is set
- * up, as v3's header does. Read again when Settings closes (the provider's
- * settings are not reactive).
+ * up, as v3's header does. Live (the Claude CLI detection answers after the
+ * start), read again when Settings closes (the provider's settings are not reactive).
  */
-const aiAvailable = ref(useAIProvider().isAvailable.value);
+const aiAvailability = useAiAvailability();
+const aiAvailable = aiAvailability.available;
 const railState = computed<RailState>(() => ({
   disabledReason: !selected.value ? tw("rail.noTask") : selected.value.error !== null ? tw("rail.taskError") : null,
   issueAvailable: createIssue.available.value,
@@ -1150,7 +1160,7 @@ const showSettings = ref(false);
 async function onSettingsClose() {
   showSettings.value = false;
   refreshSettings();
-  aiAvailable.value = useAIProvider().isAvailable.value;
+  aiAvailability.reread();
   try {
     // A git path changed in Settings applies now, as in the classic interface.
     await setGitConfig(settings.value.gitPath);
@@ -1392,13 +1402,13 @@ async function backToClassic() {
           v-for="n in notices"
           :key="n.id"
           class="ws-error ws-notice"
-          @mouseenter="pauseNotice(n.id)"
-          @mouseleave="resumeNotice(n.id)"
+          @mouseenter="pauseNotice(n.id, 'hover')"
+          @mouseleave="resumeNotice(n.id, 'hover')"
           @focusin="(e: FocusEvent) => onNoticeFocus(e, n.id, true)"
           @focusout="(e: FocusEvent) => onNoticeFocus(e, n.id, false)"
         >
           <span class="ws-error__text">{{ n.text }}</span>
-          <button v-if="n.link" type="button" class="btn btn--secondary btn--sm" @click="openExternalUrl(n.link.url)">{{ n.link.label }}</button>
+          <button v-if="n.link" type="button" class="btn btn--secondary btn--sm" @click="openNoticeLink(n.id, n.link.url)">{{ n.link.label }}</button>
           <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissNotice(n.id)">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />

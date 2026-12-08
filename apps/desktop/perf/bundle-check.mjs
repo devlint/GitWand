@@ -247,11 +247,14 @@ const BUDGETS = {
   //   chunk, the lazy tool icons and their strings in the five workspace
   //   dictionaries; measured 5238, raised with the maintainer's approval for
   //   this slice.
+  //   2026-12-08 (same slice, final review fixes) 5239 KB — the shared
+  //   post-creation sequence, the notices' hold, the archive refusals and
+  //   their strings, all lazy; measured 5239, approved by the maintainer.
   //
-  // Kept at 5238. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5239. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_238,
+  total_max_kb: 5_239,
 };
 
 if (!safeStatDir(DIST)) {

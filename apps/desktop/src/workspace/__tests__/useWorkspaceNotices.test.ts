@@ -61,10 +61,10 @@ describe("useWorkspaceNotices", () => {
     push({ text: "a" });
     const id = notices.value[0].id;
     vi.advanceTimersByTime(NOTICE_MS - 100);
-    pause(id);
+    pause(id, "hover");
     vi.advanceTimersByTime(NOTICE_MS * 3);
     expect(notices.value).toHaveLength(1);
-    resume(id);
+    resume(id, "hover");
     vi.advanceTimersByTime(NOTICE_MS - 1);
     expect(notices.value).toHaveLength(1);
     vi.advanceTimersByTime(1);
@@ -75,12 +75,12 @@ describe("useWorkspaceNotices", () => {
     const { notices, push, pause, resume } = useWorkspaceNotices();
     push({ text: "a" });
     const id = notices.value[0].id;
-    pause(id); // hover
-    pause(id); // focus
-    resume(id); // the pointer leaves, the focus stays
+    pause(id, "hover");
+    pause(id, "focus");
+    resume(id, "hover"); // the pointer leaves, the focus stays
     vi.advanceTimersByTime(NOTICE_MS * 2);
     expect(notices.value).toHaveLength(1);
-    resume(id);
+    resume(id, "focus");
     vi.advanceTimersByTime(NOTICE_MS);
     expect(notices.value).toHaveLength(0);
   });
@@ -90,11 +90,36 @@ describe("useWorkspaceNotices", () => {
     const { notices, push, resume, dismiss } = useWorkspaceNotices({ set, clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) });
     push({ text: "a" });
     const id = notices.value[0].id;
-    resume(id);
+    resume(id, "hover");
     expect(set).toHaveBeenCalledTimes(1);
     dismiss(id);
-    resume(id);
+    resume(id, "focus");
     expect(set).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(notices.value).toHaveLength(0);
+  });
+
+  it("Open lets go of the focus hold: the focus left on the button does not keep the notice forever", () => {
+    const { notices, push, pause, resume } = useWorkspaceNotices();
+    push({ text: "a", link: { label: "Open", url: "https://x" } });
+    const id = notices.value[0].id;
+    pause(id, "hover");
+    pause(id, "focus"); // the click focused "Open"
+    resume(id, "focus"); // what the Open handler does
+    resume(id, "hover"); // the pointer leaves
+    // The button's later focusout is a second release of the same source: no-op.
+    resume(id, "focus");
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(notices.value).toHaveLength(0);
+  });
+
+  it("the same source twice holds once", () => {
+    const { notices, push, pause, resume } = useWorkspaceNotices();
+    push({ text: "a" });
+    const id = notices.value[0].id;
+    pause(id, "focus");
+    pause(id, "focus");
+    resume(id, "focus");
     vi.advanceTimersByTime(NOTICE_MS);
     expect(notices.value).toHaveLength(0);
   });
