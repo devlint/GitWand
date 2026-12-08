@@ -200,11 +200,6 @@ const fileExplorer = useFileExplorer();
 /** Tasks whose unsaved tabs the user already confirmed losing (archive, close repository). */
 const discarding = new Set<string>();
 /**
- * A task left the list with unsaved file tabs and nothing was asked first (its
- * worktree was removed from outside): there is nowhere left to save, so the
- * warning offers the paths.
- */
-/**
  * A dialog of the shell is open, by its state: true before its lazy chunk has
  * rendered (when `dialogOpen()`, which reads the DOM, cannot see it yet).
  */
@@ -222,6 +217,11 @@ function shellDialogOpen(): boolean {
     createIssue.isOpen.value
   );
 }
+/**
+ * A task left the list with unsaved file tabs and nothing was asked first (its
+ * worktree was removed from outside): there is nowhere left to save, so the
+ * warning offers the paths.
+ */
 async function reportLostUnsaved(taskPath: string, name: string, files: string[]) {
   const message = tw("unsaved.goneMessage", name, "\n" + files.join("\n"));
   // A question or dialog the user has open is theirs: opening this one would
