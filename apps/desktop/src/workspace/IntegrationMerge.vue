@@ -9,8 +9,9 @@ import { computed, ref, watch } from "vue";
 import type { CiRollup, PrStanding } from "./usePrStanding";
 import type { MergeBlock } from "./mergeBlock";
 import type { MergeMethod } from "./useIntegrationActions";
-import type { Refusal } from "./integrationRefusal";
+import { refusalSentence, type Refusal } from "./integrationRefusal";
 import { tw, twCount } from "../utils/workspaceStrings";
+import "./integrationSteps.css";
 
 const props = defineProps<{
   pr: PrStanding;
@@ -76,21 +77,7 @@ const blockLine = computed(() => {
   return "";
 });
 
-const refusalLine = computed(() => {
-  const r = props.refusal;
-  if (!r) return "";
-  switch (r.kind) {
-    case "agent-working":
-    case "agent-unknown":
-      return tw("integration.mergeAgentWorking");
-    case "detached":
-      return tw("integration.detached");
-    case "operation":
-      return tw("integration.otherOp", tw(`integration.op.${r.op}`));
-    default:
-      return "";
-  }
-});
+const refusalLine = computed(() => refusalSentence(props.refusal, "integration.mergeAgentWorking"));
 
 function onMethod(e: Event) {
   emit("update:method", (e.target as HTMLSelectElement).value as MergeMethod);
@@ -183,20 +170,8 @@ watch(
 </template>
 
 <style scoped>
-.im__step-head { display: flex; align-items: baseline; gap: var(--space-2); }
-.im__num { width: 1.5em; flex-shrink: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.im__title { margin: 0; font-size: var(--font-size-sm, 13px); font-weight: 600; color: var(--color-text); }
-.im__value { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--color-text-muted); }
-.im__step-body { display: flex; flex-direction: column; gap: var(--space-2); padding-left: calc(1.5em + var(--space-2)); }
-.im__status { display: flex; flex-direction: column; gap: var(--space-2); }
-.im__status:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.im__line { margin: 0; font-size: 12px; color: var(--color-text); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.im__muted { color: var(--color-text-muted); }
+/* The step's shared rules (im__step, im__line, im__link…) are in integrationSteps.css. */
 .im__warn { color: var(--color-warning, var(--color-text)); }
-.im__alert { color: var(--color-danger); }
-.im__fail { color: var(--color-danger); }
-.im__link { padding: 0 var(--space-1); background: transparent; color: var(--color-accent); border-radius: var(--radius-sm); }
-.im__link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .im__select { font: inherit; font-size: 12px; padding: var(--space-1) var(--space-2); color: var(--color-text); background: var(--color-bg-secondary, var(--color-bg)); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 .im__select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 0; }
 </style>

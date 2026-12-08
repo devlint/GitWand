@@ -8,8 +8,10 @@
 import { computed, ref, watch } from "vue";
 import type { PushStanding } from "./pushStanding";
 import type { PrStanding } from "./usePrStanding";
-import type { PrFormState } from "./prDraft";
-import type { Refusal } from "./integrationRefusal";
+import { formAvailability, type PrFormState } from "./prDraft";
+import { refusalSentence, type Refusal } from "./integrationRefusal";
+import type { FormPatch } from "./useIntegrationFlow";
+import "./integrationSteps.css";
 import type { TaskTarget } from "../utils/backend-task-changes";
 import { tw, twCount } from "../utils/workspaceStrings";
 
@@ -22,8 +24,8 @@ const props = defineProps<{
   target: TaskTarget | null;
   /** The target's branch name (the PR's base); null when the target is not a branch. */
   base: string | null;
-  /** The task's form: edited in place, it is kept per task by the mode. */
-  form: PrFormState;
+  /** The task's form (kept per task by the mode); edits go back through `update:form`. */
+  form: Readonly<PrFormState>;
   busy: string | null;
   error: string;
   /** A stopped action's sentence that is no error ("nothing to push"). */
@@ -41,12 +43,16 @@ const emit = defineEmits<{
   generate: [];
   "show-files": [];
   open: [url: string];
+  /** The user typed in the form or ticked Draft. */
+  "update:form": [patch: FormPatch];
 }>();
 
 const pushLine = computed(() => {
   const p = props.push;
   if (!p) return "";
   switch (p.kind) {
+    case "behind":
+      return twCount(p.behind, "integration.pushBehindOne", "integration.pushBehindOther");
     case "unpublished":
       return tw("integration.pushUnpublished");
     case "untracked":
@@ -55,8 +61,6 @@ const pushLine = computed(() => {
       return twCount(p.ahead, "integration.pushAheadOne", "integration.pushAheadOther");
     case "up-to-date":
       return tw("integration.pushUpToDate");
-    case "behind":
-      return tw("integration.pushBehind", p.behind);
     case "diverged":
       return tw("integration.pushDiverged", p.ahead, p.behind);
   }
@@ -66,30 +70,10 @@ const pushLine = computed(() => {
 const canPush = computed(() => props.push?.kind === "unpublished" || props.push?.kind === "untracked" || props.push?.kind === "ahead");
 const pushWarns = computed(() => props.push?.kind === "behind" || props.push?.kind === "diverged");
 
-const refusalLine = computed(() => {
-  const r = props.refusal;
-  if (!r) return "";
-  switch (r.kind) {
-    case "agent-working":
-    case "agent-unknown":
-      return tw("integration.pushAgentWorking");
-    case "detached":
-      return tw("integration.detached");
-    case "operation":
-      return tw("integration.otherOp", tw(`integration.op.${r.op}`));
-    default:
-      return "";
-  }
-});
+const refusalLine = computed(() => refusalSentence(props.refusal, "integration.pushAgentWorking"));
 
-/** No open or draft PR: a new one may be opened (a closed one is named above the form). */
-const noOpenPr = computed(() => props.pr.kind === "none" || (props.pr.kind === "pr" && props.pr.state === "closed"));
-const formShown = computed(() => noOpenPr.value && props.push?.kind === "up-to-date" && props.target !== null && props.base !== null);
-const formBlocked = computed(() => {
-  if (!noOpenPr.value || !props.target || !props.push) return "";
-  if (props.base === null) return tw("integration.targetNotBranch");
-  return props.push.kind === "up-to-date" ? "" : tw("integration.pushFirst");
-});
+/** The form, or why not, under the PR line: the rule the mode's prefill follows too. */
+const offer = computed(() => formAvailability({ pr: props.pr, push: props.push, hasTarget: props.target !== null, base: props.base }));
 
 const prLine = computed(() => {
   const p = props.pr;
@@ -107,17 +91,7 @@ const prLine = computed(() => {
   return "";
 });
 
-function onTitle(e: Event) {
-  props.form.title = (e.target as HTMLInputElement).value;
-  props.form.edited = true;
-}
-function onBody(e: Event) {
-  props.form.body = (e.target as HTMLTextAreaElement).value;
-  props.form.edited = true;
-}
-function onDraft(e: Event) {
-  props.form.draft = (e.target as HTMLInputElement).checked;
-}
+const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLTextAreaElement).value;
 
 // ── Focus: a button that had the focus may leave once its action is over (Push
 // when the branch is pushed, the form once the PR is open): the focus then goes
@@ -198,19 +172,37 @@ watch(
       </p>
 
       <!-- The form: no open PR, the branch published with nothing unpushed, a branch target -->
-      <p v-if="formBlocked" class="im__line im__muted">{{ formBlocked }}</p>
-      <form v-else-if="formShown" class="im__form" @submit.prevent="emit('create')">
+      <p v-if="offer === 'push-first'" class="im__line im__muted">{{ tw("integration.pushFirst") }}</p>
+      <p v-else-if="offer === 'not-branch'" class="im__line im__muted">{{ tw("integration.targetNotBranch") }}</p>
+      <form v-else-if="offer === 'form'" class="im__form" @submit.prevent="emit('create')">
         <label class="im__field">
           <span class="im__label">{{ tw("integration.formTitle") }}</span>
-          <input type="text" class="im__input" :value="form.title" :disabled="busy === 'create'" @input="onTitle" />
+          <input
+            type="text"
+            class="im__input"
+            :value="form.title"
+            :disabled="busy === 'create' || generating"
+            @input="(e: Event) => emit('update:form', { title: valueOf(e) })"
+          />
         </label>
         <label class="im__field">
           <span class="im__label">{{ tw("integration.formBody") }}</span>
-          <textarea class="im__input im__textarea" rows="6" :value="form.body" :disabled="busy === 'create' || generating" @input="onBody" />
+          <textarea
+            class="im__input im__textarea"
+            rows="6"
+            :value="form.body"
+            :disabled="busy === 'create' || generating"
+            @input="(e: Event) => emit('update:form', { body: valueOf(e) })"
+          />
         </label>
         <div class="im__line">
           <label class="im__check">
-            <input type="checkbox" :checked="form.draft" :disabled="busy === 'create'" @change="onDraft" />
+            <input
+              type="checkbox"
+              :checked="form.draft"
+              :disabled="busy === 'create'"
+              @change="(e: Event) => emit('update:form', { draft: (e.target as HTMLInputElement).checked })"
+            />
             {{ tw("integration.formDraft") }}
           </label>
           <span class="im__muted im__base">{{ tw("integration.formBase", base!) }}</span>
@@ -236,19 +228,8 @@ watch(
 </template>
 
 <style scoped>
-.im__step-head { display: flex; align-items: baseline; gap: var(--space-2); }
-.im__num { width: 1.5em; flex-shrink: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.im__title { margin: 0; font-size: var(--font-size-sm, 13px); font-weight: 600; color: var(--color-text); }
-.im__value { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--color-text-muted); }
-.im__step-body { display: flex; flex-direction: column; gap: var(--space-2); padding-left: calc(1.5em + var(--space-2)); }
-.im__status { display: flex; flex-direction: column; gap: var(--space-2); }
+/* The step's shared rules (im__step, im__line, im__link…) are in integrationSteps.css. */
 .im__status:empty { display: none; }
-.im__status:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.im__line { margin: 0; font-size: 12px; color: var(--color-text); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.im__muted { color: var(--color-text-muted); }
-.im__alert { color: var(--color-danger); }
-.im__link { padding: 0 var(--space-1); background: transparent; color: var(--color-accent); border-radius: var(--radius-sm); }
-.im__link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .im__form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 640px; }
 .im__field { display: flex; flex-direction: column; gap: var(--space-1); font-size: 12px; }
 .im__label { color: var(--color-text-muted); }

@@ -203,10 +203,12 @@ export function backendIntegrationActionDeps(): IntegrationActionDeps {
   };
 }
 
+export type IntegrationActions = ReturnType<typeof createIntegrationActions>;
+
+export type MethodStorage = Pick<Storage, "getItem" | "setItem">;
+
 const METHOD_KEY = "gitwand.integration.mergeMethod:";
 const METHODS: readonly MergeMethod[] = ["merge", "squash", "rebase"];
-
-type MethodStorage = Pick<Storage, "getItem" | "setItem">;
 
 function defaultStorage(): MethodStorage | null {
   return typeof localStorage === "undefined" ? null : localStorage;

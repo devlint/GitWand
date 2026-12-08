@@ -7,7 +7,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPrForms, mergeConfirmMessage, prBaseOf, prefill, readSubjects } from "../prDraft";
+import { createPrForms, formAvailability, mergeConfirmMessage, prBaseOf, prefill, readSubjects } from "../prDraft";
+import type { PrStanding } from "../usePrStanding";
 import type { TerminalResult } from "../../utils/backend";
 
 const GIT_TEST_TIMEOUT_MS = 60_000;
@@ -141,5 +142,33 @@ describe("prBaseOf", () => {
   });
   it("a tag or an id is not a branch", () => {
     expect(prBaseOf({ ref: "v1.0", fetchRemote: null }, { localBranch: false, remote: null })).toBeNull();
+  });
+});
+
+describe("formAvailability", () => {
+  const none: PrStanding = { kind: "none", previous: null };
+  const pr = (state: "open" | "draft" | "closed" | "merged"): PrStanding =>
+    ({ kind: "pr", number: 1, url: "u", base: "main", headOid: "h", state, ci: null, merge: null });
+  const up = { kind: "up-to-date" } as const;
+  it("no PR, pushed, a branch target: the form", () => {
+    expect(formAvailability({ pr: none, push: up, hasTarget: true, base: "main" })).toBe("form");
+  });
+  it("a closed PR offers the form too", () => {
+    expect(formAvailability({ pr: pr("closed"), push: up, hasTarget: true, base: "main" })).toBe("form");
+  });
+  it("unpushed or unpublished: push first", () => {
+    expect(formAvailability({ pr: none, push: { kind: "ahead", ahead: 1 }, hasTarget: true, base: "main" })).toBe("push-first");
+    expect(formAvailability({ pr: none, push: { kind: "unpublished" }, hasTarget: true, base: "main" })).toBe("push-first");
+  });
+  it("a target that is no branch wins over push first", () => {
+    expect(formAvailability({ pr: none, push: { kind: "ahead", ahead: 1 }, hasTarget: true, base: null })).toBe("not-branch");
+  });
+  it("nothing for an open, draft or merged PR, no target, or nothing read", () => {
+    for (const s of ["open", "draft", "merged"] as const) {
+      expect(formAvailability({ pr: pr(s), push: up, hasTarget: true, base: "main" })).toBeNull();
+    }
+    expect(formAvailability({ pr: none, push: up, hasTarget: false, base: null })).toBeNull();
+    expect(formAvailability({ pr: none, push: null, hasTarget: true, base: "main" })).toBeNull();
+    expect(formAvailability({ pr: { kind: "loading" }, push: up, hasTarget: true, base: "main" })).toBeNull();
   });
 });

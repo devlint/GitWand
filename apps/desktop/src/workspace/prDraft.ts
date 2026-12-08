@@ -9,6 +9,8 @@ import { tw } from "../utils/workspaceStrings";
 import type { MergeMethod } from "./useIntegrationActions";
 import type { MergePlan } from "./integrationTarget";
 import type { RefStanding } from "../utils/backend-integration";
+import type { PrStanding } from "./usePrStanding";
+import type { PushStanding } from "./pushStanding";
 
 /** One commit gives its subject as the title; several give the label. The body lists the subjects, oldest first. */
 export function prefill(subjects: readonly string[], label: string): { title: string; body: string } {
@@ -39,6 +41,26 @@ export function prBaseOf(plan: MergePlan, s: Pick<RefStanding, "localBranch" | "
   if (s.localBranch) return plan.ref;
   if (s.remote && plan.ref.startsWith(`${s.remote}/`)) return plan.ref.slice(s.remote.length + 1) || null;
   return null;
+}
+
+/**
+ * What step 2 offers below the PR line when no PR is open (none, or a closed one):
+ * the form; "push-first" while the branch is not published with nothing unpushed;
+ * "not-branch" for a target that is no branch. Null: an open / draft / merged PR,
+ * no target, or nothing read yet. The mode (prefill) and the step (render) both read it.
+ */
+export type FormAvailability = "form" | "push-first" | "not-branch" | null;
+
+export function formAvailability(i: {
+  pr: PrStanding;
+  push: PushStanding | null;
+  hasTarget: boolean;
+  base: string | null;
+}): FormAvailability {
+  const noOpenPr = i.pr.kind === "none" || (i.pr.kind === "pr" && i.pr.state === "closed");
+  if (!noOpenPr || !i.hasTarget || !i.push) return null;
+  if (i.base === null) return "not-branch";
+  return i.push.kind === "up-to-date" ? "form" : "push-first";
 }
 
 export interface PrFormState {

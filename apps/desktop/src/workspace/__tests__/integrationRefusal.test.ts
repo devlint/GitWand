@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { agentStateOf, otherOperation, isDetached, isDirty, updateRefusal } from "../integrationRefusal";
+import { agentStateOf, otherOperation, isDetached, isDirty, refusalSentence, updateRefusal } from "../integrationRefusal";
+import { tw } from "../../utils/workspaceStrings";
 import type { AgentStatus } from "../../utils/agentStatus";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 import type { GitStatus } from "../../utils/backend";
@@ -94,5 +95,18 @@ describe("updateRefusal", () => {
   });
   it("all clear", () => {
     expect(updateRefusal(base)).toBeNull();
+  });
+});
+
+describe("refusalSentence", () => {
+  it("an agent names the refused action; the others are the same for every action", () => {
+    expect(refusalSentence({ kind: "agent-working" }, "integration.pushAgentWorking")).toBe(tw("integration.pushAgentWorking"));
+    expect(refusalSentence({ kind: "agent-unknown" }, "integration.mergeAgentWorking")).toBe(tw("integration.mergeAgentWorking"));
+    expect(refusalSentence({ kind: "dirty" }, "integration.agentWorking")).toBe(tw("integration.dirty"));
+    expect(refusalSentence({ kind: "detached" }, "integration.pushAgentWorking")).toBe(tw("integration.detached"));
+    expect(refusalSentence({ kind: "operation", op: "cherry_pick" }, "integration.pushAgentWorking")).toBe(
+      tw("integration.otherOp", tw("integration.op.cherry_pick")),
+    );
+    expect(refusalSentence(null, "integration.pushAgentWorking")).toBe("");
   });
 });

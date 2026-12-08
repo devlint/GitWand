@@ -1,0 +1,285 @@
+/**
+ * useIntegrationFlow — what the Integration mode's steps 2 and 3 do with a click:
+ * refusals, the merge confirmation (and what must still hold after it), outcomes
+ * and their sentences, the form's prefill and Generate. The actions, the forge
+ * and git are injected fakes (the actions have their own tests over real git).
+ */
+import { describe, expect, it, vi } from "vitest";
+import { nextTick, ref, shallowRef } from "vue";
+import { createIntegrationFlow, type IntegrationFlowDeps } from "../useIntegrationFlow";
+import type { IntegrationSnapshot } from "../useIntegrationState";
+import type { PrStanding } from "../usePrStanding";
+import type { ActionOutcome, IntegrationActions } from "../useIntegrationActions";
+import type { AgentState } from "../integrationRefusal";
+import { mergeConfirmMessage } from "../prDraft";
+import { tw } from "../../utils/workspaceStrings";
+
+const STATUS = {
+  branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true,
+  staged: [], unstaged: [], untracked: [], conflicted: [],
+};
+
+function snapshot(status: Partial<typeof STATUS> = {}, state = "clean"): IntegrationSnapshot {
+  return {
+    target: { ref: "origin/main", source: "default-branch" },
+    plan: { ref: "origin/main", fetchRemote: "origin" },
+    standing: { oid: "o", headOid: "h", ahead: 1, behind: 0, localBranch: false, upstream: null, remote: "origin" },
+    ownTarget: false,
+    repoState: { state, hasConflict: false, operationHead: null } as never,
+    status: { ...STATUS, ...status } as never,
+  };
+}
+
+const OPEN: PrStanding = {
+  kind: "pr", number: 412, url: "u", base: "main", headOid: "h", state: "open",
+  ci: { kind: "passing", passing: 1 },
+  merge: { headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true },
+};
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+function setup(over: Partial<IntegrationFlowDeps> = {}) {
+  const agent = ref<AgentState>(null);
+  const label = ref("Task label");
+  const snap = shallowRef<IntegrationSnapshot | null>(snapshot());
+  const standing = shallowRef<PrStanding>(OPEN);
+  const done: ActionOutcome = { kind: "done" };
+  const actions = {
+    busy: ref(null),
+    push: vi.fn(async () => done),
+    createPr: vi.fn(async () => done),
+    ready: vi.fn(async () => done),
+    merge: vi.fn(async () => done),
+    dispose: vi.fn(),
+  } as unknown as IntegrationActions & Record<"push" | "createPr" | "ready" | "merge", ReturnType<typeof vi.fn>>;
+  const store = new Map<string, string>();
+  const deps: IntegrationFlowDeps = {
+    taskPath: () => "/task",
+    repoPath: () => "/repo",
+    branch: () => "feat",
+    label: () => label.value,
+    agentState: () => agent.value,
+    snapshot: snap,
+    standing,
+    actions,
+    ask: vi.fn(async () => true),
+    generate: vi.fn(async () => ({ title: "Gen title", body: "Gen body" })),
+    readSubjects: vi.fn(async () => ["one", "two"]),
+    refresh: vi.fn(async () => {}),
+    storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+    ...over,
+  };
+  const flow = createIntegrationFlow(deps);
+  return { flow, deps, agent, label, snap, standing, actions, store };
+}
+
+const settle = async () => {
+  for (let i = 0; i < 5; i++) {
+    await nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+  }
+};
+
+describe("useIntegrationFlow — merge", () => {
+  it("asks with the PR's number, base and method, merges pinned to the shown head, remembers the method", async () => {
+    const t = setup();
+    t.flow.method.value = "squash";
+    await t.flow.onMerge(false);
+    expect(t.deps.ask).toHaveBeenCalledWith(mergeConfirmMessage({ number: 412, base: "main", method: "squash" }));
+    expect(t.actions.merge).toHaveBeenCalledWith({ number: 412, shownHead: "h", method: "squash" });
+    expect(t.store.get("gitwand.integration.mergeMethod:/repo")).toBe("squash");
+    expect(t.deps.refresh).toHaveBeenCalled();
+  });
+
+  it("declined: nothing merged", async () => {
+    const t = setup({ ask: vi.fn(async () => false) });
+    await t.flow.onMerge(false);
+    expect(t.actions.merge).not.toHaveBeenCalled();
+  });
+
+  it("an agent starts working while the question is open: refused, no merge", async () => {
+    const answer = deferred<boolean>();
+    const t = setup({ ask: vi.fn(() => answer.promise) });
+    const merging = t.flow.onMerge(false);
+    await settle();
+    t.agent.value = "working";
+    answer.resolve(true);
+    await merging;
+    expect(t.actions.merge).not.toHaveBeenCalled();
+    expect(t.flow.mergeRefused.value).toEqual({ kind: "agent-working" });
+  });
+
+  it("the PR's head moves while the question is open: no merge, the sentence says so", async () => {
+    const answer = deferred<boolean>();
+    const t = setup({ ask: vi.fn(() => answer.promise) });
+    const merging = t.flow.onMerge(false);
+    await settle();
+    t.standing.value = { ...OPEN, headOid: "h2" } as PrStanding;
+    t.snap.value = { ...snapshot(), standing: { ...snapshot().standing!, headOid: "h2" } };
+    answer.resolve(true);
+    await merging;
+    expect(t.actions.merge).not.toHaveBeenCalled();
+    expect(t.flow.mergeError.value).toBe(tw("integration.stopped.changed"));
+  });
+
+  it("an agent unknown: refused before asking; Merge anyway asks and merges", async () => {
+    const t = setup();
+    t.agent.value = "unknown";
+    await t.flow.onMerge(false);
+    expect(t.flow.mergeRefused.value).toEqual({ kind: "agent-unknown" });
+    expect(t.deps.ask).not.toHaveBeenCalled();
+    await t.flow.onMerge(true);
+    expect(t.actions.merge).toHaveBeenCalled();
+  });
+
+  it("a failed merge says so; the sentence goes once the PR it was about changes", async () => {
+    const t = setup();
+    t.actions.merge.mockResolvedValue({ kind: "failed", message: "not allowed" });
+    await t.flow.onMerge(false);
+    await settle();
+    expect(t.flow.mergeError.value).toBe(tw("integration.mergeFailed", "not allowed"));
+    t.standing.value = { ...OPEN, state: "merged" } as PrStanding;
+    await nextTick();
+    expect(t.flow.mergeError.value).toBe("");
+  });
+
+  it("the mismatch names the target's branch, not its remote-tracking ref", () => {
+    const t = setup();
+    t.snap.value = { ...snapshot(), target: { ref: "origin/feat/x", source: "created-from" }, plan: { ref: "origin/feat/x", fetchRemote: "origin" } };
+    expect(t.flow.mismatch.value).toEqual({ prBase: "main", target: "feat/x" });
+  });
+});
+
+describe("useIntegrationFlow — push", () => {
+  it("an agent working refuses; the refusal goes when the agent state changes", async () => {
+    const t = setup();
+    t.agent.value = "working";
+    await t.flow.onPush(false);
+    expect(t.actions.push).not.toHaveBeenCalled();
+    expect(t.flow.pushRefused.value).toEqual({ kind: "agent-working" });
+    t.agent.value = null;
+    await nextTick();
+    expect(t.flow.pushRefused.value).toBeNull();
+  });
+
+  it("a refusal for another operation goes when the operation is over", async () => {
+    const t = setup();
+    t.snap.value = snapshot({}, "rebase");
+    await t.flow.onPush(false);
+    expect(t.flow.pushRefused.value).toEqual({ kind: "operation", op: "rebase" });
+    t.snap.value = snapshot();
+    await nextTick();
+    expect(t.flow.pushRefused.value).toBeNull();
+  });
+
+  it("nothing to push is a notice; a stop on divergence an error; both go when the push standing changes", async () => {
+    const t = setup();
+    t.snap.value = snapshot({ ahead: 1 });
+    t.actions.push.mockResolvedValueOnce({ kind: "stopped", reason: "up-to-date" });
+    await t.flow.onPush(false);
+    expect(t.flow.publishNotice.value).toBe(tw("integration.stopped.upToDate"));
+    t.actions.push.mockResolvedValueOnce({ kind: "stopped", reason: "diverged" });
+    await t.flow.onPush(false);
+    expect(t.flow.publishNotice.value).toBe("");
+    expect(t.flow.publishError.value).toBe(tw("integration.stopped.diverged"));
+    t.snap.value = snapshot({ ahead: 1, behind: 2 });
+    await nextTick();
+    expect(t.flow.publishError.value).toBe("");
+  });
+
+  it("a disposed action says nothing and refreshes nothing", async () => {
+    const t = setup();
+    t.actions.push.mockResolvedValue({ kind: "failed", message: "closed" });
+    await t.flow.onPush(false);
+    expect(t.flow.publishError.value).toBe("");
+    expect(t.deps.refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("useIntegrationFlow — the form", () => {
+  const formSetup = (over: Partial<IntegrationFlowDeps> = {}) => {
+    const t = setup(over);
+    t.standing.value = { kind: "none", previous: null };
+    return t;
+  };
+
+  it("prefilled from the branch's commits with the label as title", async () => {
+    const t = formSetup();
+    await settle();
+    expect(t.deps.readSubjects).toHaveBeenCalledWith("/task", "origin/main");
+    expect(t.flow.form.value).toEqual(expect.objectContaining({ title: "Task label", body: "- one\n- two", edited: false }));
+  });
+
+  it("an unreadable log gives the label and an empty body", async () => {
+    const t = formSetup({ readSubjects: vi.fn(async () => Promise.reject(new Error("bad"))) });
+    await settle();
+    expect(t.flow.form.value).toEqual(expect.objectContaining({ title: "Task label", body: "" }));
+  });
+
+  it("an older read answering last does not overwrite the newer one", async () => {
+    const slow = deferred<string[]>();
+    const reads = [slow.promise, Promise.resolve(["new"])];
+    const t = setup({ readSubjects: vi.fn(() => reads.shift()!) });
+    t.standing.value = { kind: "none", previous: null };
+    await nextTick();
+    t.snap.value = { ...snapshot(), standing: { ...snapshot().standing!, headOid: "h2" } };
+    await settle();
+    slow.resolve(["old"]);
+    await settle();
+    expect(t.flow.form.value.title).toBe("new");
+  });
+
+  it("a label arriving later prefills again, unless the user typed", async () => {
+    const t = formSetup();
+    await settle();
+    t.label.value = "Better label";
+    await settle();
+    expect(t.flow.form.value.title).toBe("Better label");
+    t.flow.setForm({ body: "mine" });
+    t.label.value = "Third";
+    await settle();
+    expect(t.flow.form.value).toEqual(expect.objectContaining({ title: "Better label", body: "mine", edited: true }));
+  });
+
+  it("the draft box does not count as typing", async () => {
+    const t = formSetup();
+    await settle();
+    t.flow.setForm({ draft: true });
+    expect(t.flow.form.value).toEqual(expect.objectContaining({ draft: true, edited: false }));
+  });
+
+  it("Generate fills title and body; over an edited form it asks first", async () => {
+    const t = formSetup();
+    await settle();
+    await t.flow.onGenerate();
+    expect(t.deps.ask).not.toHaveBeenCalled();
+    expect(t.deps.generate).toHaveBeenCalledWith("/task", "feat", "origin/main", "/repo");
+    expect(t.flow.form.value).toEqual(expect.objectContaining({ title: "Gen title", body: "Gen body", edited: true }));
+    await t.flow.onGenerate();
+    expect(t.deps.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("text typed while Generate runs is kept", async () => {
+    const answer = deferred<{ title: string; body: string }>();
+    const t = formSetup({ generate: vi.fn(() => answer.promise) });
+    await settle();
+    const generating = t.flow.onGenerate();
+    t.flow.setForm({ body: "typed meanwhile" });
+    answer.resolve({ title: "Gen", body: "Gen body" });
+    await generating;
+    expect(t.flow.form.value.body).toBe("typed meanwhile");
+  });
+
+  it("Open the PR sends the form against the target's branch, then clears it", async () => {
+    const t = formSetup();
+    await settle();
+    t.flow.setForm({ title: "  My PR  ", draft: true });
+    await t.flow.onCreate();
+    expect(t.actions.createPr).toHaveBeenCalledWith({ title: "My PR", body: "- one\n- two", base: "main", draft: true, branch: "feat" });
+    expect(t.flow.form.value).toEqual(expect.objectContaining({ edited: false, draft: false }));
+  });
+});

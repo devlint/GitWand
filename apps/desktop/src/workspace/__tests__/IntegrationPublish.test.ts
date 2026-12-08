@@ -65,6 +65,7 @@ async function mount(over: Partial<Props> = {}) {
           onGenerate: on("generate"),
           "onShow-files": on("show-files"),
           onOpen: on("open"),
+          "onUpdate:form": on("update:form"),
         }),
     }),
   );
@@ -123,7 +124,7 @@ describe("IntegrationPublish", () => {
     expect(text()).toContain(tw("integration.targetNotBranch"));
   });
 
-  it("the form: prefilled fields, base shown, typing marks it edited, Open the PR and Generate", async () => {
+  it("the form: its fields, base shown, edits go out as patches (the prop is never written), Open the PR and Generate", async () => {
     const props = await mount();
     const form = host.querySelector("form")!;
     expect(form).not.toBeNull();
@@ -132,15 +133,28 @@ describe("IntegrationPublish", () => {
     expect(title.value).toBe("Add x");
     expect(body.value).toBe("- Add x");
     expect(text()).toContain(tw("integration.formBase", "main"));
+    title.value = "T";
+    title.dispatchEvent(new Event("input"));
     body.value = "mine";
     body.dispatchEvent(new Event("input"));
-    expect(props.form.body).toBe("mine");
-    expect(props.form.edited).toBe(true);
     (form.querySelector("input[type='checkbox']") as HTMLInputElement).click();
-    expect(props.form.draft).toBe(true);
     button(tw("integration.generate"))!.click();
     button(tw("integration.openPr"))!.click();
-    expect(emitted).toEqual([["generate"], ["create"]]);
+    expect(emitted).toEqual([["update:form", { title: "T" }], ["update:form", { body: "mine" }], ["update:form", { draft: true }], ["generate"], ["create"]]);
+    expect(props.form).toEqual(expect.objectContaining({ title: "Add x", body: "- Add x", draft: false, edited: false }));
+  });
+
+  it("while Generate runs, title and body cannot be typed in", async () => {
+    await mount({ generating: true });
+    expect((host.querySelector("form input[type='text']") as HTMLInputElement).disabled).toBe(true);
+    expect((host.querySelector("form textarea") as HTMLTextAreaElement).disabled).toBe(true);
+    expect(button(tw("integration.generating"))!.disabled).toBe(true);
+  });
+
+  it("behind: the count reads singular or plural, and no Push", async () => {
+    await mount({ push: { kind: "behind", behind: 1 } });
+    expect(text()).toContain(tw("integration.pushBehindOne", 1));
+    expect(button(tw("integration.push"))).toBeUndefined();
   });
 
   it("no AI provider: no Generate; busy disables Open the PR", async () => {

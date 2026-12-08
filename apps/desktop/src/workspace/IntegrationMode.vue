@@ -11,8 +11,8 @@
  *    form that opens one (IntegrationPublish).
  * 3. The PR's CI and Merge, or why it cannot be merged; once merged, Archive
  *    the task (IntegrationMerge). The PR comes from `usePrStanding` (GitHub
- *    only); the actions (`useIntegrationActions`) re-read before acting, and
- *    both standings are read again after each.
+ *    only); what a click does is `useIntegrationFlow`'s, over the actions of
+ *    `useIntegrationActions` (which re-read before acting).
  *
  * Mounted like FilesMode (lazy, once its task first shows Integration, then
  * kept): hidden, it reads nothing and polls nothing; shown, everything is read
@@ -30,12 +30,11 @@ import { usePrDescription } from "../composables/usePrDescription";
 import { useAIProvider } from "../composables/useAIProvider";
 import { getTemplateLang } from "../composables/useAiTemplates";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
-import type { WorkspaceKey } from "../locales/workspace/en";
-import { isDetached, isDirty, mergeRefusal, otherOperation, pushRefusal, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
-import { baseMismatch, mergeBlock } from "./mergeBlock";
-import { createPrForms, mergeConfirmMessage, prBaseOf, prefill, readSubjects } from "./prDraft";
-import { pushStanding } from "./pushStanding";
-import { backendIntegrationActionDeps, createIntegrationActions, rememberedMethod, rememberMethod, type ActionOutcome, type MergeMethod } from "./useIntegrationActions";
+import { isDetached, isDirty, otherOperation, refusalSentence, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
+import { readSubjects } from "./prDraft";
+import { backendIntegrationActionDeps, createIntegrationActions } from "./useIntegrationActions";
+import { createIntegrationFlow, type ConfirmOptions } from "./useIntegrationFlow";
+import "./integrationSteps.css";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
 import { createPrStanding } from "./usePrStanding";
@@ -81,7 +80,6 @@ const followedWatcher = useGatedWatcher(toRef(props, "watcher"), ref(true));
 const state = useIntegrationState(taskPath, followedWatcher, { active: shown, suspended: updater.running });
 const snapshot = state.snapshot;
 
-type ConfirmOptions = { title: string; message: string; confirmLabel?: string; danger?: boolean };
 const askConfirm = inject<((o: ConfirmOptions) => Promise<boolean>) | null>("askConfirm", null);
 // The shell's dialog holds one question at a time (a new one answers the open one "no").
 const askConfirmBusy = inject<(() => boolean) | null>("askConfirmBusy", null);
@@ -222,22 +220,7 @@ async function onUpdate(anyway = false) {
   if (out.kind === "updated") void pr.refresh();
 }
 
-const refusalLine = computed(() => {
-  const r = refusal.value;
-  if (!r) return "";
-  switch (r.kind) {
-    case "agent-working":
-    case "agent-unknown":
-      return tw("integration.agentWorking");
-    case "dirty":
-      return tw("integration.dirty");
-    case "detached":
-      return tw("integration.detached");
-    case "operation":
-      return tw("integration.otherOp", tw(`integration.op.${r.op}`));
-  }
-  return "";
-});
+const refusalLine = computed(() => refusalSentence(refusal.value, "integration.agentWorking"));
 
 const resultLine = computed(() => {
   const r = result.value;
@@ -306,145 +289,26 @@ watch(shown, (on) => {
   if (!on) focusOwner = null;
 });
 
-// ── Steps 2 and 3: push, the PR, merge.
+// ── Steps 2 and 3: push, the PR, merge (what a click does is the flow's).
 const standing = pr.standing;
 const actions = createIntegrationActions(() => props.taskPath, () => props.repoPath, backendIntegrationActionDeps());
-const forms = createPrForms();
-const form = computed(() => forms.of(props.taskPath));
 const describer = usePrDescription();
 const ai = useAIProvider();
-
-const push = computed(() => (snapshot.value ? pushStanding(snapshot.value.status) : null));
-const prBase = computed(() => {
-  const s = snapshot.value;
-  return s?.plan && s.standing ? prBaseOf(s.plan, s.standing) : null;
+const flow = createIntegrationFlow({
+  taskPath: () => props.taskPath,
+  repoPath: () => props.repoPath,
+  branch: () => props.branch,
+  label: () => props.label ?? "",
+  agentState: () => props.agentState,
+  snapshot,
+  standing,
+  actions,
+  ask,
+  generate: (cwd, head, base, repoPath) => describer.generate(cwd, head, base, { locale: getTemplateLang("pr", repoPath) }),
+  readSubjects: (cwd, baseRef) => readSubjects(cwd, baseRef),
+  refresh: () => Promise.allSettled([state.refresh(), pr.refresh()]),
 });
-const localHead = computed(() => snapshot.value?.standing?.headOid ?? null);
-const block = computed(() => (standing.value.kind === "pr" ? mergeBlock(standing.value, localHead.value) : null));
-const mismatch = computed(() => {
-  const p = standing.value;
-  const target = snapshot.value?.target ?? null;
-  return p.kind === "pr" && target && baseMismatch(p.base, target) ? { prBase: p.base, target: target.ref } : null;
-});
-const method = ref<MergeMethod>(rememberedMethod(props.repoPath));
-
-const pushRefused = shallowRef<Refusal | null>(null);
-const mergeRefused = shallowRef<Refusal | null>(null);
-const publishError = ref("");
-const publishNotice = ref("");
-const mergeError = ref("");
-watch(() => props.agentState, () => {
-  pushRefused.value = null;
-  mergeRefused.value = null;
-});
-
-function refusalInput(anyway: boolean) {
-  const s = snapshot.value!;
-  return { state: s.repoState.state, detached: isDetached(s.status.branch), agent: props.agentState, anyway };
-}
-
-const STOPPED: Record<Extract<ActionOutcome, { kind: "stopped" }>["reason"], WorkspaceKey> = {
-  diverged: "integration.stopped.diverged",
-  "up-to-date": "integration.stopped.upToDate",
-  "pr-exists": "integration.stopped.prExists",
-  "head-moved": "integration.stopped.changed",
-  "state-changed": "integration.stopped.changed",
-};
-
-/** An action's outcome under its step, then both standings read again (whoever acted meanwhile). */
-function report(out: ActionOutcome, failKey: WorkspaceKey, error: typeof publishError): boolean {
-  // Disposed (the mode is gone) or another action running: nothing to say.
-  if (out.kind === "failed" && (out.message === "closed" || out.message === "busy")) return false;
-  if (out.kind === "failed") error.value = tw(failKey, out.message);
-  else if (out.kind === "stopped" && out.reason === "up-to-date") publishNotice.value = tw(STOPPED[out.reason]);
-  else if (out.kind === "stopped") error.value = tw(STOPPED[out.reason]);
-  void state.refresh();
-  void pr.refresh();
-  return out.kind === "done";
-}
-
-function clearPublish() {
-  publishError.value = "";
-  publishNotice.value = "";
-}
-
-async function onPush(anyway: boolean) {
-  if (!snapshot.value || actions.busy.value) return;
-  clearPublish();
-  pushRefused.value = pushRefusal(refusalInput(anyway));
-  if (pushRefused.value) return;
-  report(await actions.push(), "integration.pushFailed", publishError);
-}
-
-async function onCreate() {
-  const base = prBase.value;
-  if (!base || actions.busy.value) return;
-  clearPublish();
-  const f = form.value;
-  const out = await actions.createPr({ title: f.title.trim(), body: f.body, base, draft: f.draft, branch: props.branch });
-  if (report(out, "integration.createFailed", publishError)) Object.assign(f, { title: "", body: "", draft: false, edited: false });
-}
-
-async function onReady() {
-  const p = standing.value;
-  if (p.kind !== "pr" || actions.busy.value) return;
-  clearPublish();
-  report(await actions.ready(p.number), "integration.readyFailed", publishError);
-}
-
-async function onGenerate() {
-  const plan = snapshot.value?.plan;
-  const path = props.taskPath;
-  if (!plan) return;
-  const f = forms.of(path);
-  const replace = { title: tw("integration.generateReplaceTitle"), message: tw("integration.generateReplaceMessage"), confirmLabel: tw("integration.generateReplace") };
-  if (f.edited && !(await ask(replace))) return;
-  clearPublish();
-  try {
-    const r = await describer.generate(path, props.branch, plan.ref, { locale: getTemplateLang("pr", props.repoPath) });
-    if (r.title) f.title = r.title;
-    if (r.body) f.body = r.body;
-    f.edited = true;
-  } catch (e) {
-    publishError.value = tw("integration.generateFailed", e instanceof Error ? e.message : String(e));
-  }
-}
-
-async function onMerge(anyway: boolean) {
-  const p = standing.value;
-  if (!snapshot.value || p.kind !== "pr" || p.state !== "open" || block.value || actions.busy.value) return;
-  mergeError.value = "";
-  mergeRefused.value = mergeRefusal(refusalInput(anyway));
-  if (mergeRefused.value) return;
-  const m = method.value;
-  if (!(await ask(mergeConfirmMessage({ number: p.number, base: p.base, method: m })))) return;
-  const out = await actions.merge({ number: p.number, shownHead: p.headOid, method: m });
-  if (report(out, "integration.mergeFailed", mergeError)) rememberMethod(props.repoPath, m);
-}
-
-// The form is prefilled from the branch's commits whenever it shows and the user has not typed in it.
-const formShown = computed(() => {
-  const p = standing.value;
-  return (p.kind === "none" || (p.kind === "pr" && p.state === "closed")) && push.value?.kind === "up-to-date" && prBase.value !== null;
-});
-watch(
-  [formShown, localHead, () => props.taskPath],
-  async ([on]) => {
-    const plan = snapshot.value?.plan;
-    const path = props.taskPath;
-    const f = forms.of(path);
-    if (!on || !plan || f.edited) return;
-    let subjects: string[] = [];
-    try {
-      subjects = await readSubjects(path, plan.ref);
-    } catch {
-      /* unreadable: the label and an empty body */
-    }
-    if (f.edited) return;
-    Object.assign(f, prefill(subjects, props.label || props.branch));
-  },
-  { immediate: true },
-);
+const { push, prBase, block, mismatch, form, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
 
 function openLink(url: string) {
   void openExternalUrl(url);
@@ -552,11 +416,12 @@ defineExpose({
       :notice="publishNotice"
       :refusal="pushRefused"
       :ai-available="ai.isAvailable.value"
-      :generating="describer.isGenerating.value"
-      @push="(anyway: boolean) => void onPush(anyway)"
-      @create="onCreate"
-      @ready="onReady"
-      @generate="onGenerate"
+      :generating="generating"
+      @update:form="flow.setForm"
+      @push="(anyway: boolean) => void flow.onPush(anyway)"
+      @create="flow.onCreate"
+      @ready="flow.onReady"
+      @generate="flow.onGenerate"
       @show-files="emit('show-files')"
       @open="openLink"
     />
@@ -568,29 +433,10 @@ defineExpose({
       :busy="actions.busy.value"
       :error="mergeError"
       :refusal="mergeRefused"
-      @merge="onMerge(false)"
-      @merge-anyway="onMerge(true)"
+      @merge="flow.onMerge(false)"
+      @merge-anyway="flow.onMerge(true)"
       @archive="emit('archive')"
       @open="openLink"
     />
   </div>
 </template>
-
-<style scoped>
-.im { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; height: 100%; padding: var(--space-3) var(--space-4); gap: var(--space-3); background: var(--color-bg); overflow-y: auto; }
-.im__head { display: flex; justify-content: flex-end; font-size: 12px; color: var(--color-text-muted); }
-.im__target { font-family: var(--font-mono); }
-.im__step { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
-.im__step--grow { flex: 1 0 auto; min-height: 0; }
-.im__step-head { display: flex; align-items: baseline; gap: var(--space-2); }
-.im__num { width: 1.5em; flex-shrink: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.im__title { margin: 0; font-size: var(--font-size-sm, 13px); font-weight: 600; color: var(--color-text); }
-.im__value { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--color-text-muted); }
-.im__step-body { display: flex; flex-direction: column; gap: var(--space-2); padding-left: calc(1.5em + var(--space-2)); min-height: 0; flex: 1; }
-.im__line { margin: 0; font-size: 12px; color: var(--color-text); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.im__subhead { font-weight: 600; }
-.im__subhead:focus-visible, .im__status:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.im__status { display: flex; flex-direction: column; gap: var(--space-2); }
-.im__muted { margin: 0; font-size: 12px; color: var(--color-text-muted); }
-.im__alert { margin: 0; font-size: 12px; color: var(--color-danger); }
-</style>
