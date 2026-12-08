@@ -64,4 +64,23 @@ describe("ghMergePr / ghPrReady / ghPrDetail", () => {
     const { ghPrDetail } = await import("../backend-pr");
     expect((await ghPrDetail("/r", 1)).mergeStateStatus).toBe("BLOCKED");
   });
+
+  it("ghPrDetail maps merge_state_status in dev mode, empty when the route gives none", async () => {
+    const raw = { number: 1, state: "OPEN", mergeable: "MERGEABLE", can_merge: null };
+    devFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ...raw, merge_state_status: "BEHIND" }) });
+    devFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => raw });
+    const { ghPrDetail } = await import("../backend-pr");
+    expect((await ghPrDetail("/r", 1)).mergeStateStatus).toBe("BEHIND");
+    expect((await ghPrDetail("/r", 1)).mergeStateStatus).toBe("");
+  });
+
+  it("a refused pin (not 40 hex) surfaces the backend's refusal, dev route and Tauri", async () => {
+    const { ghMergePr } = await import("../backend-pr");
+    devFetch.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: "invalid head sha" }) });
+    await expect(ghMergePr("/r", 7, "merge", { matchHeadSha: "HEAD~1" })).rejects.toThrow("invalid head sha");
+    expect(JSON.parse(devFetch.mock.calls[0][1].body).matchHeadSha).toBe("HEAD~1");
+    tauri = true;
+    tauriInvoke.mockRejectedValue(new Error("invalid head sha"));
+    await expect(ghMergePr("/r", 7, "merge", { matchHeadSha: "HEAD~1" })).rejects.toThrow("invalid head sha");
+  });
 });
