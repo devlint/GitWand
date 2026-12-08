@@ -148,9 +148,8 @@ export function createIntegrationActions(
       const cwd = taskPath();
       let status = await d.readStatus(cwd);
       const configured = await d.pushRemoteOf(cwd, status.branch);
-      if (needsUpstream(pushStanding(status)) && configured !== null && configured !== "origin") {
-        return { kind: "stopped", reason: "push-remote" };
-      }
+      const elsewhere = (st: GitStatus) => needsUpstream(pushStanding(st)) && configured !== null && configured !== "origin";
+      if (elsewhere(status)) return { kind: "stopped", reason: "push-remote" };
       const remote = await fetchRemoteFor(cwd, status, configured);
       if (remote) {
         const fetched = await d.fetch(cwd, remote);
@@ -165,6 +164,7 @@ export function createIntegrationActions(
       if (standing.kind === "up-to-date") return { kind: "stopped", reason: "up-to-date" };
       // A same-named remote branch with commits this task lacks: a push would be refused.
       if (standing.kind === "untracked" && status.behind > 0) return { kind: "stopped", reason: "diverged" };
+      if (elsewhere(status)) return { kind: "stopped", reason: "push-remote" };
       const pushed = await d.push(cwd, needsUpstream(standing));
       if (!pushed.success) return { kind: "failed", message: pushed.message.trim() || "git push failed" };
       return { kind: "done" };
