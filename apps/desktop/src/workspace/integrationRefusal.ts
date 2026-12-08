@@ -70,3 +70,20 @@ export function updateRefusal(i: {
   if (i.dirty) return { kind: "dirty" };
   return null;
 }
+
+type PublishRefusalInput = {
+  state: RepoOperationState["state"];
+  detached: boolean;
+  agent: AgentState;
+  anyway: boolean;
+};
+
+/** Same order as `updateRefusal`, without uncommitted changes: a push sends commits only. */
+export function pushRefusal(i: PublishRefusalInput): Refusal | null {
+  return updateRefusal({ ...i, dirty: false });
+}
+
+/** Merging the PR changes the remote, not the working tree: the same rule as a push. */
+export function mergeRefusal(i: PublishRefusalInput): Refusal | null {
+  return updateRefusal({ ...i, dirty: false });
+}
