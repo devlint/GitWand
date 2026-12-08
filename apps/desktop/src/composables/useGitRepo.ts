@@ -1,4 +1,4 @@
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, type Ref } from "vue";
 import { whenIdle } from "../utils/idleSchedule";
 import {
   type RepoStats,
@@ -107,10 +107,25 @@ export interface RepoFileEntry {
 }
 
 /**
+ * Options of a `useGitRepo` instance. Everything but `confirm` exists for a
+ * read-only instance beside a workspace task (v4 Git Tree pane); the defaults
+ * are v3's behaviour.
+ */
+export interface GitRepoOptions {
+  confirm?: ConfirmFn;
+  /** Ignore the classic monorepo scope (useWorkspaceScope): no pathspec, no watch. Default false. */
+  ignoreScope?: boolean;
+  /** Run the force-push divergence probe and store gitwand:fpp:* (v3). Default true. */
+  forcePushProbe?: boolean;
+  /** Initial logBranchFilter. Default "all". */
+  initialBranchFilter?: "all" | "current";
+}
+
+/**
  * Main composable for the Git repository view.
  * Manages repo status, file changes, diff, log, staging, committing, push/pull.
  */
-export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
+export function useGitRepo(opts: GitRepoOptions = {}) {
   const folderPath = ref<string | null>(null);
   const status = ref<GitStatus | null>(null);
   const selectedFilePath = ref<string | null>(null);
@@ -120,7 +135,9 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
   // Author filter: "all" → no filter, "mine" → only commits by the current git user
   const logAuthorFilter = ref<"all" | "mine">("all");
   // Branch filter: "all" → --all refs, "current" → HEAD branch only
-  const logBranchFilter = ref<"all" | "current">("all");
+  const logBranchFilter = ref<"all" | "current">(
+    opts.initialBranchFilter ?? "all",
+  );
   const currentGitUser = ref<GitUser | null>(null);
   /** True when the last page returned a full page of results — more may exist. */
   const logHasMore = ref(false);
@@ -149,7 +166,11 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
   );
 
   // ── Monorepo scope (v2.21.0) ────────────────────────────────────────────
-  const { activeScope } = useWorkspaceScope();
+  // With `ignoreScope`, a scope that is never set: every read (pathspecs, rev
+  // counts, the hidden badge) sees the whole repo and its watch never fires.
+  const activeScope: Ref<string | null> = opts.ignoreScope
+    ? ref<string | null>(null)
+    : useWorkspaceScope().activeScope;
   const { settings } = useSettings();
   /** Total commits across all refs, ignoring scope. Drives the hidden badge. */
   const totalUnscopedCount = ref(0);
@@ -208,10 +229,15 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     return `gitwand:fpp:${path}:${branch}`;
   }
 
+  // Off for a read-only instance: no divergence probe, and the stored
+  // gitwand:fpp:* preference is neither restored nor written.
+  const forcePushProbe = opts.forcePushProbe !== false;
+
   // Persist forcePushPreferred to localStorage so it survives app reloads.
   // An auto-detected preference is stored as `auto:<sha>` so a restart keeps
   // the lease it was judged against; an explicit one stays "1".
   watch([forcePushPreferred, autoForcePushSha], ([val, sha]) => {
+    if (!forcePushProbe) return;
     const key = forcePushKey();
     if (!key) return;
     if (val) localStorage.setItem(key, sha ? `auto:${sha}` : "1");
@@ -222,7 +248,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
   watch(
     () => status.value?.branch,
     (branch) => {
-      if (!branch) return;
+      if (!branch || !forcePushProbe) return;
       const key = forcePushKey();
       const stored = key ? localStorage.getItem(key) : null;
       const autoSha = stored?.startsWith("auto:") ? stored.slice(5) : null;
@@ -246,6 +272,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
   // preferences (reset, rebase run in-app) are never revoked here.
   let forcePushProbeSeq = 0;
   watch(status, async (s) => {
+    if (!forcePushProbe) return;
     const seq = ++forcePushProbeSeq;
     const path = folderPath.value;
     if (!s || !path || !s.branch) return;
@@ -613,8 +640,11 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
 
   /**
    * Open a repository folder.
+   *
+   * @param o.fetch When false, open without the background fetch (a read-only
+   *   pane never touches the remote). Default true.
    */
-  async function openRepo(path: string) {
+  async function openRepo(path: string, o: { fetch?: boolean } = {}) {
     loading.value = true;
     error.value = null;
     folderPath.value = path;
@@ -637,7 +667,7 @@ export function useGitRepo(opts: { confirm?: ConfirmFn } = {}) {
     }
 
     // Background fetch then refresh status — awaited so UI updates before user interacts
-    fetchRemote();
+    if (o.fetch !== false) fetchRemote();
     loadWorktrees();
   }
 
