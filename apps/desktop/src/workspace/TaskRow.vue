@@ -361,19 +361,30 @@ function onRenameKey(e: KeyboardEvent) {
   flex: 1;
   min-width: 0;
 }
+/* As a classic dock entry: its height, radius and hover; the selected row in the accent tint. */
 .ws-row {
   position: relative;
   width: 100%;
   justify-content: flex-start;
   gap: var(--space-3);
+  padding-block: var(--space-3);
   padding-inline: var(--space-4) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-md);
   color: var(--color-text-muted);
   min-width: 0;
+}
+.ws-row:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
 }
 .ws-row--selected,
 .ws-row--selected:hover:not(:disabled) {
   background: var(--color-accent-soft);
-  color: var(--color-text);
+  color: var(--color-accent);
+}
+.ws-row--selected .ws-row__label {
+  font-weight: var(--font-weight-semibold);
 }
 .ws-row__text {
   flex: 1;
@@ -408,7 +419,7 @@ function onRenameKey(e: KeyboardEvent) {
   height: 22px;
   border-radius: var(--radius-sm);
   /* The row's own background under it: hovered, or selected (a translucent tint). */
-  background: var(--color-bg-tertiary);
+  background: var(--color-bg-hover);
   opacity: 0;
 }
 .ws-row-wrap--selected .ws-row__more {

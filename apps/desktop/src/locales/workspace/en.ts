@@ -64,6 +64,8 @@ const en = {
   "status.fromProcess": "the process ended",
   "row.needsAnswer": "needs an answer",
   "row.yourTurn": "your turn",
+  "row.working": "working",
+  "row.idle": "idle",
   "row.waitedMinutes": "{0} min",
   "row.rename": "Rename",
   "row.archive": "Archive",

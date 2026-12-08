@@ -4,6 +4,7 @@
  * the footer actions. Presentational: every action goes up as an event.
  */
 import ArchivedSection from "./ArchivedSection.vue";
+import HeaderLogo from "../components/header/HeaderLogo.vue";
 import TaskRow from "./TaskRow.vue";
 import { computed } from "vue";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
@@ -80,6 +81,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
 
 <template>
   <nav class="ws-sidebar" :aria-label="tw('tasks')">
+    <div class="ws-sidebar__brand"><HeaderLogo /></div>
     <div class="ws-sidebar__tools">
       <!-- Notices above the tools (the sessions no tab took after a reload). -->
       <slot />
@@ -213,11 +215,18 @@ function ordered(tasks: TaskGroup["tasks"]) {
   min-width: 0;
   background: var(--color-bg-secondary);
 }
+/* GitWand's mark and name, as in the classic header. */
+.ws-sidebar__brand {
+  display: flex;
+  align-items: center;
+  padding: var(--space-5) var(--space-5) var(--space-3);
+  color: var(--color-text);
+}
 .ws-sidebar__tools {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-3) var(--space-3) 0;
+  padding: 0 var(--space-3);
 }
 .ws-sidebar__requests {
   width: 100%;
@@ -287,9 +296,12 @@ function ordered(tasks: TaskGroup["tasks"]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* The classic Today section labels ("Repository status"). */
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
-  color: var(--color-text);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 .ws-group__action {
   width: 22px;

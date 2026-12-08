@@ -6,6 +6,7 @@
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
+import GitWandIllustration from "../components/GitWandIllustration.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
@@ -57,6 +58,7 @@ import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
+import { taskSubtitle } from "./taskSubtitle";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
@@ -374,6 +376,23 @@ function agentNameOfTab(tab: TerminalTab | undefined): string {
   const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
   return name ? name() : tw("perm.agent");
 }
+
+/** What the centre header says under the task's title: its repository, agents, status, merged PR. */
+const STATUS_LABEL = { blocked: "row.needsAnswer", yourTurn: "row.yourTurn", working: "row.working", idle: "row.idle" } as const;
+const selectedSubtitle = computed(() => {
+  const task = selected.value;
+  if (!task) return "";
+  const summary = summaries.value[task.path];
+  return taskSubtitle({
+    repoName: groups.value.find((g) => g.repoPath === task.repoPath)?.name ?? "",
+    summary: summary ?? summarizeSessions(NO_TABS),
+    mergedPr: mergedPrs.hintFor(task)?.number ?? null,
+    agentName: (a) => AGENT_NAMES[a]?.() ?? "",
+    statusLabel: (s) => tw(STATUS_LABEL[s]),
+    mergedLabel: (n) => tw("integration.prMerged", n),
+    listSep: tw("status.sep"),
+  });
+});
 
 /** As the classic `reportAgentLaunchError`: a missing agent CLI gets a clear sentence. */
 function reportLaunchError(type: TerminalTabType, err: unknown) {
@@ -1146,7 +1165,8 @@ async function backToClassic() {
         </button>
       </div>
 
-      <div v-if="noRepo" class="ws-centre__empty">
+      <div v-if="noRepo" class="ws-centre__empty ws-centre__norepo">
+        <GitWandIllustration :width="240" />
         <button type="button" class="btn btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
       </div>
       <div v-else-if="!selected" class="ws-centre__empty ws-centre__loading" role="status">
@@ -1154,7 +1174,10 @@ async function backToClassic() {
       </div>
       <template v-else>
         <header class="ws-centre__head">
-          <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
+          <div class="ws-centre__title">
+            <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
+            <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
+          </div>
           <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
             <button
               v-for="m in MODES"
@@ -1395,38 +1418,68 @@ async function backToClassic() {
   align-items: center;
   justify-content: center;
 }
+.ws-centre__norepo {
+  flex-direction: column;
+  gap: var(--space-8);
+}
 .ws-centre__head {
   display: flex;
   align-items: center;
   gap: var(--space-5);
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--color-border);
 }
-.ws-centre__branch {
+.ws-centre__title {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.ws-centre__branch,
+.ws-centre__subtitle {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.ws-centre__branch {
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
 }
+.ws-centre__subtitle {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+/* A segmented control: a track, one filled segment (the classic Today switch's accent). */
 .ws-modes {
   display: flex;
-  gap: var(--space-2);
+  flex-shrink: 0;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 .ws-mode {
-  padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--radius-md);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-medium);
   color: var(--color-text-muted);
   background: transparent;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 .ws-mode:hover { color: var(--color-text); }
-.ws-mode--current {
-  background: var(--color-bg-tertiary);
-  color: var(--color-text);
+.ws-mode:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+.ws-mode--current,
+.ws-mode--current:hover {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font-weight: var(--font-weight-semibold);
 }
 .ws-centre__loading {
   color: var(--color-text-muted);

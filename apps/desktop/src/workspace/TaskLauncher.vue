@@ -4,6 +4,7 @@
  * the agents GitWand knows. Presentational: the parent opens the session.
  */
 import AgentIcon from "../components/AgentIcon.vue";
+import GitWandIllustration from "../components/GitWandIllustration.vue";
 import { useI18n } from "../composables/useI18n";
 import type { TerminalTabType } from "../composables/useTerminalSessions";
 import { tw } from "../utils/workspaceStrings";
@@ -24,6 +25,7 @@ const AGENTS: Array<{ type: AgentType; label: () => string }> = [
 
 <template>
   <div class="ws-launcher">
+    <GitWandIllustration class="ws-launcher__art" :width="210" />
     <p class="ws-launcher__title">{{ tw("launcherTitle") }}</p>
     <p class="ws-launcher__hint">{{ tw("launcherHint", task.path) }}</p>
     <div class="ws-launcher__actions">
@@ -58,6 +60,9 @@ const AGENTS: Array<{ type: AgentType; label: () => string }> = [
   height: 100%;
   padding: var(--space-8);
   text-align: center;
+}
+.ws-launcher__art {
+  margin-bottom: var(--space-5);
 }
 .ws-launcher__title {
   margin: 0;

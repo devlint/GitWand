@@ -57,6 +57,8 @@ const dict: Record<WorkspaceKey, string> = {
   "status.fromProcess": "进程已结束",
   "row.needsAnswer": "需要回答",
   "row.yourTurn": "轮到你了",
+  "row.working": "工作中",
+  "row.idle": "空闲",
   "row.waitedMinutes": "{0} 分钟",
   "row.rename": "重命名",
   "row.archive": "归档",
