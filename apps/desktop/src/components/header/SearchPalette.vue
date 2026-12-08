@@ -19,12 +19,15 @@
  *   - Ctrl/Meta+N / +P → same as ArrowDown / ArrowUp
  *   - Enter → fire the selected item's event
  */
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
+import { ref, computed, onMounted, onUnmounted, nextTick, watch, defineAsyncComponent } from "vue";
 import type { GitBranch, GitLogEntry } from "../../utils/backend";
 import { useI18n } from "../../composables/useI18n";
 import BaseModal from "../BaseModal.vue";
-import ToolIcon from "../icons/ToolIcon.vue";
 import type { ToolIconName } from "../icons/toolIcons";
+
+// Loaded on demand: the palette is in the main chunk, the icon paths are not.
+// Only actions that carry an icon render it; the others keep the v3 chevron.
+const ToolIcon = defineAsyncComponent(() => import("../icons/ToolIcon.vue"));
 
 const { t } = useI18n();
 

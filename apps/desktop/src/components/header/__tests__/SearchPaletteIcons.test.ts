@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from "vitest";
-import { createApp, h, type App } from "vue";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { createApp, h, nextTick, type App } from "vue";
 import SearchPalette from "../SearchPalette.vue";
 import { TOOL_ICONS } from "../../icons/toolIcons";
 
@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe("SearchPalette action icons", () => {
-  it("shows the tool icon of an action that has one, the v3 chevron otherwise", () => {
+  it("shows the tool icon of an action that has one, the v3 chevron otherwise", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     app = createApp({
@@ -25,6 +25,9 @@ describe("SearchPalette action icons", () => {
         }),
     });
     app.mount(host);
+    // The icon component is loaded lazily.
+    await vi.dynamicImportSettled();
+    await nextTick();
     const rows = Array.from(document.querySelectorAll(".palette-item"));
     const row = (label: string) => rows.find((r) => r.textContent?.includes(label))!;
 
