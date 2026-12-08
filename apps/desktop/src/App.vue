@@ -1993,30 +1993,31 @@ const paletteActions = computed<PaletteAction[]>(() => {
 
   // View switchers — quick jumps between the four main modes.
   out.push(
-    { id: "view-dashboard", label: t("header.paletteViewDashboard") },
+    { id: "view-dashboard", label: t("header.paletteViewDashboard"), icon: "dashboard" },
     { id: "view-changes", label: t("header.paletteViewChanges") },
     { id: "view-log", label: t("header.paletteViewLog") },
-    { id: "view-graph", label: t("header.paletteViewGraph") },
+    { id: "view-graph", label: t("header.paletteViewGraph"), icon: "tree" },
     { id: "toggle-file-explorer", label: t("header.paletteToggleFileExplorer") },
   );
 
   // Overlays
   out.push(
-    { id: "open-stash", label: t("sidebar.stashTitle") },
-    { id: "open-worktrees", label: t("worktree.title") },
+    { id: "open-stash", label: t("sidebar.stashTitle"), icon: "stash" },
+    { id: "open-worktrees", label: t("worktree.title"), icon: "worktree" },
     { id: "open-rebase", label: t("rebase.title") },
-    { id: "open-settings", label: t("settings.title") },
+    { id: "open-settings", label: t("settings.title"), icon: "settings" },
   );
 
   // Universal: always available
   out.push({ id: "new-tab", label: t("header.paletteNewTab") });
 
-  if (createIssue.available.value) out.push({ id: "new-issue", label: t("createIssue.paletteLabel"), hint: newIssueShortcutLabel(IS_MAC) });
+  if (createIssue.available.value) out.push({ id: "new-issue", label: t("createIssue.paletteLabel"), hint: newIssueShortcutLabel(IS_MAC), icon: "issue" });
 
   // Theme toggle — label reflects the target mode (what you'll flip TO).
   out.push({
     id: "toggle-theme",
     label: theme.value === "dark" ? t("header.themeLightLabel") : t("header.themeDarkLabel"),
+    icon: "theme",
   });
 
   return out;

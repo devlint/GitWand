@@ -697,6 +697,9 @@ export const DOMAINS = {
       "components/header/RepoTabStrip.vue",
       "components/header/SearchPalette.vue",
       "components/header/SearchTrigger.vue",
+      // Tool icons shared by the palette and the workspace.
+      "components/icons/ToolIcon.vue",
+      "components/icons/toolIcons.ts",
       // Bridges between the native menu and the popovers it opens.
       "composables/branchPickerBridge.ts",
       "composables/useAppMenu.ts",
@@ -1113,6 +1116,7 @@ export const FATES = {
     reviewed: false,
   },
   "components/header/RepoTabStrip.vue": { fate: "replace", by: "the task sidebar", reviewed: false },
+  "components/icons/ToolIcon.vue": { fate: "keep", reviewed: false },
   "components/header/SearchPalette.vue": { fate: "rehome", to: "palette", note: "It is the palette; it gains stash, tags, submodules, bisect, release notes, new issue.", reviewed: false },
   "components/header/SearchTrigger.vue": {
     fate: "rehome",

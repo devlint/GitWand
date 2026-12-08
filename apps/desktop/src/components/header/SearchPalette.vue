@@ -23,6 +23,8 @@ import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
 import type { GitBranch, GitLogEntry } from "../../utils/backend";
 import { useI18n } from "../../composables/useI18n";
 import BaseModal from "../BaseModal.vue";
+import ToolIcon from "../icons/ToolIcon.vue";
+import type { ToolIconName } from "../icons/toolIcons";
 
 const { t } = useI18n();
 
@@ -33,6 +35,8 @@ export interface PaletteAction {
   label: string;
   /** Optional secondary text shown dim next to the label. */
   hint?: string;
+  /** Optional tool icon shown before the label. */
+  icon?: ToolIconName;
 }
 
 const props = defineProps<{
@@ -287,9 +291,7 @@ function formatDate(d: string): string {
           @click="activate(actionOffset + i)"
           @mouseenter="selectedIndex = actionOffset + i"
         >
-          <svg class="palette-item-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M5 3l6 5-6 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <ToolIcon v-if="action.icon" class="palette-item-icon" :name="action.icon" :size="14" />
           <span class="palette-item-label">{{ action.label }}</span>
           <span v-if="action.hint" class="palette-item-hint">{{ action.hint }}</span>
         </button>
