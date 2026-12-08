@@ -1,17 +1,13 @@
 <script setup lang="ts">
-import { computed } from "vue";
-
-const props = withDefaults(defineProps<{ width?: number }>(), { width: 210 });
-
-/** The artwork is 300x120: the height follows the width. */
-const height = computed(() => Math.round((props.width * 120) / 300));
+/** The artwork is 300x120: the height follows the width (×0.4). */
+withDefaults(defineProps<{ width?: number }>(), { width: 210 });
 </script>
 
 <template>
   <svg
     class="logo-svg"
     :width="width"
-    :height="height"
+    :height="Math.round(width * 0.4)"
     viewBox="0 0 300 120"
     fill="none"
     aria-hidden="true"
@@ -43,7 +39,9 @@ const height = computed(() => Math.round((props.width * 120) / 300));
       </svg>
 </template>
 
-<style scoped>
+<style>
+/* Not scoped: the rules target the root by a class used nowhere else, and a
+   scope id would be repeated on each of the 13 shapes in the main chunk. */
 /* ─── Logo SVG tokens — dark theme (default) ────────────
    Violet cube faces use the brand accent family so they
    adapt if the palette ever shifts. Graph uses --color-success.
@@ -59,7 +57,7 @@ const height = computed(() => Math.round((props.width * 120) / 300));
 
 /* Light-theme overrides: accent shifts to --color-accent automatically;
    cube shadow faces stay dark for contrast against the light surface. */
-:global([data-theme="light"]) .logo-svg {
+[data-theme="light"] .logo-svg {
   --logo-dark:   #3B0764;
   --logo-mid:    #5B21B6;
   --logo-shadow: #4C1D95;
