@@ -6,6 +6,8 @@ import { leaveWarning, tw } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { TaskGroup } from "./useTasks";
 import type { TaskMode } from "./useTaskMode";
+import { resolvePaletteShortcut } from "./workspacePalette";
+import { isNewIssueShortcut } from "../composables/useCreateIssue";
 
 type KeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
@@ -189,6 +191,10 @@ export function useWorkspaceKeymap(handlers: {
   noteClose(): void;
   /** Ctrl+Shift+R where there is no native menu: reloads the window. */
   reload(): void;
+  /** Cmd+K (Ctrl+K outside a terminal): opens the command palette. */
+  palette(): void;
+  /** Cmd+Shift+I (Ctrl+Alt+I outside a terminal): a new issue, when the task's repository takes one. */
+  newIssue(): void;
 }): void {
   const { terminalFocused } = useTerminalSessions();
 
@@ -212,6 +218,20 @@ export function useWorkspaceKeymap(handlers: {
       return;
     }
     if (dialogOpen()) return;
+    // The palette and the new issue: Cmd always (the terminal binds neither);
+    // Ctrl off macOS only outside a terminal, which keeps Ctrl+K (kill-line).
+    if (resolvePaletteShortcut(e, IS_MAC, terminalFocused.value)) {
+      e.preventDefault();
+      e.stopPropagation();
+      handlers.palette();
+      return;
+    }
+    if (isNewIssueShortcut(e, IS_MAC) && (IS_MAC || !terminalFocused.value)) {
+      e.preventDefault();
+      e.stopPropagation();
+      handlers.newIssue();
+      return;
+    }
     // Before the terminal shortcuts: Ctrl+Cmd+1 also reads as Cmd+1 there.
     const mode = resolveModeShortcut(e, IS_MAC);
     if (mode) {

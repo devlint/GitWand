@@ -1,0 +1,119 @@
+import { describe, it, expect, vi } from "vitest";
+import { resolvePaletteShortcut, routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "../workspacePalette";
+import { RAIL_ICON, type RailState } from "../toolRail";
+import { TOOL_ICONS } from "../../components/icons/toolIcons";
+
+const label = (id: WsPaletteId) => `L:${id}`;
+const ready: RailState = { disabledReason: null, issueAvailable: true };
+
+describe("workspacePaletteActions", () => {
+  it("rail actions first, with their icons", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, label });
+    expect(list.slice(0, 6).map((a) => a.id)).toEqual([
+      "rail:stash", "rail:tags", "rail:worktrees", "rail:submodules", "rail:issue", "rail:release-notes",
+    ]);
+    expect(list[0]).toEqual({ id: "rail:stash", label: "L:rail:stash", icon: RAIL_ICON.stash });
+    expect(list.find((a) => a.id === "rail:tags")?.icon).toBe("tag");
+    expect(list.slice(6).map((a) => a.id)).toEqual([
+      "mode:session", "mode:files", "mode:integration",
+      "new-task", "open-repo", "settings", "back-to-classic", "toggle-theme",
+    ]);
+  });
+
+  it("no rail or mode entries without a task", () => {
+    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false }, hasTask: false, label });
+    expect(list.map((a) => a.id)).toEqual(["new-task", "open-repo", "settings", "back-to-classic", "toggle-theme"]);
+  });
+
+  it("keeps the modes but not the rail when the task's worktree cannot be read", () => {
+    const list = workspacePaletteActions({ rail: { disabledReason: "unreadable", issueAvailable: true }, hasTask: true, label });
+    expect(list.some((a) => a.id.startsWith("rail:"))).toBe(false);
+    expect(list.filter((a) => a.id.startsWith("mode:"))).toHaveLength(3);
+  });
+
+  it("issue left out when unavailable", () => {
+    const list = workspacePaletteActions({ rail: { ...ready, issueAvailable: false }, hasTask: true, label });
+    expect(list.some((a) => a.id === "rail:issue")).toBe(false);
+    expect(list.filter((a) => a.id.startsWith("rail:"))).toHaveLength(5);
+  });
+
+  it("new task left out with no repository to create it in", () => {
+    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false }, hasTask: false, hasRepo: false, label });
+    expect(list.some((a) => a.id === "new-task")).toBe(false);
+    expect(list.some((a) => a.id === "open-repo")).toBe(true);
+  });
+
+  it("every entry has an icon", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, label });
+    expect(list).toHaveLength(14);
+    for (const a of list) {
+      expect(a.icon, a.id).toBeDefined();
+      expect(TOOL_ICONS[a.icon!], a.id).toBeDefined();
+      expect(a.label).toBe(`L:${a.id}`);
+    }
+  });
+});
+
+describe("routeWorkspacePaletteAction", () => {
+  const targets = () => ({
+    rail: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
+    settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(),
+  });
+
+  it("routes each id to the same function as its button", () => {
+    const t = targets();
+    routeWorkspacePaletteAction("rail:release-notes", t);
+    expect(t.rail).toHaveBeenCalledWith("release-notes");
+    routeWorkspacePaletteAction("mode:files", t);
+    expect(t.mode).toHaveBeenCalledWith("files");
+    for (const [id, fn] of [
+      ["new-task", t.newTask], ["open-repo", t.openRepo], ["settings", t.settings],
+      ["back-to-classic", t.backToClassic], ["toggle-theme", t.toggleTheme],
+    ] as const) {
+      routeWorkspacePaletteAction(id, t);
+      expect(fn, id).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("ignores an unknown id, a rail action or mode that does not exist", () => {
+    const t = targets();
+    routeWorkspacePaletteAction("push", t);
+    routeWorkspacePaletteAction("rail:fetch", t);
+    routeWorkspacePaletteAction("mode:history", t);
+    for (const fn of Object.values(t)) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("resolvePaletteShortcut", () => {
+  const k = (o: Partial<Parameters<typeof resolvePaletteShortcut>[0]>) => ({
+    key: "k", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o,
+  });
+
+  it("cmd+k on mac opens even in a terminal", () => {
+    expect(resolvePaletteShortcut(k({ metaKey: true }), true, false)).toBe(true);
+    expect(resolvePaletteShortcut(k({ metaKey: true }), true, true)).toBe(true);
+    expect(resolvePaletteShortcut(k({ metaKey: true, key: "K" }), true, true)).toBe(true);
+  });
+
+  it("ctrl+k stays in a focused terminal", () => {
+    expect(resolvePaletteShortcut(k({ ctrlKey: true }), false, true)).toBe(false);
+  });
+
+  it("ctrl+k outside a terminal opens", () => {
+    expect(resolvePaletteShortcut(k({ ctrlKey: true }), false, false)).toBe(true);
+  });
+
+  it("shift or alt variants do not", () => {
+    expect(resolvePaletteShortcut(k({ metaKey: true, shiftKey: true }), true, false)).toBe(false);
+    expect(resolvePaletteShortcut(k({ metaKey: true, altKey: true }), true, false)).toBe(false);
+    expect(resolvePaletteShortcut(k({ ctrlKey: true, shiftKey: true }), false, false)).toBe(false);
+    expect(resolvePaletteShortcut(k({ ctrlKey: true, altKey: true }), false, false)).toBe(false);
+  });
+
+  it("the other platform's modifier, both modifiers or another key do not", () => {
+    expect(resolvePaletteShortcut(k({ ctrlKey: true }), true, false)).toBe(false);
+    expect(resolvePaletteShortcut(k({ metaKey: true }), false, false)).toBe(false);
+    expect(resolvePaletteShortcut(k({ metaKey: true, ctrlKey: true }), true, false)).toBe(false);
+    expect(resolvePaletteShortcut(k({ metaKey: true, key: "j" }), true, false)).toBe(false);
+  });
+});

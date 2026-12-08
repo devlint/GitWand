@@ -88,6 +88,8 @@ import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
 import { CREATE_ISSUE_KEY, useCreateIssue } from "../composables/useCreateIssue";
 import { githubProvider } from "../composables/forge/useForge";
+import { useTheme } from "../composables/useTheme";
+import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 
 const emit = defineEmits<{ ready: [] }>();
@@ -101,6 +103,7 @@ const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
+const SearchPalette = defineAsyncComponent(() => import("../components/header/SearchPalette.vue"));
 
 const { t } = useI18n();
 const { settings } = useSettings();
@@ -658,6 +661,12 @@ useWorkspaceKeymap({
   closeFile: () => closeTab.fromKey(),
   noteClose: () => closeTab.noteKey(),
   reload: () => void reloadWindow(),
+  palette: () => {
+    showPalette.value = true;
+  },
+  newIssue: () => {
+    if (railState.value.disabledReason === null && createIssue.available.value) void createIssue.openFromShortcut();
+  },
 });
 
 onMounted(() => {
@@ -1036,6 +1045,46 @@ function onRail(action: RailAction): void {
   toolWindows.show(action, task);
 }
 
+// ─── The command palette (v3's, actions only) ─────────────────────────
+// No branch or commit rows: a branch row would switch the branch of a
+// worktree an agent may be using, a commit row has no history view to open.
+// Its `load-branches` / `load-log` are left unanswered for the same reason.
+const showPalette = ref(false);
+const { toggle: toggleTheme } = useTheme();
+function paletteLabel(id: WsPaletteId): string {
+  if (id.startsWith("rail:")) return railLabel(id.slice(5) as RailAction);
+  switch (id) {
+    case "mode:session": return tw(MODE_LABEL.session);
+    case "mode:files": return tw(MODE_LABEL.files);
+    case "mode:integration": return tw(MODE_LABEL.integration);
+    case "new-task": return tw("palette.newTask");
+    case "open-repo": return tw("palette.openRepo");
+    case "settings": return tw("settings");
+    case "back-to-classic": return tw("palette.backToClassic");
+    default: return tw("palette.toggleTheme");
+  }
+}
+/** The repository a new task goes in: the selected task's, else the first listed. */
+const newTaskRepo = computed(() => selected.value?.repoPath ?? groups.value[0]?.repoPath ?? null);
+const paletteActions = computed(() =>
+  workspacePaletteActions({ rail: railState.value, hasTask: selected.value != null, hasRepo: newTaskRepo.value !== null, label: paletteLabel }),
+);
+function onPaletteAction(id: string): void {
+  routeWorkspacePaletteAction(id, {
+    rail: onRail,
+    mode: chooseMode,
+    newTask: () => {
+      if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);
+    },
+    openRepo: () => void openRepo(),
+    settings: () => {
+      showSettings.value = true;
+    },
+    backToClassic: () => void backToClassic(),
+    toggleTheme,
+  });
+}
+
 // ─── Settings, back to classic ───────────────────────────────────────
 const showSettings = ref(false);
 
@@ -1408,10 +1457,18 @@ async function backToClassic() {
       />
     </main>
     <!-- Slice 2's split pane goes between the centre and the rail. -->
-    <ToolRail class="ws-body__rail" :state="railState" :label-of="railLabel" @run="onRail" />
+    <ToolRail class="ws-body__rail" :state="railState" :label-of="railLabel" @run="onRail" @palette="showPalette = true" />
 
     <ToolWindows :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
     <CreateIssueModal v-if="createIssue.isOpen.value" />
+    <SearchPalette
+      v-if="showPalette"
+      :branches="[]"
+      :commits="[]"
+      :actions="paletteActions"
+      @close="showPalette = false"
+      @run-action="onPaletteAction"
+    />
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
     <SettingsPanel
       v-if="showSettings"

@@ -275,7 +275,7 @@ describe("createCloseTab", () => {
 describe("useWorkspaceKeymap", () => {
   let app: App | null = null;
   let host: HTMLElement | null = null;
-  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn() };
+  const handlers = { task: vi.fn(), terminal: vi.fn(), mode: vi.fn(), filesShown: vi.fn(() => false), closeFile: vi.fn(), noteClose: vi.fn(), reload: vi.fn(), palette: vi.fn(), newIssue: vi.fn() };
 
   function mount() {
     host = document.createElement("div");
@@ -313,6 +313,8 @@ describe("useWorkspaceKeymap", () => {
     handlers.closeFile.mockReset();
     handlers.filesShown.mockReset().mockReturnValue(false);
     handlers.reload.mockReset();
+    handlers.palette.mockReset();
+    handlers.newIssue.mockReset();
   });
 
   it("catches a task shortcut and stops it before the target's own listener", () => {
@@ -465,5 +467,51 @@ describe("useWorkspaceKeymap", () => {
     child.dispatchEvent(new KeyboardEvent("keydown", termKey()));
     expect(handlers.task).not.toHaveBeenCalled();
     expect(handlers.terminal).not.toHaveBeenCalled();
+  });
+  const paletteKey = (): KeyboardEventInit =>
+    isMac ? { key: "k", metaKey: true, bubbles: true, cancelable: true } : { key: "k", ctrlKey: true, bubbles: true, cancelable: true };
+  const issueKey = (): KeyboardEventInit =>
+    isMac
+      ? { key: "I", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }
+      : { key: "i", ctrlKey: true, altKey: true, bubbles: true, cancelable: true };
+
+  it("opens the palette on Cmd/Ctrl+K and stops the key there", () => {
+    const child = mount();
+    const bubble = vi.fn();
+    child.addEventListener("keydown", bubble);
+    const ev = new KeyboardEvent("keydown", paletteKey());
+    child.dispatchEvent(ev);
+    expect(handlers.palette).toHaveBeenCalledTimes(1);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(bubble).not.toHaveBeenCalled();
+  });
+
+  it("leaves Ctrl+K to a focused terminal off macOS (Cmd+K on macOS still opens)", () => {
+    const child = mount();
+    useTerminalSessions().terminalFocused.value = true;
+    child.dispatchEvent(new KeyboardEvent("keydown", paletteKey()));
+    expect(handlers.palette).toHaveBeenCalledTimes(isMac ? 1 : 0);
+  });
+
+  it("opens a new issue on its chord, outside a terminal", () => {
+    const child = mount();
+    const ev = new KeyboardEvent("keydown", issueKey());
+    child.dispatchEvent(ev);
+    expect(handlers.newIssue).toHaveBeenCalledTimes(1);
+    expect(ev.defaultPrevented).toBe(true);
+    useTerminalSessions().terminalFocused.value = true;
+    child.dispatchEvent(new KeyboardEvent("keydown", issueKey()));
+    expect(handlers.newIssue).toHaveBeenCalledTimes(isMac ? 2 : 1);
+  });
+
+  it("not over a dialog", () => {
+    const child = mount();
+    const dlg = document.createElement("div");
+    dlg.setAttribute("role", "dialog");
+    document.body.appendChild(dlg);
+    child.dispatchEvent(new KeyboardEvent("keydown", paletteKey()));
+    child.dispatchEvent(new KeyboardEvent("keydown", issueKey()));
+    expect(handlers.palette).not.toHaveBeenCalled();
+    expect(handlers.newIssue).not.toHaveBeenCalled();
   });
 });

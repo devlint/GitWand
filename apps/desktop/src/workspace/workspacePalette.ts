@@ -1,0 +1,94 @@
+/**
+ * The command palette of the workspace (v3's `SearchPalette`, actions only):
+ * which actions it lists, how a chosen one is routed, and its shortcut.
+ * Pure: `WorkspaceBody.vue` gives the labels and the functions the rail, the
+ * mode bar and the sidebar buttons already call.
+ */
+import type { PaletteAction } from "../components/header/SearchPalette.vue";
+import type { ToolIconName } from "../components/icons/toolIcons";
+import { RAIL_ACTIONS, RAIL_ICON, visibleRailActions, type RailAction, type RailState } from "./toolRail";
+import type { TaskMode } from "./useTaskMode";
+
+export type WsPaletteId = `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
+  | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
+
+const MODES: readonly TaskMode[] = ["session", "files", "integration"];
+
+const OTHER: readonly { id: WsPaletteId; icon: ToolIconName }[] = [
+  { id: "new-task", icon: "new-task" },
+  { id: "open-repo", icon: "folder" },
+  { id: "settings", icon: "settings" },
+  { id: "back-to-classic", icon: "back" },
+  { id: "toggle-theme", icon: "theme" },
+];
+
+/**
+ * Rail actions first (only when they can run, "issue" only when available),
+ * then the modes (only with a task), then the rest. New task needs a
+ * repository to create it in (`hasRepo`, true when not given): a row that
+ * does nothing is not shown.
+ */
+export function workspacePaletteActions(ctx: {
+  rail: RailState;
+  hasTask: boolean;
+  hasRepo?: boolean;
+  label(id: WsPaletteId): string;
+}): PaletteAction[] {
+  const out: PaletteAction[] = [];
+  const add = (id: WsPaletteId, icon: ToolIconName) => out.push({ id, label: ctx.label(id), icon });
+  if (ctx.hasTask && ctx.rail.disabledReason === null) {
+    for (const a of visibleRailActions(ctx.rail)) add(`rail:${a}`, RAIL_ICON[a]);
+  }
+  if (ctx.hasTask) for (const m of MODES) add(`mode:${m}`, m);
+  for (const o of OTHER) {
+    if (o.id === "new-task" && ctx.hasRepo === false) continue;
+    add(o.id, o.icon);
+  }
+  return out;
+}
+
+/** Where a chosen palette row goes: the functions its buttons call. */
+export interface WsPaletteTargets {
+  rail(action: RailAction): void;
+  mode(mode: TaskMode): void;
+  newTask(): void;
+  openRepo(): void;
+  settings(): void;
+  backToClassic(): void;
+  toggleTheme(): void;
+}
+
+/** Routes a palette id (`runAction`) to its target; an unknown id does nothing. */
+export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): void {
+  if (id.startsWith("rail:")) {
+    const a = id.slice(5) as RailAction;
+    if (RAIL_ACTIONS.includes(a)) t.rail(a);
+    return;
+  }
+  if (id.startsWith("mode:")) {
+    const m = id.slice(5) as TaskMode;
+    if (MODES.includes(m)) t.mode(m);
+    return;
+  }
+  switch (id) {
+    case "new-task": t.newTask(); break;
+    case "open-repo": t.openRepo(); break;
+    case "settings": t.settings(); break;
+    case "back-to-classic": t.backToClassic(); break;
+    case "toggle-theme": t.toggleTheme(); break;
+  }
+}
+
+type PaletteKeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+
+/**
+ * The palette chord: Cmd+K on macOS, always (the terminal binds nothing to
+ * it); Ctrl+K elsewhere, only outside a terminal (there it is the shell's
+ * kill-line, and agent CLIs use it).
+ */
+export function resolvePaletteShortcut(e: PaletteKeyLike, isMac: boolean, terminalFocused: boolean): boolean {
+  if (e.key !== "k" && e.key !== "K") return false;
+  if (e.altKey || e.shiftKey) return false;
+  if (isMac) return e.metaKey && !e.ctrlKey;
+  return e.ctrlKey && !e.metaKey && !terminalFocused;
+}
