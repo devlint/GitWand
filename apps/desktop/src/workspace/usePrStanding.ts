@@ -22,6 +22,8 @@ const CHECKS_LIVE_SLOW_INTERVAL_MS = 60_000;
 export const PR_IDLE_INTERVAL_MS = 60_000;
 /** After an action that starts CI (open, ready, push): how long the checks are read at the live interval, none showing. */
 export const EXPECT_CHECKS_MS = 2 * 60_000;
+/** After such an action: how long a read of no checks holds Merge (`checksStarting`), GitHub not having registered them yet. */
+export const CHECKS_STARTING_MS = 20_000;
 
 export type CiRollup =
   | { kind: "none" }
@@ -68,6 +70,8 @@ export type PrStanding =
       ci: CiRollup | null;
       /** Set (with `ci` null) when the latest checks read failed and no answer for this head was kept. */
       ciUnreadable?: true;
+      /** Set (with `ci` none) when read within `CHECKS_STARTING_MS` of `expectChecks()`. */
+      checksStarting?: true;
       merge: MergeFacts | null;
     };
 
@@ -92,13 +96,22 @@ export function createPrStanding(deps: {
   setTimer(fn: () => void, ms: number): () => void;
   hidden(): boolean;
   events: Pick<Window, "addEventListener" | "removeEventListener">;
-}): { standing: ShallowRef<PrStanding>; refresh(): Promise<void>; expectChecks(): void; stop(): void } {
+}): {
+  standing: ShallowRef<PrStanding>;
+  refresh(): Promise<void>;
+  expectChecks(): void;
+  /** Within `CHECKS_STARTING_MS` of the last `expectChecks()`. */
+  checksStarting(): boolean;
+  stop(): void;
+} {
   const standing = shallowRef<PrStanding>({ kind: "loading" });
   let answered = false;
   let cancelTimer: (() => void) | null = null;
   let runningSince: number | null = null;
   /** Until when checks are expected (`expectChecks`): the live interval even with none read. */
   let expectUntil = 0;
+  /** Until when a read of no checks is marked `checksStarting`. */
+  let startingUntil = 0;
   let generation = 0;
   let stopped = false;
   let key = "";
@@ -123,13 +136,23 @@ export function createPrStanding(deps: {
     if (!active()) return;
     if (standing.value.kind === "pr" && standing.value.state === "merged") return; // final
     let ms = PR_IDLE_INTERVAL_MS;
-    if (ci?.kind === "running") {
+    const s = standing.value;
+    // GitHub's UNKNOWN (mergeability being computed) is transient: read it again at the live pace.
+    const mergeUnknown =
+      s.kind === "pr" &&
+      s.merge !== null &&
+      (!s.merge.headSha || s.merge.headSha === s.headOid) &&
+      (s.merge.mergeStateStatus.toUpperCase() === "UNKNOWN" || s.merge.mergeable.toUpperCase() === "UNKNOWN");
+    if (ci?.kind === "running" || mergeUnknown) {
       runningSince ??= deps.now();
       ms = deps.now() - runningSince >= CHECKS_LIVE_SLOW_AFTER_MS ? CHECKS_LIVE_SLOW_INTERVAL_MS : CHECKS_LIVE_INTERVAL_MS;
     } else {
       runningSince = null;
       if (deps.now() < expectUntil) ms = CHECKS_LIVE_INTERVAL_MS;
     }
+    // The checks-starting window's end is read on time: the display moves on by itself.
+    const left = startingUntil - deps.now();
+    if (left > 0) ms = Math.min(ms, left);
     cancelTimer = deps.setTimer(() => {
       cancelTimer = null;
       if (active()) void refresh();
@@ -191,6 +214,11 @@ export function createPrStanding(deps: {
     const branch = deps.branch();
     // Every refresh looks up afresh (so a new local head is read); only another repo or branch resets to loading.
     if (`${repoPath}\n${branch}` !== key) {
+      // Another task's branch: the fast windows were about the earlier one (not the first read's).
+      if (key !== "") {
+        expectUntil = 0;
+        startingUntil = 0;
+      }
       key = `${repoPath}\n${branch}`;
       answered = false;
       runningSince = null;
@@ -224,7 +252,7 @@ export function createPrStanding(deps: {
     // Still unreadable while this read runs (an answer clears it, a failure keeps it).
     const keptUnreadable = keptCi === null && same?.ciUnreadable ? ({ ciUnreadable: true } as const) : {};
     let merge: MergeFacts | null = same ? same.merge : null;
-    standing.value = { ...next, ci: keptCi, ...keptUnreadable, merge };
+    standing.value = { ...next, ci: keptCi, ...keptUnreadable, ...starting(keptCi), merge };
     let ci: CiRollup | null = keptCi;
     const wantsMerge = next.state === "open" || next.state === "draft";
     const [checksRes, detailRes] = await Promise.allSettled([
@@ -241,8 +269,17 @@ export function createPrStanding(deps: {
     }
     // No answer for this head and the read failed: unreadable, not "not read yet".
     const unreadable = ci === null && checksRes.status === "rejected" ? ({ ciUnreadable: true } as const) : {};
-    standing.value = { ...next, ci, ...unreadable, merge };
+    standing.value = { ...next, ci, ...unreadable, ...starting(ci), merge };
     schedule(ci);
+  }
+
+  function checksStarting(): boolean {
+    return deps.now() < startingUntil;
+  }
+
+  /** No checks read within the starting window: GitHub may not have registered them yet. */
+  function starting(ci: CiRollup | null): { checksStarting?: true } {
+    return ci?.kind === "none" && checksStarting() ? { checksStarting: true } : {};
   }
 
   function onVisible() {
@@ -274,6 +311,7 @@ export function createPrStanding(deps: {
   function expectChecks() {
     if (stopped) return;
     expectUntil = deps.now() + EXPECT_CHECKS_MS;
+    startingUntil = deps.now() + CHECKS_STARTING_MS;
     if (cancelTimer && active()) schedule(standing.value.kind === "pr" ? standing.value.ci : null);
   }
 
@@ -286,5 +324,5 @@ export function createPrStanding(deps: {
     deps.events.removeEventListener("visibilitychange", onVisible);
   }
 
-  return { standing, refresh, expectChecks, stop };
+  return { standing, refresh, expectChecks, checksStarting, stop };
 }

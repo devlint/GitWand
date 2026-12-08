@@ -14,6 +14,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 function setup(opts: {
   github?: boolean;
   branch?: string;
+  branchFn?: () => string;
   branchPr?: (state: "open" | "merged" | "closed") => Promise<unknown>;
   checks?: () => Promise<CICheck[]>;
   detail?: () => Promise<unknown>;
@@ -40,7 +41,7 @@ function setup(opts: {
   };
   const p = createPrStanding({
     repoPath: () => "/r",
-    branch: () => opts.branch ?? "task/a",
+    branch: opts.branchFn ?? (() => opts.branch ?? "task/a"),
     shown,
     isGithub: isGithub as never,
     branchPr: branchPr as never,
@@ -379,6 +380,60 @@ describe("usePrStanding", () => {
     expect(s.live().map((t) => t.ms)).toEqual([15_000]);
     s.advance(2 * 60_000);
     await s.p.refresh();
+    expect(s.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
+  });
+
+  it("checks starting (m6): a none read within 20 s of expectChecks is marked, the window's end is read on time, then none is plain", async () => {
+    const s = setup({ checks: async () => [] });
+    await flush();
+    expect(s.p.standing.value).not.toHaveProperty("checksStarting");
+    s.p.expectChecks();
+    expect(s.p.checksStarting()).toBe(true);
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ ci: { kind: "none" }, checksStarting: true });
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+    s.advance(15_000);
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ checksStarting: true });
+    // The next read lands when the 20 s are over, not 15 s later.
+    expect(s.live().map((t) => t.ms)).toEqual([5_000]);
+    s.advance(5_000);
+    expect(s.p.checksStarting()).toBe(false);
+    s.live()[0].fn();
+    await flush();
+    expect(s.p.standing.value).not.toHaveProperty("checksStarting");
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+  });
+
+  it("checks that answer within the window are not starting", async () => {
+    const s = setup();
+    await flush();
+    s.p.expectChecks();
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ ci: { kind: "passing" } });
+    expect(s.p.standing.value).not.toHaveProperty("checksStarting");
+  });
+
+  it("GitHub's UNKNOWN merge state is read again at the live pace (m1)", async () => {
+    const s = setup({ detail: async () => ({ ...DETAIL, mergeStateStatus: "UNKNOWN" }) });
+    await flush();
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+    const lower = setup({ detail: async () => ({ ...DETAIL, mergeable: "unknown" }) });
+    await flush();
+    expect(lower.live().map((t) => t.ms)).toEqual([15_000]);
+  });
+
+  it("another branch resets the fast windows (m7)", async () => {
+    let branch = "task/a";
+    const s = setup({ checks: async () => [], branchFn: () => branch });
+    await flush();
+    s.p.expectChecks();
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ checksStarting: true });
+    branch = "task/b";
+    await s.p.refresh();
+    expect(s.p.checksStarting()).toBe(false);
+    expect(s.p.standing.value).not.toHaveProperty("checksStarting");
     expect(s.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
   });
 

@@ -800,12 +800,12 @@ describe("IntegrationMode — push, PR and merge wired", () => {
     expect(text()).toContain(tw("integration.stopped.upToDate"));
   });
 
-  it("no checks yet while GitHub says UNSTABLE: no Merge, CI said to be running (D1)", async () => {
+  it("no checks read while GitHub says UNSTABLE: no Merge, GitHub's report said with the checks link (D1, I1)", async () => {
     openPr();
     vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "UNSTABLE", canMerge: true } as never);
     await mount();
     await setState(snapshot({ status: GIT_STATUS as never }));
-    expect(text()).toContain(tw("integration.block.ciRunning"));
+    expect(text()).toContain(tw("integration.block.githubUnstable"));
     expect(button(tw("integration.merge"))).toBeUndefined();
   });
 
@@ -825,6 +825,25 @@ describe("IntegrationMode — push, PR and merge wired", () => {
     expect(ghMergePr).not.toHaveBeenCalled();
     expect(text()).toContain(tw("integration.block.ciRunning"));
     expect(button(tw("integration.merge"))).toBeUndefined();
+  });
+
+  it("marked ready: no checks yet holds Merge for 20 s, then it shows by itself (m6)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let draft = true;
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...OPEN_PR, is_draft: draft } as never) : null));
+    vi.mocked(ghPrDetail).mockImplementation(async () => ({ state: "OPEN", draft, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true }) as never);
+    vi.mocked(ghPrReady).mockReset().mockImplementation(async () => void (draft = false));
+    vi.mocked(getGitStatus).mockReset().mockResolvedValue(GIT_STATUS as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.ready"))!.click();
+    await settle();
+    expect(text()).toContain(tw("integration.block.checksStarting"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await settle();
+    expect(text()).not.toContain(tw("integration.block.checksStarting"));
+    expect(button(tw("integration.merge"))).toBeDefined();
   });
 
   it("marked ready: the PR is read again at the live interval, no checks showing (D1)", async () => {

@@ -49,13 +49,16 @@ export interface IntegrationFlowDeps {
   refresh(): Promise<unknown>;
   /** An action that starts CI ran (PR opened, marked ready, pushed): the PR standing expects checks (`usePrStanding.expectChecks`). */
   expectChecks(): void;
+  /** Within the window after such an action where no checks read holds Merge (`usePrStanding.checksStarting`). */
+  checksStarting(): boolean;
   /** Where the merge method is remembered (localStorage by default). */
   storage?: MethodStorage | null;
 }
 
 export type FormPatch = Partial<Pick<PrFormState, "title" | "body" | "draft">>;
 
-type Said = { text: string; key: string } | null;
+/** `standing`: said about that read only; the next read clears it. */
+type Said = { text: string; key: string; standing?: PrStanding } | null;
 
 const STOPPED: Record<Extract<ActionOutcome, { kind: "stopped" }>["reason"], WorkspaceKey> = {
   diverged: "integration.stopped.diverged",
@@ -132,14 +135,18 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
   const shown = (said: Ref<Said>, key: Ref<string>) => computed(() => (said.value && said.value.key === key.value ? said.value.text : ""));
   const publishError = shown(publishErrorSaid, publishKey);
   const publishNotice = shown(publishNoticeSaid, publishKey);
-  const mergeError = shown(mergeErrorSaid, mergeKey);
+  const mergeError = computed(() => {
+    const said = mergeErrorSaid.value;
+    if (!said || said.key !== mergeKey.value) return "";
+    return said.standing === undefined || said.standing === d.standing.value ? said.text : "";
+  });
 
   function sayPublish(kind: "error" | "notice", text: string) {
     publishErrorSaid.value = kind === "error" ? { text, key: publishKey.value } : null;
     publishNoticeSaid.value = kind === "notice" ? { text, key: publishKey.value } : null;
   }
-  function sayMerge(text: string) {
-    mergeErrorSaid.value = { text, key: mergeKey.value };
+  function sayMerge(text: string, readOnly = false) {
+    mergeErrorSaid.value = { text, key: mergeKey.value, ...(readOnly ? { standing: d.standing.value } : {}) };
   }
   function clearPublish() {
     publishErrorSaid.value = null;
@@ -157,7 +164,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
   async function report(
     out: ActionOutcome,
     failKey: WorkspaceKey,
-    say: (kind: "error" | "notice", text: string) => void,
+    say: (kind: "error" | "notice", text: string, readOnly?: boolean) => void,
     startsCi = false,
   ): Promise<boolean> {
     if (out.kind === "failed" && (out.message === "closed" || out.message === "busy")) return false;
@@ -170,7 +177,8 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     else if (out.kind === "blocked" && block.value?.kind !== out.block.kind) {
       // The merge's own read saw a block the standing, read again, does not show (yet).
       const p = d.standing.value;
-      say("error", mergeBlockSentence(out.block, p.kind === "pr" ? p.base : ""));
+      // About this read: a later one (no block, or its own block line) replaces it.
+      say("error", mergeBlockSentence(out.block, p.kind === "pr" ? p.base : ""), true);
     }
     return out.kind === "done";
   }
@@ -259,8 +267,8 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
       sayMerge(tw("integration.stopped.changed"));
       return;
     }
-    const out = await d.actions.merge({ number: p.number, shownHead: p.headOid, method: m });
-    if (await report(out, "integration.mergeFailed", (_k, text) => sayMerge(text))) rememberMethod(d.repoPath(), m, d.storage);
+    const out = await d.actions.merge({ number: p.number, shownHead: p.headOid, method: m, checksStarting: d.checksStarting() });
+    if (await report(out, "integration.mergeFailed", (_k, text, readOnly) => sayMerge(text, readOnly))) rememberMethod(d.repoPath(), m, d.storage);
   }
 
   // ── The form's prefill: from the branch's commits whenever it shows (or the local

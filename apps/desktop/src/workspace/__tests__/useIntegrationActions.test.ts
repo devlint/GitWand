@@ -626,7 +626,7 @@ describe("createIntegrationActions — merge (fake forge)", () => {
     const cases: Array<[string, Partial<IntegrationActionDeps>, string]> = [
       ["a check now running", { checks: async () => [RUN] }, "ci-running"],
       ["a check now failing", { checks: async () => [FAIL] }, "ci-failing"],
-      ["no checks yet while GitHub says UNSTABLE", { detail: async () => fakeDetail({ mergeStateStatus: "UNSTABLE" }) }, "ci-running"],
+      ["no checks yet while GitHub says UNSTABLE", { detail: async () => fakeDetail({ mergeStateStatus: "UNSTABLE" }) }, "github-unstable"],
       ["GitHub still computing (UNKNOWN)", { detail: async () => fakeDetail({ mergeStateStatus: "UNKNOWN" }) }, "unknown"],
       ["a conflict", { detail: async () => fakeDetail({ mergeStateStatus: "DIRTY" }) }, "conflicts"],
       ["a branch rule", { checks: async () => [OK], detail: async () => fakeDetail({ mergeStateStatus: "BLOCKED" }) }, "github-blocked"],
@@ -640,6 +640,15 @@ describe("createIntegrationActions — merge (fake forge)", () => {
         expect(calls.filter((c) => c[0] === "merge")).toEqual([]);
       });
     }
+    it("no checks while they are starting (m6) refuses as checks-starting; past the window it merges", async () => {
+      const { d, calls } = deps();
+      const a = createIntegrationActions(() => TASK, () => REPO, d);
+      expect(await a.merge({ number: 7, shownHead: SHOWN, method: "merge", checksStarting: true }))
+        .toEqual({ kind: "blocked", block: { kind: "checks-starting" } });
+      expect(calls.filter((c) => c[0] === "merge")).toEqual([]);
+      expect(await a.merge({ number: 7, shownHead: SHOWN, method: "merge", checksStarting: false })).toEqual({ kind: "done" });
+    });
+
     it("passing checks and a clean state merge, still pinned", async () => {
       const { d, calls } = deps({ checks: async () => [OK] });
       const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "squash" });

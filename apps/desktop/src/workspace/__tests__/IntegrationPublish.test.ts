@@ -118,7 +118,6 @@ describe("IntegrationPublish", () => {
   it("form hidden while commits are unpushed: on a published branch, the commits need pushing (C2)", async () => {
     for (const push of [
       { kind: "ahead", ahead: 2 },
-      { kind: "diverged", ahead: 1, behind: 1 },
       { kind: "untracked", ahead: 1, behind: 0 },
     ] as PushStanding[]) {
       await mount({ push });
@@ -153,6 +152,20 @@ describe("IntegrationPublish", () => {
     await mount({ push: { kind: "unpublished" } });
     expect(host.querySelector("form")).toBeNull();
     expect(text()).toContain(tw("integration.pushFirst"));
+  });
+
+  it("on the remote, untracked, nothing to push: push to track it (m4)", async () => {
+    await mount({ push: { kind: "untracked", ahead: 0, behind: 0 } });
+    expect(host.querySelector("form")).toBeNull();
+    expect(text()).toContain(tw("integration.pushTrackFirst"));
+    expect(text()).not.toContain(tw("integration.pushCommitsFirst"));
+  });
+
+  it("diverged: the push line says it, no push sentence below (m4: nothing can be pushed)", async () => {
+    await mount({ push: { kind: "diverged", ahead: 1, behind: 1 } });
+    expect(host.querySelector("form")).toBeNull();
+    expect(text()).not.toContain(tw("integration.pushCommitsFirst"));
+    expect(text()).not.toContain(tw("integration.pushFirst"));
   });
 
   it("behind: the push line says it, no push sentence below", async () => {

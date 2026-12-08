@@ -72,6 +72,8 @@ export interface MergeInput {
   /** The PR head the mode showed: the merge is refused unless it is still the head. */
   shownHead: string;
   method: MergeMethod;
+  /** No checks read now holds the merge (`checks-starting`): GitHub may not have registered them yet. */
+  checksStarting?: boolean;
 }
 
 const CLOSED = "closed";
@@ -246,6 +248,7 @@ export function createIntegrationActions(
           state: "open",
           ci,
           ...(ciUnreadable ? { ciUnreadable: true as const } : {}),
+          ...(i.checksStarting ? { checksStarting: true as const } : {}),
           merge: { headSha: pr.headSha, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, canMerge: pr.canMerge },
         },
         { head: i.shownHead, push: pushStanding(status) },

@@ -327,8 +327,21 @@ const flow = createIntegrationFlow({
   readSubjects: (cwd, baseRef) => readSubjects(cwd, baseRef),
   refresh: () => Promise.allSettled([state.refresh(), pr.refresh()]),
   expectChecks: () => pr.expectChecks(),
+  checksStarting: () => pr.checksStarting(),
 });
 const { push, prBase, block, mismatch, form, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
+
+// Retry after the checks could not be read: the button says it is reading meanwhile.
+const retrying = ref(false);
+async function onRetry(): Promise<void> {
+  if (retrying.value) return;
+  retrying.value = true;
+  try {
+    await pr.refresh();
+  } finally {
+    retrying.value = false;
+  }
+}
 
 function openLink(url: string) {
   void openExternalUrl(url);
@@ -457,7 +470,8 @@ defineExpose({
       @merge-anyway="flow.onMerge(true)"
       @archive="emit('archive')"
       @open="openLink"
-      @retry="() => void pr.refresh()"
+      :retrying="retrying"
+      @retry="onRetry"
     />
   </div>
 </template>

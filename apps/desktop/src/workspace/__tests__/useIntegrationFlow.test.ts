@@ -72,6 +72,7 @@ function setup(over: Partial<IntegrationFlowDeps> = {}) {
     readSubjects: vi.fn(async () => ["one", "two"]),
     refresh: vi.fn(async () => {}),
     expectChecks: vi.fn(),
+    checksStarting: vi.fn(() => false),
     storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
     ...over,
   };
@@ -92,7 +93,7 @@ describe("useIntegrationFlow — merge", () => {
     t.flow.method.value = "squash";
     await t.flow.onMerge(false);
     expect(t.deps.ask).toHaveBeenCalledWith(mergeConfirmMessage({ number: 412, base: "main", method: "squash" }));
-    expect(t.actions.merge).toHaveBeenCalledWith({ number: 412, shownHead: "h", method: "squash" });
+    expect(t.actions.merge).toHaveBeenCalledWith({ number: 412, shownHead: "h", method: "squash", checksStarting: false });
     expect(t.store.get("gitwand.integration.mergeMethod:/repo")).toBe("squash");
     expect(t.deps.refresh).toHaveBeenCalled();
   });
@@ -202,6 +203,38 @@ describe("useIntegrationFlow — merge", () => {
     expect(t.deps.refresh).toHaveBeenCalled();
     expect(t.flow.mergeError.value).toBe(mergeBlockSentence({ kind: "ci-running" }, "main"));
     expect(t.deps.expectChecks).not.toHaveBeenCalled();
+  });
+
+  it("the block a merge said goes once a later read lands (m2)", async () => {
+    const t = setup();
+    t.actions.merge.mockResolvedValue({ kind: "blocked", block: { kind: "unknown" } });
+    await t.flow.onMerge(false);
+    expect(t.flow.mergeError.value).toBe(mergeBlockSentence({ kind: "unknown" }, "main"));
+    // A poll reads the PR again: still no block, a new standing.
+    t.standing.value = { ...OPEN } as PrStanding;
+    await nextTick();
+    expect(t.flow.mergeError.value).toBe("");
+  });
+
+  it("a failed merge's sentence is not cleared by a re-read of the same PR", async () => {
+    const t = setup();
+    t.actions.merge.mockResolvedValue({ kind: "failed", message: "nope" });
+    await t.flow.onMerge(false);
+    t.standing.value = { ...OPEN } as PrStanding;
+    await nextTick();
+    expect(t.flow.mergeError.value).toBe(tw("integration.mergeFailed", "nope"));
+  });
+
+  it("the merge passes whether checks are starting, read after the question (m6)", async () => {
+    let starting = false;
+    const answer = deferred<boolean>();
+    const t = setup({ ask: vi.fn(() => answer.promise), checksStarting: () => starting });
+    const merging = t.flow.onMerge(false);
+    await settle();
+    starting = true;
+    answer.resolve(true);
+    await merging;
+    expect(t.actions.merge).toHaveBeenCalledWith(expect.objectContaining({ checksStarting: true }));
   });
 
   it("a merge the fresh read blocks says nothing more when the re-read standing shows the same block", async () => {

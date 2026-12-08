@@ -27,6 +27,7 @@ type Props = {
   busy: string | null;
   error: string;
   refusal: Refusal | null;
+  retrying: boolean;
 };
 
 let app: App | null = null;
@@ -35,7 +36,7 @@ let emitted: Array<[string, ...unknown[]]> = [];
 
 async function mount(over: Partial<Props> = {}) {
   emitted = [];
-  const props: Props = reactive({ pr: OPEN, block: null, method: "merge", busy: null, error: "", refusal: null, ...over }) as Props;
+  const props: Props = reactive({ pr: OPEN, block: null, method: "merge", busy: null, error: "", refusal: null, retrying: false, ...over }) as Props;
   host = document.createElement("div");
   document.body.appendChild(host);
   const on = (name: string) => (...args: unknown[]) => emitted.push([name, ...args]);
@@ -92,6 +93,8 @@ describe("IntegrationMerge", () => {
       [{ kind: "no-permission" }, tw("integration.block.noPermission")],
       [{ kind: "unknown" }, tw("integration.block.unknown")],
       [{ kind: "ci-unreadable" }, tw("integration.block.ciUnreadable")],
+      [{ kind: "checks-starting" }, tw("integration.block.checksStarting")],
+      [{ kind: "github-unstable" }, tw("integration.block.githubUnstable")],
     ];
     for (const [block, sentence] of cases) {
       await mount({ block });
@@ -152,6 +155,35 @@ describe("IntegrationMerge", () => {
     (head.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement).click();
     button(tw("integration.retry"))!.click();
     expect(emitted).toEqual([["open", `${PR_URL}/checks`], ["retry"]]);
+  });
+
+  it("github-unstable links to the checks from its sentence (I1)", async () => {
+    await mount({ pr: { ...OPEN, ci: { kind: "none" } } as PrStanding, block: { kind: "github-unstable" } });
+    const line = [...host.querySelectorAll(".im__line")].find((l) => l.textContent?.includes(tw("integration.block.githubUnstable")))!;
+    (line.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement).click();
+    expect(emitted).toEqual([["open", `${PR_URL}/checks`]]);
+  });
+
+  it("Retry shows it is reading: disabled, its own label (m3)", async () => {
+    await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" }, retrying: true });
+    const b = button(tw("integration.retrying"))!;
+    expect(b.disabled).toBe(true);
+    expect(button(tw("integration.retry"))).toBeUndefined();
+  });
+
+  it("Retry leaving with the focus: the focus goes to the step's status line, not the page (m3)", async () => {
+    const props = await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" } });
+    const b = button(tw("integration.retry"))!;
+    b.focus();
+    b.click();
+    props.retrying = true;
+    await nextTick();
+    props.pr = OPEN;
+    props.block = null;
+    props.retrying = false;
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(host.querySelector(".im__status"));
   });
 
   it("checks not read yet (no failure): Loading in the header", async () => {

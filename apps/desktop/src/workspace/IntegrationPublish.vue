@@ -93,6 +93,22 @@ const prLine = computed(() => {
   return "";
 });
 
+/** Why the form waits for a push, by what the push would do. */
+const pushFirstLine = computed(() => {
+  const p = props.push;
+  switch (p?.kind) {
+    case "unpublished":
+      return tw("integration.pushFirst");
+    case "ahead":
+      return tw("integration.pushCommitsFirst");
+    case "untracked":
+      // On the remote at this commit: the push only sets the upstream.
+      return p.ahead > 0 ? tw("integration.pushCommitsFirst") : tw("integration.pushTrackFirst");
+    default:
+      return "";
+  }
+});
+
 const valueOf = (e: Event) => (e.target as HTMLInputElement | HTMLTextAreaElement).value;
 
 // ── Focus: a button that had the focus may leave once its action is over (Push
@@ -178,11 +194,8 @@ watch(
       >{{ tw("integration.baseMismatch", mismatch.prBase, mismatch.target) }}</p>
 
       <!-- The form: no open PR, the branch published with nothing unpushed, a branch target -->
-      <!-- Behind: the push line already says to update or pull. -->
-      <template v-if="offer === 'push-first'">
-        <p v-if="push?.kind === 'unpublished'" class="im__line im__muted">{{ tw("integration.pushFirst") }}</p>
-        <p v-else-if="push?.kind !== 'behind'" class="im__line im__muted">{{ tw("integration.pushCommitsFirst") }}</p>
-      </template>
+      <!-- What the push would do; behind / diverged: the push line already says to update or pull. -->
+      <p v-if="offer === 'push-first' && pushFirstLine" class="im__line im__muted">{{ pushFirstLine }}</p>
       <p v-else-if="offer === 'not-branch'" class="im__line im__muted">{{ tw("integration.targetNotBranch") }}</p>
       <form v-else-if="offer === 'form'" class="im__form" @submit.prevent="emit('create')">
         <label class="im__field">

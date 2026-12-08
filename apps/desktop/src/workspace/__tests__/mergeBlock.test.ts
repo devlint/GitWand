@@ -78,12 +78,14 @@ describe("mergeBlock", () => {
     expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BEHIND", canMerge: false }) }), AT)).toEqual({ kind: "behind-base" });
   });
   describe("GitHub's merge state seen through the merge facts (D1)", () => {
-    it("UNSTABLE with no checks read is ci-running: GitHub knows a check the checks read has not seen yet", () =>
-      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "ci-running" }));
-    it("UNSTABLE with every read check passing is ci-running", () =>
-      expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "ci-running" }));
+    it("UNSTABLE with no checks read is github-unstable: GitHub knows a check the checks read does not show (I1)", () =>
+      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "github-unstable" }));
+    it("UNSTABLE with every read check passing is github-unstable", () =>
+      expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "github-unstable" }));
     it("read case-insensitively (a REST mapper that did not upper-case it)", () =>
-      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "unstable" }) }), AT)).toEqual({ kind: "ci-running" }));
+      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "unstable" }) }), AT)).toEqual({ kind: "github-unstable" }));
+    it("UNSTABLE with a check running is still ci-running", () =>
+      expect(mergeBlock(pr({ ci: { kind: "running", running: 1, passing: 0 }, merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "ci-running" }));
     it("UNKNOWN (GitHub still computing) is unknown", () => {
       expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "UNKNOWN" }) }), AT)).toEqual({ kind: "unknown" });
       expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "unknown" }) }), AT)).toEqual({ kind: "unknown" });
@@ -94,6 +96,18 @@ describe("mergeBlock", () => {
       expect(mergeBlock(pr({ merge: merge({ mergeable: "CONFLICTING", mergeStateStatus: "UNKNOWN" }) }), AT)).toEqual({ kind: "conflicts" }));
     it("CLEAN with no checks does not block", () =>
       expect(mergeBlock(pr({ ci: { kind: "none" } }), AT)).toBeNull());
+  });
+  describe("checks starting (m6): no checks read just after the mode opened, readied or pushed", () => {
+    it("none while checks are starting is checks-starting", () =>
+      expect(mergeBlock(pr({ ci: { kind: "none" }, checksStarting: true }), AT)).toEqual({ kind: "checks-starting" }));
+    it("it beats UNSTABLE and the merge facts not read", () => {
+      expect(mergeBlock(pr({ ci: { kind: "none" }, checksStarting: true, merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "checks-starting" });
+      expect(mergeBlock(pr({ ci: { kind: "none" }, checksStarting: true, merge: null }), AT)).toEqual({ kind: "checks-starting" });
+    });
+    it("checks read (passing) are not starting", () =>
+      expect(mergeBlock(pr({ checksStarting: true }), AT)).toBeNull());
+    it("unpushed still comes first", () =>
+      expect(mergeBlock(pr({ ci: { kind: "none" }, checksStarting: true }), { head: OID, push: { kind: "ahead", ahead: 1 } })).toEqual({ kind: "unpushed" }));
   });
   describe("CI read failed (D2)", () => {
     it("ci null after a failed read is ci-unreadable, not unknown", () =>

@@ -22,6 +22,8 @@ const props = defineProps<{
   error: string;
   /** Why the merge is refused (agent, operation, detached HEAD). */
   refusal: Refusal | null;
+  /** The PR is being read again after Retry. */
+  retrying: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -68,9 +70,9 @@ function noteFocus(e: Event) {
   focusOwner = document.activeElement === e.currentTarget ? e.currentTarget : null;
 }
 watch(
-  () => [props.busy, props.pr, props.block],
+  () => [props.busy, props.retrying, props.pr, props.block],
   () => {
-    if (!focusOwner || props.busy) return;
+    if (!focusOwner || props.busy || props.retrying) return;
     const el = document.activeElement;
     if (!el || el === document.body || !el.isConnected) statusEl.value?.focus();
     focusOwner = null;
@@ -133,11 +135,20 @@ watch(
               @click="emit('open', open.url)"
             >↗</button>
             <button
+              v-if="block?.kind === 'github-unstable'"
+              type="button"
+              class="im__link"
+              :aria-label="tw('integration.openChecks')"
+              :title="tw('integration.openChecks')"
+              @click="emit('open', `${open.url}/checks`)"
+            >↗</button>
+            <button
               v-if="block?.kind === 'ci-unreadable'"
               type="button"
               class="btn btn--ghost btn--sm"
-              @click="emit('retry')"
-            >{{ tw("integration.retry") }}</button>
+              :disabled="retrying"
+              @click="(e: MouseEvent) => { noteFocus(e); emit('retry'); }"
+            >{{ retrying ? tw("integration.retrying") : tw("integration.retry") }}</button>
           </p>
           <div v-else class="im__line">
             <select class="im__select" :value="method" :aria-label="tw('integration.mergeMethod')" :disabled="busy !== null" @change="onMethod">
