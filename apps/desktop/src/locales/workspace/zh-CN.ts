@@ -384,6 +384,8 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.noTask": "选择一个任务以使用这些工具。",
   "rail.taskError": "无法读取此任务的工作树。",
   "rail.palette": "搜索",
+  "notice.issueCreated": "已创建 Issue #{0}",
+  "notice.open": "打开",
   "worktreeRemove.noTask": "{0} 不是工作区中的任务：无法在此归档。",
   "worktreeRemove.main": "主检出不是可归档的任务。",
 };

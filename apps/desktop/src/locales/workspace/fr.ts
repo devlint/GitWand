@@ -384,6 +384,8 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.noTask": "Sélectionnez une tâche pour utiliser ces outils.",
   "rail.taskError": "Le worktree de cette tâche n'a pas pu être lu.",
   "rail.palette": "Rechercher",
+  "notice.issueCreated": "Issue #{0} créée",
+  "notice.open": "Ouvrir",
   "worktreeRemove.noTask": "{0} n'est pas une tâche de l'espace de travail : elle ne peut pas être archivée d'ici.",
   "worktreeRemove.main": "Le checkout principal n'est pas une tâche à archiver.",
 };

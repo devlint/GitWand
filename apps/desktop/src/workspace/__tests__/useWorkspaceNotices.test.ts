@@ -1,0 +1,58 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { effectScope } from "vue";
+import { NOTICE_MS, useWorkspaceNotices } from "../useWorkspaceNotices";
+
+describe("useWorkspaceNotices", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("push adds a notice", () => {
+    const { notices, push } = useWorkspaceNotices();
+    push({ text: "Issue #12 created", link: { label: "Open", url: "https://github.com/o/r/issues/12" } });
+    expect(notices.value).toHaveLength(1);
+    expect(notices.value[0]).toMatchObject({
+      text: "Issue #12 created",
+      link: { label: "Open", url: "https://github.com/o/r/issues/12" },
+    });
+    push({ text: "Second" });
+    expect(notices.value.map((n) => n.text)).toEqual(["Issue #12 created", "Second"]);
+    expect(notices.value[0].id).not.toBe(notices.value[1].id);
+  });
+
+  it("dismissed after 8000 ms", () => {
+    expect(NOTICE_MS).toBe(8000);
+    const { notices, push } = useWorkspaceNotices();
+    push({ text: "Issue #12 created" });
+    vi.advanceTimersByTime(NOTICE_MS - 1);
+    expect(notices.value).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(notices.value).toHaveLength(0);
+  });
+
+  it("dismiss removes it and cancels its timer", () => {
+    const set = vi.fn((fn: () => void, ms: number) => setTimeout(fn, ms));
+    const clear = vi.fn((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
+    const { notices, push, dismiss } = useWorkspaceNotices({ set, clear });
+    push({ text: "a" });
+    push({ text: "b" });
+    const [a, b] = notices.value;
+    dismiss(a.id);
+    expect(notices.value.map((n) => n.text)).toEqual(["b"]);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(clear).toHaveBeenCalledWith(set.mock.results[0].value);
+    vi.advanceTimersByTime(NOTICE_MS);
+    expect(notices.value).toHaveLength(0);
+    // b went by its own timer: nothing left to cancel, and a second dismiss is a no-op.
+    dismiss(b.id);
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels pending timers when its scope ends", () => {
+    const clear = vi.fn((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
+    const scope = effectScope();
+    const api = scope.run(() => useWorkspaceNotices({ set: (fn, ms) => setTimeout(fn, ms), clear }))!;
+    api.push({ text: "a" });
+    scope.stop();
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+});

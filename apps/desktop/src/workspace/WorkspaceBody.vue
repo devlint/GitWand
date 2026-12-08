@@ -36,6 +36,7 @@ import {
   gitRemoteInfo,
   gitSubmoduleCheckUpdates,
   isTauri,
+  openExternalUrl,
   pickFolder,
   registerBrowserFolderPicker,
   setGitConfig,
@@ -84,6 +85,9 @@ import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
 import type { RailAction, RailState } from "./toolRail";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
+import { useWorkspaceNotices } from "./useWorkspaceNotices";
+import { CREATE_ISSUE_KEY, useCreateIssue } from "../composables/useCreateIssue";
+import { githubProvider } from "../composables/forge/useForge";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 
 const emit = defineEmits<{ ready: [] }>();
@@ -96,6 +100,7 @@ const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
+const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
 
 const { t } = useI18n();
 const { settings } = useSettings();
@@ -370,6 +375,8 @@ function dismissError(text: string) {
 }
 setTasksReport(reportError);
 onBeforeUnmount(() => setTasksReport(null));
+/** Informational lines beside the errors (an issue created), each gone after 8 s. */
+const { notices, push: pushNotice, dismiss: dismissNotice } = useWorkspaceNotices();
 const errorText = (err: unknown) => (err as { message?: string })?.message ?? String(err);
 const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   claude: () => t("terminal.menuClaude"),
@@ -936,10 +943,25 @@ function openRemovalLog(payload: { repoPath: string; tabId: number }) {
 }
 
 // ─── The tool rail and the v3 windows it opens ───────────────────────
+// New issue (#301), as v3 wires it, on the selected task's worktree. The form
+// reads `cwd` when it opens and keeps that repository if the selection changes.
+const issueCwd = computed(() => (selected.value && selected.value.error === null ? selected.value.path : null));
+const createIssue = useCreateIssue({
+  cwd: issueCwd,
+  provider: ref(githubProvider),
+  // No "Add to commit" here: the notice says it and links to it.
+  onCreated: (issue) =>
+    pushNotice({ text: tw("notice.issueCreated", issue.number), link: { label: tw("notice.open"), url: issue.url } }),
+});
+provide(CREATE_ISSUE_KEY, createIssue);
+watch(issueCwd, () => {
+  // The previous task's answer must not show the button for this one.
+  createIssue.forgetAvailability();
+  void createIssue.refreshAvailability();
+}, { immediate: true });
 const railState = computed<RailState>(() => ({
   disabledReason: !selected.value ? tw("rail.noTask") : selected.value.error !== null ? tw("rail.taskError") : null,
-  // Task 7 asks useCreateIssue.
-  issueAvailable: false,
+  issueAvailable: createIssue.available.value,
 }));
 const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
 /** The task at `path`, under any spelling of it. */
@@ -1006,8 +1028,11 @@ const toolWindows = createToolWindows({
 });
 function onRail(action: RailAction): void {
   const task = selected.value;
-  // "issue": Task 7.
-  if (!task || task.error !== null || action === "issue") return;
+  if (!task || task.error !== null) return;
+  if (action === "issue") {
+    if (createIssue.available.value) void createIssue.open();
+    return;
+  }
   toolWindows.show(action, task);
 }
 
@@ -1252,6 +1277,16 @@ async function backToClassic() {
         </button>
       </div>
 
+      <div v-for="n in notices" :key="n.id" class="ws-error ws-notice" role="status">
+        <span class="ws-error__text">{{ n.text }}</span>
+        <button v-if="n.link" type="button" class="btn btn--secondary btn--sm" @click="openExternalUrl(n.link.url)">{{ n.link.label }}</button>
+        <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissNotice(n.id)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
       <div v-if="noRepo" class="ws-centre__empty ws-centre__norepo">
         <GitWandIllustration :width="240" />
         <button type="button" class="btn btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
@@ -1376,6 +1411,7 @@ async function backToClassic() {
     <ToolRail class="ws-body__rail" :state="railState" :label-of="railLabel" @run="onRail" />
 
     <ToolWindows :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
+    <CreateIssueModal v-if="createIssue.isOpen.value" />
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
     <SettingsPanel
       v-if="showSettings"
@@ -1501,6 +1537,10 @@ async function backToClassic() {
 .ws-error__text:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+/* The informational variant: same line, the accent's soft tint instead of the danger's. */
+.ws-notice {
+  background: var(--color-accent-soft);
 }
 .ws-error__close {
   width: 22px;

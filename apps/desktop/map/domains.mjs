@@ -806,6 +806,8 @@ export const DOMAINS = {
       "workspace/useWaitingFirst.ts",
       "workspace/useTasks.ts",
       "workspace/useWorkspaceKeymap.ts",
+      // Short-lived informational lines beside the errors (an issue created).
+      "workspace/useWorkspaceNotices.ts",
       "workspace/workspaceMenu.ts",
     ],
     rustModules: ["commands/network.rs"],
