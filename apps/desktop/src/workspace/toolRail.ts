@@ -24,9 +24,13 @@ export interface RailState {
   disabledReason: string | null;
   /** The repository has a forge that can take an issue. */
   issueAvailable: boolean;
+  /** An AI provider is set up: release notes are written by it (v3 hides the button otherwise). */
+  releaseNotesAvailable: boolean;
 }
 
-/** The actions shown: all six, minus "issue" when unavailable. */
+/** The actions shown: all six, minus "issue" and "release-notes" when unavailable. */
 export function visibleRailActions(s: RailState): RailAction[] {
-  return RAIL_ACTIONS.filter((a) => a !== "issue" || s.issueAvailable);
+  return RAIL_ACTIONS.filter(
+    (a) => (a !== "issue" || s.issueAvailable) && (a !== "release-notes" || s.releaseNotesAvailable),
+  );
 }

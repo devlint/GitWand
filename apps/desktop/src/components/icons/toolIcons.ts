@@ -1,7 +1,8 @@
 /**
  * Tool icons — stroke paths in a 24×24 viewBox, drawn with
  * stroke="currentColor" and no fill (see ToolIcon.vue). The v3 tools reuse
- * the action bar / dock glyphs; the rest are Lucide-style at a 1.8 stroke.
+ * the classic header's and dock's glyphs (AppHeader.vue's 16-unit ones scaled
+ * by 1.5); the rest are Lucide-style at a 1.8 stroke.
  */
 export type ToolIconName =
   | "stash" | "tag" | "worktree" | "submodule" | "issue" | "release"
@@ -17,21 +18,23 @@ const rect = (x: number, y: number, w: number, h: number): string =>
   `M${x} ${y}h${w}v${h}h${-w}z`;
 
 export const TOOL_ICONS: Record<ToolIconName, readonly string[]> = {
-  // AppHeader action bar: stash (box), tags, worktrees, submodules, release notes.
+  // AppHeader action bar. Stash is its glyph as is (already 24 units); tag is
+  // a Lucide-style tag; worktrees, submodules and release notes are its 16-unit
+  // glyphs scaled by 1.5.
   stash: ["M21 8v13H3V8", "M1 3h22v5H1z", "M10 12h4"],
   tag: ["M3 3h8l10 10-8 8L3 11V3z", circle(7.5, 7.5, 1.4)],
+  // Three squares joined (AppHeader's worktrees button).
   worktree: [
-    circle(7, 6, 2.6), circle(7, 18, 2.6), circle(17, 12, 2.6),
-    "M7 8.6v6.8", "M14.4 12H11a4 4 0 0 1-4-4",
+    rect(3, 3, 7.5, 7.5), rect(13.5, 3, 7.5, 7.5), rect(8.25, 13.5, 7.5, 7.5),
+    "M6.75 10.5v2.25M17.25 10.5v2.25M6.75 12.75h10.5",
   ],
-  submodule: [
-    rect(3, 3, 7, 7), rect(14, 3, 7, 7), rect(8.5, 14, 7, 7),
-    "M6.5 10v2M17.5 10v2M6.5 12h11",
-  ],
+  // A square in a square (AppHeader's submodules button).
+  submodule: [rect(4.5, 4.5, 15, 15), rect(9, 9, 6, 6)],
   issue: [circle(12, 12, 9), circle(12, 12, 1.6)],
+  // AiSparkle's two stars, stroked (AppHeader's release notes button).
   release: [
-    "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z",
-    "M14 2v6h6", "M8 13h8", "M8 17h5",
+    "M12 2l2.2 6.6L20.8 12l-6.6 2.2L12 20.8l-2.2-6.6L3.2 12l6.6-2.2L12 2z",
+    "M19 3l.9 2.7L22.5 6l-2.6.7L19 9.3l-.9-2.7L15.5 6l2.6-.7L19 3z",
   ],
   // AppDock: Git Tree, PRs, Dashboard.
   tree: [
@@ -56,9 +59,12 @@ export const TOOL_ICONS: Record<ToolIconName, readonly string[]> = {
   ],
   "new-task": [circle(12, 12, 9), "M12 8v8", "M8 12h8"],
   folder: ["M3 5h6l2 2h10v12H3z"],
+  // The classic header's settings button: three sliders (not a sun beside the theme's moon).
+  // The rails stop at each knob: the icon has no fill to hide them under it.
   settings: [
-    circle(12, 12, 3),
-    "M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1",
+    "M3.75 6H6M10.5 6h9.75", circle(8.25, 6, 2.25),
+    "M3.75 12h9.75M18 12h2.25", circle(15.75, 12, 2.25),
+    "M3.75 18h4.5M12.75 18h7.5", circle(10.5, 18, 2.25),
   ],
   back: ["M19 12H5", "M12 19l-7-7 7-7"],
   theme: ["M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"],

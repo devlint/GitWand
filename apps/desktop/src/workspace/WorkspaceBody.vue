@@ -89,6 +89,7 @@ import { useWorkspaceNotices } from "./useWorkspaceNotices";
 import { CREATE_ISSUE_KEY, useCreateIssue } from "../composables/useCreateIssue";
 import { githubProvider } from "../composables/forge/useForge";
 import { useTheme } from "../composables/useTheme";
+import { useAIProvider } from "../composables/useAIProvider";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 
@@ -968,9 +969,16 @@ watch(issueCwd, () => {
   createIssue.forgetAvailability();
   void createIssue.refreshAvailability();
 }, { immediate: true });
+/**
+ * Release notes are written by the AI provider: offered only when one is set
+ * up, as v3's header does. Read again when Settings closes (the provider's
+ * settings are not reactive).
+ */
+const aiAvailable = ref(useAIProvider().isAvailable.value);
 const railState = computed<RailState>(() => ({
   disabledReason: !selected.value ? tw("rail.noTask") : selected.value.error !== null ? tw("rail.taskError") : null,
   issueAvailable: createIssue.available.value,
+  releaseNotesAvailable: aiAvailable.value,
 }));
 const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
 /** The task at `path`, under any spelling of it. */
@@ -1042,6 +1050,7 @@ function onRail(action: RailAction): void {
     if (createIssue.available.value) void createIssue.open();
     return;
   }
+  if (action === "release-notes" && !aiAvailable.value) return;
   toolWindows.show(action, task);
 }
 
@@ -1091,6 +1100,7 @@ const showSettings = ref(false);
 async function onSettingsClose() {
   showSettings.value = false;
   refreshSettings();
+  aiAvailable.value = useAIProvider().isAvailable.value;
   try {
     // A git path changed in Settings applies now, as in the classic interface.
     await setGitConfig(settings.value.gitPath);

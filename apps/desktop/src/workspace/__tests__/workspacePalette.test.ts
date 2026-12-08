@@ -4,7 +4,7 @@ import { RAIL_ICON, type RailState } from "../toolRail";
 import { TOOL_ICONS } from "../../components/icons/toolIcons";
 
 const label = (id: WsPaletteId) => `L:${id}`;
-const ready: RailState = { disabledReason: null, issueAvailable: true };
+const ready: RailState = { disabledReason: null, issueAvailable: true, releaseNotesAvailable: true };
 
 describe("workspacePaletteActions", () => {
   it("rail actions first, with their icons", () => {
@@ -21,12 +21,12 @@ describe("workspacePaletteActions", () => {
   });
 
   it("no rail or mode entries without a task", () => {
-    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false }, hasTask: false, label });
+    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false, releaseNotesAvailable: false }, hasTask: false, label });
     expect(list.map((a) => a.id)).toEqual(["new-task", "open-repo", "settings", "back-to-classic", "toggle-theme"]);
   });
 
   it("keeps the modes but not the rail when the task's worktree cannot be read", () => {
-    const list = workspacePaletteActions({ rail: { disabledReason: "unreadable", issueAvailable: true }, hasTask: true, label });
+    const list = workspacePaletteActions({ rail: { disabledReason: "unreadable", issueAvailable: true, releaseNotesAvailable: true }, hasTask: true, label });
     expect(list.some((a) => a.id.startsWith("rail:"))).toBe(false);
     expect(list.filter((a) => a.id.startsWith("mode:"))).toHaveLength(3);
   });
@@ -37,8 +37,14 @@ describe("workspacePaletteActions", () => {
     expect(list.filter((a) => a.id.startsWith("rail:"))).toHaveLength(5);
   });
 
+  it("release notes left out without an AI provider", () => {
+    const list = workspacePaletteActions({ rail: { ...ready, releaseNotesAvailable: false }, hasTask: true, hasRepo: true, label });
+    expect(list.some((a) => a.id === "rail:release-notes")).toBe(false);
+    expect(list.filter((a) => a.id.startsWith("rail:"))).toHaveLength(5);
+  });
+
   it("new task left out with no repository to create it in", () => {
-    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false }, hasTask: false, hasRepo: false, label });
+    const list = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false, releaseNotesAvailable: false }, hasTask: false, hasRepo: false, label });
     expect(list.some((a) => a.id === "new-task")).toBe(false);
     expect(list.some((a) => a.id === "open-repo")).toBe(true);
   });

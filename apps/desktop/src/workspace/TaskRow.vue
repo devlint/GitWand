@@ -378,10 +378,12 @@ function onRenameKey(e: KeyboardEvent) {
   background: var(--color-bg-hover);
   color: var(--color-text);
 }
+/* The accent mixed with the text colour: the plain accent on its soft tint
+   is under 4.5:1. Workspace only: --color-accent is shared with RepoTabStrip. */
 .ws-row--selected,
 .ws-row--selected:hover:not(:disabled) {
   background: var(--color-accent-soft);
-  color: var(--color-accent);
+  color: color-mix(in srgb, var(--color-accent) 70%, var(--color-text));
 }
 .ws-row--selected .ws-row__label {
   font-weight: var(--font-weight-semibold);
@@ -404,6 +406,10 @@ function onRenameKey(e: KeyboardEvent) {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   color: var(--color-text-subtle);
+}
+/* The subtle grey is too faint on the selected row's tint. */
+.ws-row--selected .ws-row__branch {
+  color: var(--color-text-muted);
 }
 /* The "…" button's room at the row's end, so it never covers the live count or the unread dot. */
 .ws-row-wrap--actions .ws-row {

@@ -8,7 +8,7 @@ import { IS_MAC } from "../../utils/platform";
 let app: App | null = null;
 let tooltips: Map<Element, unknown>;
 
-const stateRef = ref<RailState>({ disabledReason: null, issueAvailable: true });
+const stateRef = ref<RailState>({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: true });
 
 function mount(state: RailState, events: Array<[string, ...unknown[]]> = []) {
   stateRef.value = state;
@@ -35,7 +35,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-const open: RailState = { disabledReason: null, issueAvailable: true };
+const open: RailState = { disabledReason: null, issueAvailable: true, releaseNotesAvailable: true };
 
 describe("ToolRail", () => {
   it("emits run with the action on click", () => {
@@ -46,7 +46,7 @@ describe("ToolRail", () => {
   });
 
   it("disabled with a reason when the task has an error", () => {
-    const b = mount({ disabledReason: "worktree unreadable", issueAvailable: true });
+    const b = mount({ disabledReason: "worktree unreadable", issueAvailable: true, releaseNotesAvailable: true });
     const actions = b.slice(0, -1);
     expect(actions).toHaveLength(6);
     for (const el of actions) {
@@ -94,7 +94,7 @@ describe("ToolRail", () => {
   const stops = (b: HTMLButtonElement[]) => b.filter((el) => el.tabIndex === 0);
 
   it("when every action is disabled, search holds the only tab stop and keys never move it to a disabled button", () => {
-    const b = mount({ disabledReason: "no", issueAvailable: true });
+    const b = mount({ disabledReason: "no", issueAvailable: true, releaseNotesAvailable: true });
     const search = b[b.length - 1];
     expect(stops(b)).toEqual([search]);
     search.focus();
@@ -109,7 +109,7 @@ describe("ToolRail", () => {
     const b = mount(open);
     b[b.length - 1].focus();
     key(b[b.length - 1], "End");
-    stateRef.value = { disabledReason: null, issueAvailable: false };
+    stateRef.value = { disabledReason: null, issueAvailable: false, releaseNotesAvailable: true };
     await nextTick();
     const now = Array.from(document.querySelectorAll("button"));
     expect(now).toHaveLength(6);

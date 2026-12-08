@@ -3,15 +3,21 @@ import { RAIL_ACTIONS, RAIL_ICON, visibleRailActions } from "../toolRail";
 
 describe("toolRail", () => {
   it("order is stash, tags, worktrees, submodules, issue, release-notes", () => {
-    expect(visibleRailActions({ disabledReason: null, issueAvailable: true })).toEqual([
+    expect(visibleRailActions({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: true })).toEqual([
       "stash", "tags", "worktrees", "submodules", "issue", "release-notes",
     ]);
     expect(RAIL_ACTIONS.every((a) => RAIL_ICON[a])).toBe(true);
   });
 
   it("issue hidden when unavailable", () => {
-    const v = visibleRailActions({ disabledReason: null, issueAvailable: false });
+    const v = visibleRailActions({ disabledReason: null, issueAvailable: false, releaseNotesAvailable: true });
     expect(v).not.toContain("issue");
     expect(v).toHaveLength(5);
+  });
+
+  it("release notes hidden without an AI provider, as v3", () => {
+    const v = visibleRailActions({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: false });
+    expect(v).not.toContain("release-notes");
+    expect(v).toEqual(["stash", "tags", "worktrees", "submodules", "issue"]);
   });
 });
