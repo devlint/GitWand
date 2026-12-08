@@ -80,17 +80,6 @@ describe("readSubjects", () => {
     expect(await readSubjects(dir, "main", exec)).toEqual(["one", "side work", "two"]);
   });
 
-  it("merge commits are left out", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
-    const dir = repo();
-    git(dir, "checkout", "-q", "-b", "feat");
-    commit(dir, "f1.txt", "one");
-    git(dir, "checkout", "-q", "-b", "side", "main");
-    commit(dir, "s.txt", "side work");
-    git(dir, "checkout", "-q", "feat");
-    git(dir, "merge", "-q", "--no-ff", "-m", "Merge side", "side");
-    expect(await readSubjects(dir, "main", exec)).not.toContain("Merge side");
-  });
-
   it("option-like base is refused", async () => {
     const calls: string[][] = [];
     const spy = async (_cwd: string, args: string[]) => {

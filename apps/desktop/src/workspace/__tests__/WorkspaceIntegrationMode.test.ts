@@ -89,6 +89,7 @@ import { openInEditor, watchRepoStart } from "../../utils/backend";
 import { worktreeAgentLock } from "../../utils/backend-tasks";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
+import { t } from "../../composables/useI18n";
 
 useShellHarness();
 beforeEach(() => {
@@ -101,6 +102,9 @@ beforeEach(() => {
 const MODES_SHOWN: Mode[] = ["session", "files", "integration"];
 const selectedMode = () => MODES_SHOWN.find((m) => radio(m).getAttribute("aria-checked") === "true");
 const stubs = () => [...container.querySelectorAll<HTMLElement>(".im-stub")];
+/** The worktree removal dialog the archive opens, for X ("fix"). */
+const removeDialog = () =>
+  document.querySelector<HTMLElement>(`[role=alertdialog][aria-label="${t("worktree.removeTitle", "fix")}"]`);
 const stubShown = (path: string) => container.querySelector<HTMLElement>(`.im-stub[data-scope="${path}"]`)?.dataset.shown;
 
 describe("WorkspaceShell — Integration mode", () => {
@@ -306,6 +310,9 @@ describe("WorkspaceShell — Integration mode", () => {
     await settle();
     // X is an owned task: the archiver lifts its agent lock before the removal dialog.
     expect(worktreeAgentLock).toHaveBeenCalledWith("/r1", X, false);
+    expect(worktreeAgentLock).toHaveBeenCalledTimes(1);
+    // ...and the removal it started is that task's: the dialog names its worktree.
+    await vi.waitFor(() => expect(removeDialog()).not.toBeNull(), { timeout: 5000 });
   });
 
   it("a task leaving the list unmounts its IntegrationMode", async () => {

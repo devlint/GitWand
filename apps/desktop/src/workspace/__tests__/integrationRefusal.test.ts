@@ -1,5 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { agentStateOf, otherOperation, isDetached, isDirty, refusalSentence, updateRefusal } from "../integrationRefusal";
+import {
+  agentStateOf,
+  otherOperation,
+  isDetached,
+  isDirty,
+  mergeRefusal,
+  pushRefusal,
+  refusalSentence,
+  updateRefusal,
+} from "../integrationRefusal";
 import { tw } from "../../utils/workspaceStrings";
 import type { AgentStatus } from "../../utils/agentStatus";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
@@ -108,5 +117,31 @@ describe("refusalSentence", () => {
       tw("integration.otherOp", tw("integration.op.cherry_pick")),
     );
     expect(refusalSentence(null, "integration.pushAgentWorking")).toBe("");
+  });
+});
+
+const publishBase = { state: "clean" as const, detached: false, agent: null, anyway: false };
+
+describe("pushRefusal / mergeRefusal", () => {
+  it("clean allows both", () => {
+    expect(pushRefusal(publishBase)).toBeNull();
+    expect(mergeRefusal(publishBase)).toBeNull();
+  });
+  it("agent working refuses push and merge", () => {
+    expect(pushRefusal({ ...publishBase, agent: "working" })).toEqual({ kind: "agent-working" });
+    expect(mergeRefusal({ ...publishBase, agent: "working" })).toEqual({ kind: "agent-working" });
+  });
+  it("unknown refuses unless anyway", () => {
+    expect(pushRefusal({ ...publishBase, agent: "unknown" })).toEqual({ kind: "agent-unknown" });
+    expect(mergeRefusal({ ...publishBase, agent: "unknown" })).toEqual({ kind: "agent-unknown" });
+    expect(pushRefusal({ ...publishBase, agent: "unknown", anyway: true })).toBeNull();
+    expect(mergeRefusal({ ...publishBase, agent: "unknown", anyway: true })).toBeNull();
+  });
+  it("rebase in progress refuses", () => {
+    expect(pushRefusal({ ...publishBase, state: "rebase" })).toEqual({ kind: "operation", op: "rebase" });
+    expect(mergeRefusal({ ...publishBase, state: "rebase" })).toEqual({ kind: "operation", op: "rebase" });
+  });
+  it("detached refuses", () => {
+    expect(pushRefusal({ ...publishBase, detached: true })).toEqual({ kind: "detached" });
   });
 });
