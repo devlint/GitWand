@@ -742,6 +742,29 @@ describe("IntegrationMode — push, PR and merge wired", () => {
   });
 });
 
+describe("IntegrationMode — the PR follows the local HEAD", () => {
+  const MERGED = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: "2026-12-07T10:00:00Z", merge_commit_oid: "m", is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+
+  it("a new local commit after the merge reads the PR again: the standing is none, with the merged one as previous", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "merged" ? (MERGED as never) : null));
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(button(tw("integration.archive"))).toBeTruthy();
+    const before = vi.mocked(ghBranchPr).mock.calls.length;
+    await setState(snapshot({ status: GIT_STATUS as never }, { headOid: "h2" }));
+    expect(vi.mocked(ghBranchPr).mock.calls.length).toBeGreaterThan(before);
+    expect(button(tw("integration.archive"))).toBeUndefined();
+  });
+
+  it("a local HEAD change while hidden reads nothing", async () => {
+    await mount({ shown: false });
+    await setState(snapshot({}, { headOid: "h1" }));
+    await setState(snapshot({}, { headOid: "h2" }));
+    expect(ghBranchPr).not.toHaveBeenCalled();
+  });
+});
+
 describe("IntegrationMode — lifecycle", () => {
   it("catchUp forwards to the state; unmount disposes the update", async () => {
     let inst: { catchUp(): void } | null = null;

@@ -291,6 +291,15 @@ watch(shown, (on) => {
 
 // ── Steps 2 and 3: push, the PR, merge (what a click does is the flow's).
 const standing = pr.standing;
+// A merged PR is not polled: a new local commit must read it again (it is no longer
+// the task's), or "merged / Archive" would stay until a focus event. Hidden: nothing
+// (showing the mode reads at once).
+watch(
+  () => snapshot.value?.standing?.headOid ?? null,
+  () => {
+    if (shown.value) void pr.refresh();
+  },
+);
 const actions = createIntegrationActions(() => props.taskPath, () => props.repoPath, backendIntegrationActionDeps());
 const describer = usePrDescription();
 const ai = useAIProvider();

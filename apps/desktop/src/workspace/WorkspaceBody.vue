@@ -815,6 +815,11 @@ const archiver = createTaskArchive({
   discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
 });
 const removal = archiver.removal;
+/** Archive from the Integration mode: the same task object the sidebar passes. */
+function archiveTaskAt(path: string): void {
+  const t = taskAt(path);
+  if (t) void archiver.archive(t);
+}
 
 // ─── Merged-PR hints and the agent lock ──────────────────────────────
 const windowFocused = ref(typeof document === "undefined" ? true : document.hasFocus());
@@ -1232,6 +1237,7 @@ async function backToClassic() {
           :label="titlesByPath.get(path) ?? taskBranchOf(path)"
           @show-files="setMode(path, 'files')"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
+          @archive="archiveTaskAt(path)"
         />
       </template>
       <RequestsPanel

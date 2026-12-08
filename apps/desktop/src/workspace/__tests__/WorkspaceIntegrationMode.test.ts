@@ -43,7 +43,7 @@ vi.mock("../IntegrationMode.vue", async () => {
         watcher: { type: Object, default: null },
         agentState: { type: String, default: null },
       },
-      emits: ["show-files", "open-in-editor"],
+      emits: ["show-files", "open-in-editor", "archive"],
       setup(props, { expose, emit }) {
         fakeIntegration.mounts.push(props.taskPath);
         fakeIntegration.props[props.taskPath] = props;
@@ -57,6 +57,7 @@ vi.mock("../IntegrationMode.vue", async () => {
           }, [
             h("button", { class: "im-stub__files", onClick: () => emit("show-files") }),
             h("button", { class: "im-stub__open", onClick: () => emit("open-in-editor", "src/conflict.ts") }),
+            h("button", { class: "im-stub__archive", onClick: () => emit("archive") }),
           ]);
       },
     }),
@@ -85,6 +86,7 @@ import { useTasks } from "../useTasks";
 import { useRepoTabs } from "../../composables/useRepoTabs";
 import { useTerminalSessions, simulateChunkForTab } from "../../composables/useTerminalSessions";
 import { openInEditor, watchRepoStart } from "../../utils/backend";
+import { worktreeAgentLock } from "../../utils/backend-tasks";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
 
@@ -293,6 +295,17 @@ describe("WorkspaceShell — Integration mode", () => {
     container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__open`)!.click();
     await settle();
     expect(openInEditor).toHaveBeenCalledWith(X, "src/conflict.ts", "nvim");
+  });
+
+  it("archive from Integration runs the archiver for that task", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await choose("integration");
+    container.querySelector<HTMLElement>(`.im-stub[data-scope="${X}"] .im-stub__archive`)!.click();
+    await settle();
+    // X is an owned task: the archiver lifts its agent lock before the removal dialog.
+    expect(worktreeAgentLock).toHaveBeenCalledWith("/r1", X, false);
   });
 
   it("a task leaving the list unmounts its IntegrationMode", async () => {
