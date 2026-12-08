@@ -18,7 +18,7 @@ function setup(opts: {
   checks?: () => Promise<CICheck[]>;
   detail?: () => Promise<unknown>;
   localHead?: () => string | null | undefined;
-  published?: () => boolean | null;
+  published?: () => Promise<boolean | null>;
   shown?: boolean;
 } = {}) {
   const shown = ref(opts.shown ?? true);
@@ -46,7 +46,7 @@ function setup(opts: {
     branchPr: branchPr as never,
     checks: checks as never,
     localHead: opts.localHead ?? (() => "abc"),
-    published: opts.published ?? (() => true),
+    published: opts.published ?? (async () => true),
     detail: detail as never,
     now: () => clock,
     setTimer: (fn, ms) => {
@@ -166,12 +166,23 @@ describe("usePrStanding", () => {
     expect(s.isGithub).toHaveBeenCalledTimes(1);
   });
 
+  it("a \"not GitHub\" answer is asked again (a transient remote-info failure reads as unknown)", async () => {
+    const s = setup({ github: false });
+    await flush();
+    expect(s.p.standing.value).toEqual({ kind: "unavailable" });
+    s.isGithub.mockResolvedValue(true);
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", number: 7 });
+    await s.p.refresh();
+    expect(s.isGithub).toHaveBeenCalledTimes(2);
+  });
+
   it("a branch never pushed is not looked up among closed PRs", async () => {
-    const s = setup({ published: () => false, branchPr: async () => null });
+    const s = setup({ published: async () => false, branchPr: async () => null });
     await flush();
     expect(s.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged"]);
     expect(s.p.standing.value).toEqual({ kind: "none", previous: null });
-    const unknown = setup({ published: () => null, branchPr: async () => null });
+    const unknown = setup({ published: async () => null, branchPr: async () => null });
     await flush();
     expect(unknown.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged", "closed"]);
   });

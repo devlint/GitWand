@@ -79,8 +79,8 @@ export function createPrStanding(deps: {
    * it is read.
    */
   localHead(): string | null | undefined;
-  /** The branch has been pushed (an upstream, a remote branch or a push remote); null when unknown. */
-  published(): boolean | null;
+  /** The branch has ever been pushed (`branchPublished`); null when unknown. Asked only before the closed lookup. */
+  published(): Promise<boolean | null>;
   detail: typeof ghPrDetail;
   now(): number;
   setTimer(fn: () => void, ms: number): () => void;
@@ -96,8 +96,12 @@ export function createPrStanding(deps: {
   let key = "";
   /** The latest read: a refresh it overtook settles with it. */
   let inflight: Promise<void> = Promise.resolve();
-  /** Whether a repository is on GitHub, asked once per repository for the standing's life. */
-  const github = new Map<string, boolean>();
+  /**
+   * Repositories known to be on GitHub, for the standing's life. Only a "yes" is kept: a
+   * "no" may be a transient failure (the dev-server reads a failed remote read as provider
+   * "unknown"), so it is asked again on the next read.
+   */
+  const github = new Set<string>();
 
   const active = () => !stopped && deps.shown.value && !deps.hidden();
 
@@ -124,11 +128,9 @@ export function createPrStanding(deps: {
   }
 
   async function isGithub(repoPath: string): Promise<boolean> {
-    let on = github.get(repoPath);
-    if (on === undefined) {
-      on = await deps.isGithub(repoPath);
-      github.set(repoPath, on);
-    }
+    if (github.has(repoPath)) return true;
+    const on = await deps.isGithub(repoPath);
+    if (on) github.add(repoPath);
     return on;
   }
 
@@ -143,7 +145,7 @@ export function createPrStanding(deps: {
       state = "merged";
     }
     // A branch never pushed has no closed PR to find (an unpublished branch cannot head one).
-    if (!pr && deps.published() !== false) {
+    if (!pr && (await deps.published()) !== false) {
       pr = await deps.branchPr(repoPath, branch, "closed");
       state = "closed";
     }

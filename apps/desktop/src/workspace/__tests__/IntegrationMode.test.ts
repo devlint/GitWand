@@ -685,6 +685,21 @@ describe("IntegrationMode — steps 2 and 3", () => {
     expect(button(tw("integration.archive"))).toBeUndefined();
   });
 
+  it("an upstream whose remote branch is gone still looks up the closed PR (\"#N was closed\" stays)", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, st) =>
+      st === "closed" ? ({ number: 5, url: PR_URL, base: "main", head_ref_oid: "old", merged_at: null, merge_commit_oid: null, is_draft: false } as never) : null,
+    );
+    vi.mocked(gitExec).mockImplementation(async (_c, args) =>
+      ({ stdout: args.join(" ") === "config --get branch.feat.remote" ? "origin\n" : "", stderr: "", exitCode: 0 }) as never);
+    await mount();
+    await setState(snapshot({
+      status: { branch: "feat", remote: null, pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: false, staged: [], unstaged: [], untracked: [], conflicted: [] } as never,
+    }));
+    expect(ghBranchPr).toHaveBeenCalledWith("/repo", "feat", "closed");
+    expect(gitExec).toHaveBeenCalledWith("/task", ["config", "--get", "branch.feat.remote"]);
+    expect(text()).toContain(tw("integration.prevClosed", 5));
+  });
+
   it("Generate reads in the repository, whose AI template applies", async () => {
     fakes.aiOn = true;
     await mount();

@@ -38,6 +38,7 @@ import "./integrationSteps.css";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
 import { createPrStanding } from "./usePrStanding";
+import { branchPublished } from "./pushStanding";
 import { backendResidualDeps, createResidual } from "./useResidual";
 import { backendTaskUpdateDeps, createTaskUpdate, type UpdateResult } from "./useTaskUpdate";
 
@@ -112,9 +113,9 @@ const pr = createPrStanding({
   branchPr: ghBranchPr,
   checks: ghPrChecks,
   localHead,
-  published: () => {
+  published: async () => {
     const s = snapshot.value?.status;
-    return s ? s.remote !== null || s.remoteBranchExists || s.pushRemote !== null : null;
+    return s ? branchPublished(props.taskPath, s) : null;
   },
   detail: ghPrDetail,
   now: () => Date.now(),

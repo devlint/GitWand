@@ -1,5 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { pushStanding, needsUpstream } from "../pushStanding";
+import { describe, it, expect, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { branchPublished, hasUnpushed, pushStanding, needsUpstream } from "../pushStanding";
 import type { GitStatus } from "../../utils/backend";
 
 const status = (o: Partial<GitStatus> = {}): GitStatus => ({
@@ -24,10 +28,22 @@ describe("pushStanding", () => {
     expect(p).toEqual({ kind: "unpublished" });
     expect(needsUpstream(p)).toBe(true);
   });
-  it("untracked: a remote branch exists but no upstream", () => {
+  it("untracked: a remote branch exists but no upstream; the counts against it are carried", () => {
     const p = pushStanding(status({ remote: null, remoteBranchExists: true }));
-    expect(p).toEqual({ kind: "untracked" });
+    expect(p).toEqual({ kind: "untracked", ahead: 0, behind: 0 });
     expect(needsUpstream(p)).toBe(true);
+    expect(pushStanding(status({ remote: null, remoteBranchExists: true, ahead: 2, behind: 1 })))
+      .toEqual({ kind: "untracked", ahead: 2, behind: 1 });
+  });
+  it("hasUnpushed: an untracked branch only with local commits the remote branch lacks", () => {
+    expect(hasUnpushed({ kind: "untracked", ahead: 0, behind: 0 })).toBe(false);
+    expect(hasUnpushed({ kind: "untracked", ahead: 0, behind: 3 })).toBe(false);
+    expect(hasUnpushed({ kind: "untracked", ahead: 1, behind: 0 })).toBe(true);
+    expect(hasUnpushed({ kind: "unpublished" })).toBe(true);
+    expect(hasUnpushed({ kind: "ahead", ahead: 1 })).toBe(true);
+    expect(hasUnpushed({ kind: "diverged", ahead: 1, behind: 1 })).toBe(true);
+    expect(hasUnpushed({ kind: "up-to-date" })).toBe(false);
+    expect(hasUnpushed({ kind: "behind", behind: 1 })).toBe(false);
   });
   it("ahead", () => {
     const p = pushStanding(status({ ahead: 2 }));
@@ -59,5 +75,63 @@ describe("pushStanding", () => {
     expect(needsUpstream(ahead)).toBe(false);
     expect(pushStanding(status({ remote: null, remoteBranchExists: true, pushRemote: "fork/feat", aheadPush: 0, behind: 3 })))
       .toEqual({ kind: "up-to-date" });
+  });
+});
+
+describe("branchPublished (real git)", () => {
+  const ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@t.test", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@t.test",
+    GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null",
+  };
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const git = (cwd: string, ...a: string[]) =>
+    execFileSync("git", a, { cwd, env: ENV, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const exec = async (cwd: string, args: string[]) => {
+    try {
+      return { stdout: git(cwd, ...args) + "\n", stderr: "", exitCode: 0 };
+    } catch (e) {
+      return { stdout: "", stderr: String((e as { stderr?: string }).stderr ?? ""), exitCode: (e as { status?: number }).status ?? 1 };
+    }
+  };
+  function repo(): string {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "gw-published-")));
+    dirs.push(d);
+    git(d, "init", "-q", "-b", "feat");
+    writeFileSync(join(d, "f"), "x\n");
+    git(d, "add", "f");
+    git(d, "commit", "-q", "-m", "x");
+    return d;
+  }
+  const gone = status({ remote: null, remoteBranchExists: false, pushRemote: null });
+
+  it("an upstream, a remote branch or a push remote in the status is published, without asking git", async () => {
+    const calls: string[][] = [];
+    const spy = async (c: string, a: string[]) => (calls.push(a), exec(c, a));
+    expect(await branchPublished("/nowhere", status(), spy)).toBe(true);
+    expect(await branchPublished("/nowhere", status({ remote: null, remoteBranchExists: true }), spy)).toBe(true);
+    expect(await branchPublished("/nowhere", status({ remote: null, remoteBranchExists: false, pushRemote: "fork/feat" }), spy)).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("an upstream still configured whose remote branch is gone (deleted after the PR closed) is published", { timeout: 30_000 }, async () => {
+    const d = repo();
+    git(d, "config", "branch.feat.remote", "origin");
+    git(d, "config", "branch.feat.merge", "refs/heads/feat");
+    expect(await branchPublished(d, gone, exec)).toBe(true);
+  });
+
+  it("no upstream configured and nothing on a remote: never pushed", { timeout: 30_000 }, async () => {
+    expect(await branchPublished(repo(), gone, exec)).toBe(false);
+  });
+
+  it("git unreadable: unknown", async () => {
+    const failing = async () => {
+      throw new Error("spawn failed");
+    };
+    expect(await branchPublished("/x", gone, failing)).toBeNull();
   });
 });
