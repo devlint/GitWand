@@ -98,9 +98,11 @@ const menu = () => document.querySelector(".commit-ctx-menu");
 const ref_ = (row: HTMLElement, name: string) =>
   Array.from(row.querySelectorAll<HTMLElement>(".cg-ref")).find((r) => r.textContent?.trim() === name)!;
 async function fire(el: Element, type: string, init: MouseEventInit = {}) {
-  el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 5, clientY: 5, ...init }));
+  const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 5, clientY: 5, ...init });
+  el.dispatchEvent(ev);
   await nextTick();
   await nextTick();
+  return ev;
 }
 
 describe("CommitGraph — readOnly", () => {
@@ -109,13 +111,15 @@ describe("CommitGraph — readOnly", () => {
     await nextTick();
     const tagged = rowOf("bbb2222");
     for (const target of [rowOf("ddd4444"), ref_(tagged, "feature"), ref_(tagged, "v1.0"), rowOf("ccc3333")]) {
-      await fire(target, "contextmenu");
+      const ev = await fire(target, "contextmenu");
       expect(menu()).toBeNull();
+      expect(ev.defaultPrevented).toBe(true); // no native webview menu either
     }
     // The SVG band and node of a row too.
     for (const el of document.querySelectorAll(".cg-row-tint, .cg-node")) {
-      await fire(el, "contextmenu");
+      const ev = await fire(el, "contextmenu");
       expect(menu()).toBeNull();
+      expect(ev.defaultPrevented).toBe(true);
     }
   });
 
@@ -142,8 +146,9 @@ describe("CommitGraph — readOnly", () => {
     const wip = document.querySelector<HTMLElement>(".cg-row--wip");
     expect(wip).not.toBeNull();
     expect(document.querySelector(".wip-discard-inline")).toBeNull();
-    await fire(wip!, "contextmenu");
+    const ev = await fire(wip!, "contextmenu");
     expect(menu()).toBeNull();
+    expect(ev.defaultPrevented).toBe(true);
     expect(emitted["wip-discard-all"]).toBeUndefined();
   });
 

@@ -240,7 +240,8 @@ function onCopySubMenuEnter(e: MouseEvent) {
 }
 
 function openCommitContextMenu(e: MouseEvent, entry: GitLogEntry, idx: number, branchName?: string, branchType?: any) {
-  if (props.readOnly) return;
+  // Read-only: no menu, not even the webview's native one.
+  if (props.readOnly) { e.preventDefault(); return; }
   if (entry.hashFull === "WIP") return;
   e.preventDefault();
   e.stopPropagation();
@@ -617,7 +618,8 @@ function onCtxKey(e: KeyboardEvent) {
 const wipCtxMenu = ref<{ visible: boolean; x: number; y: number }>({ visible: false, x: 0, y: 0 });
 
 function openWipContextMenu(e: MouseEvent) {
-  if (props.readOnly) return;
+  // Read-only: no menu, not even the webview's native one.
+  if (props.readOnly) { e.preventDefault(); return; }
   e.preventDefault();
   wipCtxMenu.value = { visible: true, x: e.clientX, y: e.clientY };
 
