@@ -5,7 +5,7 @@ withDefaults(defineProps<{ width?: number }>(), { width: 210 });
 
 <template>
   <svg
-    class="logo-svg"
+    class="gw-illustration"
     :width="width"
     :height="Math.round(width * 0.4)"
     viewBox="0 0 300 120"
@@ -46,7 +46,7 @@ withDefaults(defineProps<{ width?: number }>(), { width: 210 });
    Violet cube faces use the brand accent family so they
    adapt if the palette ever shifts. Graph uses --color-success.
    ────────────────────────────────────────────────────── */
-.logo-svg {
+.gw-illustration {
   --logo-accent: var(--color-accent);      /* wave, code icon, dots label */
   --logo-top:    var(--color-accent);      /* cube top face   (#8B5CF6) */
   --logo-dark:   #4C1D95;                 /* cube lower-right (deepest shade) */
@@ -57,7 +57,7 @@ withDefaults(defineProps<{ width?: number }>(), { width: 210 });
 
 /* Light-theme overrides: accent shifts to --color-accent automatically;
    cube shadow faces stay dark for contrast against the light surface. */
-[data-theme="light"] .logo-svg {
+[data-theme="light"] .gw-illustration {
   --logo-dark:   #3B0764;
   --logo-mid:    #5B21B6;
   --logo-shadow: #4C1D95;

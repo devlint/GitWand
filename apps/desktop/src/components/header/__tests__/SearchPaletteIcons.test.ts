@@ -42,4 +42,21 @@ describe("SearchPalette action icons", () => {
     expect(b.classList.contains("palette-item-icon--fallback")).toBe(true);
     expect(b.querySelector("path")!.getAttribute("d")).toBe("M5 3l6 5-6 5");
   });
+
+  it("reserves the icon's slot before the icon has loaded", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    app = createApp({
+      render: () =>
+        h(SearchPalette, { branches: [], commits: [], actions: [{ id: "a", label: "A", icon: "stash" }] }),
+    });
+    app.mount(host);
+    // Synchronously after mount, before the lazy ToolIcon chunk settles.
+    const row = document.querySelector(".palette-item")!;
+    const slot = row.firstElementChild!;
+    expect(slot.tagName).toBe("SPAN");
+    expect(slot.classList.contains("palette-item-icon")).toBe(true);
+    expect(slot.querySelector("svg")).toBeNull();
+    expect(slot.nextElementSibling?.classList.contains("palette-item-label")).toBe(true);
+  });
 });

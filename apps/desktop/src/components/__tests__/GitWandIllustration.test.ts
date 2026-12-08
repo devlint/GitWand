@@ -22,7 +22,7 @@ function mount(render: () => ReturnType<typeof h>) {
 describe("GitWandIllustration", () => {
   it("renders the logo svg at the given width with the 300x120 viewBox", () => {
     mount(() => h(GitWandIllustration, { width: 100 }));
-    const svg = document.querySelector("svg.logo-svg")!;
+    const svg = document.querySelector("svg.gw-illustration")!;
     expect(svg.getAttribute("viewBox")).toBe("0 0 300 120");
     expect(svg.getAttribute("width")).toBe("100");
     expect(svg.getAttribute("height")).toBe("40");
@@ -31,14 +31,14 @@ describe("GitWandIllustration", () => {
 
   it("defaults to 210 wide, 84 high", () => {
     mount(() => h(GitWandIllustration));
-    const svg = document.querySelector("svg.logo-svg")!;
+    const svg = document.querySelector("svg.gw-illustration")!;
     expect(svg.getAttribute("width")).toBe("210");
     expect(svg.getAttribute("height")).toBe("84");
   });
 
-  it("EmptyState still renders .logo-svg inside .empty-visual", () => {
+  it("EmptyState still renders .gw-illustration inside .empty-visual", () => {
     vi.stubGlobal("__APP_VERSION__", "0.0.0");
     mount(() => h(EmptyState));
-    expect(document.querySelector(".empty-visual svg.logo-svg")).not.toBeNull();
+    expect(document.querySelector(".empty-visual svg.gw-illustration")).not.toBeNull();
   });
 });
