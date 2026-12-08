@@ -690,6 +690,7 @@ export const DOMAINS = {
       "components/EmptyState.vue",
       // Opening a repository folder.
       "components/FolderPicker.vue",
+      "components/GitWandIllustration.vue",
       "components/HelpView.vue",
       "components/RepoTabBar.vue",
       "components/UpdateModal.vue",
@@ -985,6 +986,7 @@ export const FATES = {
     reviewed: false,
   },
   "components/ForkModal.vue": { fate: "rehome", to: "palette", note: "Guess: forking is occasional.", reviewed: false },
+  "components/GitWandIllustration.vue": { fate: "keep", reviewed: false },
   "components/HelpView.vue": { fate: "rehome", to: "palette", note: "Guess: help opens from the palette rather than the dock.", reviewed: false },
   "components/HooksPanel.vue": { fate: "rehome", to: "settings", reviewed: false },
   "components/ImageDiffViewer.vue": { fate: "rehome", to: "files", reviewed: false },
