@@ -2197,25 +2197,26 @@ pub(crate) fn branch_pr_from_rest_json(v: &serde_json::Value) -> Option<crate::t
         merged_at,
         url: js(v, "html_url"),
         merge_commit_oid,
+        is_draft: v.get("draft").and_then(|x| x.as_bool()).unwrap_or(false),
     })
 }
 
 /// The PR list URL for `branch` pushed by `owner`, in the base repo `repo`.
-/// A merged PR is a closed one, so `merged` lists `closed` (100 per page: the
-/// merged PR can sit behind many closed ones).
+/// A merged PR is a closed one, so `merged` and `closed` list `closed` (100 per
+/// page: the merged PR can sit behind many closed ones).
 fn branch_pr_url(repo: &str, owner: &str, branch: &str, state: &str) -> String {
     format!(
         "{}/repos/{}/pulls?state={}&head={}&per_page=100",
         API_BASE,
         repo,
-        if state == "merged" { "closed" } else { "open" },
+        if state == "open" { "open" } else { "closed" },
         enc_nwo(&format!("{}:{}", owner, branch)),
     )
 }
 
 /// The PR of `branch` in the base repo (the fork's parent for a fork), by REST.
-/// `merged` lists closed PRs and keeps the newest merged one; `open` takes the
-/// first. The head filter names the `origin` owner: that is where the branch
+/// `merged` lists closed PRs and keeps the newest merged one; `closed` takes the
+/// first closed PR that did not merge; `open` takes the first. The head filter names the `origin` owner: that is where the branch
 /// is pushed.
 pub(crate) fn rest_branch_pr(
     cwd: &str,
@@ -2223,7 +2224,6 @@ pub(crate) fn rest_branch_pr(
     state: &str,
     token: &str,
 ) -> Result<Option<crate::types::BranchPr>, String> {
-    let merged = state == "merged";
     let (owner, _) = owner_repo(cwd)?;
     let repo = base_owner_repo(cwd, token)?;
     let url = branch_pr_url(&repo, &owner, branch, state);
@@ -2232,10 +2232,10 @@ pub(crate) fn rest_branch_pr(
         .as_array()
         .map(|a| a.iter().filter_map(branch_pr_from_rest_json).collect())
         .unwrap_or_default();
-    Ok(if merged {
-        super::gh::newest_merged(prs)
-    } else {
-        prs.into_iter().next()
+    Ok(match state {
+        "merged" => super::gh::newest_merged(prs),
+        "closed" => prs.into_iter().find(|p| p.merged_at.is_none()),
+        _ => prs.into_iter().next(),
     })
 }
 
@@ -3044,6 +3044,28 @@ mod tests {
             branch_pr_from_rest_json(&open).unwrap().merge_commit_oid,
             None
         );
+    }
+
+    #[test]
+    fn rest_json_reads_draft_and_defaults_to_false() {
+        let d = json!({"number":1,"base":{"ref":"m"},"head":{"sha":"h"},"merged_at":null,"draft":true,"html_url":"u"});
+        assert!(branch_pr_from_rest_json(&d).unwrap().is_draft);
+        let n = json!({"number":1,"base":{"ref":"m"},"head":{"sha":"h"},"merged_at":null,"html_url":"u"});
+        assert!(!branch_pr_from_rest_json(&n).unwrap().is_draft);
+    }
+
+    #[test]
+    fn rest_closed_lists_closed_and_closed_filter_skips_merged() {
+        assert!(branch_pr_url("o/r", "me", "b", "closed").contains("state=closed&"));
+        let prs: Vec<crate::types::BranchPr> = [
+            json!({"number":5,"base":{"ref":"m"},"head":{"sha":"a"},"merged_at":"2026-11-20T00:00:00Z","html_url":"u"}),
+            json!({"number":4,"base":{"ref":"m"},"head":{"sha":"b"},"merged_at":null,"html_url":"u"}),
+        ]
+        .iter()
+        .filter_map(branch_pr_from_rest_json)
+        .collect();
+        let first = prs.into_iter().find(|p| p.merged_at.is_none()).unwrap();
+        assert_eq!(first.number, 4);
     }
 
     #[test]

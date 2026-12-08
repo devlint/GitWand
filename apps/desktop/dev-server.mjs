@@ -9781,12 +9781,12 @@ async function handleRequest(req, res) {
       const resolvedCwd = resolve(cwd);
       try {
         if (typeof branch !== "string" || branch.startsWith("-")) throw new Error(`invalid branch name: ${branch}`);
-        if (state !== "open" && state !== "merged") throw new Error(`invalid PR state: ${state}`);
+        if (state !== "open" && state !== "merged" && state !== "closed") throw new Error(`invalid PR state: ${state}`);
         const nwo = getRepoNwo(resolvedCwd);
         const baseNwo = devGhBaseNwo(resolvedCwd);
         const r = spawnSync(GH, [
           "pr", "list", "--state", state, "--head", branch,
-          "--json", "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit",
+          "--json", "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit,isDraft",
           "--limit", "100",
         ], { cwd: resolvedCwd, encoding: "utf-8", env: ghRepoEnv(baseNwo), timeout: 20_000 });
         if (r.error) throw new Error(`Failed to run gh pr list (is GitHub CLI installed?): ${r.error.message}`);

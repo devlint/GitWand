@@ -212,6 +212,8 @@ pub struct BranchPr {
     pub url: String,
     /// The merge commit on the base, once merged (`None` for an open PR).
     pub merge_commit_oid: Option<String>,
+    /// A draft PR (`isDraft` / `draft`; false when the forge says nothing).
+    pub is_draft: bool,
 }
 
 // ─── Git log types ─────────────────────────────────────────────────

@@ -586,16 +586,19 @@ export interface BranchPr {
   url: string;
   /** The merge commit on the base, once merged; null for an open PR. */
   merge_commit_oid: string | null;
+  /** A draft PR. */
+  is_draft: boolean;
 }
 
 /**
- * The PR whose head is `branch` and that is `open` or `merged` (never an
- * unmerged one for `merged`), or null when there is none.
+ * The PR whose head is `branch` and that is `open`, `merged` (never an
+ * unmerged one) or `closed` (closed without merging, the most recent), or
+ * null when there is none.
  */
 export async function ghBranchPr(
   cwd: string,
   branch: string,
-  state: "open" | "merged",
+  state: "open" | "merged" | "closed",
 ): Promise<BranchPr | null> {
   if (isTauri()) {
     return tauriInvoke<BranchPr | null>("gh_branch_pr", { cwd, branch, state }, IPC_TIMEOUT.NETWORK);

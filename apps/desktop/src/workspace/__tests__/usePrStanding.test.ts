@@ -6,7 +6,7 @@ import type { CICheck } from "../../utils/backend-pr";
 const check = (conclusion: string, state = "COMPLETED"): CICheck => ({ name: "c", state, conclusion, detailsUrl: "" });
 const OK = check("SUCCESS");
 const RUNNING = check("", "IN_PROGRESS");
-const PR = { number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null };
+const PR = { number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null, is_draft: false };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(opts: {

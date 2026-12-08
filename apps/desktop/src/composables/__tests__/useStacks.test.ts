@@ -96,6 +96,7 @@ const openPr = (number: number): BranchPr => ({
   merged_at: null,
   url: `https://github.com/o/r/pull/${number}`,
   merge_commit_oid: null,
+  is_draft: false,
 });
 
 /** Fakes for every IPC dep. `world.report` is what `status` returns; `world.next` is returned once. */
@@ -117,7 +118,7 @@ function setup(over: Partial<StacksDeps> = {}) {
     unset: vi.fn(async () => {}),
     plan: vi.fn(async () => plan()),
     fetch: vi.fn(async () => ({ success: true, message: "" })),
-    branchPr: vi.fn(async (_c: string, _b: string, state: "open" | "merged") =>
+    branchPr: vi.fn(async (_c: string, _b: string, state: "open" | "merged" | "closed") =>
       state === "open" ? openPr(813) : null,
     ),
     setPrBase: vi.fn(async () => {}),
