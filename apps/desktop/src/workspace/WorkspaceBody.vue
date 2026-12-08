@@ -73,6 +73,7 @@ import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
 import { useConfirmDialog } from "./useConfirmDialog";
 import { SIDEBAR_MAX, SIDEBAR_MIN, useSidebarWidth } from "./useSidebarWidth";
 import { useNewTask } from "./useNewTask";
+import { createAfterCreation } from "./afterCreation";
 import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
@@ -877,6 +878,7 @@ const archiver = createTaskArchive({
   report: reportError,
   unsavedOf: (path) => fileExplorer.unsavedPaths(path).length,
   discarding: (path, on) => void (on ? discarding.add(path) : discarding.delete(path)),
+  selectedPath: () => selectedPath.value,
 });
 const removal = archiver.removal;
 /** Archive from the Integration mode: the same task object the sidebar passes. */
@@ -1042,20 +1044,21 @@ async function selectTaskAt(path: string, mode?: TaskMode, tabHint?: "setup", ta
 }
 /**
  * A worktree created from the worktree manager: what v3's `onWorktreeCreated`
- * does, through the workspace's pieces. Its include warnings, its repository
- * listed again, the new task selected when asked (quick create), then its
- * setup run under the new task, so the setup tab shows in that task's surface
- * (as after a new task), not in the task the manager was opened on.
+ * does, through the sequence a new task follows (`afterCreation`): its
+ * include warnings, its repository listed again, the new task selected when
+ * asked (quick create), then its setup run under the new task, so the setup
+ * tab shows in that task's surface, not in the task the manager was opened on.
  */
-async function afterWorktreeCreated(e: WorktreeCreatedEvent): Promise<void> {
-  const { created } = e;
-  if (created.warnings.length > 0) {
-    reportError(t("worktree.includeWarnings", created.warnings.map((w) => `${w.path} (${w.reason})`).join(", ")));
-  }
-  await tasks.refresh(findTask(e.cwd)?.repoPath ?? e.cwd);
-  if (e.open) await selectTaskAt(created.path);
-  // Not awaited: a long setup runs in its tab. A runner that cannot start is reported by the runner.
-  void creation.runSetup(findTask(created.path)?.path ?? created.path, e.cwd, created, e.decision);
+const afterCreation = createAfterCreation({
+  groups,
+  isOpen: (repoPath) => repoTabs.tabs.value.some((t) => t.path === repoPath),
+  refresh: tasks.refresh,
+  select: tasks.select,
+  report: reportError,
+  runSetup: (scope, cwd, created, decision) => creation.runSetup(scope, cwd, created, decision),
+});
+function afterWorktreeCreated(e: WorktreeCreatedEvent): Promise<void> {
+  return afterCreation({ repo: findTask(e.cwd)?.repoPath ?? e.cwd, created: e.created, decision: e.decision, select: e.open });
 }
 const toolWindows = createToolWindows({
   refreshTask,
@@ -1071,6 +1074,7 @@ const toolWindows = createToolWindows({
   afterCreated: (e) => void afterWorktreeCreated(e).catch((err) => reportError(errorText(err))),
   taskAt: (path) => findTask(path) ?? null,
   archive: (task) => void archiver.archive(task).catch((err) => reportError(errorText(err))),
+  archiveRefusal: (task) => archiver.refusal(task),
   report: reportError,
 });
 function onRail(action: RailAction): void {

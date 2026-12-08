@@ -7,7 +7,8 @@
  *   confirmed: the dialog's guard runs as it opens and would refuse a locked
  *   worktree (ruling, 2026-12-03). Rust's `remove_worktree` archives the task
  *   itself (removed, with the snapshot id): on `done` the repository is listed
- *   again and its main task selected. Closed without removing: our lock comes
+ *   again and its main task selected (when the removed task was the one
+ *   shown, or the selection is gone). Closed without removing: our lock comes
  *   back while an agent still runs there.
  * - Any other linked worktree: hidden, nothing on disk touched; a confirmation
  *   first only when the task has live sessions, which archiving closes.
@@ -27,6 +28,7 @@ import type { CreatedWorktree } from "../utils/backend";
 import type { AgentLockResult } from "../utils/backend-tasks";
 import { tw, unsavedLine } from "../utils/workspaceStrings";
 import type { ConfirmOptions } from "./useConfirmDialog";
+import { refreshRepository as refreshAll } from "./afterCreation";
 import { samePath } from "./paths";
 import { taskTitle } from "./taskLabel";
 import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
@@ -68,6 +70,8 @@ export interface TaskArchiveDeps {
    * (false): the shell does not warn again when the task leaves the list.
    */
   discarding(path: string, on: boolean): void;
+  /** The selected task's path, or null: a removal from elsewhere leaves it alone. */
+  selectedPath(): string | null;
 }
 
 /** What `WorktreeRemoveDialog` is opened on. */
@@ -112,16 +116,20 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
   }
 
   /** Every open group of the repository, as `useTasks` does after a registry write. */
-  async function refreshRepository(repoPath: string): Promise<void> {
-    const dir = deps.groups.value.find((g) => g.repoPath === repoPath)?.commonDir ?? null;
-    const same = deps.groups.value.filter(
-      (g) => g.repoPath === repoPath || (dir !== null && g.commonDir !== null && samePath(g.commonDir, dir)),
-    );
-    await Promise.all((same.length ? same.map((g) => g.repoPath) : [repoPath]).map((r) => deps.tasks.refresh(r)));
+  const refreshRepository = (repoPath: string) => refreshAll(deps.groups, (r) => deps.tasks.refresh(r), repoPath);
+
+  /**
+   * Why `task` cannot be archived now, or null. The main checkout is not
+   * covered: callers that can see it never offer it.
+   */
+  function refusal(task: Task): string | null {
+    if (task.id === null) return tw("archive.noRecord", taskTitle(task));
+    if (removal.value !== null || archiving) return tw("archive.busy");
+    return null;
   }
 
   async function archive(task: Task): Promise<void> {
-    if (task.isMain || task.id === null || removal.value !== null || archiving) return;
+    if (task.isMain || refusal(task) !== null) return;
     archiving = true;
     try {
       // One question for what archiving loses: live sessions (a linked
@@ -199,6 +207,11 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
       deps.discarding(target.path, false);
     }
     const group = deps.groups.value.find((g) => g.repoPath === target.repoPath);
+    // Only when the removed task was the one shown (or the selection is gone):
+    // a removal from the worktree manager, opened on another task, keeps it.
+    const sel = deps.selectedPath();
+    const listed = sel !== null && deps.groups.value.some((g) => g.tasks.some((t) => samePath(t.path, sel)));
+    if (sel !== null && !samePath(sel, target.path) && listed) return;
     const main = group?.tasks.find((t) => t.isMain) ?? group?.tasks[0];
     if (main) deps.tasks.select(main.path, { refresh: false, repoPath: target.repoPath });
   }
@@ -274,7 +287,7 @@ export function createTaskArchive(deps: TaskArchiveDeps) {
     }
   }
 
-  return { removal, failed, busy, archive, removalDone, removalClosed, canRestore, restore, forget };
+  return { removal, failed, busy, refusal, archive, removalDone, removalClosed, canRestore, restore, forget };
 }
 
 export type TaskArchive = ReturnType<typeof createTaskArchive>;

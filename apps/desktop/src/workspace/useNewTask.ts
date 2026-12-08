@@ -1,15 +1,14 @@
 /**
  * Creating a task ("+" on a repository in the sidebar): a worktree made by
- * the worktree service (trust prompt first, then the creation), selected,
- * then its `setup` run in a read-only tab of the new task's own surface.
+ * the worktree service (trust prompt first, then the creation), then what
+ * `afterCreation` does: listed, selected, its `setup` run in a read-only tab
+ * of the new task's own surface.
  */
 import { computed, ref, watch } from "vue";
-import { t } from "../composables/useI18n";
 import { useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { worktreeResolveBase, type WorktreeBaseInfo } from "../utils/backend";
 import { worktreeBaseLine } from "../utils/worktreeBaseLine";
-import { tw } from "../utils/workspaceStrings";
-import { samePath } from "./paths";
+import { createAfterCreation } from "./afterCreation";
 import type { TaskGroup } from "./useTasks";
 
 const message = (err: unknown) => (err as { message?: string })?.message ?? String(err);
@@ -24,6 +23,10 @@ export function useNewTask(deps: {
   report(text: string): void;
 }) {
   const creation = useWorktreeCreation();
+  const afterCreation = createAfterCreation({
+    ...deps,
+    runSetup: (scope, cwd, created, decision) => creation.runSetup(scope, cwd, created, decision),
+  });
 
   /** The repository the dialog is open for; null when it is closed. */
   const repoPath = ref<string | null>(null);
@@ -103,26 +106,7 @@ export function useNewTask(deps: {
     const { created, decision } = result;
     opening++;
     repoPath.value = null;
-    if (created.warnings.length > 0) {
-      deps.report(t("worktree.includeWarnings", created.warnings.map((w) => `${w.path} (${w.reason})`).join(", ")));
-    }
-    // A repository closed during the creation is not listed again: the task
-    // cannot be shown, and the selection is not touched.
-    let task: { path: string } | undefined;
-    if (deps.isOpen(repo)) {
-      await deps.refresh(repo);
-      task = deps.groups.value
-        .find((g) => g.repoPath === repo)
-        ?.tasks.find((t) => samePath(t.path, created.path));
-    }
-    // In this repository's group: another open repository may list the new worktree too.
-    if (task) deps.select(task.path, { refresh: false, repoPath: repo });
-    else deps.report(tw("newTaskUnlisted", created.path));
-    // Not awaited: a long setup runs in its tab, under the listed task's path
-    // so it shows in that task's surface (the worktree exists either way). A
-    // runner that cannot start is reported by the runner itself; a non-zero
-    // exit is in the tab.
-    void creation.runSetup(task?.path ?? created.path, repo, created, decision);
+    await afterCreation({ repo, created, decision, select: true });
   }
 
   return { repoPath, repoName, baseLine, busy, error, open, cancel, create };

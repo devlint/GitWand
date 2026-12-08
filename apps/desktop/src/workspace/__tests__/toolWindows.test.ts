@@ -1,6 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
-import { ref } from "vue";
+// @vitest-environment jsdom
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { createApp, h, nextTick, ref, type App } from "vue";
 import { createToolWindows, setupTabOf, type ToolWindowDeps } from "../toolWindows";
+import ToolWindows from "../ToolWindows.vue";
 import type { Task } from "../useTasks";
 import type { WorktreeCreatedEvent } from "../../components/WorktreeManager.vue";
 
@@ -30,9 +32,36 @@ function fakeDeps(): ToolWindowDeps & { [K in keyof ToolWindowDeps]: ReturnType<
     afterCreated: vi.fn(),
     taskAt: vi.fn(() => null),
     archive: vi.fn(),
+    archiveRefusal: vi.fn(() => null),
     report: vi.fn(),
   } as never;
 }
+
+/** The cwd each mounted TagsPanel stub received, in order. */
+const tagsCwds = vi.hoisted(() => [] as string[]);
+vi.mock("../../components/TagsPanel.vue", async () => {
+  const { defineComponent, h: hh } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: { cwd: { type: String, required: true }, hideCreate: Boolean },
+      setup(props) {
+        return () => {
+          tagsCwds.push(props.cwd);
+          return hh("div", { class: "tags-stub", "data-cwd": props.cwd });
+        };
+      },
+    }),
+  };
+});
+
+let app: App | null = null;
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  document.body.innerHTML = "";
+  tagsCwds.length = 0;
+});
 
 const A = task("/repo/.worktrees/a");
 const B = task("/repo/.worktrees/b");
@@ -44,12 +73,29 @@ describe("createToolWindows", () => {
     expect(w.open.value).toEqual({ action: "stash", cwd: A.path, repoPath: "/repo" });
   });
 
-  it("keeps the cwd it opened with", () => {
+  it("the window keeps the cwd it opened with when the selection changes", async () => {
     const w = createToolWindows(fakeDeps());
     const selection = ref<Task>(A);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    // The parent re-renders with the selection, as WorkspaceBody does.
+    app = createApp({
+      render: () =>
+        h("div", { "data-selected": selection.value.path }, [
+          h(ToolWindows, { windows: w, branches: [], updates: {} }),
+        ]),
+    });
+    app.mount(host);
     w.show("tags", selection.value);
+    await vi.dynamicImportSettled();
+    await nextTick();
+    expect(host.querySelector(".tags-stub")?.getAttribute("data-cwd")).toBe(A.path);
     selection.value = B;
-    expect(w.open.value?.cwd).toBe(A.path);
+    await nextTick();
+    expect(host.querySelector("[data-selected]")?.getAttribute("data-selected")).toBe(B.path);
+    expect(host.querySelector(".tags-stub")?.getAttribute("data-cwd")).toBe(A.path);
+    expect(tagsCwds.length).toBeGreaterThan(0);
+    expect(tagsCwds.every((c) => c === A.path)).toBe(true);
   });
 
   it("stashRefresh refreshes the window's task", () => {
@@ -127,6 +173,19 @@ describe("createToolWindows", () => {
     w.handlers.worktreeRemove("/repo");
     expect(deps.archive).not.toHaveBeenCalled();
     expect(deps.report).toHaveBeenCalledWith(expect.stringMatching(/main/i));
+  });
+
+  it("worktreeRemove reports why the archive cannot run now, instead of doing nothing", () => {
+    const deps = fakeDeps();
+    deps.taskAt.mockReturnValue(B);
+    deps.archiveRefusal.mockReturnValue("busy");
+    const w = createToolWindows(deps);
+    w.show("worktrees", A);
+    w.handlers.worktreeRemove(B.path);
+    expect(deps.archiveRefusal).toHaveBeenCalledWith(B);
+    expect(deps.archive).not.toHaveBeenCalled();
+    expect(deps.report).toHaveBeenCalledWith("busy");
+    expect(w.open.value).toBeNull();
   });
 
   it("worktreeRemove reports a path with no task", () => {

@@ -43,6 +43,8 @@ export interface ToolWindowDeps {
   taskAt(path: string): Task | null;
   /** The workspace's archive flow (its confirmation, teardown and unlock). */
   archive(task: Task): void;
+  /** Why the archive would not run now (no registry id, another archive under way), or null. */
+  archiveRefusal(task: Task): string | null;
   /** An error line of the workspace. */
   report(message: string): void;
 }
@@ -139,12 +141,15 @@ export function createToolWindows(deps: ToolWindowDeps) {
      * The manager's removal, through the task's archive. The manager closes
      * first: the archive's own confirmation must not stack under it, and a
      * refusal goes to the workspace's error lines, which the window would hide.
+     * Every refusal is said: the user asked for a removal and the window is gone.
      */
     worktreeRemove(path: string): void {
       const task = deps.taskAt(path);
       close();
-      if (!task) deps.report(tw("worktreeRemove.noTask", path));
-      else if (task.isMain) deps.report(tw("worktreeRemove.main"));
+      if (!task) return deps.report(tw("worktreeRemove.noTask", path));
+      if (task.isMain) return deps.report(tw("worktreeRemove.main"));
+      const why = deps.archiveRefusal(task);
+      if (why !== null) deps.report(why);
       else deps.archive(task);
     },
     /** The task a setup retried from the manager runs under: its tab shows in that task. */

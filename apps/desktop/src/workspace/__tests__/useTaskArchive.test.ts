@@ -56,7 +56,7 @@ function tab(over: Partial<TerminalTab> = {}): TerminalTab {
   } as TerminalTab;
 }
 
-function setup(opts: { groups?: TaskGroup[]; tabs?: Record<string, TerminalTab[]>; confirm?: boolean; unsaved?: Record<string, number> } = {}) {
+function setup(opts: { groups?: TaskGroup[]; tabs?: Record<string, TerminalTab[]>; confirm?: boolean; unsaved?: Record<string, number>; selected?: string | null } = {}) {
   const groups = ref<TaskGroup[]>(opts.groups ?? [group([MAIN, task()])]);
   const calls: string[] = [];
   const deps: TaskArchiveDeps = {
@@ -83,6 +83,7 @@ function setup(opts: { groups?: TaskGroup[]; tabs?: Record<string, TerminalTab[]
     report: vi.fn((m: string) => void calls.push(`report ${m}`)),
     unsavedOf: (p) => opts.unsaved?.[p] ?? 0,
     discarding: vi.fn(),
+    selectedPath: () => (opts.selected === undefined ? "/r.worktrees/fix" : opts.selected),
   };
   const archive = createTaskArchive(deps);
   return { archive, deps, calls, groups };
@@ -104,6 +105,32 @@ describe("useTaskArchive", () => {
     expect(archive.removal.value).toBeNull();
     // The teardown tab has no row left: the removed task's scope is closed.
     expect(calls).toEqual(["dispose /r.worktrees/fix", "refresh /r", "select /r"]);
+  });
+
+  it("the removal done from another task (the worktree manager): the selection stays", async () => {
+    const other = task({ path: "/r.worktrees/other", id: "t2", name: "Other" });
+    const { archive, calls } = setup({ groups: [group([MAIN, task(), other])], selected: other.path });
+    await archive.archive(task());
+    calls.length = 0;
+    await archive.removalDone();
+    expect(calls).toEqual(["dispose /r.worktrees/fix", "refresh /r"]);
+  });
+
+  it("the removal done with the selection gone from the list: its main task is selected", async () => {
+    const { archive, calls } = setup({ selected: "/elsewhere" });
+    await archive.archive(task());
+    calls.length = 0;
+    await archive.removalDone();
+    expect(calls).toEqual(["dispose /r.worktrees/fix", "refresh /r", "select /r"]);
+  });
+
+  it("refusal says why a task cannot be archived now", async () => {
+    const { archive } = setup();
+    expect(archive.refusal(task())).toBeNull();
+    expect(archive.refusal(task({ id: null }))).toBe(tw("archive.noRecord", "Fix"));
+    await archive.archive(task());
+    // The removal dialog is open: another archive waits.
+    expect(archive.refusal(task({ path: "/r.worktrees/b", id: "t2" }))).toBe(tw("archive.busy"));
   });
 
   it("the dialog closed without removing: our lock is set again while an agent still runs", async () => {
