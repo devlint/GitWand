@@ -4,7 +4,7 @@
  * dev-server's own `devGitAheadBehind`); the forge (`gh`) is a recording fake.
  * Temporary repos, removed after each test (AGENTS.md: no mocked git layer).
  */
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,12 +12,19 @@ import { join } from "node:path";
 // @ts-expect-error — plain .mjs module without declarations
 import { devGitAheadBehind } from "../../../dev-task-changes.mjs";
 import {
+  backendIntegrationActionDeps,
   createIntegrationActions,
   rememberMethod,
   rememberedMethod,
   type IntegrationActionDeps,
 } from "../useIntegrationActions";
-import type { BranchPr, PullRequestDetail } from "../../utils/backend-pr";
+import { ghMergePr, type BranchPr, type PullRequestDetail } from "../../utils/backend-pr";
+
+// Only the merge wrapper is replaced, to check the arguments the backend deps give it.
+vi.mock("../../utils/backend-pr", async (original) => ({
+  ...(await original<typeof import("../../utils/backend-pr")>()),
+  ghMergePr: vi.fn(async () => {}),
+}));
 import type { GitStatus } from "../../utils/backend";
 
 const GIT_TEST_TIMEOUT_MS = 60_000;
@@ -73,7 +80,11 @@ function fixture() {
   return { root, origin, main, task, other };
 }
 
-/** The status fields the push reads, from `git status --porcelain=v2 --branch`, as the backend fills them. */
+/**
+ * The status fields the push reads, as the backend fills them: the upstream's counts;
+ * with no upstream, the counts against a same-named `origin/<b>` (`remoteBranchExists`);
+ * a `@{push}` other than the upstream as `pushRemote` with `aheadPush`.
+ */
 function readStatus(cwd: string): GitStatus {
   let branch = "";
   let remote: string | null = null;
@@ -88,9 +99,20 @@ function readStatus(cwd: string): GitStatus {
       behind = Number(b.slice(1));
     }
   }
-  const remoteBranchExists = runGit(cwd, "rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`).ok;
+  let remoteBranchExists = remote !== null;
+  if (remote === null && runGit(cwd, "rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`).ok) {
+    remoteBranchExists = true;
+    [behind, ahead] = git(cwd, "rev-list", "--left-right", "--count", `origin/${branch}...HEAD`).split(/\s+/).map(Number);
+  }
+  let pushRemote: string | null = null;
+  let aheadPush = 0;
+  const at = runGit(cwd, "rev-parse", "--abbrev-ref", "@{push}");
+  if (at.ok && at.out && at.out !== remote) {
+    pushRemote = at.out;
+    aheadPush = Number(git(cwd, "rev-list", "--count", `${at.out}..HEAD`));
+  }
   return {
-    branch, remote, remoteBranchExists, ahead, behind, mainCommitCount: 0, pushRemote: null, aheadPush: 0,
+    branch, remote, remoteBranchExists, ahead, behind, mainCommitCount: 0, pushRemote, aheadPush,
     staged: [], unstaged: [], untracked: [], conflicted: [],
   };
 }
@@ -198,6 +220,76 @@ describe("createIntegrationActions — push (real git)", () => {
     expect(git(f.origin, "rev-parse", "refs/heads/task")).toBe(theirs);
   });
 
+  it("nothing to push stops as up to date", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "-u", "origin", "HEAD");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "stopped", reason: "up-to-date" });
+    expect(calls).toEqual([["fetch", "origin"]]);
+  });
+
+  it("a branch pushed without upstream fetches origin, then pushes setting the upstream", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "origin", "task");
+    commit(f.task, "t.txt", "more\n", "more");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "done" });
+    expect(calls).toEqual([["fetch", "origin"], ["push", true]]);
+    expect(git(f.task, "rev-parse", "@{u}")).toBe(git(f.task, "rev-parse", "HEAD"));
+  });
+
+  it("a branch pushed without upstream stops when the fetch shows the remote branch moved on", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "origin", "task");
+    git(f.other, "fetch", "-q", "origin");
+    git(f.other, "checkout", "-q", "-b", "task", "origin/task");
+    commit(f.other, "o.txt", "theirs\n", "theirs");
+    git(f.other, "push", "-q", "origin", "task");
+    const theirs = git(f.other, "rev-parse", "HEAD");
+    commit(f.task, "t.txt", "mine\n", "mine");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "stopped", reason: "diverged" });
+    expect(calls).toEqual([["fetch", "origin"]]);
+    expect(git(f.origin, "rev-parse", "refs/heads/task")).toBe(theirs);
+  });
+
+  it("a triangular setup fetches the push remote, whose tip the push is measured against", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    const fork = join(f.root, "fork.git");
+    execFileSync("git", ["clone", "-q", "--bare", f.origin, fork], { env: ENV, stdio: "ignore" });
+    git(f.task, "remote", "add", "fork", fork);
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "-u", "origin", "HEAD");
+    git(f.task, "push", "-q", "fork", "task");
+    git(f.task, "config", "remote.pushDefault", "fork");
+    git(f.task, "config", "push.default", "current");
+    commit(f.task, "t.txt", "more\n", "more");
+    // The same commit reaches the fork from elsewhere (an agent's own push): the local fork/task is stale.
+    const elsewhere = join(f.root, "elsewhere");
+    execFileSync("git", ["clone", "-q", fork, elsewhere], { env: ENV, stdio: "ignore" });
+    git(elsewhere, "fetch", "-q", f.task, "task");
+    git(elsewhere, "push", "-q", "origin", "FETCH_HEAD:refs/heads/task");
+    expect(readStatus(f.task)).toMatchObject({ pushRemote: "fork/task", aheadPush: 1 });
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "stopped", reason: "up-to-date" });
+    expect(calls).toEqual([["fetch", "fork"]]);
+  });
+
   it("push failure keeps git's message", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
     const f = fixture();
     const hook = join(f.origin, "hooks", "pre-receive");
@@ -288,7 +380,7 @@ describe("createIntegrationActions — merge (fake forge)", () => {
       .toEqual({ kind: "done" });
   });
 
-  it("merge passes keepBranch and the pin", async () => {
+  it("merge passes the pin to the merge dep", async () => {
     const { d, calls } = deps();
     const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "rebase" });
     expect(out).toEqual({ kind: "done" });
@@ -306,6 +398,14 @@ describe("createIntegrationActions — merge (fake forge)", () => {
     });
     const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "rebase" });
     expect(out).toEqual({ kind: "failed", message: "Rebase merges are not allowed on this repository" });
+  });
+});
+
+describe("backendIntegrationActionDeps", () => {
+  it("merge keeps the branch and pins the head", async () => {
+    const sha = "c".repeat(40);
+    await backendIntegrationActionDeps().merge(REPO, 7, "squash", sha);
+    expect(vi.mocked(ghMergePr)).toHaveBeenCalledWith(REPO, 7, "squash", { matchHeadSha: sha, keepBranch: true });
   });
 });
 

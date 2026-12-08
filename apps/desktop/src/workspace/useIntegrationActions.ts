@@ -31,7 +31,7 @@ export interface IntegrationActionDeps {
 
 export type ActionOutcome =
   | { kind: "done" }
-  | { kind: "stopped"; reason: "diverged" | "pr-exists" | "head-moved" | "state-changed" }
+  | { kind: "stopped"; reason: "diverged" | "up-to-date" | "pr-exists" | "head-moved" | "state-changed" }
   | { kind: "failed"; message: string };
 
 export type ActionKind = "push" | "create" | "ready" | "merge";
@@ -112,12 +112,18 @@ export function createIntegrationActions(
     }
   }
 
-  /** Fetch the upstream's remote (if any), re-read, stop on behind / diverged, else push. */
+  /**
+   * Fetch the remote the push is measured against, re-read, stop on behind / diverged
+   * (or nothing to push), else push. That remote is the push remote's on a triangular
+   * setup (only `aheadPush` counts there), else the upstream's; with no upstream but a
+   * same-named remote branch, origin (where a publish pushes). An unpublished branch
+   * fetches nothing.
+   */
   function push(): Promise<ActionOutcome> {
     return run("push", async () => {
       const cwd = taskPath();
       let status = await d.readStatus(cwd);
-      const remote = await d.upstreamRemote(cwd, status.branch);
+      const remote = await fetchRemoteFor(cwd, status);
       if (remote) {
         const fetched = await d.fetch(cwd, remote);
         if (!fetched.success) {
@@ -128,11 +134,21 @@ export function createIntegrationActions(
       }
       const standing = pushStanding(status);
       if (standing.kind === "diverged" || standing.kind === "behind") return { kind: "stopped", reason: "diverged" };
-      if (standing.kind === "up-to-date") return { kind: "done" };
+      if (standing.kind === "up-to-date") return { kind: "stopped", reason: "up-to-date" };
+      // A same-named remote branch with commits this task lacks: a push would be refused.
+      if (standing.kind === "untracked" && status.behind > 0) return { kind: "stopped", reason: "diverged" };
       const pushed = await d.push(cwd, needsUpstream(standing));
       if (!pushed.success) return { kind: "failed", message: pushed.message.trim() || "git push failed" };
       return { kind: "done" };
     });
+  }
+
+  async function fetchRemoteFor(cwd: string, status: GitStatus): Promise<string | null> {
+    // `@{push}` as a short name, `<remote>/<branch>` (a remote name with a `/` is not supported).
+    if (status.pushRemote) return status.pushRemote.split("/")[0] || null;
+    const upstream = await d.upstreamRemote(cwd, status.branch);
+    if (upstream) return upstream;
+    return status.remote === null && status.remoteBranchExists ? "origin" : null;
   }
 
   /** Look for an open PR again (an agent may have opened one), then open it from the task's worktree. */
