@@ -308,6 +308,12 @@ const en = {
   "integration.finishBlocked": "Resolve every conflict to finish the merge.",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",
+  "integration.mergeConfirmTitle": "Merge the pull request?",
+  "integration.mergeConfirmMessage": "Merge #{0} into {1} with the {2} method. This cannot be undone from here.",
+  "integration.mergeConfirm": "Merge",
+  "integration.method.merge": "Merge commit",
+  "integration.method.squash": "Squash and merge",
+  "integration.method.rebase": "Rebase and merge",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

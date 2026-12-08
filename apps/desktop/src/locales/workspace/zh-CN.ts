@@ -301,6 +301,12 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.finishBlocked": "解决所有冲突后才能完成合并。",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",
+  "integration.mergeConfirmTitle": "合并此拉取请求？",
+  "integration.mergeConfirmMessage": "使用“{2}”方式将 #{0} 合并到 {1}。此操作无法在此处撤销。",
+  "integration.mergeConfirm": "合并",
+  "integration.method.merge": "合并提交",
+  "integration.method.squash": "压缩合并（Squash）",
+  "integration.method.rebase": "变基合并（Rebase）",
 };
 
 export default dict;

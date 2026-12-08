@@ -1,0 +1,133 @@
+/**
+ * PR form prefill and merge confirmation. `readSubjects` runs against a real
+ * temporary repository (real git through a node-side `exec`).
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createPrForms, mergeConfirmMessage, prefill, readSubjects } from "../prDraft";
+import type { TerminalResult } from "../../utils/backend";
+
+const GIT_TEST_TIMEOUT_MS = 60_000;
+const ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "GitWand Test", GIT_AUTHOR_EMAIL: "test@gitwand.test",
+  GIT_COMMITTER_NAME: "GitWand Test", GIT_COMMITTER_EMAIL: "test@gitwand.test",
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_EDITOR: "true",
+};
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, env: ENV, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+/** Runs real git, reporting like `gitExec` (never throws on a non-zero exit). */
+async function exec(cwd: string, args: string[]): Promise<TerminalResult> {
+  try {
+    return { stdout: git(cwd, ...args) + "\n", stderr: "", exitCode: 0 };
+  } catch (e) {
+    const err = e as { stderr?: string; status?: number };
+    return { stdout: "", stderr: String(err.stderr ?? ""), exitCode: err.status ?? 1 };
+  }
+}
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function repo(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "gw-prdraft-")));
+  dirs.push(dir);
+  git(dir, "init", "-q", "-b", "main");
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", "base");
+  return dir;
+}
+
+function commit(dir: string, file: string, subject: string): void {
+  writeFileSync(join(dir, file), subject + "\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-q", "-m", subject);
+}
+
+describe("prefill", () => {
+  it("one commit gives its subject as title", () => {
+    expect(prefill(["Add the thing"], "feat/x")).toEqual({ title: "Add the thing", body: "- Add the thing" });
+  });
+  it("several commits give the label and a bullet body", () => {
+    expect(prefill(["first", "second"], "feat/x")).toEqual({ title: "feat/x", body: "- first\n- second" });
+  });
+  it("no commit gives the label and an empty body", () => {
+    expect(prefill([], "feat/x")).toEqual({ title: "feat/x", body: "" });
+  });
+});
+
+describe("readSubjects", () => {
+  it("lists the subjects oldest first, merge commits left out", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const dir = repo();
+    git(dir, "checkout", "-q", "-b", "feat");
+    commit(dir, "f1.txt", "one");
+    git(dir, "checkout", "-q", "-b", "side", "main");
+    commit(dir, "s.txt", "side work");
+    git(dir, "checkout", "-q", "feat");
+    commit(dir, "f2.txt", "two");
+    git(dir, "merge", "-q", "--no-ff", "-m", "Merge side", "side");
+    expect(git(dir, "log", "--merges", "--format=%s", "main..HEAD")).toBe("Merge side");
+    expect(await readSubjects(dir, "main", exec)).toEqual(["one", "side work", "two"]);
+  });
+
+  it("merge commits are left out", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const dir = repo();
+    git(dir, "checkout", "-q", "-b", "feat");
+    commit(dir, "f1.txt", "one");
+    git(dir, "checkout", "-q", "-b", "side", "main");
+    commit(dir, "s.txt", "side work");
+    git(dir, "checkout", "-q", "feat");
+    git(dir, "merge", "-q", "--no-ff", "-m", "Merge side", "side");
+    expect(await readSubjects(dir, "main", exec)).not.toContain("Merge side");
+  });
+
+  it("option-like base is refused", async () => {
+    const calls: string[][] = [];
+    const spy = async (_cwd: string, args: string[]) => {
+      calls.push(args);
+      return { stdout: "", stderr: "", exitCode: 0 };
+    };
+    await expect(readSubjects("/nowhere", "--output=x", spy)).rejects.toThrow();
+    expect(calls).toEqual([]);
+  });
+
+  it("a failing log is an error, not an empty list", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const dir = repo();
+    await expect(readSubjects(dir, "nope", exec)).rejects.toThrow();
+  });
+});
+
+describe("createPrForms", () => {
+  it("form state survives switching tasks", () => {
+    const forms = createPrForms();
+    const a = forms.of("/w/a");
+    a.title = "My title";
+    a.edited = true;
+    forms.of("/w/b").body = "other";
+    expect(forms.of("/w/a")).toBe(a);
+    expect(forms.of("/w/a").title).toBe("My title");
+    expect(forms.of("/w/a").edited).toBe(true);
+    expect(forms.of("/w/b").title).toBe("");
+    expect(forms.of("/w/b").draft).toBe(false);
+  });
+});
+
+describe("mergeConfirmMessage", () => {
+  it("confirm message names base, number and method", () => {
+    const m = mergeConfirmMessage({ number: 42, base: "main", method: "squash" });
+    expect(m.message).toContain("#42");
+    expect(m.message).toContain("main");
+    expect(m.message.toLowerCase()).toContain("squash");
+    expect(m.title).toBeTruthy();
+    expect(m.confirmLabel).toBeTruthy();
+  });
+});

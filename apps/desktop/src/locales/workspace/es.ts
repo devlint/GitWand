@@ -301,6 +301,12 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.finishBlocked": "Resuelve todos los conflictos para terminar el merge.",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",
+  "integration.mergeConfirmTitle": "¿Fusionar la pull request?",
+  "integration.mergeConfirmMessage": "Fusionar #{0} en {1} con el método {2}. No se puede deshacer desde aquí.",
+  "integration.mergeConfirm": "Fusionar",
+  "integration.method.merge": "Commit de fusión",
+  "integration.method.squash": "Fusión con squash",
+  "integration.method.rebase": "Fusión con rebase",
 };
 
 export default dict;

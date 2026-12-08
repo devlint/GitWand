@@ -764,6 +764,7 @@ export const DOMAINS = {
       "workspace/integrationTarget.ts",
       "workspace/paths.ts",
       "workspace/permissionAnswers.ts",
+      "workspace/prDraft.ts",
       "workspace/mergeBlock.ts",
       "workspace/pushStanding.ts",
       "workspace/taskLabel.ts",
