@@ -124,7 +124,22 @@ vi.mock("../../components/MergeEditor.vue", async () => {
     }),
   };
 });
+vi.mock("../../composables/usePrDescription", async () => {
+  const { ref } = await import("vue");
+  return { usePrDescription: () => ({ generate: vi.fn(), isGenerating: ref(false), lastError: ref(null) }) };
+});
+vi.mock("../../composables/useAIProvider", async () => {
+  const { ref } = await import("vue");
+  return { useAIProvider: () => ({ isAvailable: ref(false) }) };
+});
+vi.mock("../../utils/backend-integration", () => ({
+  gitAheadBehind: vi.fn(async () => ({ remote: "origin" })),
+}));
+vi.mock("../../composables/useAiTemplates", () => ({ getTemplateLang: () => "en" }));
 vi.mock("../../utils/backend-pr", () => ({
+  ghCreatePr: vi.fn(),
+  ghMergePr: vi.fn(),
+  ghPrReady: vi.fn(),
   ghBranchPr: vi.fn(async () => null),
   ghPrChecks: vi.fn(async () => []),
   ghPrDetail: vi.fn(async () => ({ headSha: "", mergeable: "", mergeStateStatus: "", canMerge: null })),
@@ -132,12 +147,17 @@ vi.mock("../../utils/backend-pr", () => ({
 }));
 vi.mock("../../utils/backend", () => ({
   gitRemoteInfo: vi.fn(async () => ({ provider: "github" })),
+  getGitStatus: vi.fn(),
+  gitFetch: vi.fn(),
+  gitPush: vi.fn(),
+  gitExec: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),
 }));
 
 import IntegrationMode from "../IntegrationMode.vue";
 import { tw, twCount } from "../../utils/workspaceStrings";
-import { ghBranchPr, ghPrChecks, openExternalUrl } from "../../utils/backend-pr";
-import { gitRemoteInfo } from "../../utils/backend";
+import { ghBranchPr, ghMergePr, ghPrChecks, ghPrDetail, openExternalUrl } from "../../utils/backend-pr";
+import { getGitStatus, gitFetch, gitPush, gitRemoteInfo } from "../../utils/backend";
+import { mergeConfirmMessage } from "../prDraft";
 import type { AgentState } from "../integrationRefusal";
 
 const PLAN = { ref: "origin/main", fetchRemote: "origin" };
@@ -168,6 +188,9 @@ async function settle(rounds = 10) {
   }
 }
 
+let confirmAnswer: boolean | null = null;
+const confirmAsked: Array<{ title: string; message: string }> = [];
+
 async function mount(over: Partial<typeof hostProps> = {}) {
   emitted = [];
   hostProps = reactive({ shown: true, agentState: null, ...over }) as typeof hostProps;
@@ -185,9 +208,14 @@ async function mount(over: Partial<typeof hostProps> = {}) {
           agentState: hostProps.agentState,
           "onShow-files": () => emitted.push(["show-files"]),
           "onOpen-in-editor": (p: string) => emitted.push(["open-in-editor", p]),
+          onArchive: () => emitted.push(["archive"]),
         }),
     }),
   );
+  if (confirmAnswer !== null) {
+    const answer = confirmAnswer;
+    app.provide("askConfirm", async (o: { title: string; message: string }) => (confirmAsked.push(o), answer));
+  }
   app.mount(host);
   await settle();
 }
@@ -210,6 +238,8 @@ beforeEach(() => {
   vi.mocked(gitRemoteInfo).mockReset().mockResolvedValue({ provider: "github" } as never);
 });
 afterEach(() => {
+  confirmAnswer = null;
+  confirmAsked.length = 0;
   vi.useRealTimers();
   app?.unmount();
   app = null;
@@ -632,6 +662,83 @@ describe("IntegrationMode — steps 2 and 3", () => {
     await mount({ shown: false });
     expect(gitRemoteInfo).not.toHaveBeenCalled();
     expect(ghBranchPr).not.toHaveBeenCalled();
+  });
+});
+
+describe("IntegrationMode — push, PR and merge wired", () => {
+  const OPEN_PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+
+  function openPr(state: "open" | "merged" = "open") {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === state ? (OPEN_PR as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+  }
+
+  it("Merge asks first, then merges pinned to the shown head and remembers the method", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset().mockResolvedValue(undefined as never);
+    confirmAnswer = true;
+    localStorage.clear();
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    const select = host.querySelector("select") as HTMLSelectElement;
+    select.value = "squash";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    button(tw("integration.merge"))!.click();
+    await settle();
+    const confirm = mergeConfirmMessage({ number: 412, base: "main", method: "squash" });
+    expect(confirmAsked).toEqual([expect.objectContaining({ title: confirm.title, message: confirm.message })]);
+    expect(ghMergePr).toHaveBeenCalledWith("/repo", 412, "squash", { matchHeadSha: "h", keepBranch: true });
+    expect(localStorage.getItem("gitwand.integration.mergeMethod:/repo")).toBe("squash");
+    expect(fakes.state!.refresh).toHaveBeenCalled();
+  });
+
+  it("Merge declined: nothing merged", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset();
+    confirmAnswer = false;
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.merge"))!.click();
+    await settle();
+    expect(confirmAsked).toHaveLength(1);
+    expect(ghMergePr).not.toHaveBeenCalled();
+  });
+
+  it("an agent working refuses the merge before asking", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset();
+    confirmAnswer = true;
+    await mount({ agentState: "working" });
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.merge"))!.click();
+    await settle();
+    expect(text()).toContain(tw("integration.mergeAgentWorking"));
+    expect(confirmAsked).toHaveLength(0);
+    expect(ghMergePr).not.toHaveBeenCalled();
+  });
+
+  it("Push with nothing to push after the fetch: says so", async () => {
+    const ahead = { ...GIT_STATUS, ahead: 1 };
+    vi.mocked(getGitStatus).mockReset().mockResolvedValueOnce(ahead as never).mockResolvedValue(GIT_STATUS as never);
+    vi.mocked(gitFetch).mockReset().mockResolvedValue({ success: true, message: "" } as never);
+    vi.mocked(gitPush).mockReset();
+    await mount();
+    await setState(snapshot({ status: ahead as never }));
+    button(tw("integration.push"))!.click();
+    await settle();
+    expect(gitFetch).toHaveBeenCalledWith("/task", undefined, "origin");
+    expect(gitPush).not.toHaveBeenCalled();
+    expect(text()).toContain(tw("integration.stopped.upToDate"));
+  });
+
+  it("merged: Archive the task goes up", async () => {
+    openPr("merged");
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.archive"))!.click();
+    expect(emitted).toEqual([["archive"]]);
   });
 });
 

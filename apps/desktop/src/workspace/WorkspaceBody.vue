@@ -1229,6 +1229,7 @@ async function backToClassic() {
           :shown="path === selectedPath && selectedMode === 'integration'"
           :watcher="repoWatcher"
           :agent-state="agentStateOf(tabsOf(path))"
+          :label="titlesByPath.get(path) ?? taskBranchOf(path)"
           @show-files="setMode(path, 'files')"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
         />

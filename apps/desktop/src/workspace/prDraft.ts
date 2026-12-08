@@ -7,6 +7,8 @@ import { reactive } from "vue";
 import { gitExec } from "../utils/backend";
 import { tw } from "../utils/workspaceStrings";
 import type { MergeMethod } from "./useIntegrationActions";
+import type { MergePlan } from "./integrationTarget";
+import type { RefStanding } from "../utils/backend-integration";
 
 /** One commit gives its subject as the title; several give the label. The body lists the subjects, oldest first. */
 export function prefill(subjects: readonly string[], label: string): { title: string; body: string } {
@@ -26,6 +28,17 @@ export async function readSubjects(cwd: string, baseRef: string, exec: typeof gi
   const r = await exec(cwd, ["log", "--reverse", "--no-merges", "--format=%s", `${baseRef}..HEAD`]);
   if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `git log exited with ${r.exitCode}`);
   return r.stdout.split("\n").filter((s) => s !== "");
+}
+
+/**
+ * The PR's base: the branch the task merges from, by name. A local branch is its own
+ * name, a remote-tracking ref loses its remote ("origin/release/1.0" is "release/1.0");
+ * a tag or an id is no branch, null (no PR can target it).
+ */
+export function prBaseOf(plan: MergePlan, s: Pick<RefStanding, "localBranch" | "remote">): string | null {
+  if (s.localBranch) return plan.ref;
+  if (s.remote && plan.ref.startsWith(`${s.remote}/`)) return plan.ref.slice(s.remote.length + 1) || null;
+  return null;
 }
 
 export interface PrFormState {

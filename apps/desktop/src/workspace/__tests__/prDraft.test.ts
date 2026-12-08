@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPrForms, mergeConfirmMessage, prefill, readSubjects } from "../prDraft";
+import { createPrForms, mergeConfirmMessage, prBaseOf, prefill, readSubjects } from "../prDraft";
 import type { TerminalResult } from "../../utils/backend";
 
 const GIT_TEST_TIMEOUT_MS = 60_000;
@@ -129,5 +129,17 @@ describe("mergeConfirmMessage", () => {
     expect(m.message.toLowerCase()).toContain("squash");
     expect(m.title).toBeTruthy();
     expect(m.confirmLabel).toBeTruthy();
+  });
+});
+
+describe("prBaseOf", () => {
+  it("a local branch is the base as is", () => {
+    expect(prBaseOf({ ref: "feat/x", fetchRemote: null }, { localBranch: true, remote: null })).toBe("feat/x");
+  });
+  it("a remote-tracking ref loses its remote", () => {
+    expect(prBaseOf({ ref: "origin/release/1.0", fetchRemote: "origin" }, { localBranch: false, remote: "origin" })).toBe("release/1.0");
+  });
+  it("a tag or an id is not a branch", () => {
+    expect(prBaseOf({ ref: "v1.0", fetchRemote: null }, { localBranch: false, remote: null })).toBeNull();
   });
 });
