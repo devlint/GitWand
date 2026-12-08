@@ -27,6 +27,25 @@ vi.mock("../../utils/backend-pr", async (original) => ({
   ghCreatePr: vi.fn(async () => ({ number: 8 })),
   ghForkInfo: vi.fn(),
 }));
+// `gitExec` runs real git here (no dev-server in unit tests): the backend deps' reads are tested against real repos.
+vi.mock("../../utils/backend", async (original) => {
+  const { execFileSync: run } = await import("node:child_process");
+  return {
+    ...(await original<typeof import("../../utils/backend")>()),
+    gitExec: vi.fn(async (cwd: string, args: string[]) => {
+      try {
+        const stdout = run("git", args, {
+          cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+        });
+        return { stdout, stderr: "", exitCode: 0 };
+      } catch (e) {
+        const err = e as { stdout?: string; stderr?: string; status?: number };
+        return { stdout: err.stdout ?? "", stderr: err.stderr ?? "", exitCode: err.status ?? 1 };
+      }
+    }),
+  };
+});
 import type { GitStatus } from "../../utils/backend";
 
 const GIT_TEST_TIMEOUT_MS = 60_000;
@@ -253,6 +272,19 @@ describe("createIntegrationActions — push (real git)", () => {
     commit(f.task, "t.txt", "work\n", "work");
     git(f.task, "push", "-q", "origin", "task");
     commit(f.task, "t.txt", "more\n", "more");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "done" });
+    expect(calls).toEqual([["fetch", "origin"], ["push", true]]);
+    expect(git(f.task, "rev-parse", "@{u}")).toBe(git(f.task, "rev-parse", "HEAD"));
+  });
+
+  it("a branch pushed without upstream, at its remote branch, still pushes to set the upstream", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "origin", "task");
     const { d, calls } = deps();
 
     const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
@@ -513,6 +545,34 @@ describe("createIntegrationActions — merge re-reads the task (real git)", () =
     expect(calls.filter((c) => c[0] === "merge")).toEqual([]);
   });
 
+  it("a branch pushed without an upstream, at its remote branch, merges", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "origin", "task"); // no -u
+    const shown = git(f.task, "rev-parse", "HEAD");
+    expect(readStatus(f.task)).toMatchObject({ remote: null, remoteBranchExists: true, ahead: 0 });
+    const { d, calls } = deps({ detail: async (...a) => (calls.push(["detail", ...a]), fakeDetail({ headSha: shown })) });
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).merge({ number: 7, shownHead: shown, method: "merge" });
+
+    expect(out).toEqual({ kind: "done" });
+    expect(calls).toEqual([["detail", f.main, 7], ["merge", f.main, 7, "merge", shown]]);
+  });
+
+  it("a branch pushed without an upstream, with a local commit beyond it, stops as unpushed", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "origin", "task");
+    const shown = git(f.task, "rev-parse", "HEAD");
+    commit(f.task, "t.txt", "more\n", "more");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).merge({ number: 7, shownHead: shown, method: "merge" });
+
+    expect(out).toEqual({ kind: "stopped", reason: "unpushed" });
+    expect(calls).toEqual([]);
+  });
+
   it("merges when the task is pushed at the shown head", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
     const f = fixture();
     commit(f.task, "t.txt", "work\n", "work");
@@ -577,6 +637,25 @@ describe("backendIntegrationActionDeps", () => {
     expect(await backendIntegrationActionDeps().forkParent(REPO)).toBe("");
     await backendIntegrationActionDeps().createPr(TASK, "T", "B", "main", true, "up/repo");
     expect(vi.mocked(ghCreatePr)).toHaveBeenCalledWith(TASK, "T", "B", "main", true, [], "up/repo");
+  });
+
+  it("pushRemoteOf reads branch.<b>.pushRemote, else remote.pushDefault, else none (real git)", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    const read = backendIntegrationActionDeps().pushRemoteOf;
+    expect(await read(f.task, "task")).toBeNull();
+    git(f.task, "config", "remote.pushDefault", "fork");
+    expect(await read(f.task, "task")).toBe("fork");
+    git(f.task, "config", "branch.task.pushRemote", "my/fork");
+    expect(await read(f.task, "task")).toBe("my/fork");
+  });
+
+  it("readHead gives HEAD's oid, and throws on an unborn branch (real git)", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    const read = backendIntegrationActionDeps().readHead;
+    expect(await read(f.task)).toBe(git(f.task, "rev-parse", "HEAD"));
+    const unborn = tmp();
+    execFileSync("git", ["init", "-q", "-b", "main", unborn], { env: ENV });
+    await expect(read(unborn)).rejects.toThrow();
   });
 
   it("merge keeps the branch and pins the head", async () => {

@@ -26,7 +26,7 @@ describe("mergeBlock", () => {
       { kind: "ahead", ahead: 1 },
       { kind: "diverged", ahead: 1, behind: 2 },
       { kind: "unpublished" },
-      { kind: "untracked" },
+      { kind: "untracked", ahead: 1, behind: 0 },
     ] as PushStanding[]) {
       expect(mergeBlock(pr(), { head: OID, push })).toEqual({ kind: "unpushed" });
       // Without a target the head may be unknown: the push standing alone decides.
@@ -37,6 +37,9 @@ describe("mergeBlock", () => {
     expect(mergeBlock(pr(), { head: OTHER, push: PUSHED })).toEqual({ kind: "pr-ahead" });
     expect(mergeBlock(pr(), { head: OTHER, push: { kind: "behind", behind: 1 } })).toEqual({ kind: "pr-ahead" });
   });
+  it("a branch pushed without an upstream, at its remote branch, is not unpushed", () => {
+    expect(mergeBlock(pr(), { head: OID, push: { kind: "untracked", ahead: 0, behind: 0 } })).toBeNull();
+  });
   it("unpushed beats pr-ahead", () =>
     expect(mergeBlock(pr(), { head: OTHER, push: { kind: "ahead", ahead: 1 } })).toEqual({ kind: "unpushed" }));
   it("a null local head with nothing unpushed does not block", () =>
@@ -46,7 +49,8 @@ describe("mergeBlock", () => {
   it("ci-failing", () => expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 } }), AT)).toEqual({ kind: "ci-failing" }));
   it("ci-running", () => expect(mergeBlock(pr({ ci: { kind: "running", running: 1, passing: 0 } }), AT)).toEqual({ kind: "ci-running" }));
   it("ci none does not block", () => expect(mergeBlock(pr({ ci: { kind: "none" } }), AT)).toBeNull());
-  it("ci null (not read) does not block", () => expect(mergeBlock(pr({ ci: null }), AT)).toBeNull());
+  it("ci null (not read, or its read failed with no answer before) is unknown: Merge waits for it", () =>
+    expect(mergeBlock(pr({ ci: null }), AT)).toEqual({ kind: "unknown" }));
   it("conflicts from mergeable", () => expect(mergeBlock(pr({ merge: merge({ mergeable: "CONFLICTING" }) }), AT)).toEqual({ kind: "conflicts" }));
   it("conflicts from DIRTY", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "DIRTY" }) }), AT)).toEqual({ kind: "conflicts" }));
   it("github-blocked", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BLOCKED" }) }), AT)).toEqual({ kind: "github-blocked" }));
