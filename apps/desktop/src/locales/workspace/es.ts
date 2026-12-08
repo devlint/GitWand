@@ -361,7 +361,7 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.block.noPermission": "No puedes hacer merge de esta pull request.",
   "integration.block.unknown": "Comprobando si se puede hacer merge de la pull request…",
   "integration.block.ciUnreadable": "No se pudieron leer las comprobaciones de la pull request: vuelve a intentarlo o consúltalas en GitHub.",
-  "integration.block.githubUnstable": "GitHub informa de una comprobación que aún no ha pasado: puede que esté empezando o que GitWand no pueda leerla (un estado de commit o un token sin acceso a las comprobaciones). Consulta las comprobaciones en GitHub.",
+  "integration.block.githubUnstable": "GitHub informa de una comprobación que todavía no se ha completado con éxito: puede que esté empezando o que GitWand no pueda leerla (un estado de commit o un token sin acceso a las comprobaciones). Consulta las comprobaciones en GitHub.",
   "integration.block.checksStarting": "Esperando a que GitHub inicie las comprobaciones…",
   "integration.ciUnreadable": "Comprobaciones no leídas",
   "integration.retry": "Reintentar",

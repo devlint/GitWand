@@ -164,11 +164,28 @@ describe("IntegrationMerge", () => {
     expect(emitted).toEqual([["open", `${PR_URL}/checks`]]);
   });
 
-  it("Retry shows it is reading: disabled, its own label (m3)", async () => {
+  it("Retry shows it is reading: aria-disabled (it keeps the focus), its own label, a click does nothing (m3, n1)", async () => {
     await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" }, retrying: true });
     const b = button(tw("integration.retrying"))!;
-    expect(b.disabled).toBe(true);
+    expect(b.getAttribute("aria-disabled")).toBe("true");
+    expect(b.disabled).toBe(false);
     expect(button(tw("integration.retry"))).toBeUndefined();
+    b.click();
+    expect(emitted).toEqual([]);
+  });
+
+  it("Retry failing again: the focus stays on Retry (n1)", async () => {
+    const props = await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" } });
+    const b = button(tw("integration.retry"))!;
+    b.focus();
+    b.click();
+    props.retrying = true;
+    await nextTick();
+    props.pr = { ...OPEN, ci: null, ciUnreadable: true } as PrStanding;
+    props.retrying = false;
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(button(tw("integration.retry")));
   });
 
   it("Retry leaving with the focus: the focus goes to the step's status line, not the page (m3)", async () => {

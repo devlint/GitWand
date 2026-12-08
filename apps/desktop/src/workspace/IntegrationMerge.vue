@@ -142,12 +142,15 @@ watch(
               :title="tw('integration.openChecks')"
               @click="emit('open', `${open.url}/checks`)"
             >↗</button>
+            <!-- aria-disabled, not disabled, while reading: a disabled button drops the focus to the
+                 page, and a failed retry brings the button back with the focus on it. -->
             <button
               v-if="block?.kind === 'ci-unreadable'"
               type="button"
               class="btn btn--ghost btn--sm"
-              :disabled="retrying"
-              @click="(e: MouseEvent) => { noteFocus(e); emit('retry'); }"
+              :class="{ 'btn--disabled': retrying }"
+              :aria-disabled="retrying ? 'true' : undefined"
+              @click="(e: MouseEvent) => { if (retrying) return; noteFocus(e); emit('retry'); }"
             >{{ retrying ? tw("integration.retrying") : tw("integration.retry") }}</button>
           </p>
           <div v-else class="im__line">

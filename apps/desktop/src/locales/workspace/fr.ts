@@ -361,7 +361,7 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.block.noPermission": "Vous ne pouvez pas merger cette pull request.",
   "integration.block.unknown": "Lecture des conditions de merge…",
   "integration.block.ciUnreadable": "Impossible de lire les vérifications de la pull request : réessayez, ou consultez-les sur GitHub.",
-  "integration.block.githubUnstable": "GitHub signale une vérification qui n'est pas encore passée : elle démarre peut-être, ou GitWand ne peut pas la lire (un statut de commit, ou un jeton sans accès aux vérifications). Consultez les vérifications sur GitHub.",
+  "integration.block.githubUnstable": "GitHub signale une vérification qui n'a pas encore réussi : elle démarre peut-être, ou GitWand ne peut pas la lire (un statut de commit, ou un jeton sans accès aux vérifications). Consultez les vérifications sur GitHub.",
   "integration.block.checksStarting": "En attente du démarrage des vérifications par GitHub…",
   "integration.ciUnreadable": "Vérifications non lues",
   "integration.retry": "Réessayer",
