@@ -21,6 +21,14 @@ import { useI18n } from "../composables/useI18n";
 import BaseModal from "./BaseModal.vue";
 import WorktreeRemoveDialog from "./WorktreeRemoveDialog.vue";
 
+/** The `created` event's payload (also answered by the workspace). */
+export interface WorktreeCreatedEvent {
+  cwd: string;
+  created: CreatedWorktree;
+  decision: HookTrustDecision;
+  open: boolean;
+}
+
 const props = defineProps<{
   cwd: string;
   branches: GitBranch[];
@@ -35,7 +43,7 @@ const emit = defineEmits<{
   (e: "open-tab", path: string): void;
   (e: "load-branches"): void;
   /** v3.13: created through the worktree service; App runs its setup. */
-  (e: "created", payload: { cwd: string; created: CreatedWorktree; decision: HookTrustDecision; open: boolean }): void;
+  (e: "created", payload: WorktreeCreatedEvent): void;
   /** v3.13: focus a worktree's setup tab. */
   (e: "open-setup-log", payload: { repoPath: string; tabId: number }): void;
   /** v3.13: bring a worktree's work back (App opens the merge-back dialog). */

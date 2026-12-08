@@ -1,0 +1,63 @@
+<script setup lang="ts">
+/**
+ * The v3 window the tool rail opened, on the folder it was opened with. Each
+ * is lazy, as in App.vue; their events go to `windows.handlers`.
+ * TagsPanel's `create-tag` is not offered (v3's tag dialog is App.vue's own):
+ * `hide-create` removes its entries.
+ */
+import { computed, defineAsyncComponent } from "vue";
+import type { GitBranch } from "../utils/backend";
+import type { ToolWindows } from "./toolWindows";
+
+const StashManager = defineAsyncComponent(() => import("../components/StashManager.vue"));
+const TagsPanel = defineAsyncComponent(() => import("../components/TagsPanel.vue"));
+const WorktreeManager = defineAsyncComponent(() => import("../components/WorktreeManager.vue"));
+const SubmodulePanel = defineAsyncComponent(() => import("../components/SubmodulePanel.vue"));
+const ReleaseNotesModal = defineAsyncComponent(() => import("../components/ReleaseNotesModal.vue"));
+
+const props = defineProps<{
+  windows: ToolWindows;
+  branches: GitBranch[];
+  updates: Record<string, number>;
+}>();
+
+const open = computed(() => props.windows.open.value);
+const on = props.windows.handlers;
+const close = () => props.windows.close();
+</script>
+
+<template>
+  <template v-if="open">
+    <StashManager v-if="open.action === 'stash'" :key="open.cwd" :cwd="open.cwd" @close="close" @refresh="on.stashRefresh()" />
+    <TagsPanel
+      v-else-if="open.action === 'tags'"
+      :key="open.cwd"
+      :cwd="open.cwd"
+      hide-create
+      @close="close"
+      @refresh="on.tagsRefresh()"
+    />
+    <WorktreeManager
+      v-else-if="open.action === 'worktrees'"
+      :key="open.cwd"
+      :cwd="open.cwd"
+      :branches="branches"
+      @close="close"
+      @load-branches="on.worktreeLoadBranches()"
+      @open-tab="on.worktreeOpenTab"
+      @created="on.worktreeCreated"
+      @open-setup-log="(p) => on.worktreeOpenSetupLog(p.repoPath)"
+      @merge-back="(p) => on.worktreeMergeBack(p.path)"
+    />
+    <SubmodulePanel
+      v-else-if="open.action === 'submodules'"
+      :key="open.cwd"
+      :cwd="open.cwd"
+      :updates="updates"
+      @close="close"
+      @refresh-updates="on.submoduleRefreshUpdates()"
+      @open-tab="on.submoduleOpenTab"
+    />
+    <ReleaseNotesModal v-else-if="open.action === 'release-notes'" :key="open.cwd" :cwd="open.cwd" @close="close" />
+  </template>
+</template>

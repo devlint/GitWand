@@ -32,7 +32,9 @@ import { registerRemovalHost } from "../composables/useWorktreeRemoval";
 import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import {
   clipboardWriteText,
+  getGitBranches,
   gitRemoteInfo,
+  gitSubmoduleCheckUpdates,
   isTauri,
   pickFolder,
   registerBrowserFolderPicker,
@@ -78,6 +80,10 @@ import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTe
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { agentStateOf } from "./integrationRefusal";
 import { useWorkspaceMenu } from "./workspaceMenu";
+import ToolRail from "./ToolRail.vue";
+import ToolWindows from "./ToolWindows.vue";
+import type { RailAction, RailState } from "./toolRail";
+import { createToolWindows, RAIL_LABEL_KEY } from "./toolWindows";
 
 const emit = defineEmits<{ ready: [] }>();
 
@@ -718,10 +724,14 @@ async function openRepo() {
   } finally {
     picking = false;
   }
-  if (!path) return;
+  if (path) openRepoAt(path);
+}
+
+/** Opens `path` as a repository (picked, or a submodule from its panel) and selects its main task. */
+function openRepoAt(path: string) {
   // Already open under another spelling (a trailing separator, `\` for `/`,
   // a drive letter's case): reuse that tab rather than open a second one.
-  const existing = repoTabs.tabs.value.find((t) => samePath(t.path, path!));
+  const existing = repoTabs.tabs.value.find((t) => samePath(t.path, path));
   const wasOpen = existing !== undefined;
   // At the cap, `openTab` would close another repository (and its sessions)
   // without asking: the workspace never evicts, it says so instead.
@@ -922,6 +932,62 @@ function openRemovalLog(payload: { repoPath: string; tabId: number }) {
   if (!tabsOf(target.path).some((x) => x.id === payload.tabId)) return;
   sessions.setActive(target.path, payload.tabId);
   sessions.markRead(target.path, payload.tabId);
+}
+
+// ─── The tool rail and the v3 windows it opens ───────────────────────
+const railState = computed<RailState>(() => ({
+  disabledReason: !selected.value ? tw("rail.noTask") : selected.value.error !== null ? tw("rail.taskError") : null,
+  // Task 7 asks useCreateIssue.
+  issueAvailable: false,
+}));
+const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
+/** The task at `path`, under any spelling of it. */
+function findTask(path: string): Task | undefined {
+  return taskAt(path) ?? groups.value.flatMap((g) => g.tasks).find((x) => samePath(x.path, path));
+}
+/** The listing git actions refresh, and the task's Files data when its Files mode is mounted. */
+function refreshTask(path: string): void {
+  const task = findTask(path);
+  void tasks.refresh(task?.repoPath ?? path);
+  filesModes.get(task?.path ?? path)?.catchUp();
+}
+async function selectTaskAt(path: string, mode?: TaskMode, tabHint?: "setup"): Promise<void> {
+  let task = findTask(path);
+  // A worktree the listing has not seen yet (just created): list again first.
+  if (!task) {
+    await tasks.refreshAll();
+    task = findTask(path);
+  }
+  if (!task) return;
+  tasks.select(task.path, { repoPath: task.repoPath });
+  if (mode) setMode(task.path, mode);
+  if (tabHint === "setup") {
+    // The newest setup (or teardown) tab of the task.
+    const tab = [...tabsOf(task.path)].reverse().find((x) => x.type === "setup");
+    if (tab) {
+      sessions.setActive(task.path, tab.id);
+      sessions.markRead(task.path, tab.id);
+    }
+  }
+}
+const toolWindows = createToolWindows({
+  refreshTask,
+  selectTask: (path, mode, tabHint) => void selectTaskAt(path, mode, tabHint),
+  openRepository: openRepoAt,
+  loadBranches: (repoPath) => getGitBranches(repoPath, settings.value.defaultBranch),
+  async submoduleUpdates(cwd) {
+    const map: Record<string, number> = {};
+    for (const u of await gitSubmoduleCheckUpdates(cwd)) map[u.path] = u.behind;
+    return map;
+  },
+  // Task 6 adds the include warnings, the open flag and the setup run; meanwhile the new task is listed.
+  afterCreated: (e) => refreshTask(e.cwd),
+});
+function onRail(action: RailAction): void {
+  const task = selected.value;
+  // "issue": Task 7.
+  if (!task || task.error !== null || action === "issue") return;
+  toolWindows.show(action, task);
 }
 
 // ─── Settings, back to classic ───────────────────────────────────────
@@ -1285,7 +1351,10 @@ async function backToClassic() {
         @close="showActivity = false"
       />
     </main>
+    <!-- Slice 2's split pane goes between the centre and the rail. -->
+    <ToolRail class="ws-body__rail" :state="railState" :label-of="railLabel" @run="onRail" />
 
+    <ToolWindows :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />
     <SettingsPanel
       v-if="showSettings"
@@ -1349,7 +1418,8 @@ async function backToClassic() {
 <style scoped>
 .ws-body {
   display: grid;
-  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr);
+  /* Sidebar, resizer, centre, tool rail. */
+  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr) auto;
   height: 100vh;
   overflow: hidden;
   background: var(--color-bg);
@@ -1357,6 +1427,10 @@ async function backToClassic() {
 }
 .ws-body__sidebar {
   border-right: 1px solid var(--color-border);
+}
+.ws-body__rail {
+  grid-column: 4;
+  grid-row: 1;
 }
 .ws-resizer {
   cursor: col-resize;

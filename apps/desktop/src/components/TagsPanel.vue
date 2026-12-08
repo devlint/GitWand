@@ -11,6 +11,8 @@ const ReleaseNotesModal = defineAsyncComponent(() => import("./ReleaseNotesModal
 
 const props = defineProps<{
   cwd: string;
+  /** Hides both "new tag" buttons (the workspace has no tag dialog); classic leaves it unset. */
+  hideCreate?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -191,7 +193,7 @@ async function pushAllTags() {
     <!-- Toolbar -->
     <template #toolbar>
       <div class="tp-toolbar">
-        <button class="bm-btn bm-btn--ghost tp-btn-sm" @click="emit('create-tag')">
+        <button v-if="!hideCreate" class="bm-btn bm-btn--ghost tp-btn-sm" @click="emit('create-tag')">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
@@ -237,7 +239,7 @@ async function pushAllTags() {
         <circle cx="5.5" cy="5.5" r="1" fill="currentColor"/>
       </svg>
       <p class="tp-empty-text">{{ t('tags.empty') }}</p>
-      <button class="bm-btn bm-btn--primary" @click="emit('create-tag')">{{ t('tags.newTag') }}</button>
+      <button v-if="!hideCreate" class="bm-btn bm-btn--primary" @click="emit('create-tag')">{{ t('tags.newTag') }}</button>
     </div>
 
     <!-- Tag list -->
