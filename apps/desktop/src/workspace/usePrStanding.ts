@@ -6,6 +6,8 @@
  * task alone. Created shown and visible, it refreshes by itself at once: callers
  * must NOT call `refresh()` at mount. After that it refreshes on show, on
  * visibility and focus, and on its own timer (none once the PR is merged).
+ * `expectChecks()` after an action that starts CI: GitHub registers the checks
+ * a few seconds later, so the live interval holds for a while with none read.
  */
 import { shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import type { ghBranchPr, ghPrChecks, ghPrDetail, CICheck } from "../utils/backend-pr";
@@ -18,6 +20,8 @@ const CHECKS_LIVE_SLOW_AFTER_MS = 10 * 60_000;
 const CHECKS_LIVE_SLOW_INTERVAL_MS = 60_000;
 
 export const PR_IDLE_INTERVAL_MS = 60_000;
+/** After an action that starts CI (open, ready, push): how long the checks are read at the live interval, none showing. */
+export const EXPECT_CHECKS_MS = 2 * 60_000;
 
 export type CiRollup =
   | { kind: "none" }
@@ -62,6 +66,8 @@ export type PrStanding =
       headOid: string;
       state: "open" | "draft" | "closed" | "merged";
       ci: CiRollup | null;
+      /** Set (with `ci` null) when the latest checks read failed and no answer for this head was kept. */
+      ciUnreadable?: true;
       merge: MergeFacts | null;
     };
 
@@ -86,11 +92,13 @@ export function createPrStanding(deps: {
   setTimer(fn: () => void, ms: number): () => void;
   hidden(): boolean;
   events: Pick<Window, "addEventListener" | "removeEventListener">;
-}): { standing: ShallowRef<PrStanding>; refresh(): Promise<void>; stop(): void } {
+}): { standing: ShallowRef<PrStanding>; refresh(): Promise<void>; expectChecks(): void; stop(): void } {
   const standing = shallowRef<PrStanding>({ kind: "loading" });
   let answered = false;
   let cancelTimer: (() => void) | null = null;
   let runningSince: number | null = null;
+  /** Until when checks are expected (`expectChecks`): the live interval even with none read. */
+  let expectUntil = 0;
   let generation = 0;
   let stopped = false;
   let key = "";
@@ -120,6 +128,7 @@ export function createPrStanding(deps: {
       ms = deps.now() - runningSince >= CHECKS_LIVE_SLOW_AFTER_MS ? CHECKS_LIVE_SLOW_INTERVAL_MS : CHECKS_LIVE_INTERVAL_MS;
     } else {
       runningSince = null;
+      if (deps.now() < expectUntil) ms = CHECKS_LIVE_INTERVAL_MS;
     }
     cancelTimer = deps.setTimer(() => {
       cancelTimer = null;
@@ -212,8 +221,10 @@ export function createPrStanding(deps: {
     // CI and merge facts are about one head: a new head starts from nothing.
     const same = before.kind === "pr" && before.number === next.number && before.headOid === next.headOid ? before : null;
     const keptCi = same ? same.ci : null;
+    // Still unreadable while this read runs (an answer clears it, a failure keeps it).
+    const keptUnreadable = keptCi === null && same?.ciUnreadable ? ({ ciUnreadable: true } as const) : {};
     let merge: MergeFacts | null = same ? same.merge : null;
-    standing.value = { ...next, ci: keptCi, merge };
+    standing.value = { ...next, ci: keptCi, ...keptUnreadable, merge };
     let ci: CiRollup | null = keptCi;
     const wantsMerge = next.state === "open" || next.state === "draft";
     const [checksRes, detailRes] = await Promise.allSettled([
@@ -228,7 +239,9 @@ export function createPrStanding(deps: {
       const d = detailRes.value;
       merge = { headSha: d.headSha, mergeable: d.mergeable, mergeStateStatus: d.mergeStateStatus, canMerge: d.canMerge };
     }
-    standing.value = { ...next, ci, merge };
+    // No answer for this head and the read failed: unreadable, not "not read yet".
+    const unreadable = ci === null && checksRes.status === "rejected" ? ({ ciUnreadable: true } as const) : {};
+    standing.value = { ...next, ci, ...unreadable, merge };
     schedule(ci);
   }
 
@@ -253,6 +266,17 @@ export function createPrStanding(deps: {
 
   if (active()) void refresh();
 
+  /**
+   * An action that starts CI just ran: read the checks at the live interval for
+   * `EXPECT_CHECKS_MS`, none showing. A pending idle timer is replaced at once; the
+   * usual gating holds (nothing while hidden, not shown or stopped).
+   */
+  function expectChecks() {
+    if (stopped) return;
+    expectUntil = deps.now() + EXPECT_CHECKS_MS;
+    if (cancelTimer && active()) schedule(standing.value.kind === "pr" ? standing.value.ci : null);
+  }
+
   function stop() {
     stopped = true;
     generation++;
@@ -262,5 +286,5 @@ export function createPrStanding(deps: {
     deps.events.removeEventListener("visibilitychange", onVisible);
   }
 
-  return { standing, refresh, stop };
+  return { standing, refresh, expectChecks, stop };
 }

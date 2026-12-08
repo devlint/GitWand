@@ -10,8 +10,10 @@
 import { ref, type Ref } from "vue";
 import { getGitStatus, gitExec, gitFetch, gitPush, type GitStatus } from "../utils/backend";
 import { gitAheadBehind } from "../utils/backend-integration";
-import { ghBranchPr, ghCreatePr, ghForkInfo, ghMergePr, ghPrDetail, ghPrReady } from "../utils/backend-pr";
+import { ghBranchPr, ghCreatePr, ghForkInfo, ghMergePr, ghPrChecks, ghPrDetail, ghPrReady } from "../utils/backend-pr";
 import { hasUnpushed, needsUpstream, pushStanding } from "./pushStanding";
+import { mergeBlock, type MergeBlock } from "./mergeBlock";
+import { ciRollup, type CiRollup } from "./usePrStanding";
 
 export type MergeMethod = "merge" | "squash" | "rebase";
 
@@ -27,6 +29,7 @@ export interface IntegrationActionDeps {
   push(cwd: string, setUpstream: boolean): Promise<{ success: boolean; message: string }>;
   branchPr: typeof ghBranchPr;
   detail: typeof ghPrDetail;
+  checks: typeof ghPrChecks;
   /** The fork's parent (`owner/repo`) when `repoPath`'s origin is a fork, else "". */
   forkParent(repoPath: string): Promise<string>;
   /** `baseRepo`: the repository the PR opens in ("" for origin). */
@@ -49,6 +52,8 @@ export type ActionOutcome =
       kind: "stopped";
       reason: "diverged" | "up-to-date" | "push-remote" | "pr-exists" | "head-moved" | "state-changed" | "unpushed";
     }
+  /** The merge's fresh read of the checks and merge facts blocks it (`mergeBlock`). */
+  | { kind: "blocked"; block: MergeBlock }
   | { kind: "failed"; message: string };
 
 export type ActionKind = "push" | "create" | "ready" | "merge";
@@ -112,6 +117,7 @@ export function createIntegrationActions(
     push: (cwd, up) => (live(), deps.push(cwd, up)),
     branchPr: (cwd, b, s) => (live(), deps.branchPr(cwd, b, s)),
     detail: (cwd, n) => (live(), deps.detail(cwd, n)),
+    checks: (cwd, n) => (live(), deps.checks(cwd, n)),
     forkParent: (cwd) => (live(), deps.forkParent(cwd)),
     createPr: (cwd, t, b, base, draft, repo) => (live(), deps.createPr(cwd, t, b, base, draft, repo)),
     ready: (cwd, n) => (live(), deps.ready(cwd, n)),
@@ -206,8 +212,10 @@ export function createIntegrationActions(
   /**
    * Re-read the task, then the PR. Local commits not pushed (`unpushed`) or a task HEAD
    * that is no longer the shown head (`state-changed`) stop: the PR would not hold the
-   * task's work. Then a PR no longer open (or back to draft) or with a new head stops;
-   * else merge pinned to the shown head.
+   * task's work. Then a PR no longer open (or back to draft) or with a new head stops.
+   * Then the checks are read again and, with the merge facts just read, go through
+   * `mergeBlock`: any block (CI registered since the mode's read, GitHub's UNSTABLE or
+   * UNKNOWN, checks unreadable…) refuses. Else merge pinned to the shown head.
    */
   function merge(i: MergeInput): Promise<ActionOutcome> {
     return run("merge", async () => {
@@ -220,6 +228,29 @@ export function createIntegrationActions(
       // `gh` says OPEN, the REST path open.
       if (pr.state.toLowerCase() !== "open" || pr.draft) return { kind: "stopped", reason: "state-changed" };
       if (pr.headSha !== i.shownHead) return { kind: "stopped", reason: "head-moved" };
+      let ci: CiRollup | null = null;
+      let ciUnreadable = false;
+      try {
+        ci = ciRollup(await d.checks(cwd, i.number));
+      } catch (e) {
+        if (closed) throw e;
+        ciUnreadable = true;
+      }
+      const block = mergeBlock(
+        {
+          kind: "pr",
+          number: i.number,
+          url: pr.url,
+          base: pr.base,
+          headOid: pr.headSha,
+          state: "open",
+          ci,
+          ...(ciUnreadable ? { ciUnreadable: true as const } : {}),
+          merge: { headSha: pr.headSha, mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus, canMerge: pr.canMerge },
+        },
+        { head: i.shownHead, push: pushStanding(status) },
+      );
+      if (block) return { kind: "blocked", block };
       await d.merge(cwd, i.number, i.method, i.shownHead);
       return { kind: "done" };
     });
@@ -255,6 +286,7 @@ export function backendIntegrationActionDeps(): IntegrationActionDeps {
     push: (cwd, setUpstream) => gitPush(cwd, setUpstream),
     branchPr: ghBranchPr,
     detail: ghPrDetail,
+    checks: ghPrChecks,
     forkParent: async (cwd) => {
       const info = await ghForkInfo(cwd);
       return info.isFork && info.parent ? info.parent : "";

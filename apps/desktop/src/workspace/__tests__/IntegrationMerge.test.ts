@@ -50,6 +50,7 @@ async function mount(over: Partial<Props> = {}) {
           "onUpdate:method": on("update:method"),
           onArchive: on("archive"),
           onOpen: on("open"),
+          onRetry: on("retry"),
         }),
     }),
   );
@@ -91,6 +92,7 @@ describe("IntegrationMerge", () => {
       [{ kind: "behind-base" }, tw("integration.block.behindBase", "main")],
       [{ kind: "no-permission" }, tw("integration.block.noPermission")],
       [{ kind: "unknown" }, tw("integration.block.unknown")],
+      [{ kind: "ci-unreadable" }, tw("integration.block.ciUnreadable")],
     ];
     for (const [block, sentence] of cases) {
       await mount({ block });
@@ -133,6 +135,24 @@ describe("IntegrationMerge", () => {
     expect(mergeButton()).toBeUndefined();
     button(tw("integration.archive"))!.click();
     expect(emitted).toEqual([["archive"]]);
+  });
+
+  it("checks unreadable (D2): the header says so, not Loading, with the checks link; the body offers Retry", async () => {
+    await mount({ pr: { ...OPEN, ci: null, ciUnreadable: true } as PrStanding, block: { kind: "ci-unreadable" } });
+    const head = host.querySelector(".im__value")!;
+    expect(head.textContent).toContain(tw("integration.ciUnreadable"));
+    expect(text()).not.toContain(tw("integration.loading"));
+    expect(text()).not.toContain(tw("integration.block.unknown"));
+    expect(text()).toContain(tw("integration.block.ciUnreadable"));
+    expect(mergeButton()).toBeUndefined();
+    (head.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement).click();
+    button(tw("integration.retry"))!.click();
+    expect(emitted).toEqual([["open", `${PR_URL}/checks`], ["retry"]]);
+  });
+
+  it("checks not read yet (no failure): Loading in the header", async () => {
+    await mount({ pr: { ...OPEN, ci: null } as PrStanding, block: { kind: "unknown" } });
+    expect(host.querySelector(".im__value")!.textContent).toContain(tw("integration.loading"));
   });
 
   it("the CI line links to the checks", async () => {

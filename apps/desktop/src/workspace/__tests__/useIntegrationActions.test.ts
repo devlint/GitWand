@@ -18,7 +18,7 @@ import {
   rememberedMethod,
   type IntegrationActionDeps,
 } from "../useIntegrationActions";
-import { ghCreatePr, ghForkInfo, ghMergePr, type BranchPr, type PullRequestDetail } from "../../utils/backend-pr";
+import { ghCreatePr, ghForkInfo, ghMergePr, ghPrChecks, type BranchPr, type PullRequestDetail } from "../../utils/backend-pr";
 
 // Only the wrappers whose arguments the backend deps decide are replaced.
 vi.mock("../../utils/backend-pr", async (original) => ({
@@ -191,6 +191,7 @@ function deps(forge: Partial<IntegrationActionDeps> = {}) {
     },
     branchPr: async (...a) => (calls.push(["branchPr", ...a]), null),
     detail: async (...a) => (calls.push(["detail", ...a]), fakeDetail()),
+    checks: async (...a) => (calls.push(["checks", ...a]), []),
     forkParent: async (...a) => (calls.push(["forkParent", ...a]), ""),
     createPr: async (...a) => (calls.push(["createPr", ...a]), { number: 8, url: "https://x/8" }),
     ready: async (...a) => {
@@ -556,7 +557,7 @@ describe("createIntegrationActions — merge re-reads the task (real git)", () =
     const out = await createIntegrationActions(() => f.task, () => f.main, d).merge({ number: 7, shownHead: shown, method: "merge" });
 
     expect(out).toEqual({ kind: "done" });
-    expect(calls).toEqual([["detail", f.main, 7], ["merge", f.main, 7, "merge", shown]]);
+    expect(calls).toEqual([["detail", f.main, 7], ["checks", f.main, 7], ["merge", f.main, 7, "merge", shown]]);
   });
 
   it("a branch pushed without an upstream, with a local commit beyond it, stops as unpushed", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
@@ -583,7 +584,7 @@ describe("createIntegrationActions — merge re-reads the task (real git)", () =
     const out = await createIntegrationActions(() => f.task, () => f.main, d).merge({ number: 7, shownHead: shown, method: "squash" });
 
     expect(out).toEqual({ kind: "done" });
-    expect(calls).toEqual([["detail", f.main, 7], ["merge", f.main, 7, "squash", shown]]);
+    expect(calls).toEqual([["detail", f.main, 7], ["checks", f.main, 7], ["merge", f.main, 7, "squash", shown]]);
   });
 });
 
@@ -613,8 +614,38 @@ describe("createIntegrationActions — merge (fake forge)", () => {
     expect(out).toEqual({ kind: "done" });
     expect(calls).toEqual([
       ["detail", REPO, 7],
+      ["checks", REPO, 7],
       ["merge", REPO, 7, "rebase", SHOWN],
     ]);
+  });
+
+  describe("the checks and merge facts read again right before merging (D1)", () => {
+    const RUN = { name: "ci", state: "IN_PROGRESS", conclusion: "", detailsUrl: "" };
+    const FAIL = { name: "ci", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "" };
+    const OK = { name: "ci", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" };
+    const cases: Array<[string, Partial<IntegrationActionDeps>, string]> = [
+      ["a check now running", { checks: async () => [RUN] }, "ci-running"],
+      ["a check now failing", { checks: async () => [FAIL] }, "ci-failing"],
+      ["no checks yet while GitHub says UNSTABLE", { detail: async () => fakeDetail({ mergeStateStatus: "UNSTABLE" }) }, "ci-running"],
+      ["GitHub still computing (UNKNOWN)", { detail: async () => fakeDetail({ mergeStateStatus: "UNKNOWN" }) }, "unknown"],
+      ["a conflict", { detail: async () => fakeDetail({ mergeStateStatus: "DIRTY" }) }, "conflicts"],
+      ["a branch rule", { checks: async () => [OK], detail: async () => fakeDetail({ mergeStateStatus: "BLOCKED" }) }, "github-blocked"],
+      ["the checks unreadable", { checks: async () => { throw new Error("HTTP 403"); } }, "ci-unreadable"],
+    ];
+    for (const [name, over, kind] of cases) {
+      it(`refuses on ${name}: no merge`, async () => {
+        const { d, calls } = deps(over);
+        const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "merge" });
+        expect(out).toEqual({ kind: "blocked", block: { kind } });
+        expect(calls.filter((c) => c[0] === "merge")).toEqual([]);
+      });
+    }
+    it("passing checks and a clean state merge, still pinned", async () => {
+      const { d, calls } = deps({ checks: async () => [OK] });
+      const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "squash" });
+      expect(out).toEqual({ kind: "done" });
+      expect(calls).toEqual([["detail", REPO, 7], ["merge", REPO, 7, "squash", SHOWN]]);
+    });
   });
 
   it("merge failure keeps gh's message", async () => {
@@ -656,6 +687,10 @@ describe("backendIntegrationActionDeps", () => {
     const unborn = tmp();
     execFileSync("git", ["init", "-q", "-b", "main", unborn], { env: ENV });
     await expect(read(unborn)).rejects.toThrow();
+  });
+
+  it("the merge's checks re-read is gh_pr_checks", () => {
+    expect(backendIntegrationActionDeps().checks).toBe(ghPrChecks);
   });
 
   it("merge keeps the branch and pins the head", async () => {

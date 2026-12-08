@@ -163,7 +163,7 @@ vi.mock("../../utils/backend", () => ({
 
 import IntegrationMode from "../IntegrationMode.vue";
 import { tw, twCount } from "../../utils/workspaceStrings";
-import { ghBranchPr, ghMergePr, ghPrChecks, ghPrDetail, openExternalUrl } from "../../utils/backend-pr";
+import { ghBranchPr, ghMergePr, ghPrChecks, ghPrDetail, ghPrReady, openExternalUrl } from "../../utils/backend-pr";
 import { getGitStatus, gitExec, gitFetch, gitPush, gitRemoteInfo } from "../../utils/backend";
 import { mergeConfirmMessage } from "../prDraft";
 import type { AgentState } from "../integrationRefusal";
@@ -790,6 +790,66 @@ describe("IntegrationMode — push, PR and merge wired", () => {
     expect(gitFetch).toHaveBeenCalledWith("/task", undefined, "origin");
     expect(gitPush).not.toHaveBeenCalled();
     expect(text()).toContain(tw("integration.stopped.upToDate"));
+  });
+
+  it("no checks yet while GitHub says UNSTABLE: no Merge, CI said to be running (D1)", async () => {
+    openPr();
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "UNSTABLE", canMerge: true } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(text()).toContain(tw("integration.block.ciRunning"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+  });
+
+  it("CI registered after the mode's read: the merge re-reads the checks and refuses (D1)", async () => {
+    openPr();
+    vi.mocked(ghMergePr).mockReset();
+    vi.mocked(getGitStatus).mockReset().mockResolvedValue(GIT_STATUS as never);
+    vi.mocked(gitExec).mockImplementation(async (_c, args) =>
+      ({ stdout: args[0] === "rev-parse" ? "h\n" : "", stderr: "", exitCode: 0 }) as never);
+    confirmAnswer = true;
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(button(tw("integration.merge"))).toBeDefined();
+    vi.mocked(ghPrChecks).mockResolvedValue([{ name: "ci", state: "IN_PROGRESS", conclusion: "", detailsUrl: "" }]);
+    button(tw("integration.merge"))!.click();
+    await settle();
+    expect(ghMergePr).not.toHaveBeenCalled();
+    expect(text()).toContain(tw("integration.block.ciRunning"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+  });
+
+  it("marked ready: the PR is read again at the live interval, no checks showing (D1)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...OPEN_PR, is_draft: true } as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: true, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    vi.mocked(ghPrReady).mockReset().mockResolvedValue(undefined as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    button(tw("integration.ready"))!.click();
+    await settle();
+    expect(ghPrReady).toHaveBeenCalledWith("/repo", 412);
+    const before = vi.mocked(ghPrChecks).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(15_000);
+    await settle();
+    expect(vi.mocked(ghPrChecks).mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("checks unreadable: said so with the checks link, no Merge; Retry reads again and recovers (D2)", async () => {
+    openPr();
+    vi.mocked(ghPrChecks).mockRejectedValue(new Error("HTTP 403"));
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }));
+    expect(text()).toContain(tw("integration.ciUnreadable"));
+    expect(text()).toContain(tw("integration.block.ciUnreadable"));
+    expect(text()).not.toContain(tw("integration.block.unknown"));
+    expect(button(tw("integration.merge"))).toBeUndefined();
+    expect(host.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`)).toBeTruthy();
+    vi.mocked(ghPrChecks).mockResolvedValue([{ name: "ci", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" }]);
+    button(tw("integration.retry"))!.click();
+    await settle();
+    expect(text()).not.toContain(tw("integration.ciUnreadable"));
+    expect(button(tw("integration.merge"))).toBeDefined();
   });
 
   it("merged: Archive the task goes up", async () => {

@@ -11,7 +11,7 @@ import { computed, nextTick, ref, shallowRef, watch, type Ref } from "vue";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
 import { isDetached, mergeRefusal, pushRefusal, type AgentState, type Refusal } from "./integrationRefusal";
-import { baseMismatch, mergeBlock } from "./mergeBlock";
+import { baseMismatch, mergeBlock, mergeBlockSentence } from "./mergeBlock";
 import { createPrForms, formAvailability, mergeConfirmMessage, prBaseOf, prefill, type PrFormState } from "./prDraft";
 import { pushStanding } from "./pushStanding";
 import type { IntegrationSnapshot } from "./useIntegrationState";
@@ -47,6 +47,8 @@ export interface IntegrationFlowDeps {
   readSubjects(cwd: string, baseRef: string): Promise<string[]>;
   /** Read both standings again. */
   refresh(): Promise<unknown>;
+  /** An action that starts CI ran (PR opened, marked ready, pushed): the PR standing expects checks (`usePrStanding.expectChecks`). */
+  expectChecks(): void;
   /** Where the merge method is remembered (localStorage by default). */
   storage?: MethodStorage | null;
 }
@@ -150,13 +152,26 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
    * started after it (a poll overtaking it is waited for: `usePrStanding.refresh`), so the
    * key is never one about to be replaced; only a later change clears the sentence.
    * Disposed (the mode is gone) or another action running: nothing. True when done.
+   * `startsCi`: a done action starts CI on GitHub (push, open, ready): checks are expected.
    */
-  async function report(out: ActionOutcome, failKey: WorkspaceKey, say: (kind: "error" | "notice", text: string) => void): Promise<boolean> {
+  async function report(
+    out: ActionOutcome,
+    failKey: WorkspaceKey,
+    say: (kind: "error" | "notice", text: string) => void,
+    startsCi = false,
+  ): Promise<boolean> {
     if (out.kind === "failed" && (out.message === "closed" || out.message === "busy")) return false;
+    // GitHub registers the checks a few seconds after a push, an open or a ready.
+    if (out.kind === "done" && startsCi) d.expectChecks();
     await d.refresh();
     await nextTick();
     if (out.kind === "failed") say("error", tw(failKey, out.message));
     else if (out.kind === "stopped") say(out.reason === "up-to-date" ? "notice" : "error", tw(STOPPED[out.reason]));
+    else if (out.kind === "blocked" && block.value?.kind !== out.block.kind) {
+      // The merge's own read saw a block the standing, read again, does not show (yet).
+      const p = d.standing.value;
+      say("error", mergeBlockSentence(out.block, p.kind === "pr" ? p.base : ""));
+    }
     return out.kind === "done";
   }
 
@@ -165,7 +180,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     clearPublish();
     pushRefused.value = pushRefusal(refusalInput(anyway));
     if (pushRefused.value) return;
-    await report(await d.actions.push(), "integration.pushFailed", sayPublish);
+    await report(await d.actions.push(), "integration.pushFailed", sayPublish, true);
   }
 
   async function onCreate(): Promise<void> {
@@ -174,14 +189,14 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     clearPublish();
     const f = form.value;
     const out = await d.actions.createPr({ title: f.title.trim(), body: f.body, base, draft: f.draft, branch: d.branch() });
-    if (await report(out, "integration.createFailed", sayPublish)) Object.assign(f, { title: "", body: "", draft: false, edited: false });
+    if (await report(out, "integration.createFailed", sayPublish, true)) Object.assign(f, { title: "", body: "", draft: false, edited: false });
   }
 
   async function onReady(): Promise<void> {
     const p = d.standing.value;
     if (p.kind !== "pr" || p.state !== "draft" || d.actions.busy.value) return;
     clearPublish();
-    await report(await d.actions.ready(p.number), "integration.readyFailed", sayPublish);
+    await report(await d.actions.ready(p.number), "integration.readyFailed", sayPublish, true);
   }
 
   /** The user's own edits: title and body mark the form edited (the prefill stops), the draft box does not. */

@@ -300,10 +300,59 @@ describe("usePrStanding", () => {
     expect(s.p.standing.value.kind).toBe("pr");
   });
 
-  it("a checks error keeps the PR with ci null", async () => {
+  it("a checks error with no answer before keeps the PR with ci null, marked unreadable (D2)", async () => {
     const s = setup({ checks: async () => { throw new Error("x"); } });
     await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: null, ciUnreadable: true });
+  });
+
+  it("not read yet is not unreadable: ci null without the mark while the checks read runs", async () => {
+    let answer!: (c: CICheck[]) => void;
+    const s = setup({ checks: () => new Promise<CICheck[]>((r) => (answer = r)) });
+    await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", ci: null });
+    expect(s.p.standing.value).not.toHaveProperty("ciUnreadable");
+    answer([OK]);
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ ci: { kind: "passing" } });
+  });
+
+  it("a checks error after an answer for the same head keeps that answer, not unreadable", async () => {
+    let fail = false;
+    const s = setup({ checks: async () => { if (fail) throw new Error("x"); return [OK]; } });
+    await flush();
+    fail = true;
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ ci: { kind: "passing", passing: 1 } });
+    expect(s.p.standing.value).not.toHaveProperty("ciUnreadable");
+  });
+
+  it("unreadable stays through the next failed read and goes with the first answer", async () => {
+    let fail = true;
+    const s = setup({ checks: async () => { if (fail) throw new Error("x"); return [RUNNING]; } });
+    await flush();
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ ci: null, ciUnreadable: true });
+    fail = false;
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ ci: { kind: "running" } });
+    expect(s.p.standing.value).not.toHaveProperty("ciUnreadable");
+  });
+
+  it("a new head whose checks read fails is unreadable (the old head's answer is not kept)", async () => {
+    let head = "abc";
+    let fail = false;
+    const s = setup({
+      branchPr: async (st) => (st === "open" ? { ...PR, head_ref_oid: head } : null),
+      localHead: () => head,
+      checks: async () => { if (fail) throw new Error("x"); return [OK]; },
+      detail: async () => ({ ...DETAIL, headSha: head }),
+    });
+    await flush();
+    head = "def";
+    fail = true;
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ headOid: "def", ci: null, ciUnreadable: true });
   });
 
   it("polls every 15 s while a check runs, 60 s after 10 min, 60 s when idle", async () => {
@@ -317,6 +366,41 @@ describe("usePrStanding", () => {
     const idle = setup();
     await flush();
     expect(idle.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
+  });
+
+  it("expectChecks: checks read at the live interval for 2 minutes even with none, then idle again (D1)", async () => {
+    const s = setup({ checks: async () => [] });
+    await flush();
+    expect(s.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
+    s.p.expectChecks();
+    // The pending idle timer is replaced at once.
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+    await s.p.refresh();
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+    s.advance(2 * 60_000);
+    await s.p.refresh();
+    expect(s.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
+  });
+
+  it("expectChecks while hidden or not shown sets no timer; shown within the window, it reads at the live interval", async () => {
+    const s = setup({ checks: async () => [], shown: false });
+    await flush();
+    s.p.expectChecks();
+    expect(s.live()).toHaveLength(0);
+    s.shown.value = true;
+    await flush();
+    expect(s.live().map((t) => t.ms)).toEqual([15_000]);
+    s.setHidden(true);
+    s.p.expectChecks();
+    expect(s.live()).toHaveLength(1);
+  });
+
+  it("expectChecks after stop does nothing", async () => {
+    const s = setup({ checks: async () => [] });
+    await flush();
+    s.p.stop();
+    s.p.expectChecks();
+    expect(s.live()).toHaveLength(0);
   });
 
   it("the running clock restarts once checks stop running", async () => {

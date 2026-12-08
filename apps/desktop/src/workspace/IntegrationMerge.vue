@@ -7,7 +7,7 @@
  */
 import { computed, ref, watch } from "vue";
 import type { CiRollup, PrStanding } from "./usePrStanding";
-import type { MergeBlock } from "./mergeBlock";
+import { mergeBlockSentence, type MergeBlock } from "./mergeBlock";
 import type { MergeMethod } from "./useIntegrationActions";
 import { refusalSentence, type Refusal } from "./integrationRefusal";
 import { tw, twCount } from "../utils/workspaceStrings";
@@ -32,6 +32,8 @@ const emit = defineEmits<{
   "update:method": [method: MergeMethod];
   archive: [];
   open: [url: string];
+  /** Read the PR again (its checks could not be read). */
+  retry: [];
 }>();
 
 const METHODS: readonly MergeMethod[] = ["merge", "squash", "rebase"];
@@ -52,32 +54,7 @@ function ciLine(ci: CiRollup): string {
 
 const open = computed(() => (props.pr.kind === "pr" && props.pr.state === "open" ? props.pr : null));
 
-const blockLine = computed(() => {
-  const b = props.block;
-  const base = open.value?.base ?? "";
-  if (!b) return "";
-  switch (b.kind) {
-    case "unpushed":
-      return tw("integration.block.unpushed");
-    case "pr-ahead":
-      return tw("integration.block.prAhead");
-    case "ci-failing":
-      return tw("integration.block.ciFailing");
-    case "ci-running":
-      return tw("integration.block.ciRunning");
-    case "conflicts":
-      return tw("integration.block.conflicts", base);
-    case "github-blocked":
-      return tw("integration.block.githubBlocked");
-    case "behind-base":
-      return tw("integration.block.behindBase", base);
-    case "no-permission":
-      return tw("integration.block.noPermission");
-    case "unknown":
-      return tw("integration.block.unknown");
-  }
-  return "";
-});
+const blockLine = computed(() => (props.block ? mergeBlockSentence(props.block, open.value?.base ?? "") : ""));
 
 const refusalLine = computed(() => refusalSentence(props.refusal, "integration.mergeAgentWorking"));
 
@@ -112,6 +89,11 @@ watch(
       <span class="im__value">
         <template v-if="pr.kind === 'pr' && pr.ci">
           <span :class="{ im__fail: pr.ci.kind === 'failing' }">{{ ciLine(pr.ci) }}</span>
+          <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
+        </template>
+        <!-- The checks read failed with no answer for this head: say so, with the link (it needs only the PR). -->
+        <template v-else-if="pr.kind === 'pr' && pr.ciUnreadable">
+          <span>{{ tw("integration.ciUnreadable") }}</span>
           <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
         </template>
         <template v-else-if="pr.kind === 'pr' || pr.kind === 'loading'">{{ tw("integration.loading") }}</template>
@@ -153,6 +135,12 @@ watch(
               :title="tw('integration.openOnForge')"
               @click="emit('open', open.url)"
             >↗</button>
+            <button
+              v-if="block?.kind === 'ci-unreadable'"
+              type="button"
+              class="btn btn--ghost btn--sm"
+              @click="emit('retry')"
+            >{{ tw("integration.retry") }}</button>
           </p>
           <div v-else class="im__line">
             <select class="im__select" :value="method" :aria-label="tw('integration.mergeMethod')" :disabled="busy !== null" @change="onMethod">

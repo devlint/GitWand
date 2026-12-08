@@ -12,6 +12,7 @@ import type { PrStanding } from "../usePrStanding";
 import type { ActionOutcome, IntegrationActions } from "../useIntegrationActions";
 import type { AgentState } from "../integrationRefusal";
 import { mergeConfirmMessage } from "../prDraft";
+import { mergeBlockSentence } from "../mergeBlock";
 import { tw } from "../../utils/workspaceStrings";
 
 const STATUS = {
@@ -70,6 +71,7 @@ function setup(over: Partial<IntegrationFlowDeps> = {}) {
     generate: vi.fn(async () => ({ title: "Gen title", body: "Gen body" })),
     readSubjects: vi.fn(async () => ["one", "two"]),
     refresh: vi.fn(async () => {}),
+    expectChecks: vi.fn(),
     storage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
     ...over,
   };
@@ -191,6 +193,26 @@ describe("useIntegrationFlow — merge", () => {
     const t = setup();
     t.standing.value = { ...OPEN, headOid: "theirs", merge: { ...(OPEN as { merge: object }).merge, headSha: "theirs" } } as PrStanding;
     expect(t.flow.block.value).toEqual({ kind: "pr-ahead" });
+  });
+
+  it("a merge the fresh read blocks says why, when the re-read standing does not already show it (D1)", async () => {
+    const t = setup();
+    t.actions.merge.mockResolvedValue({ kind: "blocked", block: { kind: "ci-running" } });
+    await t.flow.onMerge(false);
+    expect(t.deps.refresh).toHaveBeenCalled();
+    expect(t.flow.mergeError.value).toBe(mergeBlockSentence({ kind: "ci-running" }, "main"));
+    expect(t.deps.expectChecks).not.toHaveBeenCalled();
+  });
+
+  it("a merge the fresh read blocks says nothing more when the re-read standing shows the same block", async () => {
+    const t = setup();
+    t.actions.merge.mockResolvedValue({ kind: "blocked", block: { kind: "ci-running" } });
+    (t.deps.refresh as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      t.standing.value = { ...OPEN, ci: { kind: "running", running: 1, passing: 0 } } as PrStanding;
+    });
+    await t.flow.onMerge(false);
+    expect(t.flow.block.value).toEqual({ kind: "ci-running" });
+    expect(t.flow.mergeError.value).toBe("");
   });
 
   it("a merge stopped on unpushed commits says to push first", async () => {
@@ -351,5 +373,37 @@ describe("useIntegrationFlow — the form", () => {
     await t.flow.onCreate();
     expect(t.actions.createPr).toHaveBeenCalledWith({ title: "My PR", body: "- one\n- two", base: "main", draft: true, branch: "feat" });
     expect(t.flow.form.value).toEqual(expect.objectContaining({ edited: false, draft: false }));
+  });
+});
+
+describe("useIntegrationFlow — checks expected after an action that starts CI (D1)", () => {
+  it("a PR opened: checks expected before the standings are read again", async () => {
+    const order: string[] = [];
+    const t = setup({ expectChecks: vi.fn(() => void order.push("expect")), refresh: vi.fn(async () => void order.push("refresh")) });
+    t.standing.value = { kind: "none", previous: null };
+    await settle();
+    t.flow.setForm({ title: "T" });
+    await t.flow.onCreate();
+    expect(order).toEqual(["expect", "refresh"]);
+  });
+
+  it("marked ready, or pushed: checks expected", async () => {
+    const t = setup();
+    t.standing.value = { ...OPEN, state: "draft" } as PrStanding;
+    await t.flow.onReady();
+    expect(t.deps.expectChecks).toHaveBeenCalledTimes(1);
+    t.snap.value = snapshot({ ahead: 1 });
+    await t.flow.onPush(false);
+    expect(t.deps.expectChecks).toHaveBeenCalledTimes(2);
+  });
+
+  it("an action that failed or stopped expects nothing", async () => {
+    const t = setup();
+    t.standing.value = { ...OPEN, state: "draft" } as PrStanding;
+    t.actions.ready.mockResolvedValue({ kind: "failed", message: "x" });
+    await t.flow.onReady();
+    t.actions.push.mockResolvedValue({ kind: "stopped", reason: "diverged" });
+    await t.flow.onPush(false);
+    expect(t.deps.expectChecks).not.toHaveBeenCalled();
   });
 });

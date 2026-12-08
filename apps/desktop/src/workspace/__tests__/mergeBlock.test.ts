@@ -77,6 +77,32 @@ describe("mergeBlock", () => {
     expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BLOCKED", canMerge: false }) }), AT)).toEqual({ kind: "github-blocked" });
     expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BEHIND", canMerge: false }) }), AT)).toEqual({ kind: "behind-base" });
   });
+  describe("GitHub's merge state seen through the merge facts (D1)", () => {
+    it("UNSTABLE with no checks read is ci-running: GitHub knows a check the checks read has not seen yet", () =>
+      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "ci-running" }));
+    it("UNSTABLE with every read check passing is ci-running", () =>
+      expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "ci-running" }));
+    it("read case-insensitively (a REST mapper that did not upper-case it)", () =>
+      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "unstable" }) }), AT)).toEqual({ kind: "ci-running" }));
+    it("UNKNOWN (GitHub still computing) is unknown", () => {
+      expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "UNKNOWN" }) }), AT)).toEqual({ kind: "unknown" });
+      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ mergeStateStatus: "unknown" }) }), AT)).toEqual({ kind: "unknown" });
+    });
+    it("UNSTABLE facts read for another head are unknown, not ci-running", () =>
+      expect(mergeBlock(pr({ ci: { kind: "none" }, merge: merge({ headSha: OTHER, mergeStateStatus: "UNSTABLE" }) }), AT)).toEqual({ kind: "unknown" }));
+    it("conflicts still beat UNKNOWN", () =>
+      expect(mergeBlock(pr({ merge: merge({ mergeable: "CONFLICTING", mergeStateStatus: "UNKNOWN" }) }), AT)).toEqual({ kind: "conflicts" }));
+    it("CLEAN with no checks does not block", () =>
+      expect(mergeBlock(pr({ ci: { kind: "none" } }), AT)).toBeNull());
+  });
+  describe("CI read failed (D2)", () => {
+    it("ci null after a failed read is ci-unreadable, not unknown", () =>
+      expect(mergeBlock(pr({ ci: null, ciUnreadable: true }), AT)).toEqual({ kind: "ci-unreadable" }));
+    it("even with the merge facts not read", () =>
+      expect(mergeBlock(pr({ ci: null, ciUnreadable: true, merge: null }), AT)).toEqual({ kind: "ci-unreadable" }));
+    it("unpushed still comes first", () =>
+      expect(mergeBlock(pr({ ci: null, ciUnreadable: true }), { head: OID, push: { kind: "ahead", ahead: 1 } })).toEqual({ kind: "unpushed" }));
+  });
   it("a PR whose base is not the target still merges (the mismatch is only a warning)", () => {
     const target: TaskTarget = { ref: "feat/x", source: "stack-parent" };
     const p = pr({ base: "main" });

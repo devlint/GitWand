@@ -326,6 +326,7 @@ const flow = createIntegrationFlow({
   generate: (repoPath, head, base) => describer.generate(repoPath, head, base, { locale: getTemplateLang("pr", repoPath) }),
   readSubjects: (cwd, baseRef) => readSubjects(cwd, baseRef),
   refresh: () => Promise.allSettled([state.refresh(), pr.refresh()]),
+  expectChecks: () => pr.expectChecks(),
 });
 const { push, prBase, block, mismatch, form, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
 
@@ -456,6 +457,7 @@ defineExpose({
       @merge-anyway="flow.onMerge(true)"
       @archive="emit('archive')"
       @open="openLink"
+      @retry="() => void pr.refresh()"
     />
   </div>
 </template>
