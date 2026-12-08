@@ -238,11 +238,15 @@ const BUDGETS = {
   //   chunk and MergeEditor, now reachable from the workspace, and their
   //   strings in the five workspace dictionaries; measured 5164, raised with
   //   the maintainer's approval.
+  //   2026-12-08 (v4 Integration push / PR / merge) 5217 KB — the lazy
+  //   Publish and Merge steps, the integration actions and PR standing, and
+  //   their strings in the five workspace dictionaries; measured 5217, raised
+  //   with the maintainer's approval.
   //
-  // Kept at 5164. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5217. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_164,
+  total_max_kb: 5_217,
 };
 
 if (!safeStatDir(DIST)) {
