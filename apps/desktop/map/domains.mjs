@@ -751,6 +751,9 @@ export const DOMAINS = {
       "workspace/useTaskCommit.ts",
       "workspace/TaskCommitPanel.vue",
       "workspace/useTaskMode.ts",
+      // The Git Tree pane beside a task: open per task, and its width.
+      "workspace/useTreePane.ts",
+      "workspace/useTreePaneWidth.ts",
       "workspace/NewTaskDialog.vue",
       // A permission request's card (above the tab that asked) and the panel listing them all.
       "workspace/PermissionCard.vue",
