@@ -1,0 +1,216 @@
+// useIntegrationActions.ts — what the Integration mode's buttons do (v4, second slice):
+// push, open the PR, mark it ready, merge it.
+//
+// Each action re-reads what it depends on right before acting (the remote's tip after a
+// fetch, the open PR, the PR's state and head), so an agent that pushed or opened a PR
+// meanwhile is never overwritten or duplicated, and a merge never lands commits the user
+// did not see (pinned to the head the mode showed). Refusals (agent working, operation in
+// progress, detached HEAD) and merge blocks are the caller's, decided before calling.
+
+import { ref, type Ref } from "vue";
+import { getGitStatus, gitFetch, gitPush, type GitStatus } from "../utils/backend";
+import { gitAheadBehind } from "../utils/backend-integration";
+import { ghBranchPr, ghCreatePr, ghMergePr, ghPrDetail, ghPrReady } from "../utils/backend-pr";
+import { needsUpstream, pushStanding } from "./pushStanding";
+
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export interface IntegrationActionDeps {
+  readStatus(cwd: string): Promise<GitStatus>;
+  /** The remote of the branch's upstream (`branch.<b>.remote`), null for none or ".". */
+  upstreamRemote(cwd: string, branch: string): Promise<string | null>;
+  fetch(cwd: string, remote: string): Promise<{ success: boolean; message: string }>;
+  push(cwd: string, setUpstream: boolean): Promise<{ success: boolean; message: string }>;
+  branchPr: typeof ghBranchPr;
+  detail: typeof ghPrDetail;
+  createPr(cwd: string, title: string, body: string, base: string, draft: boolean): Promise<{ number: number; url: string }>;
+  ready(cwd: string, number: number): Promise<void>;
+  /** Pinned to `matchHeadSha`, keeping the head branch (the task's worktree has it). */
+  merge(cwd: string, number: number, method: MergeMethod, matchHeadSha: string): Promise<void>;
+}
+
+export type ActionOutcome =
+  | { kind: "done" }
+  | { kind: "stopped"; reason: "diverged" | "pr-exists" | "head-moved" | "state-changed" }
+  | { kind: "failed"; message: string };
+
+export type ActionKind = "push" | "create" | "ready" | "merge";
+
+export interface CreatePrInput {
+  title: string;
+  body: string;
+  base: string;
+  draft: boolean;
+  /** The task's branch, whose open PR is looked up again before creating. */
+  branch: string;
+}
+
+export interface MergeInput {
+  number: number;
+  /** The PR head the mode showed: the merge is refused unless it is still the head. */
+  shownHead: string;
+  method: MergeMethod;
+}
+
+const CLOSED = "closed";
+const CLOSED_OUTCOME: ActionOutcome = { kind: "failed", message: CLOSED };
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * One action at a time: a call while one runs returns `failed / busy` and does nothing.
+ * `taskPath` is the task's worktree (git, and `gh pr create`, which needs the branch);
+ * `repoPath` is the repository for the forge reads and the merge.
+ *
+ * After `dispose()` no further step of an action in flight runs (no push, create or
+ * merge), and every call settles to `failed / closed`, which callers ignore.
+ */
+export function createIntegrationActions(
+  taskPath: () => string,
+  repoPath: () => string,
+  deps: IntegrationActionDeps,
+): {
+  busy: Ref<ActionKind | null>;
+  push(): Promise<ActionOutcome>;
+  createPr(i: CreatePrInput): Promise<ActionOutcome>;
+  ready(number: number): Promise<ActionOutcome>;
+  merge(i: MergeInput): Promise<ActionOutcome>;
+  dispose(): void;
+} {
+  const busy = ref<ActionKind | null>(null);
+  let closed = false;
+
+  /** Every dep goes through here: once disposed, no further step reaches git or the forge. */
+  function live(): void {
+    if (closed) throw new Error(CLOSED);
+  }
+  const d: IntegrationActionDeps = {
+    readStatus: (cwd) => (live(), deps.readStatus(cwd)),
+    upstreamRemote: (cwd, b) => (live(), deps.upstreamRemote(cwd, b)),
+    fetch: (cwd, r) => (live(), deps.fetch(cwd, r)),
+    push: (cwd, up) => (live(), deps.push(cwd, up)),
+    branchPr: (cwd, b, s) => (live(), deps.branchPr(cwd, b, s)),
+    detail: (cwd, n) => (live(), deps.detail(cwd, n)),
+    createPr: (cwd, t, b, base, draft) => (live(), deps.createPr(cwd, t, b, base, draft)),
+    ready: (cwd, n) => (live(), deps.ready(cwd, n)),
+    merge: (cwd, n, m, sha) => (live(), deps.merge(cwd, n, m, sha)),
+  };
+
+  async function run(kind: ActionKind, body: () => Promise<ActionOutcome>): Promise<ActionOutcome> {
+    if (closed) return CLOSED_OUTCOME;
+    if (busy.value !== null) return { kind: "failed", message: "busy" };
+    busy.value = kind;
+    try {
+      const out = await body();
+      return closed ? CLOSED_OUTCOME : out;
+    } catch (e) {
+      return closed ? CLOSED_OUTCOME : { kind: "failed", message: message(e) };
+    } finally {
+      busy.value = null;
+    }
+  }
+
+  /** Fetch the upstream's remote (if any), re-read, stop on behind / diverged, else push. */
+  function push(): Promise<ActionOutcome> {
+    return run("push", async () => {
+      const cwd = taskPath();
+      let status = await d.readStatus(cwd);
+      const remote = await d.upstreamRemote(cwd, status.branch);
+      if (remote) {
+        const fetched = await d.fetch(cwd, remote);
+        if (!fetched.success) {
+          return { kind: "failed", message: fetched.message.trim() || `git fetch ${remote} failed` };
+        }
+        // What the fetch brought, not what was read before it.
+        status = await d.readStatus(cwd);
+      }
+      const standing = pushStanding(status);
+      if (standing.kind === "diverged" || standing.kind === "behind") return { kind: "stopped", reason: "diverged" };
+      if (standing.kind === "up-to-date") return { kind: "done" };
+      const pushed = await d.push(cwd, needsUpstream(standing));
+      if (!pushed.success) return { kind: "failed", message: pushed.message.trim() || "git push failed" };
+      return { kind: "done" };
+    });
+  }
+
+  /** Look for an open PR again (an agent may have opened one), then open it from the task's worktree. */
+  function createPr(i: CreatePrInput): Promise<ActionOutcome> {
+    return run("create", async () => {
+      const open = await d.branchPr(repoPath(), i.branch, "open");
+      if (open) return { kind: "stopped", reason: "pr-exists" };
+      await d.createPr(taskPath(), i.title, i.body, i.base, i.draft);
+      return { kind: "done" };
+    });
+  }
+
+  function ready(number: number): Promise<ActionOutcome> {
+    return run("ready", async () => {
+      await d.ready(repoPath(), number);
+      return { kind: "done" };
+    });
+  }
+
+  /** Re-read the PR: no longer open (or back to draft) or a new head stops; else merge pinned to the shown head. */
+  function merge(i: MergeInput): Promise<ActionOutcome> {
+    return run("merge", async () => {
+      const cwd = repoPath();
+      const pr = await d.detail(cwd, i.number);
+      // `gh` says OPEN, the REST path open.
+      if (pr.state.toLowerCase() !== "open" || pr.draft) return { kind: "stopped", reason: "state-changed" };
+      if (pr.headSha !== i.shownHead) return { kind: "stopped", reason: "head-moved" };
+      await d.merge(cwd, i.number, i.method, i.shownHead);
+      return { kind: "done" };
+    });
+  }
+
+  function dispose(): void {
+    closed = true;
+  }
+
+  return { busy, push, createPr, ready, merge, dispose };
+}
+
+/** The backend wrappers: gh's own targeting for the PR, as the classic panel's default. */
+export function backendIntegrationActionDeps(): IntegrationActionDeps {
+  return {
+    readStatus: (cwd) => getGitStatus(cwd),
+    upstreamRemote: async (cwd, branch) => (await gitAheadBehind(cwd, branch)).remote,
+    fetch: (cwd, remote) => gitFetch(cwd, undefined, remote),
+    push: (cwd, setUpstream) => gitPush(cwd, setUpstream),
+    branchPr: ghBranchPr,
+    detail: ghPrDetail,
+    createPr: (cwd, title, body, base, draft) => ghCreatePr(cwd, title, body, base, draft, [], ""),
+    ready: ghPrReady,
+    merge: (cwd, number, method, matchHeadSha) => ghMergePr(cwd, number, method, { matchHeadSha, keepBranch: true }),
+  };
+}
+
+const METHOD_KEY = "gitwand.integration.mergeMethod:";
+const METHODS: readonly MergeMethod[] = ["merge", "squash", "rebase"];
+
+type MethodStorage = Pick<Storage, "getItem" | "setItem">;
+
+function defaultStorage(): MethodStorage | null {
+  return typeof localStorage === "undefined" ? null : localStorage;
+}
+
+/** The merge method last used in this repository; merge commit by default. */
+export function rememberedMethod(repoPath: string, storage: MethodStorage | null = defaultStorage()): MergeMethod {
+  let stored: string | null = null;
+  try {
+    stored = storage?.getItem(METHOD_KEY + repoPath) ?? null;
+  } catch {
+    /* storage unavailable: the default */
+  }
+  return (METHODS as readonly string[]).includes(stored ?? "") ? (stored as MergeMethod) : "merge";
+}
+
+export function rememberMethod(repoPath: string, m: MergeMethod, storage: MethodStorage | null = defaultStorage()): void {
+  try {
+    storage?.setItem(METHOD_KEY + repoPath, m);
+  } catch {
+    /* storage full or unavailable: not remembered */
+  }
+}

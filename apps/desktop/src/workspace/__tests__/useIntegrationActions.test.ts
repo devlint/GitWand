@@ -1,0 +1,377 @@
+/**
+ * `createIntegrationActions`: push runs real git against a temporary repo with a bare
+ * origin (fetch, status, push through `execFileSync`, the upstream remote through the
+ * dev-server's own `devGitAheadBehind`); the forge (`gh`) is a recording fake.
+ * Temporary repos, removed after each test (AGENTS.md: no mocked git layer).
+ */
+import { describe, it, expect, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+// @ts-expect-error — plain .mjs module without declarations
+import { devGitAheadBehind } from "../../../dev-task-changes.mjs";
+import {
+  createIntegrationActions,
+  rememberMethod,
+  rememberedMethod,
+  type IntegrationActionDeps,
+} from "../useIntegrationActions";
+import type { BranchPr, PullRequestDetail } from "../../utils/backend-pr";
+import type { GitStatus } from "../../utils/backend";
+
+const GIT_TEST_TIMEOUT_MS = 60_000;
+const ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "GitWand Test", GIT_AUTHOR_EMAIL: "test@gitwand.test",
+  GIT_COMMITTER_NAME: "GitWand Test", GIT_COMMITTER_EMAIL: "test@gitwand.test",
+  GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_EDITOR: "true",
+};
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, env: ENV, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+/** Runs git and reports failure instead of throwing (a rejected push exits non-zero). */
+function runGit(cwd: string, ...args: string[]): { ok: boolean; out: string } {
+  try {
+    return { ok: true, out: git(cwd, ...args) };
+  } catch (e) {
+    const err = e as { stdout?: string; stderr?: string };
+    return { ok: false, out: `${err.stderr ?? ""}${err.stdout ?? ""}`.trim() };
+  }
+}
+function commit(cwd: string, file: string, content: string, msg: string) {
+  writeFileSync(join(cwd, file), content);
+  git(cwd, "add", file);
+  git(cwd, "commit", "-q", "-m", msg);
+}
+
+const dirs: string[] = [];
+function tmp(): string {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "gw-integration-actions-")));
+  dirs.push(d);
+  return d;
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** origin (bare) <- main checkout tracking origin/main, a linked worktree on `task` (no upstream), a second clone `other`. */
+function fixture() {
+  const root = tmp();
+  const origin = join(root, "origin.git");
+  const main = join(root, "main");
+  const task = join(root, "task");
+  const other = join(root, "other");
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin], { env: ENV });
+  execFileSync("git", ["clone", "-q", origin, main], { env: ENV, stdio: "ignore" });
+  git(main, "checkout", "-q", "-B", "main");
+  commit(main, "f.txt", "base\n", "base");
+  git(main, "push", "-q", "-u", "origin", "main");
+  git(main, "worktree", "add", "-q", "-b", "task", task, "main");
+  execFileSync("git", ["clone", "-q", origin, other], { env: ENV, stdio: "ignore" });
+  return { root, origin, main, task, other };
+}
+
+/** The status fields the push reads, from `git status --porcelain=v2 --branch`, as the backend fills them. */
+function readStatus(cwd: string): GitStatus {
+  let branch = "";
+  let remote: string | null = null;
+  let ahead = 0;
+  let behind = 0;
+  for (const l of git(cwd, "status", "--porcelain=v2", "--branch").split("\n")) {
+    if (l.startsWith("# branch.head ")) branch = l.slice("# branch.head ".length);
+    else if (l.startsWith("# branch.upstream ")) remote = l.slice("# branch.upstream ".length);
+    else if (l.startsWith("# branch.ab ")) {
+      const [a, b] = l.slice("# branch.ab ".length).split(" ");
+      ahead = Number(a.slice(1));
+      behind = Number(b.slice(1));
+    }
+  }
+  const remoteBranchExists = runGit(cwd, "rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`).ok;
+  return {
+    branch, remote, remoteBranchExists, ahead, behind, mainCommitCount: 0, pushRemote: null, aheadPush: 0,
+    staged: [], unstaged: [], untracked: [], conflicted: [],
+  };
+}
+
+function fakeDetail(over: Partial<PullRequestDetail> = {}): PullRequestDetail {
+  return {
+    number: 7, title: "t", body: "", state: "OPEN", author: "a", branch: "task", base: "main", draft: false,
+    createdAt: "", updatedAt: "", mergedAt: "", url: "https://x/7", additions: 0, deletions: 0,
+    changedFiles: 0, comments: 0, reviewComments: 0, labels: [], reviewers: [], mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN", checksStatus: "", canMerge: true, headSha: "a".repeat(40),
+    ...over,
+  } as PullRequestDetail;
+}
+
+function openPr(over: Partial<BranchPr> = {}): BranchPr {
+  return {
+    number: 7, base: "main", head_ref_oid: "a".repeat(40), merged_at: null, url: "https://x/7",
+    merge_commit_oid: null, is_draft: false, ...over,
+  };
+}
+
+/** Real git for status / fetch / push; a recording fake forge. */
+function deps(forge: Partial<IntegrationActionDeps> = {}) {
+  const calls: Array<[string, ...unknown[]]> = [];
+  const d: IntegrationActionDeps = {
+    readStatus: async (cwd) => readStatus(cwd),
+    upstreamRemote: async (cwd, branch) =>
+      devGitAheadBehind(cwd, branch, { safeRepoPath: (c: string) => realpathSync(c) }).remote,
+    fetch: async (cwd, remote) => {
+      calls.push(["fetch", remote]);
+      const r = runGit(cwd, "fetch", "-q", remote);
+      return { success: r.ok, message: r.out };
+    },
+    push: async (cwd, setUpstream) => {
+      calls.push(["push", setUpstream]);
+      const r = runGit(cwd, "push", ...(setUpstream ? ["--set-upstream", "origin", "HEAD"] : []));
+      return { success: r.ok, message: r.out };
+    },
+    branchPr: async (...a) => (calls.push(["branchPr", ...a]), null),
+    detail: async (...a) => (calls.push(["detail", ...a]), fakeDetail()),
+    createPr: async (...a) => (calls.push(["createPr", ...a]), { number: 8, url: "https://x/8" }),
+    ready: async (...a) => {
+      calls.push(["ready", ...a]);
+    },
+    merge: async (...a) => {
+      calls.push(["merge", ...a]);
+    },
+    ...forge,
+  };
+  return { d, calls };
+}
+
+const REPO = "/repo";
+const TASK = "/repo/.worktrees/task";
+const SHOWN = "a".repeat(40);
+
+describe("createIntegrationActions — push (real git)", () => {
+  it("first push publishes with upstream", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "done" });
+    expect(calls.filter((c) => c[0] === "fetch")).toEqual([]); // no upstream remote: nothing to fetch
+    expect(calls).toContainEqual(["push", true]);
+    expect(git(f.task, "rev-parse", "@{u}")).toBe(git(f.task, "rev-parse", "HEAD"));
+    expect(git(f.origin, "rev-parse", "refs/heads/task")).toBe(git(f.task, "rev-parse", "HEAD"));
+  });
+
+  it("push of a published branch fetches its remote first and pushes without setting the upstream", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "-u", "origin", "HEAD");
+    commit(f.task, "t.txt", "more\n", "more");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "done" });
+    expect(calls.map((c) => c[0]).slice(0, 2)).toEqual(["fetch", "push"]);
+    expect(calls).toContainEqual(["fetch", "origin"]);
+    expect(calls).toContainEqual(["push", false]);
+    expect(git(f.origin, "rev-parse", "refs/heads/task")).toBe(git(f.task, "rev-parse", "HEAD"));
+  });
+
+  it("push stops when the fetch shows the branch diverged", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "-u", "origin", "HEAD");
+    // Someone else (an agent in another clone) pushes to the task's branch.
+    git(f.other, "fetch", "-q", "origin");
+    git(f.other, "checkout", "-q", "-b", "task", "origin/task");
+    commit(f.other, "o.txt", "theirs\n", "theirs");
+    git(f.other, "push", "-q", "origin", "task");
+    const theirs = git(f.other, "rev-parse", "HEAD");
+    commit(f.task, "t.txt", "mine\n", "mine");
+    const { d, calls } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "stopped", reason: "diverged" });
+    expect(calls.filter((c) => c[0] === "push")).toEqual([]);
+    expect(git(f.origin, "rev-parse", "refs/heads/task")).toBe(theirs);
+  });
+
+  it("push failure keeps git's message", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    const hook = join(f.origin, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho 'policy: pushes to task are frozen' >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+    commit(f.task, "t.txt", "work\n", "work");
+    const { d } = deps();
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out.kind).toBe("failed");
+    expect(out.kind === "failed" && out.message).toContain("policy: pushes to task are frozen");
+    expect(runGit(f.origin, "rev-parse", "--verify", "-q", "refs/heads/task").ok).toBe(false);
+  });
+
+  it("a failed fetch stops the push with git's message", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const f = fixture();
+    commit(f.task, "t.txt", "work\n", "work");
+    git(f.task, "push", "-q", "-u", "origin", "HEAD");
+    commit(f.task, "t.txt", "more\n", "more");
+    const { d, calls } = deps({ fetch: async () => ({ success: false, message: "fatal: could not read from remote\n" }) });
+
+    const out = await createIntegrationActions(() => f.task, () => f.main, d).push();
+
+    expect(out).toEqual({ kind: "failed", message: "fatal: could not read from remote" });
+    expect(calls.filter((c) => c[0] === "push")).toEqual([]);
+  });
+});
+
+describe("createIntegrationActions — the PR (fake forge)", () => {
+  it("create finds a PR opened meanwhile and creates nothing", async () => {
+    const { d, calls } = deps({ branchPr: async () => openPr() });
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).createPr({
+      title: "T", body: "B", base: "main", draft: false, branch: "task",
+    });
+    expect(out).toEqual({ kind: "stopped", reason: "pr-exists" });
+    expect(calls.filter((c) => c[0] === "createPr")).toEqual([]);
+  });
+
+  it("create re-checks the open PR on the repository, then opens it from the task's worktree", async () => {
+    const { d, calls } = deps();
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).createPr({
+      title: "T", body: "B", base: "feat/x", draft: true, branch: "task",
+    });
+    expect(out).toEqual({ kind: "done" });
+    expect(calls).toEqual([
+      ["branchPr", REPO, "task", "open"],
+      ["createPr", TASK, "T", "B", "feat/x", true],
+    ]);
+  });
+
+  it("create failure keeps gh's message", async () => {
+    const { d } = deps({
+      createPr: async () => {
+        throw new Error("pull request create failed: GraphQL: No commits between main and task");
+      },
+    });
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).createPr({
+      title: "T", body: "B", base: "main", draft: false, branch: "task",
+    });
+    expect(out).toEqual({ kind: "failed", message: "pull request create failed: GraphQL: No commits between main and task" });
+  });
+
+  it("ready marks the draft ready on the repository", async () => {
+    const { d, calls } = deps();
+    expect(await createIntegrationActions(() => TASK, () => REPO, d).ready(7)).toEqual({ kind: "done" });
+    expect(calls).toEqual([["ready", REPO, 7]]);
+  });
+});
+
+describe("createIntegrationActions — merge (fake forge)", () => {
+  it("merge stops when the head moved since shown", async () => {
+    const { d, calls } = deps({ detail: async () => fakeDetail({ headSha: "b".repeat(40) }) });
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "squash" });
+    expect(out).toEqual({ kind: "stopped", reason: "head-moved" });
+    expect(calls.filter((c) => c[0] === "merge")).toEqual([]);
+  });
+
+  it("merge stops when the PR is no longer open (state read case-insensitively)", async () => {
+    for (const over of [{ state: "MERGED" }, { state: "closed" }, { state: "open", draft: true }]) {
+      const { d, calls } = deps({ detail: async () => fakeDetail(over) });
+      const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "merge" });
+      expect(out).toEqual({ kind: "stopped", reason: "state-changed" });
+      expect(calls.filter((c) => c[0] === "merge")).toEqual([]);
+    }
+    const { d } = deps({ detail: async () => fakeDetail({ state: "open" }) });
+    expect(await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "merge" }))
+      .toEqual({ kind: "done" });
+  });
+
+  it("merge passes keepBranch and the pin", async () => {
+    const { d, calls } = deps();
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "rebase" });
+    expect(out).toEqual({ kind: "done" });
+    expect(calls).toEqual([
+      ["detail", REPO, 7],
+      ["merge", REPO, 7, "rebase", SHOWN],
+    ]);
+  });
+
+  it("merge failure keeps gh's message", async () => {
+    const { d } = deps({
+      merge: async () => {
+        throw new Error("Rebase merges are not allowed on this repository");
+      },
+    });
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).merge({ number: 7, shownHead: SHOWN, method: "rebase" });
+    expect(out).toEqual({ kind: "failed", message: "Rebase merges are not allowed on this repository" });
+  });
+});
+
+describe("createIntegrationActions — one at a time, dispose", () => {
+  it("one action at a time", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { d, calls } = deps({
+      detail: async () => {
+        await gate;
+        return fakeDetail();
+      },
+    });
+    const a = createIntegrationActions(() => TASK, () => REPO, d);
+    const first = a.merge({ number: 7, shownHead: SHOWN, method: "merge" });
+    expect(a.busy.value).toBe("merge");
+
+    expect(await a.ready(7)).toEqual({ kind: "failed", message: "busy" });
+    expect(await a.createPr({ title: "T", body: "", base: "main", draft: false, branch: "task" }))
+      .toEqual({ kind: "failed", message: "busy" });
+    expect(calls.filter((c) => c[0] === "ready" || c[0] === "branchPr")).toEqual([]);
+
+    release();
+    expect(await first).toEqual({ kind: "done" });
+    expect(a.busy.value).toBe(null);
+    expect(await a.ready(7)).toEqual({ kind: "done" });
+  });
+
+  it("after dispose an in-flight merge does not merge", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { d, calls } = deps({
+      detail: async () => {
+        await gate;
+        return fakeDetail();
+      },
+    });
+    const a = createIntegrationActions(() => TASK, () => REPO, d);
+    const out = a.merge({ number: 7, shownHead: SHOWN, method: "merge" });
+    a.dispose();
+    release();
+    expect(await out).toEqual({ kind: "failed", message: "closed" });
+    expect(calls.filter((c) => c[0] === "merge")).toEqual([]);
+    expect(await a.push()).toEqual({ kind: "failed", message: "closed" });
+  });
+});
+
+describe("remembered merge method", () => {
+  function memory(): Pick<Storage, "getItem" | "setItem"> {
+    const m = new Map<string, string>();
+    return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) };
+  }
+
+  it("remembered method per repository", () => {
+    const s = memory();
+    expect(rememberedMethod("/a", s)).toBe("merge");
+    rememberMethod("/a", "squash", s);
+    rememberMethod("/b", "rebase", s);
+    expect(rememberedMethod("/a", s)).toBe("squash");
+    expect(rememberedMethod("/b", s)).toBe("rebase");
+    expect(s.getItem("gitwand.integration.mergeMethod:/a")).toBe("squash");
+  });
+
+  it("an unknown stored value reads as merge", () => {
+    const s = memory();
+    s.setItem("gitwand.integration.mergeMethod:/a", "fast-forward");
+    expect(rememberedMethod("/a", s)).toBe("merge");
+  });
+});

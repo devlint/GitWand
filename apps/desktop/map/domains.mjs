@@ -770,6 +770,7 @@ export const DOMAINS = {
       "workspace/taskSummary.ts",
       "workspace/useAgentAttention.ts",
       "workspace/useAgentLock.ts",
+      "workspace/useIntegrationActions.ts",
       "workspace/useIntegrationState.ts",
       // Integration mode (v4): lazy, mounted per task; update from target, its residual, PR and CI.
       "workspace/IntegrationMode.vue",
