@@ -22,34 +22,40 @@ const emit = defineEmits<{
 
 const actions = computed(() => visibleRailActions(props.state));
 const root = ref<HTMLElement | null>(null);
-/** The button that takes the tab stop (roving tabindex): an index into the buttons. */
-const current = ref(0);
+const SEARCH = "search";
+/** The key (action name or "search") the tab stop was last left on. */
+const stopKey = ref<string>(SEARCH);
+/** Keys of the buttons that can take focus, in order. */
+const enabledKeys = computed<string[]>(() => [
+  ...(props.state.disabledReason === null ? actions.value : []),
+  SEARCH,
+]);
+/** The tab stop: the remembered key while it is still enabled, else the first enabled button. */
+const stop = computed(() => (enabledKeys.value.includes(stopKey.value) ? stopKey.value : enabledKeys.value[0]));
 
 function tip(a: RailAction): string {
   const name = props.labelOf(a);
   return props.state.disabledReason ? `${name}: ${props.state.disabledReason}` : name;
 }
 
-function buttons(): HTMLButtonElement[] {
-  return Array.from(root.value?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+function enabledButtons(): HTMLButtonElement[] {
+  return Array.from(root.value?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
 }
 
-function focusAt(i: number) {
-  const list = buttons();
+function focusAt(list: HTMLButtonElement[], i: number) {
   if (!list.length) return;
-  const n = (i + list.length) % list.length;
-  current.value = n;
-  list[n].focus();
+  // The tab stop follows through the focus handler, once the focus has moved.
+  list[(i + list.length) % list.length].focus();
 }
 
 function onKey(e: KeyboardEvent) {
-  const list = buttons();
+  const list = enabledButtons();
   const at = list.indexOf(document.activeElement as HTMLButtonElement);
-  const from = at < 0 ? current.value : at;
-  if (e.key === "ArrowDown") focusAt(from + 1);
-  else if (e.key === "ArrowUp") focusAt(from - 1);
-  else if (e.key === "Home") focusAt(0);
-  else if (e.key === "End") focusAt(list.length - 1);
+  const from = at < 0 ? Math.max(0, enabledKeys.value.indexOf(stop.value)) : at;
+  if (e.key === "ArrowDown") focusAt(list, from + 1);
+  else if (e.key === "ArrowUp") focusAt(list, from - 1);
+  else if (e.key === "Home") focusAt(list, 0);
+  else if (e.key === "End") focusAt(list, list.length - 1);
   else return;
   e.preventDefault();
 }
@@ -65,15 +71,15 @@ function onKey(e: KeyboardEvent) {
     @keydown="onKey"
   >
     <button
-      v-for="(a, i) in actions"
+      v-for="a in actions"
       :key="a"
       type="button"
       class="btn btn--icon"
       v-tooltip="tip(a)"
       :aria-label="labelOf(a)"
       :disabled="state.disabledReason !== null"
-      :tabindex="i === current ? 0 : -1"
-      @focus="current = i"
+      :tabindex="a === stop ? 0 : -1"
+      @focus="stopKey = a"
       @click="emit('run', a)"
     >
       <ToolIcon :name="RAIL_ICON[a]" />
@@ -83,8 +89,8 @@ function onKey(e: KeyboardEvent) {
       class="btn btn--icon ws-rail__search"
       v-tooltip="tw('rail.palette')"
       :aria-label="tw('rail.palette')"
-      :tabindex="actions.length === current ? 0 : -1"
-      @focus="current = actions.length"
+      :tabindex="stop === SEARCH ? 0 : -1"
+      @focus="stopKey = SEARCH"
       @click="emit('palette')"
     >
       <ToolIcon name="search" />
