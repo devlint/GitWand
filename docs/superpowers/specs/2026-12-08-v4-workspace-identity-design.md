@@ -104,9 +104,11 @@ component:
   sidebar, above its tools.
 - **Accent**: violet (`--color-accent`) for the selected task row, the active mode, counts
   and badges, as v3 uses it for the active dock entry and the "To do" pill.
-- **Mode bar**: Session | Files | Integration as a segmented pill like v3's "To do / Team"
-  switch on Today: the active mode filled violet with white text, the others muted. Same
-  keyboard behaviour as today (radiogroup, arrows, the chords).
+- **Mode bar**: Session | Files | Integration as a segmented control: a tinted track with
+  three segments, the active one filled violet with white text, the others muted. Rounded
+  squares (`--radius-md`), never a pill: `apps/desktop/src/CLAUDE.md` forbids fully rounded
+  buttons, so the 2026-12-08 mockup's pill shape is not followed there. Same keyboard
+  behaviour as today (radiogroup, arrows, the chords).
 - **Centre header**: the task's name (monospace, as today) with a subtitle line in v3's
   muted small text: repository · agent and its status, then what the task row already
   knows (changed files, the merged-PR hint). No new reads: ahead/behind and the PR state
@@ -187,8 +189,11 @@ works: guardrails per task are their own roadmap item.
   is the shell's kill-line and agent CLIs use it, so it goes to the terminal.
 - **New issue in the workspace**: `CreateIssueModal` injects `CREATE_ISSUE_KEY` and
   `askConfirm`, provided by `App.vue`; the workspace provides its own `useCreateIssue`
-  instance and confirm. On creation, a toast with the issue's number and link; v3's "Add
-  to commit" (writing `#n` into the commit message) is left out of this slice. v3's
+  instance and confirm. On creation, a notice with the issue's number and link; v3's "Add
+  to commit" (writing `#n` into the commit message) is left out of this slice. The
+  workspace has no toast (v3's lives in `App.vue`): the notice is an informational
+  variant of the workspace's existing error lines (`ws-error`), dismissable, gone after
+  8 s. v3's
   new-issue shortcut is bound in the workspace too, outside terminals.
 - `PaletteAction` gains an optional `icon`; the palette renders it before the label. v3's
   list gets icons at the same time, so the palette looks the same in both interfaces.
