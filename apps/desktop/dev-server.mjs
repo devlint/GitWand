@@ -9797,9 +9797,10 @@ async function handleRequest(req, res) {
     // argument checks (state `open`, `merged` or `closed`), `gh pr list --head`,
     // then only the PRs whose head repo belongs to origin's owner (`--head` has
     // no owner); `merged` never falls back to an unmerged PR, `closed` takes the
-    // first one that did not merge, and each answer carries `is_draft`. PRs are listed from the base repo (the
-    // fork parent when origin is a fork), as `gh_base_cmd` does; github.com
-    // origins only, like every dev-server gh route.
+    // first one that did not merge, and each answer carries `is_draft`. PRs
+    // are listed from the base repo (the fork parent when origin is a fork),
+    // as `gh_base_cmd` does; github.com origins only, like every dev-server gh
+    // route.
     if (url.pathname === "/api/gh-branch-pr" && req.method === "POST") {
       const { cwd, branch, state } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
