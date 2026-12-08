@@ -67,6 +67,12 @@ const props = defineProps<{
   logAuthorFilter?: "all" | "mine";
   /** Commit-draft summary, previewed on the WIP row ("// WIP: <summary>"). */
   wipSummary?: string;
+  /**
+   * v4 workspace pane: no writing affordance (context menus, double-click
+   * checkout, scope chip, WIP and submodule inline actions). Selection,
+   * multi-selection, filters, search and paging stay. Default false (v3).
+   */
+  readOnly?: boolean;
 }>();
 
 type CommitEvent =
@@ -234,6 +240,7 @@ function onCopySubMenuEnter(e: MouseEvent) {
 }
 
 function openCommitContextMenu(e: MouseEvent, entry: GitLogEntry, idx: number, branchName?: string, branchType?: any) {
+  if (props.readOnly) return;
   if (entry.hashFull === "WIP") return;
   e.preventDefault();
   e.stopPropagation();
@@ -317,6 +324,7 @@ function closeCommitContextMenu() {
 }
 
 function onBranchDblClick(branch: { name: string, type: string }) {
+  if (props.readOnly) return;
   window.getSelection()?.removeAllRanges();
   const name = branch.type === 'remote'
     ? branch.name.slice(branch.name.indexOf('/') + 1)
@@ -609,6 +617,7 @@ function onCtxKey(e: KeyboardEvent) {
 const wipCtxMenu = ref<{ visible: boolean; x: number; y: number }>({ visible: false, x: 0, y: 0 });
 
 function openWipContextMenu(e: MouseEvent) {
+  if (props.readOnly) return;
   e.preventDefault();
   wipCtxMenu.value = { visible: true, x: e.clientX, y: e.clientY };
 
@@ -1606,7 +1615,7 @@ const visibleCommits = computed<VisibleCommit[]>(() => {
       </button>
       <!-- Active-scope chip (v2.21.0) — click ✕ to clear -->
       <button
-        v-if="activeScope"
+        v-if="activeScope && !readOnly"
         class="cg-scope-chip"
         :title="t('scope.active', activeScope)"
         @click="clearScope()"
@@ -1619,7 +1628,7 @@ const visibleCommits = computed<VisibleCommit[]>(() => {
       </button>
       <!-- Hidden-commit badge — only when commits are masked by the scope -->
       <button
-        v-if="(hiddenCommitCount ?? 0) > 0"
+        v-if="(hiddenCommitCount ?? 0) > 0 && !readOnly"
         class="cg-scope-badge"
         :title="t('scope.hidden', hiddenCommitCount ?? 0)"
         @click="clearScope()"
@@ -2023,6 +2032,7 @@ const visibleCommits = computed<VisibleCommit[]>(() => {
               <span v-if="props.repoStats.deleted > 0" class="wip-stat wip-stat--deleted" v-tooltip="t('log.wipDeleted', props.repoStats.deleted)">-{{ props.repoStats.deleted }}</span>
               <span v-if="props.repoStats.renamed > 0" class="wip-stat wip-stat--renamed" v-tooltip="t('log.wipRenamed', props.repoStats.renamed)">→{{ props.repoStats.renamed }}</span>
               <button
+                v-if="!readOnly"
                 class="wip-discard-inline"
                 v-tooltip="t('sidebar.discardAll')"
                 @click.stop="emit('wip-discard-all')"
@@ -2074,7 +2084,7 @@ const visibleCommits = computed<VisibleCommit[]>(() => {
             </template>
             <!-- Submodule pointer badges (v2.15.1) — click navigates into the submodule's Git Tree -->
             <button
-              v-for="sc in submoduleChangesFor(vc.entry.hashFull)"
+              v-for="sc in readOnly ? [] : submoduleChangesFor(vc.entry.hashFull)"
               :key="sc.path"
               class="cg-submodule-badge"
               :title="t('submodule.viewTree')"
