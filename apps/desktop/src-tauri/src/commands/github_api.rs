@@ -2232,9 +2232,9 @@ fn branch_pr_url(repo: &str, owner: &str, branch: &str, state: &str) -> String {
 }
 
 /// The PR of `branch` in the base repo (the fork's parent for a fork), by REST.
-/// `merged` lists closed PRs and keeps the newest merged one; `closed` takes the
-/// first closed PR that did not merge; `open` takes the first. The head filter names the `origin` owner: that is where the branch
-/// is pushed.
+/// `merged` and `closed` list closed PRs, then `pick_branch_pr` chooses (the
+/// newest merged one; the first that did not merge). The head filter names the
+/// `origin` owner: that is where the branch is pushed.
 pub(crate) fn rest_branch_pr(
     cwd: &str,
     branch: &str,
@@ -2249,11 +2249,7 @@ pub(crate) fn rest_branch_pr(
         .as_array()
         .map(|a| a.iter().filter_map(branch_pr_from_rest_json).collect())
         .unwrap_or_default();
-    Ok(match state {
-        "merged" => super::gh::newest_merged(prs),
-        "closed" => prs.into_iter().find(|p| p.merged_at.is_none()),
-        _ => prs.into_iter().next(),
-    })
+    Ok(super::gh::pick_branch_pr(prs, state))
 }
 
 /// The PATCH payload that retargets a PR.
@@ -3061,6 +3057,7 @@ mod tests {
             ""
         );
     }
+
     #[test]
     fn rest_json_maps_head_sha_and_base_ref() {
         let v = json!({"number":812,"base":{"ref":"step-1"},"head":{"sha":"bbb","ref":"step-2"},"merged_at":null,"html_url":"u"});
@@ -3101,8 +3098,19 @@ mod tests {
         .iter()
         .filter_map(branch_pr_from_rest_json)
         .collect();
-        let first = prs.into_iter().find(|p| p.merged_at.is_none()).unwrap();
-        assert_eq!(first.number, 4);
+        // The same choice as `rest_branch_pr` makes.
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs.clone(), "closed").map(|p| p.number),
+            Some(4)
+        );
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs.clone(), "merged").map(|p| p.number),
+            Some(5)
+        );
+        assert_eq!(
+            super::super::gh::pick_branch_pr(prs, "open").map(|p| p.number),
+            Some(5)
+        );
     }
 
     #[test]

@@ -9608,7 +9608,7 @@ async function handleRequest(req, res) {
         const mergeFlag = method === "squash" ? "--squash"
           : method === "rebase" ? "--rebase"
           : "--merge";
-        if (matchHeadSha != null && !/^[0-9a-f]{40}$/.test(matchHeadSha)) {
+        if (matchHeadSha != null && (typeof matchHeadSha !== "string" || !/^[0-9a-f]{40}$/.test(matchHeadSha))) {
           return jsonResponse(req, res, { error: "invalid head sha" }, 400);
         }
         const mergeArgs = ["pr", "merge", String(prNumber), mergeFlag];
@@ -9621,8 +9621,7 @@ async function handleRequest(req, res) {
           encoding: "utf-8",
         });
         if (r.status !== 0) {
-          const detail = (r.stderr || r.stdout || "").trim() || "gh pr merge failed";
-          return jsonResponse(req, res, { error: detail }, 500);
+          return jsonResponse(req, res, { error: spawnFailureDetail(r, "gh pr merge failed") }, 500);
         }
         return jsonResponse(req, res, { ok: true });
       } catch (err) {
@@ -9795,9 +9794,10 @@ async function handleRequest(req, res) {
 
     // POST /api/gh-branch-pr  { cwd, branch, state }  -> BranchPr | null
     // Mirrors `gh_branch_pr` (commands/gh.rs) on its gh CLI path: the same
-    // argument checks, `gh pr list --head`, then only the PRs whose head repo
-    // belongs to origin's owner (`--head` has no owner), and `merged` never
-    // falls back to an unmerged PR. PRs are listed from the base repo (the
+    // argument checks (state `open`, `merged` or `closed`), `gh pr list --head`,
+    // then only the PRs whose head repo belongs to origin's owner (`--head` has
+    // no owner); `merged` never falls back to an unmerged PR, `closed` takes the
+    // first one that did not merge, and each answer carries `is_draft`. PRs are listed from the base repo (the
     // fork parent when origin is a fork), as `gh_base_cmd` does; github.com
     // origins only, like every dev-server gh route.
     if (url.pathname === "/api/gh-branch-pr" && req.method === "POST") {
@@ -12529,6 +12529,8 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/gh-pr-count?cwd=<path>&state=<state>`);
   console.log(`    GET  /api/gh-pr-freshness?cwd=<path>`);
   console.log(`    POST /api/gh-create-pr  { cwd, title, body, base?, draft?, reviewers? }`);
+  console.log(`    POST /api/gh-merge-pr  { cwd, number, method, matchHeadSha?, keepBranch? }`);
+  console.log(`    POST /api/gh-pr-ready  { cwd, number }`);
   console.log(`    GET  /api/gh-issue-available?cwd=<path>`);
   console.log(`    GET  /api/gh-issue-targets?cwd=<path>`);
   console.log(`    POST /api/gh-create-issue  { cwd, input }`);

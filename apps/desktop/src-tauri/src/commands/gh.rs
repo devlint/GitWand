@@ -1083,6 +1083,18 @@ pub(crate) fn newest_merged(prs: Vec<BranchPr>) -> Option<BranchPr> {
         .max_by(|a, b| a.merged_at.cmp(&b.merged_at))
 }
 
+/// The branch's PR for `state` out of a list in the forge's order (most recent
+/// first), shared by the `gh` and REST paths: `merged` keeps the newest merged
+/// one and never falls back to an unmerged PR; `closed` takes the first PR that
+/// did not merge; `open` (any other value) takes the first.
+pub(crate) fn pick_branch_pr(prs: Vec<BranchPr>, state: &str) -> Option<BranchPr> {
+    match state {
+        "merged" => newest_merged(prs),
+        "closed" => prs.into_iter().find(|p| p.merged_at.is_none()),
+        _ => prs.into_iter().next(),
+    }
+}
+
 /// The PR `gh pr list` reports for a branch. Only PRs whose head repository
 /// belongs to `origin_owner` (case-insensitive) count: `--head` carries no
 /// owner, so a fork's same-named branch would otherwise match. An entry
@@ -1099,11 +1111,7 @@ pub(crate) fn parse_gh_branch_pr_json(
         .filter(|(owner, _)| !owner.is_empty() && owner.eq_ignore_ascii_case(origin_owner))
         .map(|(_, p)| p)
         .collect();
-    Ok(match state {
-        "merged" => newest_merged(prs),
-        "closed" => prs.into_iter().find(|p| p.merged_at.is_none()),
-        _ => prs.into_iter().next(),
-    })
+    Ok(pick_branch_pr(prs, state))
 }
 
 /// A branch name headed for a `gh`/REST argument: never empty, never an option.
@@ -1178,7 +1186,8 @@ fn gh_branch_pr_inner(
 }
 
 /// The GitHub PR of `branch` (`state` is `open`, `merged` or `closed`, the
-/// last one closed without merging), `None` when there is none. A hint source for stacks, never a source of truth.
+/// last one closed without merging), `None` when there is none. A hint source
+/// for stacks, never a source of truth.
 #[tauri::command]
 pub(crate) async fn gh_branch_pr(
     cwd: String,
