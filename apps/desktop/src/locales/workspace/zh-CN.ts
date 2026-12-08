@@ -380,6 +380,10 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.method.merge": "合并提交",
   "integration.method.squash": "压缩合并（Squash）",
   "integration.method.rebase": "变基合并（Rebase）",
+  "rail.label": "工具",
+  "rail.noTask": "选择一个任务以使用这些工具。",
+  "rail.taskError": "无法读取此任务的工作树。",
+  "rail.palette": "搜索",
 };
 
 export default dict;

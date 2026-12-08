@@ -758,6 +758,9 @@ export const DOMAINS = {
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
+      // The right-edge tool rail: the v3 tools, the search.
+      "workspace/ToolRail.vue",
+      "workspace/toolRail.ts",
       // Terminal sessions from before a reload that no tab took: the sidebar notice.
       "workspace/UnclaimedSessions.vue",
       "workspace/useUnclaimedSessions.ts",
@@ -1149,6 +1152,7 @@ export const FATES = {
   "workspace/TaskCommitPanel.vue": { fate: "keep", note: "Files mode: stage, discard and commit a task's changes through the classic commit gates.", reviewed: false },
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
+  "workspace/ToolRail.vue": { fate: "keep", note: "The tool rail: stash, tags, worktrees, submodules, issue, release notes, search.", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
   "workspace/UnclaimedSessions.vue": { fate: "keep", note: "Terminal sessions from before a reload that no tab took, at the top of the task sidebar.", reviewed: false },
   "workspace/WorkspaceBody.vue": { fate: "keep", reviewed: false },

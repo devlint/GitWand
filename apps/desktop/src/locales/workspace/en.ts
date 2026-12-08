@@ -387,6 +387,10 @@ const en = {
   "integration.method.merge": "Merge commit",
   "integration.method.squash": "Squash and merge",
   "integration.method.rebase": "Rebase and merge",
+  "rail.label": "Tools",
+  "rail.noTask": "Select a task to use these tools.",
+  "rail.taskError": "This task's worktree could not be read.",
+  "rail.palette": "Search",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

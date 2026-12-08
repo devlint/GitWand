@@ -380,6 +380,10 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.method.merge": "Commit de merge",
   "integration.method.squash": "Squash y merge",
   "integration.method.rebase": "Rebase y merge",
+  "rail.label": "Herramientas",
+  "rail.noTask": "Seleccione una tarea para usar estas herramientas.",
+  "rail.taskError": "No se pudo leer el worktree de esta tarea.",
+  "rail.palette": "Buscar",
 };
 
 export default dict;
