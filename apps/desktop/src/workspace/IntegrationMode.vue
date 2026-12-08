@@ -18,7 +18,7 @@ import IntegrationResidual from "./IntegrationResidual.vue";
 import type { TreeWatcher } from "../composables/useLazyRepoTree";
 import { useGitWand } from "../composables/useGitWand";
 import { gitRemoteInfo } from "../utils/backend";
-import { ghBranchPr, ghPrChecks, openExternalUrl } from "../utils/backend-pr";
+import { ghBranchPr, ghPrChecks, ghPrDetail, openExternalUrl } from "../utils/backend-pr";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { isDetached, isDirty, otherOperation, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
 import { useGatedWatcher } from "./useGatedWatcher";
@@ -86,6 +86,8 @@ const pr = createPrStanding({
   isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
   branchPr: ghBranchPr,
   checks: ghPrChecks,
+  localHead: () => snapshot.value?.standing?.headOid ?? null,
+  detail: ghPrDetail,
   now: () => Date.now(),
   setTimer: (fn, ms) => {
     const id = setTimeout(fn, ms);

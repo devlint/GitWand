@@ -127,6 +127,7 @@ vi.mock("../../components/MergeEditor.vue", async () => {
 vi.mock("../../utils/backend-pr", () => ({
   ghBranchPr: vi.fn(async () => null),
   ghPrChecks: vi.fn(async () => []),
+  ghPrDetail: vi.fn(async () => ({ headSha: "", mergeable: "", mergeStateStatus: "", canMerge: null })),
   openExternalUrl: vi.fn(async () => {}),
 }));
 vi.mock("../../utils/backend", () => ({
@@ -605,11 +606,11 @@ describe("IntegrationMode — steps 2 and 3", () => {
   it("unmount stops the PR poll", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await mount();
-    expect(ghBranchPr).toHaveBeenCalledTimes(2); // open, then merged
+    expect(ghBranchPr).toHaveBeenCalledTimes(3); // open, merged, then closed
     app!.unmount();
     app = null;
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(ghBranchPr).toHaveBeenCalledTimes(2);
+    expect(ghBranchPr).toHaveBeenCalledTimes(3);
   });
 
   it("hidden stops the poll; shown again reads at once", async () => {
@@ -617,14 +618,14 @@ describe("IntegrationMode — steps 2 and 3", () => {
     await mount();
     await vi.advanceTimersByTimeAsync(60_000);
     await settle();
-    expect(ghBranchPr).toHaveBeenCalledTimes(4); // the 60 s poll ran once
+    expect(ghBranchPr).toHaveBeenCalledTimes(6); // the 60 s poll ran once
     hostProps.shown = false;
     await settle();
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(ghBranchPr).toHaveBeenCalledTimes(4);
+    expect(ghBranchPr).toHaveBeenCalledTimes(6);
     hostProps.shown = true;
     await settle();
-    expect(ghBranchPr).toHaveBeenCalledTimes(6);
+    expect(ghBranchPr).toHaveBeenCalledTimes(9);
   });
 
   it("hidden: no PR lookup", async () => {

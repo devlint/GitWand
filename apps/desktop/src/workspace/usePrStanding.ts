@@ -8,7 +8,7 @@
  * visibility and focus, and on its own timer (none once the PR is merged).
  */
 import { shallowRef, watch, type Ref, type ShallowRef } from "vue";
-import type { ghBranchPr, ghPrChecks, CICheck } from "../utils/backend-pr";
+import type { ghBranchPr, ghPrChecks, ghPrDetail, CICheck } from "../utils/backend-pr";
 import { isCheckFailing, isCheckPending } from "../utils/ciChecks";
 
 // Re-declared from composables/usePrPanel.ts (CHECKS_LIVE_*): that module drags
@@ -43,11 +43,27 @@ export function ciRollup(checks: readonly CICheck[]): CiRollup {
   return { kind: "passing", passing };
 }
 
+export interface MergeFacts {
+  headSha: string;
+  mergeable: string;
+  mergeStateStatus: string;
+  canMerge: boolean | null;
+}
+
 export type PrStanding =
   | { kind: "loading" }
   | { kind: "unavailable" }
-  | { kind: "none" }
-  | { kind: "pr"; number: number; url: string; state: "open" | "merged"; ci: CiRollup | null };
+  | { kind: "none"; previous: { number: number; url: string; state: "merged" | "closed" } | null }
+  | {
+      kind: "pr";
+      number: number;
+      url: string;
+      base: string;
+      headOid: string;
+      state: "open" | "draft" | "closed" | "merged";
+      ci: CiRollup | null;
+      merge: MergeFacts | null;
+    };
 
 export function createPrStanding(deps: {
   repoPath(): string;
@@ -56,6 +72,9 @@ export function createPrStanding(deps: {
   isGithub(repoPath: string): Promise<boolean>;
   branchPr: typeof ghBranchPr;
   checks: typeof ghPrChecks;
+  /** The task's HEAD oid, or null when unknown (a merged / closed PR is then taken as the task's). */
+  localHead(): string | null;
+  detail: typeof ghPrDetail;
   now(): number;
   setTimer(fn: () => void, ms: number): () => void;
   hidden(): boolean;
@@ -95,11 +114,27 @@ export function createPrStanding(deps: {
 
   async function lookup(repoPath: string, branch: string): Promise<PrStanding> {
     if (!(await deps.isGithub(repoPath))) return { kind: "unavailable" };
-    if (!branch) return { kind: "none" };
+    if (!branch) return { kind: "none", previous: null };
     const open = await deps.branchPr(repoPath, branch, "open");
-    const pr = open ?? (await deps.branchPr(repoPath, branch, "merged"));
-    if (!pr) return { kind: "none" };
-    return { kind: "pr", number: pr.number, url: pr.url, state: open ? "open" : "merged", ci: null };
+    let pr = open;
+    let state: "open" | "draft" | "closed" | "merged" = open?.is_draft ? "draft" : "open";
+    if (!pr) {
+      pr = await deps.branchPr(repoPath, branch, "merged");
+      state = "merged";
+    }
+    if (!pr) {
+      pr = await deps.branchPr(repoPath, branch, "closed");
+      state = "closed";
+    }
+    if (!pr) return { kind: "none", previous: null };
+    if (state === "merged" || state === "closed") {
+      // An old PR on a branch the task has since moved past is not the task's.
+      const head = deps.localHead();
+      if (head !== null && pr.head_ref_oid !== head) {
+        return { kind: "none", previous: { number: pr.number, url: pr.url, state } };
+      }
+    }
+    return { kind: "pr", number: pr.number, url: pr.url, base: pr.base, headOid: pr.head_ref_oid, state, ci: null, merge: null };
   }
 
   async function refresh(): Promise<void> {
@@ -107,6 +142,7 @@ export function createPrStanding(deps: {
     const mine = ++generation;
     const repoPath = deps.repoPath();
     const branch = deps.branch();
+    // Every refresh looks up afresh (so a new local head is read); only another repo or branch resets to loading.
     if (`${repoPath}\n${branch}` !== key) {
       key = `${repoPath}\n${branch}`;
       answered = false;
@@ -130,16 +166,25 @@ export function createPrStanding(deps: {
       return;
     }
     const before = standing.value;
-    const kept = before.kind === "pr" && before.number === next.number ? before.ci : null;
-    standing.value = { ...next, ci: kept };
-    let ci: CiRollup | null = kept;
-    try {
-      ci = ciRollup(await deps.checks(repoPath, next.number));
-    } catch {
-      // The PR stays; its CI keeps the last answer, if any.
-    }
+    const same = before.kind === "pr" && before.number === next.number ? before : null;
+    const keptCi = same ? same.ci : null;
+    let merge: MergeFacts | null = same ? same.merge : null;
+    standing.value = { ...next, ci: keptCi, merge };
+    let ci: CiRollup | null = keptCi;
+    const wantsMerge = next.state === "open" || next.state === "draft";
+    const [checksRes, detailRes] = await Promise.allSettled([
+      deps.checks(repoPath, next.number),
+      wantsMerge ? deps.detail(repoPath, next.number) : Promise.resolve(null),
+    ]);
     if (mine !== generation || stopped) return;
-    standing.value = { ...next, ci };
+    // A failure keeps the last answer, if any.
+    if (checksRes.status === "fulfilled") ci = ciRollup(checksRes.value);
+    if (!wantsMerge) merge = null;
+    else if (detailRes.status === "fulfilled" && detailRes.value) {
+      const d = detailRes.value;
+      merge = { headSha: d.headSha, mergeable: d.mergeable, mergeStateStatus: d.mergeStateStatus, canMerge: d.canMerge };
+    }
+    standing.value = { ...next, ci, merge };
     schedule(ci);
   }
 

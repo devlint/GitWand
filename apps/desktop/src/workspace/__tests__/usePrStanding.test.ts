@@ -7,13 +7,17 @@ const check = (conclusion: string, state = "COMPLETED"): CICheck => ({ name: "c"
 const OK = check("SUCCESS");
 const RUNNING = check("", "IN_PROGRESS");
 const PR = { number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null, is_draft: false };
+const DETAIL = { headSha: "abc", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true };
+const MERGE = { headSha: "abc", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(opts: {
   github?: boolean;
   branch?: string;
-  branchPr?: (state: "open" | "merged") => Promise<unknown>;
+  branchPr?: (state: "open" | "merged" | "closed") => Promise<unknown>;
   checks?: () => Promise<CICheck[]>;
+  detail?: () => Promise<unknown>;
+  localHead?: () => string | null;
   shown?: boolean;
 } = {}) {
   const shown = ref(opts.shown ?? true);
@@ -21,9 +25,10 @@ function setup(opts: {
   let clock = 1_000_000;
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
   const listeners = new Map<string, Set<() => void>>();
-  const branchPr = vi.fn(async (_c: string, _b: string, state: "open" | "merged") =>
+  const branchPr = vi.fn(async (_c: string, _b: string, state: "open" | "merged" | "closed") =>
     (opts.branchPr ? opts.branchPr(state) : state === "open" ? PR : null) as never);
   const checks = vi.fn(async () => (opts.checks ? opts.checks() : [OK]) as never);
+  const detail = vi.fn(async () => (opts.detail ? opts.detail() : DETAIL) as never);
   const events = {
     addEventListener: vi.fn((t: string, fn: () => void) => {
       if (!listeners.has(t)) listeners.set(t, new Set());
@@ -38,6 +43,8 @@ function setup(opts: {
     isGithub: async () => opts.github ?? true,
     branchPr: branchPr as never,
     checks: checks as never,
+    localHead: opts.localHead ?? (() => "abc"),
+    detail: detail as never,
     now: () => clock,
     setTimer: (fn, ms) => {
       const t = { fn: () => { t.live = false; fn(); }, ms, live: true };
@@ -49,7 +56,7 @@ function setup(opts: {
   });
   const live = () => timers.filter((t) => t.live);
   return {
-    p, shown, branchPr, checks, timers, live, listeners,
+    p, shown, branchPr, checks, detail, timers, live, listeners,
     setHidden: (h: boolean) => { hidden = h; },
     advance: (ms: number) => { clock += ms; },
     fire: (t: string) => listeners.get(t)?.forEach((f) => f()),
@@ -93,19 +100,85 @@ describe("usePrStanding", () => {
     await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "merged", url: PR.url });
     expect(s.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged"]);
+    expect(s.detail).not.toHaveBeenCalled();
+  });
+
+  it("draft PR is \"draft\"", async () => {
+    const s = setup({ branchPr: async (st) => (st === "open" ? { ...PR, is_draft: true } : null) });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "draft", base: "main", headOid: "abc" });
+  });
+
+  it("closed PR at local head is \"closed\"", async () => {
+    const s = setup({ branchPr: async (st) => (st === "closed" ? PR : null) });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "closed", number: 7 });
+    expect(s.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged", "closed"]);
+    expect(s.detail).not.toHaveBeenCalled();
+    expect(s.live().map((t) => t.ms)).toEqual([PR_IDLE_INTERVAL_MS]);
+  });
+
+  it("merged PR with newer local commits is none with previous", async () => {
+    const s = setup({ localHead: () => "def", branchPr: async (st) => (st === "merged" ? PR : null) });
+    await flush();
+    expect(s.p.standing.value).toEqual({ kind: "none", previous: { number: 7, url: PR.url, state: "merged" } });
+  });
+
+  it("closed PR with newer local commits is none with previous", async () => {
+    const s = setup({ localHead: () => "def", branchPr: async (st) => (st === "closed" ? PR : null) });
+    await flush();
+    expect(s.p.standing.value).toEqual({ kind: "none", previous: { number: 7, url: PR.url, state: "closed" } });
+  });
+
+  it("unknown local head takes a merged PR as the task's", async () => {
+    const s = setup({ localHead: () => null, branchPr: async (st) => (st === "merged" ? PR : null) });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "merged" });
+  });
+
+  it("open PR reads merge facts", async () => {
+    const s = setup();
+    await flush();
+    expect(s.detail).toHaveBeenCalledWith("/r", 7);
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "open", merge: MERGE });
+  });
+
+  it("detail failure keeps last facts", async () => {
+    let fail = false;
+    const s = setup({ detail: async () => { if (fail) throw new Error("x"); return DETAIL; } });
+    await flush();
+    fail = true;
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", merge: MERGE });
+  });
+
+  it("detail failure on first read leaves merge null", async () => {
+    const s = setup({ detail: async () => { throw new Error("x"); } });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", merge: null });
+  });
+
+  it("new local head re-looks up", async () => {
+    let head = "abc";
+    const s = setup({ localHead: () => head, branchPr: async (st) => (st === "merged" ? PR : null) });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "merged" });
+    head = "def";
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "none", previous: { state: "merged" } });
   });
 
   it("none when neither", async () => {
     const s = setup({ branchPr: async () => null });
     await flush();
-    expect(s.p.standing.value).toEqual({ kind: "none" });
+    expect(s.p.standing.value).toEqual({ kind: "none", previous: null });
     expect(s.checks).not.toHaveBeenCalled();
   });
 
   it("detached: none, no gh call", async () => {
     const s = setup({ branch: "" });
     await flush();
-    expect(s.p.standing.value).toEqual({ kind: "none" });
+    expect(s.p.standing.value).toEqual({ kind: "none", previous: null });
     expect(s.branchPr).not.toHaveBeenCalled();
   });
 
