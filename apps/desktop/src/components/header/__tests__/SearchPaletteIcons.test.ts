@@ -1,13 +1,22 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
-import { createApp, h } from "vue";
+import { describe, it, expect, afterEach } from "vitest";
+import { createApp, h, type App } from "vue";
 import SearchPalette from "../SearchPalette.vue";
+import { TOOL_ICONS } from "../../icons/toolIcons";
+
+let app: App | null = null;
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  document.body.innerHTML = "";
+});
 
 describe("SearchPalette action icons", () => {
-  it("shows the tool icon of an action that has one, and none otherwise", () => {
+  it("shows the tool icon of an action that has one, the v3 chevron otherwise", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const app = createApp({
+    app = createApp({
       render: () =>
         h(SearchPalette, {
           branches: [],
@@ -18,8 +27,16 @@ describe("SearchPalette action icons", () => {
     app.mount(host);
     const rows = Array.from(document.querySelectorAll(".palette-item"));
     const row = (label: string) => rows.find((r) => r.textContent?.includes(label))!;
-    expect(row("A").querySelector("svg")).not.toBeNull();
-    expect(row("B").querySelector("svg")).toBeNull();
-    app.unmount();
+
+    const a = row("A").querySelector("svg")!;
+    expect(a.classList.contains("tool-icon")).toBe(true);
+    expect(Array.from(a.querySelectorAll("path")).map((p) => p.getAttribute("d"))).toEqual(
+      TOOL_ICONS.stash,
+    );
+
+    const b = row("B").querySelector("svg")!;
+    expect(b.classList.contains("tool-icon")).toBe(false);
+    expect(b.classList.contains("palette-item-icon--fallback")).toBe(true);
+    expect(b.querySelector("path")!.getAttribute("d")).toBe("M5 3l6 5-6 5");
   });
 });

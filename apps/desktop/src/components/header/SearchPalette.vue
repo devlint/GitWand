@@ -292,6 +292,9 @@ function formatDate(d: string): string {
           @mouseenter="selectedIndex = actionOffset + i"
         >
           <ToolIcon v-if="action.icon" class="palette-item-icon" :name="action.icon" :size="14" />
+          <svg v-else class="palette-item-icon palette-item-icon--fallback" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M5 3l6 5-6 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
           <span class="palette-item-label">{{ action.label }}</span>
           <span v-if="action.hint" class="palette-item-hint">{{ action.hint }}</span>
         </button>
