@@ -7,7 +7,9 @@
 import { computed, ref } from "vue";
 import ToolIcon from "../components/icons/ToolIcon.vue";
 import { tw } from "../utils/workspaceStrings";
+import { IS_MAC } from "../utils/platform";
 import { RAIL_ICON, visibleRailActions, type RailAction, type RailState } from "./toolRail";
+import { paletteAriaShortcut, paletteShortcutLabel } from "./workspacePalette";
 
 const props = defineProps<{
   state: RailState;
@@ -87,8 +89,9 @@ function onKey(e: KeyboardEvent) {
     <button
       type="button"
       class="btn btn--icon ws-rail__search"
-      v-tooltip="tw('rail.palette')"
+      v-tooltip="tw('rail.paletteTip', paletteShortcutLabel(IS_MAC))"
       :aria-label="tw('rail.palette')"
+      :aria-keyshortcuts="paletteAriaShortcut(IS_MAC)"
       :tabindex="stop === SEARCH ? 0 : -1"
       @focus="stopKey = SEARCH"
       @click="emit('palette')"

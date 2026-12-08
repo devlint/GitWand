@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { resolvePaletteShortcut, routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "../workspacePalette";
+import { paletteAriaShortcut, paletteShortcutLabel, resolvePaletteShortcut, routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "../workspacePalette";
 import { RAIL_ICON, type RailState } from "../toolRail";
 import { TOOL_ICONS } from "../../components/icons/toolIcons";
 
@@ -115,5 +115,14 @@ describe("resolvePaletteShortcut", () => {
     expect(resolvePaletteShortcut(k({ metaKey: true }), false, false)).toBe(false);
     expect(resolvePaletteShortcut(k({ metaKey: true, ctrlKey: true }), true, false)).toBe(false);
     expect(resolvePaletteShortcut(k({ metaKey: true, key: "j" }), true, false)).toBe(false);
+  });
+});
+
+describe("paletteShortcutLabel", () => {
+  it("is ⌘K on macOS and Ctrl+K elsewhere", () => {
+    expect(paletteShortcutLabel(true)).toBe("⌘K");
+    expect(paletteShortcutLabel(false)).toBe("Ctrl+K");
+    expect(paletteAriaShortcut(true)).toBe("Meta+K");
+    expect(paletteAriaShortcut(false)).toBe("Control+K");
   });
 });

@@ -391,6 +391,7 @@ const en = {
   "rail.noTask": "Select a task to use these tools.",
   "rail.taskError": "This task's worktree could not be read.",
   "rail.palette": "Search",
+  "rail.paletteTip": "Search ({0})",
   "palette.newTask": "New task…",
   "palette.openRepo": "Open repository…",
   "palette.backToClassic": "Back to the classic interface",

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createApp, h, nextTick, ref, type App } from "vue";
 import ToolRail from "../ToolRail.vue";
 import type { RailAction, RailState } from "../toolRail";
+import { IS_MAC } from "../../utils/platform";
 
 let app: App | null = null;
 let tooltips: Map<Element, unknown>;
@@ -70,6 +71,15 @@ describe("ToolRail", () => {
     expect(document.activeElement).toBe(b[0]);
     await nextTick();
     expect(b.filter((el) => el.tabIndex === 0)).toHaveLength(1);
+  });
+
+  it("search tooltip shows the palette shortcut", () => {
+    const b = mount(open);
+    const search = b[b.length - 1];
+    const keys = IS_MAC ? "⌘K" : "Ctrl+K";
+    expect(String(tooltips.get(search))).toContain(keys);
+    expect(search.getAttribute("aria-label")).not.toContain(keys);
+    expect(search.getAttribute("aria-keyshortcuts")).toBe(IS_MAC ? "Meta+K" : "Control+K");
   });
 
   it("search button emits palette", () => {

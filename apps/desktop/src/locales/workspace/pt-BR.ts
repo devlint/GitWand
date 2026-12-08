@@ -384,6 +384,7 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.noTask": "Selecione uma tarefa para usar estas ferramentas.",
   "rail.taskError": "Não foi possível ler o worktree desta tarefa.",
   "rail.palette": "Pesquisar",
+  "rail.paletteTip": "Pesquisar ({0})",
   "palette.newTask": "Nova tarefa…",
   "palette.openRepo": "Abrir repositório…",
   "palette.backToClassic": "Voltar à interface clássica",

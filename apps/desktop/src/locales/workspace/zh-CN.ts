@@ -384,6 +384,7 @@ const dict: Record<WorkspaceKey, string> = {
   "rail.noTask": "选择一个任务以使用这些工具。",
   "rail.taskError": "无法读取此任务的工作树。",
   "rail.palette": "搜索",
+  "rail.paletteTip": "搜索（{0}）",
   "palette.newTask": "新建任务…",
   "palette.openRepo": "打开仓库…",
   "palette.backToClassic": "返回经典界面",

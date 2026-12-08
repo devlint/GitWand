@@ -79,6 +79,16 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
   }
 }
 
+/** The palette shortcut as shown to the user (as v3's SearchTrigger shows it). */
+export function paletteShortcutLabel(mac: boolean): string {
+  return mac ? "⌘K" : "Ctrl+K";
+}
+
+/** The same chord for `aria-keyshortcuts`. */
+export function paletteAriaShortcut(mac: boolean): string {
+  return mac ? "Meta+K" : "Control+K";
+}
+
 type PaletteKeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
 /**
