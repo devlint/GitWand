@@ -18,12 +18,14 @@ import {
   rememberedMethod,
   type IntegrationActionDeps,
 } from "../useIntegrationActions";
-import { ghMergePr, type BranchPr, type PullRequestDetail } from "../../utils/backend-pr";
+import { ghCreatePr, ghForkInfo, ghMergePr, type BranchPr, type PullRequestDetail } from "../../utils/backend-pr";
 
-// Only the merge wrapper is replaced, to check the arguments the backend deps give it.
+// Only the wrappers whose arguments the backend deps decide are replaced.
 vi.mock("../../utils/backend-pr", async (original) => ({
   ...(await original<typeof import("../../utils/backend-pr")>()),
   ghMergePr: vi.fn(async () => {}),
+  ghCreatePr: vi.fn(async () => ({ number: 8 })),
+  ghForkInfo: vi.fn(),
 }));
 import type { GitStatus } from "../../utils/backend";
 
@@ -153,6 +155,7 @@ function deps(forge: Partial<IntegrationActionDeps> = {}) {
     },
     branchPr: async (...a) => (calls.push(["branchPr", ...a]), null),
     detail: async (...a) => (calls.push(["detail", ...a]), fakeDetail()),
+    forkParent: async (...a) => (calls.push(["forkParent", ...a]), ""),
     createPr: async (...a) => (calls.push(["createPr", ...a]), { number: 8, url: "https://x/8" }),
     ready: async (...a) => {
       calls.push(["ready", ...a]);
@@ -337,8 +340,36 @@ describe("createIntegrationActions — the PR (fake forge)", () => {
     expect(out).toEqual({ kind: "done" });
     expect(calls).toEqual([
       ["branchPr", REPO, "task", "open"],
-      ["createPr", TASK, "T", "B", "feat/x", true],
+      ["forkParent", REPO],
+      ["createPr", TASK, "T", "B", "feat/x", true, ""],
     ]);
+  });
+
+  it("on a fork, create opens the PR in the parent, where the re-check and the standing look", async () => {
+    const { d, calls } = deps({ forkParent: async (...a) => (calls.push(["forkParent", ...a]), "up/repo") });
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).createPr({
+      title: "T", body: "B", base: "main", draft: false, branch: "task",
+    });
+    expect(out).toEqual({ kind: "done" });
+    // branchPr on the repository lists from gh_base_repo, the fork's parent: the same repo as the create.
+    expect(calls).toEqual([
+      ["branchPr", REPO, "task", "open"],
+      ["forkParent", REPO],
+      ["createPr", TASK, "T", "B", "main", false, "up/repo"],
+    ]);
+  });
+
+  it("an unreadable fork relationship creates nothing (it could open the PR in the fork)", async () => {
+    const { d, calls } = deps({
+      forkParent: async () => {
+        throw new Error("gh repo view failed: HTTP 502");
+      },
+    });
+    const out = await createIntegrationActions(() => TASK, () => REPO, d).createPr({
+      title: "T", body: "B", base: "main", draft: false, branch: "task",
+    });
+    expect(out).toEqual({ kind: "failed", message: "gh repo view failed: HTTP 502" });
+    expect(calls.filter((c) => c[0] === "createPr")).toEqual([]);
   });
 
   it("create failure keeps gh's message", async () => {
@@ -402,6 +433,16 @@ describe("createIntegrationActions — merge (fake forge)", () => {
 });
 
 describe("backendIntegrationActionDeps", () => {
+  it("forkParent is the parent of a fork, empty otherwise; createPr passes it as the base repo", async () => {
+    vi.mocked(ghForkInfo).mockResolvedValueOnce({ isFork: true, origin: "me/repo", parent: "up/repo" });
+    expect(await backendIntegrationActionDeps().forkParent(REPO)).toBe("up/repo");
+    expect(vi.mocked(ghForkInfo)).toHaveBeenCalledWith(REPO);
+    vi.mocked(ghForkInfo).mockResolvedValueOnce({ isFork: false, origin: "me/repo", parent: "" });
+    expect(await backendIntegrationActionDeps().forkParent(REPO)).toBe("");
+    await backendIntegrationActionDeps().createPr(TASK, "T", "B", "main", true, "up/repo");
+    expect(vi.mocked(ghCreatePr)).toHaveBeenCalledWith(TASK, "T", "B", "main", true, [], "up/repo");
+  });
+
   it("merge keeps the branch and pins the head", async () => {
     const sha = "c".repeat(40);
     await backendIntegrationActionDeps().merge(REPO, 7, "squash", sha);

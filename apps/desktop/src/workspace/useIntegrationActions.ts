@@ -10,7 +10,7 @@
 import { ref, type Ref } from "vue";
 import { getGitStatus, gitFetch, gitPush, type GitStatus } from "../utils/backend";
 import { gitAheadBehind } from "../utils/backend-integration";
-import { ghBranchPr, ghCreatePr, ghMergePr, ghPrDetail, ghPrReady } from "../utils/backend-pr";
+import { ghBranchPr, ghCreatePr, ghForkInfo, ghMergePr, ghPrDetail, ghPrReady } from "../utils/backend-pr";
 import { needsUpstream, pushStanding } from "./pushStanding";
 
 export type MergeMethod = "merge" | "squash" | "rebase";
@@ -23,7 +23,17 @@ export interface IntegrationActionDeps {
   push(cwd: string, setUpstream: boolean): Promise<{ success: boolean; message: string }>;
   branchPr: typeof ghBranchPr;
   detail: typeof ghPrDetail;
-  createPr(cwd: string, title: string, body: string, base: string, draft: boolean): Promise<{ number: number; url: string }>;
+  /** The fork's parent (`owner/repo`) when `repoPath`'s origin is a fork, else "". */
+  forkParent(repoPath: string): Promise<string>;
+  /** `baseRepo`: the repository the PR opens in ("" for origin). */
+  createPr(
+    cwd: string,
+    title: string,
+    body: string,
+    base: string,
+    draft: boolean,
+    baseRepo: string,
+  ): Promise<{ number: number; url: string }>;
   ready(cwd: string, number: number): Promise<void>;
   /** Pinned to `matchHeadSha`, keeping the head branch (the task's worktree has it). */
   merge(cwd: string, number: number, method: MergeMethod, matchHeadSha: string): Promise<void>;
@@ -93,7 +103,8 @@ export function createIntegrationActions(
     push: (cwd, up) => (live(), deps.push(cwd, up)),
     branchPr: (cwd, b, s) => (live(), deps.branchPr(cwd, b, s)),
     detail: (cwd, n) => (live(), deps.detail(cwd, n)),
-    createPr: (cwd, t, b, base, draft) => (live(), deps.createPr(cwd, t, b, base, draft)),
+    forkParent: (cwd) => (live(), deps.forkParent(cwd)),
+    createPr: (cwd, t, b, base, draft, repo) => (live(), deps.createPr(cwd, t, b, base, draft, repo)),
     ready: (cwd, n) => (live(), deps.ready(cwd, n)),
     merge: (cwd, n, m, sha) => (live(), deps.merge(cwd, n, m, sha)),
   };
@@ -151,12 +162,19 @@ export function createIntegrationActions(
     return status.remote === null && status.remoteBranchExists ? "origin" : null;
   }
 
-  /** Look for an open PR again (an agent may have opened one), then open it from the task's worktree. */
+  /**
+   * Look for an open PR again (an agent may have opened one), then open it from the task's
+   * worktree. On a fork it opens in the parent, as the classic panel's default (#313): the
+   * standing and this re-check list the base repo (`gh_base_repo`, the parent), so a PR
+   * opened in the fork would never be seen. A fork relationship that cannot be read opens
+   * nothing (it could put the PR in the fork).
+   */
   function createPr(i: CreatePrInput): Promise<ActionOutcome> {
     return run("create", async () => {
       const open = await d.branchPr(repoPath(), i.branch, "open");
       if (open) return { kind: "stopped", reason: "pr-exists" };
-      await d.createPr(taskPath(), i.title, i.body, i.base, i.draft);
+      const baseRepo = await d.forkParent(repoPath());
+      await d.createPr(taskPath(), i.title, i.body, i.base, i.draft, baseRepo);
       return { kind: "done" };
     });
   }
@@ -188,7 +206,7 @@ export function createIntegrationActions(
   return { busy, push, createPr, ready, merge, dispose };
 }
 
-/** The backend wrappers: gh's own targeting for the PR, as the classic panel's default. */
+/** The backend wrappers: the PR targets as the classic panel's default (a fork's parent). */
 export function backendIntegrationActionDeps(): IntegrationActionDeps {
   return {
     readStatus: (cwd) => getGitStatus(cwd),
@@ -197,7 +215,11 @@ export function backendIntegrationActionDeps(): IntegrationActionDeps {
     push: (cwd, setUpstream) => gitPush(cwd, setUpstream),
     branchPr: ghBranchPr,
     detail: ghPrDetail,
-    createPr: (cwd, title, body, base, draft) => ghCreatePr(cwd, title, body, base, draft, [], ""),
+    forkParent: async (cwd) => {
+      const info = await ghForkInfo(cwd);
+      return info.isFork && info.parent ? info.parent : "";
+    },
+    createPr: (cwd, title, body, base, draft, baseRepo) => ghCreatePr(cwd, title, body, base, draft, [], baseRepo),
     ready: ghPrReady,
     merge: (cwd, number, method, matchHeadSha) => ghMergePr(cwd, number, method, { matchHeadSha, keepBranch: true }),
   };

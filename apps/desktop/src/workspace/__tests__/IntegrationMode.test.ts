@@ -138,6 +138,7 @@ vi.mock("../../utils/backend-integration", () => ({
 vi.mock("../../composables/useAiTemplates", () => ({ getTemplateLang: () => "en" }));
 vi.mock("../../utils/backend-pr", () => ({
   ghCreatePr: vi.fn(),
+  ghForkInfo: vi.fn(async () => ({ isFork: false, origin: "", parent: "" })),
   ghMergePr: vi.fn(),
   ghPrReady: vi.fn(),
   ghBranchPr: vi.fn(async () => null),
