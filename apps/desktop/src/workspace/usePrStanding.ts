@@ -72,8 +72,15 @@ export function createPrStanding(deps: {
   isGithub(repoPath: string): Promise<boolean>;
   branchPr: typeof ghBranchPr;
   checks: typeof ghPrChecks;
-  /** The task's HEAD oid, or null when unknown (a merged / closed PR is then taken as the task's). */
-  localHead(): string | null;
+  /**
+   * The task's HEAD oid; null when unknown (unborn, detached: a merged / closed PR is then
+   * taken as the task's); undefined while not read yet (nothing is looked up: an old merged
+   * PR on a reused branch must not show as the task's meanwhile). The caller refreshes once
+   * it is read.
+   */
+  localHead(): string | null | undefined;
+  /** The branch has been pushed (an upstream, a remote branch or a push remote); null when unknown. */
+  published(): boolean | null;
   detail: typeof ghPrDetail;
   now(): number;
   setTimer(fn: () => void, ms: number): () => void;
@@ -87,6 +94,10 @@ export function createPrStanding(deps: {
   let generation = 0;
   let stopped = false;
   let key = "";
+  /** The latest read: a refresh it overtook settles with it. */
+  let inflight: Promise<void> = Promise.resolve();
+  /** Whether a repository is on GitHub, asked once per repository for the standing's life. */
+  const github = new Map<string, boolean>();
 
   const active = () => !stopped && deps.shown.value && !deps.hidden();
 
@@ -112,8 +123,17 @@ export function createPrStanding(deps: {
     }, ms);
   }
 
-  async function lookup(repoPath: string, branch: string): Promise<PrStanding> {
-    if (!(await deps.isGithub(repoPath))) return { kind: "unavailable" };
+  async function isGithub(repoPath: string): Promise<boolean> {
+    let on = github.get(repoPath);
+    if (on === undefined) {
+      on = await deps.isGithub(repoPath);
+      github.set(repoPath, on);
+    }
+    return on;
+  }
+
+  async function lookup(repoPath: string, branch: string, head: string | null): Promise<PrStanding> {
+    if (!(await isGithub(repoPath))) return { kind: "unavailable" };
     if (!branch) return { kind: "none", previous: null };
     const open = await deps.branchPr(repoPath, branch, "open");
     let pr = open;
@@ -122,14 +142,14 @@ export function createPrStanding(deps: {
       pr = await deps.branchPr(repoPath, branch, "merged");
       state = "merged";
     }
-    if (!pr) {
+    // A branch never pushed has no closed PR to find (an unpublished branch cannot head one).
+    if (!pr && deps.published() !== false) {
       pr = await deps.branchPr(repoPath, branch, "closed");
       state = "closed";
     }
     if (!pr) return { kind: "none", previous: null };
     if (state === "merged" || state === "closed") {
       // An old PR on a branch the task has since moved past is not the task's.
-      const head = deps.localHead();
       if (head !== null && pr.head_ref_oid !== head) {
         return { kind: "none", previous: { number: pr.number, url: pr.url, state } };
       }
@@ -137,8 +157,24 @@ export function createPrStanding(deps: {
     return { kind: "pr", number: pr.number, url: pr.url, base: pr.base, headOid: pr.head_ref_oid, state, ci: null, merge: null };
   }
 
+  /**
+   * Read again. Resolves once the standing holds a read started after the call: when a newer
+   * read overtakes this one (a poll, a focus), it waits for that one too, so a caller keying a
+   * sentence to the standing after it never keys it to a state about to be replaced.
+   */
   async function refresh(): Promise<void> {
+    let p = read();
+    inflight = p;
+    await p;
+    while (inflight !== p) {
+      p = inflight;
+      await p;
+    }
+  }
+
+  async function read(): Promise<void> {
     if (stopped) return;
+    const head = deps.localHead();
     const mine = ++generation;
     const repoPath = deps.repoPath();
     const branch = deps.branch();
@@ -149,9 +185,14 @@ export function createPrStanding(deps: {
       runningSince = null;
       standing.value = { kind: "loading" };
     }
+    // The local head not read yet: nothing to decide a merged / closed PR with.
+    if (head === undefined) {
+      clearTimer();
+      return;
+    }
     let next: PrStanding;
     try {
-      next = await lookup(repoPath, branch);
+      next = await lookup(repoPath, branch, head);
     } catch {
       if (mine !== generation || stopped) return;
       if (!answered) standing.value = { kind: "unavailable" };
@@ -166,7 +207,8 @@ export function createPrStanding(deps: {
       return;
     }
     const before = standing.value;
-    const same = before.kind === "pr" && before.number === next.number ? before : null;
+    // CI and merge facts are about one head: a new head starts from nothing.
+    const same = before.kind === "pr" && before.number === next.number && before.headOid === next.headOid ? before : null;
     const keptCi = same ? same.ci : null;
     let merge: MergeFacts | null = same ? same.merge : null;
     standing.value = { ...next, ci: keptCi, merge };

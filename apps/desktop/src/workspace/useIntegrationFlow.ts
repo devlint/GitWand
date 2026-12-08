@@ -39,8 +39,11 @@ export interface IntegrationFlowDeps {
   actions: IntegrationActions;
   /** The shell's question; false when not asked. */
   ask(o: ConfirmOptions): Promise<boolean>;
-  /** The AI PR description of `head` over `base`, read in `cwd`; `repoPath` picks its language. */
-  generate(cwd: string, head: string, base: string, repoPath: string): Promise<{ title: string; body: string }>;
+  /**
+   * The AI PR description of `head` over `base`, read in the repository (`repoPath`: a task's
+   * worktree shares its refs), whose AI template and language apply.
+   */
+  generate(repoPath: string, head: string, base: string): Promise<{ title: string; body: string }>;
   readSubjects(cwd: string, baseRef: string): Promise<string[]>;
   /** Read both standings again. */
   refresh(): Promise<unknown>;
@@ -55,6 +58,8 @@ type Said = { text: string; key: string } | null;
 const STOPPED: Record<Extract<ActionOutcome, { kind: "stopped" }>["reason"], WorkspaceKey> = {
   diverged: "integration.stopped.diverged",
   "up-to-date": "integration.stopped.upToDate",
+  "push-remote": "integration.stopped.pushRemote",
+  unpushed: "integration.block.unpushed",
   "pr-exists": "integration.stopped.prExists",
   "head-moved": "integration.stopped.changed",
   "state-changed": "integration.stopped.changed",
@@ -71,12 +76,18 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     const s = d.snapshot.value;
     return s?.plan && s.standing ? prBaseOf(s.plan, s.standing) : null;
   });
-  const localHead = computed(() => d.snapshot.value?.standing?.headOid ?? null);
-  const block = computed(() => (d.standing.value.kind === "pr" ? mergeBlock(d.standing.value, localHead.value) : null));
+  /** The task's HEAD: the standing's with a target, the snapshot's own without one. */
+  const localHead = computed(() => {
+    const s = d.snapshot.value;
+    return (s?.standing ? s.standing.headOid : s?.head) ?? null;
+  });
+  const block = computed(() =>
+    d.standing.value.kind === "pr" ? mergeBlock(d.standing.value, { head: localHead.value, push: push.value }) : null,
+  );
   const mismatch = computed(() => {
     const p = d.standing.value;
     const target = d.snapshot.value?.target ?? null;
-    if (p.kind !== "pr" || !target || !baseMismatch(p.base, target)) return null;
+    if (p.kind !== "pr" || !target || !baseMismatch(p.base, target, prBase.value)) return null;
     return { prBase: p.base, target: prBase.value ?? target.ref };
   });
   const formOffer = computed(() =>
@@ -135,8 +146,10 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
 
   /**
    * An action's outcome: both standings read again, then its sentence, keyed to the
-   * standing as it then reads. Disposed (the mode is gone) or another action running:
-   * nothing. True when done.
+   * standing as it then reads. `refresh` settles only once the PR standing holds a read
+   * started after it (a poll overtaking it is waited for: `usePrStanding.refresh`), so the
+   * key is never one about to be replaced; only a later change clears the sentence.
+   * Disposed (the mode is gone) or another action running: nothing. True when done.
    */
   async function report(out: ActionOutcome, failKey: WorkspaceKey, say: (kind: "error" | "notice", text: string) => void): Promise<boolean> {
     if (out.kind === "failed" && (out.message === "closed" || out.message === "busy")) return false;
@@ -182,6 +195,9 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     }
   }
 
+  // Its own flag, not usePrDescription's `isGenerating`: that one is module-level, shared
+  // by every mounted Integration mode and the classic panel, so it would show one task's
+  // Generate running in another's form.
   const generating = ref(false);
   async function onGenerate(): Promise<void> {
     const plan = d.snapshot.value?.plan;
@@ -198,7 +214,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     const before = edits.get(path) ?? 0;
     generating.value = true;
     try {
-      const r = await d.generate(path, d.branch(), plan.ref, d.repoPath());
+      const r = await d.generate(d.repoPath(), d.branch(), plan.ref);
       // Typed while it ran: the user's text wins.
       if ((edits.get(path) ?? 0) !== before) return;
       if (r.title) f.title = r.title;

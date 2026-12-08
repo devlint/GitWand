@@ -97,6 +97,13 @@ const residual = createResidual(
   }),
 );
 
+/** The task's HEAD: undefined until the state is read, null when unknown (see `localHead` of usePrStanding). */
+function localHead(): string | null | undefined {
+  const s = snapshot.value;
+  if (!s) return undefined;
+  return (s.standing ? s.standing.headOid : s.head) ?? null;
+}
+
 const pr = createPrStanding({
   repoPath: () => props.repoPath,
   branch: () => props.branch,
@@ -104,7 +111,11 @@ const pr = createPrStanding({
   isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
   branchPr: ghBranchPr,
   checks: ghPrChecks,
-  localHead: () => snapshot.value?.standing?.headOid ?? null,
+  localHead,
+  published: () => {
+    const s = snapshot.value?.status;
+    return s ? s.remote !== null || s.remoteBranchExists || s.pushRemote !== null : null;
+  },
   detail: ghPrDetail,
   now: () => Date.now(),
   setTimer: (fn, ms) => {
@@ -292,14 +303,12 @@ watch(shown, (on) => {
 // ── Steps 2 and 3: push, the PR, merge (what a click does is the flow's).
 const standing = pr.standing;
 // A merged PR is not polled: a new local commit must read it again (it is no longer
-// the task's), or "merged / Archive" would stay until a focus event. Hidden: nothing
-// (showing the mode reads at once).
-watch(
-  () => snapshot.value?.standing?.headOid ?? null,
-  () => {
-    if (shown.value) void pr.refresh();
-  },
-);
+// the task's), or "merged / Archive" would stay until a focus event. The first read of
+// the state counts too (undefined to a head, or to null): the standing waits for it.
+// Hidden: nothing (showing the mode reads at once).
+watch(localHead, () => {
+  if (shown.value) void pr.refresh();
+});
 const actions = createIntegrationActions(() => props.taskPath, () => props.repoPath, backendIntegrationActionDeps());
 const describer = usePrDescription();
 const ai = useAIProvider();
@@ -313,7 +322,7 @@ const flow = createIntegrationFlow({
   standing,
   actions,
   ask,
-  generate: (cwd, head, base, repoPath) => describer.generate(cwd, head, base, { locale: getTemplateLang("pr", repoPath) }),
+  generate: (repoPath, head, base) => describer.generate(repoPath, head, base, { locale: getTemplateLang("pr", repoPath) }),
   readSubjects: (cwd, baseRef) => readSubjects(cwd, baseRef),
   refresh: () => Promise.allSettled([state.refresh(), pr.refresh()]),
 });

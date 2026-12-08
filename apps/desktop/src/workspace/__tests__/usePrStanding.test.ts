@@ -17,7 +17,8 @@ function setup(opts: {
   branchPr?: (state: "open" | "merged" | "closed") => Promise<unknown>;
   checks?: () => Promise<CICheck[]>;
   detail?: () => Promise<unknown>;
-  localHead?: () => string | null;
+  localHead?: () => string | null | undefined;
+  published?: () => boolean | null;
   shown?: boolean;
 } = {}) {
   const shown = ref(opts.shown ?? true);
@@ -29,6 +30,7 @@ function setup(opts: {
     (opts.branchPr ? opts.branchPr(state) : state === "open" ? PR : null) as never);
   const checks = vi.fn(async () => (opts.checks ? opts.checks() : [OK]) as never);
   const detail = vi.fn(async () => (opts.detail ? opts.detail() : DETAIL) as never);
+  const isGithub = vi.fn(async (_r: string) => opts.github ?? true);
   const events = {
     addEventListener: vi.fn((t: string, fn: () => void) => {
       if (!listeners.has(t)) listeners.set(t, new Set());
@@ -40,10 +42,11 @@ function setup(opts: {
     repoPath: () => "/r",
     branch: () => opts.branch ?? "task/a",
     shown,
-    isGithub: async () => opts.github ?? true,
+    isGithub: isGithub as never,
     branchPr: branchPr as never,
     checks: checks as never,
     localHead: opts.localHead ?? (() => "abc"),
+    published: opts.published ?? (() => true),
     detail: detail as never,
     now: () => clock,
     setTimer: (fn, ms) => {
@@ -56,7 +59,7 @@ function setup(opts: {
   });
   const live = () => timers.filter((t) => t.live);
   return {
-    p, shown, branchPr, checks, detail, timers, live, listeners,
+    p, shown, branchPr, checks, detail, isGithub, timers, live, listeners,
     setHidden: (h: boolean) => { hidden = h; },
     advance: (ms: number) => { clock += ms; },
     fire: (t: string) => listeners.get(t)?.forEach((f) => f()),
@@ -134,6 +137,87 @@ describe("usePrStanding", () => {
     const s = setup({ localHead: () => null, branchPr: async (st) => (st === "merged" ? PR : null) });
     await flush();
     expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "merged" });
+  });
+
+  it("closed PR with an unknown local head is the task's (R1)", async () => {
+    const s = setup({ localHead: () => null, branchPr: async (st) => (st === "closed" ? PR : null) });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", state: "closed", number: 7 });
+  });
+
+  it("local head not read yet: stays loading and asks the forge nothing; read, it looks up", async () => {
+    let head: string | null | undefined = undefined;
+    const s = setup({ localHead: () => head, branchPr: async (st) => (st === "merged" ? { ...PR, head_ref_oid: "old" } : null) });
+    await flush();
+    expect(s.p.standing.value).toEqual({ kind: "loading" });
+    expect(s.branchPr).not.toHaveBeenCalled();
+    expect(s.isGithub).not.toHaveBeenCalled();
+    // An old merged PR on a reused branch never shows as the task's while the head is unknown.
+    head = "abc";
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "none", previous: { number: 7, state: "merged" } });
+  });
+
+  it("asks whether the repo is on GitHub once per repository", async () => {
+    const s = setup();
+    await flush();
+    await s.p.refresh();
+    await s.p.refresh();
+    expect(s.isGithub).toHaveBeenCalledTimes(1);
+  });
+
+  it("a branch never pushed is not looked up among closed PRs", async () => {
+    const s = setup({ published: () => false, branchPr: async () => null });
+    await flush();
+    expect(s.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged"]);
+    expect(s.p.standing.value).toEqual({ kind: "none", previous: null });
+    const unknown = setup({ published: () => null, branchPr: async () => null });
+    await flush();
+    expect(unknown.branchPr.mock.calls.map((c) => c[2])).toEqual(["open", "merged", "closed"]);
+  });
+
+  it("a new PR head drops the CI and merge facts read for the earlier one", async () => {
+    let pr = PR;
+    let fail = false;
+    const s = setup({
+      branchPr: async (st) => (st === "open" ? pr : null),
+      checks: async () => { if (fail) throw new Error("x"); return [OK]; },
+      detail: async () => { if (fail) throw new Error("x"); return DETAIL; },
+    });
+    await flush();
+    expect(s.p.standing.value).toMatchObject({ headOid: "abc", ci: { kind: "passing" }, merge: MERGE });
+    pr = { ...PR, head_ref_oid: "def" };
+    fail = true;
+    await s.p.refresh();
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", headOid: "def", ci: null, merge: null });
+  });
+
+  it("a refresh overtaken by a newer read settles only once that read has answered", async () => {
+    let pr = PR;
+    const gates: Array<() => void> = [];
+    const s = setup({
+      branchPr: async (st) => {
+        if (st !== "open") return null;
+        const mine = pr;
+        await new Promise<void>((r) => gates.push(r));
+        return mine;
+      },
+    });
+    await flush();
+    gates.shift()!();
+    await flush();
+    pr = { ...PR, head_ref_oid: "def" };
+    let settled = false;
+    const first = s.p.refresh().then(() => (settled = true));
+    await flush();
+    s.fire("focus"); // a poll overtakes the action's refresh
+    await flush();
+    gates.shift()!(); // the first read answers: overtaken, it lands nothing
+    await flush();
+    expect(settled).toBe(false);
+    gates.shift()!();
+    await first;
+    expect(s.p.standing.value).toMatchObject({ kind: "pr", headOid: "def" });
   });
 
   it("open PR reads merge facts", async () => {

@@ -59,6 +59,8 @@ const blockLine = computed(() => {
   switch (b.kind) {
     case "unpushed":
       return tw("integration.block.unpushed");
+    case "pr-ahead":
+      return tw("integration.block.prAhead");
     case "ci-failing":
       return tw("integration.block.ciFailing");
     case "ci-running":

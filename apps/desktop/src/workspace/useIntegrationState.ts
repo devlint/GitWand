@@ -36,6 +36,11 @@ export interface IntegrationSnapshot {
   ownTarget: boolean;
   repoState: RepoOperationState;
   status: GitStatus;
+  /**
+   * The task's HEAD oid when there is no target (the standing carries it otherwise); null
+   * when unknown (detached, unborn, unreadable). Absent with a target.
+   */
+  head?: string | null;
 }
 
 export interface IntegrationReaders {
@@ -66,7 +71,16 @@ export async function readIntegration(
 ): Promise<IntegrationSnapshot> {
   const [status, repoState] = await Promise.all([r.status(path), r.repoState(path)]);
   if (!target) {
-    return { target: null, plan: null, standing: null, ownTarget: false, repoState, status };
+    // The branch's own standing carries HEAD; detached or unborn, it stays unknown.
+    let head: string | null = null;
+    if (status.branch && !isDetached(status.branch)) {
+      try {
+        head = (await r.standing(path, status.branch)).headOid;
+      } catch {
+        head = null;
+      }
+    }
+    return { target: null, plan: null, standing: null, ownTarget: false, repoState, status, head };
   }
   let standing = await r.standing(path, target.ref);
   const plan = mergePlanFor(target, standing);

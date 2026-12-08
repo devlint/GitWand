@@ -11,10 +11,14 @@ export type PushStanding =
   | { kind: "behind"; behind: number } // remote has commits, nothing local: no Push
   | { kind: "diverged"; ahead: number; behind: number };
 
-/** With `pushRemote` set (fork / triangular), only `aheadPush` counts and `behind` is ignored. */
+/**
+ * With `pushRemote` set (fork / triangular, or pushed there with no upstream at all), only
+ * `aheadPush` counts and `behind` is ignored: `@{push}` resolves, so a plain push knows
+ * where to go. With neither an upstream nor a push remote, whether a remote branch exists.
+ */
 export function pushStanding(s: GitStatus): PushStanding {
-  if (s.remote === null) return s.remoteBranchExists ? { kind: "untracked" } : { kind: "unpublished" };
   const triangular = s.pushRemote !== null;
+  if (s.remote === null && !triangular) return s.remoteBranchExists ? { kind: "untracked" } : { kind: "unpublished" };
   const ahead = triangular ? s.aheadPush : s.ahead;
   const behind = triangular ? 0 : s.behind;
   if (ahead > 0 && behind > 0) return { kind: "diverged", ahead, behind };
@@ -26,4 +30,9 @@ export function pushStanding(s: GitStatus): PushStanding {
 /** A push has to set the upstream. */
 export function needsUpstream(p: PushStanding): boolean {
   return p.kind === "unpublished" || p.kind === "untracked";
+}
+
+/** The task has commits its remote branch lacks, or no remote branch it pushes to at all. */
+export function hasUnpushed(p: PushStanding): boolean {
+  return p.kind === "ahead" || p.kind === "diverged" || p.kind === "unpublished" || p.kind === "untracked";
 }

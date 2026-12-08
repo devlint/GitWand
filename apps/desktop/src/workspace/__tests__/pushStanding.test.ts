@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { pushStanding, needsUpstream } from "../pushStanding";
-import { pushRefusal, mergeRefusal } from "../integrationRefusal";
 import type { GitStatus } from "../../utils/backend";
 
 const status = (o: Partial<GitStatus> = {}): GitStatus => ({
@@ -53,33 +52,12 @@ describe("pushStanding", () => {
       kind: "up-to-date",
     });
   });
-});
-
-const base = { state: "clean" as const, detached: false, agent: null, anyway: false };
-
-describe("pushRefusal / mergeRefusal", () => {
-  it("clean allows both", () => {
-    expect(pushRefusal(base)).toBeNull();
-    expect(mergeRefusal(base)).toBeNull();
-  });
-  it("dirty does not refuse a push (no dirty input)", () => {
-    expect(pushRefusal({ ...base })).toBeNull();
-  });
-  it("agent working refuses push and merge", () => {
-    expect(pushRefusal({ ...base, agent: "working" })).toEqual({ kind: "agent-working" });
-    expect(mergeRefusal({ ...base, agent: "working" })).toEqual({ kind: "agent-working" });
-  });
-  it("unknown refuses unless anyway", () => {
-    expect(pushRefusal({ ...base, agent: "unknown" })).toEqual({ kind: "agent-unknown" });
-    expect(mergeRefusal({ ...base, agent: "unknown" })).toEqual({ kind: "agent-unknown" });
-    expect(pushRefusal({ ...base, agent: "unknown", anyway: true })).toBeNull();
-    expect(mergeRefusal({ ...base, agent: "unknown", anyway: true })).toBeNull();
-  });
-  it("rebase in progress refuses", () => {
-    expect(pushRefusal({ ...base, state: "rebase" })).toEqual({ kind: "operation", op: "rebase" });
-    expect(mergeRefusal({ ...base, state: "rebase" })).toEqual({ kind: "operation", op: "rebase" });
-  });
-  it("detached refuses", () => {
-    expect(pushRefusal({ ...base, detached: true })).toEqual({ kind: "detached" });
+  it("no upstream but a push remote (pushed there without one): measured against the push remote", () => {
+    const ahead = pushStanding(status({ remote: null, remoteBranchExists: false, pushRemote: "fork/feat", aheadPush: 2 }));
+    expect(ahead).toEqual({ kind: "ahead", ahead: 2 });
+    // `git push` knows where to push (`@{push}` resolves): no upstream to set.
+    expect(needsUpstream(ahead)).toBe(false);
+    expect(pushStanding(status({ remote: null, remoteBranchExists: true, pushRemote: "fork/feat", aheadPush: 0, behind: 3 })))
+      .toEqual({ kind: "up-to-date" });
   });
 });

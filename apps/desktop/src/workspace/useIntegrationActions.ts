@@ -8,15 +8,19 @@
 // progress, detached HEAD) and merge blocks are the caller's, decided before calling.
 
 import { ref, type Ref } from "vue";
-import { getGitStatus, gitFetch, gitPush, type GitStatus } from "../utils/backend";
+import { getGitStatus, gitExec, gitFetch, gitPush, type GitStatus } from "../utils/backend";
 import { gitAheadBehind } from "../utils/backend-integration";
 import { ghBranchPr, ghCreatePr, ghForkInfo, ghMergePr, ghPrDetail, ghPrReady } from "../utils/backend-pr";
-import { needsUpstream, pushStanding } from "./pushStanding";
+import { hasUnpushed, needsUpstream, pushStanding } from "./pushStanding";
 
 export type MergeMethod = "merge" | "squash" | "rebase";
 
 export interface IntegrationActionDeps {
   readStatus(cwd: string): Promise<GitStatus>;
+  /** The oid of HEAD (throws when unborn). */
+  readHead(cwd: string): Promise<string>;
+  /** The branch's configured push remote (`branch.<b>.pushRemote`, else `remote.pushDefault`), null for none. */
+  pushRemoteOf(cwd: string, branch: string): Promise<string | null>;
   /** The remote of the branch's upstream (`branch.<b>.remote`), null for none or ".". */
   upstreamRemote(cwd: string, branch: string): Promise<string | null>;
   fetch(cwd: string, remote: string): Promise<{ success: boolean; message: string }>;
@@ -41,7 +45,10 @@ export interface IntegrationActionDeps {
 
 export type ActionOutcome =
   | { kind: "done" }
-  | { kind: "stopped"; reason: "diverged" | "up-to-date" | "pr-exists" | "head-moved" | "state-changed" }
+  | {
+      kind: "stopped";
+      reason: "diverged" | "up-to-date" | "push-remote" | "pr-exists" | "head-moved" | "state-changed" | "unpushed";
+    }
   | { kind: "failed"; message: string };
 
 export type ActionKind = "push" | "create" | "ready" | "merge";
@@ -98,6 +105,8 @@ export function createIntegrationActions(
   }
   const d: IntegrationActionDeps = {
     readStatus: (cwd) => (live(), deps.readStatus(cwd)),
+    readHead: (cwd) => (live(), deps.readHead(cwd)),
+    pushRemoteOf: (cwd, b) => (live(), deps.pushRemoteOf(cwd, b)),
     upstreamRemote: (cwd, b) => (live(), deps.upstreamRemote(cwd, b)),
     fetch: (cwd, r) => (live(), deps.fetch(cwd, r)),
     push: (cwd, up) => (live(), deps.push(cwd, up)),
@@ -125,16 +134,24 @@ export function createIntegrationActions(
 
   /**
    * Fetch the remote the push is measured against, re-read, stop on behind / diverged
-   * (or nothing to push), else push. That remote is the push remote's on a triangular
-   * setup (only `aheadPush` counts there), else the upstream's; with no upstream but a
-   * same-named remote branch, origin (where a publish pushes). An unpublished branch
-   * fetches nothing.
+   * (or nothing to push), else push. That remote is the push remote on a triangular
+   * setup or when `@{push}` resolves with no upstream (only `aheadPush` counts there:
+   * the configured one, else the upstream's, else origin), else the upstream's; with no
+   * upstream but a same-named remote branch, origin. An unpublished branch fetches nothing.
+   *
+   * A push that has to set the upstream publishes to origin (`gitPush`'s publish): when the
+   * branch's configured push remote is another one, it stops instead (`push-remote`, push
+   * from a terminal) rather than publish where the user does not push.
    */
   function push(): Promise<ActionOutcome> {
     return run("push", async () => {
       const cwd = taskPath();
       let status = await d.readStatus(cwd);
-      const remote = await fetchRemoteFor(cwd, status);
+      const configured = await d.pushRemoteOf(cwd, status.branch);
+      if (needsUpstream(pushStanding(status)) && configured !== null && configured !== "origin") {
+        return { kind: "stopped", reason: "push-remote" };
+      }
+      const remote = await fetchRemoteFor(cwd, status, configured);
       if (remote) {
         const fetched = await d.fetch(cwd, remote);
         if (!fetched.success) {
@@ -154,10 +171,10 @@ export function createIntegrationActions(
     });
   }
 
-  async function fetchRemoteFor(cwd: string, status: GitStatus): Promise<string | null> {
-    // `@{push}` as a short name, `<remote>/<branch>` (a remote name with a `/` is not supported).
-    if (status.pushRemote) return status.pushRemote.split("/")[0] || null;
+  async function fetchRemoteFor(cwd: string, status: GitStatus, configured: string | null): Promise<string | null> {
     const upstream = await d.upstreamRemote(cwd, status.branch);
+    // `@{push}` is `<remote>/<branch>`: the remote is named by the config, not cut from it.
+    if (status.pushRemote) return configured ?? upstream ?? "origin";
     if (upstream) return upstream;
     return status.remote === null && status.remoteBranchExists ? "origin" : null;
   }
@@ -186,9 +203,18 @@ export function createIntegrationActions(
     });
   }
 
-  /** Re-read the PR: no longer open (or back to draft) or a new head stops; else merge pinned to the shown head. */
+  /**
+   * Re-read the task, then the PR. Local commits not pushed (`unpushed`) or a task HEAD
+   * that is no longer the shown head (`state-changed`) stop: the PR would not hold the
+   * task's work. Then a PR no longer open (or back to draft) or with a new head stops;
+   * else merge pinned to the shown head.
+   */
   function merge(i: MergeInput): Promise<ActionOutcome> {
     return run("merge", async () => {
+      const task = taskPath();
+      const status = await d.readStatus(task);
+      if (hasUnpushed(pushStanding(status))) return { kind: "stopped", reason: "unpushed" };
+      if ((await d.readHead(task)) !== i.shownHead) return { kind: "stopped", reason: "state-changed" };
       const cwd = repoPath();
       const pr = await d.detail(cwd, i.number);
       // `gh` says OPEN, the REST path open.
@@ -210,6 +236,20 @@ export function createIntegrationActions(
 export function backendIntegrationActionDeps(): IntegrationActionDeps {
   return {
     readStatus: (cwd) => getGitStatus(cwd),
+    readHead: async (cwd) => {
+      const r = await gitExec(cwd, ["rev-parse", "--verify", "-q", "HEAD"]);
+      const oid = r.stdout.trim();
+      if (r.exitCode !== 0 || !oid) throw new Error(r.stderr.trim() || "HEAD is not readable");
+      return oid;
+    },
+    pushRemoteOf: async (cwd, branch) => {
+      for (const key of [`branch.${branch}.pushRemote`, "remote.pushDefault"]) {
+        const r = await gitExec(cwd, ["config", "--get", key]);
+        const name = r.exitCode === 0 ? r.stdout.trim() : "";
+        if (name) return name;
+      }
+      return null;
+    },
     upstreamRemote: async (cwd, branch) => (await gitAheadBehind(cwd, branch)).remote,
     fetch: (cwd, remote) => gitFetch(cwd, undefined, remote),
     push: (cwd, setUpstream) => gitPush(cwd, setUpstream),

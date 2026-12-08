@@ -83,6 +83,7 @@ describe("IntegrationMerge", () => {
   it("each block shows its sentence and no Merge", async () => {
     const cases: Array<[MergeBlock, string]> = [
       [{ kind: "unpushed" }, tw("integration.block.unpushed")],
+      [{ kind: "pr-ahead" }, tw("integration.block.prAhead")],
       [{ kind: "ci-failing" }, tw("integration.block.ciFailing")],
       [{ kind: "ci-running" }, tw("integration.block.ciRunning")],
       [{ kind: "conflicts" }, tw("integration.block.conflicts", "main")],

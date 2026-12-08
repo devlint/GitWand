@@ -15,7 +15,7 @@ import { mergeConfirmMessage } from "../prDraft";
 import { tw } from "../../utils/workspaceStrings";
 
 const STATUS = {
-  branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true,
+  branch: "feat", remote: "origin/feat" as string | null, pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true,
   staged: [], unstaged: [], untracked: [], conflicted: [],
 };
 
@@ -147,6 +147,59 @@ describe("useIntegrationFlow — merge", () => {
     expect(t.flow.mergeError.value).toBe("");
   });
 
+  it("a target branch other than the PR's base: the confirmation names the PR's base", async () => {
+    const t = setup();
+    t.snap.value = {
+      ...snapshot(),
+      target: { ref: "feat/x", source: "stack-parent" },
+      plan: { ref: "feat/x", fetchRemote: null },
+      standing: { ...snapshot().standing!, localBranch: true, remote: null },
+    };
+    expect(t.flow.mismatch.value).toEqual({ prBase: "main", target: "feat/x" });
+    await t.flow.onMerge(false);
+    expect(t.deps.ask).toHaveBeenCalledWith(mergeConfirmMessage({ number: 412, base: "main", method: "merge" }));
+    expect((t.deps.ask as ReturnType<typeof vi.fn>).mock.calls[0][0].message).toContain("main");
+    expect((t.deps.ask as ReturnType<typeof vi.fn>).mock.calls[0][0].message).not.toContain("feat/x");
+  });
+
+  it("the mismatch compares the task's exact base: origin/release/1.0 against a PR on release/2.0", () => {
+    const t = setup();
+    t.standing.value = { ...OPEN, base: "release/2.0" } as PrStanding;
+    t.snap.value = { ...snapshot(), target: { ref: "origin/release/1.0", source: "upstream" }, plan: { ref: "origin/release/1.0", fetchRemote: "origin" } };
+    expect(t.flow.mismatch.value).toEqual({ prBase: "release/2.0", target: "release/1.0" });
+    t.standing.value = { ...OPEN, base: "release/1.0" } as PrStanding;
+    expect(t.flow.mismatch.value).toBeNull();
+  });
+
+  it("local commits not pushed block the merge even without a target (no standing)", () => {
+    const t = setup();
+    t.snap.value = { ...snapshot({ ahead: 2 }), target: null, plan: null, standing: null, head: "h" };
+    expect(t.flow.block.value).toEqual({ kind: "unpushed" });
+    t.snap.value = { ...snapshot({ remote: null, remoteBranchExists: false }), target: null, plan: null, standing: null, head: "h" };
+    expect(t.flow.block.value).toEqual({ kind: "unpushed" });
+  });
+
+  it("without a target the snapshot's HEAD is compared with the PR's", () => {
+    const t = setup();
+    t.snap.value = { ...snapshot(), target: null, plan: null, standing: null, head: "other" };
+    expect(t.flow.block.value).toEqual({ kind: "pr-ahead" });
+    t.snap.value = { ...snapshot(), target: null, plan: null, standing: null, head: "h" };
+    expect(t.flow.block.value).toBeNull();
+  });
+
+  it("the PR ahead of a pushed task is pr-ahead, not unpushed", () => {
+    const t = setup();
+    t.standing.value = { ...OPEN, headOid: "theirs", merge: { ...(OPEN as { merge: object }).merge, headSha: "theirs" } } as PrStanding;
+    expect(t.flow.block.value).toEqual({ kind: "pr-ahead" });
+  });
+
+  it("a merge stopped on unpushed commits says to push first", async () => {
+    const t = setup();
+    t.actions.merge.mockResolvedValue({ kind: "stopped", reason: "unpushed" });
+    await t.flow.onMerge(false);
+    expect(t.flow.mergeError.value).toBe(tw("integration.block.unpushed"));
+  });
+
   it("the mismatch names the target's branch, not its remote-tracking ref", () => {
     const t = setup();
     t.snap.value = { ...snapshot(), target: { ref: "origin/feat/x", source: "created-from" }, plan: { ref: "origin/feat/x", fetchRemote: "origin" } };
@@ -189,6 +242,22 @@ describe("useIntegrationFlow — push", () => {
     t.snap.value = snapshot({ ahead: 1, behind: 2 });
     await nextTick();
     expect(t.flow.publishError.value).toBe("");
+  });
+
+  it("uncommitted changes do not refuse a push: it runs", async () => {
+    const t = setup();
+    t.snap.value = snapshot({ ahead: 1, unstaged: [{ path: "a", status: "modified" }], staged: [{ path: "b", status: "added" }] } as never);
+    await t.flow.onPush(false);
+    expect(t.flow.pushRefused.value).toBeNull();
+    expect(t.actions.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("a first push stopped on another push remote says to push from a terminal", async () => {
+    const t = setup();
+    t.snap.value = snapshot({ remote: null, remoteBranchExists: false, ahead: 1 });
+    t.actions.push.mockResolvedValueOnce({ kind: "stopped", reason: "push-remote" });
+    await t.flow.onPush(false);
+    expect(t.flow.publishError.value).toBe(tw("integration.stopped.pushRemote"));
   });
 
   it("a disposed action says nothing and refreshes nothing", async () => {
@@ -257,7 +326,8 @@ describe("useIntegrationFlow — the form", () => {
     await settle();
     await t.flow.onGenerate();
     expect(t.deps.ask).not.toHaveBeenCalled();
-    expect(t.deps.generate).toHaveBeenCalledWith("/task", "feat", "origin/main", "/repo");
+    // Read in the repository (worktrees share its refs): its AI template and language apply.
+    expect(t.deps.generate).toHaveBeenCalledWith("/repo", "feat", "origin/main");
     expect(t.flow.form.value).toEqual(expect.objectContaining({ title: "Gen title", body: "Gen body", edited: true }));
     await t.flow.onGenerate();
     expect(t.deps.ask).toHaveBeenCalledTimes(1);

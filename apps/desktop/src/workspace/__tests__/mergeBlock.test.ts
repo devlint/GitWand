@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { mergeBlock, baseMismatch } from "../mergeBlock";
 import type { PrStanding, MergeFacts } from "../usePrStanding";
+import type { PushStanding } from "../pushStanding";
 import type { TaskTarget } from "../../utils/backend-task-changes";
 
 type Pr = Extract<PrStanding, { kind: "pr" }>;
 const OID = "a".repeat(40);
+const OTHER = "b".repeat(40);
 const cleanMerge: MergeFacts = { headSha: OID, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true };
 function pr(over: Partial<Pr> = {}): Pr {
   return {
@@ -13,51 +15,98 @@ function pr(over: Partial<Pr> = {}): Pr {
   };
 }
 const merge = (o: Partial<MergeFacts>): MergeFacts => ({ ...cleanMerge, ...o });
+const PUSHED: PushStanding = { kind: "up-to-date" };
+/** The task at the PR's head, pushed. */
+const AT = { head: OID, push: PUSHED };
 
 describe("mergeBlock", () => {
-  it("is null when nothing blocks", () => expect(mergeBlock(pr(), OID)).toBeNull());
-  it("unpushed when the local head differs", () => expect(mergeBlock(pr(), "b".repeat(40))).toEqual({ kind: "unpushed" }));
-  it("a null local head does not count as unpushed", () => expect(mergeBlock(pr(), null)).toBeNull());
-  it("ci-failing", () => expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 } }), OID)).toEqual({ kind: "ci-failing" }));
-  it("ci-running", () => expect(mergeBlock(pr({ ci: { kind: "running", running: 1, passing: 0 } }), OID)).toEqual({ kind: "ci-running" }));
-  it("ci none does not block", () => expect(mergeBlock(pr({ ci: { kind: "none" } }), OID)).toBeNull());
-  it("ci null (not read) does not block", () => expect(mergeBlock(pr({ ci: null }), OID)).toBeNull());
-  it("conflicts from mergeable", () => expect(mergeBlock(pr({ merge: merge({ mergeable: "CONFLICTING" }) }), OID)).toEqual({ kind: "conflicts" }));
-  it("conflicts from DIRTY", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "DIRTY" }) }), OID)).toEqual({ kind: "conflicts" }));
-  it("github-blocked", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BLOCKED" }) }), OID)).toEqual({ kind: "github-blocked" }));
-  it("behind-base", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BEHIND" }) }), OID)).toEqual({ kind: "behind-base" }));
-  it("no-permission", () => expect(mergeBlock(pr({ merge: merge({ canMerge: false }) }), OID)).toEqual({ kind: "no-permission" }));
-  it("canMerge null does not block", () => expect(mergeBlock(pr({ merge: merge({ canMerge: null }) }), OID)).toBeNull());
-  it("unknown when merge facts are not read", () => expect(mergeBlock(pr({ merge: null }), OID)).toEqual({ kind: "unknown" }));
+  it("is null when nothing blocks", () => expect(mergeBlock(pr(), AT)).toBeNull());
+  it("unpushed when the push standing has local commits or no remote branch", () => {
+    for (const push of [
+      { kind: "ahead", ahead: 1 },
+      { kind: "diverged", ahead: 1, behind: 2 },
+      { kind: "unpublished" },
+      { kind: "untracked" },
+    ] as PushStanding[]) {
+      expect(mergeBlock(pr(), { head: OID, push })).toEqual({ kind: "unpushed" });
+      // Without a target the head may be unknown: the push standing alone decides.
+      expect(mergeBlock(pr(), { head: null, push })).toEqual({ kind: "unpushed" });
+    }
+  });
+  it("pr-ahead when the head differs and nothing is unpushed (the PR has commits the task lacks)", () => {
+    expect(mergeBlock(pr(), { head: OTHER, push: PUSHED })).toEqual({ kind: "pr-ahead" });
+    expect(mergeBlock(pr(), { head: OTHER, push: { kind: "behind", behind: 1 } })).toEqual({ kind: "pr-ahead" });
+  });
+  it("unpushed beats pr-ahead", () =>
+    expect(mergeBlock(pr(), { head: OTHER, push: { kind: "ahead", ahead: 1 } })).toEqual({ kind: "unpushed" }));
+  it("a null local head with nothing unpushed does not block", () =>
+    expect(mergeBlock(pr(), { head: null, push: PUSHED })).toBeNull());
+  it("the push standing not read yet: unknown", () =>
+    expect(mergeBlock(pr(), { head: OID, push: null })).toEqual({ kind: "unknown" }));
+  it("ci-failing", () => expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 } }), AT)).toEqual({ kind: "ci-failing" }));
+  it("ci-running", () => expect(mergeBlock(pr({ ci: { kind: "running", running: 1, passing: 0 } }), AT)).toEqual({ kind: "ci-running" }));
+  it("ci none does not block", () => expect(mergeBlock(pr({ ci: { kind: "none" } }), AT)).toBeNull());
+  it("ci null (not read) does not block", () => expect(mergeBlock(pr({ ci: null }), AT)).toBeNull());
+  it("conflicts from mergeable", () => expect(mergeBlock(pr({ merge: merge({ mergeable: "CONFLICTING" }) }), AT)).toEqual({ kind: "conflicts" }));
+  it("conflicts from DIRTY", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "DIRTY" }) }), AT)).toEqual({ kind: "conflicts" }));
+  it("github-blocked", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BLOCKED" }) }), AT)).toEqual({ kind: "github-blocked" }));
+  it("behind-base", () => expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BEHIND" }) }), AT)).toEqual({ kind: "behind-base" }));
+  it("no-permission", () => expect(mergeBlock(pr({ merge: merge({ canMerge: false }) }), AT)).toEqual({ kind: "no-permission" }));
+  it("canMerge null does not block", () => expect(mergeBlock(pr({ merge: merge({ canMerge: null }) }), AT)).toBeNull());
+  it("unknown when merge facts are not read", () => expect(mergeBlock(pr({ merge: null }), AT)).toEqual({ kind: "unknown" }));
+  it("unknown when the merge facts were read for another head", () =>
+    expect(mergeBlock(pr({ merge: merge({ headSha: OTHER }) }), AT)).toEqual({ kind: "unknown" }));
   it("only for an open PR", () => {
-    for (const state of ["draft", "closed", "merged"] as const) expect(mergeBlock(pr({ state, merge: null }), "b".repeat(40))).toBeNull();
+    for (const state of ["draft", "closed", "merged"] as const) {
+      expect(mergeBlock(pr({ state, merge: null }), { head: OTHER, push: { kind: "ahead", ahead: 1 } })).toBeNull();
+    }
   });
   it("unpushed beats ci-failing", () =>
-    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 } }), "b".repeat(40))).toEqual({ kind: "unpushed" }));
-  it("ci-failing beats ci-running is moot; failing beats conflicts", () =>
-    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 }, merge: merge({ mergeable: "CONFLICTING" }) }), OID)).toEqual({ kind: "ci-failing" }));
+    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 } }), { head: OTHER, push: { kind: "ahead", ahead: 1 } }))
+      .toEqual({ kind: "unpushed" }));
+  it("ci-failing beats conflicts", () =>
+    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 }, merge: merge({ mergeable: "CONFLICTING" }) }), AT)).toEqual({ kind: "ci-failing" }));
+  it("ci-running beats conflicts", () =>
+    expect(mergeBlock(pr({ ci: { kind: "running", running: 1, passing: 0 }, merge: merge({ mergeable: "CONFLICTING" }) }), AT)).toEqual({ kind: "ci-running" }));
   it("conflicts beat github-blocked, which beats behind, which beats no-permission, which beats unknown", () => {
-    expect(mergeBlock(pr({ merge: merge({ mergeable: "CONFLICTING", mergeStateStatus: "BLOCKED" }) }), OID)).toEqual({ kind: "conflicts" });
-    expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BLOCKED", canMerge: false }) }), OID)).toEqual({ kind: "github-blocked" });
-    expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BEHIND", canMerge: false }) }), OID)).toEqual({ kind: "behind-base" });
+    expect(mergeBlock(pr({ merge: merge({ mergeable: "CONFLICTING", mergeStateStatus: "BLOCKED" }) }), AT)).toEqual({ kind: "conflicts" });
+    expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BLOCKED", canMerge: false }) }), AT)).toEqual({ kind: "github-blocked" });
+    expect(mergeBlock(pr({ merge: merge({ mergeStateStatus: "BEHIND", canMerge: false }) }), AT)).toEqual({ kind: "behind-base" });
   });
-  it("base mismatch warns but does not block", () => {
+  it("a PR whose base is not the target still merges (the mismatch is only a warning)", () => {
     const target: TaskTarget = { ref: "feat/x", source: "stack-parent" };
-    expect(baseMismatch("main", target)).toBe(true);
-    expect(mergeBlock(pr({ base: "main" }), OID)).toBeNull();
+    const p = pr({ base: "main" });
+    expect(baseMismatch(p.base, target, "feat/x")).toBe(true);
+    expect(mergeBlock(p, AT)).toBeNull();
   });
 });
 
 describe("baseMismatch", () => {
   const t = (ref: string, source: TaskTarget["source"]): TaskTarget => ({ ref, source });
-  it("origin/main matches main", () => expect(baseMismatch("main", t("origin/main", "default-branch"))).toBe(false));
-  it("a local branch matches itself", () => expect(baseMismatch("feat/x", t("feat/x", "stack-parent"))).toBe(false));
-  it("a stack-parent target is compared by branch name", () => {
-    expect(baseMismatch("feat/x", t("feat/x", "stack-parent"))).toBe(false);
-    expect(baseMismatch("x", t("feat/x", "stack-parent"))).toBe(true);
+  it("a null target never warns", () => expect(baseMismatch("main", null, null)).toBe(false));
+
+  describe("the task's base known (prBaseOf): compared exactly", () => {
+    it("origin/main's base main matches", () => expect(baseMismatch("main", t("origin/main", "default-branch"), "main")).toBe(false));
+    it("origin/release/1.0 vs release/2.0 mismatches", () =>
+      expect(baseMismatch("release/2.0", t("origin/release/1.0", "upstream"), "release/1.0")).toBe(true));
+    it("origin/release/1.0 vs release/1.0 matches", () =>
+      expect(baseMismatch("release/1.0", t("origin/release/1.0", "upstream"), "release/1.0")).toBe(false));
+    it("a local feat/x is not read as remote feat (base x mismatches)", () =>
+      expect(baseMismatch("x", t("feat/x", "created-from"), "feat/x")).toBe(true));
+    it("different branches mismatch", () => expect(baseMismatch("develop", t("origin/main", "default-branch"), "main")).toBe(true));
   });
-  it("feat/x vs main mismatches", () => expect(baseMismatch("main", t("feat/x", "created-from"))).toBe(true));
-  it("upstream/release/1.0 matches release/1.0", () => expect(baseMismatch("release/1.0", t("upstream/release/1.0", "upstream"))).toBe(false));
-  it("a null target never warns", () => expect(baseMismatch("main", null)).toBe(false));
-  it("different branches mismatch", () => expect(baseMismatch("develop", t("origin/main", "default-branch"))).toBe(true));
+
+  describe("unknown base: the remote guessed from the first segment", () => {
+    it("origin/main matches main", () => expect(baseMismatch("main", t("origin/main", "default-branch"), null)).toBe(false));
+    it("a local branch matches itself", () => expect(baseMismatch("feat/x", t("feat/x", "stack-parent"), null)).toBe(false));
+    it("a stack-parent target is compared by branch name", () => {
+      expect(baseMismatch("feat/x", t("feat/x", "stack-parent"), null)).toBe(false);
+      expect(baseMismatch("x", t("feat/x", "stack-parent"), null)).toBe(true);
+    });
+    it("feat/x vs main mismatches", () => expect(baseMismatch("main", t("feat/x", "created-from"), null)).toBe(true));
+    it("upstream/release/1.0 matches release/1.0", () =>
+      expect(baseMismatch("release/1.0", t("upstream/release/1.0", "upstream"), null)).toBe(false));
+    it("origin/release/1.0 vs release/2.0 mismatches", () =>
+      expect(baseMismatch("release/2.0", t("origin/release/1.0", "upstream"), null)).toBe(true));
+  });
 });
