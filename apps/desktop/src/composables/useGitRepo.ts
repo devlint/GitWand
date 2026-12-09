@@ -110,10 +110,12 @@ export interface RepoFileEntry {
 export interface GitRepoOptions {
   confirm?: ConfirmFn;
   /**
-   * A read-only instance beside a workspace task (v4 Git Tree pane): the
-   * classic monorepo scope is ignored (no pathspec, no watch), no force-push
-   * divergence probe runs and no gitwand:fpp:* key is read or written, and
-   * `openRepo` does not fetch. Default false.
+   * An instance beside a workspace task (v4 Git Tree pane). It ONLY skips the
+   * fetch on open, the classic monorepo scope (no pathspec, no watch) and the
+   * force-push divergence probe/preference (no gitwand:fpp:* key read or
+   * written). It does NOT disable mutating operations: commit, push, pull,
+   * fetch, stage... stay callable; the caller must not expose them. Default
+   * false.
    */
   readOnly?: boolean;
 }
@@ -360,7 +362,10 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
    *  loads, the previous one's are still shown (#301 files lines by it). */
   const commitDiffsHash = ref<string | null>(null);
   /** The one way to set the commit diffs: the diffs and the commit they
-   *  belong to move together, and only for the commit still selected. */
+   *  belong to move together, and only for the commit still selected.
+   *  The workspace pane's `clearSelectedCommit` (src/workspace/useTreePaneRepo.ts)
+   *  writes the same three refs by hand (kept out of the main chunk for its
+   *  budget) and must follow if this grows a field. */
   function setCommitDiffs(hash: string | null, diffs: GitDiff[]) {
     if (hash !== null && selectedCommitHash.value !== hash) return;
     commitDiffs.value = diffs;
