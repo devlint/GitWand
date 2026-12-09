@@ -25,4 +25,18 @@ describe("prPaneSignal", () => {
     expect(b).toHaveBeenCalledTimes(1);
     offB();
   });
+  it("a listener unsubscribing during dispatch does not stop the others", () => {
+    const calls: string[] = [];
+    let offFirst = () => {};
+    offFirst = onPrChanged(() => {
+      calls.push("first");
+      offFirst();
+    });
+    const offSecond = onPrChanged(() => calls.push("second"));
+    notifyPrChanged("/t/a");
+    expect(calls).toEqual(["first", "second"]);
+    notifyPrChanged("/t/a");
+    expect(calls).toEqual(["first", "second", "second"]);
+    offSecond();
+  });
 });

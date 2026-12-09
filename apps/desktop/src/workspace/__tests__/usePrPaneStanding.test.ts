@@ -127,4 +127,46 @@ describe("usePrPaneStanding", () => {
     await flush();
     expect(branchPr.mock.calls.length).toBe(n);
   });
+  it("drops a stale local read when the task path changes mid-read", async () => {
+    const shown = ref(true);
+    let path = "/t/a";
+    const gates = new Map<string, (branch: string) => void>();
+    const branchPr = vi.fn(async (_c: string, _b: string, state: string) => (state === "open" ? PR : null) as never);
+    const p = usePrPaneStanding({ taskPath: () => path, repoPath: () => "/repo", branch: () => "fallback", shown }, {
+      isGithub: async () => true,
+      branchPr: branchPr as never,
+      checks: (async () => []) as never,
+      detail: (async () => DETAIL) as never,
+      status: (c: string) => new Promise<GitStatus>((res) => gates.set(c, (branch) => res({ branch } as unknown as GitStatus))),
+      headOid: async () => "abc",
+      published: async () => true,
+    });
+    // The first read (task a) is still pending when the task changes.
+    path = "/t/b";
+    const second = p.refresh();
+    gates.get("/t/b")!("task/b");
+    await second;
+    gates.get("/t/a")!("task/a"); // the late answer of the previous task
+    await flush();
+    expect(branchPr.mock.calls.map((c) => c[1])).toEqual(["task/b"]);
+    p.stop();
+  });
+
+  it("shown off then on: nothing while off, one fresh local read and lookup when back on", async () => {
+    const d = repo();
+    const { p, shown, branchPr } = setup(d);
+    await flush();
+    shown.value = false;
+    const n = branchPr.mock.calls.length;
+    await p.refresh();
+    notifyPrChanged(d);
+    await flush();
+    expect(branchPr.mock.calls.length).toBe(n);
+    git(d, "switch", "-q", "-c", "task/c");
+    shown.value = true;
+    await flush();
+    expect(branchPr.mock.calls.length).toBe(n + 1);
+    expect(branchPr.mock.calls[n][1]).toBe("task/c");
+    p.stop();
+  });
 });
