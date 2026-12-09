@@ -33,6 +33,28 @@ describe("agentWorkText", () => {
     expect(t).not.toContain("AKI");
   });
 
+  it("secretsFixText keeps the given order", () => {
+    expect(
+      secretsFixText([
+        { file: "z.ts", line: 9, patternId: "p2" },
+        { file: "a.ts", line: 1, patternId: "p1" },
+      ]),
+    ).toBe(
+      [
+        "The secrets scan found secrets in the staged changes:",
+        "- z.ts:9 (p2)",
+        "- a.ts:1 (p1)",
+        "Remove each secret from the code (read it from the environment or a secrets store instead), unstage nothing else, and do not commit.",
+      ].join("\n"),
+    );
+  });
+
+  it("ciFailureText with no failed check is the header and the instruction", () => {
+    expect(ciFailureText({ number: 3, branch: "b", failed: [] })).toBe(
+      "CI is failing on PR #3 (b):\nRead the failure logs (`gh run view --log-failed`, or the links above), fix the cause, and commit. Do not push.",
+    );
+  });
+
   it("openPrText, ready and draft", () => {
     expect(openPrText({ branch: "task/x", base: "main", draft: false })).toBe(
       "Open a pull request for branch task/x into main: push the branch first if needed, use the repository's pull request template if it has one, and write the title and body from the branch's commits. Use `gh pr create`.",

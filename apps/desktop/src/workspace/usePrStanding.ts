@@ -49,8 +49,7 @@ export function ciRollup(checks: readonly CICheck[]): CiRollup {
     if (isCheckFailing(c)) {
       failing++;
       failed.push({ name: c.name, conclusion: c.conclusion || c.state, url: c.detailsUrl });
-    }
-    else if (isCheckPending(c)) running++;
+    } else if (isCheckPending(c)) running++;
     else if ((c.conclusion || c.state || "").toUpperCase() === "SUCCESS") passing++;
   }
   if (failing + running + passing === 0) return { kind: "none" };
