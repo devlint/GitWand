@@ -253,11 +253,15 @@ const BUDGETS = {
   //   2026-12-09 (v4 slice 13, Git Tree pane) 5253 KB — the pane, its wiring in
   //   WorkspaceBody and its strings, all lazy; measured 5252, approved by the
   //   maintainer.
+  //   2026-12-09 (v4 slice 14, the task's pull request in the pane) 5266 KB —
+  //   the PR view, its standing and panel instance, and their wiring in
+  //   WorkspaceBody, all lazy; measured 5263, approved by the maintainer
+  //   (2026-12-09).
   //
-  // Kept at 5253. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5266. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_253,
+  total_max_kb: 5_266,
 };
 
 if (!safeStatDir(DIST)) {
