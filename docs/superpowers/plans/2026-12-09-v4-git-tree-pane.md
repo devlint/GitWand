@@ -4,6 +4,8 @@
 
 **Goal:** A read-only Git Tree (v3's `CommitGraph`) in a resizable pane to the right of the selected task, toggled from the rail's upper group and the palette, fed by one `useGitRepo` instance on the task's worktree.
 
+> Note (2026-12-09): the `useGitRepo` options changed during the slice to fit the main-chunk budget. The shipped API is `useGitRepo({ confirm?, readOnly? })`: no `ignoreScope`, `forcePushProbe`, `initialBranchFilter` or `openRepo(path, { fetch })` (the test bullets and snippets below that name them describe the first draft); the pane sets `logBranchFilter = "current"` itself before any load, and `clearSelectedCommit` lives in `src/workspace/useTreePaneRepo.ts`.
+
 **Architecture:** Four optional, inert-by-default additions to v3 code (`useGitRepo` options, `CommitGraph.readOnly`); new workspace modules for the per-task open state, the pane width, the pane's repository instance and the pane component; wiring in `WorkspaceBody.vue` (grid, refresh triggers) and the rail/palette.
 
 **Tech Stack:** Vue 3 `<script setup>`, TypeScript, Vitest (node default, jsdom opt-in), Tauri 2 backend via `utils/backend.ts`.
@@ -50,15 +52,10 @@ All paths below are relative to `apps/desktop/` unless they start with `docs/`, 
 ```ts
 export interface GitRepoOptions {
   confirm?: ConfirmFn;            // existing
-  /** Ignore the classic monorepo scope (useWorkspaceScope): no pathspec, no watch. Default false. */
-  ignoreScope?: boolean;
-  /** Run the force-push divergence probe and store gitwand:fpp:* (v3). Default true. */
-  forcePushProbe?: boolean;
-  /** Initial logBranchFilter. Default "all". */
-  initialBranchFilter?: "all" | "current";
+  /** Beside a workspace task: no fetch on open, no classic monorepo scope, no force-push probe. Default false. */
+  readOnly?: boolean;
 }
-// openRepo gains an optional second argument; v3's calls are unchanged.
-openRepo(path: string, o?: { fetch?: boolean }): Promise<void>   // fetch defaults to true
+// openRepo is unchanged; the pane sets logBranchFilter = "current" itself before any load.
 ```
 
 - [ ] **Step 1: Write the failing tests** (backend mocked as in `useGitRepo-operation-action.test.ts`)
@@ -176,8 +173,8 @@ export function useTreePaneRepo(): {
   /** The live instance, or null when no pane is shown. */
   repo: Readonly<ShallowRef<ReturnType<typeof useGitRepo> | null>>;
   /** Point at a task's worktree (null: dispose). Creates the instance in its own effect scope with
-   *  { ignoreScope: true, forcePushProbe: false, initialBranchFilter: "current" } and
-   *  openRepo(path, { fetch: false }), then loads log, branches, stashes. */
+   *  { readOnly: true }, sets logBranchFilter = "current" and opens the path
+   *  (readOnly skips the fetch), then loads log, branches, stashes. */
   show(path: string | null): Promise<void>;
   /** Reload status, log (keeping depth), branches, stashes — no fetch. No-op when nothing is shown. */
   refresh(): Promise<void>;

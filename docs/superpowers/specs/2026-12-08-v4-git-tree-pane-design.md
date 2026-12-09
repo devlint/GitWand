@@ -110,15 +110,15 @@ fourteenth slice, weighed against an agent working in the worktree.
   shown for the selected task and pointed at that task's path; switching to another task
   with an open pane re-points it (fresh state, the other task's path); closing the last
   shown pane disposes it (effect scope). Opening sets the folder and loads log, branches,
-  stashes and status **without** `fetchRemote` — through a new optional option or entry
-  point on `useGitRepo` (e.g. `openRepo(path, { fetch: false })`), v3's call unchanged.
+  stashes and status **without** `fetchRemote` — through the
+  `readOnly` option of `useGitRepo`, v3's call unchanged.
 - **No v3 side effects** (my call, after the builder check): the pane's instance ignores the
   classic monorepo scope (`useWorkspaceScope`, a v3 singleton — not applied as a pathspec, not
   watched) and does not run the force-push divergence probe (no git spawn, no
-  `gitwand:fpp:*` write). Both through optional `useGitRepo` options, inert for v3.
+  `gitwand:fpp:*` write). Both through the single `readOnly` option of `useGitRepo`, inert for v3.
   `readOnly` also hides `CommitGraph`'s scope chip (its ✕ calls `clearScope()`, a write).
-- **Filter default**: the pane's instance starts with `logBranchFilter = "current"` (via the
-  existing setter before the first load, or an option); v3 keeps "all".
+- **Filter default**: the pane's instance starts with `logBranchFilter = "current"` (the pane sets
+  it itself before any load); v3 keeps "all".
 - **Feeding `CommitGraph`**: the props v3 passes from `useGitRepo` (`commits`,
   `selectedHash`, `currentBranch`, `branches`, `stashes`, `repoStats`, `hasMore`,
   `loadingMore`, filters, `cwd` = task path). Props that come from App-level features
@@ -164,3 +164,9 @@ fourteenth slice, weighed against an agent working in the worktree.
   "current" by default and "all"; a commit made in the task's terminal of a linked worktree appearing (live watcher on and off); no context
   menu, no checkout on double-click; no fetch on open (network log).
 - Tauri and Windows/Linux, as for the previous slices.
+
+> Note (2026-12-09): the API changed during the slice to fit the main-chunk budget. The
+> shipped one is `useGitRepo({ confirm?, readOnly? })` (no `ignoreScope`, `forcePushProbe`,
+> `initialBranchFilter` or `openRepo(path, { fetch })`); the pane sets
+> `logBranchFilter = "current"` itself before any load, and `clearSelectedCommit` lives in
+> `src/workspace/useTreePaneRepo.ts`.
