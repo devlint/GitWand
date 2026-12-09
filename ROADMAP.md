@@ -256,12 +256,12 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 **Thirteenth slice — the Git Tree in a split pane, read-only (2026-12-09, not published)**: the v3 Git Tree (`CommitGraph`) beside the selected task. Spec: `docs/superpowers/specs/2026-12-08-v4-git-tree-pane-design.md`; plan: `docs/superpowers/plans/2026-12-09-v4-git-tree-pane.md`.
 
 - **Pane**: toggled from the rail's upper "views" group and from the palette. One `useGitRepo` instance on the task's worktree, `readOnly`: no fetch on open, no classic monorepo scope, no force-push probe. The "current branch" filter is the default, with the existing filter available.
-- **Diffs**: one click on a commit opens its full diff in the pane, a multi-selection the combined diff; ✕ or `Esc` goes back to the graph at the same scroll. The WIP row leads to Files mode.
+- **Diffs**: one click on a commit opens its full diff in the pane, a multi-selection the combined diff; ✕ or `Esc` goes back to the graph at the same scroll. A commit whose diff cannot be read says so in its layer. The WIP row leads to Files mode.
 - **Layout**: 45 % wide by default, 360 / 360 px minimums, one width for all tasks, a keyboard-operable separator. Open or closed per task, in memory, forgotten when the task is archived.
-- **Refresh**: on refs / HEAD events, on the task's terminal output (debounced) and when the window regains focus, never a fetch.
-- **Bundle**: main 1,021 KB unchanged (1,045,946 bytes, after trimming `useGitRepo`'s options inside the slice); total assets 5,253 KB, the budget raised from 5,239 KB by the maintainer (2026-12-09).
-- **Left for later slices**: the fourteenth, above; App-level graph props are left out (fork point, worktree and AI-task badges, branch PRs, pinned branches, submodule badges, hidden-commit count, WIP summary); a right-click over the graph can still show the webview's native context menu.
-- **Manual QA owed (thirteenth slice)**: Tauri (packaged macOS): the pane on a real worktree, the separator drag, the refresh while a real agent commits; Windows and Linux.
+- **Refresh**: on refs / HEAD events, on the task's terminal output (debounced) and when the window regains focus, never a fetch; branches and stashes only when the refs fingerprint moved. A pane open but without room beside the task (not rendered, the rail still pressed) reloads on nothing, then once when it shows again.
+- **Bundle**: main within its 1,021 KB budget (+88 B: 1,045,867 → 1,045,955 B, after trimming `useGitRepo`'s options inside the slice); total assets 5,253 KB, the budget raised from 5,239 KB by the maintainer (2026-12-09).
+- **Left for later slices**: the fourteenth, above; App-level graph props are left out (fork point, worktree and AI-task badges, branch PRs, pinned branches, submodule badges, hidden-commit count, WIP summary). A right-click on the graph (rows, refs, tags, stashes, the WIP row) shows no menu, not even the webview's native one; elsewhere in the pane (filter bar, empty area, diff layers) the webview's menu is as in v3.
+- **Manual QA owed (thirteenth slice)**: a commit made in the task's terminal appearing with the live watcher off (only "on" was checked in `dev:web`); on screen, the combined diff covering the multi-selection chip; Tauri (packaged macOS): the pane on a real worktree, the separator drag, the refresh while a real agent commits; Windows and Linux.
 
 **The environment**
 
