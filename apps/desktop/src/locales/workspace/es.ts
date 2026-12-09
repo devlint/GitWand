@@ -397,6 +397,7 @@ const dict: Record<WorkspaceKey, string> = {
   "tree.resize": "Cambiar el tamaño del árbol Git",
   "tree.backToGraph": "Volver al grafo",
   "tree.loadError": "No se pudo leer el árbol Git: {0}",
+  "tree.commitError": "No se pudo leer el diff de este commit: {0}",
   "notice.issueCreated": "Issue #{0} creada",
   "notice.open": "Abrir",
   "worktreeRemove.noTask": "{0} no es una tarea del espacio de trabajo: no se puede archivar desde aquí.",

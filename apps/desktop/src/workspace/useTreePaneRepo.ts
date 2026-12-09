@@ -19,7 +19,13 @@ export type TreePaneGitRepo = ReturnType<typeof useGitRepo> & {
   /** Leave the selected commit: no commit selected, its diffs dropped. A late
    *  `git show` for it is then refused (it no longer matches the selection). */
   clearSelectedCommit(): void;
+  /** The selected commit whose `git show` failed, and why (null: none failed). Cleared
+   *  by a new selection and by `clearSelectedCommit`; never set for a commit left meanwhile. */
+  commitError: Readonly<Ref<{ hash: string; message: string } | null>>;
 };
+
+/** How `useGitRepo.selectCommit` words a failed `git show` in its `error`. */
+const SHOW_FAILED = "git show:";
 
 /** The refs fingerprint of `path`; null when it cannot be read (then: reload). */
 async function refsFingerprint(path: string): Promise<string | null> {
@@ -30,14 +36,27 @@ async function refsFingerprint(path: string): Promise<string | null> {
   }
 }
 
-/** A read-only `useGitRepo` on "current branch", with `clearSelectedCommit`.
+/** A read-only `useGitRepo` on "current branch", with `clearSelectedCommit` and `commitError`.
  *  Both live here, not in `useGitRepo`, which is in the main chunk. */
 function paneGitRepo(): TreePaneGitRepo {
   const r = useGitRepo({ readOnly: true });
   r.logBranchFilter.value = "current";
+  const commitError = ref<{ hash: string; message: string } | null>(null);
   return {
     ...r,
+    commitError,
+    async selectCommit(hash: string) {
+      commitError.value = null;
+      // An earlier failure's message must not pass for this commit's.
+      if (String(r.error.value ?? "").startsWith(SHOW_FAILED)) r.error.value = null;
+      await r.selectCommit(hash);
+      const e = r.error.value;
+      if (r.selectedCommitHash.value === hash && typeof e === "string" && e.startsWith(SHOW_FAILED)) {
+        commitError.value = { hash, message: e };
+      }
+    },
     clearSelectedCommit() {
+      commitError.value = null;
       r.selectedCommitHash.value = null;
       r.commitDiffs.value = [];
       r.commitDiffsHash.value = null;

@@ -11,7 +11,8 @@
  * `display: none` graph would measure a zero-height viewport and ask for
  * more pages. Esc in the pane closes the diff on top, as ✕ does. The WIP row
  * hands over to the task's Files mode (`open-files`). A read that failed
- * (`openError`, the open only) shows as a line under the header.
+ * (`openError`, the open only) shows as a line under the header; a commit
+ * whose diff could not be read says so in its layer (`commitError`).
  *
  * Props v3's App passes from App-level features are left out (fork point,
  * worktree / AI-task branches, branch PRs, pinned branches, submodule
@@ -53,6 +54,11 @@ const combined = ref<CombinedRequest | null>(null);
 const diffMode = ref<DiffMode>(getPersistedDiffMode());
 
 const covered = computed(() => combined.value !== null || shownCommit.value !== null);
+/** Why the shown commit's diff could not be read (null: it was, or it is loading). */
+const commitError = computed(() => {
+  const e = props.repo.commitError.value;
+  return e !== null && e.hash === shownCommit.value ? e.message : null;
+});
 const commitInfo = computed(() => props.repo.log.value.find((e) => e.hashFull === shownCommit.value) ?? null);
 
 const rootEl = ref<HTMLElement | null>(null);
@@ -199,6 +205,7 @@ onBeforeUnmount(closeCombined);
             <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
+        <p v-if="commitError" class="ws-tree__commit-error" role="alert">{{ tw("tree.commitError", commitError) }}</p>
         <CommitDiffViewer
           class="ws-tree__diff"
           :diffs="repo.commitDiffs.value"
@@ -272,6 +279,19 @@ onBeforeUnmount(closeCombined);
   flex-direction: column;
   min-width: 0;
   background: var(--color-bg);
+}
+.ws-tree__commit-error {
+  margin: 0;
+  /* Clear of the back ✕ (28 px at --space-3 from the right). */
+  padding: var(--space-2) calc(28px + 2 * var(--space-3)) var(--space-2) var(--space-5);
+  min-height: calc(28px + 2 * var(--space-3));
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 .ws-tree__diff {
   flex: 1;

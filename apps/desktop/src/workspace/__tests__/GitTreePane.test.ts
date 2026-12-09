@@ -93,6 +93,7 @@ function fakeRepo() {
     logBranchFilter: ref<"all" | "current">("current"),
     logAuthorFilter: ref<"all" | "mine">("all"),
     error: ref<string | null>(null),
+    commitError: ref<{ hash: string; message: string } | null>(null),
     clearSelectedCommit: vi.fn(() => {
       r.selectedCommitHash.value = null;
       r.commitDiffs.value = [];
@@ -260,6 +261,33 @@ describe("GitTreePane", () => {
     openError.value = "git status: not a git repository";
     await settle();
     expect(q(".ws-tree__error")!.textContent).toBe(tw("tree.loadError", "git status: not a git repository"));
+  });
+
+  it("a commit whose diff failed to load says why in its layer; another commit does not", async () => {
+    await mount();
+    const B = "b".repeat(40);
+    repo.selectCommit.mockImplementationOnce(async (hash: string) => {
+      repo.selectedCommitHash.value = hash;
+      repo.commitDiffs.value = [];
+      repo.commitDiffsHash.value = hash;
+      repo.error.value = "git show: bad object";
+      repo.commitError.value = { hash, message: "git show: bad object" };
+    });
+    stubs.graphEmit!("select-commit", B);
+    await settle();
+    const line = q(".ws-tree__layer .ws-tree__commit-error");
+    expect(line!.textContent).toBe(tw("tree.commitError", "git show: bad object"));
+    expect(line!.getAttribute("role")).toBe("alert");
+    // Not the open-error line.
+    expect(q(".ws-tree__error")).toBeNull();
+
+    // Another commit, opened while the failure is still recorded for the first.
+    repo.selectCommit.mockImplementationOnce(async (hash: string) => {
+      repo.selectedCommitHash.value = hash;
+    });
+    stubs.graphEmit!("select-commit", "a".repeat(40));
+    await settle();
+    expect(q(".ws-tree__commit-error")).toBeNull();
   });
 
   it("opening a diff moves focus into it; Esc there closes it and focus returns to the pane", async () => {

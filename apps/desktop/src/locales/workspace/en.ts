@@ -404,6 +404,7 @@ const en = {
   "tree.resize": "Resize the Git Tree",
   "tree.backToGraph": "Back to the graph",
   "tree.loadError": "The Git Tree could not be read: {0}",
+  "tree.commitError": "This commit's diff could not be read: {0}",
   "notice.issueCreated": "Issue #{0} created",
   "notice.open": "Open",
   "worktreeRemove.noTask": "{0} is not a task of the workspace: it cannot be archived from here.",

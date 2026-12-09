@@ -432,6 +432,39 @@ describe("useTreePaneRepo", () => {
     expect(pane.repo.value).toBe(instance);
   });
 
+  it("a failed git show is the selected commit's commitError; a later success, another commit or leaving it clears it", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const repo = pane.repo.value!;
+    vi.mocked(getGitShow).mockReset().mockRejectedValueOnce(new Error("bad object"));
+    await repo.selectCommit("c1");
+    expect(repo.commitError.value).toEqual({ hash: "c1", message: "git show: bad object" });
+    expect(pane.openError.value).toBeNull();
+
+    // The same commit read again, successfully.
+    vi.mocked(getGitShow).mockResolvedValueOnce([{ path: "a.ts", hunks: [] }] as any);
+    await repo.selectCommit("c1");
+    expect(repo.commitError.value).toBeNull();
+
+    // Failed again, then left.
+    vi.mocked(getGitShow).mockRejectedValueOnce(new Error("bad object"));
+    await repo.selectCommit("c1");
+    expect(repo.commitError.value).not.toBeNull();
+    repo.clearSelectedCommit();
+    expect(repo.commitError.value).toBeNull();
+
+    // A late failure of a commit already left is not the shown one's.
+    let fail: (e: Error) => void = () => {};
+    vi.mocked(getGitShow).mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+    const late = repo.selectCommit("c2");
+    vi.mocked(getGitShow).mockResolvedValueOnce([] as any);
+    await repo.selectCommit("c3");
+    fail(new Error("bad object"));
+    await late;
+    expect(repo.commitError.value).toBeNull();
+  });
+
   it("clearSelectedCommit leaves the commit: none selected, its diffs dropped, a late git show refused", async () => {
     const pane = makePane();
     await pane.show(A);
