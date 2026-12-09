@@ -1135,8 +1135,8 @@ const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
 /** The rail's views shown beside the task: never pressed while the rail cannot act.
  *  Pressed means open for the task, even when the pane has no room to show. */
 const railPressed = computed(() => {
-  const ok = selectedPath.value !== null && railState.value.disabledReason === null;
-  const view = ok ? paneView(selectedPath.value as string) : null;
+  const path = selectedPath.value;
+  const view = path !== null && railState.value.disabledReason === null ? paneView(path) : null;
   return { tree: view === "tree", pr: view === "pr" };
 });
 /** The task at `path`, under any spelling of it. */
