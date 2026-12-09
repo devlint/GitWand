@@ -6,7 +6,7 @@
  * it. Props in, events out: the mode runs the actions and re-reads the state,
  * whoever acted.
  */
-import { computed, ref, watch } from "vue";
+import { computed, h, ref, watch } from "vue";
 import type { PushStanding } from "./pushStanding";
 import type { PrStanding } from "./usePrStanding";
 import { formAvailability, type PrFormState } from "./prDraft";
@@ -85,6 +85,21 @@ const refusalLine = computed(() => refusalSentence(props.refusal, "integration.p
 const offer = computed(() => formAvailability({ pr: props.pr, push: props.push, hasTarget: props.target !== null, base: props.base }));
 /** Ask the agent where the form is offered, or where a plain push comes first (never behind / diverged). */
 const canAsk = computed(() => props.agent != null && (offer.value === "form" || (offer.value === "push-first" && canPush.value)));
+/** Why the agent cannot be asked (no agent in the task), or null. */
+const askReason = computed(() => props.agent?.reason ?? null);
+/** One button for both places (the push-first sentence, the form's row); held while the step is busy. */
+const AskAgentButton = () =>
+  h(
+    "button",
+    {
+      type: "button",
+      class: "btn btn--ghost btn--sm",
+      disabled: askReason.value !== null || props.busy !== null || props.generating,
+      title: askReason.value ?? tw("integration.askAgentPrTitle"),
+      onClick: () => emit("ask-pr"),
+    },
+    tw("integration.askAgentPr"),
+  );
 
 const prLine = computed(() => {
   const p = props.pr;
@@ -206,14 +221,7 @@ watch(
       <!-- What the push would do; behind / diverged: the push line already says to update or pull. -->
       <p v-if="offer === 'push-first' && pushFirstLine" class="im__line im__muted">
         {{ pushFirstLine }}
-        <button
-          v-if="canAsk"
-          type="button"
-          class="btn btn--ghost btn--sm"
-          :disabled="agent!.reason !== null"
-          :title="agent!.reason ?? tw('integration.askAgentPrTitle')"
-          @click="emit('ask-pr')"
-        >{{ tw("integration.askAgentPr") }}</button>
+        <AskAgentButton v-if="canAsk" />
       </p>
       <p v-else-if="offer === 'not-branch'" class="im__line im__muted">{{ tw("integration.targetNotBranch") }}</p>
       <form v-else-if="offer === 'form'" class="im__form" @submit.prevent="emit('create')">
@@ -263,14 +271,7 @@ watch(
             :disabled="busy !== null || generating || !form.title.trim()"
             @click="noteFocus"
           >{{ busy === "create" ? tw("integration.creating") : tw("integration.openPr") }}</button>
-          <button
-            v-if="canAsk"
-            type="button"
-            class="btn btn--ghost btn--sm"
-            :disabled="agent!.reason !== null"
-            :title="agent!.reason ?? tw('integration.askAgentPrTitle')"
-            @click="emit('ask-pr')"
-          >{{ tw("integration.askAgentPr") }}</button>
+          <AskAgentButton v-if="canAsk" />
         </div>
       </form>
       <p v-if="agentError" class="im__line im__alert" role="alert">{{ agentError }}</p>

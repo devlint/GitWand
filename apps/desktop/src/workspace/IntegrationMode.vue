@@ -355,11 +355,14 @@ async function onRetry(): Promise<void> {
 const agentSend = inject(AGENT_SEND_KEY, null);
 /** Read in a computed: the reason follows the task's agent tabs appearing and exiting. */
 const agent = computed(() => (agentSend ? { reason: agentSend.disabledReason(props.taskPath) } : null));
+/** The CI rollup on screen is failing. */
+const ciFailing = () => standing.value.kind === "pr" && standing.value.ci?.kind === "failing";
+
 const ciSendError = ref("");
 const prSendError = ref("");
 // A failure line goes with what it was about: the CI no longer failing, the offer changed (a PR opened, say).
 watch(
-  () => standing.value.kind === "pr" && standing.value.ci?.kind === "failing",
+  ciFailing,
   (failing) => {
     if (!failing) ciSendError.value = "";
   },
@@ -368,25 +371,31 @@ watch(formOffer, () => {
   prSendError.value = "";
 });
 
-async function sendToAgent(text: string, error: typeof ciSendError): Promise<void> {
-  if (!agentSend) return;
+/**
+ * A send's failure line is set only while `stillHolds()` (what it was about is still on
+ * screen): a late "failed" never brings back a line the watches above cleared. A click
+ * the service would ignore (a send running) leaves the line as it is.
+ */
+async function sendToAgent(text: string, error: typeof ciSendError, stillHolds: () => boolean): Promise<void> {
+  if (!agentSend || agentSend.busy()) return;
   error.value = "";
   const out = await agentSend.send(props.taskPath, text);
-  if (out === "failed") error.value = tw("pr.send.failed");
+  if (out === "failed" && stillHolds()) error.value = tw("pr.send.failed");
 }
 
 function onSendCi(): void {
   const p = standing.value;
   if (p.kind !== "pr" || p.ci?.kind !== "failing") return;
-  void sendToAgent(ciFailureText({ number: p.number, branch: props.branch, failed: p.ci.failed }), ciSendError);
+  void sendToAgent(ciFailureText({ number: p.number, branch: props.branch, failed: p.ci.failed }), ciSendError, ciFailing);
 }
 
 function onAskPr(): void {
   const base = prBase.value;
   if (base === null) return;
+  const offer = formOffer.value;
   // The Draft box counts only where it is shown (the form), never when the push comes first.
-  const draft = formOffer.value === "form" && form.value.draft;
-  void sendToAgent(openPrText({ branch: props.branch, base, draft }), prSendError);
+  const draft = offer === "form" && form.value.draft;
+  void sendToAgent(openPrText({ branch: props.branch, base, draft }), prSendError, () => formOffer.value === offer);
 }
 
 function openLink(url: string) {

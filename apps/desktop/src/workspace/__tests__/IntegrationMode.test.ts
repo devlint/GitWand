@@ -200,7 +200,7 @@ async function settle(rounds = 10) {
 }
 
 /** The send service WorkspaceBody provides; null: not provided (v3, or a mount without it). */
-let agentSendFake: null | { reason: Ref<string | null>; send: Mock<(path: string, text: string) => Promise<SendOutcome>> } = null;
+let agentSendFake: null | { reason: Ref<string | null>; busy: Ref<boolean>; send: Mock<(path: string, text: string) => Promise<SendOutcome>> } = null;
 
 let confirmAnswer: boolean | null = null;
 const confirmAsked: Array<{ title: string; message: string }> = [];
@@ -230,7 +230,7 @@ async function mount(over: Partial<typeof hostProps> = {}) {
     const f = agentSendFake;
     app.provide(AGENT_SEND_KEY, {
       disabledReason: () => f.reason.value,
-      busy: () => false,
+      busy: () => f.busy.value,
       send: (path: string, text: string) => f.send(path, text),
     } satisfies AgentSend);
   }
@@ -978,7 +978,7 @@ describe("IntegrationMode — send work to the agent", () => {
     vi.mocked(ghPrChecks).mockResolvedValue(FAILED as never);
   }
   function provideAgent(outcomes: SendOutcome[] = ["pasted"]) {
-    agentSendFake = { reason: ref<string | null>(null), send: vi.fn(async (_p: string, _t: string): Promise<SendOutcome> => outcomes.shift() ?? "pasted") };
+    agentSendFake = { reason: ref<string | null>(null), busy: ref(false), send: vi.fn(async (_p: string, _t: string): Promise<SendOutcome> => outcomes.shift() ?? "pasted") };
     return agentSendFake;
   }
 
@@ -1030,22 +1030,61 @@ describe("IntegrationMode — send work to the agent", () => {
     expect(ciSend()!.title).toBe(tw("integration.ciSendTitle"));
   });
 
-  it("a failed CI send shows the failure line in step 3; ignored shows nothing; the next send clears it", async () => {
+  it("a failed CI send shows the failure line in step 3; a click while a send runs leaves it; the next send clears it", async () => {
     failingPr();
-    provideAgent(["failed", "ignored", "failed", "pasted"]);
+    const a = provideAgent(["failed", "pasted"]);
     await mount();
     await setState(snapshot({ status: PUBLISHED as never }));
     ciSend()!.click();
     await settle();
     expect(step(3).textContent).toContain(tw("pr.send.failed"));
     expect(step(2).textContent).not.toContain(tw("pr.send.failed"));
-    ciSend()!.click(); // ignored: the line goes with the new send, nothing replaces it
-    await settle();
-    expect(text()).not.toContain(tw("pr.send.failed"));
+    // A send running elsewhere: the click is ignored, the line stays.
+    a.busy.value = true;
     ciSend()!.click();
     await settle();
+    expect(a.send).toHaveBeenCalledTimes(1);
     expect(step(3).textContent).toContain(tw("pr.send.failed"));
+    a.busy.value = false;
     ciSend()!.click(); // pasted
+    await settle();
+    expect(text()).not.toContain(tw("pr.send.failed"));
+  });
+
+  it("an ignored outcome shows nothing", async () => {
+    failingPr();
+    provideAgent(["ignored"]);
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    ciSend()!.click();
+    await settle();
+    expect(text()).not.toContain(tw("pr.send.failed"));
+  });
+
+  it("a late failure never brings back a line once its context went (the offer changed, the CI passed)", async () => {
+    failingPr();
+    vi.mocked(ghBranchPr).mockResolvedValue(null);
+    const a = provideAgent();
+    let finish!: (o: SendOutcome) => void;
+    a.send.mockImplementation(() => new Promise<SendOutcome>((r) => (finish = r)));
+    await mount();
+    await setState(snapshot({ status: UNPUBLISHED as never }));
+    ask()!.click();
+    await settle();
+    await setState(snapshot({ status: PUBLISHED as never })); // pushed meanwhile: the offer is now the form
+    finish("failed");
+    await settle();
+    expect(text()).not.toContain(tw("pr.send.failed"));
+
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? (OPEN_PR as never) : null));
+    await setState(snapshot({ status: PUBLISHED as never }, { headOid: "h2" }));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h2", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    ciSend()!.click();
+    await settle();
+    vi.mocked(ghPrChecks).mockResolvedValue([{ name: "test", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" }] as never);
+    await setState(snapshot({ status: PUBLISHED as never }, { headOid: "h3" }));
+    expect(ciSend()).toBeUndefined();
+    finish("failed");
     await settle();
     expect(text()).not.toContain(tw("pr.send.failed"));
   });

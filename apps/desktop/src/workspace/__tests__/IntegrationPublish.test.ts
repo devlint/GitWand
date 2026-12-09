@@ -314,4 +314,14 @@ describe("IntegrationPublish — ask the agent to open the PR", () => {
     expect(alert).toBeDefined();
     expect(ask()!.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it("held while the step is busy or Generate runs, in both places", async () => {
+    for (const c of [{ busy: "create" }, { busy: "push" }, { generating: true }] as Array<Partial<Props>>) {
+      await remount({ ...c, agent: AGENT });
+      expect(ask()!.disabled, JSON.stringify(c)).toBe(true);
+      expect(ask()!.title).toBe(tw("integration.askAgentPrTitle"));
+      await remount({ ...c, push: { kind: "unpublished" }, agent: AGENT });
+      expect(ask()!.disabled, JSON.stringify(c)).toBe(true);
+    }
+  });
 });
