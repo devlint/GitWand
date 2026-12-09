@@ -1,13 +1,16 @@
 /**
  * The workspace's "send to the task's agent" (v4, slice 15): target, mode
- * switch, paste, disabled reason, failure line. The sessions are a reactive
- * stand-in; the shell-level wiring is in WorkspacePrSend.test.ts.
+ * switch, paste, disabled reason, failure line, built on a real
+ * `createAgentSend` (slice 16). The sessions are a reactive stand-in; the
+ * shell-level wiring is in WorkspacePrSend.test.ts.
  */
 import { describe, it, expect, vi } from "vitest";
 import { nextTick, reactive, ref } from "vue";
 import type { PrReviewComment } from "../../utils/backend-pr";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 import { createPrSendToAgent, PR_SEND_PROVIDE_KEY } from "../usePrSendToAgent";
+import { createAgentSend } from "../agentSend";
+import type { TaskMode } from "../useTaskMode";
 import { PR_SEND_KEY } from "../../composables/usePrPane";
 import { formatReviewForAgent, sendableThreads } from "../agentReviewText";
 
@@ -42,7 +45,8 @@ function setup(tabs: TerminalTab[]) {
   const surface = ref<{ pasteText: typeof paste } | undefined>({ pasteText: paste });
   const number = ref<number | null>(14);
   const path = ref<string | null>(P);
-  const s = createPrSendToAgent({
+  const mode = ref<TaskMode>("session");
+  const agent = createAgentSend({
     sessions: {
       tabsFor: (p) => (p === P ? list : []),
       activeTabId: (p) => (p === P ? active.value : null),
@@ -52,13 +56,27 @@ function setup(tabs: TerminalTab[]) {
       },
     },
     taskPaths: () => [P],
+    modeOf: () => mode.value,
+    setMode: (_p, m) => {
+      calls.push(`mode:${m}`);
+      mode.value = m;
+    },
+    surface: () => surface.value,
+  });
+  const pr = createPrSendToAgent({
+    send: agent.api,
     path: () => path.value,
     prNumber: () => number.value,
     branch: () => "task/fix",
-    setMode: (_p, m) => calls.push(`mode:${m}`),
-    surface: () => surface.value,
   });
-  return { s, list, active, calls, paste, result, surface, number, path };
+  const s = {
+    ...pr,
+    stop() {
+      pr.stop();
+      agent.stop();
+    },
+  };
+  return { s, list, active, mode, calls, paste, result, surface, number, path };
 }
 
 describe("createPrSendToAgent", () => {
@@ -162,6 +180,26 @@ describe("createPrSendToAgent", () => {
     await vi.waitFor(() => expect(h.paste).toHaveBeenCalledTimes(2));
   });
 
+  it("an ignored double click keeps the running send's failure line", async () => {
+    const h = setup([tab(1)]);
+    let release: (v: boolean) => void = () => {};
+    h.paste.mockImplementationOnce(() => new Promise<boolean>((r) => (release = r)));
+    h.s.api.send(COMMENTS, null);
+    await vi.waitFor(() => expect(h.paste).toHaveBeenCalledTimes(1));
+    h.s.api.send(COMMENTS, null);
+    release(false);
+    await vi.waitFor(() => expect(h.s.error.value).toBe("Could not paste into the agent's terminal"));
+  });
+
+  it("a refused paste switches the task back to the mode it was in", async () => {
+    const h = setup([tab(1)]);
+    h.mode.value = "integration";
+    h.result.value = false;
+    h.s.api.send(COMMENTS, null);
+    await vi.waitFor(() => expect(h.s.error.value).toBe("Could not paste into the agent's terminal"));
+    expect(h.calls).toEqual(["mode:session", "active:1", "paste", "mode:integration"]);
+  });
+
   it("no surface for the path: failure line, mode and active tab unchanged", async () => {
     const h = setup([tab(1), tab(2)]);
     h.surface.value = undefined;
@@ -206,21 +244,21 @@ describe("createPrSendToAgent", () => {
     }
     // setMode throwing: the same.
     const g = setup([tab(1)]);
-    const s2 = createPrSendToAgent({
+    const a2 = createAgentSend({
       sessions: { tabsFor: () => g.list, activeTabId: () => 1, setActive: () => {} },
       taskPaths: () => [P],
-      path: () => P,
-      prNumber: () => 14,
-      branch: () => "task/fix",
+      modeOf: () => "integration",
       setMode: () => {
         throw new Error("mode");
       },
       surface: () => ({ pasteText: g.paste }),
     });
+    const s2 = createPrSendToAgent({ send: a2.api, path: () => P, prNumber: () => 14, branch: () => "task/fix" });
     s2.api.send(COMMENTS, null);
     await vi.waitFor(() => expect(s2.error.value).toBe("Could not paste into the agent's terminal"));
     expect(g.paste).not.toHaveBeenCalled();
     s2.stop();
+    a2.stop();
   });
 
   it("another task's PR view clears the failure line", async () => {

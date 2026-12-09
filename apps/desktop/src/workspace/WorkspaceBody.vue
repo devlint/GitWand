@@ -93,6 +93,7 @@ import { usePrPaneStanding } from "./usePrPaneStanding";
 import { usePrPaneRepo } from "./usePrPaneRepo";
 import { onPrChanged } from "./prPaneSignal";
 import { createPrSendToAgent, PR_SEND_PROVIDE_KEY } from "./usePrSendToAgent";
+import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
@@ -735,17 +736,25 @@ async function refreshPrPane(): Promise<void> {
 const offPrChanged = onPrChanged((taskPath) => {
   if (taskPath === prStanding.value?.path && prShown.value) void prRepo.refresh();
 });
-// "Send to agent" from the PR view on screen: pasted into that task's agent
-// tab through its terminal surface (collected by the template's function ref).
+// "Send to agent" (the PR view, and the senders injecting `AGENT_SEND_KEY`):
+// pasted into the task's agent tab through its terminal surface (collected by
+// the template's function ref).
 type SurfaceHandle = { pasteText(tabId: number, text: string): Promise<boolean> };
 const surfaces = new Map<string, SurfaceHandle>();
 function setSurfaceRef(path: string, el: unknown) {
   if (el) surfaces.set(path, el as SurfaceHandle);
   else surfaces.delete(path);
 }
-const prSend = createPrSendToAgent({
+const agentSend = createAgentSend({
   sessions,
   taskPaths: () => taskPaths.value,
+  modeOf,
+  setMode,
+  surface: (path) => surfaces.get(path),
+});
+provide(AGENT_SEND_KEY, agentSend.api);
+const prSend = createPrSendToAgent({
+  send: agentSend.api,
   path: () => prShownPath.value,
   prNumber: () => {
     const e = prStanding.value;
@@ -753,8 +762,6 @@ const prSend = createPrSendToAgent({
     return st?.kind === "pr" ? st.number : null;
   },
   branch: taskBranchOf,
-  setMode,
-  surface: (path) => surfaces.get(path),
 });
 provide(PR_SEND_PROVIDE_KEY, prSend.api);
 useResizeObserver(centreEl, () => {
@@ -958,6 +965,7 @@ onBeforeUnmount(() => {
   void paneRepo.show(null);
   offPrChanged();
   prSend.stop();
+  agentSend.stop();
   stopPrStanding();
   prRepo.show(null);
   repoWatcher.setFolderPath(null);

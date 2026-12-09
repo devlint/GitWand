@@ -766,8 +766,10 @@ export const DOMAINS = {
       // The PR pane's unresolved review threads, formatted as the text sent to the task's agent.
       "workspace/agentReviewText.ts",
       "workspace/agentTab.ts",
-      // What the workspace provides to the PR view: the target, the paste, the failure line.
+      // What the workspace provides to the PR view: the threads' text, the failure line.
       "workspace/usePrSendToAgent.ts",
+      // The one send to the task's agent every sender calls: target, mode switch, paste, in-flight guard.
+      "workspace/agentSend.ts",
       // Polls for a value that appears later (the terminal entry the send waits for).
       "utils/waitFor.ts",
       // The PR view beside a task: its own standing of the task's PR, and Integration's signal that it changed.
