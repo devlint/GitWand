@@ -113,6 +113,15 @@ describe("PrPane", () => {
     expect(onOpenIntegration).toHaveBeenCalledTimes(1);
   });
 
+  it("action buttons use the workspace's ghost small style", async () => {
+    await mount({ standing: { kind: "none", previous: null }, panel: null, error: null });
+    expect(host.querySelector(".ws-pr__integration")?.className).toContain("btn btn--ghost btn--sm");
+    app?.unmount();
+    host.remove();
+    await mount({ standing: PR_STANDING, panel: null, error: "boom" });
+    expect(host.querySelector(".ws-pr__retry")?.className).toContain("btn btn--ghost btn--sm");
+  });
+
   it("unavailable: the GitHub-only line", async () => {
     await mount({ standing: { kind: "unavailable" }, panel: null, error: null });
     expect(host.textContent).toContain(tw("pr.githubOnly"));

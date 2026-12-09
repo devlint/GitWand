@@ -89,11 +89,11 @@ watch(
     </header>
     <div v-if="error && standing.kind === 'pr'" class="ws-pr__state" role="alert">
       <p class="ws-pr__line ws-pr__line--error">{{ tw("pr.loadError", error) }}</p>
-      <button type="button" class="btn ws-pr__retry" @click="emit('retry')">{{ tw("pr.retry") }}</button>
+      <button type="button" class="btn btn--ghost btn--sm ws-pr__retry" @click="emit('retry')">{{ tw("pr.retry") }}</button>
     </div>
     <div v-else-if="standing.kind === 'none'" class="ws-pr__state">
       <p class="ws-pr__line">{{ tw("pr.none") }}</p>
-      <button type="button" class="btn ws-pr__integration" @click="emit('open-integration')">{{ tw("pr.openIntegration") }}</button>
+      <button type="button" class="btn btn--ghost btn--sm ws-pr__integration" @click="emit('open-integration')">{{ tw("pr.openIntegration") }}</button>
     </div>
     <div v-else-if="standing.kind === 'unavailable'" class="ws-pr__state">
       <p class="ws-pr__line">{{ tw("pr.githubOnly") }}</p>
@@ -117,6 +117,7 @@ watch(
   min-height: 0;
   height: 100%;
   background: var(--color-bg);
+  container-type: inline-size;
 }
 .ws-pr__head {
   display: flex;
@@ -164,5 +165,32 @@ watch(
   min-width: 0;
   flex: 1;
   min-height: 0;
+}
+/* Narrow pane (the minimum is 360 px): v3's detail view is laid out for a
+   wide window. The tab bar scrolls instead of clipping, and the Diff tab
+   stacks its file list above the diff instead of leaving it ~120 px. */
+@container (max-width: 560px) {
+  .ws-pr :deep(.pdv-tabs) {
+    overflow-x: auto;
+  }
+  .ws-pr :deep(.pdv-tab) {
+    flex-shrink: 0;
+  }
+  .ws-pr :deep(.pdv-diff-body) {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .ws-pr :deep(.pdv-diff-sidebar) {
+    width: auto;
+    min-width: 0;
+    max-height: 30%;
+    min-height: 96px;
+    border-right: none;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .ws-pr :deep(.pdv-diff-viewer) {
+    flex: 1 0 auto;
+    min-width: 0;
+  }
 }
 </style>
