@@ -304,6 +304,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     block,
     mismatch,
     form,
+    formOffer,
     method,
     generating,
     pushRefused,

@@ -5,7 +5,7 @@
  * the PR standing is the real one over faked forge lookups, so its "shown only"
  * rule is what is tested. The backend is not reached.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import type { IntegrationSnapshot, Prediction } from "../useIntegrationState";
 import type { UpdateResult } from "../useTaskUpdate";
@@ -167,6 +167,9 @@ import { ghBranchPr, ghMergePr, ghPrChecks, ghPrDetail, ghPrReady, openExternalU
 import { getGitStatus, gitExec, gitFetch, gitPush, gitRemoteInfo } from "../../utils/backend";
 import { mergeConfirmMessage } from "../prDraft";
 import type { AgentState } from "../integrationRefusal";
+import { AGENT_SEND_KEY, type AgentSend, type SendOutcome } from "../agentSend";
+import { ciFailureText, openPrText } from "../agentWorkText";
+import { ref, type Ref } from "vue";
 
 const PLAN = { ref: "origin/main", fetchRemote: "origin" };
 const PR_URL = "https://github.com/o/r/pull/412";
@@ -196,6 +199,9 @@ async function settle(rounds = 10) {
   }
 }
 
+/** The send service WorkspaceBody provides; null: not provided (v3, or a mount without it). */
+let agentSendFake: null | { reason: Ref<string | null>; send: Mock<(path: string, text: string) => Promise<SendOutcome>> } = null;
+
 let confirmAnswer: boolean | null = null;
 const confirmAsked: Array<{ title: string; message: string }> = [];
 
@@ -220,6 +226,14 @@ async function mount(over: Partial<typeof hostProps> = {}) {
         }),
     }),
   );
+  if (agentSendFake) {
+    const f = agentSendFake;
+    app.provide(AGENT_SEND_KEY, {
+      disabledReason: () => f.reason.value,
+      busy: () => false,
+      send: (path: string, text: string) => f.send(path, text),
+    } satisfies AgentSend);
+  }
   if (confirmAnswer !== null) {
     const answer = confirmAnswer;
     app.provide("askConfirm", async (o: { title: string; message: string }) => (confirmAsked.push(o), answer));
@@ -247,6 +261,7 @@ beforeEach(() => {
   vi.mocked(gitExec).mockReset().mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 } as never);
 });
 afterEach(() => {
+  agentSendFake = null;
   confirmAnswer = null;
   confirmAsked.length = 0;
   fakes.aiOn = false;
@@ -941,5 +956,163 @@ describe("IntegrationMode — lifecycle", () => {
     app.unmount();
     app = null;
     expect(updater.dispose).toHaveBeenCalled();
+  });
+});
+
+describe("IntegrationMode — send work to the agent", () => {
+  const OPEN_PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const PUBLISHED = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+  const UNPUBLISHED = { ...PUBLISHED, remote: null, remoteBranchExists: false };
+  const FAILED = [
+    { name: "test", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci/test" },
+    { name: "lint", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "" },
+    { name: "build", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" },
+  ];
+  const ciSend = () => button(tw("integration.ciSend"));
+  const ask = () => button(tw("integration.askAgentPr"));
+  const step = (n: 2 | 3) => host.querySelector(`[aria-labelledby="im-step${n}"]`) as HTMLElement;
+
+  function failingPr() {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? (OPEN_PR as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    vi.mocked(ghPrChecks).mockResolvedValue(FAILED as never);
+  }
+  function provideAgent(outcomes: SendOutcome[] = ["pasted"]) {
+    agentSendFake = { reason: ref<string | null>(null), send: vi.fn(async (_p: string, _t: string): Promise<SendOutcome> => outcomes.shift() ?? "pasted") };
+    return agentSendFake;
+  }
+
+  it("not provided: neither button, even with failing CI or the form", async () => {
+    failingPr();
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    expect(text()).toContain(twCount(2, "integration.ciFailingOne", "integration.ciFailingOther"));
+    expect(ciSend()).toBeUndefined();
+    vi.mocked(ghBranchPr).mockReset().mockResolvedValue(null);
+    await setState(snapshot({ status: { ...PUBLISHED } as never }, { headOid: "h2" }));
+    expect(host.querySelector("form")).not.toBeNull();
+    expect(ask()).toBeUndefined();
+  });
+
+  it("failing CI: Send to agent pastes the failing checks into the task's agent", async () => {
+    failingPr();
+    const a = provideAgent();
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    ciSend()!.click();
+    await settle();
+    expect(a.send).toHaveBeenCalledTimes(1);
+    expect(a.send).toHaveBeenCalledWith(
+      "/task",
+      ciFailureText({
+        number: 412,
+        branch: "feat",
+        failed: [
+          { name: "lint", conclusion: "FAILURE", url: "" },
+          { name: "test", conclusion: "FAILURE", url: "https://ci/test" },
+        ],
+      }),
+    );
+    expect(text()).not.toContain(tw("pr.send.failed"));
+  });
+
+  it("the disabled reason follows the agent tabs (read inside a computed)", async () => {
+    failingPr();
+    const a = provideAgent();
+    a.reason.value = tw("pr.send.noAgent");
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    expect(ciSend()!.disabled).toBe(true);
+    expect(ciSend()!.title).toBe(tw("pr.send.noAgent"));
+    a.reason.value = null;
+    await settle();
+    expect(ciSend()!.disabled).toBe(false);
+    expect(ciSend()!.title).toBe(tw("integration.ciSendTitle"));
+  });
+
+  it("a failed CI send shows the failure line in step 3; ignored shows nothing; the next send clears it", async () => {
+    failingPr();
+    provideAgent(["failed", "ignored", "failed", "pasted"]);
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    ciSend()!.click();
+    await settle();
+    expect(step(3).textContent).toContain(tw("pr.send.failed"));
+    expect(step(2).textContent).not.toContain(tw("pr.send.failed"));
+    ciSend()!.click(); // ignored: the line goes with the new send, nothing replaces it
+    await settle();
+    expect(text()).not.toContain(tw("pr.send.failed"));
+    ciSend()!.click();
+    await settle();
+    expect(step(3).textContent).toContain(tw("pr.send.failed"));
+    ciSend()!.click(); // pasted
+    await settle();
+    expect(text()).not.toContain(tw("pr.send.failed"));
+  });
+
+  it("the form shown: Ask the agent pastes the instruction, as a draft when the box is ticked", async () => {
+    const a = provideAgent();
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    ask()!.click();
+    await settle();
+    expect(a.send).toHaveBeenLastCalledWith("/task", openPrText({ branch: "feat", base: "main", draft: false }));
+    const box = host.querySelector("form input[type='checkbox']") as HTMLInputElement;
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    await settle();
+    ask()!.click();
+    await settle();
+    expect(a.send).toHaveBeenLastCalledWith("/task", openPrText({ branch: "feat", base: "main", draft: true }));
+  });
+
+  it("push first: never as a draft, even with the (hidden) box ticked", async () => {
+    const a = provideAgent();
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    const box = host.querySelector("form input[type='checkbox']") as HTMLInputElement;
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    await settle();
+    await setState(snapshot({ status: UNPUBLISHED as never }));
+    expect(host.querySelector("form")).toBeNull();
+    ask()!.click();
+    await settle();
+    expect(a.send).toHaveBeenLastCalledWith("/task", openPrText({ branch: "feat", base: "main", draft: false }));
+  });
+
+  it("a failed ask shows the failure line in step 2 only; pasted clears it", async () => {
+    provideAgent(["failed", "pasted"]);
+    await mount();
+    await setState(snapshot({ status: UNPUBLISHED as never }));
+    ask()!.click();
+    await settle();
+    expect(step(2).textContent).toContain(tw("pr.send.failed"));
+    expect(step(3)?.textContent ?? "").not.toContain(tw("pr.send.failed"));
+    ask()!.click();
+    await settle();
+    expect(text()).not.toContain(tw("pr.send.failed"));
+  });
+
+  it("a failure line goes with what it was about: the PR opened, the CI no longer failing", async () => {
+    failingPr();
+    vi.mocked(ghBranchPr).mockResolvedValue(null);
+    provideAgent(["failed", "failed"]);
+    await mount();
+    await setState(snapshot({ status: UNPUBLISHED as never }));
+    ask()!.click();
+    await settle();
+    expect(step(2).textContent).toContain(tw("pr.send.failed"));
+    // The agent opened the PR (failing CI): the ask's line goes, and the CI send fails in step 3.
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? (OPEN_PR as never) : null));
+    await setState(snapshot({ status: PUBLISHED as never }, { headOid: "h2" }));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h2", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    expect(step(2).textContent).not.toContain(tw("pr.send.failed"));
+    ciSend()!.click();
+    await settle();
+    expect(step(3).textContent).toContain(tw("pr.send.failed"));
+    vi.mocked(ghPrChecks).mockResolvedValue([{ name: "test", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" }] as never);
+    await setState(snapshot({ status: PUBLISHED as never }, { headOid: "h3" }));
+    expect(text()).not.toContain(tw("pr.send.failed"));
   });
 });

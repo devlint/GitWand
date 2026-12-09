@@ -14,6 +14,10 @@
  *    only); what a click does is `useIntegrationFlow`'s, over the actions of
  *    `useIntegrationActions` (which re-read before acting).
  *
+ * With the workspace's send service provided (`AGENT_SEND_KEY`), step 3 sends a
+ * failing CI to the task's agent and step 2 asks it to open the PR; each step
+ * shows its own failure line, cleared by its next send.
+ *
  * Mounted like FilesMode (lazy, once its task first shows Integration, then
  * kept): hidden, it reads nothing and polls nothing; shown, everything is read
  * again. Nothing in the main chunk imports it.
@@ -40,6 +44,8 @@ import { useIntegrationState } from "./useIntegrationState";
 import { createPrStanding } from "./usePrStanding";
 import { branchPublished } from "./pushStanding";
 import { notifyPrChanged } from "./prPaneSignal";
+import { AGENT_SEND_KEY } from "./agentSend";
+import { ciFailureText, openPrText } from "./agentWorkText";
 import { backendResidualDeps, createResidual } from "./useResidual";
 import { backendTaskUpdateDeps, createTaskUpdate, type UpdateResult } from "./useTaskUpdate";
 
@@ -331,7 +337,7 @@ const flow = createIntegrationFlow({
   prChanged: () => notifyPrChanged(props.taskPath),
   checksStarting: () => pr.checksStarting(),
 });
-const { push, prBase, block, mismatch, form, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
+const { push, prBase, block, mismatch, form, formOffer, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
 
 // Retry after the checks could not be read: the button says it is reading meanwhile.
 const retrying = ref(false);
@@ -343,6 +349,44 @@ async function onRetry(): Promise<void> {
   } finally {
     retrying.value = false;
   }
+}
+
+// ── Send work to the task's agent (the service does the paste, the switch and the guard).
+const agentSend = inject(AGENT_SEND_KEY, null);
+/** Read in a computed: the reason follows the task's agent tabs appearing and exiting. */
+const agent = computed(() => (agentSend ? { reason: agentSend.disabledReason(props.taskPath) } : null));
+const ciSendError = ref("");
+const prSendError = ref("");
+// A failure line goes with what it was about: the CI no longer failing, the offer changed (a PR opened, say).
+watch(
+  () => standing.value.kind === "pr" && standing.value.ci?.kind === "failing",
+  (failing) => {
+    if (!failing) ciSendError.value = "";
+  },
+);
+watch(formOffer, () => {
+  prSendError.value = "";
+});
+
+async function sendToAgent(text: string, error: typeof ciSendError): Promise<void> {
+  if (!agentSend) return;
+  error.value = "";
+  const out = await agentSend.send(props.taskPath, text);
+  if (out === "failed") error.value = tw("pr.send.failed");
+}
+
+function onSendCi(): void {
+  const p = standing.value;
+  if (p.kind !== "pr" || p.ci?.kind !== "failing") return;
+  void sendToAgent(ciFailureText({ number: p.number, branch: props.branch, failed: p.ci.failed }), ciSendError);
+}
+
+function onAskPr(): void {
+  const base = prBase.value;
+  if (base === null) return;
+  // The Draft box counts only where it is shown (the form), never when the push comes first.
+  const draft = formOffer.value === "form" && form.value.draft;
+  void sendToAgent(openPrText({ branch: props.branch, base, draft }), prSendError);
 }
 
 function openLink(url: string) {
@@ -453,11 +497,14 @@ defineExpose({
       :ai-available="ai.isAvailable.value"
       :generating="generating"
       :mismatch="mismatch"
+      :agent="agent"
+      :agent-error="prSendError"
       @update:form="flow.setForm"
       @push="(anyway: boolean) => void flow.onPush(anyway)"
       @create="flow.onCreate"
       @ready="flow.onReady"
       @generate="flow.onGenerate"
+      @ask-pr="onAskPr"
       @show-files="emit('show-files')"
       @open="openLink"
     />
@@ -468,6 +515,9 @@ defineExpose({
       :busy="actions.busy.value"
       :error="mergeError"
       :refusal="mergeRefused"
+      :agent="agent"
+      :agent-error="ciSendError"
+      @send-ci="onSendCi"
       @merge="flow.onMerge(false)"
       @merge-anyway="flow.onMerge(true)"
       @archive="emit('archive')"

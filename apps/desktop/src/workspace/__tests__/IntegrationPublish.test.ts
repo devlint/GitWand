@@ -29,6 +29,8 @@ type Props = {
   aiAvailable: boolean;
   generating: boolean;
   mismatch: { prBase: string; target: string } | null;
+  agent?: { reason: string | null } | null;
+  agentError?: string;
 };
 
 let app: App | null = null;
@@ -68,6 +70,7 @@ async function mount(over: Partial<Props> = {}) {
           "onShow-files": on("show-files"),
           onOpen: on("open"),
           "onUpdate:form": on("update:form"),
+          "onAsk-pr": on("ask-pr"),
         }),
     }),
   );
@@ -253,5 +256,62 @@ describe("IntegrationPublish", () => {
     await mount({ error: "rejected by hook", notice: tw("integration.stopped.upToDate") });
     expect(host.querySelector("[role='alert']")?.textContent).toContain("rejected by hook");
     expect([...host.querySelectorAll("[role='status']")].some((e) => e.textContent?.includes(tw("integration.stopped.upToDate")))).toBe(true);
+  });
+});
+
+describe("IntegrationPublish — ask the agent to open the PR", () => {
+  const ask = () => button(tw("integration.askAgentPr"));
+  const AGENT = { reason: null };
+  const remount = async (over: Partial<Props>) => {
+    app?.unmount();
+    app = null;
+    host?.remove();
+    return mount(over);
+  };
+
+  it("with the form: the button, its tooltip, emits ask-pr", async () => {
+    await mount({ agent: AGENT });
+    expect(host.querySelector("form")).not.toBeNull();
+    const b = ask()!;
+    expect(b.className).toBe("btn btn--ghost btn--sm");
+    expect(b.type).toBe("button");
+    expect(b.title).toBe(tw("integration.askAgentPrTitle"));
+    b.click();
+    expect(emitted).toEqual([["ask-pr"]]);
+  });
+
+  it("push first on a plain push (unpublished, untracked, ahead): the button", async () => {
+    for (const push of [{ kind: "unpublished" }, { kind: "untracked", ahead: 1, behind: 0 }, { kind: "untracked", ahead: 0, behind: 0 }, { kind: "ahead", ahead: 2 }] as PushStanding[]) {
+      await remount({ push, agent: AGENT });
+      expect(ask(), JSON.stringify(push)).toBeDefined();
+    }
+  });
+
+  it("behind, diverged, an open PR, a draft, no service: no button", async () => {
+    const cases: Array<Partial<Props>> = [
+      { push: { kind: "behind", behind: 2 }, agent: AGENT },
+      { push: { kind: "diverged", ahead: 1, behind: 2 }, agent: AGENT },
+      { pr: { kind: "pr", number: 412, url: PR_URL, base: "main", headOid: "h", state: "open", ci: null } as PrStanding, agent: AGENT },
+      { pr: { kind: "pr", number: 412, url: PR_URL, base: "main", headOid: "h", state: "draft", ci: null } as PrStanding, agent: AGENT },
+      { agent: null },
+      {},
+    ];
+    for (const c of cases) {
+      await remount(c);
+      expect(ask(), JSON.stringify(c)).toBeUndefined();
+    }
+  });
+
+  it("no agent in the task: disabled, the reason as its tooltip", async () => {
+    await mount({ push: { kind: "unpublished" }, agent: { reason: "Start an agent in this task" } });
+    expect(ask()!.disabled).toBe(true);
+    expect(ask()!.title).toBe("Start an agent in this task");
+  });
+
+  it("the send's failure line shows under the button", async () => {
+    await mount({ push: { kind: "ahead", ahead: 1 }, agent: AGENT, agentError: tw("pr.send.failed") });
+    const alert = [...host.querySelectorAll("[role='alert']")].find((e) => e.textContent?.includes(tw("pr.send.failed")))!;
+    expect(alert).toBeDefined();
+    expect(ask()!.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

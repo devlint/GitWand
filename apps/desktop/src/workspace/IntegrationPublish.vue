@@ -2,8 +2,9 @@
 /**
  * IntegrationPublish — step 2 of the Integration mode: where the branch stands
  * against its remote (Push), the branch's PR (Ready for review for a draft), and
- * the form that opens one when none is open. Props in, events out: the mode
- * runs the actions and re-reads the state, whoever acted.
+ * the form that opens one when none is open, or asks the task's agent to open
+ * it. Props in, events out: the mode runs the actions and re-reads the state,
+ * whoever acted.
  */
 import { computed, ref, watch } from "vue";
 import type { PushStanding } from "./pushStanding";
@@ -36,6 +37,10 @@ const props = defineProps<{
   generating: boolean;
   /** The PR's base is not the task's target: a warning under the PR line, Merge stays. */
   mismatch: { prBase: string; target: string } | null;
+  /** The send service is provided (v4 workspace): `reason` disables Ask the agent; null: no button. */
+  agent?: { reason: string | null } | null;
+  /** The last ask's failure line ("" when none). */
+  agentError?: string;
 }>();
 
 const emit = defineEmits<{
@@ -47,6 +52,8 @@ const emit = defineEmits<{
   open: [url: string];
   /** The user typed in the form or ticked Draft. */
   "update:form": [patch: FormPatch];
+  /** Paste an instruction to open the PR into the task's agent. */
+  "ask-pr": [];
 }>();
 
 const pushLine = computed(() => {
@@ -76,6 +83,8 @@ const refusalLine = computed(() => refusalSentence(props.refusal, "integration.p
 
 /** The form, or why not, under the PR line: the rule the mode's prefill follows too. */
 const offer = computed(() => formAvailability({ pr: props.pr, push: props.push, hasTarget: props.target !== null, base: props.base }));
+/** Ask the agent where the form is offered, or where a plain push comes first (never behind / diverged). */
+const canAsk = computed(() => props.agent != null && (offer.value === "form" || (offer.value === "push-first" && canPush.value)));
 
 const prLine = computed(() => {
   const p = props.pr;
@@ -195,7 +204,17 @@ watch(
 
       <!-- The form: no open PR, the branch published with nothing unpushed, a branch target -->
       <!-- What the push would do; behind / diverged: the push line already says to update or pull. -->
-      <p v-if="offer === 'push-first' && pushFirstLine" class="im__line im__muted">{{ pushFirstLine }}</p>
+      <p v-if="offer === 'push-first' && pushFirstLine" class="im__line im__muted">
+        {{ pushFirstLine }}
+        <button
+          v-if="canAsk"
+          type="button"
+          class="btn btn--ghost btn--sm"
+          :disabled="agent!.reason !== null"
+          :title="agent!.reason ?? tw('integration.askAgentPrTitle')"
+          @click="emit('ask-pr')"
+        >{{ tw("integration.askAgentPr") }}</button>
+      </p>
       <p v-else-if="offer === 'not-branch'" class="im__line im__muted">{{ tw("integration.targetNotBranch") }}</p>
       <form v-else-if="offer === 'form'" class="im__form" @submit.prevent="emit('create')">
         <label class="im__field">
@@ -244,8 +263,17 @@ watch(
             :disabled="busy !== null || generating || !form.title.trim()"
             @click="noteFocus"
           >{{ busy === "create" ? tw("integration.creating") : tw("integration.openPr") }}</button>
+          <button
+            v-if="canAsk"
+            type="button"
+            class="btn btn--ghost btn--sm"
+            :disabled="agent!.reason !== null"
+            :title="agent!.reason ?? tw('integration.askAgentPrTitle')"
+            @click="emit('ask-pr')"
+          >{{ tw("integration.askAgentPr") }}</button>
         </div>
       </form>
+      <p v-if="agentError" class="im__line im__alert" role="alert">{{ agentError }}</p>
     </div>
   </section>
 </template>

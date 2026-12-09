@@ -3,7 +3,7 @@
  * IntegrationMerge — step 3 of the Integration mode: the PR's CI, then Merge
  * with its method, or the sentence that says why it cannot be merged; once
  * merged, Archive the task. Props in, events out: the mode asks for the
- * confirmation and runs the merge.
+ * confirmation and runs the merge, and sends a failing CI to the task's agent.
  */
 import { computed, ref, watch } from "vue";
 import type { CiRollup, PrStanding } from "./usePrStanding";
@@ -24,6 +24,10 @@ const props = defineProps<{
   refusal: Refusal | null;
   /** The PR is being read again after Retry. */
   retrying: boolean;
+  /** The send service is provided (v4 workspace): `reason` disables Send to agent; null: no button. */
+  agent?: { reason: string | null } | null;
+  /** The last CI send's failure line ("" when none). */
+  agentError?: string;
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +38,8 @@ const emit = defineEmits<{
   open: [url: string];
   /** Read the PR again (its checks could not be read). */
   retry: [];
+  /** Paste the failing checks into the task's agent. */
+  "send-ci": [];
 }>();
 
 const METHODS: readonly MergeMethod[] = ["merge", "squash", "rebase"];
@@ -90,6 +96,14 @@ watch(
         <template v-if="pr.kind === 'pr' && pr.ci">
           <span :class="{ im__fail: pr.ci.kind === 'failing' }">{{ ciLine(pr.ci) }}</span>
           <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
+          <button
+            v-if="agent && pr.ci.kind === 'failing'"
+            type="button"
+            class="btn btn--ghost btn--sm"
+            :disabled="agent.reason !== null"
+            :title="agent.reason ?? tw('integration.ciSendTitle')"
+            @click="emit('send-ci')"
+          >{{ tw("integration.ciSend") }}</button>
         </template>
         <!-- The checks read failed with no answer for this head: say so, with the link (it needs only the PR). -->
         <template v-else-if="pr.kind === 'pr' && pr.ciUnreadable">
@@ -102,6 +116,7 @@ watch(
     </div>
     <div class="im__step-body">
       <div ref="statusEl" class="im__status" tabindex="-1">
+        <p v-if="agentError" class="im__line im__alert" role="alert">{{ agentError }}</p>
         <p v-if="error" class="im__line im__alert" role="alert">{{ error }}</p>
         <template v-if="pr.kind === 'pr' && pr.state === 'merged'">
           <p class="im__line">

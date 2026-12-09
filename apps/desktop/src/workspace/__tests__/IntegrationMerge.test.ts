@@ -28,6 +28,8 @@ type Props = {
   error: string;
   refusal: Refusal | null;
   retrying: boolean;
+  agent?: { reason: string | null } | null;
+  agentError?: string;
 };
 
 let app: App | null = null;
@@ -51,6 +53,7 @@ async function mount(over: Partial<Props> = {}) {
           onArchive: on("archive"),
           onOpen: on("open"),
           onRetry: on("retry"),
+          "onSend-ci": on("send-ci"),
         }),
     }),
   );
@@ -212,5 +215,57 @@ describe("IntegrationMerge", () => {
     await mount();
     (host.querySelector(`button[aria-label="${tw("integration.openChecks")}"]`) as HTMLButtonElement).click();
     expect(emitted).toEqual([["open", `${PR_URL}/checks`]]);
+  });
+});
+
+describe("IntegrationMerge — send a failing CI to the agent", () => {
+  const FAILING: PrStanding = {
+    ...OPEN,
+    ci: { kind: "failing", failing: 1, passing: 2, failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }] },
+  } as PrStanding;
+  const sendButton = () => button(tw("integration.ciSend"));
+
+  it("failing CI with an agent: Send to agent emits send-ci, with its tooltip", async () => {
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, agent: { reason: null } });
+    const b = sendButton()!;
+    expect(b.className).toBe("btn btn--ghost btn--sm");
+    expect(b.disabled).toBe(false);
+    expect(b.title).toBe(tw("integration.ciSendTitle"));
+    b.click();
+    expect(emitted).toEqual([["send-ci"]]);
+  });
+
+  it("no agent in the task: disabled, the reason as its tooltip", async () => {
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, agent: { reason: "Start an agent in this task" } });
+    const b = sendButton()!;
+    expect(b.disabled).toBe(true);
+    expect(b.title).toBe("Start an agent in this task");
+  });
+
+  it("no send service (agent null), or not provided: no button", async () => {
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, agent: null });
+    expect(sendButton()).toBeUndefined();
+    app!.unmount();
+    app = null;
+    host.remove();
+    await mount({ pr: FAILING, block: { kind: "ci-failing" } });
+    expect(sendButton()).toBeUndefined();
+  });
+
+  it("passing or running CI: no button", async () => {
+    await mount({ agent: { reason: null } });
+    expect(sendButton()).toBeUndefined();
+    app!.unmount();
+    app = null;
+    host.remove();
+    await mount({ pr: { ...OPEN, ci: { kind: "running", running: 1, passing: 0 } } as PrStanding, block: { kind: "ci-running" }, agent: { reason: null } });
+    expect(sendButton()).toBeUndefined();
+  });
+
+  it("the send's failure line shows under the CI line", async () => {
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, agent: { reason: null }, agentError: tw("pr.send.failed") });
+    const alert = [...host.querySelectorAll("[role='alert']")].find((e) => e.textContent?.includes(tw("pr.send.failed")));
+    expect(alert).toBeDefined();
+    expect(host.querySelector(".im__step-head")!.contains(alert!)).toBe(false);
   });
 });
