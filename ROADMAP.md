@@ -261,7 +261,7 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 - **Refresh**: on refs / HEAD events, on the task's terminal output (debounced) and when the window regains focus, never a fetch; branches and stashes only when the refs fingerprint moved. A pane open but without room beside the task (not rendered, the rail still pressed) reloads on nothing, then once when it shows again.
 - **Bundle**: main within its 1,021 KB budget (+88 B: 1,045,867 → 1,045,955 B, after trimming `useGitRepo`'s options inside the slice); total assets 5,253 KB, the budget raised from 5,239 KB by the maintainer (2026-12-09).
 - **Left for later slices**: the fourteenth, above; App-level graph props are left out (fork point, worktree and AI-task badges, branch PRs, pinned branches, submodule badges, hidden-commit count, WIP summary). A right-click on the graph (rows, refs, tags, stashes, the WIP row) shows no menu, not even the webview's native one; elsewhere in the pane (filter bar, empty area, diff layers) the webview's menu is as in v3.
-- **Manual QA owed (thirteenth slice)**: a commit made in the task's terminal appearing with the live watcher off (only "on" was checked in `dev:web`); on screen, the combined diff covering the multi-selection chip; Tauri (packaged macOS): the pane on a real worktree, the separator drag, the refresh while a real agent commits; Windows and Linux.
+- **Manual QA owed (thirteenth slice)**: a commit made in the task's terminal appearing with the live watcher off (only "on" was checked in `dev:web`); Tauri (packaged macOS): the pane on a real worktree, the separator drag, the refresh while a real agent commits; Windows and Linux.
 
 **The environment**
 
