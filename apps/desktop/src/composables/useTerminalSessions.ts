@@ -596,7 +596,9 @@ export function useTerminalSessions() {
     let best: TerminalTab | null = null;
     for (const tab of tabsByScope.get(scope) ?? []) {
       if (!tab.alive || tab.agentSeen === null) continue;
-      if (!best || tab.lastActiveAt > best.lastActiveAt || (tab.lastActiveAt === best.lastActiveAt && tab.id > best.id)) best = tab;
+      const newer = best !== null && tab.lastActiveAt > best.lastActiveAt;
+      const tie = best !== null && tab.lastActiveAt === best.lastActiveAt && tab.id > best.id;
+      if (best === null || newer || tie) best = tab;
     }
     return best;
   }
