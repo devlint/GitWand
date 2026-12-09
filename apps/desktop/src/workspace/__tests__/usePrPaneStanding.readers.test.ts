@@ -7,8 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
-const { status, getGitStatus, gitRemoteInfo, gitAheadBehind, branchPublished, ghBranchPr } = vi.hoisted(() => ({
-  status: { branch: "task/a", remote: null, remoteBranchExists: false, pushRemote: null },
+const { getGitStatus, gitRemoteInfo, gitAheadBehind, branchPublished, ghBranchPr } = vi.hoisted(() => ({
   getGitStatus: vi.fn(async (_cwd: string) => ({ branch: "task/a", remote: null, remoteBranchExists: false, pushRemote: null })),
   gitRemoteInfo: vi.fn(async (_cwd: string) => ({ provider: "github" })),
   gitAheadBehind: vi.fn(async (_cwd: string, _ref: string) => ({ headOid: "h123" })),
