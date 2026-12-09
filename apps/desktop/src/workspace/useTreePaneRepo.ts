@@ -24,7 +24,8 @@ export function useTreePaneRepo(): {
   openError: Readonly<Ref<string | null>>;
   /** Point at a task's worktree (null: dispose). */
   show(path: string | null): Promise<void>;
-  /** Reload status, log (keeping depth), branches, stashes — no fetch. No-op when nothing is shown. */
+  /** Reload status, log (keeping depth), branches, stashes — no fetch; after a failed open, retry
+   *  the open. No-op when nothing is shown. */
   refresh(): Promise<void>;
 } {
   const repo = shallowRef<TreePaneGitRepo | null>(null);
@@ -89,6 +90,9 @@ export function useTreePaneRepo(): {
   async function refresh(): Promise<void> {
     const inst = repo.value;
     if (!inst) return;
+    // The worktree could not be opened: try the open again (as show of the
+    // same path does), so a worktree readable again clears the error.
+    if (openError.value !== null && shownPath !== null) return show(shownPath);
     // refreshOnRefsEvent reloads status, and the log forced to the loaded
     // depth when a ref or a worktree's HEAD moved (refs fingerprint) — it
     // never fetches. Cheap when nothing moved, which matters: the pane

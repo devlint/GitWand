@@ -284,6 +284,18 @@ describe("GitTreePane", () => {
     expect(q(".ws-tree__layer")!.contains(document.activeElement)).toBe(true);
   });
 
+  it("closing a diff leaves focus alone when it sits elsewhere in the pane", async () => {
+    await mount();
+    stubs.graphEmit!("open-combined", ["aaa", "bbb"]);
+    await settle();
+    const headerClose = q(`button[aria-label="${tw("tree.close")}"]`)!;
+    headerClose.focus();
+    stubs.combinedEmit!("close");
+    await settle();
+    expect(q(".stub-combined")).toBeNull();
+    expect(document.activeElement).toBe(headerClose);
+  });
+
   it("focus held in the graph before the diff opened returns there", async () => {
     await mount();
     const row = document.createElement("button");

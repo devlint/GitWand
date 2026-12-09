@@ -258,6 +258,23 @@ describe("useTreePaneRepo", () => {
     expect(getGitLog).toHaveBeenCalled();
   });
 
+  it("refresh retries a failed open: once the worktree reads, the open error clears", async () => {
+    vi.mocked(getGitStatus).mockRejectedValueOnce(new Error("not a git repository"));
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const failed = pane.repo.value!;
+    expect(pane.openError.value).toContain("not a git repository");
+
+    await pane.refresh();
+    await settle();
+    expect(pane.openError.value).toBeNull();
+    expect(pane.repo.value).not.toBe(failed);
+    expect(pane.repo.value!.folderPath.value).toBe(A);
+    expect(pane.repo.value!.log.value.map((e) => e.hash)).toEqual(["a0", "a1", "a2"]);
+    expect(gitFetch).not.toHaveBeenCalled();
+  });
+
   it("an error after a good open (a failed git show) is not an open failure: show of the same path keeps the instance", async () => {
     vi.mocked(getGitShow).mockReset().mockRejectedValue(new Error("bad object"));
     const pane = makePane();

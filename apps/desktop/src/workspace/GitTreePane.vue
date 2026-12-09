@@ -69,8 +69,8 @@ function rememberFocus() {
 
 // The graph goes inert under a diff, so focus moves into the diff (Esc and the
 // keyboard then reach it); when the diff closes, focus goes back to what held
-// it in the graph, else to the pane. Only when focus was in the pane or lost
-// with the closed layer — never pulled from elsewhere.
+// it in the graph, else to the pane. Only when focus was lost with the closed
+// layer (on body) — never pulled from anywhere else, the pane included.
 watch(
   layerEl,
   (el) => {
@@ -79,7 +79,7 @@ watch(
       return;
     }
     const a = document.activeElement;
-    const lost = !a || a === document.body || !!rootEl.value?.contains(a);
+    const lost = !a || a === document.body;
     const back = focusBefore;
     focusBefore = null;
     if (!lost) return;
