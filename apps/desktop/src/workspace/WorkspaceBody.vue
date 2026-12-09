@@ -590,8 +590,9 @@ const paneRepo = useTreePaneRepo();
 const panePath = computed(() => (selectedPath.value !== null && isTreeOpen(selectedPath.value) ? selectedPath.value : null));
 watch(panePath, (path) => void paneRepo.show(path), { immediate: true });
 let paneOutputTimer: ReturnType<typeof setTimeout> | undefined;
+/** Only a pane on screen reloads (`shownPanePath`): one open without room is not rendered. */
 function refreshPane(trigger: TreePaneTrigger): void {
-  if (paneRefreshes(trigger, panePath.value)) void paneRepo.refresh();
+  if (paneRefreshes(trigger, shownPanePath.value)) void paneRepo.refresh();
 }
 const treeWidth = useTreePaneWidth();
 /** The centre's element: measured to size the pane. */
@@ -606,6 +607,17 @@ const PANE_RESIZER_PX = 4;
 /** The pane's width; 0 (not rendered) when the window leaves no room beside the task's minimum. */
 const paneWidth = computed(() => (panePath.value === null ? 0 : treeWidth.widthFor(splitWidth.value)));
 const paneShown = computed(() => paneWidth.value > 0);
+/**
+ * The task whose pane is on screen: null also while its open pane has no room
+ * (not rendered). Its instance stays (the pane is still open for the task, and
+ * the rail stays pressed), but it reloads on nothing until it shows again.
+ */
+const shownPanePath = computed(() => (paneShown.value ? panePath.value : null));
+// Back on screen for the same task (the window widened): one reload for what
+// it missed meanwhile. Not on a pane just opened or re-pointed: its open reads.
+watch([paneShown, panePath], ([shown, path], [wasShown, oldPath]) => {
+  if (shown && !wasShown && path !== null && path === oldPath) void paneRepo.refresh();
+});
 useResizeObserver(centreEl, () => {
   const c = centreEl.value;
   if (c) splitWidth.value = paneShown.value ? c.clientWidth + paneWidth.value : Math.max(0, c.clientWidth - PANE_RESIZER_PX);
@@ -705,7 +717,7 @@ sessions.setMutationHandler((scope) => {
   }
   // The pane's task too: an agent's commit in a linked worktree moves no ref
   // the watcher sees. Output comes in bursts: one reload once it pauses.
-  if (!paneRefreshes({ kind: "output", scope }, panePath.value)) return;
+  if (!paneRefreshes({ kind: "output", scope }, shownPanePath.value)) return;
   clearTimeout(paneOutputTimer);
   paneOutputTimer = setTimeout(() => refreshPane({ kind: "output", scope }), TREE_OUTPUT_DEBOUNCE_MS);
 });
@@ -1113,7 +1125,8 @@ const railState = computed<RailState>(() => ({
   releaseNotesAvailable: aiAvailable.value,
 }));
 const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
-/** The rail's views shown beside the task: never pressed while the rail cannot act. */
+/** The rail's views shown beside the task: never pressed while the rail cannot act.
+ *  Pressed means open for the task, even when the pane has no room to show. */
 const railPressed = computed(() => ({ tree: panePath.value !== null && railState.value.disabledReason === null }));
 /** The task at `path`, under any spelling of it. */
 function findTask(path: string): Task | undefined {

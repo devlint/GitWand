@@ -267,6 +267,60 @@ describe("WorkspaceShell — Git Tree pane", () => {
     expect(body().classList.contains("ws-body--tree")).toBe(false);
   });
 
+  it("a pane with no room is not refreshed; once there is room again, it refreshes once; the rail stays pressed", async () => {
+    let centre = 364;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ws-centre") ? centre : 320;
+    });
+    const resized: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    toggle().click();
+    await settle();
+    expect(pane()).toBeNull();
+    // Open for the task, though it has no room: the rail says so.
+    expect(isTreeOpen(X)).toBe(true);
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(fakePane.live).toEqual({ path: X });
+
+    const last = <T,>(a: T[]) => a[a.length - 1];
+    await vi.waitFor(() => expect(vi.mocked(watchRepoStart).mock.calls.length).toBeGreaterThan(0), { timeout: 5000 });
+    const dispatch = last(vi.mocked(watchRepoStart).mock.calls)[1] as (ev: unknown) => void;
+    fakePane.refreshes = 0;
+    dispatch({ kinds: ["refs"], paths: [], truncated: false });
+    window.dispatchEvent(new Event("focus"));
+    const sessions = useTerminalSessions();
+    vi.useFakeTimers();
+    try {
+      sessions.notifyOutput(X);
+      vi.advanceTimersByTime(800 + TREE_OUTPUT_DEBOUNCE_MS * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(fakePane.refreshes).toBe(0);
+
+    // The window widens: the pane shows again and reads what it missed, once.
+    centre = 1200;
+    for (const cb of resized) cb();
+    await settle();
+    await vi.waitFor(() => expect(pane()).not.toBeNull(), { timeout: 5000 });
+    expect(fakePane.refreshes).toBe(1);
+    dispatch({ kinds: ["refs"], paths: [], truncated: false });
+    expect(fakePane.refreshes).toBe(2);
+  });
+
   it("refreshes on refs/head events, window focus and (debounced) output in its task's terminal", async () => {
     await mountShell();
     useTasks().select(X);
