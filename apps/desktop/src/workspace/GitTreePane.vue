@@ -254,11 +254,14 @@ onBeforeUnmount(closeCombined);
   min-height: 0;
   overflow: hidden;
 }
+/* Its own stacking context: nothing the graph raises inside it (the
+   multi-selection chip, z-index 3) climbs over the diff layer. */
 .ws-tree__graph {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-width: 0;
+  isolation: isolate;
 }
 /* A diff over the graph, which stays laid out underneath. */
 .ws-tree__layer {
