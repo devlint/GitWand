@@ -34,6 +34,8 @@ export function useTreePaneRepo(): {
   /** The shown instance's first load, while it runs. */
   let loading: Promise<void> | null = null;
   const openError = ref<string | null>(null);
+  /** The one refresh owed once the open in flight settles (refreshes asked meanwhile, coalesced). */
+  let followUp: Promise<void> | null = null;
 
   /** @param keepError A retry of the same path: the error line stays until the open succeeds. */
   function dispose(keepError = false) {
@@ -41,6 +43,7 @@ export function useTreePaneRepo(): {
     repo.value = null;
     shownPath = null;
     loading = null;
+    followUp = null;
     if (!keepError) openError.value = null;
     // closeRepo clears the folder: the instance's own guards (loadLog,
     // loadBranches compare the folder they started on) drop what is in flight.
@@ -93,8 +96,20 @@ export function useTreePaneRepo(): {
   async function refresh(): Promise<void> {
     const inst = repo.value;
     if (!inst) return;
-    // An open in flight (the first load, or a retry): that load is the refresh.
-    if (loading) return loading;
+    // An open in flight (the first load, or a retry): a ref may move after
+    // the fingerprint it read, so one refresh follows it — however many were
+    // asked meanwhile — unless the open failed or the instance was replaced.
+    if (loading) {
+      if (!followUp) {
+        const p: Promise<void> = loading.then(() => {
+          if (followUp === p) followUp = null;
+          if (repo.value !== inst || openError.value !== null) return;
+          return refresh();
+        });
+        followUp = p;
+      }
+      return followUp;
+    }
     // The worktree could not be opened: try the open again (as show of the
     // same path does), so a worktree readable again clears the error.
     if (openError.value !== null && shownPath !== null) return show(shownPath);

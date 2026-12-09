@@ -313,6 +313,68 @@ describe("useTreePaneRepo", () => {
     expect(refreshed).toBe(true);
   });
 
+  it("refreshes absorbed during the open run once after it succeeds", async () => {
+    let answer: (v: any) => void = () => {};
+    vi.mocked(getGitLog).mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const pane = makePane();
+    const shown = pane.show(A);
+    await settle();
+    vi.mocked(getGitRefsFingerprint).mockClear().mockResolvedValue("fp-moved");
+    vi.mocked(getGitStatus).mockClear();
+    vi.mocked(getGitLog).mockClear();
+
+    const r1 = pane.refresh();
+    const r2 = pane.refresh();
+    await settle();
+    expect(getGitRefsFingerprint).not.toHaveBeenCalled();
+
+    answer(entries("a", 2));
+    await Promise.all([shown, r1, r2]);
+    await settle();
+    // One follow-up: one fingerprint read, one status, one log reload (the refs moved).
+    expect(getGitRefsFingerprint).toHaveBeenCalledTimes(1);
+    expect(getGitStatus).toHaveBeenCalledTimes(1);
+    expect(getGitLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("no follow-up refresh when the open failed", async () => {
+    let fail: (e: Error) => void = () => {};
+    vi.mocked(getGitStatus).mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+    const pane = makePane();
+    const shown = pane.show(A);
+    await settle();
+    const refreshed = pane.refresh();
+    fail(new Error("not a git repository"));
+    await Promise.all([shown, refreshed]);
+    await settle();
+    expect(pane.openError.value).toContain("not a git repository");
+    expect(getGitRefsFingerprint).not.toHaveBeenCalled();
+    expect(getGitLog).not.toHaveBeenCalled();
+    expect(getGitStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("no follow-up refresh on an instance replaced meanwhile", async () => {
+    let answerA: (v: any) => void = () => {};
+    vi.mocked(getGitLog).mockImplementation((cwd: string) =>
+      cwd === A ? new Promise((r) => { answerA = r; }) : Promise.resolve(entries("b", 2)),
+    );
+    const pane = makePane();
+    const shownA = pane.show(A);
+    await settle();
+    const refreshed = pane.refresh();
+    await pane.show(B);
+    await settle();
+    vi.mocked(getGitStatus).mockClear();
+    vi.mocked(getGitRefsFingerprint).mockClear();
+
+    answerA(entries("a", 5));
+    await Promise.all([shownA, refreshed]);
+    await settle();
+    expect(getGitStatus).not.toHaveBeenCalled();
+    expect(getGitRefsFingerprint).not.toHaveBeenCalled();
+    expect(pane.repo.value!.folderPath.value).toBe(B);
+  });
+
   it("an error after a good open (a failed git show) is not an open failure: show of the same path keeps the instance", async () => {
     vi.mocked(getGitShow).mockReset().mockRejectedValue(new Error("bad object"));
     const pane = makePane();
