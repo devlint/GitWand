@@ -49,6 +49,8 @@ export interface IntegrationFlowDeps {
   refresh(): Promise<unknown>;
   /** An action that starts CI ran (PR opened, marked ready, pushed): the PR standing expects checks (`usePrStanding.expectChecks`). */
   expectChecks(): void;
+  /** A push, an open, a ready or a merge went through (after the standings are read again): the pane's PR view hears of it. */
+  prChanged?(): void;
   /** Within the window after such an action where no checks read holds Merge (`usePrStanding.checksStarting`). */
   checksStarting(): boolean;
   /** Where the merge method is remembered (localStorage by default). */
@@ -171,6 +173,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     // GitHub registers the checks a few seconds after a push, an open or a ready.
     if (out.kind === "done" && startsCi) d.expectChecks();
     await d.refresh();
+    if (out.kind === "done") d.prChanged?.();
     await nextTick();
     if (out.kind === "failed") say("error", tw(failKey, out.message));
     else if (out.kind === "stopped") say(out.reason === "up-to-date" ? "notice" : "error", tw(STOPPED[out.reason]));

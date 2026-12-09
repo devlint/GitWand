@@ -440,3 +440,42 @@ describe("useIntegrationFlow — checks expected after an action that starts CI 
     expect(t.deps.expectChecks).not.toHaveBeenCalled();
   });
 });
+
+describe("useIntegrationFlow — the pane's PR view is told of a successful action", () => {
+  it("push, open and ready tell it once each, after the standings are read again", async () => {
+    const order: string[] = [];
+    const t = setup({ prChanged: vi.fn(() => void order.push("changed")), refresh: vi.fn(async () => void order.push("refresh")) });
+    t.standing.value = { ...OPEN, state: "draft" } as PrStanding;
+    await t.flow.onReady();
+    expect(order).toEqual(["refresh", "changed"]);
+    t.snap.value = snapshot({ ahead: 1 });
+    await t.flow.onPush(false);
+    expect(t.deps.prChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("a PR opened tells it", async () => {
+    const t = setup({ prChanged: vi.fn() });
+    t.standing.value = { kind: "none", previous: null };
+    await settle();
+    t.flow.setForm({ title: "T" });
+    await t.flow.onCreate();
+    expect(t.deps.prChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("a merge tells it", async () => {
+    const t = setup({ prChanged: vi.fn() });
+    await t.flow.onMerge(false);
+    expect(t.actions.merge).toHaveBeenCalled();
+    expect(t.deps.prChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed or stopped action tells nothing", async () => {
+    const t = setup({ prChanged: vi.fn() });
+    t.standing.value = { ...OPEN, state: "draft" } as PrStanding;
+    t.actions.ready.mockResolvedValue({ kind: "failed", message: "x" });
+    await t.flow.onReady();
+    t.actions.push.mockResolvedValue({ kind: "stopped", reason: "diverged" });
+    await t.flow.onPush(false);
+    expect(t.deps.prChanged).not.toHaveBeenCalled();
+  });
+});

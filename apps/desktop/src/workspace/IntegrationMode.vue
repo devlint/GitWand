@@ -39,6 +39,7 @@ import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
 import { createPrStanding } from "./usePrStanding";
 import { branchPublished } from "./pushStanding";
+import { notifyPrChanged } from "./prPaneSignal";
 import { backendResidualDeps, createResidual } from "./useResidual";
 import { backendTaskUpdateDeps, createTaskUpdate, type UpdateResult } from "./useTaskUpdate";
 
@@ -327,6 +328,7 @@ const flow = createIntegrationFlow({
   readSubjects: (cwd, baseRef) => readSubjects(cwd, baseRef),
   refresh: () => Promise.allSettled([state.refresh(), pr.refresh()]),
   expectChecks: () => pr.expectChecks(),
+  prChanged: () => notifyPrChanged(props.taskPath),
   checksStarting: () => pr.checksStarting(),
 });
 const { push, prBase, block, mismatch, form, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
