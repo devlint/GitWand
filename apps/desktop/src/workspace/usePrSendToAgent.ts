@@ -54,6 +54,9 @@ export function createPrSendToAgent(o: PrSendOptions): {
     const number = o.prNumber();
     const threads = sendableThreads(comments).filter((t) => rootId === null || t[0].id === rootId);
     if (path === null || number === null || threads.length === 0) return;
+    // "ignored" is dropped on purpose: `busy()` above and the call below run in
+    // the same synchronous step, so the service cannot be busy here. An async
+    // step put before the call would turn a real click into a silent no-op.
     let r: SendOutcome;
     try {
       r = await o.send.send(path, formatReviewForAgent({ number, branch: o.branch(path), threads }));

@@ -60,6 +60,7 @@ export function createAgentSend(o: AgentSendOptions): { api: AgentSend; stop(): 
     if (clean === "" || !tab || !o.surface(path)) return "failed";
     inFlight.value = true;
     let ok = false;
+    // Null only when `modeOf` throws: then nothing was switched, nothing to switch back.
     let prev: TaskMode | null = null;
     try {
       prev = o.modeOf(path);
@@ -73,6 +74,7 @@ export function createAgentSend(o: AgentSendOptions): { api: AgentSend; stop(): 
     }
     try {
       // Back to where the task was, unless the user has left Session meanwhile.
+      // `prev` is null only when `modeOf` threw.
       if (!ok && prev !== null && prev !== "session" && o.modeOf(path) === "session") o.setMode(path, prev);
     } catch {
       // The switch-back is best effort.

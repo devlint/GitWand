@@ -115,14 +115,22 @@ describe("createAgentSend", () => {
 
   it("a throw is \"failed\" (with switch-back), no unhandled rejection", async () => {
     const h = setup([tab(1)], "files");
-    h.paste.mockImplementationOnce(async () => {
-      h.calls.push("paste");
-      throw new Error("boom");
-    });
-    expect(await h.s.api.send(P, "x")).toBe("failed");
-    expect(h.calls).toEqual(["mode:session", "active:1", "paste", "mode:files"]);
-    expect(h.s.api.busy()).toBe(false);
-    expect(await h.s.api.send(P, "x")).toBe("pasted");
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      h.paste.mockImplementationOnce(async () => {
+        h.calls.push("paste");
+        throw new Error("boom");
+      });
+      expect(await h.s.api.send(P, "x")).toBe("failed");
+      expect(h.calls).toEqual(["mode:session", "active:1", "paste", "mode:files"]);
+      expect(h.s.api.busy()).toBe(false);
+      expect(await h.s.api.send(P, "x")).toBe("pasted");
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 
   it("a second send while one runs → \"ignored\"; busy() meanwhile", async () => {
