@@ -1512,10 +1512,12 @@ const visibleRange = computed(() => {
 // branch, author or monorepo-scope filter hides commits that still exist.
 // The filter is read, not watched: it flips back to "all" before the
 // unfiltered log arrives, and the log still shown then is the filtered one.
+// Read-only (the workspace pane), the classic scope is not this log's: its
+// instance ignores it.
 const unfilteredLog = () =>
   (props.logBranchFilter ?? "all") === "all" &&
   (props.logAuthorFilter ?? "all") === "all" &&
-  !activeScope.value;
+  (props.readOnly || !activeScope.value);
 // `logOrder` is empty while nothing is selected: no refs parsed, no prune.
 let prevOrder: string[] | null = null;
 watch([logOrder, () => props.hasMore], ([order, more]) => {

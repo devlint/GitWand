@@ -7,7 +7,7 @@
  * Mounted like CommitGraph.multiSelect.test.ts.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { createApp, h, nextTick, ref, type App } from "vue";
+import { createApp, h, nextTick, ref, shallowRef, type App } from "vue";
 import CommitGraph from "../CommitGraph.vue";
 import type { GitLogEntry } from "../../utils/backend";
 import { useCommitSelection } from "../../composables/useCommitSelection";
@@ -170,6 +170,28 @@ describe("CommitGraph — readOnly", () => {
     chip!.click();
     await nextTick();
     expect(emitted["open-combined"]).toEqual([[[full("aaa1111"), full("ddd4444")]]]);
+  });
+
+  it("readOnly: a reload that drops a selected commit prunes it, even with a classic scope set", async () => {
+    // The classic scope belongs to v3's own instance: the pane's log ignores it.
+    scope.active = "packages/core";
+    const log = shallowRef(commits);
+    cwd = `/repo/ro-${n++}`;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    app = createApp({
+      setup: () => () =>
+        h(CommitGraph, { commits: log.value, hasMore: false, cwd, selectedHash: full("aaa1111"), readOnly: true }),
+    });
+    app.mount(container);
+    await nextTick();
+    await fire(rowOf("bbb2222"), "click", { ctrlKey: true });
+    await fire(rowOf("ddd4444"), "click", { ctrlKey: true });
+    expect(useCommitSelection(ref(cwd)).selected.value).toHaveLength(3);
+    log.value = commits.filter((c) => c.hash !== "ddd4444");
+    await nextTick();
+    await nextTick();
+    expect(useCommitSelection(ref(cwd)).selected.value).toEqual([full("aaa1111"), full("bbb2222")]);
   });
 
   it("without readOnly: right-click opens the menu and double-click emits checkout-branch", async () => {
