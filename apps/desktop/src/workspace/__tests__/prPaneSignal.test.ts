@@ -27,8 +27,7 @@ describe("prPaneSignal", () => {
   });
   it("a listener unsubscribing during dispatch does not stop the others", () => {
     const calls: string[] = [];
-    let offFirst = () => {};
-    offFirst = onPrChanged(() => {
+    const offFirst: () => void = onPrChanged(() => {
       calls.push("first");
       offFirst();
     });
@@ -38,5 +37,18 @@ describe("prPaneSignal", () => {
     notifyPrChanged("/t/a");
     expect(calls).toEqual(["first", "second", "second"]);
     offSecond();
+  });
+  it("a listener removing a later one during dispatch: the removed one still gets this notification, not the next", () => {
+    const calls: string[] = [];
+    const offFirst = onPrChanged(() => {
+      calls.push("first");
+      offSecond();
+    });
+    const offSecond = onPrChanged(() => calls.push("second"));
+    notifyPrChanged("/t/a");
+    expect(calls).toEqual(["first", "second"]);
+    notifyPrChanged("/t/a");
+    expect(calls).toEqual(["first", "second", "first"]);
+    offFirst();
   });
 });
