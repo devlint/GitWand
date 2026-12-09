@@ -596,7 +596,11 @@ function refreshPane(trigger: TreePaneTrigger): void {
 const treeWidth = useTreePaneWidth();
 /** The centre's element: measured to size the pane. */
 const centreEl = ref<HTMLElement | null>(null);
-/** The width the centre and the pane share (the centre alone while no pane shows). */
+/**
+ * The width the task and the pane share: the centre and the pane, not the
+ * pane's 4 px resizer (so a clamped pane leaves the task exactly its minimum).
+ * While no pane shows, the centre less the resizer the pane would bring.
+ */
 const splitWidth = ref(0);
 const PANE_RESIZER_PX = 4;
 /** The pane's width; 0 (not rendered) when the window leaves no room beside the task's minimum. */
@@ -604,9 +608,12 @@ const paneWidth = computed(() => (panePath.value === null ? 0 : treeWidth.widthF
 const paneShown = computed(() => paneWidth.value > 0);
 useResizeObserver(centreEl, () => {
   const c = centreEl.value;
-  if (c) splitWidth.value = c.clientWidth + (paneShown.value ? paneWidth.value + PANE_RESIZER_PX : 0);
+  if (c) splitWidth.value = paneShown.value ? c.clientWidth + paneWidth.value : Math.max(0, c.clientWidth - PANE_RESIZER_PX);
 });
 let stopPaneDrag: (() => void) | null = null;
+/** The separator's range: what leaves the task its minimum; the low end never above it. */
+const paneMax = computed(() => Math.max(0, splitWidth.value - TREE_TASK_MIN));
+const paneMin = computed(() => Math.min(TREE_PANE_MIN, paneMax.value));
 /** Dragging the pane's left edge: left widens the pane. */
 function startPaneDrag(e: PointerEvent): void {
   if (e.button !== 0) return;
@@ -1637,8 +1644,8 @@ async function backToClassic() {
         aria-orientation="vertical"
         :aria-label="tw('tree.resize')"
         :aria-valuenow="paneWidth"
-        :aria-valuemin="TREE_PANE_MIN"
-        :aria-valuemax="Math.max(TREE_PANE_MIN, splitWidth - TREE_TASK_MIN)"
+        :aria-valuemin="paneMin"
+        :aria-valuemax="paneMax"
         @pointerdown="startPaneDrag"
         @keydown="(e: KeyboardEvent) => treeWidth.onSeparatorKey(e, splitWidth)"
       />

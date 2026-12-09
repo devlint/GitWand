@@ -2,7 +2,8 @@
 /**
  * The Git Tree pane in the shell: the rail's toggle, one pane per task,
  * forgotten on archive, the WIP row's hand-over to Files mode, the grid, and
- * the refresh triggers. The harness is `workspaceShellHarness.ts`.
+ * the refresh triggers. The harness is `workspaceShellHarness.ts` (mount, the
+ * `/r1` + `X` world); the module mocks come from `workspaceShellMocks.ts`.
  * `useTreePaneRepo` is a stand-in recording what the shell shows and
  * refreshes (useTreePaneRepo.test.ts holds the real one); `GitTreePane.vue` is
  * a stand-in recording its props (GitTreePane.test.ts holds the real one).
@@ -81,6 +82,7 @@ import { watchRepoStart } from "../../utils/backend";
 import { __resetTreePanesForTests, isTreeOpen } from "../useTreePane";
 import { resetTreePaneWidthForTests } from "../useTreePaneWidth";
 import { TREE_OUTPUT_DEBOUNCE_MS } from "../treePaneRefresh";
+import { TREE_PANE_MIN, TREE_TASK_MIN } from "../useTreePaneWidth";
 
 useShellHarness();
 beforeEach(() => {
@@ -121,14 +123,21 @@ describe("WorkspaceShell — Git Tree pane", () => {
     expect(fakePane.props!.repo).toEqual({ path: X });
     // The open error reaches the pane.
     expect(fakePane.props!.openError).toBe("cannot read");
-    // Its separator, sized from the centre (45 % of 1200).
+    // Its separator, sized from what the task and the pane share: the 1200 px
+    // centre less the pane's 4 px resizer, 45 % of 1196.
     const sep = container.querySelector<HTMLElement>(".ws-tree-resizer")!;
     expect(sep.getAttribute("role")).toBe("separator");
     expect(sep.getAttribute("aria-orientation")).toBe("vertical");
-    expect(sep.getAttribute("aria-valuenow")).toBe("540");
-    // Its ✕ closes it and disposes the instance.
-    container.querySelector<HTMLElement>(".tp-stub__close")!.click();
+    expect(sep.getAttribute("aria-valuenow")).toBe("538");
+    expect(sep.getAttribute("aria-valuemin")).toBe(String(TREE_PANE_MIN));
+    expect(sep.getAttribute("aria-valuemax")).toBe(String(1196 - TREE_TASK_MIN));
+    // Its ✕ closes it and disposes the instance; the focus it held goes back to the rail's toggle.
+    const close = container.querySelector<HTMLElement>(".tp-stub__close")!;
+    close.focus();
+    expect(document.activeElement).toBe(close);
+    close.click();
     await settle();
+    expect(document.activeElement).toBe(toggle());
     expect(pane()).toBeNull();
     expect(isTreeOpen(X)).toBe(false);
     expect(fakePane.live).toBeNull();
@@ -188,7 +197,7 @@ describe("WorkspaceShell — Git Tree pane", () => {
     expect(body().classList.contains("ws-body--tree")).toBe(false);
     await openPane();
     expect(body().classList.contains("ws-body--tree")).toBe(true);
-    expect(body().style.getPropertyValue("--ws-tree-width")).toBe("540px");
+    expect(body().style.getPropertyValue("--ws-tree-width")).toBe("538px");
     // The pane is a column of the grid, between the centre and the rail.
     const kids = [...body().children];
     const centre = kids.findIndex((el) => el.classList.contains("ws-centre"));
@@ -223,9 +232,31 @@ describe("WorkspaceShell — Git Tree pane", () => {
     expect(body().classList.contains("ws-body--tree")).toBe(false);
   });
 
-  it("a centre with no room beside the task's minimum (360 px): the pane is not rendered", async () => {
+  it("a clamped pane leaves the task exactly its minimum; the separator's range stays consistent", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains("ws-centre") ? 360 : 320;
+      return this.classList.contains("ws-centre") ? 600 : 320;
+    });
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await openPane();
+    // 600 px of centre: the resizer takes 4, the task keeps its minimum, the pane the rest.
+    const width = 600 - 4 - TREE_TASK_MIN;
+    expect(body().style.getPropertyValue("--ws-tree-width")).toBe(`${width}px`);
+    expect(600 - 4 - width).toBe(TREE_TASK_MIN);
+    // Narrower than the pane's own minimum: the range's low end follows, never above the value.
+    const sep = container.querySelector<HTMLElement>(".ws-tree-resizer")!;
+    const [now, min, max] = ["aria-valuenow", "aria-valuemin", "aria-valuemax"].map((a) => Number(sep.getAttribute(a)));
+    expect(now).toBe(width);
+    expect(min).toBe(width);
+    expect(max).toBe(width);
+    expect(min).toBeLessThanOrEqual(now);
+    expect(now).toBeLessThanOrEqual(max);
+  });
+
+  it("a centre with no room beside the task's minimum (364 px, its resizer included): the pane is not rendered", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ws-centre") ? 364 : 320;
     });
     await mountShell();
     useTasks().select(X);
@@ -279,14 +310,17 @@ describe("WorkspaceShell — Git Tree pane", () => {
 
   it("the rail stays unpressed for a task in error, even with its pane open", async () => {
     await mountShell();
-    useTasks().select(X);
+    // The main checkout: a failed listing flags the repository's main task.
+    useTasks().select("/r1");
     await settle();
     await openPane();
     expect(toggle().getAttribute("aria-pressed")).toBe("true");
-    // The worktree can no longer be listed: the task is in error and the rail cannot act.
-    const t = useTasks().selected.value!;
-    (t as { error: string | null }).error = "gone";
+    // The repository now lists nothing: its main task is in error and the rail cannot act.
+    world.listings["/r1"] = [];
+    await useTasks().refreshAll();
     await settle();
+    expect(useTasks().selected.value?.error).not.toBeNull();
+    expect(isTreeOpen("/r1")).toBe(true);
     expect(toggle().classList.contains("btn--disabled")).toBe(true);
     expect(toggle().getAttribute("aria-pressed")).toBe("false");
   });
