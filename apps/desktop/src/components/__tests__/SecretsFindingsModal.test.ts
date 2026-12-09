@@ -115,7 +115,7 @@ describe("SecretsFindingsModal", () => {
       ]);
     });
 
-    it("with the prop, one button per finding and one in the footer, emitting the finding key or null", () => {
+    it("with the prop, one button per finding and one in the footer, emitting the finding or null", () => {
       const onSendToAgent = vi.fn();
       mount({ agentSend, onSendToAgent });
       const ones = document.querySelectorAll<HTMLButtonElement>('[data-agent-send="one"]');

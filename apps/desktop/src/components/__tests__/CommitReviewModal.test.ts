@@ -184,7 +184,7 @@ describe("CommitReviewModal", () => {
       ]);
     });
 
-    it("with the prop, one button per finding and one in the footer, emitting the id or null", () => {
+    it("with the prop, one button per finding and one in the footer, emitting the finding or null", () => {
       const onSendToAgent = vi.fn();
       mount({ agentSend, allowFixWithAgent: false, onSendToAgent });
       const ones = document.querySelectorAll<HTMLButtonElement>('[data-agent-send="one"]');
