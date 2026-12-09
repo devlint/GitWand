@@ -54,7 +54,14 @@ export function usePrPaneStanding(
     shown: Readonly<Ref<boolean>>;
   },
   readers: Partial<PrPaneReaders> = {},
-): { standing: ShallowRef<PrStanding>; refresh(): Promise<void>; stop(): void } {
+): {
+  standing: ShallowRef<PrStanding>;
+  /** Read again; true once the standing holds this read's answer (or a newer one it waited
+   *  for), false when it did not complete as the latest read: superseded by a newer local
+   *  read, stopped, not shown, or the first read handed to the inner standing (not awaited). */
+  refresh(): Promise<boolean>;
+  stop(): void;
+} {
   const r: PrPaneReaders = { ...REAL, ...readers };
   /** What the last local read found: undefined until read; the branch is what the task is on now. */
   let localHead: string | null | undefined;
@@ -118,11 +125,15 @@ export function usePrPaneStanding(
     return true;
   }
 
-  async function refresh(): Promise<void> {
-    if (stopped || !o.shown.value) return;
-    if (!(await readLocal())) return;
-    if (!innerShown.value) innerShown.value = true; // its own watch reads at once
-    else await inner.refresh();
+  async function refresh(): Promise<boolean> {
+    if (stopped || !o.shown.value) return false;
+    if (!(await readLocal())) return false;
+    if (!innerShown.value) {
+      innerShown.value = true; // its own watch reads at once
+      return false;
+    }
+    await inner.refresh();
+    return !stopped;
   }
 
   const unwatch = watch(

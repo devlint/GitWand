@@ -111,6 +111,18 @@ describe("usePrPaneStanding", () => {
     expect(branchPr).toHaveBeenCalledTimes(4);
   });
 
+  it("refresh() resolves true for the latest read, false for one a newer read superseded", async () => {
+    const d = repo();
+    const { p } = setup(d);
+    await flush();
+    const first = p.refresh();
+    const second = p.refresh();
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    p.stop();
+    expect(await p.refresh()).toBe(false);
+  });
+
   it("looks up once when created shown", async () => {
     const d = repo();
     const { p, branchPr } = setup(d);

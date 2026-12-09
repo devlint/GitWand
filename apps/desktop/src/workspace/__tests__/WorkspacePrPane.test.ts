@@ -26,7 +26,9 @@ const fakeTree = vi.hoisted(() => ({
 const fakeStanding = vi.hoisted(() => ({
   /** What a refresh answers, per task path (default: no PR). */
   next: {} as Record<string, unknown>,
-  instances: [] as { path: string; stopped: boolean; refreshes: number }[],
+  instances: [] as { path: string; stopped: boolean; refreshes: number; refresh: () => Promise<boolean>; pending: (() => void)[] }[],
+  /** Each read waits until the test releases it (`pending`), the latest read winning. */
+  deferred: false,
 }));
 
 const fakePr = vi.hoisted(() => ({
@@ -93,14 +95,20 @@ vi.mock("../usePrPaneStanding", async () => {
   const { onPrChanged } = await import("../prPaneSignal");
   return {
     usePrPaneStanding(o: { taskPath: () => string; shown: { value: boolean } }) {
-      const rec = { path: o.taskPath(), stopped: false, refreshes: 0 };
-      fakeStanding.instances.push(rec);
       const standing = shallowRef<unknown>({ kind: "loading" });
-      async function refresh() {
-        if (rec.stopped || !o.shown.value) return;
+      let generation = 0;
+      async function refresh(): Promise<boolean> {
+        if (rec.stopped || !o.shown.value) return false;
         rec.refreshes++;
+        const mine = ++generation;
+        if (fakeStanding.deferred) await new Promise<void>((r) => rec.pending.push(r));
+        // Superseded by a newer read: it answers, not this one (as the real one).
+        if (mine !== generation || rec.stopped) return false;
         standing.value = fakeStanding.next[rec.path] ?? { kind: "none", previous: null };
+        return true;
       }
+      const rec = { path: o.taskPath(), stopped: false, refreshes: 0, refresh, pending: [] as (() => void)[] };
+      fakeStanding.instances.push(rec);
       const unwatch = watch(() => o.shown.value, (on) => on && void refresh(), { immediate: true });
       const off = onPrChanged((p) => p === rec.path && void refresh());
       return {
@@ -191,6 +199,7 @@ beforeEach(() => {
   fakeTree.props = null;
   fakeStanding.next = {};
   fakeStanding.instances = [];
+  fakeStanding.deferred = false;
   fakePr.shows = [];
   fakePr.opens = [];
   fakePr.refreshes = 0;
@@ -468,6 +477,31 @@ describe("WorkspaceShell — pull request pane", () => {
     await vi.waitFor(() => expect(fakePr.props!.error).toBe("boom"), { timeout: 3000 });
     fakeStanding.next[X] = { ...PR_7, number: 8 };
     container.querySelector<HTMLElement>(".prp-stub__retry")!.click();
+    await settle();
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 8 }]);
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("8"), { timeout: 3000 });
+  });
+
+  it("Retry superseded by a newer read (a return to visible): the old number is not reopened, the newer read's PR is", async () => {
+    fakeStanding.next[X] = PR_7;
+    fakePr.failNext = true;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(fakePr.props!.error).toBe("boom"), { timeout: 3000 });
+    const standing = fakeStanding.instances[0];
+    fakeStanding.deferred = true;
+    fakeStanding.next[X] = { ...PR_7, number: 8 };
+    container.querySelector<HTMLElement>(".prp-stub__retry")!.click();
+    await settle();
+    // The standing's own read on a return to visible, started after Retry's.
+    void standing.refresh();
+    expect(standing.pending.length).toBe(2);
+    // Retry's read ends first, superseded: the standing still says 7, the error stands.
+    standing.pending[0]();
+    await settle();
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }]);
+    // The newer read answers: its PR is opened, once.
+    standing.pending[1]();
     await settle();
     expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 8 }]);
     await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("8"), { timeout: 3000 });

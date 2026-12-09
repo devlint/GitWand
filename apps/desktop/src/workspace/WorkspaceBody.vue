@@ -697,7 +697,9 @@ watch(
  * screen: the standing (an agent's `git switch` is followed; focus is its
  * owner's, see usePrPaneStanding) and the open PR's detail. After a failed
  * open, the standing first, then its PR opened again (a new number is opened
- * by the watch above, so no detail is read for a number already gone).
+ * by the watch above, so no detail is read for a number already gone). A read
+ * superseded by a newer one reopens nothing: the watch opens the newer read's
+ * PR if it is another number; the same number waits for the next focus or Retry.
  */
 async function refreshPrPane(): Promise<void> {
   const e = prStanding.value;
@@ -706,7 +708,8 @@ async function refreshPrPane(): Promise<void> {
     await Promise.all([e.standing.refresh(), prRepo.refresh()]);
     return;
   }
-  await e.standing.refresh();
+  // Superseded by a newer read: never reopen the number this read did not confirm.
+  if (!(await e.standing.refresh())) return;
   await nextTick(); // the watch above has seen the new standing
   const st = e.standing.standing.value;
   if (prStanding.value === e && prShown.value && prRepo.error.value !== null && st.kind === "pr") void prRepo.open(st.number);
