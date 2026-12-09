@@ -14,7 +14,26 @@
 import { effectScope, ref, shallowRef, type EffectScope, type Ref, type ShallowRef } from "vue";
 import { useGitRepo } from "../composables/useGitRepo";
 
-export type TreePaneGitRepo = ReturnType<typeof useGitRepo>;
+export type TreePaneGitRepo = ReturnType<typeof useGitRepo> & {
+  /** Leave the selected commit: no commit selected, its diffs dropped. A late
+   *  `git show` for it is then refused (it no longer matches the selection). */
+  clearSelectedCommit(): void;
+};
+
+/** A read-only `useGitRepo` on "current branch", with `clearSelectedCommit`.
+ *  Both live here, not in `useGitRepo`, which is in the main chunk. */
+function paneGitRepo(): TreePaneGitRepo {
+  const r = useGitRepo({ readOnly: true });
+  r.logBranchFilter.value = "current";
+  return {
+    ...r,
+    clearSelectedCommit() {
+      r.selectedCommitHash.value = null;
+      r.commitDiffs.value = [];
+      r.commitDiffsHash.value = null;
+    },
+  };
+}
 
 export function useTreePaneRepo(): {
   /** The live instance, or null when no pane is shown. */
@@ -63,9 +82,7 @@ export function useTreePaneRepo(): {
     // Detached: the instance lives until the next show, not with the caller's
     // component or scope.
     const s = effectScope(true);
-    const inst = s.run(() =>
-      useGitRepo({ ignoreScope: true, forcePushProbe: false, initialBranchFilter: "current" }),
-    )!;
+    const inst = s.run(paneGitRepo)!;
     scope = s;
     shownPath = path;
     repo.value = inst;
@@ -78,7 +95,7 @@ export function useTreePaneRepo(): {
 
   async function open(inst: TreePaneGitRepo, path: string): Promise<void> {
     // Status first: the "current branch" log reads the branch from it.
-    await inst.openRepo(path, { fetch: false });
+    await inst.openRepo(path);
     if (repo.value !== inst) return;
     // openRepo clears the error, then keeps the status read's: the open failed.
     // (Setting the same message again changes nothing: no new announcement.)

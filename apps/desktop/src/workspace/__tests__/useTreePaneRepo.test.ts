@@ -389,6 +389,30 @@ describe("useTreePaneRepo", () => {
     expect(pane.repo.value).toBe(instance);
   });
 
+  it("clearSelectedCommit leaves the commit: none selected, its diffs dropped, a late git show refused", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const repo = pane.repo.value!;
+    const diff = { path: "a.ts", hunks: [] } as any;
+    vi.mocked(getGitShow).mockReset().mockResolvedValueOnce([diff]);
+    await repo.selectCommit("c1");
+    expect(repo.commitDiffsHash.value).toBe("c1");
+
+    let answer: (v: any) => void = () => {};
+    vi.mocked(getGitShow).mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const late = repo.selectCommit("c2");
+    repo.clearSelectedCommit();
+    expect(repo.selectedCommitHash.value).toBeNull();
+    expect(repo.commitDiffs.value).toEqual([]);
+    expect(repo.commitDiffsHash.value).toBeNull();
+
+    answer([diff]);
+    await late;
+    expect(repo.commitDiffs.value).toEqual([]);
+    expect(repo.commitDiffsHash.value).toBeNull();
+  });
+
   it("refresh with nothing shown does nothing", async () => {
     const pane = makePane();
     await pane.refresh();

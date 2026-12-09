@@ -20,7 +20,7 @@
  * Lazy (the workspace chunk), and so are the three views it shows.
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
-import type { useGitRepo } from "../composables/useGitRepo";
+import type { TreePaneGitRepo } from "./useTreePaneRepo";
 import type { CombinedRequest } from "../composables/useCombinedDiff";
 import { clearCombinedCache } from "../utils/combinedCache";
 import { getPersistedDiffMode, type DiffMode } from "../utils/diffMode";
@@ -33,7 +33,7 @@ const CombinedDiffView = defineAsyncComponent(() => import("../components/Combin
 
 const props = defineProps<{
   /** The pane's repository instance, on the task's worktree. */
-  repo: ReturnType<typeof useGitRepo>;
+  repo: TreePaneGitRepo;
   /** The task's worktree path. */
   cwd: string;
   /** Why the worktree could not be opened (`useTreePaneRepo().openError`); null: it opened. */

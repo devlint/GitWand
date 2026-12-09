@@ -80,9 +80,8 @@ import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { watchRepoStart } from "../../utils/backend";
 import { __resetTreePanesForTests, isTreeOpen } from "../useTreePane";
-import { resetTreePaneWidthForTests } from "../useTreePaneWidth";
+import { resetTreePaneWidthForTests, TREE_PANE_MIN, TREE_TASK_MIN } from "../useTreePaneWidth";
 import { TREE_OUTPUT_DEBOUNCE_MS } from "../treePaneRefresh";
-import { TREE_PANE_MIN, TREE_TASK_MIN } from "../useTreePaneWidth";
 
 useShellHarness();
 beforeEach(() => {
