@@ -145,6 +145,21 @@ want, and press Enter.
    translated by the workspace through `tw()`, so `PrCommentThread` and `PrDetailView` import no
    workspace strings.
 
+### Amendments made during execution (2026-12-09)
+
+- **Call 3, where "used last" is recorded:** `useTerminalSessions` tabs did not gain
+  `lastActiveAt`. The main chunk had no room, so the last-active record moved to a lazy tracker
+  in `workspace/agentTab.ts` (`createActiveTracker`); the rule itself (the live agent tab
+  activated last) is unchanged.
+- **Call 4, bracketed paste required (final review):** `term.paste` only brackets the text when
+  the app turned bracketed paste on; otherwise its newlines reach the app as Enter, which would
+  submit lines (a shell tab whose agent was quit, or an agent still starting). The send now
+  fails closed: a terminal without bracketed paste gets nothing, and the failure line of call 6
+  shows ("Could not paste into the agent's terminal").
+- **Call 2, outdated comments (final review):** when `line` is null, `original_line` is written
+  alone with ` (outdated)` and no range, since `start_line` belongs to the current diff and the
+  API gives no original start line.
+
 ## Left to the builder
 
 - How the provided function reaches `TerminalSurface`'s paste (an exposed method on the
