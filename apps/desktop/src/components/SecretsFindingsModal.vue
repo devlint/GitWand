@@ -20,8 +20,8 @@ const emit = defineEmits<{
   (e: "ignore", patternId: string): void;
   (e: "commit-anyway"): void;
   (e: "close"): void;
-  /** A finding's key (`findingKey`), or null for all of them. */
-  (e: "send-to-agent", key: string | null): void;
+  /** The finding, or null for all of them. */
+  (e: "send-to-agent", finding: SecretFinding | null): void;
 }>();
 
 const { t } = useI18n();
@@ -71,11 +71,11 @@ function severityLabel(s: SecretSeverity): string {
           <button
             v-if="props.agentSend"
             type="button"
-            class="btn btn--ghost btn--sm sfm-send"
+            class="bm-btn bm-btn--ghost sfm-btn-compact sfm-send"
             data-agent-send="one"
             :disabled="props.agentSend.reason !== null"
             :title="props.agentSend.reason ?? undefined"
-            @click="emit('send-to-agent', findingKey(f))"
+            @click="emit('send-to-agent', f)"
           >{{ props.agentSend.one }}</button>
         </div>
       </li>
@@ -85,7 +85,7 @@ function severityLabel(s: SecretSeverity): string {
       <button
         v-if="props.agentSend"
         type="button"
-        class="btn btn--ghost btn--sm sfm-send sfm-send--all"
+        class="bm-btn bm-btn--ghost sfm-btn-compact sfm-send sfm-send--all"
         data-agent-send="all"
         :disabled="props.agentSend.reason !== null || props.findings.length === 0"
         :title="props.agentSend.reason ?? undefined"

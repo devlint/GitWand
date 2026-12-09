@@ -621,6 +621,23 @@ describe("TaskCommitPanel", () => {
       expect(arm).toHaveBeenCalledTimes(1);
     });
 
+    it("a_paste_arms_the_re_review_even_when_the_modal_was_closed_meanwhile", async () => {
+      const f = fakeSend();
+      let release!: (o: SendOutcome) => void;
+      f.send.mockImplementationOnce(() => new Promise<SendOutcome>((r) => (release = r)));
+      await openReview(f.api);
+      const arm = vi.spyOn(hoisted.review as CommitReviewResult, "armReReview");
+      sendBtns("all")[0].click();
+      await settle(2);
+      document.querySelector<HTMLButtonElement>(".crm-footer-close")!.click();
+      await settle(2);
+      expect(document.querySelector(".crm-item")).toBeNull();
+      release("pasted");
+      await settle();
+      expect(arm).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".crm-send-error")).toBeNull();
+    });
+
     it("review_send_one_pastes_the_prompt_for_that_finding", async () => {
       const f = fakeSend();
       await openReview(f.api);

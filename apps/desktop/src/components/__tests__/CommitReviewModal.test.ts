@@ -190,9 +190,9 @@ describe("CommitReviewModal", () => {
       const ones = document.querySelectorAll<HTMLButtonElement>('[data-agent-send="one"]');
       expect(ones.length).toBe(3);
       expect(ones[0].textContent!.trim()).toBe("Send one");
-      expect(ones[0].className).toContain("btn btn--ghost btn--sm");
+      expect(ones[0].className).toContain("bm-btn bm-btn--ghost crm-btn-compact");
       ones[0].click();
-      expect(onSendToAgent).toHaveBeenLastCalledWith("risk-1");
+      expect(onSendToAgent).toHaveBeenLastCalledWith(findings[1]);
       const all = document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!;
       expect(all.textContent!.trim()).toBe("Send every one");
       all.click();
@@ -217,6 +217,16 @@ describe("CommitReviewModal", () => {
       const line = document.querySelector(".crm-send-error")!;
       expect(line.textContent).toBe("Could not paste");
       expect(line.getAttribute("role")).toBe("alert");
+    });
+
+    it("only one footer group pushes to the left: the picker when shown, else send all", () => {
+      mount({ agentSend, allowFixWithAgent: false });
+      expect(document.querySelector('[data-agent-send="all"]')!.classList.contains("crm-send--push")).toBe(true);
+      app!.unmount();
+      container.remove();
+      mount({ agentSend });
+      expect(document.querySelector('[data-agent-send="all"]')!.classList.contains("crm-send--push")).toBe(false);
+      expect(document.querySelector(".crm-fix-agent")).not.toBeNull();
     });
 
     it("send all is off with no finding", () => {

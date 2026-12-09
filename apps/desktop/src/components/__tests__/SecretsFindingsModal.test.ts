@@ -121,9 +121,9 @@ describe("SecretsFindingsModal", () => {
       const ones = document.querySelectorAll<HTMLButtonElement>('[data-agent-send="one"]');
       expect(ones.length).toBe(2);
       expect(ones[1].textContent!.trim()).toBe("Send one");
-      expect(ones[1].className).toContain("btn btn--ghost btn--sm");
+      expect(ones[1].className).toContain("bm-btn bm-btn--ghost sfm-btn-compact");
       ones[1].click();
-      expect(onSendToAgent).toHaveBeenLastCalledWith("src/blob.ts:10:high_entropy");
+      expect(onSendToAgent).toHaveBeenLastCalledWith(findings[1]);
       const all = document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!;
       expect(all.textContent!.trim()).toBe("Send every one");
       all.click();
@@ -141,6 +141,11 @@ describe("SecretsFindingsModal", () => {
         b.click();
       }
       expect(onSendToAgent).not.toHaveBeenCalled();
+    });
+
+    it("send all is off with no finding", () => {
+      mount({ findings: [], agentSend });
+      expect(document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!.disabled).toBe(true);
     });
 
     it("shows the failure line", () => {

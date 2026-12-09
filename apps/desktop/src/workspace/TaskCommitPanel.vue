@@ -28,6 +28,8 @@ import { tw, twCount } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { commitBlocker, setTaskDraftMessage, useTaskCommit, type CommitBlocker } from "./useTaskCommit";
 import { buildReviewFixPrompt } from "../utils/reviewFixPrompt";
+import type { ReviewFinding } from "../composables/usePrPreReview";
+import type { SecretFinding } from "@gitwand/core";
 import { AGENT_SEND_KEY } from "./agentSend";
 import { secretsFixText } from "./agentWorkText";
 
@@ -308,8 +310,9 @@ const secretsAgentSend = agentSendProp(() => secretsSendError.value);
 
 /**
  * One send from a modal. A click the service would ignore (a send running) leaves
- * the line as it is. The outcome counts only while the modal is still open on the
- * same task: a late answer never closes or marks a modal it was not about.
+ * the line as it is. A paste runs `onPasted` whatever became of the modal (the
+ * agent has the text); closing it or marking it failed happens only while it is
+ * still open on the same task: a late answer never touches a modal it was not about.
  */
 async function sendFromModal(
   text: string,
@@ -321,28 +324,20 @@ async function sendFromModal(
   const cwd = props.taskPath;
   error.value = "";
   const out = await agentSend.send(cwd, text);
+  if (out === "pasted") onPasted();
   if (cwd !== props.taskPath || !open.value) return;
-  if (out === "pasted") {
-    open.value = false;
-    onPasted();
-  } else if (out === "failed") {
-    error.value = tw("pr.send.failed");
-  }
+  if (out === "pasted") open.value = false;
+  else if (out === "failed") error.value = tw("pr.send.failed");
 }
 
-function onReviewSend(id: string | null) {
-  const all = commitReview.findings.value;
-  const chosen = id === null ? all : all.filter((f) => f.id === id);
+function onReviewSend(finding: ReviewFinding | null) {
+  const chosen = finding === null ? commitReview.findings.value : [finding];
   if (chosen.length === 0) return;
   void sendFromModal(buildReviewFixPrompt(chosen), showReviewModal, reviewSendError, () => commitReview.armReReview());
 }
 
-/** A secrets finding's key, as `findingKey()` in useSecretsScanner.ts (kept local: that module is in the main chunk). */
-const secretKey = (f: { file: string; line: number; patternId: string }) => `${f.file}:${f.line}:${f.patternId}`;
-
-function onSecretsSend(key: string | null) {
-  const all = secretsScanner.activeFindings.value;
-  const chosen = key === null ? all : all.filter((f) => secretKey(f) === key);
+function onSecretsSend(finding: SecretFinding | null) {
+  const chosen = finding === null ? secretsScanner.activeFindings.value : [finding];
   if (chosen.length === 0) return;
   // Nothing is committed: the commit stays the user's, through the gate.
   void sendFromModal(secretsFixText(chosen), showSecretsModal, secretsSendError, () => {});

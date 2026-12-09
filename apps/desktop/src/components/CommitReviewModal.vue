@@ -53,8 +53,8 @@ const emit = defineEmits<{
   dismiss: [id: string];
   close: [];
   "fix-with-agent": [{ tool: TerminalTabType }];
-  /** A finding's id, or null for all of them. */
-  "send-to-agent": [key: string | null];
+  /** The finding, or null for all of them. */
+  "send-to-agent": [finding: ReviewFinding | null];
 }>();
 
 const { t } = useI18n();
@@ -140,11 +140,11 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
           <button
             v-if="props.agentSend"
             type="button"
-            class="btn btn--ghost btn--sm crm-send"
+            class="bm-btn bm-btn--ghost crm-btn-compact crm-send"
             data-agent-send="one"
             :disabled="props.agentSend.reason !== null"
             :title="props.agentSend.reason ?? undefined"
-            @click="emit('send-to-agent', f.id)"
+            @click="emit('send-to-agent', f)"
           >{{ props.agentSend.one }}</button>
         </div>
       </li>
@@ -154,7 +154,8 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
       <button
         v-if="props.agentSend"
         type="button"
-        class="btn btn--ghost btn--sm crm-send crm-send--all"
+        class="bm-btn bm-btn--ghost crm-btn-compact crm-send crm-send--all"
+        :class="{ 'crm-send--push': !props.allowFixWithAgent }"
         data-agent-send="all"
         :disabled="props.agentSend.reason !== null || props.findings.length === 0"
         :title="props.agentSend.reason ?? undefined"
@@ -213,8 +214,9 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
   margin-right: auto;
 }
 
-/* Left of the footer, like the v3 picker it stands in for. */
-.crm-send--all {
+/* Left of the footer, like the v3 picker it stands in for. Only one group
+   pushes: with the picker shown too, the picker's own margin does it. */
+.crm-send--push {
   margin-right: auto;
 }
 
