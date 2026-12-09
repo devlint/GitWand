@@ -19,6 +19,7 @@ function tab(id: number, sessionId: number, extra: Partial<TerminalTab> = {}): T
     statusSince: 0,
     agentSeen: null,
     hooked: false,
+    lastActiveAt: 0,
     ...extra,
   };
 }
