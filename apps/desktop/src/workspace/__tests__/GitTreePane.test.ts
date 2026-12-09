@@ -115,6 +115,7 @@ function fakeRepo() {
 let app: App | null = null;
 let host: HTMLElement;
 let repo: ReturnType<typeof fakeRepo>;
+const openError = ref<string | null>(null);
 const onClose = vi.fn();
 const onOpenFiles = vi.fn();
 
@@ -130,7 +131,7 @@ async function mount() {
   host = document.createElement("div");
   document.body.appendChild(host);
   app = createApp({
-    render: () => h(GitTreePane, { repo: repo as never, cwd: CWD, onClose, "onOpen-files": onOpenFiles }),
+    render: () => h(GitTreePane, { repo: repo as never, cwd: CWD, openError: openError.value, onClose, "onOpen-files": onOpenFiles }),
   });
   app.mount(host);
   await settle();
@@ -142,6 +143,7 @@ const graphLayer = () => q(".ws-tree__graph")!;
 
 beforeEach(() => {
   repo = fakeRepo();
+  openError.value = null;
   onClose.mockReset();
   onOpenFiles.mockReset();
   stubs.graphEmit = stubs.combinedEmit = null;
@@ -250,12 +252,49 @@ describe("GitTreePane", () => {
     expect(q(".stub-diff")).not.toBeNull();
   });
 
-  it("shows the instance's error", async () => {
+  it("shows the open failure it is given, not any later error", async () => {
     await mount();
+    repo.error.value = "git show: bad object";
+    await settle();
     expect(q(".ws-tree__error")).toBeNull();
-    repo.error.value = "git status: not a git repository";
+    openError.value = "git status: not a git repository";
     await settle();
     expect(q(".ws-tree__error")!.textContent).toBe(tw("tree.loadError", "git status: not a git repository"));
+  });
+
+  it("opening a diff moves focus into it; Esc there closes it and focus returns to the pane", async () => {
+    await mount();
+    stubs.graphEmit!("select-commit", "b".repeat(40));
+    await settle();
+    const layer = q(".ws-tree__layer")!;
+    expect(layer.contains(document.activeElement)).toBe(true);
+
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect(q(".ws-tree__layer")).toBeNull();
+    expect(q(".ws-tree")!.contains(document.activeElement)).toBe(true);
+
+    stubs.graphEmit!("open-combined", ["aaa", "bbb"]);
+    await settle();
+    expect(q(".ws-tree__layer")!.contains(document.activeElement)).toBe(true);
+    // A commit picked in the combined diff: focus follows to its diff.
+    stubs.combinedEmit!("select-commit", "a".repeat(40));
+    await settle();
+    expect(q(".stub-diff")).not.toBeNull();
+    expect(q(".ws-tree__layer")!.contains(document.activeElement)).toBe(true);
+  });
+
+  it("focus held in the graph before the diff opened returns there", async () => {
+    await mount();
+    const row = document.createElement("button");
+    q(".stub-graph")!.appendChild(row);
+    row.focus();
+    stubs.graphEmit!("select-commit", "b".repeat(40));
+    await settle();
+    expect(q(".ws-tree__layer")!.contains(document.activeElement)).toBe(true);
+    q(`button[aria-label="${tw("tree.backToGraph")}"]`)!.click();
+    await settle();
+    expect(document.activeElement).toBe(row);
   });
 
   it('change-view "changes" emits open-files', async () => {

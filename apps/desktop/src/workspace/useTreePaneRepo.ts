@@ -11,7 +11,7 @@
  *
  * See docs/superpowers/specs/2026-12-08-v4-git-tree-pane-design.md.
  */
-import { effectScope, shallowRef, type EffectScope, type ShallowRef } from "vue";
+import { effectScope, ref, shallowRef, type EffectScope, type Ref, type ShallowRef } from "vue";
 import { useGitRepo } from "../composables/useGitRepo";
 
 export type TreePaneGitRepo = ReturnType<typeof useGitRepo>;
@@ -19,6 +19,9 @@ export type TreePaneGitRepo = ReturnType<typeof useGitRepo>;
 export function useTreePaneRepo(): {
   /** The live instance, or null when no pane is shown. */
   repo: Readonly<ShallowRef<TreePaneGitRepo | null>>;
+  /** Why the shown instance could not open its worktree (null: it opened, or nothing is shown).
+   *  Only the open: a later error of the instance (a failed `git show`) is not one. */
+  openError: Readonly<Ref<string | null>>;
   /** Point at a task's worktree (null: dispose). */
   show(path: string | null): Promise<void>;
   /** Reload status, log (keeping depth), branches, stashes — no fetch. No-op when nothing is shown. */
@@ -29,12 +32,14 @@ export function useTreePaneRepo(): {
   let shownPath: string | null = null;
   /** The shown instance's first load, while it runs. */
   let loading: Promise<void> | null = null;
+  const openError = ref<string | null>(null);
 
   function dispose() {
     const old = repo.value;
     repo.value = null;
     shownPath = null;
     loading = null;
+    openError.value = null;
     // closeRepo clears the folder: the instance's own guards (loadLog,
     // loadBranches compare the folder they started on) drop what is in flight.
     old?.closeRepo();
@@ -44,9 +49,9 @@ export function useTreePaneRepo(): {
 
   function show(path: string | null): Promise<void> {
     if (path !== null && path === shownPath && repo.value) {
-      // Still loading: the same load. Loaded: nothing to do. Failed: retry.
+      // Still loading: the same load. Opened: nothing to do. Open failed: retry.
       if (loading) return loading;
-      if (!repo.value.error.value) return Promise.resolve();
+      if (openError.value === null) return Promise.resolve();
     }
     dispose();
     if (path === null) return Promise.resolve();
@@ -70,6 +75,11 @@ export function useTreePaneRepo(): {
     // Status first: the "current branch" log reads the branch from it.
     await inst.openRepo(path, { fetch: false });
     if (repo.value !== inst) return;
+    // openRepo clears the error, then keeps the status read's: the open failed.
+    if (inst.error.value) {
+      openError.value = String(inst.error.value);
+      return;
+    }
     // openRepo without a fetch loads no log (v3 loads it after the fetch).
     // Forced, so it records the refs fingerprint it read: the next refresh
     // reloads the log only if a ref or a HEAD moved since.
@@ -86,5 +96,5 @@ export function useTreePaneRepo(): {
     await Promise.all([inst.refreshOnRefsEvent(), inst.loadBranches(), inst.loadStashes()]);
   }
 
-  return { repo, show, refresh };
+  return { repo, openError, show, refresh };
 }

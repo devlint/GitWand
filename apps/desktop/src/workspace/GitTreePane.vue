@@ -11,7 +11,7 @@
  * `display: none` graph would measure a zero-height viewport and ask for
  * more pages. Esc in the pane closes the diff on top, as ✕ does. The WIP row
  * hands over to the task's Files mode (`open-files`). A read that failed
- * (the instance's `error`) shows as a line under the header.
+ * (`openError`, the open only) shows as a line under the header.
  *
  * Props v3's App passes from App-level features are left out (fork point,
  * worktree / AI-task branches, branch PRs, pinned branches, submodule
@@ -36,6 +36,8 @@ const props = defineProps<{
   repo: ReturnType<typeof useGitRepo>;
   /** The task's worktree path. */
   cwd: string;
+  /** Why the worktree could not be opened (`useTreePaneRepo().openError`); null: it opened. */
+  openError?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -53,7 +55,42 @@ const diffMode = ref<DiffMode>(getPersistedDiffMode());
 const covered = computed(() => combined.value !== null || shownCommit.value !== null);
 const commitInfo = computed(() => props.repo.log.value.find((e) => e.hashFull === shownCommit.value) ?? null);
 
+const rootEl = ref<HTMLElement | null>(null);
+/** The layer showing a diff, when one is open (one element at a time). */
+const layerEl = ref<HTMLElement | null>(null);
+/** What had focus in the pane before a diff covered the graph. */
+let focusBefore: HTMLElement | null = null;
+
+function rememberFocus() {
+  if (covered.value) return;
+  const a = document.activeElement;
+  focusBefore = a instanceof HTMLElement && a !== rootEl.value && rootEl.value?.contains(a) ? a : null;
+}
+
+// The graph goes inert under a diff, so focus moves into the diff (Esc and the
+// keyboard then reach it); when the diff closes, focus goes back to what held
+// it in the graph, else to the pane. Only when focus was in the pane or lost
+// with the closed layer — never pulled from elsewhere.
+watch(
+  layerEl,
+  (el) => {
+    if (el) {
+      el.focus({ preventScroll: true });
+      return;
+    }
+    const a = document.activeElement;
+    const lost = !a || a === document.body || !!rootEl.value?.contains(a);
+    const back = focusBefore;
+    focusBefore = null;
+    if (!lost) return;
+    if (back?.isConnected && rootEl.value?.contains(back)) back.focus({ preventScroll: true });
+    else rootEl.value?.focus({ preventScroll: true });
+  },
+  { flush: "post" },
+);
+
 function openCommit(hash: string) {
+  rememberFocus();
   closeCombined();
   shownCommit.value = hash;
   void props.repo.selectCommit(hash);
@@ -66,6 +103,7 @@ function closeCommit() {
 }
 
 function openCombined(hashes: string[]) {
+  rememberFocus();
   if (shownCommit.value !== null) closeCommit();
   combined.value = { hashes };
 }
@@ -110,7 +148,7 @@ onBeforeUnmount(closeCombined);
 </script>
 
 <template>
-  <section class="ws-tree" :aria-label="tw('tree.title')" @keydown="onKeydown">
+  <section ref="rootEl" class="ws-tree" tabindex="-1" :aria-label="tw('tree.title')" @keydown="onKeydown">
     <header class="ws-tree__head">
       <h2 class="ws-tree__title">{{ tw("tree.title") }}</h2>
       <button type="button" class="btn btn--icon ws-tree__close" :aria-label="tw('tree.close')" :title="tw('tree.close')" @click="emit('close')">
@@ -119,7 +157,7 @@ onBeforeUnmount(closeCombined);
         </svg>
       </button>
     </header>
-    <p v-if="repo.error.value" class="ws-tree__error" role="alert">{{ tw("tree.loadError", repo.error.value) }}</p>
+    <p v-if="openError" class="ws-tree__error" role="alert">{{ tw("tree.loadError", openError) }}</p>
     <div class="ws-tree__body">
       <div class="ws-tree__graph" :inert="covered || undefined" :aria-hidden="covered || undefined">
         <CommitGraph
@@ -145,7 +183,7 @@ onBeforeUnmount(closeCombined);
           @view-anchor="repo.setLogViewAnchor"
         />
       </div>
-      <div v-if="combined" class="ws-tree__layer">
+      <div v-if="combined" ref="layerEl" class="ws-tree__layer" tabindex="-1">
         <CombinedDiffView
           :cwd="cwd"
           :request="combined"
@@ -155,7 +193,7 @@ onBeforeUnmount(closeCombined);
           @select-commit="openCommit"
         />
       </div>
-      <div v-else-if="shownCommit" class="ws-tree__layer">
+      <div v-else-if="shownCommit" ref="layerEl" class="ws-tree__layer" tabindex="-1">
         <button type="button" class="btn btn--icon ws-tree__back" :aria-label="tw('tree.backToGraph')" :title="tw('tree.backToGraph')" @click="closeCommit">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />

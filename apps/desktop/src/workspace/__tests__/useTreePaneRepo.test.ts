@@ -31,6 +31,7 @@ import {
   gitFetch,
   gitStashList,
   gitWorktreeList,
+  getGitShow,
 } from "../../utils/backend";
 
 const A = "/repos/alpha";
@@ -242,14 +243,33 @@ describe("useTreePaneRepo", () => {
     await pane.show(A);
     await settle();
     const failed = pane.repo.value!;
-    expect(failed.error.value).toBeTruthy();
+    expect(pane.openError.value).toContain("not a git repository");
+    // A failed open loads nothing more.
+    expect(getGitLog).not.toHaveBeenCalled();
+    expect(getGitBranches).not.toHaveBeenCalled();
+    expect(gitStashList).not.toHaveBeenCalled();
 
     await pane.show(A);
     await settle();
     const retried = pane.repo.value!;
     expect(retried).not.toBe(failed);
-    expect(retried.error.value).toBeNull();
+    expect(pane.openError.value).toBeNull();
     expect(retried.status.value?.branch).toBe("main");
+    expect(getGitLog).toHaveBeenCalled();
+  });
+
+  it("an error after a good open (a failed git show) is not an open failure: show of the same path keeps the instance", async () => {
+    vi.mocked(getGitShow).mockReset().mockRejectedValue(new Error("bad object"));
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const instance = pane.repo.value!;
+    await instance.selectCommit("c1");
+    expect(instance.error.value).toContain("git show");
+    expect(pane.openError.value).toBeNull();
+
+    await pane.show(A);
+    expect(pane.repo.value).toBe(instance);
   });
 
   it("refresh with nothing shown does nothing", async () => {
