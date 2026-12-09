@@ -139,6 +139,15 @@ describe("DomTerminal", () => {
     expect(sent).toEqual(["a\rb", "\x1b[200~xy\x1b[201~"]);
   });
 
+  it("reports bracketed paste mode as the app sets and resets it", () => {
+    const { term } = setup();
+    expect(term.bracketedPaste).toBe(false);
+    term.write("\x1b[?2004h");
+    expect(term.bracketedPaste).toBe(true);
+    term.write("\x1b[?2004l");
+    expect(term.bracketedPaste).toBe(false);
+  });
+
   it("copies the selection with Ctrl+Shift+C instead of sending it", () => {
     const copied: string[] = [];
     const { term, sent, input } = setup({ writeClipboard: (t) => copied.push(t) });

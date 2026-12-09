@@ -237,6 +237,11 @@ export class DomTerminal {
     this.fit();
   }
 
+  /** True while the app has bracketed paste on (DECSET 2004). */
+  get bracketedPaste(): boolean {
+    return this.emu.modes.bracketedPaste;
+  }
+
   /** True while a replayed write runs: read by title and status listeners. */
   get replaying(): boolean {
     return this.emu.replaying;

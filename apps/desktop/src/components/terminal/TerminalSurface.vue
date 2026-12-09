@@ -131,16 +131,18 @@ async function pasteInto(tabId: number) {
 /**
  * Pastes `text` into a tab's terminal (bracketed paste honoured), never submits
  * it and never writes to the PTY directly. Waits briefly for the terminal to be
- * mounted; false when the tab is gone, dead, has no session, or never mounts.
+ * mounted; false when the tab is gone, dead, has no session, never mounts, or
+ * its app has not turned bracketed paste on (the text would then be submitted).
  */
 async function pasteText(tabId: number, text: string): Promise<boolean> {
   const usable = () => {
     const t = tabs.value.find((x) => x.id === tabId);
-    return !!t && t.alive && t.sessionId >= 0;
+    return t?.alive && t.sessionId >= 0;
   };
   if (!usable()) return false;
   const entry = await waitFor(() => terms.get(tabId), 2000);
-  if (!entry || !usable()) return false;
+  // Fail closed without bracketed paste: the newlines would submit lines.
+  if (!entry?.term.bracketedPaste || !usable()) return false;
   entry.term.paste(text);
   entry.term.focus();
   return true;

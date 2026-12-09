@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, ref, type App } from "vue";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 42),
@@ -510,5 +510,38 @@ describe("TerminalPanel — the classic panel does not move the keyboard focus",
     await settle();
     expect(container.querySelector(".tp__search-input")).toBeNull();
     expect(document.activeElement?.classList.contains("gw-vt-input")).toBe(false);
+  });
+});
+
+describe("TerminalSurface — pasteText never submits", () => {
+  function mountSurface() {
+    const surface = ref<InstanceType<typeof TerminalSurface> | null>(null);
+    const Wrapper = defineComponent({
+      setup: () => () => h(TerminalSurface, { ref: surface, scope: REPO, cwd: REPO, shown: true }),
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    app = createApp(Wrapper);
+    app.directive("tooltip", vTooltip);
+    app.mount(container);
+    return surface;
+  }
+  const flush = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    await settle();
+  };
+
+  it("refuses without bracketed paste, pastes bracketed once the app turns it on", async () => {
+    const surface = mountSurface();
+    const tab = await openSession(REPO, REPO);
+    await settle();
+    expect(await surface.value!.pasteText(tab.id, "fix a\nfix b")).toBe(false);
+    await flush();
+    expect(terminalWrite).not.toHaveBeenCalled();
+    routeOutput(tab.id, "\x1b[?2004h");
+    paint();
+    expect(await surface.value!.pasteText(tab.id, "fix a\nfix b")).toBe(true);
+    await flush();
+    expect(vi.mocked(terminalWrite).mock.calls.map((c) => c[1]).join("")).toBe("\x1b[200~fix a\rfix b\x1b[201~");
   });
 });
