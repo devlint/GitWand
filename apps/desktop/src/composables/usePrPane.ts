@@ -4,7 +4,8 @@
  * Provided by `PrDetailView` (its `pane` prop) so the comment threads it
  * renders, directly or through `PrInlineDiff`, can hide "Apply suggestion":
  * applying one writes the file in the repository's own worktree, not the
- * task's. Imported only by lazy-chunk components, never by the main chunk.
+ * task's. Read by `PrDetailView` and `PrCommentThread`, which build into the
+ * lazy `PrDetailView` chunk (checked: no `prSend` in the main chunk).
  */
 import type { InjectionKey, Ref } from "vue";
 import type { PrReviewComment } from "../utils/backend";

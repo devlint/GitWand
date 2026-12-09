@@ -12,7 +12,7 @@ const FUNCTIONS = ["timeAgo", "checksIcon", "checkIcon", "handleSetThreadResolve
   "handleCreateComment", "handleAddToReview", "handleReplyComment", "handleEditComment", "handleDeleteComment",
   "handleRequestReviewers", "loadConflictPreview", "loadHotspots", "loadFileHistory", "dismissFinding", "setDetailVisible"];
 
-function fakePanel(opts: { tab: string; resolved?: boolean }): any {
+function fakePanel(opts: { tab: string; resolved?: boolean; reply?: boolean }): any {
   const pr = { number: 7, title: "Fix it", state: "open", draft: true };
   const detail: any = {
     number: 7, title: "Fix it", state: "open", draft: true, author: "ann", url: "https://x/pull/7",
@@ -35,20 +35,22 @@ function fakePanel(opts: { tab: string; resolved?: boolean }): any {
     side: "RIGHT", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
     in_reply_to_id: null, resolved: !!opts.resolved, thread_id: "t1",
   };
+  const reply = { ...comment, id: 2, body: "done", user: { login: "ann" }, in_reply_to_id: 1 };
+  const all = opts.reply ? [comment, reply] : [comment];
   const file = { path: "a.ts", additions: 1, deletions: 1, status: "modified" };
   const base: Record<string, unknown> = {
     selectedPr: ref(pr), prDetail: ref(detail), detailTab: ref(opts.tab),
     mergingPr: ref({ number: 7, title: "Fix it" }), mergeMethod: ref("merge"),
     forge: ref({ name: "github" }), forgeLabel: ref("GitHub"),
     selectedDiff: ref(diff), selectedDiffFile: ref("a.ts"),
-    commentsForFile: ref([comment]), currentUser: ref("ann"),
+    commentsForFile: ref(all), currentUser: ref("ann"),
     draftReviewComments: ref([]), cwd: ref("/r"), mergedAnnotationsByFile: ref({}),
     forgeSupportsCommentEdit: ref(true), forgeSupportsCommentDelete: ref(true),
     forgeSupportsResolveThread: ref(true),
     autoMergeOffer: ref({ kind: "arm" }), mergeBlocked: ref(false), mergeBlockedReason: ref(""),
     permalinkHeadSha: ref("abc1234"),
     prDiffFiles: ref([file]), visibleDiffFiles: ref([file]),
-    prComments: ref([comment]), prReviews: ref([]), viewedPaths: ref(new Set<string>()),
+    prComments: ref(all), prReviews: ref([]), viewedPaths: ref(new Set<string>()),
     annotationsByFile: ref({}), viewedCount: ref(0), hideViewed: ref(false), detailLoading: ref(false),
     detailRefreshing: ref(false), forgeSupportsRequestReviewers: ref(null), mergeReadiness: ref(null), showReviewModal: ref(null), commentCount: ref(null), forgeSupportsEdit: ref(null), detailError: ref(null), success: ref(null), error: ref(null), preReviewFindings: ref(null), submittingReview: ref(null), prIssueComments: ref([]), checksWithConflict: ref([]),
   };
@@ -125,6 +127,17 @@ describe("PR send to agent", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][1]).toBe(1);
     expect(send.mock.calls[0][0]).toEqual(panel.prComments.value);
+  });
+
+  it("diff tab thread button sends the thread's comments and root id", async () => {
+    const { target, send } = fakeTarget();
+    const c = await mountView(fakePanel({ tab: "diff", reply: true }), target);
+    const [btn] = find(c, ONE);
+    btn.click();
+    expect(send).toHaveBeenCalledTimes(1);
+    const [comments, root] = send.mock.calls[0];
+    expect(root).toBe(1);
+    expect(comments.map((x: any) => x.id)).toEqual([1, 2]);
   });
 
   it("resolved thread has no button", async () => {

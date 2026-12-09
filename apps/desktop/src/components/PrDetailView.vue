@@ -50,6 +50,8 @@ const props = defineProps<{
 }>();
 provide(PR_PANE_KEY, computed(() => props.pane === true));
 const sendTo = inject(PR_SEND_KEY, null);
+const sendAllReason = computed(() => sendTo && (sendTo.disabledReason.value
+  ?? (sendTo.sendableCount(p.prComments.value) ? null : sendTo.labels.value.none)));
 
 const emit = defineEmits<{
   (e: "refresh"): void;
@@ -1576,8 +1578,8 @@ function submitRequestReviewers() {
                 v-if="sendTo"
                 type="button"
                 class="btn btn--ghost btn--sm"
-                :disabled="!!(sendTo.disabledReason.value ?? (sendTo.sendableCount(p.prComments.value) === 0 ? sendTo.labels.value.none : null))"
-                :title="sendTo.disabledReason.value ?? (sendTo.sendableCount(p.prComments.value) === 0 ? sendTo.labels.value.none : undefined)"
+                :disabled="!!sendAllReason"
+                :title="sendAllReason ?? undefined"
                 @click="sendTo.send(p.prComments.value, null)"
               >{{ sendTo.labels.value.all }}</button>
               <button

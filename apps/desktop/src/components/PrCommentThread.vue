@@ -461,7 +461,12 @@ function timeAgo(dateStr: string): string {
 .pct-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
 
 /* Reply area */
+.pct-reply-area > .pct-compose { flex: 1 1 100%; }
 .pct-reply-area {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   background: var(--color-bg-secondary);
 }
