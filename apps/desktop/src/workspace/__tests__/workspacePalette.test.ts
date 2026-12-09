@@ -12,6 +12,11 @@ describe("workspacePaletteActions", () => {
     expect(list[0]).toEqual({ id: "view:tree", label: "L:view:tree", icon: "tree" });
   });
 
+  it("view:pr listed second with icon pr when a task is selected", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
+    expect(list[1]).toEqual({ id: "view:pr", label: "L:view:pr", icon: "pr" });
+  });
+
   it("view:tree absent without a task, or when the rail is disabled", () => {
     const none = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false, releaseNotesAvailable: false }, hasTask: false, hasRepo: true, label });
     expect(none.some((a) => a.id === "view:tree")).toBe(false);
@@ -20,7 +25,7 @@ describe("workspacePaletteActions", () => {
   });
 
   it("rail actions next, with their icons", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(1);
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(2);
     expect(list.slice(0, 6).map((a) => a.id)).toEqual([
       "rail:stash", "rail:tags", "rail:worktrees", "rail:submodules", "rail:issue", "rail:release-notes",
     ]);
@@ -69,7 +74,7 @@ describe("workspacePaletteActions", () => {
 
   it("every entry has an icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list).toHaveLength(15);
+    expect(list).toHaveLength(16);
     for (const a of list) {
       expect(a.icon, a.id).toBeDefined();
       expect(TOOL_ICONS[a.icon!], a.id).toBeDefined();
@@ -80,7 +85,7 @@ describe("workspacePaletteActions", () => {
 
 describe("routeWorkspacePaletteAction", () => {
   const targets = () => ({
-    rail: vi.fn(), toggleTree: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
+    rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
     settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(),
   });
 
@@ -104,6 +109,13 @@ describe("routeWorkspacePaletteAction", () => {
     routeWorkspacePaletteAction("view:tree", t);
     expect(t.toggleTree).toHaveBeenCalledTimes(1);
     for (const [k, fn] of Object.entries(t)) if (k !== "toggleTree") expect(fn, k).not.toHaveBeenCalled();
+  });
+
+  it("routeWorkspacePaletteAction(\"view:pr\") calls togglePr and nothing else", () => {
+    const t = targets();
+    routeWorkspacePaletteAction("view:pr", t);
+    expect(t.togglePr).toHaveBeenCalledTimes(1);
+    for (const [k, fn] of Object.entries(t)) if (k !== "togglePr") expect(fn, k).not.toHaveBeenCalled();
   });
 
   it("ignores an unknown id, a rail action or mode that does not exist", () => {

@@ -85,7 +85,7 @@ import { useWorkspaceMenu } from "./workspaceMenu";
 import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
 import type { RailAction, RailState, RailView } from "./toolRail";
-import { forgetTreePanesExcept, isTreeOpen, setTreeOpen, toggleTree } from "./useTreePane";
+import { forgetPaneViewsExcept, paneView, setPaneView, togglePaneView } from "./usePaneView";
 import { TREE_PANE_MIN, TREE_TASK_MIN, treePaneWidth, useTreePaneWidth } from "./useTreePaneWidth";
 import { useTreePaneRepo } from "./useTreePaneRepo";
 import { paneRefreshes, TREE_OUTPUT_DEBOUNCE_MS, type TreePaneTrigger } from "./treePaneRefresh";
@@ -306,7 +306,7 @@ const titlesByPath = computed(
 watch(titlesByPath, (_titles, beforeTitles) => {
   const paths = taskPaths.value;
   forgetTaskModesExcept(paths);
-  forgetTreePanesExcept(paths);
+  forgetPaneViewsExcept(paths);
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
   for (const [path, title] of beforeTitles ?? []) {
@@ -587,7 +587,7 @@ async function launch(type?: TerminalTabType) {
 // selected task's open pane, disposed when it closes or the selection moves.
 const paneRepo = useTreePaneRepo();
 /** The task whose pane is open on screen, or null. */
-const panePath = computed(() => (selectedPath.value !== null && isTreeOpen(selectedPath.value) ? selectedPath.value : null));
+const panePath = computed(() => (selectedPath.value !== null && paneView(selectedPath.value) === "tree" ? selectedPath.value : null));
 watch(panePath, (path) => void paneRepo.show(path), { immediate: true });
 let paneOutputTimer: ReturnType<typeof setTimeout> | undefined;
 /** Only a pane on screen reloads (`shownPanePath`): one open without room is not rendered. */
@@ -650,17 +650,24 @@ onBeforeUnmount(() => stopPaneDrag?.());
 function togglePane(): void {
   const path = selectedPath.value;
   if (path === null || railState.value.disabledReason !== null) return;
-  toggleTree(path);
+  togglePaneView(path, "tree");
+}
+/** The PR view renders from Task 6 on; until then the state only toggles. */
+function togglePrView(): void {
+  const path = selectedPath.value;
+  if (path === null || railState.value.disabledReason !== null) return;
+  togglePaneView(path, "pr");
 }
 function onRailView(view: RailView): void {
   if (view === "tree") togglePane();
+  else togglePrView();
 }
 /** The pane's ✕: closed; focus held in it goes back to the rail's toggle. */
 async function closePane(): Promise<void> {
   const path = panePath.value;
   if (path === null) return;
   const hadFocus = document.activeElement instanceof Node && document.querySelector(".ws-tree-pane")?.contains(document.activeElement);
-  setTreeOpen(path, false);
+  setPaneView(path, null);
   if (!hadFocus) return;
   await nextTick();
   document.querySelector<HTMLElement>('.ws-body__rail button[aria-pressed]')?.focus();
@@ -1127,7 +1134,11 @@ const railState = computed<RailState>(() => ({
 const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
 /** The rail's views shown beside the task: never pressed while the rail cannot act.
  *  Pressed means open for the task, even when the pane has no room to show. */
-const railPressed = computed(() => ({ tree: panePath.value !== null && railState.value.disabledReason === null }));
+const railPressed = computed(() => {
+  const ok = selectedPath.value !== null && railState.value.disabledReason === null;
+  const view = ok ? paneView(selectedPath.value as string) : null;
+  return { tree: view === "tree", pr: view === "pr" };
+});
 /** The task at `path`, under any spelling of it. */
 function findTask(path: string): Task | undefined {
   return taskAt(path) ?? groups.value.flatMap((g) => g.tasks).find((x) => samePath(x.path, path));
@@ -1212,6 +1223,7 @@ const { toggle: toggleTheme } = useTheme();
 function paletteLabel(id: WsPaletteId): string {
   switch (id) {
     case "view:tree": return tw("palette.view.tree");
+    case "view:pr": return tw("palette.view.pr");
     case "rail:stash":
     case "rail:tags":
     case "rail:worktrees":
@@ -1248,6 +1260,7 @@ function onPaletteAction(id: string): void {
   routeWorkspacePaletteAction(id, {
     rail: onRail,
     toggleTree: togglePane,
+    togglePr: togglePrView,
     mode: chooseMode,
     newTask: () => {
       if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);

@@ -79,7 +79,8 @@ import { X, container, entry, mountShell, radio, settle, task, useShellHarness, 
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { watchRepoStart } from "../../utils/backend";
-import { __resetTreePanesForTests, isTreeOpen } from "../useTreePane";
+import { __resetPaneViewsForTests, paneView } from "../usePaneView";
+const isTreeOpen = (p: string) => paneView(p) === "tree";
 import { resetTreePaneWidthForTests, TREE_PANE_MIN, TREE_TASK_MIN } from "../useTreePaneWidth";
 import { TREE_OUTPUT_DEBOUNCE_MS } from "../treePaneRefresh";
 
@@ -90,7 +91,7 @@ beforeEach(() => {
   fakePane.live = null;
   fakePane.mounts = [];
   fakePane.props = null;
-  __resetTreePanesForTests();
+  __resetPaneViewsForTests();
   resetTreePaneWidthForTests();
   // A centre wide enough for the pane beside the task's minimum (the harness answers 320 everywhere).
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {

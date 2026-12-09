@@ -751,8 +751,8 @@ export const DOMAINS = {
       "workspace/useTaskCommit.ts",
       "workspace/TaskCommitPanel.vue",
       "workspace/useTaskMode.ts",
-      // The Git Tree pane beside a task: open per task, and its width.
-      "workspace/useTreePane.ts",
+      // The split pane beside a task: its view (Git Tree or pull request) per task, and the tree's width.
+      "workspace/usePaneView.ts",
       "workspace/useTreePaneWidth.ts",
       // When the open pane reloads (watcher, its task's terminal output, window focus).
       "workspace/treePaneRefresh.ts",

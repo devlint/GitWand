@@ -38,7 +38,7 @@ const emit = defineEmits<{
   palette: [];
 }>();
 
-const VIEW_LABEL: Record<RailView, WorkspaceKey> = { tree: "rail.view.tree" };
+const VIEW_LABEL: Record<RailView, WorkspaceKey> = { tree: "rail.view.tree", pr: "rail.view.pr" };
 
 const actions = computed(() => visibleRailActions(props.state));
 const disabled = computed(() => props.state.disabledReason !== null);

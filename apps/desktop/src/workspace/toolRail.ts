@@ -23,11 +23,11 @@ export const RAIL_ICON: Record<RailAction, ToolIconName> = {
  * The rail's upper group: views the task can show beside it, as toggles
  * (slice 12 kept that group for them). Same disabled rule as the actions.
  */
-export type RailView = "tree";
+export type RailView = "tree" | "pr";
 
-export const RAIL_VIEWS: readonly RailView[] = ["tree"];
+export const RAIL_VIEWS: readonly RailView[] = ["tree", "pr"];
 
-export const RAIL_VIEW_ICON: Record<RailView, ToolIconName> = { tree: "tree" };
+export const RAIL_VIEW_ICON: Record<RailView, ToolIconName> = { tree: "tree", pr: "pr" };
 
 export interface RailState {
   /** Why the actions cannot run (no task, unreadable worktree), or null. */
