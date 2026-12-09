@@ -1534,7 +1534,7 @@ function submitRequestReviewers() {
                         @click="p.handleSetThreadResolved(item, !item.resolved)"
                       >{{ item.resolved ? t('pr.comment.unresolveThread') : t('pr.comment.resolveThread') }}</button>
                       <button
-                        v-if="sendTo && !item.resolved"
+                        v-if="sendTo && !item.resolved && item.in_reply_to_id == null"
                         type="button"
                         class="btn btn--ghost btn--sm"
                         :disabled="!!sendTo.disabledReason.value"

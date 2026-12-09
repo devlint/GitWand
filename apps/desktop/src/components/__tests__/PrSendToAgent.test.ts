@@ -12,7 +12,7 @@ const FUNCTIONS = ["timeAgo", "checksIcon", "checkIcon", "handleSetThreadResolve
   "handleCreateComment", "handleAddToReview", "handleReplyComment", "handleEditComment", "handleDeleteComment",
   "handleRequestReviewers", "loadConflictPreview", "loadHotspots", "loadFileHistory", "dismissFinding", "setDetailVisible"];
 
-function fakePanel(opts: { tab: string; resolved?: boolean; reply?: boolean }): any {
+function fakePanel(opts: { tab: string; resolved?: boolean; reply?: boolean; orphan?: boolean }): any {
   const pr = { number: 7, title: "Fix it", state: "open", draft: true };
   const detail: any = {
     number: 7, title: "Fix it", state: "open", draft: true, author: "ann", url: "https://x/pull/7",
@@ -36,7 +36,9 @@ function fakePanel(opts: { tab: string; resolved?: boolean; reply?: boolean }): 
     in_reply_to_id: null, resolved: !!opts.resolved, thread_id: "t1",
   };
   const reply = { ...comment, id: 2, body: "done", user: { login: "ann" }, in_reply_to_id: 1 };
-  const all = opts.reply ? [comment, reply] : [comment];
+  // A reply whose parent is gone: nestReplies keeps it top-level.
+  const orphan = { ...comment, id: 3, body: "late", user: { login: "cid" }, in_reply_to_id: 99 };
+  const all = opts.orphan ? [orphan] : opts.reply ? [comment, reply] : [comment];
   const file = { path: "a.ts", additions: 1, deletions: 1, status: "modified" };
   const base: Record<string, unknown> = {
     selectedPr: ref(pr), prDetail: ref(detail), detailTab: ref(opts.tab),
@@ -147,6 +149,13 @@ describe("PR send to agent", () => {
       expect(find(c, ONE)).toHaveLength(0);
       app?.unmount(); c.remove(); app = null;
     }
+  });
+
+  it("orphan reply kept top-level on the info tab has no button", async () => {
+    const { target } = fakeTarget();
+    const c = await mountView(fakePanel({ tab: "info", orphan: true }), target);
+    expect(c.textContent).toContain("late");
+    expect(find(c, ONE)).toHaveLength(0);
   });
 
   it("send all passes every comment with rootId null", async () => {

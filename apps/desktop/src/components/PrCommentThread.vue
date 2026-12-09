@@ -208,7 +208,7 @@ function timeAgo(dateStr: string): string {
     </div>
 
     <!-- Reply area -->
-    <div class="pct-reply-area">
+    <div class="pct-reply-area" :class="{ 'pct-reply-area--send': !!sendTo }">
       <div v-if="showReply" class="pct-compose">
         <textarea
           v-model="replyText"
@@ -461,15 +461,13 @@ function timeAgo(dateStr: string): string {
 .pct-edit-actions { display: flex; gap: 6px; justify-content: flex-end; }
 
 /* Reply area */
-.pct-reply-area > .pct-compose { flex: 1 1 100%; }
 .pct-reply-area {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
   padding: 6px 12px;
   background: var(--color-bg-secondary);
 }
+/* With a send target only: the send button sits beside the reply trigger. */
+.pct-reply-area--send { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pct-reply-area--send > .pct-compose { flex: 1 1 100%; }
 
 .pct-reply-trigger {
   background: none;

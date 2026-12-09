@@ -76,6 +76,8 @@ describe("agentReviewText", () => {
     expect(f({ line: null, original_line: 7 })).toBe("1. a.txt:7 (outdated) — devlint:");
     expect(f({ side: "LEFT", line: 4 })).toBe("1. a.txt:4 (old side) — devlint:");
     expect(f({ line: null, original_line: null })).toBe("1. a.txt — devlint:");
+    expect(f({ line: null, original_line: 7, start_line: 3 })).toBe("1. a.txt:7 (outdated) — devlint:");
+    expect(f({ line: null, original_line: 2, start_line: 5 })).toBe("1. a.txt:2 (outdated) — devlint:");
   });
 
   it("strips ESC[201~, other C0/C1 and CR but keeps \\n and \\t", () => {
@@ -106,5 +108,17 @@ describe("agentReviewText", () => {
       c({ id: 4, in_reply_to_id: 99 }),
     ]);
     expect(t.map((x) => x.map((r) => r.id))).toEqual([[1, 2]]);
+  });
+
+  it("never ends with a newline when the last body is empty, blank or only controls", () => {
+    for (const b of ["", "   ", "\x07\x1b[31m", "\n\n"]) {
+      const text = formatReviewForAgent({
+        number: 1,
+        branch: "b",
+        threads: sendableThreads([c({ id: 1, body: "x" }), c({ id: 2, line: 2, body: b })]),
+      });
+      expect(text.endsWith("\n")).toBe(false);
+      expect(text).toBe("Address these review comments on PR #1 (b):\n\n1. a.txt:1 — devlint:\n   x\n2. a.txt:2 — devlint:");
+    }
   });
 });

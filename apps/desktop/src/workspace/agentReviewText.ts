@@ -28,19 +28,21 @@ export function sendableThreads(comments: readonly PrReviewComment[]): PrReviewC
 
 function location(r: PrReviewComment): string {
   const path = inline(r.path);
-  const end = r.line ?? r.original_line;
   let loc = path;
-  if (end !== null && end !== undefined) {
-    loc += r.start_line != null && r.start_line !== end ? `:${r.start_line}-${end}` : `:${end}`;
-    if (r.line === null) loc += " (outdated)";
+  if (r.line != null) {
+    loc += r.start_line != null && r.start_line !== r.line ? `:${r.start_line}-${r.line}` : `:${r.line}`;
+  } else if (r.original_line != null) {
+    // Outdated: start_line belongs to the current diff, so no range.
+    loc += `:${r.original_line} (outdated)`;
   }
   if (r.side === "LEFT") loc += " (old side)";
   return loc;
 }
 
 function body(text: string, indent: string): string[] {
-  return sanitizeForPaste(text)
-    .replace(/\n+$/, "")
+  const clean = sanitizeForPaste(text).replace(/\s+$/, "");
+  if (clean === "") return [];
+  return clean
     .split("\n")
     .map((l) => l.trimEnd())
     .map((l) => (l === "" ? "" : indent + l));
