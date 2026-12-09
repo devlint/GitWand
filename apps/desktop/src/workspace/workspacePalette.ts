@@ -6,10 +6,12 @@
  */
 import type { PaletteAction } from "../components/header/SearchPalette.vue";
 import type { ToolIconName } from "../components/icons/toolIcons";
-import { RAIL_ACTIONS, RAIL_ICON, visibleRailActions, type RailAction, type RailState } from "./toolRail";
+import {
+  RAIL_ACTIONS, RAIL_ICON, RAIL_VIEW_ICON, RAIL_VIEWS, visibleRailActions, type RailAction, type RailState, type RailView,
+} from "./toolRail";
 import type { TaskMode } from "./useTaskMode";
 
-export type WsPaletteId = `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
+export type WsPaletteId = `view:${RailView}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
   | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
 
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
@@ -23,7 +25,8 @@ const OTHER: readonly { id: WsPaletteId; icon: ToolIconName }[] = [
 ];
 
 /**
- * Rail actions first (only when they can run, "issue" only when available),
+ * The rail's views first, then its actions (both only when they can run,
+ * "issue" only when available),
  * then the modes (only with a task), then the rest. New task needs a
  * repository to create it in (`hasRepo`): a row that does nothing is not
  * shown. The new issue row shows its chord (`issueHint`), as v3's does.
@@ -41,6 +44,7 @@ export function workspacePaletteActions(ctx: {
     out.push(hint ? { id, label: ctx.label(id), hint, icon } : { id, label: ctx.label(id), icon });
   };
   if (ctx.hasTask && ctx.rail.disabledReason === null) {
+    for (const v of RAIL_VIEWS) add(`view:${v}`, RAIL_VIEW_ICON[v]);
     for (const a of visibleRailActions(ctx.rail)) add(`rail:${a}`, RAIL_ICON[a]);
   }
   if (ctx.hasTask) for (const m of MODES) add(`mode:${m}`, m);
@@ -54,6 +58,8 @@ export function workspacePaletteActions(ctx: {
 /** Where a chosen palette row goes: the functions its buttons call. */
 export interface WsPaletteTargets {
   rail(action: RailAction): void;
+  /** Shows or hides the Git Tree pane beside the task. */
+  toggleTree(): void;
   mode(mode: TaskMode): void;
   newTask(): void;
   openRepo(): void;
@@ -75,6 +81,7 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
     return;
   }
   switch (id) {
+    case "view:tree": t.toggleTree(); break;
     case "new-task": t.newTask(); break;
     case "open-repo": t.openRepo(); break;
     case "settings": t.settings(); break;

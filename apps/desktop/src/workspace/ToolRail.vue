@@ -1,48 +1,74 @@
 <script setup lang="ts">
 /**
- * The tool rail: a 44 px icon toolbar on the window's right edge. One tab
- * stop; the arrow keys move between buttons. Presentational: every action
- * goes up as an event.
+ * The tool rail: a 44 px icon toolbar on the window's right edge. Its upper
+ * group holds the views (the Git Tree, a toggle with `aria-pressed`), a rule
+ * below them, then the actions. One tab stop; the arrow keys move across
+ * every button. Presentational: every action goes up as an event.
  *
  * Actions that cannot run are `aria-disabled`, not `disabled`: they keep
  * their hover, their focus and their place in the arrow-key order (APG
  * toolbar), so the tooltip and the name read by assistive technology can
- * say why; a click on one does nothing.
+ * say why; a click on one does nothing. The views follow the same rule.
  */
 import { computed, ref } from "vue";
 import ToolIcon from "../components/icons/ToolIcon.vue";
 import { tw } from "../utils/workspaceStrings";
+import type { WorkspaceKey } from "../locales/workspace/en";
 import { IS_MAC } from "../utils/platform";
 import { newIssueShortcutLabel } from "../composables/useCreateIssue";
-import { RAIL_ICON, visibleRailActions, type RailAction, type RailState } from "./toolRail";
+import {
+  RAIL_ICON, RAIL_VIEW_ICON, RAIL_VIEWS, visibleRailActions, type RailAction, type RailState, type RailView,
+} from "./toolRail";
 import { paletteAriaShortcut, paletteShortcutLabel } from "./workspacePalette";
 
-const props = defineProps<{
-  state: RailState;
-  /** The name of an action (v3's own labels). */
-  labelOf: (a: RailAction) => string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    state: RailState;
+    /** The name of an action (v3's own labels). */
+    labelOf: (a: RailAction) => string;
+    /** The views shown beside the task (their toggle is pressed). */
+    pressed?: Partial<Record<RailView, boolean>>;
+  }>(),
+  { pressed: () => ({}) },
+);
 
 const emit = defineEmits<{
   run: [action: RailAction];
+  view: [view: RailView];
   palette: [];
 }>();
+
+const VIEW_LABEL: Record<RailView, WorkspaceKey> = { tree: "rail.view.tree" };
 
 const actions = computed(() => visibleRailActions(props.state));
 const disabled = computed(() => props.state.disabledReason !== null);
 const root = ref<HTMLElement | null>(null);
 const SEARCH = "search";
-/** The key (action name or "search") the tab stop was last left on. */
+/** A view's key: prefixed, so it never meets an action's name. */
+const viewKey = (v: RailView) => `view:${v}`;
+/** The key (view key, action name or "search") the tab stop was last left on. */
 const stopKey = ref<string>(SEARCH);
-/** The keys of the buttons, in order. */
-const keys = computed<string[]>(() => [...actions.value, SEARCH]);
+/** The keys of the buttons, in order (as in the DOM). */
+const keys = computed<string[]>(() => [...RAIL_VIEWS.map(viewKey), ...actions.value, SEARCH]);
 /** The tab stop: the remembered key while its button is still there, else the first button. */
 const stop = computed(() => (keys.value.includes(stopKey.value) ? stopKey.value : keys.value[0]));
 
-/** The name, with the reason when the action cannot run (tooltip and aria-label). */
-function nameOf(a: RailAction): string {
-  const name = props.labelOf(a);
+/** The name, with the reason when the rail cannot run (tooltip and aria-label). */
+function withReason(name: string): string {
   return props.state.disabledReason ? `${name}: ${props.state.disabledReason}` : name;
+}
+
+function nameOf(a: RailAction): string {
+  return withReason(props.labelOf(a));
+}
+
+function viewName(v: RailView): string {
+  return withReason(tw(VIEW_LABEL[v]));
+}
+
+function onView(v: RailView) {
+  if (disabled.value) return;
+  emit("view", v);
 }
 
 function tip(a: RailAction): string {
@@ -88,6 +114,23 @@ function onKey(e: KeyboardEvent) {
     :aria-label="tw('rail.label')"
     @keydown="onKey"
   >
+    <button
+      v-for="v in RAIL_VIEWS"
+      :key="viewKey(v)"
+      type="button"
+      class="btn btn--icon"
+      :class="{ 'btn--disabled': disabled }"
+      v-tooltip="viewName(v)"
+      :aria-label="viewName(v)"
+      :aria-pressed="pressed[v] === true ? 'true' : 'false'"
+      :aria-disabled="disabled ? 'true' : undefined"
+      :tabindex="viewKey(v) === stop ? 0 : -1"
+      @focus="stopKey = viewKey(v)"
+      @click="onView(v)"
+    >
+      <ToolIcon :name="RAIL_VIEW_ICON[v]" />
+    </button>
+    <div class="ws-rail__sep" role="separator" />
     <button
       v-for="a in actions"
       :key="a"
@@ -135,6 +178,20 @@ function onKey(e: KeyboardEvent) {
 .ws-rail .btn--disabled:hover {
   background: none;
   color: var(--color-text-muted);
+}
+/* A view shown beside the task: its toggle stays lit, hovered or not. */
+.ws-rail .btn--icon[aria-pressed="true"],
+.ws-rail .btn--icon[aria-pressed="true"]:hover {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+/* The rule between the views and the actions. */
+.ws-rail__sep {
+  width: 20px;
+  height: 1px;
+  flex: none;
+  margin: var(--space-1) 0;
+  background: var(--color-border);
 }
 .ws-rail__search {
   margin-top: auto;

@@ -2,16 +2,23 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, h, nextTick, ref, type App } from "vue";
 import ToolRail from "../ToolRail.vue";
-import type { RailAction, RailState } from "../toolRail";
+import type { RailAction, RailState, RailView } from "../toolRail";
 import { IS_MAC } from "../../utils/platform";
 
 let app: App | null = null;
 let tooltips: Map<Element, unknown>;
 
 const stateRef = ref<RailState>({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: true });
+const pressedRef = ref<Partial<Record<RailView, boolean>>>({});
 
+/** The buttons after the Git Tree one (the six actions, then search), as slice 12's tests index them. */
 function mount(state: RailState, events: Array<[string, ...unknown[]]> = []) {
+  return mountAll(state, events).slice(1);
+}
+
+function mountAll(state: RailState, events: Array<[string, ...unknown[]]> = [], pressed: Partial<Record<RailView, boolean>> = {}) {
   stateRef.value = state;
+  pressedRef.value = pressed;
   const host = document.createElement("div");
   document.body.appendChild(host);
   tooltips = new Map();
@@ -20,6 +27,8 @@ function mount(state: RailState, events: Array<[string, ...unknown[]]> = []) {
       h(ToolRail, {
         state: stateRef.value,
         labelOf: (a: RailAction) => `L-${a}`,
+        pressed: pressedRef.value,
+        onView: (v: RailView) => events.push(["view", v]),
         onRun: (a: RailAction) => events.push(["run", a]),
         onPalette: () => events.push(["palette"]),
       } as never),
@@ -92,9 +101,10 @@ describe("ToolRail", () => {
     b[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
     expect(document.activeElement).toBe(b[b.length - 1]);
     b[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
-    expect(document.activeElement).toBe(b[0]);
+    // Home is the upper group's Git Tree button, above the actions.
+    expect(document.activeElement).toBe(document.querySelector("button"));
     await nextTick();
-    expect(b.filter((el) => el.tabIndex === 0)).toHaveLength(1);
+    expect(Array.from(document.querySelectorAll("button")).filter((el) => el.tabIndex === 0)).toHaveLength(1);
   });
 
   it("search tooltip shows the palette shortcut", () => {
@@ -126,9 +136,15 @@ describe("ToolRail", () => {
     expect(document.activeElement).toBe(b[1]);
     key(b[1], "End");
     expect(document.activeElement).toBe(search);
+    // Past the end, round to the Git Tree button (disabled too), then the first action.
+    const tree = document.querySelector("button")!;
     key(search, "ArrowDown");
+    expect(document.activeElement).toBe(tree);
+    key(tree, "ArrowDown");
     expect(document.activeElement).toBe(b[0]);
     key(b[0], "ArrowUp");
+    expect(document.activeElement).toBe(tree);
+    key(tree, "ArrowUp");
     expect(document.activeElement).toBe(search);
     key(search, "ArrowUp");
     expect(document.activeElement).toBe(b[5]);
@@ -144,7 +160,68 @@ describe("ToolRail", () => {
     stateRef.value = { disabledReason: null, issueAvailable: false, releaseNotesAvailable: true };
     await nextTick();
     const now = Array.from(document.querySelectorAll("button"));
-    expect(now).toHaveLength(6);
+    expect(now).toHaveLength(7);
     expect(stops(now)).toHaveLength(1);
+  });
+
+  describe("the upper group (views)", () => {
+    it("the upper group renders the Git Tree button above a separator", () => {
+      const all = mountAll(open);
+      const tree = all[0];
+      expect(tree.getAttribute("aria-label")).toBe("Git Tree");
+      expect(String(tooltips.get(tree))).toBe("Git Tree");
+      expect(tree.classList.contains("btn--icon")).toBe(true);
+      const sep = tree.nextElementSibling as HTMLElement;
+      expect(sep.getAttribute("role")).toBe("separator");
+      expect(sep.nextElementSibling).toBe(all[1]);
+      expect(all[1].getAttribute("aria-label")).toBe("L-stash");
+    });
+
+    it("its aria-pressed follows pressed.tree", async () => {
+      let tree = mountAll(open)[0];
+      expect(tree.getAttribute("aria-pressed")).toBe("false");
+      pressedRef.value = { tree: true };
+      await nextTick();
+      tree = document.querySelector("button")!;
+      expect(tree.getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("click emits view \"tree\"", () => {
+      const events: Array<[string, ...unknown[]]> = [];
+      mountAll(open, events)[0].click();
+      expect(events).toEqual([["view", "tree"]]);
+    });
+
+    it("disabled reason applies to it too (aria-disabled, no emit)", () => {
+      const events: Array<[string, ...unknown[]]> = [];
+      const tree = mountAll({ ...open, disabledReason: "no task" }, events)[0];
+      expect(tree.disabled).toBe(false);
+      expect(tree.getAttribute("aria-disabled")).toBe("true");
+      expect(tree.getAttribute("aria-label")).toBe("Git Tree: no task");
+      expect(String(tooltips.get(tree))).toBe("Git Tree: no task");
+      tree.click();
+      expect(events).toEqual([]);
+    });
+
+    it("arrow keys move from the Git Tree button into the actions and back (one tab stop)", async () => {
+      const all = mountAll(open);
+      expect(stops(all)).toHaveLength(1);
+      const [tree, stash] = all;
+      expect(tree.getAttribute("aria-label")).toBe("Git Tree");
+      const search = all[all.length - 1];
+      tree.focus();
+      key(tree, "ArrowDown");
+      expect(document.activeElement).toBe(stash);
+      key(stash, "ArrowUp");
+      expect(document.activeElement).toBe(tree);
+      key(tree, "ArrowUp");
+      expect(document.activeElement).toBe(search);
+      key(search, "ArrowDown");
+      expect(document.activeElement).toBe(tree);
+      key(search, "Home");
+      expect(document.activeElement).toBe(tree);
+      await nextTick();
+      expect(stops(all)).toEqual([tree]);
+    });
   });
 });

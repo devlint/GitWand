@@ -1106,6 +1106,7 @@ const showPalette = ref(false);
 const { toggle: toggleTheme } = useTheme();
 function paletteLabel(id: WsPaletteId): string {
   switch (id) {
+    case "view:tree": return tw("palette.view.tree");
     case "rail:stash":
     case "rail:tags":
     case "rail:worktrees":
@@ -1141,6 +1142,8 @@ const paletteActions = computed(() =>
 function onPaletteAction(id: string): void {
   routeWorkspacePaletteAction(id, {
     rail: onRail,
+    // The Git Tree pane is not there yet: its toggle is wired with it.
+    toggleTree: () => {},
     mode: chooseMode,
     newTask: () => {
       if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);

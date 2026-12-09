@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RAIL_ACTIONS, RAIL_ICON, visibleRailActions } from "../toolRail";
+import { RAIL_ACTIONS, RAIL_ICON, RAIL_VIEWS, RAIL_VIEW_ICON, visibleRailActions } from "../toolRail";
 
 describe("toolRail", () => {
   it("order is stash, tags, worktrees, submodules, issue, release-notes", () => {
@@ -19,5 +19,10 @@ describe("toolRail", () => {
     const v = visibleRailActions({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: false });
     expect(v).not.toContain("release-notes");
     expect(v).toEqual(["stash", "tags", "worktrees", "submodules", "issue"]);
+  });
+
+  it("one view in the upper group: the Git Tree, with the tree icon", () => {
+    expect(RAIL_VIEWS).toEqual(["tree"]);
+    expect(RAIL_VIEW_ICON.tree).toBe("tree");
   });
 });
