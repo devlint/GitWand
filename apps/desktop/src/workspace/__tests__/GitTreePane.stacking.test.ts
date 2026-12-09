@@ -30,4 +30,18 @@ describe("GitTreePane — the diff layer covers the graph", () => {
     expect(z).not.toBeNull();
     expect(Number(z![1])).toBeGreaterThan(0);
   });
+
+  it("keeps the commit card and the file headers clear of the back ✕", () => {
+    // The card; without one, the file headers, sticky at the top of the layer.
+    for (const sel of [
+      ".ws-tree__layer :deep(.cdv-commit-card)",
+      ".ws-tree__layer :deep(.commit-diff-viewer > .cdv-body:first-child .cdv-file-header)",
+    ]) {
+      const i = pane.indexOf(`\n${sel}`);
+      expect(i, sel).toBeGreaterThan(-1);
+      const body = pane.slice(pane.indexOf("{", i), pane.indexOf("}", i));
+      expect(body, sel).toMatch(/padding-right:\s*var\(--ws-tree-back-room\)/);
+    }
+    expect(ruleOf(".ws-tree__layer")).toMatch(/--ws-tree-back-room:\s*calc\(28px \+ 2 \* var\(--space-3\)\)/);
+  });
 });

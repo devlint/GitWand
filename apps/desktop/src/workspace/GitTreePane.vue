@@ -279,12 +279,21 @@ onBeforeUnmount(closeCombined);
   flex-direction: column;
   min-width: 0;
   background: var(--color-bg);
+  /* What the back ✕ (28 px, --space-3 from the edge) takes off the right. */
+  --ws-tree-back-room: calc(28px + 2 * var(--space-3));
+}
+/* The ✕ sits over the top right of the layer: the commit card, or without
+   one (no log entry for the commit) the file headers, sticky at the top. */
+.ws-tree__layer :deep(.cdv-commit-card) {
+  padding-right: var(--ws-tree-back-room);
+}
+.ws-tree__layer :deep(.commit-diff-viewer > .cdv-body:first-child .cdv-file-header) {
+  padding-right: var(--ws-tree-back-room);
 }
 .ws-tree__commit-error {
   margin: 0;
-  /* Clear of the back ✕ (28 px at --space-3 from the right). */
-  padding: var(--space-2) calc(28px + 2 * var(--space-3)) var(--space-2) var(--space-5);
-  min-height: calc(28px + 2 * var(--space-3));
+  padding: var(--space-2) var(--ws-tree-back-room) var(--space-2) var(--space-5);
+  min-height: var(--ws-tree-back-room);
   box-sizing: border-box;
   display: flex;
   align-items: center;
