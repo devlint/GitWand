@@ -34,6 +34,8 @@ const props = defineProps<{
   panel: PrPanelState | null;
   /** Why the PR could not be opened (`usePrPaneRepo().error`). */
   error: string | null;
+  /** A "Send to agent" that pasted nothing (the workspace's `usePrSendToAgent`). */
+  sendError?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -99,6 +101,7 @@ watch(
       <p class="ws-pr__line">{{ tw("pr.githubOnly") }}</p>
     </div>
     <div v-else-if="standing.kind === 'pr' && panel" class="ws-pr__body">
+      <p v-if="sendError" class="ws-pr__line ws-pr__line--error ws-pr__send-error" role="alert">{{ sendError }}</p>
       <PanelProvider :key="panelKey(panel)" :panel="panel">
         <PrDetailView pane @refresh="emit('retry')" @open-help="() => {}" />
       </PanelProvider>
@@ -160,6 +163,10 @@ watch(
   display: flex;
   flex-direction: column;
   overflow-x: hidden;
+}
+.ws-pr__body > .ws-pr__send-error {
+  flex: none;
+  padding: var(--space-2) var(--space-5);
 }
 .ws-pr__body > :deep(*) {
   min-width: 0;

@@ -92,6 +92,7 @@ import { paneRefreshes, TREE_OUTPUT_DEBOUNCE_MS, type TreePaneTrigger } from "./
 import { usePrPaneStanding } from "./usePrPaneStanding";
 import { usePrPaneRepo } from "./usePrPaneRepo";
 import { onPrChanged } from "./prPaneSignal";
+import { createPrSendToAgent, PR_SEND_PROVIDE_KEY } from "./usePrSendToAgent";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
@@ -734,6 +735,28 @@ async function refreshPrPane(): Promise<void> {
 const offPrChanged = onPrChanged((taskPath) => {
   if (taskPath === prStanding.value?.path && prShown.value) void prRepo.refresh();
 });
+// "Send to agent" from the PR view on screen: pasted into that task's agent
+// tab through its terminal surface (collected by the template's function ref).
+type SurfaceHandle = { pasteText(tabId: number, text: string): Promise<boolean> };
+const surfaces = new Map<string, SurfaceHandle>();
+function setSurfaceRef(path: string, el: unknown) {
+  if (el) surfaces.set(path, el as SurfaceHandle);
+  else surfaces.delete(path);
+}
+const prSend = createPrSendToAgent({
+  sessions,
+  taskPaths: () => taskPaths.value,
+  path: () => prShownPath.value,
+  prNumber: () => {
+    const e = prStanding.value;
+    const st = e?.path === prShownPath.value ? e?.standing.standing.value : undefined;
+    return st?.kind === "pr" ? st.number : null;
+  },
+  branch: taskBranchOf,
+  setMode,
+  surface: (path) => surfaces.get(path),
+});
+provide(PR_SEND_PROVIDE_KEY, prSend.api);
 useResizeObserver(centreEl, () => {
   const c = centreEl.value;
   if (c) splitWidth.value = paneShown.value ? c.clientWidth + paneWidth.value : Math.max(0, c.clientWidth - PANE_RESIZER_PX);
@@ -934,6 +957,7 @@ onBeforeUnmount(() => {
   clearTimeout(paneOutputTimer);
   void paneRepo.show(null);
   offPrChanged();
+  prSend.stop();
   stopPrStanding();
   prRepo.show(null);
   repoWatcher.setFolderPath(null);
@@ -1720,6 +1744,7 @@ async function backToClassic() {
             v-for="path in surfacePaths"
             v-show="path === selectedPath"
             :key="path"
+            :ref="(el: unknown) => setSurfaceRef(path, el)"
             class="ws-surface"
             :data-scope="path"
             :scope="path"
@@ -1814,6 +1839,7 @@ async function backToClassic() {
         :standing="prStanding.standing.standing.value"
         :panel="prRepo.panel.value"
         :error="prRepo.error.value"
+        :send-error="prSend.error.value"
         @close="closePane"
         @open-integration="setMode(panePath, 'integration')"
         @retry="refreshPrPane"

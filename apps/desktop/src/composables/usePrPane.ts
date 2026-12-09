@@ -24,4 +24,7 @@ export interface PrSendToAgent {
   send(comments: readonly PrReviewComment[], rootId: number | null): void;
   sendableCount(comments: readonly PrReviewComment[]): number;
 }
-export const PR_SEND_KEY: InjectionKey<PrSendToAgent> = Symbol("prSend");
+/** Registered (`Symbol.for`): the workspace provides it without importing this
+ *  module, which would split it out of the PrDetailView chunk into one the main
+ *  chunk lists among its preloads. */
+export const PR_SEND_KEY: InjectionKey<PrSendToAgent> = Symbol.for("gitwand.prSend");

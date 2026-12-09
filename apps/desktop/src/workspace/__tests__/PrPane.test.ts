@@ -65,7 +65,7 @@ async function settle() {
   }
 }
 
-async function mount(state: { standing: PrStanding; panel: unknown; error: string | null }) {
+async function mount(state: { standing: PrStanding; panel: unknown; error: string | null; sendError?: string | null }) {
   host = document.createElement("div");
   document.body.appendChild(host);
   app = createApp({
@@ -74,6 +74,7 @@ async function mount(state: { standing: PrStanding; panel: unknown; error: strin
         standing: state.standing,
         panel: state.panel as never,
         error: state.error,
+        sendError: state.sendError ?? null,
         onClose, "onOpen-integration": onOpenIntegration, onRetry,
       }),
   });
@@ -149,6 +150,17 @@ describe("PrPane", () => {
     expect(stubs.props?.pane).toBe(true);
     expect(stubs.injected).toBe(panel);
     expect(host.textContent).not.toContain(tw("pr.loading"));
+  });
+
+  it("a send failure: an alert line above the PR body, none without one", async () => {
+    await mount({ standing: PR_STANDING, panel: fakePanel(), error: null, sendError: "Could not paste" });
+    const line = host.querySelector<HTMLElement>(".ws-pr__body > [role=alert]");
+    expect(line?.textContent).toBe("Could not paste");
+    expect(line?.nextElementSibling?.classList.contains("stub-detail")).toBe(true);
+    app?.unmount();
+    host.remove();
+    await mount({ standing: PR_STANDING, panel: fakePanel(), error: null });
+    expect(host.querySelector("[role=alert]")).toBeNull();
   });
 
   it("maps refresh to retry", async () => {
