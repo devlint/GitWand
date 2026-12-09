@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+/**
+ * PrPane (v4, slice 14): the task's pull request beside it. `PrDetailView` is
+ * a stub that shows what it was given (its `pane` prop, the panel injected
+ * under PR_PANEL_KEY) and hands its events to the test.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp, h, nextTick, ref, shallowRef, type App } from "vue";
+
+const stubs = vi.hoisted(() => ({
+  props: null as null | Record<string, unknown>,
+  injected: null as unknown,
+  emit: null as null | ((event: string, ...args: unknown[]) => void),
+  mounts: 0,
+}));
+
+vi.mock("../../components/PrDetailView.vue", async () => {
+  const { defineComponent, h, inject } = await import("vue");
+  const { PR_PANEL_KEY } = await import("../../composables/usePrPanel");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: { pane: Boolean },
+      emits: ["refresh", "navigate-commit", "open-help"],
+      setup(p, { emit }) {
+        stubs.mounts++;
+        stubs.props = p as Record<string, unknown>;
+        stubs.injected = inject(PR_PANEL_KEY);
+        stubs.emit = emit as never;
+        return () => h("div", { class: "stub-detail" });
+      },
+    }),
+  };
+});
+
+import PrPane from "../PrPane.vue";
+import { tw } from "../../utils/workspaceStrings";
+import type { PrStanding } from "../usePrStanding";
+
+const PR_STANDING: PrStanding = {
+  kind: "pr", number: 7, url: "u", base: "main", headOid: "h", state: "open", ci: null, merge: null,
+};
+
+function fakePanel(comments: unknown[] = [], loading = false) {
+  return {
+    detailTab: ref("info"),
+    detailLoading: ref(loading),
+    prDetail: shallowRef({ number: 7 }),
+    prComments: ref(comments),
+    selectedPr: ref({ number: 7 }),
+  };
+}
+
+let app: App | null = null;
+let host: HTMLElement;
+const onClose = vi.fn();
+const onOpenIntegration = vi.fn();
+const onRetry = vi.fn();
+const onOpenCommit = vi.fn();
+
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+  }
+}
+
+async function mount(state: { standing: PrStanding; panel: unknown; error: string | null }) {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  app = createApp({
+    render: () =>
+      h(PrPane, {
+        standing: state.standing,
+        panel: state.panel as never,
+        error: state.error,
+        onClose, "onOpen-integration": onOpenIntegration, onRetry, "onOpen-commit": onOpenCommit,
+      }),
+  });
+  app.mount(host);
+  await settle();
+}
+
+afterEach(() => {
+  app?.unmount();
+  host?.remove();
+  app = null;
+  stubs.props = null;
+  stubs.injected = null;
+  stubs.mounts = 0;
+  vi.clearAllMocks();
+});
+
+describe("PrPane", () => {
+  it("loading standing: only the loading line", async () => {
+    await mount({ standing: { kind: "loading" }, panel: null, error: null });
+    expect(host.textContent).toContain(tw("pr.loading"));
+    expect(host.querySelector(".stub-detail")).toBeNull();
+    expect(host.querySelector(".ws-pr__retry")).toBeNull();
+  });
+
+  it("pr standing without a panel yet: the loading line too", async () => {
+    await mount({ standing: PR_STANDING, panel: null, error: null });
+    expect(host.textContent).toContain(tw("pr.loading"));
+    expect(host.querySelector(".stub-detail")).toBeNull();
+  });
+
+  it("none: the line and Open Integration", async () => {
+    await mount({ standing: { kind: "none", previous: null }, panel: null, error: null });
+    expect(host.textContent).toContain(tw("pr.none"));
+    expect(host.textContent).not.toContain(tw("pr.loading"));
+    (host.querySelector(".ws-pr__integration") as HTMLButtonElement).click();
+    expect(onOpenIntegration).toHaveBeenCalledTimes(1);
+  });
+
+  it("unavailable: the GitHub-only line", async () => {
+    await mount({ standing: { kind: "unavailable" }, panel: null, error: null });
+    expect(host.textContent).toContain(tw("pr.githubOnly"));
+    expect(host.querySelector("button.ws-pr__integration")).toBeNull();
+  });
+
+  it("error: the message and a Retry that emits retry", async () => {
+    await mount({ standing: PR_STANDING, panel: null, error: "boom" });
+    expect(host.textContent).toContain(tw("pr.loadError", "boom"));
+    expect(host.textContent).not.toContain(tw("pr.loading"));
+    (host.querySelector(".ws-pr__retry") as HTMLButtonElement).click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("the close button emits close", async () => {
+    await mount({ standing: { kind: "loading" }, panel: null, error: null });
+    (host.querySelector(".ws-pr__close") as HTMLButtonElement).click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("pr with a panel: the detail gets pane and the panel under PR_PANEL_KEY", async () => {
+    const panel = fakePanel();
+    await mount({ standing: PR_STANDING, panel, error: null });
+    expect(host.querySelector(".stub-detail")).not.toBeNull();
+    expect(stubs.props?.pane).toBe(true);
+    expect(stubs.injected).toBe(panel);
+    expect(host.textContent).not.toContain(tw("pr.loading"));
+  });
+
+  it("maps navigate-commit to open-commit and refresh to retry", async () => {
+    await mount({ standing: PR_STANDING, panel: fakePanel(), error: null });
+    stubs.emit!("navigate-commit", "abc");
+    expect(onOpenCommit).toHaveBeenCalledWith("abc");
+    stubs.emit!("refresh");
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    stubs.emit!("open-help");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("opens on Diff when a review thread is unresolved, else Info", async () => {
+    const open = fakePanel([{ id: 1, in_reply_to_id: null, resolved: false }]);
+    await mount({ standing: PR_STANDING, panel: open, error: null });
+    expect(open.detailTab.value).toBe("diff");
+    app?.unmount();
+    host.remove();
+    const done = fakePanel([{ id: 1, in_reply_to_id: null, resolved: true }]);
+    await mount({ standing: PR_STANDING, panel: done, error: null });
+    expect(done.detailTab.value).toBe("info");
+  });
+
+  it("a new panel (another task) gets a fresh detail view injecting it", async () => {
+    const a = fakePanel();
+    const b = fakePanel();
+    const cur = shallowRef<unknown>(a);
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    app = createApp({
+      render: () => h(PrPane, { standing: PR_STANDING, panel: cur.value as never, error: null }),
+    });
+    app.mount(host);
+    await settle();
+    expect(stubs.injected).toBe(a);
+    cur.value = b;
+    await settle();
+    expect(stubs.injected).toBe(b);
+    expect(stubs.mounts).toBe(2);
+  });
+});

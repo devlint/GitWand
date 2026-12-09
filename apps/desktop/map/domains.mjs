@@ -761,6 +761,7 @@ export const DOMAINS = {
       // The pane itself: its own read-only useGitRepo instance and the graph / diffs it shows.
       "workspace/useTreePaneRepo.ts",
       "workspace/GitTreePane.vue",
+      "workspace/PrPane.vue",
       "workspace/usePrPaneRepo.ts",
       // The PR view beside a task: its own standing of the task's PR, and Integration's signal that it changed.
       "workspace/usePrPaneStanding.ts",
@@ -1171,6 +1172,7 @@ export const FATES = {
   "workspace/ChangesList.vue": { fate: "keep", note: "Files mode: what the task changed since its target, virtualized.", reviewed: false },
   "workspace/FilesMode.vue": { fate: "keep", note: "A task's Files mode: changes list or tree, plus the editor area (lazy).", reviewed: false },
   "workspace/GitTreePane.vue": { fate: "keep", note: "The read-only Git Tree beside a task: the graph, a commit's diff, the combined diff.", reviewed: false },
+  "workspace/PrPane.vue": { fate: "keep", note: "The task's own pull request beside it, read and answered.", reviewed: false },
   "workspace/IntegrationMode.vue": { fate: "keep", note: "A task's Integration mode: update from target, the task's PR and CI (lazy).", reviewed: false },
   "workspace/IntegrationMerge.vue": { fate: "keep", note: "Integration mode, step 3: the PR's CI, Merge with its method or why not, Archive once merged.", reviewed: false },
   "workspace/IntegrationPublish.vue": { fate: "keep", note: "Integration mode, step 2: Push, the branch's PR (Ready for review) and the form that opens one.", reviewed: false },
