@@ -761,6 +761,7 @@ export const DOMAINS = {
       // The pane itself: its own read-only useGitRepo instance and the graph / diffs it shows.
       "workspace/useTreePaneRepo.ts",
       "workspace/GitTreePane.vue",
+      "workspace/usePrPaneRepo.ts",
       // The PR view beside a task: its own standing of the task's PR, and Integration's signal that it changed.
       "workspace/usePrPaneStanding.ts",
       "workspace/prPaneSignal.ts",
