@@ -31,17 +31,20 @@ describe("GitTreePane — the diff layer covers the graph", () => {
     expect(Number(z![1])).toBeGreaterThan(0);
   });
 
-  it("keeps the commit card and the file headers clear of the back ✕", () => {
+  it("keeps the error line, the commit card and the file headers clear of the back ✕", () => {
     // The card; without one, the file headers, sticky at the top of the layer.
-    for (const sel of [
+    const rule = pane.match(/\n(\.ws-tree__layer > p,[^{]*)\{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    const selectors = rule![1].split(",").map((x) => x.trim());
+    expect(selectors).toEqual([
+      ".ws-tree__layer > p",
       ".ws-tree__layer :deep(.cdv-commit-card)",
       ".ws-tree__layer :deep(.commit-diff-viewer > .cdv-body:first-child .cdv-file-header)",
-    ]) {
-      const i = pane.indexOf(`\n${sel}`);
-      expect(i, sel).toBeGreaterThan(-1);
-      const body = pane.slice(pane.indexOf("{", i), pane.indexOf("}", i));
-      expect(body, sel).toMatch(/padding-right:\s*var\(--ws-tree-back-room\)/);
-    }
-    expect(ruleOf(".ws-tree__layer")).toMatch(/--ws-tree-back-room:\s*calc\(28px \+ 2 \* var\(--space-3\)\)/);
+    ]);
+    // The ✕: 28 px wide, --space-3 from the edge.
+    const back = ruleOf(".ws-tree__back");
+    expect(back).toMatch(/\n\s*width:\s*28px;/);
+    expect(back).toMatch(/\n\s*right:\s*var\(--space-3\);/);
+    expect(rule![2]).toMatch(/\n\s*padding-right:\s*calc\(28px \+ 2 \* var\(--space-3\)\);/);
   });
 });

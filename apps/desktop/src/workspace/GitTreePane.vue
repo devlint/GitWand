@@ -54,11 +54,6 @@ const combined = ref<CombinedRequest | null>(null);
 const diffMode = ref<DiffMode>(getPersistedDiffMode());
 
 const covered = computed(() => combined.value !== null || shownCommit.value !== null);
-/** Why the shown commit's diff could not be read (null: it was, or it is loading). */
-const commitError = computed(() => {
-  const e = props.repo.commitError.value;
-  return e !== null && e.hash === shownCommit.value ? e.message : null;
-});
 const commitInfo = computed(() => props.repo.log.value.find((e) => e.hashFull === shownCommit.value) ?? null);
 
 const rootEl = ref<HTMLElement | null>(null);
@@ -205,7 +200,8 @@ onBeforeUnmount(closeCombined);
             <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
-        <p v-if="commitError" class="ws-tree__commit-error" role="alert">{{ tw("tree.commitError", commitError) }}</p>
+        <!-- The selected commit's only: a new selection and ✕ clear it. -->
+        <p v-if="repo.commitError.value" class="ws-tree__error" role="alert">{{ tw("tree.commitError", repo.commitError.value) }}</p>
         <CommitDiffViewer
           class="ws-tree__diff"
           :diffs="repo.commitDiffs.value"
@@ -279,28 +275,14 @@ onBeforeUnmount(closeCombined);
   flex-direction: column;
   min-width: 0;
   background: var(--color-bg);
-  /* What the back ✕ (28 px, --space-3 from the edge) takes off the right. */
-  --ws-tree-back-room: calc(28px + 2 * var(--space-3));
 }
-/* The ✕ sits over the top right of the layer: the commit card, or without
-   one (no log entry for the commit) the file headers, sticky at the top. */
-.ws-tree__layer :deep(.cdv-commit-card) {
-  padding-right: var(--ws-tree-back-room);
-}
+/* The back ✕ (28 px, --space-3 from the edge) sits over the top right of the
+   layer: its error line, the commit card, or without one (no log entry for
+   the commit) the file headers, sticky at the top. */
+.ws-tree__layer > p,
+.ws-tree__layer :deep(.cdv-commit-card),
 .ws-tree__layer :deep(.commit-diff-viewer > .cdv-body:first-child .cdv-file-header) {
-  padding-right: var(--ws-tree-back-room);
-}
-.ws-tree__commit-error {
-  margin: 0;
-  padding: var(--space-2) var(--ws-tree-back-room) var(--space-2) var(--space-5);
-  min-height: var(--ws-tree-back-room);
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-danger);
-  font-size: var(--font-size-sm);
-  overflow-wrap: anywhere;
+  padding-right: calc(28px + 2 * var(--space-3));
 }
 .ws-tree__diff {
   flex: 1;

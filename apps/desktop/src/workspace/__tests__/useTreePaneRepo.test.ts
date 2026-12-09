@@ -439,7 +439,7 @@ describe("useTreePaneRepo", () => {
     const repo = pane.repo.value!;
     vi.mocked(getGitShow).mockReset().mockRejectedValueOnce(new Error("bad object"));
     await repo.selectCommit("c1");
-    expect(repo.commitError.value).toEqual({ hash: "c1", message: "git show: bad object" });
+    expect(repo.commitError.value).toBe("git show: bad object");
     expect(pane.openError.value).toBeNull();
 
     // The same commit read again, successfully.

@@ -19,9 +19,9 @@ export type TreePaneGitRepo = ReturnType<typeof useGitRepo> & {
   /** Leave the selected commit: no commit selected, its diffs dropped. A late
    *  `git show` for it is then refused (it no longer matches the selection). */
   clearSelectedCommit(): void;
-  /** The selected commit whose `git show` failed, and why (null: none failed). Cleared
+  /** Why the selected commit's `git show` failed (null: it did not, or is loading). Cleared
    *  by a new selection and by `clearSelectedCommit`; never set for a commit left meanwhile. */
-  commitError: Readonly<Ref<{ hash: string; message: string } | null>>;
+  commitError: Readonly<Ref<string | null>>;
 };
 
 /** How `useGitRepo.selectCommit` words a failed `git show` in its `error`. */
@@ -41,7 +41,7 @@ async function refsFingerprint(path: string): Promise<string | null> {
 function paneGitRepo(): TreePaneGitRepo {
   const r = useGitRepo({ readOnly: true });
   r.logBranchFilter.value = "current";
-  const commitError = ref<{ hash: string; message: string } | null>(null);
+  const commitError = ref<string | null>(null);
   return {
     ...r,
     commitError,
@@ -52,7 +52,7 @@ function paneGitRepo(): TreePaneGitRepo {
       await r.selectCommit(hash);
       const e = r.error.value;
       if (r.selectedCommitHash.value === hash && typeof e === "string" && e.startsWith(SHOW_FAILED)) {
-        commitError.value = { hash, message: e };
+        commitError.value = e;
       }
     },
     clearSelectedCommit() {
