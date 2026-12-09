@@ -257,11 +257,15 @@ const BUDGETS = {
   //   the PR view, its standing and panel instance, and their wiring in
   //   WorkspaceBody, all lazy; measured 5263, approved by the maintainer
   //   (2026-12-09).
+  //   2026-12-09 (v4 slice 15, review comments sent to the task's agent) 5267
+  //   KB — the send composable, the text formatter, the last-active tracker
+  //   and their strings, all lazy; measured 5267, approved by the maintainer
+  //   (2026-12-09).
   //
-  // Kept at 5266. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5267. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_266,
+  total_max_kb: 5_267,
 };
 
 if (!safeStatDir(DIST)) {
