@@ -11,7 +11,7 @@ import { ref, computed, inject } from "vue";
 import type { PrReviewComment } from "../utils/backend";
 import { renderMarkdown, onMarkdownLinkClick } from "../composables/useSafeHtml";
 import { PR_REMOTE_IMAGES_KEY } from "../composables/useRemoteImages";
-import { PR_PANE_KEY } from "../composables/usePrPane";
+import { PR_PANE_KEY, PR_SEND_KEY } from "../composables/usePrPane";
 import { PR_ATTACHMENTS_KEY } from "../composables/usePrAttachments";
 import { useI18n } from "../composables/useI18n";
 import { formatRelativeAge } from "../utils/relativeTime";
@@ -114,6 +114,7 @@ const suggLabel = computed(() => t("pr.comment.suggestionLabel"));
 // In the workspace pane the PR view cannot write the repository's worktree
 // (applying a suggestion edits a file there): the button is not offered.
 const inPane = inject(PR_PANE_KEY, ref(false));
+const sendTo = inject(PR_SEND_KEY, null);
 const prImagesShown = inject(PR_REMOTE_IMAGES_KEY, null);
 // Signed URLs of GitHub attachments, from the same PR detail view (#302).
 const resolveImage = inject(PR_ATTACHMENTS_KEY, null);
@@ -227,6 +228,14 @@ function timeAgo(dateStr: string): string {
       <button v-else class="pct-reply-trigger" @click="showReply = true">
         {{ t('pr.comment.replyBtn') }}
       </button>
+      <button
+        v-if="sendTo && comments[0]?.resolved !== true"
+        type="button"
+        class="btn btn--ghost btn--sm"
+        :disabled="!!sendTo.disabledReason.value"
+        :title="sendTo.disabledReason.value ?? undefined"
+        @click="sendTo.send(comments, comments[0].id)"
+      >{{ sendTo.labels.value.one }}</button>
     </div>
   </div>
 </template>

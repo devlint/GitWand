@@ -7,5 +7,20 @@
  * task's. Imported only by lazy-chunk components, never by the main chunk.
  */
 import type { InjectionKey, Ref } from "vue";
+import type { PrReviewComment } from "../utils/backend";
 
 export const PR_PANE_KEY: InjectionKey<Readonly<Ref<boolean>>> = Symbol("prPane");
+
+/**
+ * Where "Send to agent" goes: provided by the workspace's PR pane. The PR
+ * components only see translated labels and these callbacks.
+ */
+export interface PrSendToAgent {
+  /** null when sending is possible, else why the buttons are disabled. */
+  disabledReason: Readonly<Ref<string | null>>;
+  labels: Readonly<Ref<{ one: string; all: string; none: string }>>;
+  /** rootId null = every sendable thread. */
+  send(comments: readonly PrReviewComment[], rootId: number | null): void;
+  sendableCount(comments: readonly PrReviewComment[]): number;
+}
+export const PR_SEND_KEY: InjectionKey<PrSendToAgent> = Symbol("prSend");

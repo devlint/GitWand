@@ -15,7 +15,7 @@ import { originalImageUrl, proxyImageUrl } from "../utils/imageProxy";
 import { computed, inject, nextTick, provide, ref, onMounted, onUnmounted, watch } from "vue";
 import { PR_PANEL_KEY, isMergeConflict, type PrPanelState } from "../composables/usePrPanel";
 import { renderMarkdown, onMarkdownLinkClick, hasBlockedRemoteImages } from "../composables/useSafeHtml";
-import { PR_PANE_KEY } from "../composables/usePrPane";
+import { PR_PANE_KEY, PR_SEND_KEY } from "../composables/usePrPane";
 import { PR_REMOTE_IMAGES_KEY, commentsWithheldImages } from "../composables/useRemoteImages";
 import { PR_ATTACHMENTS_KEY, usePrAttachments } from "../composables/usePrAttachments";
 import RemoteImagesNotice from "./RemoteImagesNotice.vue";
@@ -49,6 +49,7 @@ const props = defineProps<{
   pane?: boolean;
 }>();
 provide(PR_PANE_KEY, computed(() => props.pane === true));
+const sendTo = inject(PR_SEND_KEY, null);
 
 const emit = defineEmits<{
   (e: "refresh"): void;
@@ -1530,6 +1531,14 @@ function submitRequestReviewers() {
                         :class="{ 'pdv-thread-btn--resolve': !item.resolved }"
                         @click="p.handleSetThreadResolved(item, !item.resolved)"
                       >{{ item.resolved ? t('pr.comment.unresolveThread') : t('pr.comment.resolveThread') }}</button>
+                      <button
+                        v-if="sendTo && !item.resolved"
+                        type="button"
+                        class="btn btn--ghost btn--sm"
+                        :disabled="!!sendTo.disabledReason.value"
+                        :title="sendTo.disabledReason.value ?? undefined"
+                        @click="sendTo.send(p.prComments.value, item.id)"
+                      >{{ sendTo.labels.value.one }}</button>
                     </div>
                   </div>
                 </li>
@@ -1563,6 +1572,14 @@ function submitRequestReviewers() {
                   @click="p.hideViewed.value = !p.hideViewed.value"
                 >{{ t('pr.viewed.hide') }}</button>
               </div>
+              <button
+                v-if="sendTo"
+                type="button"
+                class="btn btn--ghost btn--sm"
+                :disabled="!!(sendTo.disabledReason.value ?? (sendTo.sendableCount(p.prComments.value) === 0 ? sendTo.labels.value.none : null))"
+                :title="sendTo.disabledReason.value ?? (sendTo.sendableCount(p.prComments.value) === 0 ? sendTo.labels.value.none : undefined)"
+                @click="sendTo.send(p.prComments.value, null)"
+              >{{ sendTo.labels.value.all }}</button>
               <button
                 v-for="file in p.visibleDiffFiles.value"
                 :key="file.path"
