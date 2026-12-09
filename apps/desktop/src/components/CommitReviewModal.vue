@@ -43,7 +43,7 @@ const props = withDefaults(
      *  are off (also their title) and the failure line, all translated by the
      *  caller (the workspace's dictionaries stay out of the main chunk). Null
      *  (v3): nothing of it is rendered. */
-    agentSend?: { one: string; all: string; reason: string | null; error: string } | null;
+    agentSend?: { one: string; all: string; reason: string | null; error: string; titleOne: string; titleAll: string } | null;
   }>(),
   { summary: "", truncated: false, iterations: 0, coverage: 0, allowFixWithAgent: true, agentSend: null },
 );
@@ -143,7 +143,7 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
             class="bm-btn bm-btn--ghost crm-btn-compact crm-send"
             data-agent-send="one"
             :disabled="props.agentSend.reason !== null"
-            :title="props.agentSend.reason ?? undefined"
+            :title="props.agentSend.reason ?? props.agentSend.titleOne"
             @click="emit('send-to-agent', f)"
           >{{ props.agentSend.one }}</button>
         </div>
@@ -158,7 +158,7 @@ const sortedFindings = computed(() => sortFindingsForReview(props.findings));
         :class="{ 'crm-send--push': !props.allowFixWithAgent }"
         data-agent-send="all"
         :disabled="props.agentSend.reason !== null || props.findings.length === 0"
-        :title="props.agentSend.reason ?? undefined"
+        :title="props.agentSend.reason ?? props.agentSend.titleAll"
         @click="emit('send-to-agent', null)"
       >{{ props.agentSend.all }}</button>
       <div v-if="props.allowFixWithAgent" class="crm-fix-agent">

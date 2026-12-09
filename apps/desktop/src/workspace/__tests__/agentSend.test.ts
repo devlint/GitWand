@@ -16,6 +16,7 @@ function tab(id: number, over: Partial<TerminalTab> = {}): TerminalTab {
 }
 
 function setup(tabs: TerminalTab[], startMode: TaskMode = "integration") {
+  const paths = ref<string[]>([P]);
   const list = reactive(tabs) as TerminalTab[];
   const active = ref<number | null>(tabs[0]?.id ?? null);
   const mode = ref<TaskMode>(startMode);
@@ -35,7 +36,7 @@ function setup(tabs: TerminalTab[], startMode: TaskMode = "integration") {
         active.value = id;
       },
     },
-    taskPaths: () => [P],
+    taskPaths: () => paths.value,
     modeOf: () => mode.value,
     setMode: (_p, m) => {
       calls.push(`mode:${m}`);
@@ -43,7 +44,7 @@ function setup(tabs: TerminalTab[], startMode: TaskMode = "integration") {
     },
     surface: () => surface.value,
   });
-  return { s, list, active, mode, calls, paste, result, surface };
+  return { s, list, active, mode, calls, paste, result, surface, paths };
 }
 
 describe("createAgentSend", () => {
@@ -92,6 +93,17 @@ describe("createAgentSend", () => {
     h.result.value = false;
     expect(await h.s.api.send(P, "x")).toBe("failed");
     expect(h.calls).toEqual(["mode:session", "active:1", "paste", "mode:integration"]);
+  });
+
+  it("refused paste on a task removed meanwhile does not switch back", async () => {
+    const h = setup([tab(1)], "integration");
+    h.paste.mockImplementationOnce(async () => {
+      h.calls.push("paste");
+      h.paths.value = [];
+      return false;
+    });
+    expect(await h.s.api.send(P, "x")).toBe("failed");
+    expect(h.calls).toEqual(["mode:session", "active:1", "paste"]);
   });
 
   it("refused paste from session stays in session", async () => {

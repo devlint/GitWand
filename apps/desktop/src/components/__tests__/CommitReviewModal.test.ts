@@ -165,7 +165,7 @@ describe("CommitReviewModal", () => {
   });
   // ── v4 sixteenth slice — Send to agent (workspace only) ─────────────────
   describe("send to agent", () => {
-    const agentSend = { one: "Send one", all: "Send every one", reason: null, error: "" };
+    const agentSend = { one: "Send one", all: "Send every one", reason: null, error: "", titleOne: "Paste one", titleAll: "Paste all" };
 
     it("without the prop, renders as v3: no send button, no failure line, the same buttons", () => {
       mount();
@@ -197,6 +197,14 @@ describe("CommitReviewModal", () => {
       expect(all.textContent!.trim()).toBe("Send every one");
       all.click();
       expect(onSendToAgent).toHaveBeenLastCalledWith(null);
+    });
+
+    it("enabled send buttons carry their tooltip", () => {
+      mount({ agentSend });
+      const one = document.querySelector<HTMLButtonElement>('[data-agent-send="one"]')!;
+      const all = document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!;
+      expect(one.title).toBe("Paste one");
+      expect(all.title).toBe("Paste all");
     });
 
     it("a reason disables every send button with the reason as title", () => {

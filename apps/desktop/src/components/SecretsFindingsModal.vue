@@ -10,7 +10,7 @@ const props = withDefaults(
      *  are off (also their title) and the failure line, all translated by the
      *  caller (the workspace's dictionaries stay out of the main chunk). Null
      *  (v3): nothing of it is rendered. */
-    agentSend?: { one: string; all: string; reason: string | null; error: string } | null;
+    agentSend?: { one: string; all: string; reason: string | null; error: string; titleOne: string; titleAll: string } | null;
   }>(),
   { agentSend: null },
 );
@@ -74,7 +74,7 @@ function severityLabel(s: SecretSeverity): string {
             class="bm-btn bm-btn--ghost sfm-btn-compact sfm-send"
             data-agent-send="one"
             :disabled="props.agentSend.reason !== null"
-            :title="props.agentSend.reason ?? undefined"
+            :title="props.agentSend.reason ?? props.agentSend.titleOne"
             @click="emit('send-to-agent', f)"
           >{{ props.agentSend.one }}</button>
         </div>
@@ -88,7 +88,7 @@ function severityLabel(s: SecretSeverity): string {
         class="bm-btn bm-btn--ghost sfm-btn-compact sfm-send sfm-send--all"
         data-agent-send="all"
         :disabled="props.agentSend.reason !== null || props.findings.length === 0"
-        :title="props.agentSend.reason ?? undefined"
+        :title="props.agentSend.reason ?? props.agentSend.titleAll"
         @click="emit('send-to-agent', null)"
       >{{ props.agentSend.all }}</button>
       <button type="button" class="bm-btn bm-btn--ghost sfm-footer-cancel" @click="emit('close')">

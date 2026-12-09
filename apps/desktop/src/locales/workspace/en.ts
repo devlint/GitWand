@@ -349,6 +349,7 @@ const en = {
   "integration.generateReplace": "Replace",
   "integration.openPr": "Open the pull request",
   "integration.askAgentPr": "Ask the agent to open it",
+  "integration.askAgentSameBase": "The pull request base is this branch itself",
   "integration.askAgentPrTitle": "Paste an instruction to open the pull request into the agent's terminal",
   "integration.creating": "Opening…",
   "integration.createFailed": "Could not open the pull request: {0}",
@@ -417,11 +418,15 @@ const en = {
   "pr.retry": "Retry",
   "pr.send.one": "Send to agent",
   "pr.send.all": "Send all to agent",
+  // Shared: also the reason / failure line of the CI, ask-PR, commit-review and secrets senders, so a rewording applies to all of them.
   "pr.send.noAgent": "Start an agent in this task",
   "pr.send.none": "No unresolved review comments",
+  // Shared: see pr.send.noAgent.
   "pr.send.failed": "Could not paste into the agent's terminal",
   "commit.send.one": "Send to agent",
   "commit.send.all": "Send all to agent",
+  "commit.send.oneTitle": "Paste this finding into the agent's terminal",
+  "commit.send.allTitle": "Paste these findings into the agent's terminal",
   "tree.resize": "Resize the side pane",
   "tree.backToGraph": "Back to the graph",
   "tree.loadError": "The Git Tree could not be read: {0}",

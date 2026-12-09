@@ -299,6 +299,8 @@ function agentSendProp(error: () => string) {
       ? {
           one: tw("commit.send.one"),
           all: tw("commit.send.all"),
+          titleOne: tw("commit.send.oneTitle"),
+          titleAll: tw("commit.send.allTitle"),
           reason: agentSend.disabledReason(props.taskPath),
           error: error(),
         }

@@ -355,6 +355,12 @@ async function onRetry(): Promise<void> {
 const agentSend = inject(AGENT_SEND_KEY, null);
 /** Read in a computed: the reason follows the task's agent tabs appearing and exiting. */
 const agent = computed(() => (agentSend ? { reason: agentSend.disabledReason(props.taskPath) } : null));
+/** "Ask the agent to open the PR": also refused when the base is the branch itself ("into X" from X). */
+const askAgent = computed(() =>
+  agent.value
+    ? { reason: agent.value.reason ?? (prBase.value !== null && prBase.value === props.branch ? tw("integration.askAgentSameBase") : null) }
+    : null,
+);
 /** The CI rollup on screen is failing. */
 const ciFailing = () => standing.value.kind === "pr" && standing.value.ci?.kind === "failing";
 
@@ -391,7 +397,7 @@ function onSendCi(): void {
 
 function onAskPr(): void {
   const base = prBase.value;
-  if (base === null) return;
+  if (base === null || base === props.branch) return;
   const offer = formOffer.value;
   // The Draft box counts only where it is shown (the form), never when the push comes first.
   const draft = offer === "form" && form.value.draft;
@@ -506,7 +512,7 @@ defineExpose({
       :ai-available="ai.isAvailable.value"
       :generating="generating"
       :mismatch="mismatch"
-      :agent="agent"
+      :agent="askAgent"
       :agent-error="prSendError"
       @update:form="flow.setForm"
       @push="(anyway: boolean) => void flow.onPush(anyway)"

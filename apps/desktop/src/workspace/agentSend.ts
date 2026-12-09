@@ -11,7 +11,7 @@
  * write, never a submit). With no agent tab, no surface or an empty text,
  * nothing is switched. A paste that fails after the switch switches back to
  * the mode the task was in, unless the user has moved it out of Session
- * meanwhile. A send while one runs (from any sender) is ignored.
+ * meanwhile or the task is gone. A send while one runs (from any sender) is ignored.
  */
 import { nextTick, ref, type InjectionKey } from "vue";
 import type { TerminalTab } from "../composables/useTerminalSessions";
@@ -75,7 +75,7 @@ export function createAgentSend(o: AgentSendOptions): { api: AgentSend; stop(): 
     try {
       // Back to where the task was, unless the user has left Session meanwhile.
       // `prev` is null only when `modeOf` threw.
-      if (!ok && prev !== null && prev !== "session" && o.modeOf(path) === "session") o.setMode(path, prev);
+      if (!ok && prev !== null && prev !== "session" && o.taskPaths().includes(path) && o.modeOf(path) === "session") o.setMode(path, prev);
     } catch {
       // The switch-back is best effort.
     } finally {

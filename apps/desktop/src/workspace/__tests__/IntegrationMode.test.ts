@@ -1105,6 +1105,19 @@ describe("IntegrationMode — send work to the agent", () => {
     expect(a.send).toHaveBeenLastCalledWith("/task", openPrText({ branch: "feat", base: "main", draft: true }));
   });
 
+  it("a base equal to the branch: Ask is disabled with its reason and sends nothing", async () => {
+    const a = provideAgent();
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never, plan: { ref: "origin/feat", fetchRemote: "origin" } as never }));
+    const b = ask();
+    expect(b).toBeDefined();
+    expect(b!.disabled).toBe(true);
+    expect(b!.title).toBe(tw("integration.askAgentSameBase"));
+    b!.click();
+    await settle();
+    expect(a.send).not.toHaveBeenCalled();
+  });
+
   it("push first: never as a draft, even with the (hidden) box ticked", async () => {
     const a = provideAgent();
     await mount();
