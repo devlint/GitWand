@@ -763,6 +763,8 @@ export const DOMAINS = {
       "workspace/GitTreePane.vue",
       "workspace/PrPane.vue",
       "workspace/usePrPaneRepo.ts",
+      // The PR pane's unresolved review threads, formatted as the text sent to the task's agent.
+      "workspace/agentReviewText.ts",
       // The PR view beside a task: its own standing of the task's PR, and Integration's signal that it changed.
       "workspace/usePrPaneStanding.ts",
       "workspace/prPaneSignal.ts",
