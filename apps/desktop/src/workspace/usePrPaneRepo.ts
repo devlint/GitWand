@@ -49,9 +49,9 @@ export function usePrPaneRepo(): {
   panel: Readonly<ShallowRef<PrPanelState | null>>;
   /** Why the last `open` could not read the pull request (null: it could, or none was asked). */
   error: Readonly<Ref<string | null>>;
-  /** Point at a task's worktree (null: dispose). The same path keeps its instance. */
+  /** Record the task's worktree (null: none). Another path disposes the instance; none is created before `open`. */
   show(taskPath: string | null): void;
-  /** Open pull request `number` of the shown task; an answer for a replaced instance is dropped. */
+  /** Open pull request `number` of the shown task, creating the instance; an answer for an older open or a replaced instance is dropped. */
   open(number: number): Promise<void>;
   /** Revalidate the open pull request's detail; no-op without a panel or an open PR. */
   refresh(): Promise<void>;
@@ -60,39 +60,51 @@ export function usePrPaneRepo(): {
   const error = ref<string | null>(null);
   let scope: EffectScope | null = null;
   let shownPath: string | null = null;
+  /** Bumped by every `open` and every dispose: an answer for an older one is dropped. */
+  let token = 0;
 
   function dispose() {
+    token++;
     panel.value = null;
-    shownPath = null;
     error.value = null;
     scope?.stop();
     scope = null;
   }
 
+  /** Only records the path: no instance exists until a pull request is opened,
+   *  so a task without one never polls (usePrPanel's poll lists PRs when none is selected). */
   function show(path: string | null): void {
-    if (path !== null && path === shownPath && panel.value) return;
+    if (path === shownPath) return;
     dispose();
-    if (path === null) return;
-    // Detached: the instance lives until the next show, not with the caller's scope.
+    shownPath = path;
+  }
+
+  function ensure(path: string): PrPanelState {
+    if (panel.value) return panel.value;
+    // Detached: the instance lives until the path changes, not with the caller's scope.
     const s = effectScope(true);
     const inst = s.run(() => usePrPanel(ref(path)))!;
     scope = s;
-    shownPath = path;
     panel.value = inst;
+    return inst;
   }
 
   async function open(number: number): Promise<void> {
-    const inst = panel.value;
     const path = shownPath;
-    if (!inst || path === null) return;
+    if (path === null) return;
+    const mine = ++token;
+    const inst = ensure(path);
     error.value = null;
     try {
       // The remote read (git only) settles the forge before selectPr uses it.
-      const [detail] = await Promise.all([ghPrDetail(path, number), inst.loadRemote()]);
-      if (panel.value !== inst) return;
+      const [detail] = await Promise.all([
+        ghPrDetail(path, number),
+        inst.loadRemote().catch(() => undefined),
+      ]);
+      if (token !== mine || panel.value !== inst) return;
       await inst.selectPr(prFromDetail(detail));
     } catch (e) {
-      if (panel.value !== inst) return;
+      if (token !== mine || panel.value !== inst) return;
       error.value = e instanceof Error ? e.message : String(e);
     }
   }

@@ -112,32 +112,41 @@ describe("prFromDetail", () => {
 });
 
 describe("usePrPaneRepo", () => {
-  it("show(a) then show(b) stops a's scope and builds b's", () => {
+  it("show alone creates no instance; open creates it; another path stops it", async () => {
+    vi.mocked(ghPrDetail).mockResolvedValue(detailOf(7));
+    const added = vi.spyOn(document, "addEventListener");
     const removed = vi.spyOn(document, "removeEventListener");
     const r = usePrPaneRepo();
     r.show(A);
+    expect(r.panel.value).toBeNull();
+    expect(added).not.toHaveBeenCalledWith("visibilitychange", expect.anything());
+    await r.open(7);
     const a = r.panel.value;
     expect(a).not.toBeNull();
+    expect(added).toHaveBeenCalledWith("visibilitychange", expect.anything());
     r.show(A);
     expect(r.panel.value).toBe(a);
     expect(removed).not.toHaveBeenCalledWith("visibilitychange", expect.anything());
     r.show(B);
+    expect(r.panel.value).toBeNull();
     expect(removed).toHaveBeenCalledWith("visibilitychange", expect.anything());
-    expect(r.panel.value).not.toBeNull();
+    await r.open(8);
     expect(r.panel.value).not.toBe(a);
     r.show(null);
   });
 
-  it("show(null) disposes and panel is null", () => {
+  it("show(null) disposes and panel is null", async () => {
+    vi.mocked(ghPrDetail).mockResolvedValue(detailOf(7));
     const removed = vi.spyOn(document, "removeEventListener");
     const r = usePrPaneRepo();
     r.show(A);
+    await r.open(7);
     r.show(null);
     expect(r.panel.value).toBeNull();
     expect(removed).toHaveBeenCalledWith("visibilitychange", expect.anything());
   });
 
-  it("open selects the PR on the current instance without listing PRs", async () => {
+  it("open selects the PR on the instance without listing PRs", async () => {
     vi.mocked(ghPrDetail).mockResolvedValue(detailOf(7));
     const r = usePrPaneRepo();
     r.show(A);
@@ -148,21 +157,56 @@ describe("usePrPaneRepo", () => {
     r.show(null);
   });
 
-  it("a late detail for the previous task never reaches the next task's panel", async () => {
+  it("a late detail for the previous task selects nothing and creates no instance", async () => {
     let release!: (d: PullRequestDetail) => void;
     vi.mocked(ghPrDetail).mockImplementationOnce(() => new Promise((res) => (release = res)));
     const r = usePrPaneRepo();
     r.show(A);
     const opening = r.open(7);
     await settle();
+    const old = r.panel.value!;
+    const spy = vi.spyOn(old, "selectPr");
     r.show(B);
-    const b = r.panel.value!;
+    expect(r.panel.value).toBeNull();
     release(detailOf(7));
     await opening;
     await settle();
-    expect(r.panel.value).toBe(b);
-    expect(b.selectedPr.value).toBeNull();
-    expect(b.prDetail.value).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
+    expect(r.panel.value).toBeNull();
+    r.show(null);
+  });
+
+  it("open(7) then open(8) on one path selects only 8; a stale failure never sets error", async () => {
+    let failSeven!: (e: Error) => void;
+    vi.mocked(ghPrDetail).mockImplementationOnce(() => new Promise((_, rej) => (failSeven = rej)));
+    vi.mocked(ghPrDetail).mockResolvedValueOnce(detailOf(8));
+    const r = usePrPaneRepo();
+    r.show(A);
+    const first = r.open(7);
+    await settle();
+    await r.open(8);
+    expect(r.panel.value!.selectedPr.value?.number).toBe(8);
+    failSeven(new Error("late 7"));
+    await first;
+    await settle();
+    expect(r.error.value).toBeNull();
+    expect(r.panel.value!.selectedPr.value?.number).toBe(8);
+    r.show(null);
+  });
+
+  it("a stale success of an older open never selects over the newer one", async () => {
+    let releaseSeven!: (d: PullRequestDetail) => void;
+    vi.mocked(ghPrDetail).mockImplementationOnce(() => new Promise((res) => (releaseSeven = res)));
+    vi.mocked(ghPrDetail).mockResolvedValueOnce(detailOf(8));
+    const r = usePrPaneRepo();
+    r.show(A);
+    const first = r.open(7);
+    await settle();
+    await r.open(8);
+    releaseSeven(detailOf(7));
+    await first;
+    await settle();
+    expect(r.panel.value!.selectedPr.value?.number).toBe(8);
     r.show(null);
   });
 
