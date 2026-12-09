@@ -261,11 +261,15 @@ const BUDGETS = {
   //   KB — the send composable, the text formatter, the last-active tracker
   //   and their strings, all lazy; measured 5267, approved by the maintainer
   //   (2026-12-09).
+  //   2026-12-09 (v4 slice 16, work sent to the task's agent) 5277 KB — the
+  //   send button, the prompt builders, the senders in Integration and the
+  //   commit gate and their strings, all lazy; measured 5277, raised without
+  //   asking by the maintainer's standing authorisation (2026-12-09).
   //
-  // Kept at 5267. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5277. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_267,
+  total_max_kb: 5_277,
 };
 
 if (!safeStatDir(DIST)) {
