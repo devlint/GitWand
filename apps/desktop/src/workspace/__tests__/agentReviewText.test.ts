@@ -92,4 +92,19 @@ describe("agentReviewText", () => {
     const text = formatReviewForAgent({ number: 1, branch: "b", threads: [[c({ body: "one\n\ntwo" })]] });
     expect(text.split("\n").slice(3)).toEqual(["   one", "", "   two"]);
   });
+
+  it("whitespace-only body lines come out empty, others lose trailing whitespace", () => {
+    const text = formatReviewForAgent({ number: 1, branch: "b", threads: [[c({ body: "one  \n \t \ntwo\t" })]] });
+    expect(text.split("\n").slice(3)).toEqual(["   one", "", "   two"]);
+  });
+
+  it("drops a reply to a reply and an orphan reply", () => {
+    const t = sendableThreads([
+      c({ id: 1 }),
+      c({ id: 2, in_reply_to_id: 1 }),
+      c({ id: 3, in_reply_to_id: 2 }),
+      c({ id: 4, in_reply_to_id: 99 }),
+    ]);
+    expect(t.map((x) => x.map((r) => r.id))).toEqual([[1, 2]]);
+  });
 });

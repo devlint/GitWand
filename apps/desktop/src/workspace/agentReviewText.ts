@@ -3,6 +3,7 @@ import type { PrReviewComment } from "../utils/backend-pr";
 /** Text pasted into a terminal: no escape sequences, controls, CR or C1 (so it cannot end a bracketed paste). */
 export function sanitizeForPaste(s: string): string {
   return s
+    // eslint-disable-next-line no-control-regex
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\r/g, "")
     // eslint-disable-next-line no-control-regex
@@ -41,6 +42,7 @@ function body(text: string, indent: string): string[] {
   return sanitizeForPaste(text)
     .replace(/\n+$/, "")
     .split("\n")
+    .map((l) => l.trimEnd())
     .map((l) => (l === "" ? "" : indent + l));
 }
 
