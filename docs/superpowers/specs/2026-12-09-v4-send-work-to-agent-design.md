@@ -90,14 +90,21 @@ and provided under `Symbol.for("gitwand.agentSend")`:
 
 - `disabledReason(path): string | null` — reactive; `null` when the task at `path`
   has a live agent tab, else the fifteenth slice's "Start an agent in this task".
-- `send(path, text): Promise<boolean>` — the fifteenth slice's algorithm, with the
-  text given: `false` on any failure (no agent, no surface, refused, throw, ignored
-  because a send is in flight). It does not show anything itself; the caller shows
-  its failure line.
+- `send(path, text): Promise<"pasted" | "failed" | "ignored">` — the fifteenth
+  slice's algorithm, with the text given. `"ignored"`: a send is already running
+  (one guard for every sender, as the PR pane's today; a double click shows
+  nothing). `"failed"`: no agent, no surface, refused, or a throw. It does not show
+  anything itself; the caller shows its failure line on `"failed"` only.
+- **A failure after the switch to Session switches back** to the mode the task was
+  in before the send (`modeOf(path)` read at the start), so the caller's failure
+  line is on screen: the bracketed-paste refusal happens after the switch, and the
+  Integration step or the Files modal would otherwise fail out of sight. (Maker's
+  call, from the builder check.)
 
 The PR sender (`createPrSendToAgent`) is rebuilt on it, with the same
-`PrSendToAgent` interface, its generation guard and its `error`; its tests keep
-passing unchanged (moved where they test the service).
+`PrSendToAgent` interface, its generation guard and its `error`. Its tests keep
+their assertions, moved where they test the service, except where the switch-back
+above adds a mode change after a failure.
 
 ### 1. Failing CI — Integration mode, step 3
 
@@ -125,7 +132,7 @@ passing unchanged (moved where they test the service).
   capped and sanitised), for one finding or all, trailing newline removed. After a
   send that pasted, the modal closes and the review is armed for a re-review
   (`armReReview`), as v3 does.
-- **Secrets scan** (`SecretsFindingsModal`, from the badge or the commit gate):
+- **Secrets scan** (`SecretsFindingsModal`, opened from the secrets badge):
   with the service provided, **Send to agent** per finding and **Send all to
   agent**. Text (pure function, `secretsFixText`):
 
@@ -136,25 +143,32 @@ passing unchanged (moved where they test the service).
   Remove each secret from the code (read it from the environment or a secrets store instead), unstage nothing else, and do not commit.
   ```
 
-  No `redactedExcerpt`. After a send that pasted, the modal closes; when it was
-  opened by the commit gate, the commit is not made (as Cancel).
+  No `redactedExcerpt`. After a send that pasted, the modal closes; nothing is
+  committed. The commit gate itself (the "Commit anyway" / Cancel confirm that
+  `useCommitPipeline` shows on Commit, shared with v3) is unchanged: the send is
+  offered from the badge's modal only. (Maker's call, from the builder check.)
 - A failed send shows the failure line in the modal (the modal stays open).
 
 ### 3. Ask the agent to open the PR — Integration mode, step 2
 
-- Where the step offers the PR form or says to push first (`formAvailability` is
-  `form` or `push-first`), an **Ask the agent to open it** button.
+- Where the step offers the PR form (`formAvailability` is `form`), and where it
+  says to push first because the branch is unpublished, untracked or ahead (a plain
+  push), an **Ask the agent to open it** button. Not when the branch is behind or
+  diverged: there the step already says to update, and "push first" could invite a
+  pull or a force push. (Maker's call, from the builder check.)
 - Text (pure function, `openPrText`):
 
   ```
   Open a pull request for branch <branch> into <base>[ as a draft]: push the branch first if needed, use the repository's pull request template if it has one, and write the title and body from the branch's commits. Use `gh pr create`.
   ```
 
-  "as a draft" when the form's Draft box is ticked. The form's title and body are
+  "as a draft" when the form's Draft box is ticked and shown (`form`); never in the
+  push-first case, where the box is not shown. The form's title and body are
   not sent (the agent writes them).
 - Nothing else changes: the step already reads a PR the agent opened and replaces
   the form with it.
-- A failed send shows the failure line under the button.
+- A failed send shows the failure line under the button (on screen again thanks to
+  the switch-back).
 
 ### Strings (`tw`, five dictionaries)
 
@@ -170,8 +184,9 @@ renamed or reused, the builder's call).
 - Service: the fifteenth slice's send tests on the service (target, refusal, no
   surface, in flight, throw); the PR sender's tests unchanged.
 - Components: buttons present only when the service is injected (v3 unchanged),
-  disabled with the reason, failure line, modal closing after a paste, the commit
-  not made after a send from the gate.
+  disabled with the reason, failure line, modal closing after a paste,
+  nothing committed after a send from the secrets modal, the switch-back to the
+  previous mode after a refused paste, no failure line on an ignored click.
 - dev:web QA on the QA repository: a failing check on a PR (or the closest
   available), a staged fake secret, the review modal when an AI provider is
   available, ask-to-open-PR on a pushed branch with no PR; each pastes into a
