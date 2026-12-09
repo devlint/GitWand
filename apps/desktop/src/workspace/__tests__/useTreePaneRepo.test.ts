@@ -1,0 +1,210 @@
+// @vitest-environment jsdom
+//
+// `useGitRepo` reaches `../../utils/backend`, which reads `window` at import
+// time (apps/desktop/src/CLAUDE.md § Tests Vitest).
+/**
+ * The Git Tree pane's repository instance (v4, slice 13): one `useGitRepo`
+ * on the shown task's worktree, opened without a fetch, on "current branch",
+ * ignoring the classic monorepo scope; re-pointed per task, disposed when no
+ * pane shows. See docs/superpowers/specs/2026-12-08-v4-git-tree-pane-design.md.
+ *
+ * The IPC wrapper module is mocked, as in useGitRepo-pane-options.test.ts:
+ * these tests are about which calls the instance makes and which answers it
+ * keeps, not what git answers.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTick } from "vue";
+
+vi.mock("../../utils/backend");
+vi.mock("../../utils/networkGuard", () => ({
+  requireOnline: vi.fn(async () => true),
+}));
+
+import { useTreePaneRepo } from "../useTreePaneRepo";
+import { useWorkspaceScope } from "../../composables/useWorkspaceScope";
+import {
+  getGitBranches,
+  getGitLog,
+  getGitRefsFingerprint,
+  getGitRevCount,
+  getGitStatus,
+  gitFetch,
+  gitStashList,
+  gitWorktreeList,
+} from "../../utils/backend";
+
+const A = "/repos/alpha";
+const B = "/repos/beta";
+
+function statusOf(branch: string) {
+  return { staged: [], unstaged: [], untracked: [], conflicted: [], branch, remote: "origin", ahead: 0, behind: 0 } as any;
+}
+
+function entries(prefix: string, n: number) {
+  return Array.from({ length: n }, (_, i) => ({
+    hash: `${prefix}${i}`,
+    hashFull: `${prefix}${i}`.padEnd(40, "0"),
+    refs: "",
+    subject: `${prefix} ${i}`,
+  })) as any;
+}
+
+/** Let the background work started by openRepo / watchers settle. */
+async function settle() {
+  for (let i = 0; i < 10; i++) {
+    await nextTick();
+    await Promise.resolve();
+  }
+}
+
+let panes: ReturnType<typeof useTreePaneRepo>[] = [];
+function makePane() {
+  const p = useTreePaneRepo();
+  panes.push(p);
+  return p;
+}
+
+beforeEach(() => {
+  vi.mocked(getGitStatus).mockReset().mockImplementation(async (cwd: string) => statusOf(cwd === B ? "feat" : "main"));
+  vi.mocked(getGitLog).mockReset().mockImplementation(async (cwd: string) => entries(cwd === B ? "b" : "a", 3));
+  vi.mocked(getGitRevCount).mockReset().mockResolvedValue(0);
+  vi.mocked(getGitRefsFingerprint).mockReset().mockResolvedValue("fp");
+  vi.mocked(getGitBranches).mockReset().mockResolvedValue([] as any);
+  vi.mocked(gitStashList).mockReset().mockResolvedValue([] as any);
+  vi.mocked(gitFetch).mockReset().mockResolvedValue(undefined as any);
+  vi.mocked(gitWorktreeList).mockReset().mockResolvedValue([] as any);
+  localStorage.clear();
+});
+
+afterEach(async () => {
+  for (const p of panes) await p.show(null);
+  panes = [];
+  await useWorkspaceScope().clearScope();
+  localStorage.clear();
+});
+
+describe("useTreePaneRepo", () => {
+  it("show opens without fetch, filter current, scope ignored", async () => {
+    await useWorkspaceScope().setScope("pkg/a");
+    const pane = makePane();
+    expect(pane.repo.value).toBeNull();
+
+    await pane.show(A);
+    await settle();
+
+    const repo = pane.repo.value!;
+    expect(repo).not.toBeNull();
+    expect(repo.folderPath.value).toBe(A);
+    expect(gitFetch).not.toHaveBeenCalled();
+    expect(repo.logBranchFilter.value).toBe("current");
+    expect(repo.activeScope.value).toBeNull();
+    // Current branch only, no pathspec.
+    expect(getGitLog).toHaveBeenCalled();
+    for (const call of vi.mocked(getGitLog).mock.calls) {
+      expect(call[2]).toBe(false);
+      expect(call[5]).toBe("main");
+      expect(call[6]).toBeUndefined();
+    }
+    for (const call of vi.mocked(getGitStatus).mock.calls) expect(call[1]).toBeUndefined();
+    expect(repo.log.value.map((e) => e.hash)).toEqual(["a0", "a1", "a2"]);
+    expect(getGitBranches).toHaveBeenCalledWith(A, expect.anything());
+    expect(gitStashList).toHaveBeenCalledWith(A);
+  });
+
+  it("show(B) after show(A) re-points: B's log shown, A's late log answer dropped", async () => {
+    let answerA: (v: any) => void = () => {};
+    vi.mocked(getGitLog).mockImplementation((cwd: string) =>
+      cwd === A ? new Promise((r) => { answerA = r; }) : Promise.resolve(entries("b", 2)),
+    );
+    const pane = makePane();
+    const shownA = pane.show(A);
+    await settle(); // A's status is in, its log is pending
+    const instanceA = pane.repo.value!;
+
+    await pane.show(B);
+    await settle();
+    answerA(entries("a", 5));
+    await shownA;
+    await settle();
+
+    const repo = pane.repo.value!;
+    expect(repo).not.toBe(instanceA);
+    expect(repo.folderPath.value).toBe(B);
+    expect(repo.log.value.map((e) => e.hash)).toEqual(["b0", "b1"]);
+    // The replaced instance did not take its late answer either.
+    expect(instanceA.log.value).toEqual([]);
+    expect(gitFetch).not.toHaveBeenCalled();
+  });
+
+  it("show of the path already shown keeps the instance", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    const first = pane.repo.value;
+    await pane.show(A);
+    expect(pane.repo.value).toBe(first);
+  });
+
+  it("show(null) disposes the instance", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const instance = pane.repo.value!;
+
+    await pane.show(null);
+    await settle();
+    expect(pane.repo.value).toBeNull();
+
+    // Its effect scope is stopped: the folder watcher that clears the log on a
+    // repository switch no longer runs.
+    instance.log.value = entries("x", 1);
+    instance.folderPath.value = "/elsewhere";
+    await settle();
+    expect(instance.log.value.map((e) => e.hash)).toEqual(["x0"]);
+  });
+
+  it("refresh never fetches, and reloads status, log, branches and stashes", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    vi.mocked(getGitStatus).mockClear();
+    vi.mocked(getGitBranches).mockClear();
+    vi.mocked(gitStashList).mockClear();
+    vi.mocked(getGitLog).mockClear();
+
+    await pane.refresh();
+    await settle();
+
+    expect(gitFetch).not.toHaveBeenCalled();
+    expect(getGitStatus).toHaveBeenCalledWith(A, undefined);
+    expect(getGitLog).toHaveBeenCalled();
+    expect(getGitBranches).toHaveBeenCalled();
+    expect(gitStashList).toHaveBeenCalled();
+  });
+
+  it("refresh keeps the loaded depth", async () => {
+    vi.mocked(getGitLog).mockImplementation(async (_cwd: string, count?: number, _all?: boolean, _a?: string, skip?: number) =>
+      entries(skip ? "p" : "a", skip ? 50 : (count ?? 0)),
+    );
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const repo = pane.repo.value!;
+    expect(repo.log.value).toHaveLength(100);
+    await repo.loadMoreLog();
+    expect(repo.log.value).toHaveLength(150);
+    vi.mocked(getGitLog).mockClear();
+
+    await pane.refresh();
+    await settle();
+
+    expect(getGitLog).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getGitLog).mock.calls[0][1]).toBe(150);
+  });
+
+  it("refresh with nothing shown does nothing", async () => {
+    const pane = makePane();
+    await pane.refresh();
+    expect(getGitStatus).not.toHaveBeenCalled();
+    expect(getGitLog).not.toHaveBeenCalled();
+  });
+});

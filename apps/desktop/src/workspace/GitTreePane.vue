@@ -1,0 +1,224 @@
+<script setup lang="ts">
+/**
+ * GitTreePane — v3's Git Tree (`CommitGraph`), read-only, in a pane beside
+ * the selected task (v4, slice 13). Fed by the pane's own `useGitRepo`
+ * instance (`useTreePaneRepo`) on the task's worktree.
+ *
+ * A commit opens its diff (all its files) over the graph in one click; a
+ * multi-selection opens the combined diff; ✕ returns to the graph. The graph
+ * stays mounted and laid out under the diff (made `inert`), so its scroll
+ * position, its paging and its viewport size survive the round trip — a
+ * `display: none` graph would measure a zero-height viewport and ask for
+ * more pages. The WIP row hands over to the task's Files mode (`open-files`).
+ *
+ * Props v3's App passes from App-level features are left out (fork point,
+ * worktree / AI-task branches, branch PRs, pinned branches, submodule
+ * changes, hidden count, WIP summary): none is needed for a read-only graph.
+ *
+ * Lazy (the workspace chunk), and so are the three views it shows.
+ */
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
+import type { useGitRepo } from "../composables/useGitRepo";
+import type { CombinedRequest } from "../composables/useCombinedDiff";
+import { clearCombinedCache } from "../utils/combinedCache";
+import { getPersistedDiffMode, type DiffMode } from "../utils/diffMode";
+import { tw } from "../utils/workspaceStrings";
+
+const CommitGraph = defineAsyncComponent(() => import("../components/CommitGraph.vue"));
+const CommitDiffViewer = defineAsyncComponent(() => import("../components/CommitDiffViewer.vue"));
+const CombinedDiffView = defineAsyncComponent(() => import("../components/CombinedDiffView.vue"));
+
+const props = defineProps<{
+  /** The pane's repository instance, on the task's worktree. */
+  repo: ReturnType<typeof useGitRepo>;
+  /** The task's worktree path. */
+  cwd: string;
+}>();
+
+const emit = defineEmits<{
+  close: [];
+  "open-files": [];
+}>();
+
+/** The commit whose diff is shown over the graph (null: the graph). */
+const shownCommit = ref<string | null>(null);
+/** The combined diff shown over the graph (null: none). */
+const combined = ref<CombinedRequest | null>(null);
+/** The viewer's own unified / split toggle; starts as v3's setting. */
+const diffMode = ref<DiffMode>(getPersistedDiffMode());
+
+const covered = computed(() => combined.value !== null || shownCommit.value !== null);
+const commitInfo = computed(() => props.repo.log.value.find((e) => e.hashFull === shownCommit.value) ?? null);
+
+function openCommit(hash: string) {
+  closeCombined();
+  shownCommit.value = hash;
+  void props.repo.selectCommit(hash);
+}
+
+/** ✕ on a commit's diff: back to the graph, the diff dropped. */
+function closeCommit() {
+  shownCommit.value = null;
+  props.repo.selectedCommitHash.value = null;
+  props.repo.commitDiffs.value = [];
+  props.repo.commitDiffsHash.value = null;
+}
+
+function openCombined(hashes: string[]) {
+  if (shownCommit.value !== null) closeCommit();
+  combined.value = { hashes };
+}
+
+function closeCombined() {
+  if (combined.value === null) return;
+  combined.value = null;
+  // The kept result can weigh up to the 16 MB payload budget (as App does).
+  clearCombinedCache();
+}
+
+function onChangeView(mode: "changes" | "history") {
+  if (mode === "changes") emit("open-files");
+}
+
+// Another task's instance: start from its graph.
+watch(
+  () => props.repo,
+  () => {
+    shownCommit.value = null;
+    closeCombined();
+  },
+);
+onBeforeUnmount(closeCombined);
+</script>
+
+<template>
+  <section class="ws-tree" :aria-label="tw('tree.title')">
+    <header class="ws-tree__head">
+      <h2 class="ws-tree__title">{{ tw("tree.title") }}</h2>
+      <button type="button" class="btn btn--icon ws-tree__close" :aria-label="tw('tree.close')" :title="tw('tree.close')" @click="emit('close')">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
+      </button>
+    </header>
+    <div class="ws-tree__body">
+      <div class="ws-tree__graph" :inert="covered || undefined" :aria-hidden="covered || undefined">
+        <CommitGraph
+          :commits="repo.log.value"
+          :selected-hash="shownCommit"
+          :current-branch="repo.status.value?.branch"
+          :branches="repo.branches.value"
+          :stashes="repo.stashes.value"
+          :repo-stats="repo.repoStats.value"
+          :has-more="repo.logHasMore.value"
+          :loading-more="repo.logLoadingMore.value"
+          :log-branch-filter="repo.logBranchFilter.value"
+          :log-author-filter="repo.logAuthorFilter.value"
+          :cwd="cwd"
+          read-only
+          @select-commit="openCommit"
+          @open-combined="openCombined"
+          @change-view="onChangeView"
+          @load-more="repo.loadMoreLog()"
+          @load-branches="repo.loadBranches()"
+          @set-log-branch-filter="repo.setLogBranchFilter"
+          @set-log-author-filter="repo.setLogAuthorFilter"
+          @view-anchor="repo.setLogViewAnchor"
+        />
+      </div>
+      <div v-if="combined" class="ws-tree__layer">
+        <CombinedDiffView
+          :cwd="cwd"
+          :request="combined"
+          :diff-mode="diffMode"
+          @update:diff-mode="diffMode = $event"
+          @close="closeCombined"
+          @select-commit="openCommit"
+        />
+      </div>
+      <div v-else-if="shownCommit" class="ws-tree__layer">
+        <button type="button" class="btn btn--icon ws-tree__back" :aria-label="tw('tree.backToGraph')" :title="tw('tree.backToGraph')" @click="closeCommit">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+        <CommitDiffViewer
+          class="ws-tree__diff"
+          :diffs="repo.commitDiffs.value"
+          :diffs-hash="repo.commitDiffsHash.value"
+          :commit-hash="shownCommit"
+          :commit-info="commitInfo"
+          :diff-mode="diffMode"
+          @update:diff-mode="diffMode = $event"
+        />
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.ws-tree {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--color-bg);
+}
+.ws-tree__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+}
+.ws-tree__title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-tree__close {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+}
+.ws-tree__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.ws-tree__graph {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+/* A diff over the graph, which stays laid out underneath. */
+.ws-tree__layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--color-bg);
+}
+.ws-tree__diff {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.ws-tree__back {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-secondary);
+}
+</style>

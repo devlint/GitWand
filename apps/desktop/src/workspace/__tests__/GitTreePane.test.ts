@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+/**
+ * GitTreePane (v4, slice 13): the read-only Git Tree beside a task. The
+ * graph, the commit diff and the combined diff are stubs that show what they
+ * were given and hand their events to the test; the repository is a stand-in
+ * with the refs and actions of `useGitRepo` the pane uses (the instance's own
+ * behaviour is useTreePaneRepo.test.ts's and useGitRepo's).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, h, nextTick, ref, type App } from "vue";
+
+type Emit = (event: string, ...args: unknown[]) => void;
+const stubs = vi.hoisted(() => ({
+  graphEmit: null as null | ((event: string, ...args: unknown[]) => void),
+  graphProps: null as null | Record<string, unknown>,
+  diffProps: null as null | Record<string, unknown>,
+  combinedEmit: null as null | ((event: string, ...args: unknown[]) => void),
+  combinedProps: null as null | Record<string, unknown>,
+}));
+
+vi.mock("../../components/CommitGraph.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      inheritAttrs: false,
+      props: {
+        commits: Array, selectedHash: String, currentBranch: String, branches: Array, stashes: Array,
+        repoStats: Object, hasMore: Boolean, loadingMore: Boolean, logBranchFilter: String,
+        logAuthorFilter: String, cwd: String, readOnly: { type: Boolean, default: false },
+      },
+      emits: ["select-commit", "open-combined", "change-view", "load-more", "load-branches",
+        "set-log-branch-filter", "set-log-author-filter", "view-anchor"],
+      setup(p, { emit }) {
+        stubs.graphEmit = emit as Emit;
+        stubs.graphProps = p as Record<string, unknown>;
+        return () => h("div", { class: "stub-graph" });
+      },
+    }),
+  };
+});
+vi.mock("../../components/CommitDiffViewer.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: { diffs: Array, diffsHash: String, commitHash: String, commitInfo: Object, diffMode: String, scrollToFileIdx: Number },
+      emits: ["update:diffMode"],
+      setup(p) {
+        stubs.diffProps = p as Record<string, unknown>;
+        return () => h("div", { class: "stub-diff", "data-hash": p.commitHash ?? "" });
+      },
+    }),
+  };
+});
+vi.mock("../../components/CombinedDiffView.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: { cwd: String, request: Object, diffMode: String },
+      emits: ["close", "select-commit", "update:diffMode"],
+      setup(p, { emit }) {
+        stubs.combinedEmit = emit as Emit;
+        stubs.combinedProps = p as Record<string, unknown>;
+        return () => h("div", { class: "stub-combined", "data-hashes": ((p.request as { hashes: string[] }).hashes).join(",") });
+      },
+    }),
+  };
+});
+
+import GitTreePane from "../GitTreePane.vue";
+import { tw } from "../../utils/workspaceStrings";
+
+const CWD = "/task";
+const COMMITS = [
+  { hash: "aaa", hashFull: "a".repeat(40), refs: "", subject: "one" },
+  { hash: "bbb", hashFull: "b".repeat(40), refs: "", subject: "two" },
+];
+
+function fakeRepo() {
+  const r = {
+    log: ref(COMMITS),
+    selectedCommitHash: ref<string | null>(null),
+    commitDiffs: ref<unknown[]>([]),
+    commitDiffsHash: ref<string | null>(null),
+    status: ref({ branch: "feat" }),
+    branches: ref([]),
+    stashes: ref([]),
+    repoStats: ref({ staged: 0, unstaged: 1, untracked: 0, conflicted: 0, added: 0, modified: 1, deleted: 0, renamed: 0 }),
+    logHasMore: ref(true),
+    logLoadingMore: ref(false),
+    logBranchFilter: ref<"all" | "current">("current"),
+    logAuthorFilter: ref<"all" | "mine">("all"),
+    selectCommit: vi.fn(async (hash: string) => {
+      r.selectedCommitHash.value = hash;
+      r.commitDiffs.value = [{ path: "x", hunks: [] }];
+      r.commitDiffsHash.value = hash;
+    }),
+    loadMoreLog: vi.fn(async () => {}),
+    loadBranches: vi.fn(async () => {}),
+    setLogBranchFilter: vi.fn(async () => {}),
+    setLogAuthorFilter: vi.fn(async () => {}),
+    setLogViewAnchor: vi.fn(),
+  };
+  return r;
+}
+
+let app: App | null = null;
+let host: HTMLElement;
+let repo: ReturnType<typeof fakeRepo>;
+const onClose = vi.fn();
+const onOpenFiles = vi.fn();
+
+/** Async components resolve after their dynamic import (a macrotask on first load). */
+async function settle() {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+  }
+}
+
+async function mount() {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  app = createApp({
+    render: () => h(GitTreePane, { repo: repo as never, cwd: CWD, onClose, "onOpen-files": onOpenFiles }),
+  });
+  app.mount(host);
+  await settle();
+}
+
+const q = (sel: string) => host.querySelector(sel) as HTMLElement | null;
+/** Whether the graph layer is the one on screen (not covered by a diff). */
+const graphLayer = () => q(".ws-tree__graph")!;
+
+beforeEach(() => {
+  repo = fakeRepo();
+  onClose.mockReset();
+  onOpenFiles.mockReset();
+  stubs.graphEmit = stubs.combinedEmit = null;
+  stubs.graphProps = stubs.diffProps = stubs.combinedProps = null;
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  host?.remove();
+});
+
+describe("GitTreePane", () => {
+  it("renders the title and a close button that emits close", async () => {
+    await mount();
+    expect(q(".ws-tree__title")!.textContent).toBe(tw("tree.title"));
+    const close = q(`button[aria-label="${tw("tree.close")}"]`)!;
+    expect(close).not.toBeNull();
+    close.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("select-commit shows the diff viewer for that commit, ✕ returns to the graph", async () => {
+    await mount();
+    stubs.graphEmit!("select-commit", "b".repeat(40));
+    await settle();
+
+    expect(repo.selectCommit).toHaveBeenCalledWith("b".repeat(40));
+    expect(q(".stub-diff")!.dataset.hash).toBe("b".repeat(40));
+    expect(stubs.diffProps!.commitInfo).toEqual(COMMITS[1]);
+    expect(stubs.graphProps!.selectedHash).toBe("b".repeat(40));
+    // The graph stays mounted (its scroll survives), out of reach under the diff.
+    expect(q(".stub-graph")).not.toBeNull();
+    expect(graphLayer().hasAttribute("inert")).toBe(true);
+
+    q(`button[aria-label="${tw("tree.backToGraph")}"]`)!.click();
+    await settle();
+    expect(q(".stub-diff")).toBeNull();
+    expect(graphLayer().hasAttribute("inert")).toBe(false);
+    expect(stubs.graphProps!.selectedHash).toBeNull();
+  });
+
+  it("open-combined shows the combined diff, ✕ returns", async () => {
+    await mount();
+    stubs.graphEmit!("open-combined", ["aaa", "bbb"]);
+    await settle();
+    expect(q(".stub-combined")!.dataset.hashes).toBe("aaa,bbb");
+    expect(stubs.combinedProps!.cwd).toBe(CWD);
+    expect(graphLayer().hasAttribute("inert")).toBe(true);
+
+    stubs.combinedEmit!("close");
+    await settle();
+    expect(q(".stub-combined")).toBeNull();
+    expect(graphLayer().hasAttribute("inert")).toBe(false);
+  });
+
+  it("a commit picked in the combined diff opens its own diff", async () => {
+    await mount();
+    stubs.graphEmit!("open-combined", ["aaa", "bbb"]);
+    await settle();
+    stubs.combinedEmit!("select-commit", "a".repeat(40));
+    await settle();
+    expect(q(".stub-combined")).toBeNull();
+    expect(q(".stub-diff")!.dataset.hash).toBe("a".repeat(40));
+  });
+
+  it('change-view "changes" emits open-files', async () => {
+    await mount();
+    stubs.graphEmit!("change-view", "changes");
+    expect(onOpenFiles).toHaveBeenCalledTimes(1);
+    stubs.graphEmit!("change-view", "history");
+    expect(onOpenFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes readOnly to CommitGraph", async () => {
+    await mount();
+    expect(stubs.graphProps!.readOnly).toBe(true);
+    expect(stubs.graphProps!.cwd).toBe(CWD);
+    expect(stubs.graphProps!.commits).toEqual(COMMITS);
+    expect(stubs.graphProps!.currentBranch).toBe("feat");
+    expect(stubs.graphProps!.hasMore).toBe(true);
+    expect(stubs.graphProps!.logBranchFilter).toBe("current");
+  });
+
+  it("load-more calls loadMoreLog", async () => {
+    await mount();
+    stubs.graphEmit!("load-more");
+    expect(repo.loadMoreLog).toHaveBeenCalledTimes(1);
+    expect(repo.loadMoreLog).toHaveBeenCalledWith();
+  });
+
+  it("set-log-branch-filter calls setLogBranchFilter", async () => {
+    await mount();
+    stubs.graphEmit!("set-log-branch-filter", "all");
+    expect(repo.setLogBranchFilter).toHaveBeenCalledWith("all");
+    stubs.graphEmit!("set-log-author-filter", "mine");
+    expect(repo.setLogAuthorFilter).toHaveBeenCalledWith("mine");
+    stubs.graphEmit!("load-branches");
+    expect(repo.loadBranches).toHaveBeenCalledTimes(1);
+    stubs.graphEmit!("view-anchor", "b".repeat(40));
+    expect(repo.setLogViewAnchor).toHaveBeenCalledWith("b".repeat(40));
+  });
+});
