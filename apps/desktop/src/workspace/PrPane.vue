@@ -21,7 +21,7 @@
  * reader has to answer), else Info. Chosen once per opened PR, only if the
  * tab is still on Info when the detail has loaded.
  */
-import { defineAsyncComponent, defineComponent, provide, watch } from "vue";
+import { defineAsyncComponent, defineComponent, provide, watch, type PropType } from "vue";
 import { PR_PANEL_KEY, type PrPanelState } from "../composables/usePrPanel";
 import { tw } from "../utils/workspaceStrings";
 import type { PrStanding } from "./usePrStanding";
@@ -45,7 +45,7 @@ const emit = defineEmits<{
 
 /** Provides the panel the wrapper is given to the view under it. */
 const PanelProvider = defineComponent({
-  props: { panel: { type: Object, required: true } },
+  props: { panel: { type: Object as PropType<PrPanelState>, required: true } },
   setup(p, { slots }) {
     provide(PR_PANEL_KEY, p.panel);
     return () => slots.default?.();
@@ -64,7 +64,7 @@ const tabChosen = new WeakMap<object, number>();
 watch(
   () => {
     const p = props.panel;
-    if (!p || p.detailLoading.value || !p.prDetail.value) return null;
+    if (!p || p.detailLoading.value || p.detailRefreshing.value || !p.prDetail.value) return null;
     return p.selectedPr.value?.number ?? null;
   },
   (number) => {
@@ -88,7 +88,7 @@ watch(
         </svg>
       </button>
     </header>
-    <div v-if="error" class="ws-pr__state" role="alert">
+    <div v-if="error && standing.kind === 'pr'" class="ws-pr__state" role="alert">
       <p class="ws-pr__line ws-pr__line--error">{{ tw("pr.loadError", error) }}</p>
       <button type="button" class="btn ws-pr__retry" @click="emit('retry')">{{ tw("pr.retry") }}</button>
     </div>

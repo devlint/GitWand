@@ -41,10 +41,11 @@ const PR_STANDING: PrStanding = {
   kind: "pr", number: 7, url: "u", base: "main", headOid: "h", state: "open", ci: null, merge: null,
 };
 
-function fakePanel(comments: unknown[] = [], loading = false) {
+function fakePanel(comments: unknown[] = [], loading = false, refreshing = false) {
   return {
     detailTab: ref("info"),
     detailLoading: ref(loading),
+    detailRefreshing: ref(refreshing),
     prDetail: shallowRef({ number: 7 }),
     prComments: ref(comments),
     selectedPr: ref({ number: 7 }),
@@ -161,6 +162,36 @@ describe("PrPane", () => {
     const done = fakePanel([{ id: 1, in_reply_to_id: null, resolved: true }]);
     await mount({ standing: PR_STANDING, panel: done, error: null });
     expect(done.detailTab.value).toBe("info");
+  });
+
+  it("an error does not hide the none / unavailable lines", async () => {
+    await mount({ standing: { kind: "none", previous: null }, panel: null, error: "boom" });
+    expect(host.textContent).toContain(tw("pr.none"));
+    expect(host.textContent).not.toContain(tw("pr.loadError", "boom"));
+    app?.unmount();
+    host.remove();
+    await mount({ standing: { kind: "unavailable" }, panel: null, error: "boom" });
+    expect(host.textContent).toContain(tw("pr.githubOnly"));
+    expect(host.textContent).not.toContain(tw("pr.loadError", "boom"));
+  });
+
+  it("Diff-first waits while the detail is loading", async () => {
+    const p = fakePanel([{ id: 1, in_reply_to_id: null, resolved: false }], true);
+    await mount({ standing: PR_STANDING, panel: p, error: null });
+    expect(p.detailTab.value).toBe("info");
+    p.detailLoading.value = false;
+    await settle();
+    expect(p.detailTab.value).toBe("diff");
+  });
+
+  it("on a cache hit, chooses against the revalidated comments", async () => {
+    const p = fakePanel([{ id: 1, in_reply_to_id: null, resolved: true }], false, true);
+    await mount({ standing: PR_STANDING, panel: p, error: null });
+    expect(p.detailTab.value).toBe("info");
+    p.prComments.value = [{ id: 1, in_reply_to_id: null, resolved: false }];
+    p.detailRefreshing.value = false;
+    await settle();
+    expect(p.detailTab.value).toBe("diff");
   });
 
   it("a new panel (another task) gets a fresh detail view injecting it", async () => {
