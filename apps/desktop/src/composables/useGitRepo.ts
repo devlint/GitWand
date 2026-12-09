@@ -1238,6 +1238,13 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
     }
   }
 
+  /** Leave the selected commit: no commit selected, its diffs dropped. A late
+   *  `git show` for it is then refused by `setCommitDiffs`. */
+  function clearSelectedCommit() {
+    selectedCommitHash.value = null;
+    setCommitDiffs(null, []);
+  }
+
   // ─── Staging operations ─────────────────────────────────
 
   /**
@@ -2102,6 +2109,7 @@ export function useGitRepo(opts: GitRepoOptions = {}) {
     discardFiles,
     addToGitignore,
     selectCommit,
+    clearSelectedCommit,
     loadBranches,
     loadWorktrees,
     createBranch,

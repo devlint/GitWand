@@ -92,6 +92,12 @@ function fakeRepo() {
     logLoadingMore: ref(false),
     logBranchFilter: ref<"all" | "current">("current"),
     logAuthorFilter: ref<"all" | "mine">("all"),
+    error: ref<string | null>(null),
+    clearSelectedCommit: vi.fn(() => {
+      r.selectedCommitHash.value = null;
+      r.commitDiffs.value = [];
+      r.commitDiffsHash.value = null;
+    }),
     selectCommit: vi.fn(async (hash: string) => {
       r.selectedCommitHash.value = hash;
       r.commitDiffs.value = [{ path: "x", hunks: [] }];
@@ -173,6 +179,7 @@ describe("GitTreePane", () => {
 
     q(`button[aria-label="${tw("tree.backToGraph")}"]`)!.click();
     await settle();
+    expect(repo.clearSelectedCommit).toHaveBeenCalledTimes(1);
     expect(q(".stub-diff")).toBeNull();
     expect(graphLayer().hasAttribute("inert")).toBe(false);
     expect(stubs.graphProps!.selectedHash).toBeNull();
@@ -200,6 +207,55 @@ describe("GitTreePane", () => {
     await settle();
     expect(q(".stub-combined")).toBeNull();
     expect(q(".stub-diff")!.dataset.hash).toBe("a".repeat(40));
+  });
+
+  it("Esc inside the pane closes the combined diff, then the commit diff", async () => {
+    await mount();
+    const esc = (target: Element) => {
+      const e = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      target.dispatchEvent(e);
+      return e;
+    };
+    stubs.graphEmit!("select-commit", "b".repeat(40));
+    await settle();
+    const e1 = esc(q(".stub-diff")!);
+    await settle();
+    expect(e1.defaultPrevented).toBe(true);
+    expect(q(".stub-diff")).toBeNull();
+    expect(repo.clearSelectedCommit).toHaveBeenCalledTimes(1);
+
+    stubs.graphEmit!("open-combined", ["aaa", "bbb"]);
+    await settle();
+    esc(q(".stub-combined")!);
+    await settle();
+    expect(q(".stub-combined")).toBeNull();
+
+    // On the graph, Esc is not the pane's.
+    const e3 = esc(q(".stub-graph")!);
+    expect(e3.defaultPrevented).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("Esc already handled, or typed in a field, leaves the diff open", async () => {
+    await mount();
+    stubs.graphEmit!("select-commit", "b".repeat(40));
+    await settle();
+    const field = document.createElement("input");
+    q(".stub-diff")!.appendChild(field);
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    handled.preventDefault();
+    q(".stub-diff")!.dispatchEvent(handled);
+    await settle();
+    expect(q(".stub-diff")).not.toBeNull();
+  });
+
+  it("shows the instance's error", async () => {
+    await mount();
+    expect(q(".ws-tree__error")).toBeNull();
+    repo.error.value = "git status: not a git repository";
+    await settle();
+    expect(q(".ws-tree__error")!.textContent).toBe(tw("tree.loadError", "git status: not a git repository"));
   });
 
   it('change-view "changes" emits open-files', async () => {

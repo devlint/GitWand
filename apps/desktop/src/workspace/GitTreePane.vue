@@ -9,7 +9,9 @@
  * stays mounted and laid out under the diff (made `inert`), so its scroll
  * position, its paging and its viewport size survive the round trip — a
  * `display: none` graph would measure a zero-height viewport and ask for
- * more pages. The WIP row hands over to the task's Files mode (`open-files`).
+ * more pages. Esc in the pane closes the diff on top, as ✕ does. The WIP row
+ * hands over to the task's Files mode (`open-files`). A read that failed
+ * (the instance's `error`) shows as a line under the header.
  *
  * Props v3's App passes from App-level features are left out (fork point,
  * worktree / AI-task branches, branch PRs, pinned branches, submodule
@@ -22,6 +24,7 @@ import type { useGitRepo } from "../composables/useGitRepo";
 import type { CombinedRequest } from "../composables/useCombinedDiff";
 import { clearCombinedCache } from "../utils/combinedCache";
 import { getPersistedDiffMode, type DiffMode } from "../utils/diffMode";
+import { isEditableTarget } from "../utils/editableTarget";
 import { tw } from "../utils/workspaceStrings";
 
 const CommitGraph = defineAsyncComponent(() => import("../components/CommitGraph.vue"));
@@ -59,9 +62,7 @@ function openCommit(hash: string) {
 /** ✕ on a commit's diff: back to the graph, the diff dropped. */
 function closeCommit() {
   shownCommit.value = null;
-  props.repo.selectedCommitHash.value = null;
-  props.repo.commitDiffs.value = [];
-  props.repo.commitDiffsHash.value = null;
+  props.repo.clearSelectedCommit();
 }
 
 function openCombined(hashes: string[]) {
@@ -74,6 +75,23 @@ function closeCombined() {
   combined.value = null;
   // The kept result can weigh up to the 16 MB payload budget (as App does).
   clearCombinedCache();
+}
+
+/** A modal dialog or an open menu on top owns the Esc. */
+const ESC_OWNED = '[aria-modal="true"], dialog[open], [role="menu"]';
+
+/**
+ * Esc with focus in the pane closes the combined diff, else the commit diff
+ * (App's Escape ladder knows nothing of the pane). Not an Esc already
+ * handled, typed in a field, or meant for a modal or menu on top.
+ */
+function onKeydown(e: KeyboardEvent) {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  if (!covered.value || isEditableTarget(e.target)) return;
+  if (document.querySelector(ESC_OWNED)) return;
+  e.preventDefault();
+  if (combined.value !== null) closeCombined();
+  else closeCommit();
 }
 
 function onChangeView(mode: "changes" | "history") {
@@ -92,7 +110,7 @@ onBeforeUnmount(closeCombined);
 </script>
 
 <template>
-  <section class="ws-tree" :aria-label="tw('tree.title')">
+  <section class="ws-tree" :aria-label="tw('tree.title')" @keydown="onKeydown">
     <header class="ws-tree__head">
       <h2 class="ws-tree__title">{{ tw("tree.title") }}</h2>
       <button type="button" class="btn btn--icon ws-tree__close" :aria-label="tw('tree.close')" :title="tw('tree.close')" @click="emit('close')">
@@ -101,6 +119,7 @@ onBeforeUnmount(closeCombined);
         </svg>
       </button>
     </header>
+    <p v-if="repo.error.value" class="ws-tree__error" role="alert">{{ tw("tree.loadError", repo.error.value) }}</p>
     <div class="ws-tree__body">
       <div class="ws-tree__graph" :inert="covered || undefined" :aria-hidden="covered || undefined">
         <CommitGraph
@@ -182,6 +201,14 @@ onBeforeUnmount(closeCombined);
   width: 22px;
   height: 22px;
   border-radius: var(--radius-sm);
+}
+.ws-tree__error {
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 .ws-tree__body {
   position: relative;

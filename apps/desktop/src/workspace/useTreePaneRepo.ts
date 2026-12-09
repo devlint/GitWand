@@ -27,11 +27,14 @@ export function useTreePaneRepo(): {
   const repo = shallowRef<TreePaneGitRepo | null>(null);
   let scope: EffectScope | null = null;
   let shownPath: string | null = null;
+  /** The shown instance's first load, while it runs. */
+  let loading: Promise<void> | null = null;
 
   function dispose() {
     const old = repo.value;
     repo.value = null;
     shownPath = null;
+    loading = null;
     // closeRepo clears the folder: the instance's own guards (loadLog,
     // loadBranches compare the folder they started on) drop what is in flight.
     old?.closeRepo();
@@ -39,10 +42,14 @@ export function useTreePaneRepo(): {
     scope = null;
   }
 
-  async function show(path: string | null): Promise<void> {
-    if (path === shownPath && (path === null || repo.value)) return;
+  function show(path: string | null): Promise<void> {
+    if (path !== null && path === shownPath && repo.value) {
+      // Still loading: the same load. Loaded: nothing to do. Failed: retry.
+      if (loading) return loading;
+      if (!repo.value.error.value) return Promise.resolve();
+    }
     dispose();
-    if (path === null) return;
+    if (path === null) return Promise.resolve();
     // Detached: the instance lives until the next show, not with the caller's
     // component or scope.
     const s = effectScope(true);
@@ -52,11 +59,21 @@ export function useTreePaneRepo(): {
     scope = s;
     shownPath = path;
     repo.value = inst;
+    const load = open(inst, path).finally(() => {
+      if (loading === load) loading = null;
+    });
+    loading = load;
+    return load;
+  }
+
+  async function open(inst: TreePaneGitRepo, path: string): Promise<void> {
     // Status first: the "current branch" log reads the branch from it.
     await inst.openRepo(path, { fetch: false });
     if (repo.value !== inst) return;
     // openRepo without a fetch loads no log (v3 loads it after the fetch).
-    await Promise.all([inst.loadLog(), inst.loadBranches(), inst.loadStashes()]);
+    // Forced, so it records the refs fingerprint it read: the next refresh
+    // reloads the log only if a ref or a HEAD moved since.
+    await Promise.all([inst.loadLog(undefined, true), inst.loadBranches(), inst.loadStashes()]);
   }
 
   async function refresh(): Promise<void> {

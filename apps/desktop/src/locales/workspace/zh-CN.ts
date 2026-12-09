@@ -395,6 +395,7 @@ const dict: Record<WorkspaceKey, string> = {
   "tree.title": "Git 树图",
   "tree.close": "关闭 Git 树图",
   "tree.backToGraph": "返回树图",
+  "tree.loadError": "无法读取 Git 树图：{0}",
   "notice.issueCreated": "已创建 Issue #{0}",
   "notice.open": "打开",
   "worktreeRemove.noTask": "{0} 不是工作区中的任务：无法在此归档。",

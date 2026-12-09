@@ -29,6 +29,7 @@ import {
   gitFetch,
   gitExec,
   gitWorktreeList,
+  getGitShow,
 } from "../../utils/backend";
 
 const CWD = "/repos/alpha";
@@ -208,5 +209,29 @@ describe("defaults are v3's", () => {
     await useWorkspaceScope().setScope("pkg/b");
     await settle();
     expect(getGitLog).toHaveBeenCalled();
+  });
+});
+
+describe("clearSelectedCommit", () => {
+  it("leaves the commit: none selected, its diffs dropped, a late git show refused", async () => {
+    const repo = makeRepo();
+    await repo.openRepo(CWD, { fetch: false });
+    const diff = { path: "a.ts", hunks: [] } as any;
+    vi.mocked(getGitShow).mockReset().mockResolvedValueOnce([diff]);
+    await repo.selectCommit("c1");
+    expect(repo.commitDiffsHash.value).toBe("c1");
+
+    let answer: (v: any) => void = () => {};
+    vi.mocked(getGitShow).mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const late = repo.selectCommit("c2");
+    repo.clearSelectedCommit();
+    expect(repo.selectedCommitHash.value).toBeNull();
+    expect(repo.commitDiffs.value).toEqual([]);
+    expect(repo.commitDiffsHash.value).toBeNull();
+
+    answer([diff]);
+    await late;
+    expect(repo.commitDiffs.value).toEqual([]);
+    expect(repo.commitDiffsHash.value).toBeNull();
   });
 });

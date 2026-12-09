@@ -395,6 +395,7 @@ const dict: Record<WorkspaceKey, string> = {
   "tree.title": "Árvore Git",
   "tree.close": "Fechar a árvore Git",
   "tree.backToGraph": "Voltar ao grafo",
+  "tree.loadError": "Não foi possível ler a árvore Git: {0}",
   "notice.issueCreated": "Issue #{0} criada",
   "notice.open": "Abrir",
   "worktreeRemove.noTask": "{0} não é uma tarefa do espaço de trabalho: não pode ser arquivada daqui.",

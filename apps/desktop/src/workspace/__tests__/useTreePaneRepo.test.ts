@@ -170,6 +170,7 @@ describe("useTreePaneRepo", () => {
     vi.mocked(getGitBranches).mockClear();
     vi.mocked(gitStashList).mockClear();
     vi.mocked(getGitLog).mockClear();
+    vi.mocked(getGitRefsFingerprint).mockResolvedValue("fp-moved");
 
     await pane.refresh();
     await settle();
@@ -193,12 +194,62 @@ describe("useTreePaneRepo", () => {
     await repo.loadMoreLog();
     expect(repo.log.value).toHaveLength(150);
     vi.mocked(getGitLog).mockClear();
+    vi.mocked(getGitRefsFingerprint).mockResolvedValue("fp-moved");
 
     await pane.refresh();
     await settle();
 
     expect(getGitLog).toHaveBeenCalledTimes(1);
     expect(vi.mocked(getGitLog).mock.calls[0][1]).toBe(150);
+  });
+
+  it("the first refresh after show, with no ref moved, reloads status but not the log", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    vi.mocked(getGitLog).mockClear();
+    vi.mocked(getGitStatus).mockClear();
+
+    await pane.refresh();
+    await settle();
+
+    expect(getGitStatus).toHaveBeenCalledWith(A, undefined);
+    expect(getGitLog).not.toHaveBeenCalled();
+  });
+
+  it("show of the path already loading returns the load in flight", async () => {
+    let answer: (v: any) => void = () => {};
+    vi.mocked(getGitLog).mockImplementation(() => new Promise((r) => { answer = r; }));
+    const pane = makePane();
+    const first = pane.show(A);
+    await settle();
+    const instance = pane.repo.value;
+    let secondDone = false;
+    const second = pane.show(A).then(() => { secondDone = true; });
+    await settle();
+    expect(secondDone).toBe(false);
+    expect(pane.repo.value).toBe(instance);
+
+    answer(entries("a", 2));
+    await Promise.all([first, second]);
+    expect(secondDone).toBe(true);
+    expect(pane.repo.value!.log.value.map((e) => e.hash)).toEqual(["a0", "a1"]);
+  });
+
+  it("show of the same path retries after a failed open", async () => {
+    vi.mocked(getGitStatus).mockRejectedValueOnce(new Error("not a git repository"));
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const failed = pane.repo.value!;
+    expect(failed.error.value).toBeTruthy();
+
+    await pane.show(A);
+    await settle();
+    const retried = pane.repo.value!;
+    expect(retried).not.toBe(failed);
+    expect(retried.error.value).toBeNull();
+    expect(retried.status.value?.branch).toBe("main");
   });
 
   it("refresh with nothing shown does nothing", async () => {
