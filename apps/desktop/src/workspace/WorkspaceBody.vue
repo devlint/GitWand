@@ -84,7 +84,12 @@ import { agentStateOf } from "./integrationRefusal";
 import { useWorkspaceMenu } from "./workspaceMenu";
 import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
-import type { RailAction, RailState } from "./toolRail";
+import type { RailAction, RailState, RailView } from "./toolRail";
+import { forgetTreePanesExcept, isTreeOpen, setTreeOpen, toggleTree } from "./useTreePane";
+import { TREE_PANE_MIN, TREE_TASK_MIN, treePaneWidth, useTreePaneWidth } from "./useTreePaneWidth";
+import { useTreePaneRepo } from "./useTreePaneRepo";
+import { paneRefreshes, TREE_OUTPUT_DEBOUNCE_MS, type TreePaneTrigger } from "./treePaneRefresh";
+import { useResizeObserver } from "../composables/useResizeObserver";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
 import { CREATE_ISSUE_KEY, newIssueShortcutLabel, useCreateIssue } from "../composables/useCreateIssue";
@@ -103,6 +108,7 @@ const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
+const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
 const SearchPalette = defineAsyncComponent(() => import("../components/header/SearchPalette.vue"));
@@ -300,6 +306,7 @@ const titlesByPath = computed(
 watch(titlesByPath, (_titles, beforeTitles) => {
   const paths = taskPaths.value;
   forgetTaskModesExcept(paths);
+  forgetTreePanesExcept(paths);
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
   for (const [path, title] of beforeTitles ?? []) {
@@ -575,6 +582,71 @@ async function launch(type?: TerminalTabType) {
   }
 }
 
+// ─── The Git Tree pane beside the selected task ──────────────────────
+// Open per task (in memory); one read-only repository instance, only for the
+// selected task's open pane, disposed when it closes or the selection moves.
+const paneRepo = useTreePaneRepo();
+/** The task whose pane is open on screen, or null. */
+const panePath = computed(() => (selectedPath.value !== null && isTreeOpen(selectedPath.value) ? selectedPath.value : null));
+watch(panePath, (path) => void paneRepo.show(path), { immediate: true });
+let paneOutputTimer: ReturnType<typeof setTimeout> | undefined;
+function refreshPane(trigger: TreePaneTrigger): void {
+  if (paneRefreshes(trigger, panePath.value)) void paneRepo.refresh();
+}
+const treeWidth = useTreePaneWidth();
+/** The centre's element: measured to size the pane. */
+const centreEl = ref<HTMLElement | null>(null);
+/** The width the centre and the pane share (the centre alone while no pane shows). */
+const splitWidth = ref(0);
+const PANE_RESIZER_PX = 4;
+/** The pane's width; 0 (not rendered) when the window leaves no room beside the task's minimum. */
+const paneWidth = computed(() => (panePath.value === null ? 0 : treeWidth.widthFor(splitWidth.value)));
+const paneShown = computed(() => paneWidth.value > 0);
+useResizeObserver(centreEl, () => {
+  const c = centreEl.value;
+  if (c) splitWidth.value = c.clientWidth + (paneShown.value ? paneWidth.value + PANE_RESIZER_PX : 0);
+});
+let stopPaneDrag: (() => void) | null = null;
+/** Dragging the pane's left edge: left widens the pane. */
+function startPaneDrag(e: PointerEvent): void {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  stopPaneDrag?.();
+  const startX = e.clientX;
+  const startWidth = paneWidth.value;
+  const move = (ev: PointerEvent) => treeWidth.set(treePaneWidth(startWidth - (ev.clientX - startX), splitWidth.value));
+  const end = () => stopPaneDrag?.();
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+  stopPaneDrag = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+    stopPaneDrag = null;
+  };
+}
+onBeforeUnmount(() => stopPaneDrag?.());
+/** Rail and palette: the selected task's pane, when the rail can act. */
+function togglePane(): void {
+  const path = selectedPath.value;
+  if (path === null || railState.value.disabledReason !== null) return;
+  toggleTree(path);
+}
+function onRailView(view: RailView): void {
+  if (view === "tree") togglePane();
+}
+/** The pane's ✕: closed; focus held in it goes back to the rail's toggle. */
+async function closePane(): Promise<void> {
+  const path = panePath.value;
+  if (path === null) return;
+  const hadFocus = document.activeElement instanceof Node && document.querySelector(".ws-tree-pane")?.contains(document.activeElement);
+  setTreeOpen(path, false);
+  if (!hadFocus) return;
+  await nextTick();
+  document.querySelector<HTMLElement>('.ws-body__rail button[aria-pressed]')?.focus();
+}
+
 // ─── Selection: what is on screen, what is watched ───────────────────
 const repoWatcher = useRepoWatcher();
 // Only what can add, remove or re-point a worktree or its branch: refs (a
@@ -585,6 +657,7 @@ const repoWatcher = useRepoWatcher();
 const offWatcher = repoWatcher.on(["refs", "head"], () => {
   const task = selected.value;
   if (task) void tasks.refresh(task.repoPath);
+  refreshPane({ kind: "watcher" });
 });
 
 watch(
@@ -623,9 +696,17 @@ sessions.setMutationHandler((scope) => {
   for (const g of groups.value) {
     if (g.tasks.some((t) => t.path === scope)) void tasks.refresh(g.repoPath);
   }
+  // The pane's task too: an agent's commit in a linked worktree moves no ref
+  // the watcher sees. Output comes in bursts: one reload once it pauses.
+  if (!paneRefreshes({ kind: "output", scope }, panePath.value)) return;
+  clearTimeout(paneOutputTimer);
+  paneOutputTimer = setTimeout(() => refreshPane({ kind: "output", scope }), TREE_OUTPUT_DEBOUNCE_MS);
 });
 
-const onWindowFocus = () => void tasks.refreshAll();
+const onWindowFocus = () => {
+  void tasks.refreshAll();
+  refreshPane({ kind: "focus" });
+};
 
 /**
  * Cmd+W (keymap and native menu). Files mode: the selected task's active file
@@ -706,6 +787,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onWindowFocus);
   offWatcher();
+  clearTimeout(paneOutputTimer);
+  void paneRepo.show(null);
   repoWatcher.setFolderPath(null);
   sessions.setMutationHandler(() => {});
   sessions.setShownScope(undefined);
@@ -1023,6 +1106,8 @@ const railState = computed<RailState>(() => ({
   releaseNotesAvailable: aiAvailable.value,
 }));
 const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
+/** The rail's views shown beside the task: never pressed while the rail cannot act. */
+const railPressed = computed(() => ({ tree: panePath.value !== null && railState.value.disabledReason === null }));
 /** The task at `path`, under any spelling of it. */
 function findTask(path: string): Task | undefined {
   return taskAt(path) ?? groups.value.flatMap((g) => g.tasks).find((x) => samePath(x.path, path));
@@ -1142,8 +1227,7 @@ const paletteActions = computed(() =>
 function onPaletteAction(id: string): void {
   routeWorkspacePaletteAction(id, {
     rail: onRail,
-    // The Git Tree pane is not there yet: its toggle is wired with it.
-    toggleTree: () => {},
+    toggleTree: togglePane,
     mode: chooseMode,
     newTask: () => {
       if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);
@@ -1336,7 +1420,11 @@ async function backToClassic() {
 </script>
 
 <template>
-  <div class="ws-body" :style="{ '--ws-sidebar-width': `${sidebarWidth}px` }">
+  <div
+    class="ws-body"
+    :class="{ 'ws-body--tree': paneShown }"
+    :style="{ '--ws-sidebar-width': `${sidebarWidth}px`, '--ws-tree-width': `${paneWidth}px` }"
+  >
     <TaskSidebar
       class="ws-body__sidebar"
       :groups="sidebarGroups"
@@ -1389,7 +1477,7 @@ async function backToClassic() {
       @keydown="onResizerKeydown"
     />
 
-    <main class="ws-centre">
+    <main ref="centreEl" class="ws-centre">
       <div v-for="line in errorLines" :key="line" class="ws-error" role="alert">
         <span class="ws-error__text" :tabindex="needsScroll(line) ? 0 : undefined">{{ line }}</span>
         <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissError(line)">
@@ -1540,8 +1628,39 @@ async function backToClassic() {
         @close="showActivity = false"
       />
     </main>
-    <!-- Slice 2's split pane goes between the centre and the rail. -->
-    <ToolRail class="ws-body__rail" :state="railState" :label-of="railLabel" @run="onRail" @palette="showPalette = true" />
+    <!-- The selected task's Git Tree, between the centre and the rail (lazy: mounted while open). -->
+    <template v-if="paneShown && paneRepo.repo.value && panePath !== null">
+      <div
+        class="ws-resizer ws-tree-resizer"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        :aria-label="tw('tree.resize')"
+        :aria-valuenow="paneWidth"
+        :aria-valuemin="TREE_PANE_MIN"
+        :aria-valuemax="Math.max(TREE_PANE_MIN, splitWidth - TREE_TASK_MIN)"
+        @pointerdown="startPaneDrag"
+        @keydown="(e: KeyboardEvent) => treeWidth.onSeparatorKey(e, splitWidth)"
+      />
+      <GitTreePane
+        :key="panePath"
+        class="ws-tree-pane"
+        :repo="paneRepo.repo.value"
+        :cwd="panePath"
+        :open-error="paneRepo.openError.value"
+        @close="closePane"
+        @open-files="setMode(panePath, 'files')"
+      />
+    </template>
+    <ToolRail
+      class="ws-body__rail"
+      :state="railState"
+      :label-of="railLabel"
+      :pressed="railPressed"
+      @run="onRail"
+      @view="onRailView"
+      @palette="showPalette = true"
+    />
 
     <ToolWindows :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
     <CreateIssueModal v-if="createIssue.isOpen.value" />
@@ -1626,9 +1745,18 @@ async function backToClassic() {
 .ws-body__sidebar {
   border-right: 1px solid var(--color-border);
 }
+/* Sidebar, resizer, centre, pane resizer, Git Tree pane, tool rail. */
+.ws-body--tree {
+  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr) 4px var(--ws-tree-width) auto;
+}
 .ws-body__rail {
-  grid-column: 4;
+  grid-column: -2;
   grid-row: 1;
+}
+.ws-tree-pane {
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
 }
 .ws-resizer {
   cursor: col-resize;

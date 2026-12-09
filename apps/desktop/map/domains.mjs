@@ -754,6 +754,8 @@ export const DOMAINS = {
       // The Git Tree pane beside a task: open per task, and its width.
       "workspace/useTreePane.ts",
       "workspace/useTreePaneWidth.ts",
+      // When the open pane reloads (watcher, its task's terminal output, window focus).
+      "workspace/treePaneRefresh.ts",
       // The pane itself: its own read-only useGitRepo instance and the graph / diffs it shows.
       "workspace/useTreePaneRepo.ts",
       "workspace/GitTreePane.vue",

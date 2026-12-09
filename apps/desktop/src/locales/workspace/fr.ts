@@ -394,6 +394,7 @@ const dict: Record<WorkspaceKey, string> = {
   "palette.view.tree": "Afficher / masquer l'arbre Git",
   "tree.title": "Arbre Git",
   "tree.close": "Fermer l'arbre Git",
+  "tree.resize": "Redimensionner l'arbre Git",
   "tree.backToGraph": "Revenir au graphe",
   "tree.loadError": "L'arbre Git n'a pas pu être lu : {0}",
   "notice.issueCreated": "Issue #{0} créée",

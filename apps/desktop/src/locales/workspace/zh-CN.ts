@@ -394,6 +394,7 @@ const dict: Record<WorkspaceKey, string> = {
   "palette.view.tree": "显示 / 隐藏 Git 树图",
   "tree.title": "Git 树图",
   "tree.close": "关闭 Git 树图",
+  "tree.resize": "调整 Git 树图宽度",
   "tree.backToGraph": "返回树图",
   "tree.loadError": "无法读取 Git 树图：{0}",
   "notice.issueCreated": "已创建 Issue #{0}",

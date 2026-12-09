@@ -180,8 +180,8 @@ function onKey(e: KeyboardEvent) {
   color: var(--color-text-muted);
 }
 /* A view shown beside the task: its toggle stays lit, hovered or not. */
-.ws-rail .btn--icon[aria-pressed="true"],
-.ws-rail .btn--icon[aria-pressed="true"]:hover {
+.ws-rail .btn--icon[aria-pressed="true"]:not(.btn--disabled),
+.ws-rail .btn--icon[aria-pressed="true"]:not(.btn--disabled):hover {
   color: var(--color-accent);
   background: var(--color-accent-soft);
 }

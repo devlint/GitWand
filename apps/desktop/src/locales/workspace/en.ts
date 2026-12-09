@@ -401,6 +401,7 @@ const en = {
   "palette.view.tree": "Show / hide the Git Tree",
   "tree.title": "Git Tree",
   "tree.close": "Close the Git Tree",
+  "tree.resize": "Resize the Git Tree",
   "tree.backToGraph": "Back to the graph",
   "tree.loadError": "The Git Tree could not be read: {0}",
   "notice.issueCreated": "Issue #{0} created",
