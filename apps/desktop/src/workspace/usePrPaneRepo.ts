@@ -105,7 +105,10 @@ export function usePrPaneRepo(): {
       await inst.selectPr(prFromDetail(detail));
     } catch (e) {
       if (token !== mine || panel.value !== inst) return;
-      error.value = e instanceof Error ? e.message : String(e);
+      const message = e instanceof Error ? e.message : String(e);
+      // An instance with no PR would poll the PR list: drop it, keep the message.
+      if (!inst.selectedPr.value) dispose();
+      error.value = message;
     }
   }
 

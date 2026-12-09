@@ -210,16 +210,33 @@ describe("usePrPaneRepo", () => {
     r.show(null);
   });
 
-  it("a failed detail read is reported, and cleared by the next open", async () => {
+  it("a failed first open reports the error and disposes the empty instance; the next open clears it", async () => {
+    const removed = vi.spyOn(document, "removeEventListener");
     vi.mocked(ghPrDetail).mockRejectedValueOnce(new Error("gh: boom"));
     const r = usePrPaneRepo();
     r.show(A);
     await r.open(7);
     expect(r.error.value).toBe("gh: boom");
-    expect(r.panel.value!.selectedPr.value).toBeNull();
+    expect(r.panel.value).toBeNull();
+    expect(removed).toHaveBeenCalledWith("visibilitychange", expect.anything());
     vi.mocked(ghPrDetail).mockResolvedValue(detailOf(8));
     await r.open(8);
     expect(r.error.value).toBeNull();
+    expect(r.panel.value!.selectedPr.value?.number).toBe(8);
+    r.show(null);
+  });
+
+  it("a failed open(8) while 7 is shown keeps 7 and its instance", async () => {
+    vi.mocked(ghPrDetail).mockResolvedValueOnce(detailOf(7));
+    const r = usePrPaneRepo();
+    r.show(A);
+    await r.open(7);
+    const inst = r.panel.value;
+    vi.mocked(ghPrDetail).mockRejectedValueOnce(new Error("gh: boom"));
+    await r.open(8);
+    expect(r.error.value).toBe("gh: boom");
+    expect(r.panel.value).toBe(inst);
+    expect(r.panel.value!.selectedPr.value?.number).toBe(7);
     r.show(null);
   });
 
