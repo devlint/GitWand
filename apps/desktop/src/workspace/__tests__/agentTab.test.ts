@@ -40,8 +40,8 @@ describe("agentTabIn", () => {
     __resetForTests();
     now = 1000;
     tracker?.stop();
-    tracker = createActiveTracker(useTerminalSessions(), () => SCOPES);
     vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
+    tracker = createActiveTracker(useTerminalSessions(), () => SCOPES);
   });
   afterEach(() => {
     tracker.stop();
@@ -92,5 +92,15 @@ describe("agentTabIn", () => {
     expect(tracker.lastActiveAt(a.id)).toBeGreaterThan(before);
     expect(tracker.lastActiveAt(a.id)).toBeGreaterThan(tracker.lastActiveAt(b.id));
     expect(tracker.lastActiveAt(9999)).toBe(0);
+  });
+
+  it("a closed tab's stamp is dropped", async () => {
+    const s = useTerminalSessions();
+    const { tab: a } = await open(s, "claude");
+    const { tab: b } = await open(s, "claude");
+    expect(tracker.lastActiveAt(b.id)).toBeGreaterThan(0);
+    await s.closeTab("/r", b.id); // falls back to a: a run, b is gone
+    expect(tracker.lastActiveAt(b.id)).toBe(0);
+    expect(tracker.lastActiveAt(a.id)).toBeGreaterThan(0);
   });
 });

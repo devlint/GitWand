@@ -6,7 +6,10 @@ import type { TerminalTab } from "../composables/useTerminalSessions";
  * Kept here, off the main chunk: it watches the composable instead of living in it.
  */
 export function createActiveTracker(
-  s: { activeTabId(scope: string): number | null },
+  s: {
+    activeTabId(scope: string): number | null;
+    tabsFor(scope: string): readonly { id: number }[];
+  },
   scopes: () => readonly string[],
 ): { lastActiveAt(tabId: number): number; stop(): void } {
   const stamps = new Map<number, number>();
@@ -22,6 +25,8 @@ export function createActiveTracker(
         if (!previous.has(id)) stamps.set(id, now);
       }
       previous = current;
+      const open = new Set(scopes().flatMap((p) => s.tabsFor(p).map((t) => t.id)));
+      for (const id of stamps.keys()) if (!open.has(id)) stamps.delete(id);
     },
     { immediate: true, flush: "sync" },
   );
