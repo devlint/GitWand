@@ -627,12 +627,11 @@ const shownPanePath = computed(() => (paneShown.value ? panePath.value : null));
 const shownTreePath = computed(() => (paneViewShown.value === "tree" ? shownPanePath.value : null));
 // Back on screen for the same task and view (the window widened): one reload
 // for what it missed meanwhile. Not on a pane just opened, re-pointed or
-// switched to the other view: its open reads. (The PR standing refreshes on
-// its own when shown again; its panel is revalidated here.)
+// switched to the other view: its open reads. (The PR view reads again by
+// itself: its standing on `shown`, its panel opened afresh.)
 watch([paneShown, panePath, paneViewShown], ([shown, path, view], [wasShown, oldPath, oldView]) => {
   if (!shown || wasShown || path === null || path !== oldPath || view !== oldView) return;
   if (view === "tree") void paneRepo.refresh();
-  else if (view === "pr") void prRepo.refresh();
 });
 
 // The pull request view: the task's PR (its own standing, per task path,
@@ -641,12 +640,15 @@ watch([paneShown, panePath, paneViewShown], ([shown, path, view], [wasShown, old
 const prPanePath = computed(() => (paneViewShown.value === "pr" ? panePath.value : null));
 /** The PR view is on screen: the standing reads only then. */
 const prShown = computed(() => prPanePath.value !== null && shownPanePath.value === prPanePath.value);
+/** The task whose PR view is on screen: the `usePrPanel` instance exists only then
+ *  (an open view without room keeps its standing, idle, but no panel polling). */
+const prShownPath = computed(() => (prShown.value ? prPanePath.value : null));
 type PrPaneStanding = ReturnType<typeof usePrPaneStanding>;
 /**
  * One standing per shown PR task, created when its PR view opens and stopped
  * when it leaves: another task's view never starts from the previous one's
  * standing (whose PR number would be opened on the wrong worktree). `stop()`
- * ends every effect it has (its watches, its signal and visibility listeners).
+ * ends every effect it has (its watches and its signal listener).
  */
 const prStanding = shallowRef<{ path: string; standing: PrPaneStanding } | null>(null);
 /** The PR open in the panel of the shown PR task, or null. */
@@ -658,7 +660,6 @@ function stopPrStanding(): void {
 watch(
   prPanePath,
   (path) => {
-    prRepo.show(path);
     if (prStanding.value?.path === path) return;
     stopPrStanding();
     prOpened = null;
@@ -670,34 +671,48 @@ watch(
   { immediate: true },
 );
 /**
- * The standing found a PR (another number, or the first): open it in the
- * panel. It found none (the agent switched to a branch without one): the
- * panel of the earlier PR goes, so nothing revalidates a PR no longer the task's.
+ * The panel follows the standing of the PR view on screen: a PR (another
+ * number, or the first) is opened; `none` or `unavailable` (the agent switched
+ * to a branch without one, or the forge cannot say) drops the panel of the
+ * earlier PR, so nothing revalidates a PR no longer the task's. The standing
+ * must be this path's: on a task switch the previous one may still be in place.
  */
+function syncPrPanel(): void {
+  const path = prShownPath.value;
+  const e = prStanding.value;
+  const st = e?.standing.standing.value;
+  if (path === null || e?.path !== path || !st || st.kind === "loading") return;
+  if (st.kind !== "pr") {
+    if (prOpened === null) return;
+    prOpened = null;
+    prRepo.show(null);
+    prRepo.show(path);
+    return;
+  }
+  if (st.number === prOpened) return;
+  prOpened = st.number;
+  void prRepo.open(st.number);
+}
 watch(
-  () => {
-    const st = prStanding.value?.standing.standing.value;
-    return !st || st.kind === "loading" ? null : st.kind === "pr" ? st.number : "none";
+  prShownPath,
+  (path) => {
+    // Another path, or on / off screen: a fresh panel (none off screen).
+    prRepo.show(path);
+    prOpened = null;
+    syncPrPanel();
   },
-  (found) => {
-    if (found === null || found === prOpened) return;
-    if (found === "none") {
-      if (prOpened === null) return;
-      prOpened = null;
-      prRepo.show(null);
-      prRepo.show(prPanePath.value);
-      return;
-    }
-    prOpened = found;
-    void prRepo.open(found);
-  },
+  { immediate: true },
 );
+watch(() => {
+  const st = prStanding.value?.standing.standing.value;
+  return !st || st.kind === "loading" ? null : st.kind === "pr" ? st.number : "none";
+}, syncPrPanel);
 /**
  * Window focus, Retry, `refresh` from the view, only while the PR view is on
  * screen: the standing (an agent's `git switch` is followed; focus is its
  * owner's, see usePrPaneStanding) and the open PR's detail. After a failed
  * open, the standing first, then its PR opened again (a new number is opened
- * by the watch above, so no detail is read for a number already gone). A read
+ * by `syncPrPanel`, so no detail is read for a number already gone). A read
  * superseded by a newer one reopens nothing: the watch opens the newer read's
  * PR if it is another number; the same number waits for the next focus or Retry.
  */
@@ -710,12 +725,12 @@ async function refreshPrPane(): Promise<void> {
   }
   // Superseded by a newer read: never reopen the number this read did not confirm.
   if (!(await e.standing.refresh())) return;
-  await nextTick(); // the watch above has seen the new standing
+  await nextTick(); // `syncPrPanel` has seen the new standing
   const st = e.standing.standing.value;
   if (prStanding.value === e && prShown.value && prRepo.error.value !== null && st.kind === "pr") void prRepo.open(st.number);
 }
 // Integration's push / PR / Ready / merge: the standing hears it itself; the
-// open PR's detail is revalidated here (a new PR is opened by the watch above).
+// open PR's detail is revalidated here (a new PR is opened by `syncPrPanel`).
 const offPrChanged = onPrChanged((taskPath) => {
   if (taskPath === prStanding.value?.path && prShown.value) void prRepo.refresh();
 });

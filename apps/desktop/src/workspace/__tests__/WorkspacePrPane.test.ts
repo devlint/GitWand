@@ -506,4 +506,62 @@ describe("WorkspaceShell — pull request pane", () => {
     expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 8 }]);
     await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("8"), { timeout: 3000 });
   });
+
+  it("an open PR view without room has no panel instance (nothing polls) and reads nothing; with room again it opens afresh", async () => {
+    let centre = 364;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ws-centre") ? centre : 320;
+    });
+    const resized: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    fakeStanding.next[X] = PR_7;
+    await selectX();
+    prButton().click();
+    await settle();
+    expect(paneView(X)).toBe("pr");
+    expect(prButton().getAttribute("aria-pressed")).toBe("true");
+    expect(prPane()).toBeNull();
+    // Open for the task, not on screen: no panel, no open, the standing idle.
+    expect(fakePr.shows.filter((p) => p !== null)).toEqual([]);
+    expect(fakePr.opens).toEqual([]);
+    expect(fakeStanding.instances.map((i) => i.refreshes)).toEqual([0]);
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(fakePr.opens).toEqual([]);
+    expect(fakeStanding.instances[0].refreshes).toBe(0);
+    // Room again: the standing reads, the panel is created and the PR opened.
+    centre = 1200;
+    for (const cb of resized) cb();
+    await settle();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    expect(last(fakePr.shows)).toBe(X);
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }]);
+    // No room once more (the centre measured beside the shown pane is what is left of it):
+    // the panel goes, the standing stays (the view is still open).
+    centre = 0;
+    // Each measurement re-sizes the pane from what it last had: it shrinks, then goes.
+    for (let i = 0; i < 2; i++) {
+      for (const cb of resized) cb();
+      await settle();
+    }
+    expect(prPane()).toBeNull();
+    expect(last(fakePr.shows)).toBeNull();
+    expect(fakeStanding.instances[0].stopped).toBe(false);
+    // And back: the same PR opened again on a fresh panel.
+    centre = 1200;
+    for (const cb of resized) cb();
+    await settle();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 7 }]);
+  });
 });

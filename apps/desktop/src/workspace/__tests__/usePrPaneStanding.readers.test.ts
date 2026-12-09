@@ -19,7 +19,7 @@ const { getGitStatus, gitRemoteInfo, gitAheadBehind, branchPublished, ghBranchPr
 vi.mock("../../utils/backend", () => ({ getGitStatus, gitRemoteInfo }));
 vi.mock("../../utils/backend-integration", () => ({ gitAheadBehind }));
 vi.mock("../pushStanding", () => ({ branchPublished }));
-vi.mock("../../utils/backend-pr", () => ({ ghBranchPr, ghPrChecks: async () => [], ghPrDetail: async () => null }));
+vi.mock("../../utils/backend-pr", () => ({ ghBranchPr }));
 
 import { usePrPaneStanding } from "../usePrPaneStanding";
 

@@ -2,19 +2,20 @@
  * usePrPaneStanding.ts: the PR view's own standing of the task's pull request (the pane's
  * PR view, v4). Same lookup as Integration's (`createPrStanding`, same deps), but it reads
  * the task's HEAD and branch itself on every refresh: the agent may `git switch` under an
- * open view, and the view then follows the new branch's PR. Nothing is read while the view
- * is not shown (the standing's own timers are gated on it), and
- * `notifyPrChanged(taskPath)` from Integration refreshes it.
+ * open view, and the view then follows the new branch's PR.
  *
- * Window focus is the owner's (WorkspaceBody calls `refresh()` on focus, with the panel's):
- * the inner standing gets no events of its own, so one focus is one lookup. A return to
- * visible (which restarts the inner timers, stopped while hidden) is heard here, and reads
- * the branch first like any refresh.
+ * It reads only on events, never on a timer: when shown, on `refresh()` (WorkspaceBody
+ * calls it on window focus and Retry, the one owner of focus: a return from a hidden
+ * window comes with a focus event, and one without it waits for the next), and on
+ * `notifyPrChanged(taskPath)` from Integration. The inner standing gets no timer and no
+ * events, and readers for what the pane never shows (CI checks, merge facts) that read
+ * nothing: `createPrStanding` takes both through `allSettled`, so the PR's number, state
+ * and the merged / closed-while-HEAD-equals-head rule come out of the lookup as before.
  */
 import { shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import { getGitStatus, gitRemoteInfo, type GitStatus } from "../utils/backend";
 import { gitAheadBehind } from "../utils/backend-integration";
-import { ghBranchPr, ghPrChecks, ghPrDetail } from "../utils/backend-pr";
+import { ghBranchPr } from "../utils/backend-pr";
 import { branchPublished } from "./pushStanding";
 import { createPrStanding, type PrStanding } from "./usePrStanding";
 import { onPrChanged } from "./prPaneSignal";
@@ -23,14 +24,12 @@ import { onPrChanged } from "./prPaneSignal";
 export interface PrPaneReaders {
   isGithub(repoPath: string): Promise<boolean>;
   branchPr: typeof ghBranchPr;
-  checks: typeof ghPrChecks;
-  detail: typeof ghPrDetail;
   status(cwd: string): Promise<GitStatus>;
   headOid(cwd: string, branch: string): Promise<string | null>;
   published(cwd: string, status: GitStatus): Promise<boolean | null>;
 }
 
-/** The inner standing listens to nothing: focus and visibility are handled around it. */
+/** The inner standing listens to nothing: focus is WorkspaceBody's. */
 const NO_EVENTS: Pick<Window, "addEventListener" | "removeEventListener"> = {
   addEventListener() {},
   removeEventListener() {},
@@ -39,8 +38,6 @@ const NO_EVENTS: Pick<Window, "addEventListener" | "removeEventListener"> = {
 const REAL: PrPaneReaders = {
   isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
   branchPr: ghBranchPr,
-  checks: ghPrChecks,
-  detail: ghPrDetail,
   status: (cwd) => getGitStatus(cwd),
   headOid: async (cwd, branch) => (await gitAheadBehind(cwd, branch)).headOid,
   published: (cwd, status) => branchPublished(cwd, status),
@@ -79,15 +76,14 @@ export function usePrPaneStanding(
     shown: innerShown,
     isGithub: r.isGithub,
     branchPr: r.branchPr,
-    checks: r.checks,
+    // The pane never shows CI or merge facts: nothing is read for them.
+    checks: async () => [],
     localHead: () => localHead,
     published: async () => localPublished,
-    detail: r.detail,
+    detail: () => Promise.reject(new Error("not read by the pane")),
     now: () => Date.now(),
-    setTimer: (fn, ms) => {
-      const id = setTimeout(fn, ms);
-      return () => clearTimeout(id);
-    },
+    // No timer: the pane reads on events only.
+    setTimer: () => () => {},
     hidden: () => document.hidden,
     events: NO_EVENTS,
   });
@@ -150,17 +146,12 @@ export function usePrPaneStanding(
   const unsubscribe = onPrChanged((taskPath) => {
     if (taskPath === o.taskPath()) void refresh();
   });
-  const onVisibility = () => {
-    if (!document.hidden) void refresh();
-  };
-  document.addEventListener("visibilitychange", onVisibility);
 
   function stop(): void {
     stopped = true;
     generation++;
     unwatch();
     unsubscribe();
-    document.removeEventListener("visibilitychange", onVisibility);
     innerShown.value = false;
     inner.stop();
   }

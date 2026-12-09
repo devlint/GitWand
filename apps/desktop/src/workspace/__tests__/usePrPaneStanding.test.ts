@@ -4,6 +4,14 @@
  * local reads run real git in a temporary repository, removed after each test.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The pane never reads CI checks or merge facts: these fail the test if called.
+const forge = vi.hoisted(() => ({ checks: vi.fn(), detail: vi.fn() }));
+vi.mock("../../utils/backend-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backend-pr")>()),
+  ghPrChecks: forge.checks,
+  ghPrDetail: forge.detail,
+}));
 import { ref } from "vue";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -36,19 +44,17 @@ function repo(): string {
 }
 
 const PR = { number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null, is_draft: false };
-const DETAIL = { headSha: "abc", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true };
 const flush = async () => {
   for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
-function setup(cwd: string, opts: { shown?: boolean } = {}) {
+function setup(cwd: string, opts: { shown?: boolean; prs?: Record<string, unknown> } = {}) {
   const shown = ref(opts.shown ?? true);
-  const branchPr = vi.fn(async (_c: string, _b: string, state: string) => (state === "open" ? PR : null) as never);
+  const prs = opts.prs ?? { open: PR };
+  const branchPr = vi.fn(async (_c: string, _b: string, state: string) => (prs[state] ?? null) as never);
   const readers: Partial<PrPaneReaders> = {
     isGithub: async () => true,
     branchPr: branchPr as never,
-    checks: (async () => []) as never,
-    detail: (async () => DETAIL) as never,
     // Real git for the local reads.
     status: (async (c: string) => ({ branch: git(c, "branch", "--show-current"), remote: null, remoteBranchExists: false, pushRemote: null }) as unknown as GitStatus),
     headOid: async (c) => git(c, "rev-parse", "HEAD"),
@@ -81,7 +87,7 @@ describe("usePrPaneStanding", () => {
     p.stop();
   });
 
-  it("window focus is its owner's (WorkspaceBody calls refresh): one lookup per focus, not two; a return to visible reads once", async () => {
+  it("window focus is its owner's (WorkspaceBody calls refresh): one lookup per focus; a visibility change alone reads nothing", async () => {
     const d = repo();
     const { p, branchPr } = setup(d);
     await flush();
@@ -93,22 +99,56 @@ describe("usePrPaneStanding", () => {
       window.dispatchEvent(new Event("focus"));
       await flush();
       expect(branchPr).toHaveBeenCalledTimes(2);
-      // Back to visible (no focus event): the standing reads once by itself, the branch first.
+      // A return from a hidden window comes with its focus: the visibility change adds nothing.
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await flush();
+      expect(branchPr).toHaveBeenCalledTimes(3);
       document.dispatchEvent(new Event("visibilitychange"));
       await flush();
       expect(branchPr).toHaveBeenCalledTimes(3);
-      // Focus and visibility together (an app switch): still one lookup.
-      window.dispatchEvent(new Event("focus"));
-      document.dispatchEvent(new Event("visibilitychange"));
-      await flush();
-      expect(branchPr).toHaveBeenCalledTimes(4);
     } finally {
       window.removeEventListener("focus", owner);
       p.stop();
     }
-    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  it("reads on events only: no timer read after the first, and no CI checks or merge facts read", async () => {
+    const d = repo();
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    let stop = () => {};
+    try {
+      const s = setup(d);
+      stop = s.p.stop;
+      await vi.waitFor(() => expect(s.p.standing.value.kind).toBe("pr"));
+      expect(s.branchPr).toHaveBeenCalledTimes(1);
+      // Well past the idle (60 s) and live (15 s) intervals of Integration's standing.
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(s.branchPr).toHaveBeenCalledTimes(1);
+      expect(forge.checks).not.toHaveBeenCalled();
+      expect(forge.detail).not.toHaveBeenCalled();
+      // The standing still says which PR: number and state from the lookup.
+      expect(s.p.standing.value).toMatchObject({ kind: "pr", number: 7, state: "open" });
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("a merged or closed PR is the task's only while the local HEAD equals its head", async () => {
+    const d = repo();
+    const head = git(d, "rev-parse", "HEAD");
+    const a = setup(d, { prs: { merged: { ...PR, head_ref_oid: head, merged_at: "2026-12-01" } } });
     await flush();
-    expect(branchPr).toHaveBeenCalledTimes(4);
+    expect(a.p.standing.value).toMatchObject({ kind: "pr", number: 7, state: "merged" });
+    a.p.stop();
+    const b = setup(d, { prs: { closed: { ...PR, head_ref_oid: "0".repeat(40) } } });
+    await flush();
+    expect(b.p.standing.value).toEqual({ kind: "none", previous: { number: 7, url: PR.url, state: "closed" } });
+    b.p.stop();
+    expect(forge.checks).not.toHaveBeenCalled();
+    expect(forge.detail).not.toHaveBeenCalled();
   });
 
   it("refresh() resolves true for the latest read, false for one a newer read superseded", async () => {
@@ -177,8 +217,6 @@ describe("usePrPaneStanding", () => {
     const p = usePrPaneStanding({ taskPath: () => path, repoPath: () => "/repo", branch: () => "fallback", shown }, {
       isGithub: async () => true,
       branchPr: branchPr as never,
-      checks: (async () => []) as never,
-      detail: (async () => DETAIL) as never,
       status: (c: string) => new Promise<GitStatus>((res) => gates.set(c, (branch) => res({ branch } as unknown as GitStatus))),
       headOid: async () => "abc",
       published: async () => true,

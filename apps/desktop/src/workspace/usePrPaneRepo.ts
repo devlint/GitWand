@@ -106,8 +106,10 @@ export function usePrPaneRepo(): {
     } catch (e) {
       if (token !== mine || panel.value !== inst) return;
       const message = e instanceof Error ? e.message : String(e);
-      // An instance with no PR would poll the PR list: drop it, keep the message.
-      if (!inst.selectedPr.value) dispose();
+      // An instance with no PR would poll the PR list, and one on another PR would keep
+      // revalidating a PR no longer the task's: drop it, keep the message. A failed
+      // reopen of the PR it shows keeps it.
+      if (inst.selectedPr.value?.number !== number) dispose();
       error.value = message;
     }
   }
