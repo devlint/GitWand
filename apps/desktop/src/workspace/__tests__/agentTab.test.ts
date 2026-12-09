@@ -8,7 +8,10 @@ vi.mock("../../utils/backend", () => ({
   terminalAttach: vi.fn(async () => {}),
 }));
 
-import { useTerminalSessions, __resetForTests } from "../useTerminalSessions";
+import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
+import { agentTabIn } from "../agentTab";
+
+const pick = (s: ReturnType<typeof useTerminalSessions>, scope: string) => agentTabIn(s.tabsFor(scope));
 
 let now = 1000;
 
@@ -29,7 +32,7 @@ async function open(
   return { tab, exit: (code: number | null) => exit(code) };
 }
 
-describe("useTerminalSessions — agentTabFor", () => {
+describe("agentTabIn", () => {
   beforeEach(() => {
     __resetForTests();
     now = 1000;
@@ -41,35 +44,35 @@ describe("useTerminalSessions — agentTabFor", () => {
     const s = useTerminalSessions();
     const { tab: agent } = await open(s, "claude");
     await open(s, "shell");
-    expect(s.agentTabFor("/r")?.id).toBe(agent.id);
+    expect(pick(s, "/r")?.id).toBe(agent.id);
   });
 
   it("two agent tabs -> the one active last", async () => {
     const s = useTerminalSessions();
     const { tab: a } = await open(s, "claude");
     const { tab: b } = await open(s, "claude");
-    expect(s.agentTabFor("/r")?.id).toBe(b.id);
+    expect(pick(s, "/r")?.id).toBe(b.id);
     s.setActive("/r", a.id);
-    expect(s.agentTabFor("/r")?.id).toBe(a.id);
+    expect(pick(s, "/r")?.id).toBe(a.id);
   });
 
   it("exited agent tab -> null", async () => {
     const s = useTerminalSessions();
     const { exit } = await open(s, "claude");
     exit(0);
-    expect(s.agentTabFor("/r")).toBeNull();
+    expect(pick(s, "/r")).toBeNull();
   });
 
   it("no agent tab -> null", async () => {
     const s = useTerminalSessions();
     await open(s, "shell");
-    expect(s.agentTabFor("/r")).toBeNull();
+    expect(pick(s, "/r")).toBeNull();
   });
 
   it("another scope's agent is ignored", async () => {
     const s = useTerminalSessions();
     await open(s, "claude", "/other");
-    expect(s.agentTabFor("/r")).toBeNull();
+    expect(pick(s, "/r")).toBeNull();
   });
 
   it("a close that falls back to another tab stamps it", async () => {
@@ -80,6 +83,6 @@ describe("useTerminalSessions — agentTabFor", () => {
     s.setActive("/r", a.id);
     s.setActive("/r", c.id);
     await s.closeTab("/r", c.id); // falls back to the last tab, b
-    expect(s.agentTabFor("/r")?.id).toBe(b.id);
+    expect(pick(s, "/r")?.id).toBe(b.id);
   });
 });

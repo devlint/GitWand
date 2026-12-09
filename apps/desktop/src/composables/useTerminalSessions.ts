@@ -94,7 +94,7 @@ export interface TerminalTab {
   /** The agent this tab runs or was seen running; null for a plain shell. */
   agentSeen: AgentType | null;
   /** When the tab last became its scope's active tab (ms; 0 if never). In memory only. */
-  lastActiveAt: number;
+  lastActiveAt?: number;
   /** A hook has spoken for this tab. */
   hooked: boolean;
   /** A reattached session's last PTY size: its replay was drawn for it. */
@@ -106,10 +106,9 @@ const tabsByScope = reactive(new Map<string, TerminalTab[]>());
 const activeByScope = reactive(new Map<string, number | null>());
 let nextLocalId = 1;
 
-/** Makes a tab its scope's active one and stamps when. Every non-null activation goes through here. */
+/** Every non-null activation goes through here: it stamps lastActiveAt. */
 function activate(scope: string, id: number | null): void {
   activeByScope.set(scope, id);
-  if (id === null) return;
   const tab = tabsByScope.get(scope)?.find((t) => t.id === id);
   if (tab) tab.lastActiveAt = Date.now();
 }
@@ -295,7 +294,6 @@ export function useTerminalSessions() {
       statusSince: Date.now(),
       agentSeen: tabType === "shell" || tabType === "setup" ? null : tabType,
       hooked: false,
-      lastActiveAt: 0,
     });
     // A new tab must not take a slot or a session a restored one owns. Only
     // while the restore runs: after it, the tab is listed in this very tick,
@@ -465,7 +463,6 @@ export function useTerminalSessions() {
       // reload (read back from sessionStorage: checked, not trusted).
       agentSeen: [info.kind, look.agentSeen].find((k): k is AgentType => AGENT_KINDS.includes(k as string)) ?? null,
       hooked: false,
-      lastActiveAt: 0,
       replaySize: info.cols > 0 && info.rows > 0 ? { cols: info.cols, rows: info.rows } : undefined,
     });
     const list = listFor(scope);
@@ -591,18 +588,6 @@ export function useTerminalSessions() {
     await Promise.all(closing);
   }
 
-  /** The scope's live agent tab to talk to: the one active most recently (ties: higher id). */
-  function agentTabFor(scope: string): TerminalTab | null {
-    let best: TerminalTab | null = null;
-    for (const tab of tabsByScope.get(scope) ?? []) {
-      if (!tab.alive || tab.agentSeen === null) continue;
-      const newer = best !== null && tab.lastActiveAt > best.lastActiveAt;
-      const tie = best !== null && tab.lastActiveAt === best.lastActiveAt && tab.id > best.id;
-      if (best === null || newer || tie) best = tab;
-    }
-    return best;
-  }
-
   /** Tabs with a live session, across all scopes. */
   function liveCount(): number {
     let n = 0;
@@ -687,7 +672,6 @@ export function useTerminalSessions() {
     disposeCwd,
     disposeAll,
     liveCount,
-    agentTabFor,
     setShownScope,
     notifyOutput,
     setMutationHandler,

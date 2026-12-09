@@ -765,6 +765,7 @@ export const DOMAINS = {
       "workspace/usePrPaneRepo.ts",
       // The PR pane's unresolved review threads, formatted as the text sent to the task's agent.
       "workspace/agentReviewText.ts",
+      "workspace/agentTab.ts",
       // Polls for a value that appears later (the terminal entry the send waits for).
       "utils/waitFor.ts",
       // The PR view beside a task: its own standing of the task's PR, and Integration's signal that it changed.
