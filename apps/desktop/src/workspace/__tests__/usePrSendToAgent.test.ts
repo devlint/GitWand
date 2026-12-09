@@ -142,18 +142,33 @@ describe("createPrSendToAgent", () => {
     await vi.waitFor(() => expect(h.s.error.value).toBe("Could not paste into the agent's terminal"));
   });
 
-  it("an older send finishing late does not overwrite the newer one's outcome", async () => {
+  it("a second send while one runs (a double click) is ignored; the next one after it goes", async () => {
     const h = setup([tab(1)]);
     let release: (v: boolean) => void = () => {};
     h.paste.mockImplementationOnce(() => new Promise<boolean>((r) => (release = r)));
     h.s.api.send(COMMENTS, null);
+    h.s.api.send(COMMENTS, null);
     await vi.waitFor(() => expect(h.paste).toHaveBeenCalledTimes(1));
     h.s.api.send(COMMENTS, 1);
+    await nextTick();
+    await nextTick();
+    expect(h.paste).toHaveBeenCalledTimes(1);
+    // One mode switch and one activation (the held paste does not record itself).
+    expect(h.calls).toEqual(["mode:session", "active:1"]);
+    release(true);
+    await vi.waitFor(() => expect(h.s.error.value).toBeNull());
+    await nextTick();
+    h.s.api.send(COMMENTS, 1);
     await vi.waitFor(() => expect(h.paste).toHaveBeenCalledTimes(2));
-    release(false);
-    await nextTick();
-    await nextTick();
-    expect(h.s.error.value).toBeNull();
+  });
+
+  it("no surface for the path: failure line, mode and active tab unchanged", async () => {
+    const h = setup([tab(1), tab(2)]);
+    h.surface.value = undefined;
+    h.s.api.send(COMMENTS, null);
+    await vi.waitFor(() => expect(h.s.error.value).toBe("Could not paste into the agent's terminal"));
+    expect(h.calls).toEqual([]);
+    expect(h.active.value).toBe(1);
   });
 
   it("another task's PR view clears the failure line", async () => {

@@ -189,10 +189,12 @@ describe("WorkspaceShell — send the PR's review comments to the task's agent",
   it("no live agent → reason provided, nothing pasted", async () => {
     await setup({ agent: false });
     expect(prPane()!.dataset.reason).toBe("Start an agent in this task");
+    // The real button is disabled; the injected send is called anyway (the stub's button is not).
     prPane()!.querySelector<HTMLButtonElement>(".prp-stub__all")!.click();
     await settle();
     expect(fakeSurface.calls).toEqual([]);
     expect(modeOf(X)).toBe("files");
+    expect(prPane()!.dataset.error).toBe(FAILED);
   });
 
   it("agent exited after render → nothing pasted, failure line shown", async () => {

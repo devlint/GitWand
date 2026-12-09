@@ -8,8 +8,9 @@
  * (`pasteText`: the terminal's own paste, never a raw PTY write, never a
  * submit), after switching the task to Session on that tab. It changes
  * nothing on the forge. A send that pastes nothing sets `error`, which the
- * next send (or another task's PR view) clears; an older send finishing late
- * leaves a newer one's outcome.
+ * next send (or another task's PR view) clears. A send while one runs (a
+ * double click) is ignored; with no agent tab or no surface, nothing is
+ * switched and the failure line shows.
  */
 import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from "vue";
 import type { PrSendToAgent } from "../composables/usePrPane";
@@ -58,7 +59,11 @@ export function createPrSendToAgent(o: PrSendOptions): {
     error.value = null;
   });
 
+  /** A send is running: another (a double click) is ignored until it ends. */
+  let inFlight = false;
+
   async function send(comments: readonly PrReviewComment[], rootId: number | null): Promise<void> {
+    if (inFlight) return;
     const mine = ++generation;
     error.value = null;
     const path = o.path();
@@ -66,14 +71,23 @@ export function createPrSendToAgent(o: PrSendOptions): {
     const threads = sendableThreads(comments).filter((t) => rootId === null || t[0].id === rootId);
     if (path === null || number === null || threads.length === 0) return;
     const tab = target(path);
+    // No agent, or no surface to paste through: fail before touching the mode.
+    if (!tab || !o.surface(path)) {
+      error.value = tw("pr.send.failed");
+      return;
+    }
+    inFlight = true;
     let ok = false;
-    if (tab) {
+    try {
       const text = formatReviewForAgent({ number, branch: o.branch(path), threads });
       o.setMode(path, "session");
       o.sessions.setActive(path, tab.id);
       await nextTick();
       ok = (await o.surface(path)?.pasteText(tab.id, text)) ?? false;
+    } finally {
+      inFlight = false;
     }
+    // Not after the PR view moved to another task (`generation` bumped).
     if (!ok && mine === generation) error.value = tw("pr.send.failed");
   }
 
