@@ -1,0 +1,433 @@
+// @vitest-environment jsdom
+/**
+ * The pull request view of the split pane in the shell (v4, slice 14): the
+ * rail's PR button, the tree ↔ PR switch (one pane, one separator, the view
+ * left disposed), a task switch, Integration's signal while the view shows
+ * "no PR yet", window focus, and the view's events. The harness is
+ * `workspaceShellHarness.ts`; the module mocks come from `workspaceShellMocks.ts`.
+ *
+ * Stand-ins: `useTreePaneRepo` and `GitTreePane.vue` (as WorkspaceTreePane.test.ts),
+ * `usePrPaneStanding` (a standing per instance, answering `fakeStanding.next[path]`
+ * on each refresh while shown, and listening to the real `onPrChanged`),
+ * `usePrPaneRepo` (records show / open / refresh) and `PrPane.vue` (records its
+ * props, buttons for its events). The real ones are tested in their own files.
+ */
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { PrStanding } from "../usePrStanding";
+
+const fakeTree = vi.hoisted(() => ({
+  shows: [] as (string | null)[],
+  refreshes: 0,
+  live: null as null | { path: string },
+  props: null as null | { cwd: string; commitRequest?: { hash: string } | null },
+}));
+
+const fakeStanding = vi.hoisted(() => ({
+  /** What a refresh answers, per task path (default: no PR). */
+  next: {} as Record<string, unknown>,
+  instances: [] as { path: string; stopped: boolean; refreshes: number }[],
+}));
+
+const fakePr = vi.hoisted(() => ({
+  shows: [] as (string | null)[],
+  opens: [] as { path: string | null; number: number }[],
+  refreshes: 0,
+  /** Set to make the next open fail. */
+  failNext: false,
+  props: null as null | { standing: { kind: string }; panel: unknown; error: string | null },
+}));
+
+vi.mock("../../utils/backend", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>()),
+);
+vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
+vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
+vi.mock("../workspaceMenu", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
+);
+vi.mock("../../utils/backend-agent", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+);
+vi.mock("../useTreePaneRepo", async () => {
+  const { ref, shallowRef } = await import("vue");
+  return {
+    useTreePaneRepo() {
+      const repo = shallowRef<{ path: string } | null>(null);
+      return {
+        repo,
+        openError: ref<string | null>(null),
+        async show(path: string | null) {
+          fakeTree.shows.push(path);
+          if (repo.value?.path === path) return;
+          repo.value = path === null ? null : { path };
+          fakeTree.live = repo.value;
+        },
+        async refresh() {
+          if (repo.value) fakeTree.refreshes++;
+        },
+      };
+    },
+  };
+});
+vi.mock("../GitTreePane.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: {
+        repo: { type: Object, required: true },
+        cwd: { type: String, required: true },
+        openError: { type: String, default: null },
+        commitRequest: { type: Object, default: null },
+      },
+      emits: ["close", "open-files"],
+      setup(props) {
+        fakeTree.props = props as never;
+        return () => h("section", { class: "tp-stub", "data-cwd": props.cwd });
+      },
+    }),
+  };
+});
+vi.mock("../usePrPaneStanding", async () => {
+  const { shallowRef, watch } = await import("vue");
+  const { onPrChanged } = await import("../prPaneSignal");
+  return {
+    usePrPaneStanding(o: { taskPath: () => string; shown: { value: boolean } }) {
+      const rec = { path: o.taskPath(), stopped: false, refreshes: 0 };
+      fakeStanding.instances.push(rec);
+      const standing = shallowRef<unknown>({ kind: "loading" });
+      async function refresh() {
+        if (rec.stopped || !o.shown.value) return;
+        rec.refreshes++;
+        standing.value = fakeStanding.next[rec.path] ?? { kind: "none", previous: null };
+      }
+      const unwatch = watch(() => o.shown.value, (on) => on && void refresh(), { immediate: true });
+      const off = onPrChanged((p) => p === rec.path && void refresh());
+      return {
+        standing,
+        refresh,
+        stop() {
+          rec.stopped = true;
+          unwatch();
+          off();
+        },
+      };
+    },
+  };
+});
+vi.mock("../usePrPaneRepo", async () => {
+  const { ref, shallowRef } = await import("vue");
+  return {
+    usePrPaneRepo() {
+      const panel = shallowRef<{ path: string; number: number } | null>(null);
+      const error = ref<string | null>(null);
+      let shown: string | null = null;
+      return {
+        panel,
+        error,
+        show(path: string | null) {
+          fakePr.shows.push(path);
+          if (path === shown) return;
+          shown = path;
+          panel.value = null;
+          error.value = null;
+        },
+        async open(number: number) {
+          fakePr.opens.push({ path: shown, number });
+          if (shown === null) return;
+          if (fakePr.failNext) {
+            fakePr.failNext = false;
+            error.value = "boom";
+            return;
+          }
+          error.value = null;
+          panel.value = { path: shown, number };
+        },
+        async refresh() {
+          if (panel.value) fakePr.refreshes++;
+        },
+      };
+    },
+  };
+});
+vi.mock("../PrPane.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: { standing: { type: Object, required: true }, panel: { type: Object, default: null }, error: { type: String, default: null } },
+      emits: ["close", "open-integration", "retry", "open-commit"],
+      setup(props, { emit }) {
+        fakePr.props = props as never;
+        return () =>
+          h("section", {
+            class: "prp-stub",
+            "data-kind": (props.standing as { kind: string }).kind,
+            "data-panel": props.panel ? String((props.panel as { number: number }).number) : "",
+          }, [
+            h("button", { class: "prp-stub__close", onClick: () => emit("close") }),
+            h("button", { class: "prp-stub__integration", onClick: () => emit("open-integration") }),
+            h("button", { class: "prp-stub__retry", onClick: () => emit("retry") }),
+            h("button", { class: "prp-stub__commit", onClick: () => emit("open-commit", "c0ffee") }),
+          ]);
+      },
+    }),
+  };
+});
+
+import { X, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
+import { useTasks } from "../useTasks";
+import { __resetPaneViewsForTests, paneView, setPaneView } from "../usePaneView";
+import { resetTreePaneWidthForTests } from "../useTreePaneWidth";
+import { notifyPrChanged } from "../prPaneSignal";
+
+useShellHarness();
+beforeEach(() => {
+  fakeTree.shows = [];
+  fakeTree.refreshes = 0;
+  fakeTree.live = null;
+  fakeTree.props = null;
+  fakeStanding.next = {};
+  fakeStanding.instances = [];
+  fakePr.shows = [];
+  fakePr.opens = [];
+  fakePr.refreshes = 0;
+  fakePr.failNext = false;
+  fakePr.props = null;
+  __resetPaneViewsForTests();
+  resetTreePaneWidthForTests();
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("ws-centre") ? 1200 : 320;
+  });
+});
+
+const PR_7: PrStanding = {
+  kind: "pr", number: 7, url: "u", base: "main", headOid: "h", state: "open", ci: null, merge: null,
+};
+const views = () => [...container.querySelectorAll<HTMLButtonElement>(".ws-body__rail button[aria-pressed]")];
+const treeButton = () => views()[0];
+const prButton = () => views()[1];
+const prPane = () => container.querySelector<HTMLElement>(".prp-stub");
+const treePane = () => container.querySelector<HTMLElement>(".tp-stub");
+const last = <T,>(a: T[]) => a[a.length - 1];
+const live = () => fakeStanding.instances.filter((i) => !i.stopped);
+
+async function selectX() {
+  await mountShell();
+  useTasks().select(X);
+  await settle();
+}
+async function openPr() {
+  prButton().click();
+  await settle();
+  await vi.waitFor(() => expect(prPane()).not.toBeNull(), { timeout: 3000 });
+}
+
+describe("WorkspaceShell — pull request pane", () => {
+  it("the PR button opens the PR view, opens the task's PR, and presses only its button", async () => {
+    fakeStanding.next[X] = PR_7;
+    await selectX();
+    expect(prButton().getAttribute("aria-pressed")).toBe("false");
+    await openPr();
+    expect(prButton().getAttribute("aria-pressed")).toBe("true");
+    expect(treeButton().getAttribute("aria-pressed")).toBe("false");
+    expect(paneView(X)).toBe("pr");
+    // One standing, for X, shown; one open of its PR on X; the panel reaches the view.
+    expect(live().map((i) => i.path)).toEqual([X]);
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }]);
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    expect(prPane()!.dataset.kind).toBe("pr");
+    // The tree's instance was never made; one separator, beside the PR view.
+    expect(fakeTree.live).toBeNull();
+    expect(container.querySelectorAll(".ws-tree-resizer").length).toBe(1);
+    expect(treePane()).toBeNull();
+  });
+
+  it("tree → PR → tree: one view at a time, the one left disposed, the buttons follow", async () => {
+    fakeStanding.next[X] = PR_7;
+    await selectX();
+    treeButton().click();
+    await settle();
+    await vi.waitFor(() => expect(treePane()).not.toBeNull(), { timeout: 3000 });
+    expect(fakeTree.live).toEqual({ path: X });
+
+    // The PR button replaces the tree.
+    await openPr();
+    expect(treePane()).toBeNull();
+    expect(fakeTree.live).toBeNull();
+    expect(last(fakeTree.shows)).toBeNull();
+    expect(treeButton().getAttribute("aria-pressed")).toBe("false");
+    expect(prButton().getAttribute("aria-pressed")).toBe("true");
+    expect(last(fakePr.shows)).toBe(X);
+    expect(container.querySelectorAll(".ws-tree-resizer").length).toBe(1);
+    expect(container.querySelectorAll(".ws-tree-pane").length).toBe(1);
+
+    // And back: the PR instance and its standing go.
+    treeButton().click();
+    await settle();
+    await vi.waitFor(() => expect(treePane()).not.toBeNull(), { timeout: 3000 });
+    expect(prPane()).toBeNull();
+    expect(last(fakePr.shows)).toBeNull();
+    expect(live()).toEqual([]);
+    expect(fakeTree.live).toEqual({ path: X });
+    expect(treeButton().getAttribute("aria-pressed")).toBe("true");
+    expect(prButton().getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelectorAll(".ws-tree-resizer").length).toBe(1);
+
+    // Again to the PR view: a fresh standing, and the PR opened again.
+    await openPr();
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 7 }]);
+    // The PR button again: closed.
+    prButton().click();
+    await settle();
+    expect(prPane()).toBeNull();
+    expect(paneView(X)).toBeNull();
+    expect(last(fakePr.shows)).toBeNull();
+    expect(live()).toEqual([]);
+  });
+
+  it("a task switch disposes the previous task's PR instance; the next task's view starts from its own standing", async () => {
+    fakeStanding.next[X] = PR_7;
+    fakeStanding.next["/r1"] = { kind: "none", previous: null };
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    // /r1 has its PR view open too.
+    setPaneView("/r1", "pr");
+    useTasks().select("/r1");
+    await settle();
+    await vi.waitFor(() => expect(prPane()!.dataset.kind).toBe("none"), { timeout: 3000 });
+    expect(fakeStanding.instances.find((i) => i.path === X)!.stopped).toBe(true);
+    expect(live().map((i) => i.path)).toEqual(["/r1"]);
+    expect(last(fakePr.shows)).toBe("/r1");
+    expect(prPane()!.dataset.panel).toBe("");
+    // No open on /r1 (X's number never carried over).
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }]);
+    // A task with its pane closed: nothing shown, nothing alive.
+    setPaneView("/r1", null);
+    await settle();
+    expect(prPane()).toBeNull();
+    expect(last(fakePr.shows)).toBeNull();
+    expect(live()).toEqual([]);
+  });
+
+  it("Integration opens the PR while the view says 'no PR yet': the view shows it after the signal, without reopening", async () => {
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(prPane()!.dataset.kind).toBe("none"), { timeout: 3000 });
+    expect(fakePr.opens).toEqual([]);
+    const standing = fakeStanding.instances[0];
+    fakeStanding.next[X] = PR_7;
+    notifyPrChanged(X);
+    await settle();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    expect(prPane()!.dataset.kind).toBe("pr");
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }]);
+    // The same standing and the same view throughout.
+    expect(live()).toEqual([standing]);
+    // Another signal with the same PR: the panel's detail revalidates, no second open.
+    notifyPrChanged(X);
+    await settle();
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }]);
+    expect(fakePr.refreshes).toBe(1);
+  });
+
+  it("the task's branch loses its PR (the agent switched branch): the panel goes; a PR again opens again", async () => {
+    fakeStanding.next[X] = PR_7;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    fakePr.shows = [];
+    fakeStanding.next[X] = { kind: "none", previous: null };
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(prPane()!.dataset.kind).toBe("none");
+    expect(prPane()!.dataset.panel).toBe("");
+    expect(fakePr.shows).toEqual([null, X]);
+    fakeStanding.next[X] = PR_7;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 7 }]);
+  });
+
+  it("window focus refreshes the standing and the panel only while the PR view is on screen", async () => {
+    fakeStanding.next[X] = PR_7;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    const standing = fakeStanding.instances[0];
+    const before = standing.refreshes;
+    fakeTree.refreshes = 0;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(standing.refreshes).toBe(before + 1);
+    expect(fakePr.refreshes).toBe(1);
+    // The tree is not refreshed by it (it has no instance).
+    expect(fakeTree.refreshes).toBe(0);
+    // On the tree view: the PR's are gone, focus refreshes the tree only.
+    treeButton().click();
+    await settle();
+    await vi.waitFor(() => expect(treePane()).not.toBeNull(), { timeout: 3000 });
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(fakePr.refreshes).toBe(1);
+    expect(fakeTree.refreshes).toBe(1);
+  });
+
+  it("open-integration switches the task to Integration mode; close closes the pane", async () => {
+    await selectX();
+    await openPr();
+    container.querySelector<HTMLElement>(".prp-stub__integration")!.click();
+    await settle();
+    expect(radio("integration").getAttribute("aria-checked")).toBe("true");
+    // The pane stays beside Integration.
+    expect(prPane()).not.toBeNull();
+    container.querySelector<HTMLElement>(".prp-stub__close")!.click();
+    await settle();
+    expect(prPane()).toBeNull();
+    expect(paneView(X)).toBeNull();
+    expect(live()).toEqual([]);
+  });
+
+  it("open-commit switches to the tree view and asks it to open that commit, once loaded", async () => {
+    await selectX();
+    await openPr();
+    container.querySelector<HTMLElement>(".prp-stub__commit")!.click();
+    await settle();
+    await vi.waitFor(() => expect(treePane()).not.toBeNull(), { timeout: 3000 });
+    expect(paneView(X)).toBe("tree");
+    expect(prPane()).toBeNull();
+    expect(fakeTree.live).toEqual({ path: X });
+    await vi.waitFor(() => expect(fakeTree.props!.commitRequest).toMatchObject({ hash: "c0ffee" }), { timeout: 3000 });
+    expect(treeButton().getAttribute("aria-pressed")).toBe("true");
+    // Leaving the tree drops the request: reopening it shows the graph.
+    treeButton().click();
+    await settle();
+    treeButton().click();
+    await settle();
+    await vi.waitFor(() => expect(treePane()).not.toBeNull(), { timeout: 3000 });
+    expect(fakeTree.props!.commitRequest).toBeNull();
+  });
+
+  it("retry refreshes the standing, and reopens the PR after a failed open", async () => {
+    fakeStanding.next[X] = PR_7;
+    fakePr.failNext = true;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(fakePr.props!.error).toBe("boom"), { timeout: 3000 });
+    const standing = fakeStanding.instances[0];
+    const before = standing.refreshes;
+    container.querySelector<HTMLElement>(".prp-stub__retry")!.click();
+    await settle();
+    expect(standing.refreshes).toBe(before + 1);
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 7 }]);
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    // With the PR open, retry revalidates the panel instead.
+    container.querySelector<HTMLElement>(".prp-stub__retry")!.click();
+    await settle();
+    expect(fakePr.opens.length).toBe(2);
+    expect(fakePr.refreshes).toBe(1);
+  });
+});

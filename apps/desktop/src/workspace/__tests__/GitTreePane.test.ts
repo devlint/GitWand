@@ -117,6 +117,7 @@ let app: App | null = null;
 let host: HTMLElement;
 let repo: ReturnType<typeof fakeRepo>;
 const openError = ref<string | null>(null);
+const commitRequest = ref<{ hash: string } | null>(null);
 const onClose = vi.fn();
 const onOpenFiles = vi.fn();
 
@@ -132,7 +133,7 @@ async function mount() {
   host = document.createElement("div");
   document.body.appendChild(host);
   app = createApp({
-    render: () => h(GitTreePane, { repo: repo as never, cwd: CWD, openError: openError.value, onClose, "onOpen-files": onOpenFiles }),
+    render: () => h(GitTreePane, { repo: repo as never, cwd: CWD, openError: openError.value, commitRequest: commitRequest.value, onClose, "onOpen-files": onOpenFiles }),
   });
   app.mount(host);
   await settle();
@@ -145,6 +146,7 @@ const graphLayer = () => q(".ws-tree__graph")!;
 beforeEach(() => {
   repo = fakeRepo();
   openError.value = null;
+  commitRequest.value = null;
   onClose.mockReset();
   onOpenFiles.mockReset();
   stubs.graphEmit = stubs.combinedEmit = null;
@@ -186,6 +188,27 @@ describe("GitTreePane", () => {
     expect(q(".stub-diff")).toBeNull();
     expect(graphLayer().hasAttribute("inert")).toBe(false);
     expect(stubs.graphProps!.selectedHash).toBeNull();
+  });
+
+  it("a commit request (the PR view's commit link) opens that commit's diff, at mount and later", async () => {
+    commitRequest.value = { hash: "b".repeat(40) };
+    await mount();
+    expect(repo.selectCommit).toHaveBeenCalledWith("b".repeat(40));
+    expect(q(".stub-diff")!.dataset.hash).toBe("b".repeat(40));
+    // Back to the graph; a new request (even for the same commit) opens it again.
+    q(`button[aria-label="${tw("tree.backToGraph")}"]`)!.click();
+    await settle();
+    expect(q(".stub-diff")).toBeNull();
+    commitRequest.value = { hash: "b".repeat(40) };
+    await settle();
+    expect(repo.selectCommit).toHaveBeenCalledTimes(2);
+    expect(q(".stub-diff")!.dataset.hash).toBe("b".repeat(40));
+    // A commit outside the loaded log still opens its diff by hash, without the log's details.
+    commitRequest.value = { hash: "c".repeat(40) };
+    await settle();
+    expect(repo.selectCommit).toHaveBeenLastCalledWith("c".repeat(40));
+    expect(q(".stub-diff")!.dataset.hash).toBe("c".repeat(40));
+    expect(stubs.diffProps!.commitInfo).toBeNull();
   });
 
   it("open-combined shows the combined diff, ✕ returns", async () => {
