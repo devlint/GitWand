@@ -11,6 +11,7 @@ import { ref, computed, inject } from "vue";
 import type { PrReviewComment } from "../utils/backend";
 import { renderMarkdown, onMarkdownLinkClick } from "../composables/useSafeHtml";
 import { PR_REMOTE_IMAGES_KEY } from "../composables/useRemoteImages";
+import { PR_PANE_KEY } from "../composables/usePrPane";
 import { PR_ATTACHMENTS_KEY } from "../composables/usePrAttachments";
 import { useI18n } from "../composables/useI18n";
 import { formatRelativeAge } from "../utils/relativeTime";
@@ -110,6 +111,9 @@ const suggLabel = computed(() => t("pr.comment.suggestionLabel"));
 // every component re-render for every comment in the thread.
 // Remote images follow the "Show images" choice of the PR detail view that
 // renders this thread (withheld when there is none).
+// In the workspace pane the PR view cannot write the repository's worktree
+// (applying a suggestion edits a file there): the button is not offered.
+const inPane = inject(PR_PANE_KEY, false);
 const prImagesShown = inject(PR_REMOTE_IMAGES_KEY, null);
 // Signed URLs of GitHub attachments, from the same PR detail view (#302).
 const resolveImage = inject(PR_ATTACHMENTS_KEY, null);
@@ -195,7 +199,7 @@ function timeAgo(dateStr: string): string {
       />
 
       <!-- Apply suggestion button -->
-      <div v-if="hasSuggestion(comment) && editingId !== comment.id" class="pct-suggestion-actions">
+      <div v-if="!inPane && hasSuggestion(comment) && editingId !== comment.id" class="pct-suggestion-actions">
         <button class="pct-apply-btn" @click="applySuggestion(comment)">
           {{ t('pr.comment.applySuggestion') }}
         </button>

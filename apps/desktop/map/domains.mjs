@@ -445,6 +445,8 @@ export const DOMAINS = {
       // The background PR-activity poll and its notifications, shared by App.vue and the workspace.
       "composables/usePrActivityNotifications.ts",
       "composables/usePrAttachments.ts",
+      // Provided by PrDetailView in the workspace pane so its comment threads hide Apply suggestion; lazy chunk only.
+      "composables/usePrPane.ts",
       "composables/usePrCache.ts",
       "composables/usePrDescription.ts",
       "composables/usePrHunkCritique.ts",

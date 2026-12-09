@@ -15,6 +15,7 @@ import { originalImageUrl, proxyImageUrl } from "../utils/imageProxy";
 import { computed, inject, nextTick, provide, ref, onMounted, onUnmounted, watch } from "vue";
 import { PR_PANEL_KEY, isMergeConflict, type PrPanelState } from "../composables/usePrPanel";
 import { renderMarkdown, onMarkdownLinkClick, hasBlockedRemoteImages } from "../composables/useSafeHtml";
+import { PR_PANE_KEY } from "../composables/usePrPane";
 import { PR_REMOTE_IMAGES_KEY, commentsWithheldImages } from "../composables/useRemoteImages";
 import { PR_ATTACHMENTS_KEY, usePrAttachments } from "../composables/usePrAttachments";
 import RemoteImagesNotice from "./RemoteImagesNotice.vue";
@@ -40,6 +41,14 @@ import { getAiExtraContext } from "../composables/useAiExtraContext";
 import { nestReplies, type CommentWithReplies } from "../utils/prCommentThreads";
 
 const { t } = useI18n();
+
+const props = defineProps<{
+  /** Shown in the workspace's split pane: the actions that write the
+   *  repository's worktree or change the PR's state (checkout, mark as ready,
+   *  merge, auto-merge, apply suggestion) are not offered. Absent in v3. */
+  pane?: boolean;
+}>();
+provide(PR_PANE_KEY, props.pane === true);
 
 const emit = defineEmits<{
   (e: "refresh"): void;
@@ -672,7 +681,7 @@ function submitRequestReviewers() {
        signed URL) fetches signed URLs: `error` does not bubble, hence capture. -->
   <div class="pdv-root" @error.capture="attachments.onImageError">
     <!-- Merge dialog -->
-    <div v-if="p.mergingPr.value" class="pdv-merge-dialog">
+    <div v-if="!pane && p.mergingPr.value" class="pdv-merge-dialog">
       <p class="pdv-merge-prompt">
         {{ t('pr.detail.mergePromptPrefix') }}
         <strong>#{{ p.mergingPr.value.number }}</strong>
@@ -806,14 +815,14 @@ function submitRequestReviewers() {
                 </svg>
                 <span>{{ p.forgeLabel.value }}</span>
               </button>
-              <button class="pdv-btn" @click="p.checkoutPr(p.selectedPr.value!)">
+              <button v-if="!pane" class="pdv-btn" @click="p.checkoutPr(p.selectedPr.value!)">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M3 8h10M8 3l5 5-5 5" />
                 </svg>
                 <span>{{ t('pr.detail.checkout') }}</span>
               </button>
               <button
-                v-if="isOpenPr && p.prDetail.value?.draft"
+                v-if="!pane && isOpenPr && p.prDetail.value?.draft"
                 class="pdv-btn pdv-btn--accent"
                 @click="p.convertDraftToReady(p.selectedPr.value!)"
               >
@@ -823,7 +832,7 @@ function submitRequestReviewers() {
                 <span>{{ t('pr.detail.markAsReady') }}</span>
               </button>
               <button
-                v-if="isOpenPr"
+                v-if="!pane && isOpenPr"
                 class="pdv-btn pdv-btn--primary"
                 :disabled="p.mergeBlocked.value"
                 :title="p.mergeBlocked.value ? p.mergeBlockedReason.value : undefined"
@@ -839,7 +848,7 @@ function submitRequestReviewers() {
                 <span>{{ t('pr.detail.merge') }}</span>
               </button>
               <button
-                v-if="isOpenPr && p.autoMergeOffer.value.kind === 'arm'"
+                v-if="!pane && isOpenPr && p.autoMergeOffer.value.kind === 'arm'"
                 class="pdv-btn"
                 @click="p.armAutoMerge()"
               >
@@ -849,7 +858,7 @@ function submitRequestReviewers() {
                 </svg>
                 <span>{{ t('pr.detail.autoMergeArm') }}</span>
               </button>
-              <span v-else-if="isOpenPr && p.autoMergeOffer.value.kind === 'disarm'" class="pdv-automerge-armed">
+              <span v-else-if="!pane && isOpenPr && p.autoMergeOffer.value.kind === 'disarm'" class="pdv-automerge-armed">
                 <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="8" cy="8" r="6" />
                   <path d="M8 4.5V8l2.6 1.6" />
@@ -862,7 +871,7 @@ function submitRequestReviewers() {
             </div>
             <!-- Under the buttons, not beside them: the reason can be long. -->
             <p
-              v-if="isOpenPr && p.autoMergeOffer.value.kind === 'explain'"
+              v-if="!pane && isOpenPr && p.autoMergeOffer.value.kind === 'explain'"
               class="pdv-automerge-unavailable"
               :title="autoMergeExplainReason || undefined"
             >
