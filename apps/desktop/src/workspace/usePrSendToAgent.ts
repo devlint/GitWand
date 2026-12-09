@@ -84,6 +84,9 @@ export function createPrSendToAgent(o: PrSendOptions): {
       o.sessions.setActive(path, tab.id);
       await nextTick();
       ok = (await o.surface(path)?.pasteText(tab.id, text)) ?? false;
+    } catch {
+      // A throw (mode switch, paste) is a failed paste, not an unhandled rejection.
+      ok = false;
     } finally {
       inFlight = false;
     }

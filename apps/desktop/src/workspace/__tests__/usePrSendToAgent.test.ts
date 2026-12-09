@@ -171,6 +171,58 @@ describe("createPrSendToAgent", () => {
     expect(h.active.value).toBe(1);
   });
 
+  it("a paste failing after the PR view moved to another task sets no failure line", async () => {
+    const h = setup([tab(1)]);
+    let release: (v: boolean) => void = () => {};
+    h.paste.mockImplementationOnce(() => new Promise<boolean>((r) => (release = r)));
+    h.s.api.send(COMMENTS, null);
+    await vi.waitFor(() => expect(h.paste).toHaveBeenCalledTimes(1));
+    h.path.value = "/other";
+    await nextTick();
+    release(false);
+    await nextTick();
+    await nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.s.error.value).toBeNull();
+  });
+
+  it("setMode or pasteText throwing: the failure line, no unhandled rejection, the next send goes", async () => {
+    const h = setup([tab(1)]);
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      h.paste.mockImplementationOnce(async () => {
+        throw new Error("boom");
+      });
+      h.s.api.send(COMMENTS, null);
+      await vi.waitFor(() => expect(h.s.error.value).toBe("Could not paste into the agent's terminal"));
+      h.s.api.send(COMMENTS, null);
+      await vi.waitFor(() => expect(h.paste).toHaveBeenCalledTimes(2));
+      expect(h.s.error.value).toBeNull();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+    // setMode throwing: the same.
+    const g = setup([tab(1)]);
+    const s2 = createPrSendToAgent({
+      sessions: { tabsFor: () => g.list, activeTabId: () => 1, setActive: () => {} },
+      taskPaths: () => [P],
+      path: () => P,
+      prNumber: () => 14,
+      branch: () => "task/fix",
+      setMode: () => {
+        throw new Error("mode");
+      },
+      surface: () => ({ pasteText: g.paste }),
+    });
+    s2.api.send(COMMENTS, null);
+    await vi.waitFor(() => expect(s2.error.value).toBe("Could not paste into the agent's terminal"));
+    expect(g.paste).not.toHaveBeenCalled();
+    s2.stop();
+  });
+
   it("another task's PR view clears the failure line", async () => {
     const h = setup([tab(1)]);
     h.result.value = false;
