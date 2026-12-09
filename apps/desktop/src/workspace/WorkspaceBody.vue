@@ -4,7 +4,7 @@
  * selected task's Session mode in the centre, and the dialogs around them.
  * Mounted by `WorkspaceShell.vue`, which only guards its start.
  */
-import { computed, defineAsyncComponent, effectScope, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch, type EffectScope } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import GitWandIllustration from "../components/GitWandIllustration.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
@@ -84,7 +84,7 @@ import { agentStateOf } from "./integrationRefusal";
 import { useWorkspaceMenu } from "./workspaceMenu";
 import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
-import type { RailAction, RailState, RailView } from "./toolRail";
+import { RAIL_VIEWS, type RailAction, type RailState, type RailView } from "./toolRail";
 import { forgetPaneViewsExcept, paneView, setPaneView, togglePaneView } from "./usePaneView";
 import { TREE_PANE_MIN, TREE_TASK_MIN, treePaneWidth, useTreePaneWidth } from "./useTreePaneWidth";
 import { useTreePaneRepo } from "./useTreePaneRepo";
@@ -645,16 +645,15 @@ type PrPaneStanding = ReturnType<typeof usePrPaneStanding>;
 /**
  * One standing per shown PR task, created when its PR view opens and stopped
  * when it leaves: another task's view never starts from the previous one's
- * standing (whose PR number would be opened on the wrong worktree).
+ * standing (whose PR number would be opened on the wrong worktree). `stop()`
+ * ends every effect it has (its watches, its signal and visibility listeners).
  */
-const prStanding = shallowRef<{ path: string; standing: PrPaneStanding; scope: EffectScope } | null>(null);
-/** `path\nnumber` of the PR last opened for the shown PR task. */
-let prOpened: string | null = null;
+const prStanding = shallowRef<{ path: string; standing: PrPaneStanding } | null>(null);
+/** The PR open in the panel of the shown PR task, or null. */
+let prOpened: number | null = null;
 function stopPrStanding(): void {
-  const old = prStanding.value;
+  prStanding.value?.standing.stop();
   prStanding.value = null;
-  old?.standing.stop();
-  old?.scope.stop();
 }
 watch(
   prPanePath,
@@ -663,13 +662,10 @@ watch(
     if (prStanding.value?.path === path) return;
     stopPrStanding();
     prOpened = null;
-    if (path === null) return;
-    // Detached: lives until the path changes, not with the watcher's run.
-    const scope = effectScope(true);
-    const standing = scope.run(() =>
-      usePrPaneStanding({ taskPath: () => path, repoPath: () => taskRepoOf(path), branch: () => taskBranchOf(path), shown: prShown }),
-    )!;
-    prStanding.value = { path, standing, scope };
+    if (path !== null) {
+      const standing = usePrPaneStanding({ taskPath: () => path, repoPath: () => taskRepoOf(path), branch: () => taskBranchOf(path), shown: prShown });
+      prStanding.value = { path, standing };
+    }
   },
   { immediate: true },
 );
@@ -680,52 +676,46 @@ watch(
  */
 watch(
   () => {
-    const e = prStanding.value;
-    const st = e?.standing.standing.value;
-    if (!e || !st || st.kind === "loading") return null;
-    return st.kind === "pr" ? { path: e.path, key: `${e.path}\n${st.number}`, number: st.number } : { path: e.path, key: null, number: 0 };
+    const st = prStanding.value?.standing.standing.value;
+    return !st || st.kind === "loading" ? null : st.kind === "pr" ? st.number : "none";
   },
   (found) => {
-    if (found === null || found.key === prOpened) return;
-    if (found.key === null) {
+    if (found === null || found === prOpened) return;
+    if (found === "none") {
+      if (prOpened === null) return;
       prOpened = null;
       prRepo.show(null);
-      prRepo.show(found.path);
+      prRepo.show(prPanePath.value);
       return;
     }
-    prOpened = found.key;
-    void prRepo.open(found.number);
+    prOpened = found;
+    void prRepo.open(found);
   },
 );
-/** Window focus, Retry, `refresh` from the view: the standing (an agent's
- *  `git switch` is followed) and the open PR's detail, only while on screen.
- *  After a failed open, Retry opens the PR again. */
-function refreshPrPane(reopen = false): void {
+/**
+ * Window focus, Retry, `refresh` from the view, only while the PR view is on
+ * screen: the standing (an agent's `git switch` is followed; focus is its
+ * owner's, see usePrPaneStanding) and the open PR's detail. After a failed
+ * open, the standing first, then its PR opened again (a new number is opened
+ * by the watch above, so no detail is read for a number already gone).
+ */
+async function refreshPrPane(): Promise<void> {
   const e = prStanding.value;
   if (!e || !prShown.value) return;
-  void e.standing.refresh();
+  if (prRepo.error.value === null) {
+    await Promise.all([e.standing.refresh(), prRepo.refresh()]);
+    return;
+  }
+  await e.standing.refresh();
+  await nextTick(); // the watch above has seen the new standing
   const st = e.standing.standing.value;
-  if (reopen && prRepo.error.value !== null && st.kind === "pr") void prRepo.open(st.number);
-  else void prRepo.refresh();
+  if (prStanding.value === e && prShown.value && prRepo.error.value !== null && st.kind === "pr") void prRepo.open(st.number);
 }
 // Integration's push / PR / Ready / merge: the standing hears it itself; the
 // open PR's detail is revalidated here (a new PR is opened by the watch above).
 const offPrChanged = onPrChanged((taskPath) => {
   if (taskPath === prStanding.value?.path && prShown.value) void prRepo.refresh();
 });
-/** The PR view's commit link: the tree on that commit's diff. */
-const treeCommit = shallowRef<{ path: string; hash: string } | null>(null);
-watch(treePanePath, () => (treeCommit.value = null));
-async function openCommitInTree(hash: string): Promise<void> {
-  const path = panePath.value;
-  if (path === null) return;
-  setPaneView(path, "tree");
-  await nextTick();
-  // The tree's instance, shown by the watch above: wait for its first load.
-  await paneRepo.show(path);
-  if (treePanePath.value !== path || !paneRepo.repo.value) return;
-  treeCommit.value = { path, hash };
-}
 useResizeObserver(centreEl, () => {
   const c = centreEl.value;
   if (c) splitWidth.value = paneShown.value ? c.clientWidth + paneWidth.value : Math.max(0, c.clientWidth - PANE_RESIZER_PX);
@@ -769,15 +759,17 @@ function onRailView(view: RailView): void {
   if (view === "tree") togglePane();
   else togglePrView();
 }
-/** The pane's ✕: closed; focus held in it goes back to the rail's toggle. */
+/** The pane's ✕: closed; focus held in it goes back to the rail's button of the view it showed. */
 async function closePane(): Promise<void> {
   const path = panePath.value;
-  if (path === null) return;
+  const view = paneViewShown.value;
+  if (path === null || view === null) return;
   const hadFocus = document.activeElement instanceof Node && document.querySelector(".ws-tree-pane")?.contains(document.activeElement);
   setPaneView(path, null);
   if (!hadFocus) return;
   await nextTick();
-  document.querySelector<HTMLElement>('.ws-body__rail button[aria-pressed]')?.focus();
+  // The rail's view buttons come first, in RAIL_VIEWS order.
+  document.querySelectorAll<HTMLElement>(".ws-body__rail button[aria-pressed]")[RAIL_VIEWS.indexOf(view)]?.focus();
 }
 
 // ─── Selection: what is on screen, what is watched ───────────────────
@@ -839,7 +831,7 @@ sessions.setMutationHandler((scope) => {
 const onWindowFocus = () => {
   void tasks.refreshAll();
   refreshPane({ kind: "focus" });
-  refreshPrPane();
+  void refreshPrPane();
 };
 
 /**
@@ -1773,7 +1765,8 @@ async function backToClassic() {
       />
     </main>
     <!-- The selected task's Git Tree or pull request, between the centre and the rail (lazy: mounted while open). -->
-    <template v-if="paneShown && panePath !== null && ((paneViewShown === 'tree' && paneRepo.repo.value) || (paneViewShown === 'pr' && prStanding))">
+    <!-- One view's instance at a time: the tree's repository only on the tree view, the PR standing only on the PR view. -->
+    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding)">
       <div
         class="ws-resizer ws-tree-resizer"
         role="separator"
@@ -1787,13 +1780,12 @@ async function backToClassic() {
         @keydown="(e: KeyboardEvent) => treeWidth.onSeparatorKey(e, splitWidth)"
       />
       <GitTreePane
-        v-if="paneViewShown === 'tree' && paneRepo.repo.value"
+        v-if="paneRepo.repo.value"
         :key="panePath"
         class="ws-tree-pane"
         :repo="paneRepo.repo.value"
         :cwd="panePath"
         :open-error="paneRepo.openError.value"
-        :commit-request="treeCommit?.path === panePath ? treeCommit : null"
         @close="closePane"
         @open-files="setMode(panePath, 'files')"
       />
@@ -1806,8 +1798,7 @@ async function backToClassic() {
         :error="prRepo.error.value"
         @close="closePane"
         @open-integration="setMode(panePath, 'integration')"
-        @retry="refreshPrPane(true)"
-        @open-commit="openCommitInTree"
+        @retry="refreshPrPane"
       />
     </template>
     <ToolRail

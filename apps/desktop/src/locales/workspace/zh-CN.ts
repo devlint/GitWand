@@ -404,7 +404,7 @@ const dict: Record<WorkspaceKey, string> = {
   "pr.githubOnly": "任务的拉取请求仅在 GitHub 上读取。",
   "pr.loadError": "无法读取拉取请求：{0}",
   "pr.retry": "重试",
-  "tree.resize": "调整 Git 树图宽度",
+  "tree.resize": "调整侧边面板宽度",
   "tree.backToGraph": "返回树图",
   "tree.loadError": "无法读取 Git 树图：{0}",
   "tree.commitError": "无法读取此提交的差异：{0}",

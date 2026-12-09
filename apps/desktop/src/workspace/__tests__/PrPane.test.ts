@@ -57,7 +57,6 @@ let host: HTMLElement;
 const onClose = vi.fn();
 const onOpenIntegration = vi.fn();
 const onRetry = vi.fn();
-const onOpenCommit = vi.fn();
 
 async function settle() {
   for (let i = 0; i < 3; i++) {
@@ -75,7 +74,7 @@ async function mount(state: { standing: PrStanding; panel: unknown; error: strin
         standing: state.standing,
         panel: state.panel as never,
         error: state.error,
-        onClose, "onOpen-integration": onOpenIntegration, onRetry, "onOpen-commit": onOpenCommit,
+        onClose, "onOpen-integration": onOpenIntegration, onRetry,
       }),
   });
   app.mount(host);
@@ -143,10 +142,8 @@ describe("PrPane", () => {
     expect(host.textContent).not.toContain(tw("pr.loading"));
   });
 
-  it("maps navigate-commit to open-commit and refresh to retry", async () => {
+  it("maps refresh to retry", async () => {
     await mount({ standing: PR_STANDING, panel: fakePanel(), error: null });
-    stubs.emit!("navigate-commit", "abc");
-    expect(onOpenCommit).toHaveBeenCalledWith("abc");
     stubs.emit!("refresh");
     expect(onRetry).toHaveBeenCalledTimes(1);
     stubs.emit!("open-help");

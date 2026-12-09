@@ -3,7 +3,7 @@
  * The pull request view of the split pane in the shell (v4, slice 14): the
  * rail's PR button, the tree ↔ PR switch (one pane, one separator, the view
  * left disposed), a task switch, Integration's signal while the view shows
- * "no PR yet", window focus, and the view's events. The harness is
+ * "no PR yet", window focus, the tree's own refresh triggers, and the view's events. The harness is
  * `workspaceShellHarness.ts`; the module mocks come from `workspaceShellMocks.ts`.
  *
  * Stand-ins: `useTreePaneRepo` and `GitTreePane.vue` (as WorkspaceTreePane.test.ts),
@@ -20,7 +20,7 @@ const fakeTree = vi.hoisted(() => ({
   shows: [] as (string | null)[],
   refreshes: 0,
   live: null as null | { path: string },
-  props: null as null | { cwd: string; commitRequest?: { hash: string } | null },
+  props: null as null | { cwd: string },
 }));
 
 const fakeStanding = vi.hoisted(() => ({
@@ -79,7 +79,6 @@ vi.mock("../GitTreePane.vue", async () => {
         repo: { type: Object, required: true },
         cwd: { type: String, required: true },
         openError: { type: String, default: null },
-        commitRequest: { type: Object, default: null },
       },
       emits: ["close", "open-files"],
       setup(props) {
@@ -157,7 +156,7 @@ vi.mock("../PrPane.vue", async () => {
     __esModule: true,
     default: defineComponent({
       props: { standing: { type: Object, required: true }, panel: { type: Object, default: null }, error: { type: String, default: null } },
-      emits: ["close", "open-integration", "retry", "open-commit"],
+      emits: ["close", "open-integration", "retry"],
       setup(props, { emit }) {
         fakePr.props = props as never;
         return () =>
@@ -169,7 +168,6 @@ vi.mock("../PrPane.vue", async () => {
             h("button", { class: "prp-stub__close", onClick: () => emit("close") }),
             h("button", { class: "prp-stub__integration", onClick: () => emit("open-integration") }),
             h("button", { class: "prp-stub__retry", onClick: () => emit("retry") }),
-            h("button", { class: "prp-stub__commit", onClick: () => emit("open-commit", "c0ffee") }),
           ]);
       },
     }),
@@ -177,6 +175,9 @@ vi.mock("../PrPane.vue", async () => {
 });
 
 import { X, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
+import { watchRepoStart } from "../../utils/backend";
+import { useTerminalSessions } from "../../composables/useTerminalSessions";
+import { TREE_OUTPUT_DEBOUNCE_MS } from "../treePaneRefresh";
 import { useTasks } from "../useTasks";
 import { __resetPaneViewsForTests, paneView, setPaneView } from "../usePaneView";
 import { resetTreePaneWidthForTests } from "../useTreePaneWidth";
@@ -391,26 +392,6 @@ describe("WorkspaceShell — pull request pane", () => {
     expect(live()).toEqual([]);
   });
 
-  it("open-commit switches to the tree view and asks it to open that commit, once loaded", async () => {
-    await selectX();
-    await openPr();
-    container.querySelector<HTMLElement>(".prp-stub__commit")!.click();
-    await settle();
-    await vi.waitFor(() => expect(treePane()).not.toBeNull(), { timeout: 3000 });
-    expect(paneView(X)).toBe("tree");
-    expect(prPane()).toBeNull();
-    expect(fakeTree.live).toEqual({ path: X });
-    await vi.waitFor(() => expect(fakeTree.props!.commitRequest).toMatchObject({ hash: "c0ffee" }), { timeout: 3000 });
-    expect(treeButton().getAttribute("aria-pressed")).toBe("true");
-    // Leaving the tree drops the request: reopening it shows the graph.
-    treeButton().click();
-    await settle();
-    treeButton().click();
-    await settle();
-    await vi.waitFor(() => expect(treePane()).not.toBeNull(), { timeout: 3000 });
-    expect(fakeTree.props!.commitRequest).toBeNull();
-  });
-
   it("retry refreshes the standing, and reopens the PR after a failed open", async () => {
     fakeStanding.next[X] = PR_7;
     fakePr.failNext = true;
@@ -429,5 +410,66 @@ describe("WorkspaceShell — pull request pane", () => {
     await settle();
     expect(fakePr.opens.length).toBe(2);
     expect(fakePr.refreshes).toBe(1);
+  });
+
+  it("the PR view's ✕ gives the focus it held back to the PR button", async () => {
+    await selectX();
+    await openPr();
+    const close = container.querySelector<HTMLElement>(".prp-stub__close")!;
+    close.focus();
+    close.click();
+    await settle();
+    expect(prPane()).toBeNull();
+    expect(document.activeElement).toBe(prButton());
+  });
+
+  it("refs-watcher events and terminal output refresh neither the PR panel nor the standing", async () => {
+    fakeStanding.next[X] = PR_7;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+    const standing = fakeStanding.instances[0];
+    const before = standing.refreshes;
+    await vi.waitFor(() => expect(vi.mocked(watchRepoStart).mock.calls.length).toBeGreaterThan(0), { timeout: 3000 });
+    const dispatch = last(vi.mocked(watchRepoStart).mock.calls)[1] as (ev: unknown) => void;
+    dispatch({ kinds: ["refs"], paths: [], truncated: false });
+    dispatch({ kinds: ["head"], paths: [], truncated: false });
+    const sessions = useTerminalSessions();
+    vi.useFakeTimers();
+    try {
+      sessions.notifyOutput(X);
+      vi.advanceTimersByTime(800 + TREE_OUTPUT_DEBOUNCE_MS * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
+    expect(standing.refreshes).toBe(before);
+    expect(fakePr.refreshes).toBe(0);
+    expect(fakePr.opens.length).toBe(1);
+  });
+
+  it("window focus after a failed open opens the PR again", async () => {
+    fakeStanding.next[X] = PR_7;
+    fakePr.failNext = true;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(fakePr.props!.error).toBe("boom"), { timeout: 3000 });
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 7 }]);
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("7"), { timeout: 3000 });
+  });
+
+  it("Retry after a failed open waits for the standing: a PR now another number is opened once, the old one not again", async () => {
+    fakeStanding.next[X] = PR_7;
+    fakePr.failNext = true;
+    await selectX();
+    await openPr();
+    await vi.waitFor(() => expect(fakePr.props!.error).toBe("boom"), { timeout: 3000 });
+    fakeStanding.next[X] = { ...PR_7, number: 8 };
+    container.querySelector<HTMLElement>(".prp-stub__retry")!.click();
+    await settle();
+    expect(fakePr.opens).toEqual([{ path: X, number: 7 }, { path: X, number: 8 }]);
+    await vi.waitFor(() => expect(prPane()!.dataset.panel).toBe("8"), { timeout: 3000 });
   });
 });

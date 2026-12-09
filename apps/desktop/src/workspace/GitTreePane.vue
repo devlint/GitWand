@@ -12,8 +12,7 @@
  * more pages. Esc in the pane closes the diff on top, as ✕ does. The WIP row
  * hands over to the task's Files mode (`open-files`). A read that failed
  * (`openError`, the open only) shows as a line under the header; a commit
- * whose diff could not be read says so in its layer (`commitError`). A
- * `commitRequest` (the PR view's commit link) opens that commit's diff.
+ * whose diff could not be read says so in its layer (`commitError`).
  *
  * Props v3's App passes from App-level features are left out (fork point,
  * worktree / AI-task branches, branch PRs, pinned branches, submodule
@@ -40,8 +39,6 @@ const props = defineProps<{
   cwd: string;
   /** Why the worktree could not be opened (`useTreePaneRepo().openError`); null: it opened. */
   openError?: string | null;
-  /** A commit to open over the graph (the PR view's commit link); a new object opens it again. */
-  commitRequest?: { hash: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -147,15 +144,6 @@ watch(
     shownCommit.value = null;
     closeCombined();
   },
-);
-// The PR view asked for a commit: its diff, as a click in the graph opens it
-// (by hash: a commit outside the loaded log opens too, without the log's details).
-watch(
-  () => props.commitRequest,
-  (r) => {
-    if (r) openCommit(r.hash);
-  },
-  { immediate: true },
 );
 onBeforeUnmount(closeCombined);
 </script>

@@ -40,7 +40,6 @@ const emit = defineEmits<{
   close: [];
   "open-integration": [];
   retry: [];
-  "open-commit": [hash: string];
 }>();
 
 /** Provides the panel the wrapper is given to the view under it. */
@@ -101,7 +100,7 @@ watch(
     </div>
     <div v-else-if="standing.kind === 'pr' && panel" class="ws-pr__body">
       <PanelProvider :key="panelKey(panel)" :panel="panel">
-        <PrDetailView pane @refresh="emit('retry')" @navigate-commit="emit('open-commit', $event)" @open-help="() => {}" />
+        <PrDetailView pane @refresh="emit('retry')" @open-help="() => {}" />
       </PanelProvider>
     </div>
     <div v-else class="ws-pr__state">

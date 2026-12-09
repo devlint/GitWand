@@ -404,7 +404,7 @@ const dict: Record<WorkspaceKey, string> = {
   "pr.githubOnly": "A pull request da tarefa só é lida no GitHub.",
   "pr.loadError": "Não foi possível ler a pull request: {0}",
   "pr.retry": "Tentar novamente",
-  "tree.resize": "Redimensionar a árvore Git",
+  "tree.resize": "Redimensionar o painel lateral",
   "tree.backToGraph": "Voltar ao grafo",
   "tree.loadError": "Não foi possível ler a árvore Git: {0}",
   "tree.commitError": "Não foi possível ler o diff deste commit: {0}",

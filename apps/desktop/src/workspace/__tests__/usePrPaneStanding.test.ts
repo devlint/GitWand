@@ -81,6 +81,36 @@ describe("usePrPaneStanding", () => {
     p.stop();
   });
 
+  it("window focus is its owner's (WorkspaceBody calls refresh): one lookup per focus, not two; a return to visible reads once", async () => {
+    const d = repo();
+    const { p, branchPr } = setup(d);
+    await flush();
+    expect(branchPr).toHaveBeenCalledTimes(1);
+    // The owner's focus handler, as WorkspaceBody installs it.
+    const owner = () => void p.refresh();
+    window.addEventListener("focus", owner);
+    try {
+      window.dispatchEvent(new Event("focus"));
+      await flush();
+      expect(branchPr).toHaveBeenCalledTimes(2);
+      // Back to visible (no focus event): the standing reads once by itself, the branch first.
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+      expect(branchPr).toHaveBeenCalledTimes(3);
+      // Focus and visibility together (an app switch): still one lookup.
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+      expect(branchPr).toHaveBeenCalledTimes(4);
+    } finally {
+      window.removeEventListener("focus", owner);
+      p.stop();
+    }
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flush();
+    expect(branchPr).toHaveBeenCalledTimes(4);
+  });
+
   it("looks up once when created shown", async () => {
     const d = repo();
     const { p, branchPr } = setup(d);

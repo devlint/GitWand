@@ -3,8 +3,13 @@
  * PR view, v4). Same lookup as Integration's (`createPrStanding`, same deps), but it reads
  * the task's HEAD and branch itself on every refresh: the agent may `git switch` under an
  * open view, and the view then follows the new branch's PR. Nothing is read while the view
- * is not shown (the standing's own timers and visibility listeners are gated on it), and
+ * is not shown (the standing's own timers are gated on it), and
  * `notifyPrChanged(taskPath)` from Integration refreshes it.
+ *
+ * Window focus is the owner's (WorkspaceBody calls `refresh()` on focus, with the panel's):
+ * the inner standing gets no events of its own, so one focus is one lookup. A return to
+ * visible (which restarts the inner timers, stopped while hidden) is heard here, and reads
+ * the branch first like any refresh.
  */
 import { shallowRef, watch, type Ref, type ShallowRef } from "vue";
 import { getGitStatus, gitRemoteInfo, type GitStatus } from "../utils/backend";
@@ -24,6 +29,12 @@ export interface PrPaneReaders {
   headOid(cwd: string, branch: string): Promise<string | null>;
   published(cwd: string, status: GitStatus): Promise<boolean | null>;
 }
+
+/** The inner standing listens to nothing: focus and visibility are handled around it. */
+const NO_EVENTS: Pick<Window, "addEventListener" | "removeEventListener"> = {
+  addEventListener() {},
+  removeEventListener() {},
+};
 
 const REAL: PrPaneReaders = {
   isGithub: async (repoPath) => (await gitRemoteInfo(repoPath))?.provider === "github",
@@ -71,7 +82,7 @@ export function usePrPaneStanding(
       return () => clearTimeout(id);
     },
     hidden: () => document.hidden,
-    events: window,
+    events: NO_EVENTS,
   });
 
   /** Reads the task's branch, HEAD and publication; false when superseded or stopped. */
@@ -128,12 +139,17 @@ export function usePrPaneStanding(
   const unsubscribe = onPrChanged((taskPath) => {
     if (taskPath === o.taskPath()) void refresh();
   });
+  const onVisibility = () => {
+    if (!document.hidden) void refresh();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
 
   function stop(): void {
     stopped = true;
     generation++;
     unwatch();
     unsubscribe();
+    document.removeEventListener("visibilitychange", onVisibility);
     innerShown.value = false;
     inner.stop();
   }

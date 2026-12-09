@@ -411,7 +411,7 @@ const en = {
   "pr.githubOnly": "The task's pull request is read on GitHub only.",
   "pr.loadError": "The pull request could not be read: {0}",
   "pr.retry": "Retry",
-  "tree.resize": "Resize the Git Tree",
+  "tree.resize": "Resize the side pane",
   "tree.backToGraph": "Back to the graph",
   "tree.loadError": "The Git Tree could not be read: {0}",
   "tree.commitError": "This commit's diff could not be read: {0}",
