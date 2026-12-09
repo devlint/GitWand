@@ -21,6 +21,7 @@ import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
 import { tabMark } from "../../utils/agentStatus";
 import { tabStatusText } from "../../utils/workspaceStrings";
 import { startAgentStatus, applyTitleToTab, applyOscToTab } from "../../composables/useAgentStatus";
+import { waitFor } from "../../utils/waitFor";
 import AiSparkle from "../AiSparkle.vue";
 import AgentIcon from "../AgentIcon.vue";
 
@@ -126,6 +127,26 @@ async function pasteInto(tabId: number) {
   if (entry) entry.term.paste(text);
   else sendInput(tab, text);
 }
+
+/**
+ * Pastes `text` into a tab's terminal (bracketed paste honoured), never submits
+ * it and never writes to the PTY directly. Waits briefly for the terminal to be
+ * mounted; false when the tab is gone, dead, has no session, or never mounts.
+ */
+async function pasteText(tabId: number, text: string): Promise<boolean> {
+  const usable = () => {
+    const t = tabs.value.find((x) => x.id === tabId);
+    return !!t && t.alive && t.sessionId >= 0;
+  };
+  if (!usable()) return false;
+  const entry = await waitFor(() => terms.get(tabId), 2000);
+  if (!entry || !usable()) return false;
+  entry.term.paste(text);
+  entry.term.focus();
+  return true;
+}
+
+defineExpose({ pasteText });
 
 function onContextMenu(e: MouseEvent, tab: TerminalTab) {
   // Paste-on-right-click wins: paste straight into the PTY, no menu.
