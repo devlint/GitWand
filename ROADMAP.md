@@ -235,7 +235,7 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 **Twelfth to fourteenth slices — GitWand's identity and the v3 instruments in the workspace (planned, decided 2026-12-08)**: used beside the classic interface, the workspace has lost GitWand's identity ("you could be in any app") and the v3 instruments. Three slices, each usable alone:
 
 - **Twelfth — identity, tool rail, palette**: v3's logo, violet, shapes and density in the sidebar, the centre header, the mode bar (a segmented pill) and the empty states; a 44 px icon rail on the right edge whose six actions (Stash manager, Tags, Worktrees, Submodules, New issue, Release notes) open the v3 windows on the selected task's worktree; the command palette in the workspace, with icons (v3's too). The occasional actions stay in the palette, and the rail keeps them always visible. Removing a worktree from the worktree manager goes through the workspace's archive. Spec: `docs/superpowers/specs/2026-12-08-v4-workspace-identity-design.md`. _(done in the twelfth slice, below)_
-- **Thirteenth — the split pane with the Git Tree, read-only**: `CommitGraph` re-homed in a pane between the task and the rail, fed for the task's repository; a commit opens its diff in the pane.
+- **Thirteenth — the split pane with the Git Tree, read-only**: `CommitGraph` re-homed in a pane between the task and the rail, fed for the task's repository; a commit opens its diff in the pane. _(done in the thirteenth slice, below)_
 - **Fourteenth — PRs and the Dashboard in the pane**, then the Git Tree's context-menu actions (checkout, reset, edit, tag…), weighed against an agent working in the worktree.
 - What the first plan of this slice listed (checking the eleven slices against the mockups, one button system in the workspace, consistency across modes) is folded into the twelfth; the workspace already uses `.btn` almost everywhere.
 
@@ -252,6 +252,16 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 - **Left for later slices**: the thirteenth and fourteenth, above, unchanged; the classic palette's branch and commit rows are not in the workspace's.
 - **Follow-ups**: v3's selected repository tab (`RepoTabStrip`, the accent on accent-soft) is 3.6:1 in dark, under 4.5:1 — the workspace fix does not touch the shared tokens; the workspace palette's placeholder still mentions branches and commits, which it does not list (changing it needs a `SearchPalette` prop, a main-chunk change).
 - **Manual QA owed (twelfth slice)**: Tauri (packaged macOS): `⌘K` over a focused terminal in WKWebView, the notice's **Open** through `open_url`, the windows on a real worktree, a setup hook in the manager; Windows and Linux: `Ctrl+K`, the rail and the windows.
+
+**Thirteenth slice — the Git Tree in a split pane, read-only (2026-12-09, not published)**: the v3 Git Tree (`CommitGraph`) beside the selected task. Spec: `docs/superpowers/specs/2026-12-08-v4-git-tree-pane-design.md`; plan: `docs/superpowers/plans/2026-12-09-v4-git-tree-pane.md`.
+
+- **Pane**: toggled from the rail's upper "views" group and from the palette. One `useGitRepo` instance on the task's worktree, `readOnly`: no fetch on open, no classic monorepo scope, no force-push probe. The "current branch" filter is the default, with the existing filter available.
+- **Diffs**: one click on a commit opens its full diff in the pane, a multi-selection the combined diff; ✕ or `Esc` goes back to the graph at the same scroll. The WIP row leads to Files mode.
+- **Layout**: 45 % wide by default, 360 / 360 px minimums, one width for all tasks, a keyboard-operable separator. Open or closed per task, in memory, forgotten when the task is archived.
+- **Refresh**: on refs / HEAD events, on the task's terminal output (debounced) and when the window regains focus, never a fetch.
+- **Bundle**: main 1,021 KB unchanged (1,045,946 bytes, after trimming `useGitRepo`'s options inside the slice); total assets 5,253 KB, the budget raised from 5,239 KB by the maintainer (2026-12-09).
+- **Left for later slices**: the fourteenth, above; App-level graph props are left out (fork point, worktree and AI-task badges, branch PRs, pinned branches, submodule badges, hidden-commit count, WIP summary); a right-click over the graph can still show the webview's native context menu.
+- **Manual QA owed (thirteenth slice)**: Tauri (packaged macOS): the pane on a real worktree, the separator drag, the refresh while a real agent commits; Windows and Linux.
 
 **The environment**
 
