@@ -13,7 +13,7 @@
  * keeps, not what git answers.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick } from "vue";
+import { nextTick, watch } from "vue";
 
 vi.mock("../../utils/backend");
 vi.mock("../../utils/networkGuard", () => ({
@@ -273,6 +273,44 @@ describe("useTreePaneRepo", () => {
     expect(pane.repo.value!.folderPath.value).toBe(A);
     expect(pane.repo.value!.log.value.map((e) => e.hash)).toEqual(["a0", "a1", "a2"]);
     expect(gitFetch).not.toHaveBeenCalled();
+  });
+
+  it("a retry that fails again keeps the open error set, never passing through null", async () => {
+    vi.mocked(getGitStatus).mockRejectedValue(new Error("not a git repository"));
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    const seen: (string | null)[] = [];
+    const stop = watch(pane.openError, (v) => seen.push(v), { flush: "sync" });
+
+    await pane.refresh();
+    await settle();
+    await pane.refresh();
+    await settle();
+    stop();
+
+    expect(pane.openError.value).toContain("not a git repository");
+    expect(seen).not.toContain(null);
+  });
+
+  it("a refresh during the open returns the load in flight", async () => {
+    let answer: (v: any) => void = () => {};
+    vi.mocked(getGitLog).mockImplementation(() => new Promise((r) => { answer = r; }));
+    const pane = makePane();
+    const shown = pane.show(A);
+    await settle();
+    vi.mocked(getGitRefsFingerprint).mockClear();
+    vi.mocked(getGitStatus).mockClear();
+    let refreshed = false;
+    const refreshing = pane.refresh().then(() => { refreshed = true; });
+    await settle();
+    expect(refreshed).toBe(false);
+    expect(getGitStatus).not.toHaveBeenCalled();
+    expect(getGitRefsFingerprint).not.toHaveBeenCalled();
+
+    answer(entries("a", 2));
+    await Promise.all([shown, refreshing]);
+    expect(refreshed).toBe(true);
   });
 
   it("an error after a good open (a failed git show) is not an open failure: show of the same path keeps the instance", async () => {

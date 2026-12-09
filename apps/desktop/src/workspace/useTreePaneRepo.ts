@@ -35,12 +35,13 @@ export function useTreePaneRepo(): {
   let loading: Promise<void> | null = null;
   const openError = ref<string | null>(null);
 
-  function dispose() {
+  /** @param keepError A retry of the same path: the error line stays until the open succeeds. */
+  function dispose(keepError = false) {
     const old = repo.value;
     repo.value = null;
     shownPath = null;
     loading = null;
-    openError.value = null;
+    if (!keepError) openError.value = null;
     // closeRepo clears the folder: the instance's own guards (loadLog,
     // loadBranches compare the folder they started on) drop what is in flight.
     old?.closeRepo();
@@ -54,7 +55,7 @@ export function useTreePaneRepo(): {
       if (loading) return loading;
       if (openError.value === null) return Promise.resolve();
     }
-    dispose();
+    dispose(path !== null && path === shownPath && openError.value !== null);
     if (path === null) return Promise.resolve();
     // Detached: the instance lives until the next show, not with the caller's
     // component or scope.
@@ -77,10 +78,12 @@ export function useTreePaneRepo(): {
     await inst.openRepo(path, { fetch: false });
     if (repo.value !== inst) return;
     // openRepo clears the error, then keeps the status read's: the open failed.
+    // (Setting the same message again changes nothing: no new announcement.)
     if (inst.error.value) {
       openError.value = String(inst.error.value);
       return;
     }
+    openError.value = null;
     // openRepo without a fetch loads no log (v3 loads it after the fetch).
     // Forced, so it records the refs fingerprint it read: the next refresh
     // reloads the log only if a ref or a HEAD moved since.
@@ -90,6 +93,8 @@ export function useTreePaneRepo(): {
   async function refresh(): Promise<void> {
     const inst = repo.value;
     if (!inst) return;
+    // An open in flight (the first load, or a retry): that load is the refresh.
+    if (loading) return loading;
     // The worktree could not be opened: try the open again (as show of the
     // same path does), so a worktree readable again clears the error.
     if (openError.value !== null && shownPath !== null) return show(shownPath);
