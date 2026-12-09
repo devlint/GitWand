@@ -113,7 +113,7 @@ const suggLabel = computed(() => t("pr.comment.suggestionLabel"));
 // renders this thread (withheld when there is none).
 // In the workspace pane the PR view cannot write the repository's worktree
 // (applying a suggestion edits a file there): the button is not offered.
-const inPane = inject(PR_PANE_KEY, false);
+const inPane = inject(PR_PANE_KEY, ref(false));
 const prImagesShown = inject(PR_REMOTE_IMAGES_KEY, null);
 // Signed URLs of GitHub attachments, from the same PR detail view (#302).
 const resolveImage = inject(PR_ATTACHMENTS_KEY, null);

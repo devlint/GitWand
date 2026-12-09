@@ -6,6 +6,6 @@
  * applying one writes the file in the repository's own worktree, not the
  * task's. Imported only by lazy-chunk components, never by the main chunk.
  */
-import type { InjectionKey } from "vue";
+import type { InjectionKey, Ref } from "vue";
 
-export const PR_PANE_KEY: InjectionKey<boolean> = Symbol("prPane");
+export const PR_PANE_KEY: InjectionKey<Readonly<Ref<boolean>>> = Symbol("prPane");

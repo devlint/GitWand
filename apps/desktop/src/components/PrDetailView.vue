@@ -48,7 +48,7 @@ const props = defineProps<{
    *  merge, auto-merge, apply suggestion) are not offered. Absent in v3. */
   pane?: boolean;
 }>();
-provide(PR_PANE_KEY, props.pane === true);
+provide(PR_PANE_KEY, computed(() => props.pane === true));
 
 const emit = defineEmits<{
   (e: "refresh"): void;
