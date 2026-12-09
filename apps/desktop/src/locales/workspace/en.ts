@@ -420,6 +420,8 @@ const en = {
   "pr.send.noAgent": "Start an agent in this task",
   "pr.send.none": "No unresolved review comments",
   "pr.send.failed": "Could not paste into the agent's terminal",
+  "commit.send.one": "Send to agent",
+  "commit.send.all": "Send all to agent",
   "tree.resize": "Resize the side pane",
   "tree.backToGraph": "Back to the graph",
   "tree.loadError": "The Git Tree could not be read: {0}",

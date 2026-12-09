@@ -413,6 +413,8 @@ const dict: Record<WorkspaceKey, string> = {
   "pr.send.noAgent": "请在此任务中启动一个代理",
   "pr.send.none": "没有未解决的审查评论",
   "pr.send.failed": "无法粘贴到代理的终端",
+  "commit.send.one": "发送给代理",
+  "commit.send.all": "全部发送给代理",
   "tree.resize": "调整侧边面板宽度",
   "tree.backToGraph": "返回树图",
   "tree.loadError": "无法读取 Git 树图：{0}",

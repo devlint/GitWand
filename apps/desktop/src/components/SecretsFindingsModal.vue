@@ -3,15 +3,25 @@ import BaseModal from "./BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import type { SecretFinding, SecretSeverity } from "@gitwand/core";
 
-const props = defineProps<{
-  findings: SecretFinding[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    findings: SecretFinding[];
+    /** The workspace's "Send to agent" (v4): the buttons' labels, the reason they
+     *  are off (also their title) and the failure line, all translated by the
+     *  caller (the workspace's dictionaries stay out of the main chunk). Null
+     *  (v3): nothing of it is rendered. */
+    agentSend?: { one: string; all: string; reason: string | null; error: string } | null;
+  }>(),
+  { agentSend: null },
+);
 
 const emit = defineEmits<{
   (e: "dismiss", key: string): void;
   (e: "ignore", patternId: string): void;
   (e: "commit-anyway"): void;
   (e: "close"): void;
+  /** A finding's key (`findingKey`), or null for all of them. */
+  (e: "send-to-agent", key: string | null): void;
 }>();
 
 const { t } = useI18n();
@@ -40,6 +50,8 @@ function severityLabel(s: SecretSeverity): string {
     role="alertdialog"
     @close="emit('close')"
   >
+    <p v-if="props.agentSend?.error" class="sfm-send-error" role="alert">{{ props.agentSend.error }}</p>
+
     <div v-if="props.findings.length === 0" class="sfm-empty">{{ t('secrets.findingsEmpty') }}</div>
     <ul v-else class="sfm-list">
       <li v-for="f in props.findings" :key="findingKey(f)" class="sfm-item">
@@ -56,11 +68,29 @@ function severityLabel(s: SecretSeverity): string {
           <button type="button" class="bm-btn bm-btn--ghost sfm-btn-compact sfm-item__ignore" @click="emit('ignore', f.patternId)">
             {{ t('secrets.ignorePattern') }}
           </button>
+          <button
+            v-if="props.agentSend"
+            type="button"
+            class="btn btn--ghost btn--sm sfm-send"
+            data-agent-send="one"
+            :disabled="props.agentSend.reason !== null"
+            :title="props.agentSend.reason ?? undefined"
+            @click="emit('send-to-agent', findingKey(f))"
+          >{{ props.agentSend.one }}</button>
         </div>
       </li>
     </ul>
 
     <template #footer>
+      <button
+        v-if="props.agentSend"
+        type="button"
+        class="btn btn--ghost btn--sm sfm-send sfm-send--all"
+        data-agent-send="all"
+        :disabled="props.agentSend.reason !== null || props.findings.length === 0"
+        :title="props.agentSend.reason ?? undefined"
+        @click="emit('send-to-agent', null)"
+      >{{ props.agentSend.all }}</button>
       <button type="button" class="bm-btn bm-btn--ghost sfm-footer-cancel" @click="emit('close')">
         {{ t('common.cancel') }}
       </button>
@@ -76,6 +106,17 @@ function severityLabel(s: SecretSeverity): string {
   color: var(--color-text-muted);
   text-align: center;
   padding: var(--space-6) 0;
+}
+
+/* Left of the footer: Cancel and Commit anyway stay on the right. */
+.sfm-send--all {
+  margin-right: auto;
+}
+
+.sfm-send-error {
+  margin: 0 0 var(--space-4);
+  color: var(--color-danger, var(--color-text));
+  font-size: var(--font-size-sm);
 }
 
 .sfm-list {

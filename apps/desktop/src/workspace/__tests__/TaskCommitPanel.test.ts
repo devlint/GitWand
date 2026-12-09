@@ -72,6 +72,10 @@ import { useLogs } from "../../composables/useLogs";
 import { resetTaskCommitDrafts } from "../useTaskCommit";
 import { useSettings } from "../../composables/useSettings";
 import { tw } from "../../utils/workspaceStrings";
+import { AGENT_SEND_KEY, type AgentSend, type SendOutcome } from "../agentSend";
+import { secretsFixText } from "../agentWorkText";
+import { buildReviewFixPrompt } from "../../utils/reviewFixPrompt";
+import type { SecretFinding } from "@gitwand/core";
 
 const TASK = "/task";
 
@@ -95,7 +99,7 @@ async function settle(rounds = 12) {
   }
 }
 
-async function mount(entries: RepoFileEntry[], agentWorking = false) {
+async function mount(entries: RepoFileEntry[], agentWorking = false, agentSend: AgentSend | null = null) {
   hostProps = reactive({ entries, agentWorking }) as typeof hostProps;
   events = { refresh: 0, open: [] };
   host = document.createElement("div");
@@ -117,6 +121,7 @@ async function mount(entries: RepoFileEntry[], agentWorking = false) {
     asked.push(o);
     return answers.length ? answers.shift()! : true;
   });
+  if (agentSend) app.provide(AGENT_SEND_KEY, agentSend);
   app.mount(host);
   await settle();
 }
@@ -552,5 +557,147 @@ describe("TaskCommitPanel", () => {
     btn("generate")!.click();
     await settle();
     expect(q(".tcp__notice--error")!.textContent).toBe("no provider");
+  });
+  describe("send to agent", () => {
+    const SECRETS: SecretFinding[] = [
+      { file: "a.ts", line: 1, patternId: "aws", severity: "high", redactedExcerpt: "AKIA…" },
+      { file: "b.ts", line: 7, patternId: "github_token", severity: "high", redactedExcerpt: "ghp…" },
+    ];
+    const FINDINGS: ReviewFinding[] = [
+      { id: "f1", path: "src/a.ts", line: 3, side: "RIGHT", severity: "risk", confidence: 100, title: "t1", detail: "d1" },
+      { id: "f2", path: "src/b.ts", line: 9, side: "RIGHT", severity: "suggestion", confidence: 90, title: "t2", detail: "d2" },
+    ];
+
+    function fakeSend(outcome: SendOutcome = "pasted") {
+      const state = reactive({ reason: null as string | null, busy: false });
+      const send = vi.fn(async (_path: string, _text: string): Promise<SendOutcome> => outcome);
+      const api: AgentSend = { disabledReason: () => state.reason, busy: () => state.busy, send };
+      return { api, send, state };
+    }
+
+    async function openReview(agentSend: AgentSend | null) {
+      settings.value.commitReviewEnabled = true;
+      await mount([e("src/a.ts", "staged")], false, agentSend);
+      (hoisted.review as CommitReviewResult).rawFindings.value = FINDINGS;
+      await settle();
+      btn("review-findings")!.click();
+      await lazyEl(".crm-item__jump");
+    }
+
+    async function openSecrets(agentSend: AgentSend | null) {
+      hoisted.secrets = SECRETS;
+      await mount([e("a.ts", "staged")], false, agentSend);
+      const badge = await vi.waitFor(() => {
+        const b = btn("secrets");
+        if (!b) throw new Error("no badge yet");
+        return b;
+      }, { timeout: 3000 });
+      badge.click();
+      await lazyEl(".sfm-footer-commit");
+    }
+
+    const sendBtns = (which: "one" | "all") => [...document.querySelectorAll<HTMLButtonElement>(`[data-agent-send="${which}"]`)];
+
+    it("without_the_service_the_modals_have_no_send_buttons", async () => {
+      await openReview(null);
+      expect(document.querySelector("[data-agent-send]")).toBeNull();
+      app!.unmount();
+      app = null;
+      document.body.innerHTML = "";
+      await openSecrets(null);
+      expect(document.querySelector("[data-agent-send]")).toBeNull();
+    });
+
+    it("review_send_all_pastes_the_v3_prompt_then_closes_and_arms_the_re_review", async () => {
+      const f = fakeSend();
+      await openReview(f.api);
+      const arm = vi.spyOn(hoisted.review as CommitReviewResult, "armReReview");
+      expect(sendBtns("all")[0].textContent!.trim()).toBe(tw("commit.send.all"));
+      expect(sendBtns("one")[0].textContent!.trim()).toBe(tw("commit.send.one"));
+      sendBtns("all")[0].click();
+      await settle();
+      expect(f.send).toHaveBeenCalledWith(TASK, buildReviewFixPrompt(FINDINGS));
+      expect(document.querySelector(".crm-item")).toBeNull();
+      expect(arm).toHaveBeenCalledTimes(1);
+    });
+
+    it("review_send_one_pastes_the_prompt_for_that_finding", async () => {
+      const f = fakeSend();
+      await openReview(f.api);
+      // Sorted: f1 (risk) then f2 (suggestion).
+      sendBtns("one")[1].click();
+      await settle();
+      expect(f.send).toHaveBeenCalledWith(TASK, buildReviewFixPrompt([FINDINGS[1]]));
+    });
+
+    it("review_failed_send_keeps_the_modal_open_with_the_failure_line_and_does_not_arm", async () => {
+      const f = fakeSend("failed");
+      await openReview(f.api);
+      const arm = vi.spyOn(hoisted.review as CommitReviewResult, "armReReview");
+      sendBtns("all")[0].click();
+      await settle();
+      expect(document.querySelector(".crm-item")).not.toBeNull();
+      expect(document.querySelector(".crm-send-error")!.textContent).toBe(tw("pr.send.failed"));
+      expect(arm).not.toHaveBeenCalled();
+    });
+
+    it("the_service_reason_disables_the_buttons_and_follows_it", async () => {
+      const f = fakeSend();
+      f.state.reason = tw("pr.send.noAgent");
+      await openReview(f.api);
+      expect(sendBtns("all")[0].disabled).toBe(true);
+      expect(sendBtns("all")[0].title).toBe(tw("pr.send.noAgent"));
+      f.state.reason = null;
+      await settle(2);
+      expect(sendBtns("all")[0].disabled).toBe(false);
+    });
+
+    it("a_click_while_a_send_runs_is_ignored_and_leaves_the_line", async () => {
+      const f = fakeSend("failed");
+      await openReview(f.api);
+      sendBtns("all")[0].click();
+      await settle();
+      expect(document.querySelector(".crm-send-error")).not.toBeNull();
+      f.state.busy = true;
+      sendBtns("one")[0].click();
+      await settle();
+      expect(f.send).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".crm-send-error")!.textContent).toBe(tw("pr.send.failed"));
+    });
+
+    it("secrets_send_all_pastes_file_line_pattern_then_closes_and_commits_nothing", async () => {
+      const f = fakeSend();
+      await openSecrets(f.api);
+      expect(sendBtns("all")[0].textContent!.trim()).toBe(tw("commit.send.all"));
+      sendBtns("all")[0].click();
+      await settle();
+      expect(f.send).toHaveBeenCalledWith(TASK, secretsFixText(SECRETS));
+      expect(f.send.mock.calls[0][1]).not.toContain("AKIA");
+      expect(document.querySelector(".sfm-item")).toBeNull();
+      expect(gitCommit).not.toHaveBeenCalled();
+    });
+
+    it("secrets_send_one_pastes_that_finding", async () => {
+      const f = fakeSend();
+      await openSecrets(f.api);
+      sendBtns("one")[1].click();
+      await settle();
+      expect(f.send).toHaveBeenCalledWith(TASK, secretsFixText([SECRETS[1]]));
+    });
+
+    it("secrets_failed_send_keeps_the_modal_open_with_the_failure_line", async () => {
+      const f = fakeSend("failed");
+      await openSecrets(f.api);
+      sendBtns("all")[0].click();
+      await settle();
+      expect(document.querySelector(".sfm-item")).not.toBeNull();
+      expect(document.querySelector(".sfm-send-error")!.textContent).toBe(tw("pr.send.failed"));
+      // Closed and opened again: the line went with the modal.
+      document.querySelector<HTMLButtonElement>(".sfm-footer-cancel")!.click();
+      await settle();
+      btn("secrets")!.click();
+      await lazyEl(".sfm-footer-commit");
+      expect(document.querySelector(".sfm-send-error")).toBeNull();
+    });
   });
 });

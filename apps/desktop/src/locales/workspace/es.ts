@@ -413,6 +413,8 @@ const dict: Record<WorkspaceKey, string> = {
   "pr.send.noAgent": "Inicia un agente en esta tarea",
   "pr.send.none": "No hay comentarios de revisión sin resolver",
   "pr.send.failed": "No se pudo pegar en el terminal del agente",
+  "commit.send.one": "Enviar al agente",
+  "commit.send.all": "Enviar todo al agente",
   "tree.resize": "Cambiar el tamaño del panel lateral",
   "tree.backToGraph": "Volver al grafo",
   "tree.loadError": "No se pudo leer el árbol Git: {0}",

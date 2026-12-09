@@ -95,4 +95,59 @@ describe("SecretsFindingsModal", () => {
     document.querySelector<HTMLButtonElement>(".sfm-footer-cancel")!.click();
     expect(onClose).toHaveBeenCalled();
   });
+  describe("send to agent (workspace only)", () => {
+    const agentSend = { one: "Send one", all: "Send every one", reason: null, error: "" };
+
+    it("without the prop, renders as v3: no send button, no failure line, the same buttons", () => {
+      mount();
+      expect(document.querySelector("[data-agent-send]")).toBeNull();
+      expect(document.querySelector(".sfm-send-error")).toBeNull();
+      expect(document.body.textContent).not.toContain("Send");
+      const row = document.querySelector(".sfm-item__actions")!;
+      expect([...row.querySelectorAll("button")].map((b) => b.className)).toEqual([
+        "bm-btn bm-btn--ghost sfm-btn-compact sfm-item__dismiss",
+        "bm-btn bm-btn--ghost sfm-btn-compact sfm-item__ignore",
+      ]);
+      const footer = document.querySelector(".base-modal__footer")!;
+      expect([...footer.querySelectorAll("button")].map((b) => b.className)).toEqual([
+        "bm-btn bm-btn--ghost sfm-footer-cancel",
+        "bm-btn bm-btn--danger sfm-footer-commit",
+      ]);
+    });
+
+    it("with the prop, one button per finding and one in the footer, emitting the finding key or null", () => {
+      const onSendToAgent = vi.fn();
+      mount({ agentSend, onSendToAgent });
+      const ones = document.querySelectorAll<HTMLButtonElement>('[data-agent-send="one"]');
+      expect(ones.length).toBe(2);
+      expect(ones[1].textContent!.trim()).toBe("Send one");
+      expect(ones[1].className).toContain("btn btn--ghost btn--sm");
+      ones[1].click();
+      expect(onSendToAgent).toHaveBeenLastCalledWith("src/blob.ts:10:high_entropy");
+      const all = document.querySelector<HTMLButtonElement>('[data-agent-send="all"]')!;
+      expect(all.textContent!.trim()).toBe("Send every one");
+      all.click();
+      expect(onSendToAgent).toHaveBeenLastCalledWith(null);
+    });
+
+    it("a reason disables every send button with the reason as title", () => {
+      const onSendToAgent = vi.fn();
+      mount({ agentSend: { ...agentSend, reason: "Start an agent" }, onSendToAgent });
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-agent-send]")];
+      expect(buttons.length).toBe(3);
+      for (const b of buttons) {
+        expect(b.disabled).toBe(true);
+        expect(b.title).toBe("Start an agent");
+        b.click();
+      }
+      expect(onSendToAgent).not.toHaveBeenCalled();
+    });
+
+    it("shows the failure line", () => {
+      mount({ agentSend: { ...agentSend, error: "Could not paste" } });
+      const line = document.querySelector(".sfm-send-error")!;
+      expect(line.textContent).toBe("Could not paste");
+      expect(line.getAttribute("role")).toBe("alert");
+    });
+  });
 });

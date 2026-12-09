@@ -6,6 +6,12 @@
  * the classic interface (fresh secrets scan, Commit Review decision and
  * trailer); this component only wires it to `useTaskCommit` and renders.
  *
+ * With the workspace's send service provided (`AGENT_SEND_KEY`), the Commit
+ * Review and secrets findings modals offer "Send to agent" (one finding, or
+ * all): the text goes to the task's agent through the service; a send that
+ * pasted closes the modal (and arms the review's re-review, as v3's "Fix with
+ * agent" does); a failed one leaves it open with the failure line.
+ *
  * Lazy like FilesMode, its only importer: nothing here may reach the main chunk.
  */
 import { computed, defineAsyncComponent, inject, onBeforeUnmount, ref, toRef, watch } from "vue";
@@ -21,6 +27,9 @@ import { COMMIT_SIGNATURE } from "../utils/commitSignature";
 import { tw, twCount } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { commitBlocker, setTaskDraftMessage, useTaskCommit, type CommitBlocker } from "./useTaskCommit";
+import { buildReviewFixPrompt } from "../utils/reviewFixPrompt";
+import { AGENT_SEND_KEY } from "./agentSend";
+import { secretsFixText } from "./agentWorkText";
 
 const SecretsFindingsModal = defineAsyncComponent(() => import("../components/SecretsFindingsModal.vue"));
 const CommitReviewModal = defineAsyncComponent(() => import("../components/CommitReviewModal.vue"));
@@ -265,6 +274,80 @@ function onJump(id: string) {
   emit("open-file", finding.path);
 }
 
+// ── Send findings to the task's agent (the service does the paste, the switch and the guard).
+const agentSend = inject(AGENT_SEND_KEY, null);
+const reviewSendError = ref("");
+const secretsSendError = ref("");
+// A failure line goes with its modal: closed (or another task shown), it is gone.
+watch(showReviewModal, (open) => {
+  if (!open) reviewSendError.value = "";
+});
+watch(showSecretsModal, (open) => {
+  if (!open) secretsSendError.value = "";
+});
+watch(taskPath, () => {
+  reviewSendError.value = "";
+  secretsSendError.value = "";
+});
+
+/** Read in a computed: the reason follows the task's agent tabs appearing and exiting. */
+function agentSendProp(error: () => string) {
+  return computed(() =>
+    agentSend
+      ? {
+          one: tw("commit.send.one"),
+          all: tw("commit.send.all"),
+          reason: agentSend.disabledReason(props.taskPath),
+          error: error(),
+        }
+      : null,
+  );
+}
+const reviewAgentSend = agentSendProp(() => reviewSendError.value);
+const secretsAgentSend = agentSendProp(() => secretsSendError.value);
+
+/**
+ * One send from a modal. A click the service would ignore (a send running) leaves
+ * the line as it is. The outcome counts only while the modal is still open on the
+ * same task: a late answer never closes or marks a modal it was not about.
+ */
+async function sendFromModal(
+  text: string,
+  open: typeof showReviewModal,
+  error: typeof reviewSendError,
+  onPasted: () => void,
+): Promise<void> {
+  if (!agentSend || agentSend.busy() || text === "") return;
+  const cwd = props.taskPath;
+  error.value = "";
+  const out = await agentSend.send(cwd, text);
+  if (cwd !== props.taskPath || !open.value) return;
+  if (out === "pasted") {
+    open.value = false;
+    onPasted();
+  } else if (out === "failed") {
+    error.value = tw("pr.send.failed");
+  }
+}
+
+function onReviewSend(id: string | null) {
+  const all = commitReview.findings.value;
+  const chosen = id === null ? all : all.filter((f) => f.id === id);
+  if (chosen.length === 0) return;
+  void sendFromModal(buildReviewFixPrompt(chosen), showReviewModal, reviewSendError, () => commitReview.armReReview());
+}
+
+/** A secrets finding's key, as `findingKey()` in useSecretsScanner.ts (kept local: that module is in the main chunk). */
+const secretKey = (f: { file: string; line: number; patternId: string }) => `${f.file}:${f.line}:${f.patternId}`;
+
+function onSecretsSend(key: string | null) {
+  const all = secretsScanner.activeFindings.value;
+  const chosen = key === null ? all : all.filter((f) => secretKey(f) === key);
+  if (chosen.length === 0) return;
+  // Nothing is committed: the commit stays the user's, through the gate.
+  void sendFromModal(secretsFixText(chosen), showSecretsModal, secretsSendError, () => {});
+}
+
 const reviewBadgeTooltip = computed(() => {
   const base = t("commitReview.badgeTooltip", commitReview.findings.value.length);
   if (!commitReview.iterations.value) return base;
@@ -452,12 +535,14 @@ const reviewBadgeTooltip = computed(() => {
     <SecretsFindingsModal
       v-if="showSecretsModal"
       :findings="secretsScanner.activeFindings.value"
+      :agent-send="secretsAgentSend"
+      @send-to-agent="onSecretsSend"
       @dismiss="secretsScanner.dismiss($event)"
       @ignore="pipeline.secretsIgnore"
       @commit-anyway="onSecretsCommitAnyway"
       @close="showSecretsModal = false"
     />
-    <!-- No "Fix with agent" here: in the workspace the fix belongs to the task's own agent. -->
+    <!-- No v3 "Fix with agent" picker here: the fix goes to the task's own agent ("Send to agent"). -->
     <CommitReviewModal
       v-if="showReviewModal"
       :findings="commitReview.findings.value"
@@ -466,6 +551,8 @@ const reviewBadgeTooltip = computed(() => {
       :iterations="commitReview.iterations.value"
       :coverage="commitReview.coverage.value"
       :allow-fix-with-agent="false"
+      :agent-send="reviewAgentSend"
+      @send-to-agent="onReviewSend"
       @jump="onJump"
       @dismiss="commitReview.dismiss($event)"
       @close="showReviewModal = false"
