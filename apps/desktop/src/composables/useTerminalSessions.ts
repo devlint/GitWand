@@ -93,8 +93,6 @@ export interface TerminalTab {
   statusSince: number;
   /** The agent this tab runs or was seen running; null for a plain shell. */
   agentSeen: AgentType | null;
-  /** When the tab last became its scope's active tab (ms; 0 if never). In memory only. */
-  lastActiveAt?: number;
   /** A hook has spoken for this tab. */
   hooked: boolean;
   /** A reattached session's last PTY size: its replay was drawn for it. */
@@ -105,13 +103,6 @@ export interface TerminalTab {
 const tabsByScope = reactive(new Map<string, TerminalTab[]>());
 const activeByScope = reactive(new Map<string, number | null>());
 let nextLocalId = 1;
-
-/** Every non-null activation goes through here: it stamps lastActiveAt. */
-function activate(scope: string, id: number | null): void {
-  activeByScope.set(scope, id);
-  const tab = tabsByScope.get(scope)?.find((t) => t.id === id);
-  if (tab) tab.lastActiveAt = Date.now();
-}
 // openTab calls still awaiting their PTY, by tab id: disposeScope waits for
 // them, so no session spawned meanwhile outlives the scope's disposal.
 const opening = new Map<number, Promise<unknown>>();
@@ -229,7 +220,7 @@ function dropFailed(scope: string, list: TerminalTab[], tab: TerminalTab): void 
   tab.alive = false;
   // Restore focus to the previous active tab if we displaced it.
   if (activeByScope.get(scope) === tab.id) {
-    activate(scope, list.length ? list[list.length - 1].id : null);
+    activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
   }
   saveRecord();
 }
@@ -319,7 +310,7 @@ export function useTerminalSessions() {
     }
     const list = listFor(scope);
     list.push(tab);
-    activate(scope, tab.id);
+    activeByScope.set(scope, tab.id);
     // Taille initiale standard ; le panel re-fit au mount.
     // Route output by stable tab.id so chunks arriving before terminalOpen
     // resolves (and before sessionId is assigned) are never dropped.
@@ -397,7 +388,7 @@ export function useTerminalSessions() {
     // Before the await: a second close meanwhile (a quick second Cmd+W) must
     // find the next tab active, not this one.
     if (activeByScope.get(scope) === tabId) {
-      activate(scope, list.length ? list[list.length - 1].id : null);
+      activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
     }
     emitRemoved(tab.id);
     saveRecord();
@@ -411,7 +402,7 @@ export function useTerminalSessions() {
   }
 
   function setActive(scope: string, tabId: number): void {
-    activate(scope, tabId);
+    activeByScope.set(scope, tabId);
     saveRecord();
   }
 
@@ -468,7 +459,7 @@ export function useTerminalSessions() {
     const list = listFor(scope);
     list.push(tab);
     // Keeps "a scope has an active tab exactly when it has tabs".
-    if (opts?.activate || activeByScope.get(scope) == null) activate(scope, tab.id);
+    if (opts?.activate || activeByScope.get(scope) == null) activeByScope.set(scope, tab.id);
     saveRecord();
     const done = terminalAttach(
       info.id,
@@ -553,7 +544,7 @@ export function useTerminalSessions() {
     for (const tab of tabs) if (!kept.includes(tab)) emitRemoved(tab.id);
     if (kept.length > 0) {
       list.push(...kept.filter((tab) => !list.includes(tab)));
-      activate(scope, list[list.length - 1].id);
+      activeByScope.set(scope, list[list.length - 1].id);
       saveRecord();
       throw (closed.find((r) => r.status === "rejected") as PromiseRejectedResult).reason;
     }
@@ -575,7 +566,7 @@ export function useTerminalSessions() {
       for (const tab of gone) list.splice(list.indexOf(tab), 1);
       const active = activeByScope.get(scope);
       if (gone.some((tab) => tab.id === active)) {
-        activate(scope, list.length ? list[list.length - 1].id : null);
+        activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
       }
       for (const tab of gone) {
         emitRemoved(tab.id);

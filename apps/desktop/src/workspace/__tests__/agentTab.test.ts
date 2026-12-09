@@ -9,9 +9,12 @@ vi.mock("../../utils/backend", () => ({
 }));
 
 import { useTerminalSessions, __resetForTests } from "../../composables/useTerminalSessions";
-import { agentTabIn } from "../agentTab";
+import { agentTabIn, createActiveTracker } from "../agentTab";
 
-const pick = (s: ReturnType<typeof useTerminalSessions>, scope: string) => agentTabIn(s.tabsFor(scope));
+const SCOPES = ["/r", "/other"];
+let tracker: ReturnType<typeof createActiveTracker>;
+const pick = (s: ReturnType<typeof useTerminalSessions>, scope: string) =>
+  agentTabIn(s.tabsFor(scope), tracker.lastActiveAt);
 
 let now = 1000;
 
@@ -36,9 +39,14 @@ describe("agentTabIn", () => {
   beforeEach(() => {
     __resetForTests();
     now = 1000;
+    tracker?.stop();
+    tracker = createActiveTracker(useTerminalSessions(), () => SCOPES);
     vi.spyOn(Date, "now").mockImplementation(() => (now += 10));
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    tracker.stop();
+    vi.restoreAllMocks();
+  });
 
   it("active shell, older agent tab -> the agent tab", async () => {
     const s = useTerminalSessions();
@@ -75,14 +83,14 @@ describe("agentTabIn", () => {
     expect(pick(s, "/r")).toBeNull();
   });
 
-  it("a close that falls back to another tab stamps it", async () => {
+  it("the tracker stamps on switch", async () => {
     const s = useTerminalSessions();
     const { tab: a } = await open(s, "claude");
     const { tab: b } = await open(s, "claude");
-    const { tab: c } = await open(s, "shell");
+    const before = tracker.lastActiveAt(a.id);
     s.setActive("/r", a.id);
-    s.setActive("/r", c.id);
-    await s.closeTab("/r", c.id); // falls back to the last tab, b
-    expect(pick(s, "/r")?.id).toBe(b.id);
+    expect(tracker.lastActiveAt(a.id)).toBeGreaterThan(before);
+    expect(tracker.lastActiveAt(a.id)).toBeGreaterThan(tracker.lastActiveAt(b.id));
+    expect(tracker.lastActiveAt(9999)).toBe(0);
   });
 });

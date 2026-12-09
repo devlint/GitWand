@@ -1,12 +1,43 @@
+import { watch } from "vue";
 import type { TerminalTab } from "../composables/useTerminalSessions";
 
+/**
+ * Remembers when each tab last became its scope's active one (in memory only).
+ * Kept here, off the main chunk: it watches the composable instead of living in it.
+ */
+export function createActiveTracker(
+  s: { activeTabId(scope: string): number | null },
+  scopes: () => readonly string[],
+): { lastActiveAt(tabId: number): number; stop(): void } {
+  const stamps = new Map<number, number>();
+  let previous = new Set<number>();
+  const stop = watch(
+    () => scopes().map((p) => s.activeTabId(p)),
+    (ids) => {
+      const now = Date.now();
+      const current = new Set<number>();
+      for (const id of ids) {
+        if (id === null) continue;
+        current.add(id);
+        if (!previous.has(id)) stamps.set(id, now);
+      }
+      previous = current;
+    },
+    { immediate: true, flush: "sync" },
+  );
+  return { lastActiveAt: (id) => stamps.get(id) ?? 0, stop };
+}
+
 /** The live agent tab to talk to: active most recently (ties: higher id), else null. */
-export function agentTabIn(tabs: readonly TerminalTab[]): TerminalTab | null {
+export function agentTabIn(
+  tabs: readonly TerminalTab[],
+  lastActiveAt: (id: number) => number,
+): TerminalTab | null {
   let best: TerminalTab | null = null;
   for (const tab of tabs) {
     if (!tab.alive || tab.agentSeen === null) continue;
-    const at = tab.lastActiveAt ?? 0;
-    const was = best?.lastActiveAt ?? 0;
+    const at = lastActiveAt(tab.id);
+    const was = best ? lastActiveAt(best.id) : 0;
     if (!best || at > was || (at === was && tab.id > best.id)) best = tab;
   }
   return best;
