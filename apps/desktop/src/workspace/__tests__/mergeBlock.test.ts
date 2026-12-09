@@ -46,7 +46,7 @@ describe("mergeBlock", () => {
     expect(mergeBlock(pr(), { head: null, push: PUSHED })).toBeNull());
   it("the push standing not read yet: unknown", () =>
     expect(mergeBlock(pr(), { head: OID, push: null })).toEqual({ kind: "unknown" }));
-  it("ci-failing", () => expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 } }), AT)).toEqual({ kind: "ci-failing" }));
+  it("ci-failing", () => expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0, failed: [] } }), AT)).toEqual({ kind: "ci-failing" }));
   it("ci-running", () => expect(mergeBlock(pr({ ci: { kind: "running", running: 1, passing: 0 } }), AT)).toEqual({ kind: "ci-running" }));
   it("ci none does not block", () => expect(mergeBlock(pr({ ci: { kind: "none" } }), AT)).toBeNull());
   it("ci null (not read, or its read failed with no answer before) is unknown: Merge waits for it", () =>
@@ -66,10 +66,10 @@ describe("mergeBlock", () => {
     }
   });
   it("unpushed beats ci-failing", () =>
-    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 } }), { head: OTHER, push: { kind: "ahead", ahead: 1 } }))
+    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0, failed: [] } }), { head: OTHER, push: { kind: "ahead", ahead: 1 } }))
       .toEqual({ kind: "unpushed" }));
   it("ci-failing beats conflicts", () =>
-    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0 }, merge: merge({ mergeable: "CONFLICTING" }) }), AT)).toEqual({ kind: "ci-failing" }));
+    expect(mergeBlock(pr({ ci: { kind: "failing", failing: 1, passing: 0, failed: [] }, merge: merge({ mergeable: "CONFLICTING" }) }), AT)).toEqual({ kind: "ci-failing" }));
   it("ci-running beats conflicts", () =>
     expect(mergeBlock(pr({ ci: { kind: "running", running: 1, passing: 0 }, merge: merge({ mergeable: "CONFLICTING" }) }), AT)).toEqual({ kind: "ci-running" }));
   it("conflicts beat github-blocked, which beats behind, which beats no-permission, which beats unknown", () => {

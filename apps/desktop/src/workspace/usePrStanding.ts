@@ -25,9 +25,15 @@ export const EXPECT_CHECKS_MS = 2 * 60_000;
 /** After such an action: how long a read of no checks holds Merge (`checksStarting`), GitHub not having registered them yet. */
 export const CHECKS_STARTING_MS = 20_000;
 
+export interface FailedCheck {
+  name: string;
+  conclusion: string;
+  url: string;
+}
+
 export type CiRollup =
   | { kind: "none" }
-  | { kind: "failing"; failing: number; passing: number }
+  | { kind: "failing"; failing: number; passing: number; failed: readonly FailedCheck[] }
   | { kind: "running"; running: number; passing: number }
   | { kind: "passing"; passing: number };
 
@@ -38,13 +44,20 @@ export function ciRollup(checks: readonly CICheck[]): CiRollup {
   let failing = 0;
   let running = 0;
   let passing = 0;
+  const failed: FailedCheck[] = [];
   for (const c of checks) {
-    if (isCheckFailing(c)) failing++;
+    if (isCheckFailing(c)) {
+      failing++;
+      failed.push({ name: c.name, conclusion: c.conclusion || c.state, url: c.detailsUrl });
+    }
     else if (isCheckPending(c)) running++;
     else if ((c.conclusion || c.state || "").toUpperCase() === "SUCCESS") passing++;
   }
   if (failing + running + passing === 0) return { kind: "none" };
-  if (failing > 0) return { kind: "failing", failing, passing };
+  if (failing > 0) {
+    failed.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return { kind: "failing", failing, passing, failed };
+  }
   if (running > 0) return { kind: "running", running, passing };
   return { kind: "passing", passing };
 }

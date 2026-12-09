@@ -70,7 +70,7 @@ function setup(opts: {
 describe("ciRollup", () => {
   it("[] is none", () => expect(ciRollup([])).toEqual({ kind: "none" }));
   it("one failure among seven successes is failing", () => {
-    expect(ciRollup([check("FAILURE"), ...Array(7).fill(OK)])).toEqual({ kind: "failing", failing: 1, passing: 7 });
+    expect(ciRollup([check("FAILURE"), ...Array(7).fill(OK)])).toEqual({ kind: "failing", failing: 1, passing: 7, failed: [{ name: "c", conclusion: "FAILURE", url: "" }] });
   });
   it("a running check among passing ones is running", () => {
     expect(ciRollup([RUNNING, OK, OK])).toEqual({ kind: "running", running: 1, passing: 2 });
@@ -80,6 +80,19 @@ describe("ciRollup", () => {
   });
   it("neutral and skipped checks only roll up to none", () => {
     expect(ciRollup([check("NEUTRAL"), check("SKIPPED")])).toEqual({ kind: "none" });
+  });
+  it("failing carries the failed checks sorted by name", () => {
+    const lint: CICheck = { name: "lint", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://x/1" };
+    const build: CICheck = { name: "build", state: "COMPLETED", conclusion: "TIMED_OUT", detailsUrl: "" };
+    expect(ciRollup([lint, OK, build])).toEqual({
+      kind: "failing",
+      failing: 2,
+      passing: 1,
+      failed: [
+        { name: "build", conclusion: "TIMED_OUT", url: "" },
+        { name: "lint", conclusion: "FAILURE", url: "https://x/1" },
+      ],
+    });
   });
   it("all successes is passing", () => expect(ciRollup([OK, OK])).toEqual({ kind: "passing", passing: 2 }));
 });
