@@ -13,12 +13,22 @@
  */
 import { effectScope, ref, shallowRef, type EffectScope, type Ref, type ShallowRef } from "vue";
 import { useGitRepo } from "../composables/useGitRepo";
+import { getGitRefsFingerprint } from "../utils/backend";
 
 export type TreePaneGitRepo = ReturnType<typeof useGitRepo> & {
   /** Leave the selected commit: no commit selected, its diffs dropped. A late
    *  `git show` for it is then refused (it no longer matches the selection). */
   clearSelectedCommit(): void;
 };
+
+/** The refs fingerprint of `path`; null when it cannot be read (then: reload). */
+async function refsFingerprint(path: string): Promise<string | null> {
+  try {
+    return await getGitRefsFingerprint(path);
+  } catch {
+    return null;
+  }
+}
 
 /** A read-only `useGitRepo` on "current branch", with `clearSelectedCommit`.
  *  Both live here, not in `useGitRepo`, which is in the main chunk. */
@@ -43,7 +53,7 @@ export function useTreePaneRepo(): {
   openError: Readonly<Ref<string | null>>;
   /** Point at a task's worktree (null: dispose). */
   show(path: string | null): Promise<void>;
-  /** Reload status, log (keeping depth), branches, stashes — no fetch; after a failed open, retry
+  /** Reload status, log (keeping depth), branches, stashes (log and lists only when a ref moved) — no fetch; after a failed open, retry
    *  the open. No-op when nothing is shown. */
   refresh(): Promise<void>;
 } {
@@ -55,6 +65,8 @@ export function useTreePaneRepo(): {
   const openError = ref<string | null>(null);
   /** The one refresh owed once the open in flight settles (refreshes asked meanwhile, coalesced). */
   let followUp: Promise<void> | null = null;
+  /** The refs fingerprint read before the shown instance's branches and stashes last loaded. */
+  let listsFp: string | null = null;
 
   /** @param keepError A retry of the same path: the error line stays until the open succeeds. */
   function dispose(keepError = false) {
@@ -63,6 +75,7 @@ export function useTreePaneRepo(): {
     shownPath = null;
     loading = null;
     followUp = null;
+    listsFp = null;
     if (!keepError) openError.value = null;
     // closeRepo clears the folder: the instance's own guards (loadLog,
     // loadBranches compare the folder they started on) drop what is in flight.
@@ -107,7 +120,15 @@ export function useTreePaneRepo(): {
     // openRepo without a fetch loads no log (v3 loads it after the fetch).
     // Forced, so it records the refs fingerprint it read: the next refresh
     // reloads the log only if a ref or a HEAD moved since.
-    await Promise.all([inst.loadLog(undefined, true), inst.loadBranches(), inst.loadStashes()]);
+    await Promise.all([inst.loadLog(undefined, true), loadLists(inst, path)]);
+  }
+
+  /** Branches and stashes, read after the fingerprint they are recorded with. */
+  async function loadLists(inst: TreePaneGitRepo, path: string): Promise<void> {
+    const fp = await refsFingerprint(path);
+    if (repo.value !== inst) return;
+    listsFp = fp;
+    await Promise.all([inst.loadBranches(), inst.loadStashes()]);
   }
 
   async function refresh(): Promise<void> {
@@ -133,8 +154,15 @@ export function useTreePaneRepo(): {
     // refreshOnRefsEvent reloads status, and the log forced to the loaded
     // depth when a ref or a worktree's HEAD moved (refs fingerprint) — it
     // never fetches. Cheap when nothing moved, which matters: the pane
-    // refreshes on terminal output too.
-    await Promise.all([inst.refreshOnRefsEvent(), inst.loadBranches(), inst.loadStashes()]);
+    // refreshes on terminal output too. Branches and stashes likewise reload
+    // only when the fingerprint (which covers every branch and refs/stash)
+    // moved since they last loaded, or cannot be read.
+    const path = shownPath;
+    if (path === null) return;
+    const [, fp] = await Promise.all([inst.refreshOnRefsEvent(), refsFingerprint(path)]);
+    if (repo.value !== inst || (fp !== null && fp === listsFp)) return;
+    listsFp = fp;
+    await Promise.all([inst.loadBranches(), inst.loadStashes()]);
   }
 
   return { repo, openError, show, refresh };

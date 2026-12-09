@@ -183,6 +183,48 @@ describe("useTreePaneRepo", () => {
     expect(gitStashList).toHaveBeenCalled();
   });
 
+  it("refresh with the refs fingerprint unchanged reloads neither branches nor stashes; moved, both", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    vi.mocked(getGitBranches).mockClear();
+    vi.mocked(gitStashList).mockClear();
+    vi.mocked(getGitStatus).mockClear();
+
+    await pane.refresh();
+    await settle();
+    expect(getGitStatus).toHaveBeenCalledWith(A, undefined);
+    expect(getGitBranches).not.toHaveBeenCalled();
+    expect(gitStashList).not.toHaveBeenCalled();
+
+    // A stash pushed, a branch moved: the fingerprint covers both.
+    vi.mocked(getGitRefsFingerprint).mockResolvedValue("fp-moved");
+    await pane.refresh();
+    await settle();
+    expect(getGitBranches).toHaveBeenCalledTimes(1);
+    expect(gitStashList).toHaveBeenCalledTimes(1);
+
+    // Nothing moved since that reload.
+    await pane.refresh();
+    await settle();
+    expect(getGitBranches).toHaveBeenCalledTimes(1);
+    expect(gitStashList).toHaveBeenCalledTimes(1);
+  });
+
+  it("refresh reloads branches and stashes when the fingerprint cannot be read", async () => {
+    const pane = makePane();
+    await pane.show(A);
+    await settle();
+    vi.mocked(getGitBranches).mockClear();
+    vi.mocked(gitStashList).mockClear();
+    vi.mocked(getGitRefsFingerprint).mockRejectedValue(new Error("locked"));
+
+    await pane.refresh();
+    await settle();
+    expect(getGitBranches).toHaveBeenCalledTimes(1);
+    expect(gitStashList).toHaveBeenCalledTimes(1);
+  });
+
   it("refresh keeps the loaded depth", async () => {
     vi.mocked(getGitLog).mockImplementation(async (_cwd: string, count?: number, _all?: boolean, _a?: string, skip?: number) =>
       entries(skip ? "p" : "a", skip ? 50 : (count ?? 0)),
@@ -331,8 +373,9 @@ describe("useTreePaneRepo", () => {
     answer(entries("a", 2));
     await Promise.all([shown, r1, r2]);
     await settle();
-    // One follow-up: one fingerprint read, one status, one log reload (the refs moved).
-    expect(getGitRefsFingerprint).toHaveBeenCalledTimes(1);
+    // One follow-up: one status, one log reload (the refs moved), and two
+    // fingerprint reads (the log's, and the pane's own for branches and stashes).
+    expect(getGitRefsFingerprint).toHaveBeenCalledTimes(2);
     expect(getGitStatus).toHaveBeenCalledTimes(1);
     expect(getGitLog).toHaveBeenCalledTimes(1);
   });
