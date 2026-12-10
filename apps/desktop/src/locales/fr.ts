@@ -1633,6 +1633,8 @@ const fr: Locale = {
     allowRemoteImagesHint: "Les descriptions de PR, commentaires et README peuvent intégrer des images hébergées n'importe où. Les charger révèle à cet hôte votre adresse IP et le moment où vous avez ouvert la page.",
     gravatarEnabled: "Afficher les avatars Gravatar des auteurs de commits",
     gravatarEnabledHint: "Envoie un hash de l'adresse e-mail de chaque auteur de commit à gravatar.com.",
+    supportPrompt: "Proposer de temps en temps de soutenir GitWand",
+    supportPromptHint: "Après un merge réussi, deux fois au plus. Rien ne quitte votre ordinateur.",
     telemetryEnabled: "Envoyer des statistiques de lancement anonymes",
     telemetryEnabledHint: "Un événement par lancement : un identifiant d'installation aléatoire, la version, l'OS et la langue. Aucune donnée de dépôt.",
     telemetryForcedOff: "Désactivé par la variable d'environnement DO_NOT_TRACK ou GITWAND_NO_TELEMETRY.",
@@ -3309,6 +3311,16 @@ const fr: Locale = {
     errHistoryTooLong: "Historique du fichier trop long : plus de {0} commits.",
     filesSingular: "{0} fichier",
     filesPlural: "{0} fichiers",
+  },
+  support: {
+    title: "Bonjour, moi c'est Laurent 👋",
+    subtitle: "Le gars derrière GitWand",
+    body: "GitWand est gratuit et open source, fait par une seule personne, sans pub ni pistage. S'il vous a déjà épargné un merge pénible, un café le fait vivre.",
+    badge: "{0} conflits résolus par le moteur depuis le {1}, toujours gratuit",
+    donate: "M'offrir un café",
+    star: "Ou une étoile sur GitHub",
+    later: "Peut-être plus tard",
+    link: "Soutenir GitWand",
   },
 };
 

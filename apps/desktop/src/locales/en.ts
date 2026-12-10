@@ -1649,6 +1649,8 @@ const en = {
     allowRemoteImagesHint: "PR descriptions, comments and READMEs can embed images hosted anywhere. Loading them tells that host your IP address and when you opened the page.",
     gravatarEnabled: "Show Gravatar avatars for commit authors",
     gravatarEnabledHint: "Sends a hash of each commit author's email address to gravatar.com.",
+    supportPrompt: "Offer to support GitWand now and then",
+    supportPromptHint: "After a successful merge, twice at most. Nothing leaves your computer.",
     telemetryEnabled: "Send anonymous launch statistics",
     telemetryEnabledHint: "One event per launch: a random install ID, app version, OS and language. No repository data.",
     telemetryForcedOff: "Disabled by the DO_NOT_TRACK or GITWAND_NO_TELEMETRY environment variable.",
@@ -3345,11 +3347,22 @@ const en = {
     filesSingular: "{0} file",
     filesPlural: "{0} files",
   },
+  support: {
+    title: "Hi, I'm Laurent 👋",
+    subtitle: "The guy behind GitWand",
+    body: "GitWand is free and open source, built by one person, with no ads and no tracking. If it has spared you a painful merge or two, a coffee keeps it going.",
+    badge: "{0} conflicts resolved by the engine since {1}, always free",
+    donate: "Buy me a coffee",
+    star: "Or star GitWand on GitHub",
+    later: "Maybe later",
+    link: "Support GitWand",
+  },
 } as const;
 
 // Widen literal string types to plain `string` for locale compatibility
 type Widen<T> = {
   [K in keyof T]: T[K] extends string ? string : Widen<T[K]>;
+
 };
 
 /** The shape of a locale: same structure as en, but with `string` values. */

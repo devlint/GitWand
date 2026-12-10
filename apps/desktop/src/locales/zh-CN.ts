@@ -1702,6 +1702,8 @@ const zhCN: Locale = {
     allowRemoteImagesHint: "PR 描述、评论和 README 可以嵌入任意位置托管的图片。加载这些图片会向该主机暴露你的 IP 地址以及打开页面的时间。",
     gravatarEnabled: "显示提交作者的 Gravatar 头像",
     gravatarEnabledHint: "会将每位提交作者邮箱地址的哈希发送到 gravatar.com。",
+    supportPrompt: "偶尔邀请我支持 GitWand",
+    supportPromptHint: "在合并成功后显示，最多两次。数据不会离开你的电脑。",
     telemetryEnabled: "发送匿名启动统计",
     telemetryEnabledHint: "每次启动一个事件：随机安装 ID、应用版本、操作系统和语言。不包含任何仓库数据。",
     telemetryForcedOff: "已被环境变量 DO_NOT_TRACK 或 GITWAND_NO_TELEMETRY 禁用。",
@@ -3308,6 +3310,16 @@ const zhCN: Locale = {
     errHistoryTooLong: "文件历史过长：超过 {0} 个提交。",
     filesSingular: "{0} 个文件",
     filesPlural: "{0} 个文件",
+  },
+  support: {
+    title: "你好，我是 Laurent 👋",
+    subtitle: "GitWand 背后的那个人",
+    body: "GitWand 免费且开源，由一个人打造，没有广告，也没有跟踪。如果它曾帮你省去一次痛苦的合并，请我喝杯咖啡，让它继续下去。",
+    badge: "自 {1} 起，引擎已为你解决 {0} 个冲突，永远免费",
+    donate: "请我喝杯咖啡",
+    star: "或者在 GitHub 上点个星",
+    later: "以后再说",
+    link: "支持 GitWand",
   },
 };
 

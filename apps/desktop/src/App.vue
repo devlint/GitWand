@@ -44,6 +44,7 @@ const SettingsPanel = defineAsyncComponent(() => import("./components/SettingsPa
 const HelpView = defineAsyncComponent(() => import("./components/HelpView.vue"));
 const FolderPicker = defineAsyncComponent(() => import("./components/FolderPicker.vue"));
 const MergeSuccessModal = defineAsyncComponent(() => import("./components/MergeSuccessModal.vue"));
+const SupportPromptModal = defineAsyncComponent(() => import("./components/SupportPromptModal.vue"));
 const RebaseEditor = defineAsyncComponent(() => import("./components/RebaseEditor.vue"));
 const RebaseProgressBanner = defineAsyncComponent(() => import("./components/RebaseProgressBanner.vue"));
 // v3.14: stack banner, top of every view (GitHub QA: in the sidebar it was
@@ -802,6 +803,17 @@ async function doMerge(branch: string, noFf: boolean = false) {
 
 // ─── Merge success modal ──────────────────────────────────
 const showMergeSuccess = ref(false);
+// The support invitation, offered (if due) once the merge-success modal is
+// dismissed, never on top of it. Its logic is a lazy chunk: App.vue keeps
+// only the flag.
+const supportPromptVisible = ref(false);
+const loadSupportPrompt = () => import("./composables/useSupportPrompt").then((m) => m.useSupportPrompt());
+onMounted(() => { void loadSupportPrompt().then((sp) => sp.recordFirstSeen()).catch(() => {}); });
+function offerAfterMerge() {
+  void loadSupportPrompt()
+    .then((sp) => { if (sp.offerAfterMerge()) supportPromptVisible.value = true; })
+    .catch(() => {});
+}
 /** Branch that was just merged — offered for cleanup in MergeSuccessModal. */
 const lastMergedBranch = ref<string | null>(null);
 
@@ -809,12 +821,14 @@ function onMergeSuccessClose() {
   showMergeSuccess.value = false;
   lastMergedBranch.value = null;
   viewMode.value = "dashboard";
+  offerAfterMerge();
 }
 
 async function onMergeSuccessPush() {
   showMergeSuccess.value = false;
   lastMergedBranch.value = null;
   viewMode.value = "dashboard";
+  offerAfterMerge();
   await doPush();
 }
 
@@ -834,6 +848,7 @@ async function onMergeSuccessDeleteBranch(branch: string, alsoRemote: boolean) {
     lastMergedBranch.value = null;
     await loadBranches();
     viewMode.value = "dashboard";
+    offerAfterMerge();
   } catch (err: any) {
     repoError.value = err?.message ?? String(err);
   }
@@ -5218,6 +5233,9 @@ onUnmounted(() => {
     <!-- Merge success modal -->
     <MergeSuccessModal v-if="showMergeSuccess" :merged-branch="lastMergedBranch ?? undefined"
       @close="onMergeSuccessClose" @push="onMergeSuccessPush" @delete-branch="onMergeSuccessDeleteBranch" />
+
+    <!-- Support invitation (useSupportPrompt: after a merge, local thresholds, twice at most) -->
+    <SupportPromptModal v-if="supportPromptVisible && !showMergeSuccess" @close="supportPromptVisible = false" />
 
     <!-- Split commit modal (driven by the useSplitCommit composable's
          module-level state). Lazy — the `v-if` keeps its chunk out of main

@@ -5,6 +5,7 @@ import { mergeLlmFallbackForSave } from "../utils/llmFallbackRc";
 import { useI18n } from "../composables/useI18n";
 import type { LocaleKey } from "../locales/en";
 import { useTierStats } from "../composables/useTierStats";
+import { useSupportPrompt } from "../composables/useSupportPrompt";
 import { useTheme } from "../composables/useTheme";
 import { useWorkspacePreviewRow } from "../composables/useWorkspacePreviewRow";
 import { tw } from "../utils/workspaceStrings";
@@ -41,6 +42,7 @@ const { t, locale, isAuto, setLocale } = useI18n();
 
 // ─── Statistiques tier locales (onglet Git) ──────────────────────
 const { tierStats, reset: resetTierStats } = useTierStats();
+const { openSupport } = useSupportPrompt();
 const tierRecoverablePct = computed(() =>
   Math.round(tierStats.value.tiers.recoverableBeforeModel * 100),
 );
@@ -294,6 +296,8 @@ interface Settings {
   gravatarEnabled: boolean;
   /** GitWand 4 preview: start in the workspace (changed via switchInterface, which reloads). */
   workspacePreview: boolean;
+  /** After a merge, now and then, offer to support GitWand (useSupportPrompt). */
+  supportPrompt: boolean;
 }
 
 const defaultSettings: Settings = {
@@ -400,6 +404,7 @@ const defaultSettings: Settings = {
   remoteImagesByRepo: {},
   gravatarEnabled: false,
   workspacePreview: false,
+  supportPrompt: true,
 };
 
 function loadSettings(): Settings {
@@ -1861,6 +1866,14 @@ function openAiTemplateKind(kind: AiTemplateKind) {
         </div>
 
         <div class="sp-nav-spacer" />
+        <button type="button" class="sp-nav-support" @click="openSupport('coffee')">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 10h13v4a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6v-4z" />
+            <path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17" />
+          </svg>
+          <span>{{ t('support.link') }}</span>
+        </button>
         <div class="sp-nav-footer">{{ t('settings.versionLabel', appVersion) }}</div>
       </nav>
 
@@ -1960,6 +1973,16 @@ function openAiTemplateKind(kind: AiTemplateKind) {
               <span>{{ t('settings.gravatarEnabled') }}</span>
             </label>
             <span class="sp-hint">{{ t('settings.gravatarEnabledHint') }}</span>
+          </div>
+
+          <div class="sp-row sp-row--checkbox">
+            <label class="sp-checkbox-label" for="setting-support-prompt">
+              <input id="setting-support-prompt" type="checkbox" class="sp-checkbox"
+                :checked="settings.supportPrompt"
+                @change="updateSetting('supportPrompt', ($event.target as HTMLInputElement).checked)" />
+              <span>{{ t('settings.supportPrompt') }}</span>
+            </label>
+            <span class="sp-hint">{{ t('settings.supportPromptHint') }}</span>
           </div>
 
           <div class="sp-row sp-row--checkbox">
@@ -3999,6 +4022,27 @@ function openAiTemplateKind(kind: AiTemplateKind) {
 
 /* Version centred both ways in the strip below the line. The negative
    bottom margin cancels .sp-nav's bottom padding so the strip is symmetric. */
+.sp-nav-support {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.sp-nav-support:hover {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+}
+.sp-nav-support svg { color: var(--color-accent); }
+
 .sp-nav-footer {
   display: flex;
   align-items: center;
