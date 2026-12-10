@@ -843,11 +843,49 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
     Ok(redo)
 }
 
-/// A path as a comparable key: canonicalised when it exists (symlinks such
-/// as macOS's `/var` → `/private/var`, `.`/`..`, case on case-insensitive
-/// volumes resolved by the filesystem), as given otherwise.
+/// A path as a comparable key, the same whether it exists or not: `.` and
+/// `..` folded lexically, then its nearest existing ancestor canonicalised
+/// (symlinks such as macOS's `/var` → `/private/var`, case on
+/// case-insensitive volumes) and the missing components appended. So a
+/// worktree folder moved away still compares equal to its record, spelled
+/// `<common>/worktrees/<name>/../../../wt/.git` or not. Mirrored by
+/// `snapshotCanonicalKey` in dev-server.mjs.
 fn canonical_key(path: &str) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
+    use std::path::Component;
+    let mut folded = PathBuf::new();
+    for c in Path::new(path).components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // `..` above the root stays at the root, as `path.resolve` does.
+                if !matches!(
+                    folded.components().next_back(),
+                    Some(Component::RootDir) | Some(Component::Prefix(_)) | None
+                ) {
+                    folded.pop();
+                }
+            }
+            other => folded.push(other),
+        }
+    }
+    let mut existing = folded.clone();
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&existing) {
+            let mut out = real;
+            for part in missing.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match existing.file_name() {
+            Some(name) => {
+                missing.push(name.to_os_string());
+                existing.pop();
+            }
+            None => return folded,
+        }
+    }
 }
 
 /// `Err` when `refs/heads/<branch>` is checked out in a worktree other than
@@ -2343,5 +2381,56 @@ mod tests {
             "{}",
             err
         );
+    }
+
+    #[test]
+    fn canonical_key_is_the_same_for_a_path_whether_it_exists_or_not() {
+        let repo = TempRepo::new();
+        let real = std::fs::canonicalize(&repo.path).unwrap();
+        // Missing tail, spelled through `..`: the existing part canonicalised
+        // (macOS /var → /private/var), the rest appended, `..` folded.
+        let spelled = format!("{}/x/y/../../gone/.git", repo.cwd());
+        assert_eq!(canonical_key(&spelled), real.join("gone").join(".git"));
+        assert_eq!(canonical_key(&format!("{}/./", repo.cwd())), real);
+    }
+
+    #[test]
+    fn restore_refuses_a_rebase_in_a_relative_paths_worktree_whose_folder_moved() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        repo.git(&["checkout", "-qb", "feature"]);
+        repo.write("a.txt", "feature\n");
+        repo.git(&["commit", "-qam", "f1"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "on feature")
+            .unwrap()
+            .unwrap();
+        repo.git(&["checkout", "-q", "main"]);
+        repo.write("a.txt", "main\n");
+        repo.git(&["commit", "-qam", "m2"]);
+        let linked = format!("{}-wt", repo.cwd());
+        let _guard = LinkedDir(linked.clone());
+        repo.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--relative-paths",
+            &linked,
+            "feature",
+        ]);
+        assert!(!git_in(&linked, &["rebase", "main"]).status.success());
+        let moved = format!("{}-moved", linked);
+        let _moved_guard = LinkedDir(moved.clone());
+        std::fs::rename(&linked, &moved).unwrap();
+        let tip = stdout(&repo, &["rev-parse", "feature"]);
+        let before = list_snapshots_inner(repo.cwd()).unwrap().len();
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
+        assert!(
+            err.starts_with("branch feature is being rebased in another worktree ("),
+            "{}",
+            err
+        );
+        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), before);
+        assert_eq!(stdout(&repo, &["rev-parse", "feature"]), tip);
+        assert_eq!(stdout(&repo, &["symbolic-ref", "--short", "HEAD"]), "main");
     }
 }

@@ -3482,12 +3482,23 @@ function applySnapshotState(cwd, target) {
   }
 }
 
-/** Mirror of `canonical_key`: the real path when it exists, as given otherwise. */
+/**
+ * Mirror of `canonical_key`: `.`/`..` folded (`resolve`), then the nearest
+ * existing ancestor's real path with the missing components appended, so a
+ * path compares the same whether it exists or not.
+ */
 function snapshotCanonicalKey(path) {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return resolve(path);
+  let existing = resolve(path);
+  const missing = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(existing), ...missing.slice().reverse());
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) return resolve(path);
+      missing.push(basename(existing));
+      existing = parent;
+    }
   }
 }
 

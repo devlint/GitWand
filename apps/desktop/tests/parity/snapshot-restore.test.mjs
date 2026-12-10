@@ -182,7 +182,7 @@ describe("parity: snapshot-restore", () => {
     }
   });
 
-  it("both sides refuse a branch rebased in a worktree recorded with relative paths (git >= 2.48)", async () => {
+  it("both sides refuse a branch rebased in a worktree recorded with relative paths (git >= 2.48), its folder moved away", async () => {
     const setup = () => {
       const cwd = fixtureDirty();
       git(cwd, ["commit", "-qam", "base"]);
@@ -210,6 +210,9 @@ describe("parity: snapshot-restore", () => {
         const recorded = readFileSync(join(side.cwd, ".git", "worktrees", name, "gitdir"), "utf-8").trim();
         expect(isAbsolute(recorded), recorded).toBe(false);
       }
+      // And the rebasing worktree's folder moved away: the relative record
+      // (`../../../<wt>/.git`) still names it on both sides.
+      for (const side of [rustSide, nodeSide]) renameSync(side.linked, `${side.linked}-moved`);
       const rust = runProbe("snapshot-restore", { cwd: rustSide.cwd, id: rustSide.id });
       expect(rust.ok).toBe(false);
       expect(rust.error).toContain(`branch feature is being rebased in another worktree (${rustSide.linked})`);
