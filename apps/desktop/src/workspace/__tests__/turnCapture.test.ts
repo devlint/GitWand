@@ -413,7 +413,7 @@ describe("createTurnCapture", () => {
     expect(stored()[42]).toBeUndefined();
   });
 
-  it("a stopped instance stores nothing more, and pruning stays single", async () => {
+  it("a stopped instance writes nothing for a tab it saw, and closing that tab leaves no entry", async () => {
     const f = fakeCapture();
     for (let i = 0; i < 3; i++) make({ capture: f.capture }).stop();
     const tc = make({ capture: f.capture });
@@ -447,6 +447,53 @@ describe("createTurnCapture", () => {
     store.delete(SESSIONS_STORAGE_KEY);
     fail(new Error("no list"));
     await tc.whenIdle();
+    expect(stored()[7]).toBeUndefined();
+  });
+
+  it("a capture ending after its tab was disposed (still alive) stores nothing", async () => {
+    const s = useTerminalSessions();
+    // Opened before any instance: no turn 0, a live PTY session 42.
+    const t = await s.openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    storeEntry(42, { key: "mine", agent: "claude", startedAtMs: 50 });
+    let fail: (e: Error) => void = () => {};
+    const list = vi.fn(() => new Promise<SnapshotMeta[]>((_r, j) => (fail = j)));
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture, list });
+    change(t, "yourTurn", { replay: true });
+    change(t, "working");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(list).toHaveBeenCalled();
+    // disposeCwd announces the removal before the close: the tab is still alive.
+    const disposing = s.disposeCwd(WT.path);
+    expect(t.alive).toBe(true);
+    expect(stored()[42]).toBeUndefined();
+    fail(new Error("no list"));
+    await tc.whenIdle();
+    await disposing;
+    expect(stored()[42]).toBeUndefined();
+  });
+
+  it("a tab first seen dead (an ended session re-attached) forgets its entry", async () => {
+    storeEntry(7, { key: "mine", agent: "claude", startedAtMs: 50 });
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    const t = tab({ sessionId: 7, alive: false });
+    change(t, "idle", { replay: true });
+    await tc.whenIdle();
+    expect(stored()[7]).toBeUndefined();
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("a stored tab whose session ends unannounced forgets its entry", async () => {
+    storeEntry(7, { key: "mine", agent: "claude", startedAtMs: 50 });
+    const f = fakeCapture();
+    make({ capture: f.capture });
+    const t = tab({ sessionId: 7 });
+    change(t, "idle", { replay: true });
+    expect(stored()[7].key).toBe("mine");
+    // As attachSession's markExited for a session that ended before the reload.
+    t.alive = false;
+    t.status = "exited";
     expect(stored()[7]).toBeUndefined();
   });
 

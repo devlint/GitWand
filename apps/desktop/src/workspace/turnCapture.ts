@@ -128,7 +128,40 @@ function forgetSession(ptySession: number): void {
 
 /** The PTY session each stored tab ran, by local tab id (any instance, this page). */
 const ptyByTab = new Map<number, number>();
+/** Tabs reported removed: never stored again (a capture may end after the removal). */
+const removedTabs = new Set<number>();
+/** Per stored tab, a watch that forgets its entry when its session ends unannounced. */
+const deathWatches = new Map<number, WatchStopHandle>();
 let pruning = false;
+
+/** Forgets the identity of a tab whose session is gone, and stops watching it. */
+function prune(tabId: number, ptySession?: number): void {
+  deathWatches.get(tabId)?.();
+  deathWatches.delete(tabId);
+  const pty = ptySession ?? ptyByTab.get(tabId);
+  ptyByTab.delete(tabId);
+  if (pty !== undefined && pty >= 0) forgetSession(pty);
+}
+
+function isDead(tab: TerminalTab): boolean {
+  return !tab.alive || tab.status === "exited";
+}
+
+/**
+ * A stored tab's session can end with no exit announced (one that had ended
+ * before a reload is re-attached exited): its entry goes then.
+ */
+function watchDeath(tab: TerminalTab): void {
+  if (deathWatches.has(tab.id)) return;
+  const off = watch(
+    () => isDead(tab),
+    (dead) => {
+      if (dead) prune(tab.id, tab.sessionId);
+    },
+    { flush: "sync" },
+  );
+  deathWatches.set(tab.id, off);
+}
 
 /**
  * Forgets a stored identity when its tab is removed or its session ends.
@@ -139,15 +172,10 @@ function registerPruning(): void {
   if (pruning) return;
   pruning = true;
   onTabRemoved((tabId) => {
-    const pty = ptyByTab.get(tabId);
-    if (pty === undefined) return;
-    ptyByTab.delete(tabId);
-    forgetSession(pty);
+    removedTabs.add(tabId);
+    prune(tabId);
   });
-  onTabExit((_scope, tab) => {
-    ptyByTab.delete(tab.id);
-    if (tab.sessionId >= 0) forgetSession(tab.sessionId);
-  });
+  onTabExit((_scope, tab) => prune(tab.id, tab.sessionId));
 }
 
 /** The hook this module installed last: a stop clears only its own. */
@@ -216,6 +244,9 @@ export function __resetTurnCaptureForTests(): void {
   chains.clear();
   installedHook = null;
   ptyByTab.clear();
+  removedTabs.clear();
+  for (const off of deathWatches.values()) off();
+  deathWatches.clear();
   // useTerminalSessions' own reset drops its listeners: register again.
   pruning = false;
 }
@@ -286,12 +317,13 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
    * only when it changed, and never for an ended session (its entry is pruned).
    */
   function remember(tab: TerminalTab, st: TabState): void {
-    if (!st.agent || tab.sessionId < 0 || !tab.alive || tab.status === "exited") return;
+    if (!st.agent || tab.sessionId < 0 || isDead(tab) || removedTabs.has(tab.id)) return;
     const sig = `${tab.sessionId}|${st.key}|${st.agent}`;
     if (st.storedSig === sig) return;
     st.storedSig = sig;
     storeSession(tab.sessionId, { key: st.key, agent: st.agent, startedAtMs: st.startedAtMs });
     ptyByTab.set(tab.id, tab.sessionId);
+    watchDeath(tab);
   }
 
   /**
@@ -371,6 +403,11 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
 
   function onChange(c: StatusChange): void {
     const t = now();
+    // A tab seen dead (an ended session re-attached after a reload): its entry goes.
+    if (isDead(c.tab)) {
+      prune(c.tab.id, c.tab.sessionId);
+      return;
+    }
     const st = stateOf(c.tab, c.prev);
     const prev = { status: st.status, since: st.since, first: st.first };
     st.status = c.tab.status;
