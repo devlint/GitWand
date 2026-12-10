@@ -49,7 +49,13 @@ export function isTurnStart(
 }
 
 /** The hook this module installed last: a stop clears only its own. */
-let installedHook: ((scope: string, cwd: string, tab: TerminalTab) => Promise<void>) | null = null;
+let installedHook: ((scope: string, cwd: string, tab: TerminalTab) => Promise<void> | null) | null = null;
+/**
+ * The tail of each worktree's capture chain, by normalised path. Module-level:
+ * after a remount, the new instance's captures (and its listing for a
+ * reattached tab) wait for a capture the old instance still runs.
+ */
+const chains = new Map<string, Promise<void>>();
 
 export interface Worktree {
   path: string;
@@ -104,13 +110,18 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
   const list = deps.list ?? snapshotList;
   const now = deps.now ?? (() => Date.now());
   const tabs = new WeakMap<TerminalTab, TabState>();
-  /** The tail of each worktree's capture chain, by normalised path. */
-  const chains = new Map<string, Promise<void>>();
   const running = new Set<Promise<void>>();
   const listeners = new Set<(path: string) => void>();
   let stopped = false;
 
-  function stateOf(tab: TerminalTab, status: AgentStatus): TabState {
+  /**
+   * The tab's state, created on first sight. Only a tab whose first observed
+   * change is a replay (a session reattached after a reload: nothing else
+   * gets replayed output) reads the listing to continue its session. PTY ids
+   * restart with the app, so a fresh tab whose id matches an old session's
+   * must not continue it.
+   */
+  function stateOf(tab: TerminalTab, status: AgentStatus, replay = false): TabState {
     let st = tabs.get(tab);
     if (!st) {
       st = {
@@ -120,8 +131,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
         key: newKey(),
         startedAtMs: now(),
         turn: 0,
-        // A tab first seen with its PTY session known may be a reattached one.
-        seeded: tab.sessionId < 0,
+        seeded: !replay || tab.sessionId < 0,
       };
       tabs.set(tab, st);
     }
@@ -201,10 +211,14 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
 
   function onChange(c: StatusChange): void {
     const t = now();
-    const st = stateOf(c.tab, c.prev);
+    const st = stateOf(c.tab, c.prev, c.replay === true);
     const prev = { status: st.status, since: st.since, first: st.first };
     st.status = c.tab.status;
-    st.since = t;
+    // A replayed status began before the reload, and the replay does not
+    // carry its time (title and OSC replays are stamped when re-read): it
+    // counts as having lasted, so a real `working` right after a replayed
+    // `idle` is a turn. Errs toward a capture; the backend dedupes.
+    st.since = c.replay ? Number.NEGATIVE_INFINITY : t;
     st.first = false;
     if (c.replay || stopped || !deps.enabled()) return;
     const agent = c.tab.agentSeen;
@@ -214,16 +228,19 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
     void captureTurn(c.tab, st, wt, agent);
   }
 
-  /** Turn 0: before an agent tab GitWand launches. useTerminalSessions waits at most 2 s for it. */
-  async function beforeSpawn(scope: string, _cwd: string, tab: TerminalTab): Promise<void> {
-    if (stopped || !deps.enabled()) return;
+  /**
+   * Turn 0: before an agent tab GitWand launches. useTerminalSessions waits at
+   * most 2 s for it; null (no capture) lets the spawn start in the same tick.
+   */
+  function beforeSpawn(scope: string, _cwd: string, tab: TerminalTab): Promise<void> | null {
+    if (stopped || !deps.enabled()) return null;
     const agent = agentOf(tab);
     const wt = deps.worktreeOf(scope);
-    if (!agent || !wt) return;
+    if (!agent || !wt) return null;
     const st = stateOf(tab, tab.status);
     st.seeded = true;
     const session: SnapshotSession = { key: st.key, ptySession: null, agent, startedAtMs: st.startedAtMs, turn: 0 };
-    await enqueue(wt, async () => {
+    return enqueue(wt, async () => {
       try {
         const res = await capture(wt.path, wt, session, `${defaultTabTitle(agent)} before the session`);
         if (res && !res.reused) notify(wt.path);

@@ -160,8 +160,9 @@ function saveRecord(): void {
 
 // Called before an agent tab GitWand launches is spawned (v4 restore points:
 // the capture before the session). Set by the workspace; the snapshot code
-// stays out of this module.
-type BeforeAgentSpawn = (scope: string, cwd: string, tab: TerminalTab) => Promise<void>;
+// stays out of this module. Returning null (no capture to wait for) lets the
+// spawn start in the same tick.
+type BeforeAgentSpawn = (scope: string, cwd: string, tab: TerminalTab) => Promise<void> | null;
 let beforeAgentSpawn: BeforeAgentSpawn | null = null;
 /** How long a launch waits for the pre-spawn hook; past that it goes on, the hook finishing on its own. */
 const BEFORE_SPAWN_MAX_MS = 2000;
@@ -181,7 +182,9 @@ function beforeSpawnWait(scope: string, cwd: string, tab: TerminalTab): Promise<
   let timer: ReturnType<typeof setTimeout> | undefined;
   let run: Promise<void>;
   try {
-    run = hook(scope, cwd, tab).catch(() => {});
+    const r = hook(scope, cwd, tab);
+    if (!r) return null;
+    run = r.catch(() => {});
   } catch {
     // A hook that throws synchronously does not stop the launch.
     return null;

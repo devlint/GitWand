@@ -23,6 +23,7 @@ vi.mock("../../utils/backend", () => ({
 import { reactive } from "vue";
 import { isTurnStart, createTurnCapture } from "../turnCapture";
 import { useTerminalSessions, __resetForTests, type TerminalTab } from "../../composables/useTerminalSessions";
+import { terminalOpen } from "../../utils/backend";
 import type { SnapshotMeta, SnapshotSession, TurnCapture } from "../../utils/backend";
 
 const WT: { path: string; branch: string | null; name: string } = { path: "/repo/wt", branch: "task/x", name: "Task X" };
@@ -248,19 +249,89 @@ describe("createTurnCapture", () => {
     const history = f.calls.map((c) => metaFor(c.session, c.label));
     const list = vi.fn(async () => history);
     const second = make({ capture: f.capture, list });
-    // After a reload: a new tab object for the same PTY session.
+    // After a reload: a new tab object for the same PTY session, whose
+    // output is replayed first (statuses re-applied, nothing captured).
     const again = tab({ id: 99, sessionId: 7 });
+    change(again, "working", { replay: true });
+    change(again, "yourTurn", { replay: true });
+    await second.whenIdle();
+    expect(f.calls).toHaveLength(2);
     change(again, "working");
     await second.whenIdle();
     expect(list).toHaveBeenCalledWith(WT.path);
     expect(f.calls[2].session).toMatchObject({ key, turn: 3, ptySession: 7 });
+    change(again, "yourTurn");
+    change(again, "working");
+    await second.whenIdle();
+    expect(f.calls[3].session).toMatchObject({ key, turn: 4 });
+  });
+
+  it("a tab not reattached (no replay) whose PTY id matches a listed turn starts a new key", async () => {
+    // PTY ids restart with the app: an old session can share this tab's id.
+    const f = fakeCapture();
+    const old = metaFor({ key: "old", ptySession: 7, agent: "claude", startedAtMs: 1, turn: 5 }, "Claude Code turn 5");
+    const list = vi.fn(async () => [old]);
+    const tc = make({ capture: f.capture, list });
+    change(tab({ sessionId: 7 }), "working");
+    await tc.whenIdle();
+    expect(list).not.toHaveBeenCalled();
+    expect(f.calls[0].session.turn).toBe(1);
+    expect(f.calls[0].session.key).not.toBe("old");
+  });
+
+  it("a replayed idle counts as lasted: a real working right after the reload is a turn", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    const t = tab();
+    change(t, "working", { replay: true });
+    change(t, "idle", { replay: true });
+    vi.advanceTimersByTime(100);
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls.map((c) => c.session.turn)).toEqual([1]);
+  });
+
+  it("after a remount, the new instance waits for the old one's capture in flight", async () => {
+    let release: () => void = () => {};
+    const log: string[] = [];
+    const slow = vi.fn(async (_c: string, _w: typeof WT, session: SnapshotSession, label: string) => {
+      log.push("old start");
+      await new Promise<void>((r) => (release = r));
+      log.push("old end");
+      return { meta: metaFor(session, label), reused: false };
+    });
+    const old = make({ capture: slow });
+    change(tab({ id: 1, sessionId: 7 }), "working");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual(["old start"]);
+    old.stop();
+    const list = vi.fn(async () => {
+      log.push("list");
+      return [];
+    });
+    const fresh = vi.fn(async (_c: string, _w: typeof WT, session: SnapshotSession, label: string) => {
+      log.push("new start");
+      return { meta: metaFor(session, label), reused: false };
+    });
+    const next = make({ capture: fresh, list });
+    const again = tab({ id: 2, sessionId: 8 });
+    change(again, "yourTurn", { replay: true });
+    change(again, "working");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual(["old start"]);
+    release();
+    await old.whenIdle();
+    await next.whenIdle();
+    expect(log).toEqual(["old start", "old end", "list", "new start"]);
   });
 
   it("a tab whose session is not in the listing starts a new key", async () => {
     const f = fakeCapture();
     const other = metaFor({ key: "old", ptySession: 7, agent: "codex", startedAtMs: 1, turn: 4 }, "Codex turn 4");
     const tc = make({ capture: f.capture, list: async () => [other] });
-    change(tab(), "working");
+    const t = tab();
+    change(t, "yourTurn", { replay: true });
+    change(t, "working");
     await tc.whenIdle();
     expect(f.calls[0].session.turn).toBe(1);
     expect(f.calls[0].session.key).not.toBe("old");
@@ -271,8 +342,11 @@ describe("createTurnCapture", () => {
     const tc = make({ capture: f.capture, enabled: () => false });
     change(tab(), "working");
     await tc.whenIdle();
+    vi.mocked(terminalOpen).mockClear();
     let opened = false;
     void useTerminalSessions().openTab(WT.path, WT.path, () => {}, { type: "claude" }).then(() => (opened = true));
+    // No wait at all: the spawn starts in the same tick.
+    expect(terminalOpen).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(opened).toBe(true);
     expect(f.calls).toHaveLength(0);
