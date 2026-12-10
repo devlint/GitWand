@@ -5,6 +5,28 @@ description: Release history for GitWand — the native Git client with AI confl
 
 # Changelog
 
+## v3.15.2 — December 2026
+
+### Conflicts in CRLF files, resolved again
+
+On Windows, with `core.autocrlf=true`, Git writes every conflict marker with a carriage return, the `=======` separator included. GitWand's parser expected that line to end right after the seven `=`, so it never found the separator: the incoming side was read as part of yours, and no conflict in such a file was resolved automatically. A two-way hunk could even be proposed as a deletion. The parser now accepts the carriage return, and the resolved file keeps its CRLF endings. We found it while writing an article on Git under Windows.
+
+### A first look at GitWand 4
+
+Settings › General › Preview › *Start in the workspace* opens GitWand in the new workspace, still a preview and off by default. Each worktree of every open repository is a task in the sidebar, with its branch, the agents running in it and a dot when a terminal has news. Select a task and its terminals fill the window; they keep running while you look at another one, and come back as you left them, scrollback included. You can open and close repositories, create a task (a new worktree, with its setup hook shown in a tab), move between tasks from the keyboard, and go back to the classic interface at any time. The workspace has its own small macOS menu, and `Cmd+W` closes a terminal tab, never the window.
+
+### A word from the person behind GitWand
+
+GitWand is made by one person, for free, with no ads and no tracking. Once you have used it for a couple of weeks and its engine has resolved a few conflicts for you, a small window may appear after a merge, once, with how many conflicts it resolved since when, a link to buy me a coffee and another to star the project. "Maybe later" brings it back three months later, one time only, and a setting turns it off for good. The count comes from statistics GitWand keeps on your machine; nothing is sent.
+
+### Safer dependencies
+
+The desktop app's Rust dependencies are now checked with `cargo deny` on every change and every day, for known vulnerabilities, withdrawn crates, licenses and sources. This release also patches `libz-sys`, `rustls-webpki`, `serde_json` and `pin-project-lite` on the Rust side, and `dompurify`, which cleans the Markdown and pull request descriptions GitWand displays. The MCP server picks up fixed versions of `cross-spawn`, `hono` and `@hono/node-server`.
+
+### Terminal fixes
+
+Output that reaches a terminal tab while you are in another repository is kept and shown when you come back. Keys typed while a tab is still opening arrive in order. A shell that fails to start from the "+" menu says so. The git binary chosen in Settings is used from the very first git call.
+
 ## v3.15.1 — December 2026
 
 ### Merges that keep what each side meant

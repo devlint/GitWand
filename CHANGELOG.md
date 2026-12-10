@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.15.2] - 2026-12-10
+
 ### Added
 
 - **Workspace preview (GitWand 4), off by default.** Settings › General › Preview › *Start in the workspace* opens GitWand in the v4 workspace instead of the classic interface; turning it on or off closes the terminal sessions (asking first, with their count, when there are any) and reloads the window.
@@ -28,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **What you type in a terminal tab reaches it in order.** Keys typed while a tab was still opening were sent one request each once it was up, and could arrive shuffled (`ech oesocnd-tab`); they now go in one write, ahead of anything typed after, and each write waits for the one before it.
 - **The configured git binary (Settings) applies from the app's first git call**: it was sent to the backend after the restored repository had started loading, so its first status calls could use the system `git`.
 - **The desktop main-bundle budget is raised to 1,014 KB** (measured at 1,038,318 bytes): the workspace is a lazy chunk, but every main-chunk module it reuses adds an entry to the main chunk's export list.
+- **The desktop main-bundle budget is raised to 1,017 KB** (measured at 1,041,527 bytes): `dompurify` 3.5.1 adds 2,007 bytes to the main chunk, and the support invitation 1,202 (its English strings, its setting and the hook that loads it; its logic and window are lazy).
 - Internal: the terminal panel's surface (tab strip, emulator, search) is one component shared by the classic panel and the workspace, the output of a tab with no surface mounted is buffered outside it, and the startup work both interfaces need (git binary, link handler, tooltip directive) runs before either is mounted.
 
 ### Fixed
@@ -38,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Patched Rust dependencies of the desktop app.** `libz-sys` 1.1.33 (the zlib that libgit2 uses to read git objects: heap buffer overflow, RUSTSEC-2026-0544, and a build script that leaked environment variables, RUSTSEC-2026-0418); `rustls-webpki` 0.103.17 (distrusted emSign intermediates were accepted on HTTPS connections, which carry update checks and launch telemetry); `url` 2.5.9 (with `form_urlencoded` 1.2.3), `cookie` 0.18.3, `tokio` 1.54.1, `crossbeam-epoch` 0.9.21, `event-listener` 5.4.2 and `rustix` 1.1.6; and two crates withdrawn from crates.io, `async-executor` and `clipboard-win`. `webpki-root-certs` 1.0.12 too, though it is not built into the app. Lockfile only, no code change, and no other crate moves.
 - **The desktop app's Rust dependencies are checked with `cargo deny`**, in a new `cargo deny` workflow: known vulnerabilities and unsound code anywhere in the graph (RustSec), withdrawn crates, unmaintained direct dependencies, licenses, and where crates come from (crates.io, plus the pinned aptabase fork). The configuration is `apps/desktop/src-tauri/deny.toml`. It ignores five advisories that do not reach GitWand, each with its reason: two in `git2` 0.20 (`Remote::list`, never called; the signatures of a buffer blame, never read), two in `quick-xml` (crafted XML; it only parses XML the app or the OS writes) and one in `glib` 0.18 (Linux, through Tauri's gtk3 stack; GitWand has no glib code). The `quick-xml` and `glib` fixes have to come through Tauri. It also refuses `openssl-sys` and `aws-lc-sys`, which the move to rustls with the `ring` provider removed. A failing check blocks main, the daily and manual runs, and PRs that change the Rust dependencies, `.cargo/config.toml` or the `cargo deny` configuration; on other PRs, where only a new advisory or an unreachable crates.io can cause it, it leaves a warning.
+- **More patched dependencies.** Rust: `pin-project-lite` 0.2.19 (every earlier release in use was yanked) and `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650). JavaScript: `dompurify` 3.5.1 (`SAFE_FOR_TEMPLATES` bypasses; it sanitizes rendered Markdown and PR descriptions), and, through the MCP SDK shipped in `@gitwand/mcp`, `cross-spawn` 7.1.2 (command injection on Windows), `hono` 4.13.23 (`csrf()` and `mount()` bypasses) and `@hono/node-server` 2.1.11 (path-separator bypass, crash on upgrade). Dev-only: `ws` 8.23.1 and `minimatch` 11.0.10.
 
 ## [3.15.1] - 2026-12-01
 
@@ -1886,7 +1890,8 @@ Design-system foundations — the app header and every overlay now ride on a sha
 - CI pipeline via GitHub Actions (Node 18, 20, 22)
 - 28 tests covering all patterns + real-world scenarios (package.json, Laravel routes, Vue SFC, CSS, .env files)
 
-[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.1...HEAD
+[Unreleased]: https://github.com/devlint/GitWand/compare/v3.15.2...HEAD
+[3.15.2]: https://github.com/devlint/GitWand/compare/v3.15.1...v3.15.2
 [3.15.1]: https://github.com/devlint/GitWand/compare/v3.15.0...v3.15.1
 [3.15.0]: https://github.com/devlint/GitWand/compare/v3.14.0...v3.15.0
 [3.14.0]: https://github.com/devlint/GitWand/compare/v3.13.3...v3.14.0
