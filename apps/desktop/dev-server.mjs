@@ -3451,7 +3451,11 @@ function snapshotPathsToRemove(cwd, target, redo) {
 }
 
 /** Mirror of `snapshot::remove_paths`: before read-tree, no symlinked parent, best effort. */
-function snapshotRemovePaths(root, paths) {
+function snapshotRemovePaths(rawRoot, paths) {
+  if (!rawRoot) return;
+  // `rev-parse --show-toplevel` prints `C:/repo` on Windows; `join` and
+  // `dirname` use the native separator, so normalise once.
+  const root = resolve(rawRoot);
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
   const parents = [];
   for (const rel of paths) {

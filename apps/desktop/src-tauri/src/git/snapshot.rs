@@ -1069,9 +1069,10 @@ fn remove_paths(root: &Path, paths: &[String]) {
             }
         }
     }
-    // Deepest first, so a child folder goes before its parent.
-    parents.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    // Each folder once, deepest first, so a child goes before its parent.
+    parents.sort();
     parents.dedup();
+    parents.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
     for dir in parents {
         let mut d = dir.as_path();
         while d != root && d.starts_with(root) {
