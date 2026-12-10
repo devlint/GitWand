@@ -3294,11 +3294,38 @@ function snapshotGitDir(cwd) {
   return execFileSync(GIT, ["rev-parse", "--absolute-git-dir"], { cwd, encoding: "utf-8" }).trim();
 }
 
-function createSnapshot(cwd, kind, label, worktree = null, worktreeBase = null) {
+/**
+ * A scratch path under the git dir, unique within the process (a sequence
+ * number, not only the clock), like `scratch()` in snapshot.rs. Never inside
+ * the worktree: `add -A .` would add the scratch file to the snapshot.
+ */
+let _snapshotScratchSeq = 0;
+function snapshotScratch(dir, tag) {
+  return join(dir, `gitwand-snapshot-${tag}-${process.pid}-${Date.now()}-${_snapshotScratchSeq++}`);
+}
+
+/** Mirror of `live_worktree_tree`: the real index copied, then `add -A`, in a scratch index. */
+function snapshotLiveTree(cwd, dir) {
+  const tmpIndex = snapshotScratch(dir, "index");
+  try {
+    const realIndex = join(dir, "index");
+    if (existsSync(realIndex)) copyFileSync(realIndex, tmpIndex);
+    const opts = { cwd, encoding: "utf-8", maxBuffer: Infinity, env: { ...process.env, GIT_INDEX_FILE: tmpIndex } };
+    execFileSync(GIT, ["add", "-A", "."], opts);
+    return execFileSync(GIT, ["write-tree"], opts).trim();
+  } finally {
+    try { unlinkSync(tmpIndex); } catch { /* already gone */ }
+  }
+}
+
+/**
+ * Mirror of `capture_state`: HEAD, merge state, worktree tree and the
+ * `index-info` blob, written as objects but not anchored. null without HEAD.
+ */
+function snapshotCaptureState(cwd) {
   // No output cap, like snapshot.rs: `ls-files -s` on a large repo runs
   // past Node's 1 MB default and fails with ENOBUFS.
-  const g = (args, opts = {}) =>
-    execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
+  const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity }).trim();
 
   let headSha;
   try {
@@ -3306,6 +3333,7 @@ function createSnapshot(cwd, kind, label, worktree = null, worktreeBase = null) 
   } catch {
     return null; // no HEAD yet
   }
+  if (!headSha) return null;
   let headRef = null;
   try {
     headRef = g(["symbolic-ref", "--quiet", "--short", "HEAD"]) || null;
@@ -3316,45 +3344,57 @@ function createSnapshot(cwd, kind, label, worktree = null, worktreeBase = null) 
   } catch { /* not merging */ }
 
   const dir = snapshotGitDir(cwd);
-  const stamp = `${process.pid}-${snapshotStampMs()}`;
-  // Scratch files live under the git dir: inside the worktree, `add -A .`
-  // would add them to the snapshot tree.
-  const tmpIndex = join(dir, `gitwand-snapshot-index-${stamp}`);
-  const infoPath = join(dir, `gitwand-snapshot-info-${stamp}`);
-  const metaIndex = join(dir, `gitwand-snapshot-meta-${stamp}`);
+  const worktreeTree = snapshotLiveTree(cwd, dir);
 
+  // `write-tree` on the real index fails on a conflicted index; `ls-files -s`
+  // round-trips stages 1/2/3 through `update-index --index-info`.
+  const infoPath = snapshotScratch(dir, "info");
   try {
-    const realIndex = join(dir, "index");
-    if (existsSync(realIndex)) copyFileSync(realIndex, tmpIndex);
-    const withIndex = { env: { ...process.env, GIT_INDEX_FILE: tmpIndex } };
-    g(["add", "-A", "."], withIndex);
-    const worktreeTree = g(["write-tree"], withIndex);
-
-    // `write-tree` on the real index fails on a conflicted index; `ls-files -s`
-    // round-trips stages 1/2/3 through `update-index --index-info`.
     writeFileSync(infoPath, g(["ls-files", "-s"]) + "\n");
     const infoBlob = g(["hash-object", "-w", infoPath]);
-    const withMeta = { env: { ...process.env, GIT_INDEX_FILE: metaIndex } };
-    g(["update-index", "--add", "--cacheinfo", `100644,${infoBlob},index-info`], withMeta);
-    const metaTree = g(["write-tree"], withMeta);
-    const metaCommit = g(["commit-tree", metaTree, "-m", "gitwand-snapshot-meta"]);
-
-    const timestampMs = snapshotStampMs();
-    const meta = { id: "", commit: "", kind, label, timestampMs, headSha, headRef, mergeHead };
-    // v3.13 — written only when set, like `skip_serializing_if` in snapshot.rs.
-    if (worktree) meta.worktree = worktree;
-    if (worktreeBase) meta.worktreeBase = worktreeBase;
-    const commit = g([
-      "commit-tree", worktreeTree, "-p", headSha, "-p", metaCommit, "-m", JSON.stringify(meta),
-    ]);
-    const id = `${timestampMs}-${commit.slice(0, 8)}`;
-    g(["update-ref", `refs/gitwand/snapshots/${id}`, commit]);
-    return { ...meta, id, commit };
+    return { headSha, headRef, mergeHead, worktreeTree, infoBlob };
   } finally {
-    for (const p of [tmpIndex, infoPath, metaIndex]) {
-      try { unlinkSync(p); } catch { /* already gone */ }
-    }
+    try { unlinkSync(infoPath); } catch { /* already gone */ }
   }
+}
+
+/** Mirror of `write_snapshot`: meta commit, snapshot commit, ref. */
+function snapshotWrite(cwd, state, kind, label, worktree = null, worktreeBase = null, session = null) {
+  const g = (args, opts = {}) =>
+    execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
+  const dir = snapshotGitDir(cwd);
+  const metaIndex = snapshotScratch(dir, "meta");
+  let metaTree;
+  try {
+    const withMeta = { env: { ...process.env, GIT_INDEX_FILE: metaIndex } };
+    g(["update-index", "--add", "--cacheinfo", `100644,${state.infoBlob},index-info`], withMeta);
+    metaTree = g(["write-tree"], withMeta);
+  } finally {
+    try { unlinkSync(metaIndex); } catch { /* already gone */ }
+  }
+  const metaCommit = g(["commit-tree", metaTree, "-m", "gitwand-snapshot-meta"]);
+
+  const timestampMs = snapshotStampMs();
+  const meta = {
+    id: "", commit: "", kind, label, timestampMs,
+    headSha: state.headSha, headRef: state.headRef, mergeHead: state.mergeHead,
+  };
+  // Written only when set, like `skip_serializing_if` in snapshot.rs.
+  if (worktree) meta.worktree = worktree;
+  if (worktreeBase) meta.worktreeBase = worktreeBase;
+  if (session) meta.session = session;
+  const commit = g([
+    "commit-tree", state.worktreeTree, "-p", state.headSha, "-p", metaCommit, "-m", JSON.stringify(meta),
+  ]);
+  const id = `${timestampMs}-${commit.slice(0, 8)}`;
+  g(["update-ref", `refs/gitwand/snapshots/${id}`, commit]);
+  return { ...meta, id, commit };
+}
+
+function createSnapshot(cwd, kind, label, worktree = null, worktreeBase = null) {
+  const state = snapshotCaptureState(cwd);
+  if (!state) return null;
+  return snapshotWrite(cwd, state, kind, label, worktree, worktreeBase);
 }
 
 // Mirrors `stamp_ms()` in snapshot.rs: ids must be strictly increasing, or two
@@ -3402,9 +3442,8 @@ function applySnapshotState(cwd, target) {
   // the step 3 comment in snapshot.rs. Emptying the live index first would
   // leave it wiped whenever `update-index` fails.
   const dir = snapshotGitDir(cwd);
-  const stamp = `${process.pid}-${snapshotStampMs()}`;
-  const infoPath = join(dir, `gitwand-snapshot-restore-${stamp}`);
-  const stagedIndex = join(dir, `gitwand-snapshot-restore-index-${stamp}`);
+  const infoPath = snapshotScratch(dir, "restore");
+  const stagedIndex = snapshotScratch(dir, "restore-index");
   try {
     writeFileSync(infoPath, g(["cat-file", "blob", `${target.commit}^2:index-info`]) + "\n");
     execFileSync(GIT, ["update-index", "--index-info"], {
@@ -3460,23 +3499,184 @@ function restoreSnapshot(cwd, id) {
   return redo;
 }
 
-function pruneSnapshots(cwd, maxAgeDays, maxCount) {
+/** Kind of the snapshots taken before each agent turn (v4 restore points). */
+const AGENT_TURN_KIND = "agent-turn";
+/** Default number of `agent-turn` snapshots kept per worktree. */
+const DEFAULT_TURNS_PER_WORKTREE = 50;
+/** Commit subjects returned by `compareSnapshot`. */
+const COMPARE_MAX_COMMITS = 20;
+
+/** Mirror of `worktree_key`: a trailing separator does not make another worktree. */
+function snapshotWorktreeKey(path) {
+  const trimmed = String(path).replace(/[/\\]+$/, "");
+  return trimmed === "" ? String(path) : trimmed;
+}
+
+/** The worktree key of a snapshot, null when it records no worktree. */
+function snapshotMetaWorktreeKey(meta) {
+  return meta.worktree ? snapshotWorktreeKey(meta.worktree.path) : null;
+}
+
+function pruneSnapshots(cwd, maxAgeDays, maxCount, maxTurnsPerWorktree = DEFAULT_TURNS_PER_WORKTREE) {
   // Mirrors the Rust guard: a 0-day / 0-count retention means "delete every
   // snapshot", which is never intended and is refused at the last layer.
-  if (!(maxAgeDays >= 1) || !(maxCount >= 1)) {
+  if (!(maxAgeDays >= 1) || !(maxCount >= 1) || !(maxTurnsPerWorktree >= 1)) {
     throw new Error(
-      `refusing a retention that would delete every snapshot (maxAgeDays=${maxAgeDays}, maxCount=${maxCount})`,
+      `refusing a retention that would delete every snapshot (max_age_days=${maxAgeDays}, max_count=${maxCount}, max_turns_per_worktree=${maxTurnsPerWorktree})`,
     );
   }
-  const all = listSnapshots(cwd);
+  const all = listSnapshots(cwd); // newest first
   const cutoff = Date.now() - maxAgeDays * 86_400_000;
+  // `maxCount` counts every kind but `agent-turn`; agent turns are capped per
+  // worktree instead. The age limit applies to all (prune_snapshots_inner).
   let deleted = 0;
-  all.forEach((snap, idx) => {
-    if (idx < maxCount && snap.timestampMs >= cutoff) return;
+  let others = 0;
+  const turnsPerWorktree = new Map();
+  for (const snap of all) {
+    let tooMany;
+    if (snap.kind === AGENT_TURN_KIND) {
+      const key = snapshotMetaWorktreeKey(snap) ?? "";
+      const seen = (turnsPerWorktree.get(key) ?? 0) + 1;
+      turnsPerWorktree.set(key, seen);
+      tooMany = seen > maxTurnsPerWorktree;
+    } else {
+      others += 1;
+      tooMany = others > maxCount;
+    }
+    const tooOld = snap.timestampMs < cutoff;
+    if (!tooMany && !tooOld) continue;
     execFileSync(GIT, ["update-ref", "-d", `refs/gitwand/snapshots/${snap.id}`], { cwd });
     deleted += 1;
-  });
+  }
   return deleted;
+}
+
+/**
+ * Mirror of `same_state`: whether `prev` recorded exactly `state`. Any read
+ * that fails counts as a difference, a new snapshot being the safe answer.
+ */
+function snapshotSameState(cwd, prev, state) {
+  // headRef counts: a branch change alone must not reuse the old snapshot.
+  if (
+    prev.headSha !== state.headSha ||
+    (prev.headRef ?? null) !== state.headRef ||
+    (prev.mergeHead ?? null) !== state.mergeHead
+  ) {
+    return false;
+  }
+  const rev = (spec) => {
+    try {
+      return execFileSync(GIT, ["rev-parse", spec], { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return null;
+    }
+  };
+  return rev(`${prev.commit}^{tree}`) === state.worktreeTree && rev(`${prev.commit}^2:index-info`) === state.infoBlob;
+}
+
+/** Mirror of `cap_turns_of_worktree`: delete that worktree's turns beyond the `max` newest. */
+function capTurnsOfWorktree(cwd, key, max) {
+  let deleted = 0;
+  const turns = listSnapshots(cwd).filter((s) => s.kind === AGENT_TURN_KIND && snapshotMetaWorktreeKey(s) === key);
+  for (const snap of turns.slice(max)) {
+    execFileSync(GIT, ["update-ref", "-d", `refs/gitwand/snapshots/${snap.id}`], { cwd });
+    deleted += 1;
+  }
+  return deleted;
+}
+
+/**
+ * Mirror of `capture_agent_turn_inner` (v4 restore points): snapshot `cwd`
+ * before an agent turn, or return the latest turn of the same worktree with
+ * `reused: true` when nothing changed since. After a new capture, that
+ * worktree's turns beyond the 50 newest are deleted. null without HEAD.
+ */
+function captureAgentTurn(cwd, worktree, session, label) {
+  const state = snapshotCaptureState(cwd);
+  if (!state) return null;
+  // Field order of the Rust structs, so the commit message matches.
+  const wt = { path: String(worktree.path), branch: worktree.branch ?? null, name: String(worktree.name) };
+  const sess = {
+    key: String(session.key),
+    ptySession: session.ptySession ?? null,
+    agent: String(session.agent),
+    startedAtMs: session.startedAtMs,
+    turn: session.turn,
+  };
+  const key = snapshotWorktreeKey(wt.path);
+
+  const latest = listSnapshots(cwd).find((s) => s.kind === AGENT_TURN_KIND && snapshotMetaWorktreeKey(s) === key);
+  if (latest && snapshotSameState(cwd, latest, state)) {
+    return { meta: latest, reused: true };
+  }
+
+  const meta = snapshotWrite(cwd, state, AGENT_TURN_KIND, label, wt, null, sess);
+  // The snapshot exists at this point: a failed cap must not report the
+  // capture as failed. The next prune (repository open) catches up.
+  try {
+    capTurnsOfWorktree(cwd, key, DEFAULT_TURNS_PER_WORKTREE);
+  } catch (err) {
+    console.warn(`[snapshot] capping agent turns of ${key} failed:`, err.message);
+  }
+  return { meta, reused: false };
+}
+
+/** Byte order of the UTF-8 encodings, like Rust's `Vec<String>::sort`. */
+function compareUtf8(a, b) {
+  return Buffer.compare(Buffer.from(a, "utf-8"), Buffer.from(b, "utf-8"));
+}
+
+/**
+ * Mirror of `compare_snapshot_inner` (v4 restore points): what restoring
+ * snapshot `id` would undo. Reads only; the live tree is built in a scratch
+ * index.
+ */
+function compareSnapshot(cwd, id) {
+  const target = listSnapshots(cwd).find((s) => s.id === id);
+  if (!target) throw new Error(`snapshot ${id} not found`);
+  const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity });
+
+  const dir = snapshotGitDir(cwd);
+  const liveTree = snapshotLiveTree(cwd, dir);
+  const raw = g(["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", `${target.commit}^{tree}`, liveTree]);
+  const files = [...new Set(raw.split("\0").filter((p) => p !== ""))].sort(compareUtf8);
+
+  // An unborn HEAD (orphan branch) has no commit to leave: the files are
+  // still worth listing, the commit side is empty.
+  let headBorn = false;
+  try {
+    headBorn = execFileSync(GIT, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"],
+    }).trim() !== "";
+  } catch { /* unborn */ }
+  let commits = [];
+  let commitCount = 0;
+  if (headBorn) {
+    const notSnapHead = `^${target.headSha}`;
+    const count = g(["rev-list", "--count", "HEAD", notSnapHead]).trim();
+    if (!/^\d+$/.test(count)) throw new Error(`bad rev-list count: ${count}`);
+    commitCount = Number.parseInt(count, 10);
+    const log = g(["log", `-${COMPARE_MAX_COMMITS}`, "--format=%H%x1f%s", "HEAD", notSnapHead]).trim();
+    commits = log
+      .split("\n")
+      .map((line) => line.replace(/\r$/, ""))
+      .filter((line) => line.includes("\x1f"))
+      .map((line) => {
+        const at = line.indexOf("\x1f");
+        return { sha: line.slice(0, at), subject: line.slice(at + 1) };
+      });
+  }
+
+  let current = null;
+  try {
+    current = execFileSync(GIT, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+      cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || null;
+  } catch { /* detached */ }
+  const to = target.headRef ?? null;
+  const branchChange = current !== to ? { from: current, to } : null;
+
+  return { files, fileCount: files.length, commits, commitCount, branchChange };
 }
 
 /**
@@ -11371,14 +11571,51 @@ async function handleRequest(req, res) {
       }
     }
 
-    // POST /api/snapshot-prune  { cwd, maxAgeDays, maxCount }
+    // POST /api/snapshot-prune  { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree? }
     if (url.pathname === "/api/snapshot-prune" && req.method === "POST") {
-      const { cwd, maxAgeDays, maxCount } = await readBody(req);
+      const { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       try {
         return jsonResponse(req, res, {
-          deleted: pruneSnapshots(resolve(cwd), maxAgeDays ?? 14, maxCount ?? 200),
+          deleted: pruneSnapshots(
+            resolve(cwd),
+            maxAgeDays ?? 14,
+            maxCount ?? 200,
+            maxTurnsPerWorktree ?? DEFAULT_TURNS_PER_WORKTREE,
+          ),
         });
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // POST /api/snapshot-capture-turn  { cwd, worktree, session, label } — mirrors snapshot_capture_turn
+    if (url.pathname === "/api/snapshot-capture-turn" && req.method === "POST") {
+      const { cwd, worktree, session, label } = await readBody(req);
+      if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
+      // The Tauri command refuses a payload it cannot deserialise; so does this.
+      if (
+        typeof worktree?.path !== "string" || typeof worktree?.name !== "string" ||
+        typeof session?.key !== "string" || typeof session?.agent !== "string" ||
+        !Number.isInteger(session?.startedAtMs) || !Number.isInteger(session?.turn) ||
+        typeof label !== "string"
+      ) {
+        return jsonResponse(req, res, { error: "Missing or invalid worktree, session or label" }, 400);
+      }
+      try {
+        return jsonResponse(req, res, captureAgentTurn(resolve(cwd), worktree, session, label));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // GET /api/snapshot-compare?cwd=…&id=… — mirrors snapshot_compare
+    if (url.pathname === "/api/snapshot-compare" && req.method === "GET") {
+      const cwd = url.searchParams.get("cwd");
+      const id = url.searchParams.get("id");
+      if (!cwd || !id) return jsonResponse(req, res, { error: "Missing cwd or id" }, 400);
+      try {
+        return jsonResponse(req, res, compareSnapshot(resolve(cwd), id));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }

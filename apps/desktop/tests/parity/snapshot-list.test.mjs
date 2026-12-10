@@ -8,6 +8,8 @@
  */
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
 import { runProbe } from "./probe.mjs";
@@ -50,6 +52,65 @@ describe("parity: snapshot-list", () => {
       expect(entry.headRef).toBe("main");
       expect(entry.mergeHead).toBeNull();
     }
+  });
+
+  it("a v4 agent-turn snapshot lists identically, session and worktree included", async () => {
+    const cwd = fixtureDirty();
+    const worktree = { path: cwd, branch: "main", name: "main" };
+    const session = { key: "tab-1", ptySession: 7, agent: "claude", startedAtMs: 1000, turn: 3 };
+
+    const cap = runProbe("snapshot-capture-turn", { cwd, worktree, session, label: "Claude Code turn 3" });
+    expect(cap.ok, `probe error: ${cap.error}`).toBe(true);
+    expect(cap.value.reused).toBe(false);
+
+    const { rust } = await assertParity(dev, {
+      command: "snapshot-list",
+      args: { cwd },
+      httpPath: `/api/snapshot-list?cwd=${encodeURIComponent(cwd)}`,
+    });
+
+    expect(rust).toHaveLength(1);
+    expect(rust[0].kind).toBe("agent-turn");
+    expect(rust[0].session).toEqual(session);
+    expect(rust[0].worktree).toEqual(worktree);
+  });
+
+  it("a turn captured by Rust is reused by Node when nothing changed, and not after a change", async () => {
+    const cwd = fixtureDirty();
+    const worktree = { path: cwd, branch: "main", name: "main" };
+    const session = { key: "tab-1", ptySession: null, agent: "codex", startedAtMs: 5, turn: 1 };
+
+    const cap = runProbe("snapshot-capture-turn", { cwd, worktree, session, label: "turn 1" });
+    expect(cap.ok, `probe error: ${cap.error}`).toBe(true);
+
+    const post = (body) =>
+      dev.fetch("/api/snapshot-capture-turn", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    // A trailing separator on the Node call only: the worktree key ignores it.
+    const again = await post({
+      cwd,
+      worktree: { ...worktree, path: `${cwd}/` },
+      session: { ...session, turn: 2 },
+      label: "turn 2",
+    });
+    expect(again.ok).toBe(true);
+    const reused = await again.json();
+    expect(reused.reused).toBe(true);
+    expect(reused.meta).toEqual(cap.value.meta);
+
+    writeFileSync(join(cwd, "a.txt"), "changed by the agent\n");
+    const fresh = await (await post({ cwd, worktree, session: { ...session, turn: 2 }, label: "turn 2" })).json();
+    expect(fresh.reused).toBe(false);
+    expect(fresh.meta.id).not.toBe(cap.value.meta.id);
+
+    // And the Rust side reuses the one Node wrote.
+    const back = runProbe("snapshot-capture-turn", { cwd, worktree, session: { ...session, turn: 3 }, label: "turn 3" });
+    expect(back.ok, `probe error: ${back.error}`).toBe(true);
+    expect(back.value.reused).toBe(true);
+    expect(back.value.meta).toEqual(fresh.meta);
   });
 
   it("a repo with no snapshots yields an empty list on both sides", async () => {

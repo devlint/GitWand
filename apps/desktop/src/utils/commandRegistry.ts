@@ -313,6 +313,8 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   resolve_tree_conflict: { route: "/api/resolve-tree-conflict" },
   scan_secrets: { route: "/api/scan-secrets" },
   scratch_worktree_create: { route: "/api/scratch-worktree-create" },
+  snapshot_capture_turn: { route: "/api/snapshot-capture-turn" },
+  snapshot_compare: { route: "/api/snapshot-compare" },
   snapshot_create: { route: "/api/snapshot-create" },
   snapshot_list: { route: "/api/snapshot-list" },
   snapshot_prune: { route: "/api/snapshot-prune" },

@@ -2511,7 +2511,7 @@ export interface SnapshotMeta {
   /** Full sha of the snapshot commit. */
   commit: string;
   /** What triggered it. */
-  kind: "manual" | "discard" | "reset" | "checkout" | "resolution" | "pre-restore" | "removal" | "merge-back" | "merge-back-task";
+  kind: "manual" | "discard" | "reset" | "checkout" | "resolution" | "pre-restore" | "removal" | "merge-back" | "merge-back-task" | "agent-turn";
   label: string;
   timestampMs: number;
   headSha: string;
@@ -2523,6 +2523,42 @@ export interface SnapshotMeta {
   worktree?: { path: string; branch: string | null; name: string };
   /** v3.13 — that worktree's recorded base. */
   worktreeBase?: { baseRef: string; baseCommit: string };
+  /** v4 restore points — the agent session and turn of an `agent-turn` snapshot. */
+  session?: SnapshotSession;
+}
+
+/**
+ * v4 restore points — which agent session (and which of its turns) an
+ * `agent-turn` snapshot was taken before. Mirrors `SnapshotSession` in
+ * `src-tauri/src/git/snapshot.rs`.
+ */
+export interface SnapshotSession {
+  /** The frontend's stable key for the agent tab. */
+  key: string;
+  /** The PTY session id, when the tab had one. */
+  ptySession: number | null;
+  agent: string;
+  startedAtMs: number;
+  /** 0 for the capture before launch, then 1, 2, … per turn. */
+  turn: number;
+}
+
+/** v4 — a turn capture: the snapshot, and whether it is an existing one reused because nothing changed. */
+export interface TurnCapture {
+  meta: SnapshotMeta;
+  reused: boolean;
+}
+
+/** v4 — what restoring a snapshot would undo: the live state against it. */
+export interface SnapshotCompare {
+  /** Paths that differ between the snapshot and the live worktree (untracked included), sorted. */
+  files: string[];
+  fileCount: number;
+  /** Commits that would leave HEAD, newest first, at most 20. */
+  commits: { sha: string; subject: string }[];
+  commitCount: number;
+  /** Set when the restore would put HEAD on another branch; null means detached. */
+  branchChange: { from: string | null; to: string | null } | null;
 }
 
 /** Capture a snapshot. Returns null on a repo with no HEAD yet. */
@@ -2572,17 +2608,56 @@ export async function snapshotPrune(
   cwd: string,
   maxAgeDays: number,
   maxCount: number,
+  maxTurnsPerWorktree?: number,
 ): Promise<number> {
+  // v4: `maxCount` counts every kind but `agent-turn`; agent turns are capped
+  // per worktree instead (omitted = the backend default, 50).
+  const turns = maxTurnsPerWorktree ?? null;
   if (isTauri()) {
-    return await tauriInvoke("snapshot_prune", { cwd, maxAgeDays, maxCount });
+    return await tauriInvoke("snapshot_prune", { cwd, maxAgeDays, maxCount, maxTurnsPerWorktree: turns });
   }
   const res = await devFetch(`${DEV_SERVER}/api/snapshot-prune`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ cwd, maxAgeDays, maxCount }),
+    body: JSON.stringify({ cwd, maxAgeDays, maxCount, maxTurnsPerWorktree: turns }),
   });
   if (!res.ok) throw new Error(`prune failed: ${res.status}`);
   return ((await res.json()) as { deleted: number }).deleted;
+}
+
+/**
+ * v4 restore points — snapshot the worktree before an agent turn. Returns the
+ * latest turn of that worktree with `reused: true` when nothing changed since,
+ * or null on a repo with no HEAD yet.
+ */
+export async function snapshotCaptureTurn(
+  cwd: string,
+  worktree: { path: string; branch: string | null; name: string },
+  session: SnapshotSession,
+  label: string,
+): Promise<TurnCapture | null> {
+  if (isTauri()) {
+    return await tauriInvoke("snapshot_capture_turn", { cwd, worktree, session, label });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/snapshot-capture-turn`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, worktree, session, label }),
+  });
+  if (!res.ok) throw new Error(((await res.json()) as any).error ?? `capture failed: ${res.status}`);
+  return (await res.json()) as TurnCapture | null;
+}
+
+/** v4 restore points — what restoring snapshot `id` would undo. */
+export async function snapshotCompare(cwd: string, id: string): Promise<SnapshotCompare> {
+  if (isTauri()) {
+    return await tauriInvoke("snapshot_compare", { cwd, id });
+  }
+  const res = await devFetch(
+    `${DEV_SERVER}/api/snapshot-compare?cwd=${encodeURIComponent(cwd)}&id=${encodeURIComponent(id)}`,
+  );
+  if (!res.ok) throw new Error(((await res.json()) as any).error ?? `compare failed: ${res.status}`);
+  return (await res.json()) as SnapshotCompare;
 }
 
 /**
