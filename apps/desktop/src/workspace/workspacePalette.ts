@@ -62,6 +62,8 @@ export interface WsPaletteTargets {
   toggleTree(): void;
   /** Shows or hides the task's pull request beside it. */
   togglePr(): void;
+  /** Shows or hides the task's restore points beside it. */
+  toggleRestore(): void;
   mode(mode: TaskMode): void;
   newTask(): void;
   openRepo(): void;
@@ -85,6 +87,7 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
   switch (id) {
     case "view:tree": t.toggleTree(); break;
     case "view:pr": t.togglePr(); break;
+    case "view:restore": t.toggleRestore(); break;
     case "new-task": t.newTask(); break;
     case "open-repo": t.openRepo(); break;
     case "settings": t.settings(); break;

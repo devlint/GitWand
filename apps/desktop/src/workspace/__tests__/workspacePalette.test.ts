@@ -17,6 +17,18 @@ describe("workspacePaletteActions", () => {
     expect(list[1]).toEqual({ id: "view:pr", label: "L:view:pr", icon: "pr" });
   });
 
+  it("view:restore listed third with icon restore when a task is selected", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
+    expect(list[2]).toEqual({ id: "view:restore", label: "L:view:restore", icon: "restore" });
+  });
+
+  it("routeWorkspacePaletteAction(\"view:restore\") calls toggleRestore", () => {
+    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn() };
+    routeWorkspacePaletteAction("view:restore", t);
+    expect(t.toggleRestore).toHaveBeenCalledTimes(1);
+    expect(t.togglePr).not.toHaveBeenCalled();
+  });
+
   it("view:tree absent without a task, or when the rail is disabled", () => {
     const none = workspacePaletteActions({ rail: { disabledReason: "no task", issueAvailable: false, releaseNotesAvailable: false }, hasTask: false, hasRepo: true, label });
     expect(none.some((a) => a.id === "view:tree")).toBe(false);
@@ -25,7 +37,7 @@ describe("workspacePaletteActions", () => {
   });
 
   it("rail actions next, with their icons", () => {
-    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(2);
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label }).slice(3);
     expect(list.slice(0, 6).map((a) => a.id)).toEqual([
       "rail:stash", "rail:tags", "rail:worktrees", "rail:submodules", "rail:issue", "rail:release-notes",
     ]);
@@ -74,7 +86,7 @@ describe("workspacePaletteActions", () => {
 
   it("every entry has an icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list).toHaveLength(16);
+    expect(list).toHaveLength(17);
     for (const a of list) {
       expect(a.icon, a.id).toBeDefined();
       expect(TOOL_ICONS[a.icon!], a.id).toBeDefined();
@@ -85,7 +97,7 @@ describe("workspacePaletteActions", () => {
 
 describe("routeWorkspacePaletteAction", () => {
   const targets = () => ({
-    rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
+    rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
     settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(),
   });
 

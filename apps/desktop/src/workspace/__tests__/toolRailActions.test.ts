@@ -21,8 +21,9 @@ describe("toolRail", () => {
     expect(v).toEqual(["stash", "tags", "worktrees", "submodules", "issue"]);
   });
 
-  it("two views in the upper group: the Git Tree and the pull request, with their icons", () => {
-    expect(RAIL_VIEWS).toEqual(["tree", "pr"]);
+  it("three views in the upper group: the Git Tree, the pull request and the restore points, with their icons", () => {
+    expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore"]);
+    expect(RAIL_VIEW_ICON.restore).toBe("restore");
     expect(RAIL_VIEW_ICON.tree).toBe("tree");
     expect(RAIL_VIEW_ICON.pr).toBe("pr");
   });

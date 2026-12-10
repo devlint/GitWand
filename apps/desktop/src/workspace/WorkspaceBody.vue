@@ -116,6 +116,7 @@ const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
 const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
 const PrPane = defineAsyncComponent(() => import("./PrPane.vue"));
+const RestorePane = defineAsyncComponent(() => import("./RestorePane.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
 const SearchPalette = defineAsyncComponent(() => import("../components/header/SearchPalette.vue"));
@@ -589,7 +590,7 @@ async function launch(type?: TerminalTabType) {
   }
 }
 
-// ─── The split pane beside the selected task: Git Tree or pull request ─
+// ─── The split pane beside the selected task: Git Tree, pull request or restore points ─
 // Which view is open is per task (in memory). One instance per view, only
 // for the selected task's open pane and only while that view is the one
 // shown: closing the pane, switching view or moving the selection disposes it.
@@ -813,9 +814,29 @@ function togglePrView(): void {
   if (path === null || railState.value.disabledReason !== null) return;
   togglePaneView(path, "pr");
 }
+function toggleRestoreView(): void {
+  const path = selectedPath.value;
+  if (path === null || railState.value.disabledReason !== null) return;
+  togglePaneView(path, "restore");
+}
 function onRailView(view: RailView): void {
   if (view === "tree") togglePane();
-  else togglePrView();
+  else if (view === "pr") togglePrView();
+  else toggleRestoreView();
+}
+/**
+ * Why the restore pane refuses to go back now: an agent tab of the task is
+ * working or waiting for an answer. Read again on confirm by the pane.
+ */
+function restoreBusyReason(path: string): string | null {
+  return tabsOf(path).some((tab) => tab.status === "working" || tab.status === "blocked") ? tw("restore.agentWorking") : null;
+}
+const agentDisplayName = (a: string): string => AGENT_NAMES[a as TerminalTabType]?.() ?? a;
+/** The restore pane's way to the Time Machine setting (Settings → Git). */
+const settingsInitialTab = ref<"git" | undefined>(undefined);
+function openTimeMachineSetting(): void {
+  settingsInitialTab.value = "git";
+  showSettings.value = true;
 }
 /** The pane's ✕: closed; focus held in it goes back to the rail's button of the view it showed. */
 async function closePane(): Promise<void> {
@@ -1301,7 +1322,7 @@ const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
 const railPressed = computed(() => {
   const path = selectedPath.value;
   const view = path !== null && railState.value.disabledReason === null ? paneView(path) : null;
-  return { tree: view === "tree", pr: view === "pr" };
+  return { tree: view === "tree", pr: view === "pr", restore: view === "restore" };
 });
 /** The task at `path`, under any spelling of it. */
 function findTask(path: string): Task | undefined {
@@ -1388,6 +1409,7 @@ function paletteLabel(id: WsPaletteId): string {
   switch (id) {
     case "view:tree": return tw("palette.view.tree");
     case "view:pr": return tw("palette.view.pr");
+    case "view:restore": return tw("palette.view.restore");
     case "rail:stash":
     case "rail:tags":
     case "rail:worktrees":
@@ -1425,6 +1447,7 @@ function onPaletteAction(id: string): void {
     rail: onRail,
     toggleTree: togglePane,
     togglePr: togglePrView,
+    toggleRestore: toggleRestoreView,
     mode: chooseMode,
     newTask: () => {
       if (newTaskRepo.value !== null) newTask.open(newTaskRepo.value);
@@ -1443,6 +1466,7 @@ const showSettings = ref(false);
 
 async function onSettingsClose() {
   showSettings.value = false;
+  settingsInitialTab.value = undefined;
   refreshSettings();
   aiAvailability.reread();
   try {
@@ -1826,9 +1850,9 @@ async function backToClassic() {
         @close="showActivity = false"
       />
     </main>
-    <!-- The selected task's Git Tree or pull request, between the centre and the rail (lazy: mounted while open). -->
+    <!-- The selected task's Git Tree, pull request or restore points, between the centre and the rail (lazy: mounted while open). -->
     <!-- One view's instance at a time: the tree's repository only on the tree view, the PR standing only on the PR view. -->
-    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding)">
+    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding || paneViewShown === 'restore')">
       <div
         class="ws-resizer ws-tree-resizer"
         role="separator"
@@ -1863,6 +1887,18 @@ async function backToClassic() {
         @open-integration="setMode(panePath, 'integration')"
         @retry="refreshPrPane"
       />
+      <RestorePane
+        v-else-if="paneViewShown === 'restore'"
+        :key="`restore:${panePath}`"
+        class="ws-tree-pane"
+        :cwd="panePath"
+        :enabled="settings.snapshotsEnabled"
+        :busy-reason="restoreBusyReason(panePath)"
+        :agent-name="agentDisplayName"
+        :on-captured="turnCapture.onCaptured"
+        @close="closePane"
+        @open-settings="openTimeMachineSetting"
+      />
     </template>
     <ToolRail
       class="ws-body__rail"
@@ -1889,6 +1925,7 @@ async function backToClassic() {
       v-if="showSettings"
       :error-log="logEntries"
       :cwd="selected?.repoPath"
+      :initial-tab="settingsInitialTab"
       @close="onSettingsClose"
       @open-update-modal="(info) => (pendingUpdate = info)"
     />

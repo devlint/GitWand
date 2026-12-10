@@ -275,11 +275,15 @@ const BUDGETS = {
   //   2026-12-10 (v4 slice 17, restore points: engine wrappers and the turn
   //   detector) 5282 KB — measured 5282, raised without asking by the same
   //   authorisation.
+  //   2026-12-10 (v4 slice 17, the restore pane beside the task) 5303 KB —
+  //   the pane (about 10 KB), its composable and its strings in the five
+  //   workspace dictionaries, all lazy (main unchanged at 1023); measured
+  //   5303, raised without asking by the same authorisation.
   //
-  // Kept at 5282. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5303. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_282,
+  total_max_kb: 5_303,
 };
 
 if (!safeStatDir(DIST)) {

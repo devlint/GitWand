@@ -1,10 +1,10 @@
 // Which view the split pane shows beside each task of the workspace: the Git
-// Tree, the task's pull request, or none. In memory only, like the task mode:
+// Tree, the task's pull request, its restore points, or none. In memory only, like the task mode:
 // a task starts with the pane closed, and the choice lasts until the app
 // restarts.
 import { reactive } from "vue";
 
-export type PaneView = "tree" | "pr";
+export type PaneView = "tree" | "pr" | "restore";
 
 const views = reactive(new Map<string, PaneView>());
 

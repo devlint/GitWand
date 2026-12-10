@@ -6,7 +6,7 @@
  */
 export type ToolIconName =
   | "stash" | "tag" | "worktree" | "submodule" | "issue" | "release"
-  | "tree" | "pr" | "dashboard" | "search"
+  | "tree" | "pr" | "restore" | "dashboard" | "search"
   | "session" | "files" | "integration" | "new-task" | "folder" | "settings" | "back" | "theme";
 
 /** A circle as one path (two half arcs), so every icon is `d` strings only. */
@@ -44,6 +44,10 @@ export const TOOL_ICONS: Record<ToolIconName, readonly string[]> = {
   pr: [
     circle(6, 6, 3), circle(6, 18, 3), circle(18, 12, 3),
     "M6 9v6", "M18 9a9 9 0 0 1-9 9",
+  ],
+  // Restore points: a counter-clockwise arrow around a clock's hands (Lucide "history").
+  restore: [
+    "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2",
   ],
   dashboard: [rect(3, 3, 7, 7), rect(14, 3, 7, 7), rect(14, 14, 7, 7), rect(3, 14, 7, 7)],
   search: [circle(11, 11, 7), "M21 21l-5-5"],

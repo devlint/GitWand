@@ -11,9 +11,9 @@ let tooltips: Map<Element, unknown>;
 const stateRef = ref<RailState>({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: true });
 const pressedRef = ref<Partial<Record<RailView, boolean>>>({});
 
-/** The buttons after the two views (the six actions, then search), as slice 12's tests index them. */
+/** The buttons after the three views (the six actions, then search), as slice 12's tests index them. */
 function mount(state: RailState, events: Array<[string, ...unknown[]]> = []) {
-  return mountAll(state, events).slice(2);
+  return mountAll(state, events).slice(3);
 }
 
 function mountAll(state: RailState, events: Array<[string, ...unknown[]]> = [], pressed: Partial<Record<RailView, boolean>> = {}) {
@@ -136,15 +136,19 @@ describe("ToolRail", () => {
     expect(document.activeElement).toBe(b[1]);
     key(b[1], "End");
     expect(document.activeElement).toBe(search);
-    // Past the end, round to the Git Tree button (disabled too), then the pull request one, then the first action.
-    const [tree, pr] = Array.from(document.querySelectorAll("button"));
+    // Past the end, round to the Git Tree button (disabled too), then the pull request and restore points ones, then the first action.
+    const [tree, pr, restore] = Array.from(document.querySelectorAll("button"));
     key(search, "ArrowDown");
     expect(document.activeElement).toBe(tree);
     key(tree, "ArrowDown");
     expect(document.activeElement).toBe(pr);
     key(pr, "ArrowDown");
+    expect(document.activeElement).toBe(restore);
+    key(restore, "ArrowDown");
     expect(document.activeElement).toBe(b[0]);
     key(b[0], "ArrowUp");
+    expect(document.activeElement).toBe(restore);
+    key(restore, "ArrowUp");
     expect(document.activeElement).toBe(pr);
     key(pr, "ArrowUp");
     expect(document.activeElement).toBe(tree);
@@ -164,12 +168,12 @@ describe("ToolRail", () => {
     stateRef.value = { disabledReason: null, issueAvailable: false, releaseNotesAvailable: true };
     await nextTick();
     const now = Array.from(document.querySelectorAll("button"));
-    expect(now).toHaveLength(8);
+    expect(now).toHaveLength(9);
     expect(stops(now)).toHaveLength(1);
   });
 
   describe("the upper group (views)", () => {
-    it("the upper group renders the Git Tree and pull request buttons above a separator", () => {
+    it("the upper group renders the Git Tree, pull request and restore points buttons above a separator", () => {
       const all = mountAll(open);
       const tree = all[0];
       expect(tree.getAttribute("aria-label")).toBe("Git Tree");
@@ -177,11 +181,13 @@ describe("ToolRail", () => {
       expect(tree.classList.contains("btn--icon")).toBe(true);
       const pr = all[1];
       expect(pr.getAttribute("aria-label")).toBe("Pull request");
-      expect(pr.nextElementSibling).not.toBeNull();
-      const sep = pr.nextElementSibling as HTMLElement;
+      const restore = all[2];
+      expect(restore.getAttribute("aria-label")).toBe("Restore points");
+      expect(restore.nextElementSibling).not.toBeNull();
+      const sep = restore.nextElementSibling as HTMLElement;
       expect(sep.getAttribute("role")).toBe("separator");
-      expect(sep.nextElementSibling).toBe(all[2]);
-      expect(all[2].getAttribute("aria-label")).toBe("L-stash");
+      expect(sep.nextElementSibling).toBe(all[3]);
+      expect(all[3].getAttribute("aria-label")).toBe("L-stash");
     });
 
     it("its aria-pressed follows pressed.tree", async () => {
