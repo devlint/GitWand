@@ -852,6 +852,9 @@ fn canonical_key(path: &str) -> PathBuf {
 
 /// `Err` when `refs/heads/<branch>` is checked out in a worktree other than
 /// the one of `cwd`, naming that worktree as `git worktree list` gives it.
+/// Like `git checkout`, a branch another worktree is rebasing or bisecting
+/// (its HEAD detached meanwhile) counts too: `rebase-merge/head-name` or
+/// `rebase-apply/head-name` naming the branch, or `BISECT_START` holding it.
 pub(crate) fn refuse_branch_in_other_worktree(cwd: &str, branch: &str) -> Result<(), String> {
     let own = canonical_key(&run(cwd, &["rev-parse", "--show-toplevel"])?);
     let raw = run(cwd, &["worktree", "list", "--porcelain"])?;
@@ -859,23 +862,57 @@ pub(crate) fn refuse_branch_in_other_worktree(cwd: &str, branch: &str) -> Result
     for block in raw.split("\n\n") {
         let mut path: Option<&str> = None;
         let mut on_branch = false;
+        let mut detached = false;
         for line in block.lines() {
             if let Some(p) = line.strip_prefix("worktree ") {
                 path = Some(p);
             } else if line.strip_prefix("branch ") == Some(wanted.as_str()) {
                 on_branch = true;
+            } else if line == "detached" {
+                detached = true;
             }
         }
-        if let (Some(p), true) = (path, on_branch) {
-            if canonical_key(p) != own {
-                return Err(format!(
-                    "branch {} is checked out in another worktree ({})",
-                    branch, p
-                ));
-            }
+        let Some(p) = path else { continue };
+        if (!on_branch && !detached) || canonical_key(p) == own {
+            continue;
+        }
+        if on_branch {
+            return Err(format!(
+                "branch {} is checked out in another worktree ({})",
+                branch, p
+            ));
+        }
+        if let Some(what) = operation_on_branch(p, branch, &wanted) {
+            return Err(format!(
+                "branch {} is being {} in another worktree ({})",
+                branch, what, p
+            ));
         }
     }
     Ok(())
+}
+
+/// `Some("rebased")` / `Some("bisected")` when the detached worktree at
+/// `path` is rebasing or bisecting `wanted` (`refs/heads/<branch>`), as git
+/// itself reads it (`is_worktree_being_rebased` / `_bisected`). A worktree
+/// whose git dir cannot be read (its folder gone) is not in an operation.
+fn operation_on_branch(path: &str, branch: &str, wanted: &str) -> Option<&'static str> {
+    let dir = PathBuf::from(run(path, &["rev-parse", "--absolute-git-dir"]).ok()?);
+    let read = |rel: &str| {
+        std::fs::read_to_string(dir.join(rel))
+            .ok()
+            .map(|s| s.trim().to_string())
+    };
+    for rel in ["rebase-merge/head-name", "rebase-apply/head-name"] {
+        if read(rel).as_deref() == Some(wanted) {
+            return Some("rebased");
+        }
+    }
+    // BISECT_START holds the branch's short name (or a sha when detached).
+    match read("BISECT_START") {
+        Some(s) if s == branch || s == wanted => Some("bisected"),
+        _ => None,
+    }
 }
 
 /// Steps 2–4 of a restore: the working tree, the exact index (conflict
@@ -2082,5 +2119,95 @@ mod tests {
         );
         // An empty batch is an empty answer.
         assert!(compare_snapshots_inner(repo.cwd(), &[]).unwrap().is_empty());
+    }
+
+    fn git_in(dir: &str, args: &[&str]) -> std::process::Output {
+        Command::new(git_binary())
+            .args(args)
+            .env("GIT_EDITOR", "true")
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    }
+
+    /// main has a snapshot on `feature`; a linked worktree has `feature`
+    /// checked out, three commits ahead of where main diverged.
+    fn feature_in_linked_worktree(repo: &TempRepo) -> (SnapshotMeta, String, LinkedDir) {
+        commit_base(repo);
+        repo.git(&["checkout", "-qb", "feature"]);
+        for i in 1..=3 {
+            repo.write("a.txt", &format!("feature {}\n", i));
+            repo.git(&["commit", "-qam", &format!("f{}", i)]);
+        }
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "on feature")
+            .unwrap()
+            .unwrap();
+        repo.git(&["checkout", "-q", "main"]);
+        repo.write("a.txt", "main side\n");
+        repo.git(&["commit", "-qam", "m2"]);
+        let linked = format!("{}-wt", repo.cwd());
+        let guard = LinkedDir(linked.clone());
+        repo.git(&["worktree", "add", "-q", &linked, "feature"]);
+        (snap, linked, guard)
+    }
+
+    #[test]
+    fn restore_refuses_a_branch_another_worktree_is_rebasing() {
+        let repo = TempRepo::new();
+        let (snap, linked, _guard) = feature_in_linked_worktree(&repo);
+        // Stops on a conflict: that worktree's HEAD is detached, the branch
+        // named in rebase-merge/head-name.
+        assert!(!git_in(&linked, &["rebase", "main"]).status.success());
+        let tip = stdout(&repo, &["rev-parse", "feature"]);
+        let before = list_snapshots_inner(repo.cwd()).unwrap().len();
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
+        assert!(
+            err.starts_with("branch feature is being rebased in another worktree ("),
+            "{}",
+            err
+        );
+        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), before);
+        assert_eq!(stdout(&repo, &["rev-parse", "feature"]), tip);
+        assert_eq!(stdout(&repo, &["symbolic-ref", "--short", "HEAD"]), "main");
+    }
+
+    #[test]
+    fn restore_refuses_a_branch_another_worktree_is_bisecting() {
+        let repo = TempRepo::new();
+        let (snap, linked, _guard) = feature_in_linked_worktree(&repo);
+        let out = git_in(&linked, &["bisect", "start", "feature", "feature~3"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
+        assert!(
+            err.starts_with("branch feature is being bisected in another worktree ("),
+            "{}",
+            err
+        );
+        // Bisect over: the branch is back, checked out there.
+        git_in(&linked, &["bisect", "reset"]);
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
+        assert!(
+            err.contains("is checked out in another worktree"),
+            "{}",
+            err
+        );
+    }
+
+    #[test]
+    fn restore_ignores_another_worktree_detached_with_no_operation() {
+        let repo = TempRepo::new();
+        let (snap, linked, _guard) = feature_in_linked_worktree(&repo);
+        assert!(git_in(&linked, &["checkout", "-q", "--detach"])
+            .status
+            .success());
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(
+            stdout(&repo, &["symbolic-ref", "--short", "HEAD"]),
+            "feature"
+        );
     }
 }

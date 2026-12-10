@@ -149,6 +149,11 @@ export function useRestorePoints(opts: {
    */
   function show(l: SnapshotMeta[], cwd: string): void {
     list.value = l;
+    // The remembered undo outlives the pane, not its snapshot: a pre-restore
+    // no longer listed (pruned, the task's worktree removed and its refs
+    // with it) is no way back any more.
+    const target = undoTarget.value;
+    if (target && !l.some((m) => m.id === target.id)) setUndo(cwd, null, null);
     const map = new Map<string, CompareEntry>();
     const ids = groupRestorePoints(l, cwd).flatMap((s) => s.points.map((p) => p.id));
     for (const id of ids) map.set(id, newEntry());
@@ -237,19 +242,23 @@ export function useRestorePoints(opts: {
    * have moved HEAD, so the compares are read again.
    */
   async function offerPartialUndo(cwd: string, id: string, since: number): Promise<void> {
-    const gen = ++generation;
     let l: SnapshotMeta[];
     try {
       l = await api.list(cwd);
     } catch {
+      // A load already running is left to finish and show its listing.
       return;
     }
+    // This listing is newer than any load still running: theirs predate the
+    // failed restore (and its pre-restore), so they are dropped.
+    ++generation;
+    loading.value = false;
     const label = `before restoring ${id}`;
     const pre = l
       .filter((m) => m.kind === "pre-restore" && m.label === label && m.timestampMs >= since)
       .sort((a, b) => b.timestampMs - a.timestampMs)[0];
     if (pre) setUndo(cwd, pre, null);
-    if (gen === generation) show(l, cwd);
+    show(l, cwd);
   }
 
   // The agent no longer busy: its refusal is no longer the reason.

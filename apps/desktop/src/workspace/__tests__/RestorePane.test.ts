@@ -91,7 +91,8 @@ const rows = () => [...host.querySelectorAll(".ws-restore__point")];
 const goBack = (i: number) => rows()[i].querySelector<HTMLButtonElement>(".ws-restore__go")!;
 
 beforeEach(() => {
-  fakes.list.mockResolvedValue([turn("t2", 300, 2), turn("t1", 200, 1), turn("t0", 100, 0)]);
+  // PRE listed too (not a row): a remembered undo is kept only while its pre-restore is listed.
+  fakes.list.mockResolvedValue([PRE, turn("t2", 300, 2), turn("t1", 200, 1), turn("t0", 100, 0)]);
   const cmpOf = (id: string) => (id === "t2" ? cmp(2, 1) : id === "t1" ? cmp(7, 1) : cmp(9, 2));
   fakes.compare.mockImplementation(async (_cwd: string, id: string) => cmpOf(id));
   fakes.compareMany.mockImplementation(async (_cwd: string, ids: string[]) => ids.map((id) => ({ id, compare: cmpOf(id), error: null })));

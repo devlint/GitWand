@@ -3493,7 +3493,8 @@ function snapshotCanonicalKey(path) {
 
 /**
  * Mirror of `refuse_branch_in_other_worktree`: throws when
- * `refs/heads/<branch>` is checked out in a worktree other than `cwd`'s.
+ * `refs/heads/<branch>` is checked out in a worktree other than `cwd`'s, or
+ * is being rebased or bisected there (its HEAD detached meanwhile).
  */
 function refuseBranchInOtherWorktree(cwd, branch) {
   const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity }).trim();
@@ -3502,14 +3503,42 @@ function refuseBranchInOtherWorktree(cwd, branch) {
   for (const block of g(["worktree", "list", "--porcelain"]).split("\n\n")) {
     let path = null;
     let onBranch = false;
+    let detached = false;
     for (const line of block.split("\n")) {
       if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
       else if (line === `branch ${wanted}`) onBranch = true;
+      else if (line === "detached") detached = true;
     }
-    if (path !== null && onBranch && snapshotCanonicalKey(path) !== own) {
-      throw new Error(`branch ${branch} is checked out in another worktree (${path})`);
-    }
+    if (path === null || (!onBranch && !detached) || snapshotCanonicalKey(path) === own) continue;
+    if (onBranch) throw new Error(`branch ${branch} is checked out in another worktree (${path})`);
+    const what = snapshotOperationOnBranch(path, branch, wanted);
+    if (what) throw new Error(`branch ${branch} is being ${what} in another worktree (${path})`);
   }
+}
+
+/** Mirror of `operation_on_branch`: "rebased" / "bisected" / null. */
+function snapshotOperationOnBranch(path, branch, wanted) {
+  let dir;
+  try {
+    dir = execFileSync(GIT, ["rev-parse", "--absolute-git-dir"], {
+      cwd: path, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null; // its folder gone: not in an operation
+  }
+  const read = (rel) => {
+    try {
+      return readFileSync(join(dir, rel), "utf-8").trim();
+    } catch {
+      return null;
+    }
+  };
+  for (const rel of ["rebase-merge/head-name", "rebase-apply/head-name"]) {
+    if (read(rel) === wanted) return "rebased";
+  }
+  // BISECT_START holds the branch's short name (or a sha when detached).
+  const bisect = read("BISECT_START");
+  return bisect === branch || bisect === wanted ? "bisected" : null;
 }
 
 function restoreSnapshot(cwd, id) {
@@ -3694,7 +3723,8 @@ function compareSnapshots(cwd, ids) {
       if (!target) throw new Error(`snapshot ${id} not found`);
       return { id, compare: snapshotCompareAgainst(cwd, target, live), error: null };
     } catch (err) {
-      return { id, compare: null, error: err.stderr?.toString() || err.message };
+      // Rust's text: `snapshotCompareAgainst` throws `run`'s format.
+      return { id, compare: null, error: err.message };
     }
   });
 }
@@ -3720,8 +3750,23 @@ function snapshotLiveState(cwd) {
 }
 
 /** Mirror of `compare_against`: snapshot `target` against the live state. */
+/**
+ * The text of a failed git command as snapshot.rs's `run` gives it:
+ * `git ["a", "b"] failed: <stderr, trimmed>` (Rust's `{:?}` of the args).
+ */
+function snapshotGitError(args, err) {
+  const debugArgs = `[${args.map((a) => JSON.stringify(a)).join(", ")}]`;
+  return new Error(`git ${debugArgs} failed: ${String(err.stderr ?? err.message ?? "").trim()}`);
+}
+
 function snapshotCompareAgainst(cwd, target, live) {
-  const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity });
+  const g = (args) => {
+    try {
+      return execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (err) {
+      throw snapshotGitError(args, err);
+    }
+  };
   const raw = g(["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", `${target.commit}^{tree}`, live.tree]);
   const files = [...new Set(raw.split("\0").filter((p) => p !== ""))].sort(compareUtf8);
 

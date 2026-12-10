@@ -137,6 +137,28 @@ describe("parity: snapshot-compare", () => {
     }
   });
 
+  it("compare-many: an entry whose git read fails carries the same error text on both sides", async () => {
+    const cwd = fixtureDirty();
+    const good = captureTurn(cwd);
+    // A snapshot ref whose recorded HEAD does not exist: its rev-list fails.
+    const meta = { id: "", commit: "", kind: "agent-turn", label: "broken", timestampMs: 1, headSha: "0".repeat(40), headRef: "main", mergeHead: null };
+    const tree = git(cwd, ["rev-parse", "HEAD^{tree}"]).trim();
+    const commit = git(cwd, ["commit-tree", tree, "-p", "HEAD", "-m", JSON.stringify(meta)]).trim();
+    git(cwd, ["update-ref", "refs/gitwand/snapshots/1-broken", commit]);
+
+    const ids = ["1-broken", good.id];
+    const { rust } = await assertParity(dev, {
+      command: "snapshot-compare-many",
+      args: { cwd, ids },
+      httpPath: "/api/snapshot-compare-many",
+      method: "POST",
+      body: { cwd, ids },
+    });
+    expect(rust[0].compare).toBeNull();
+    expect(rust[0].error).toMatch(/^git \["rev-list", "--count", "HEAD", "\^0{40}"\] failed: \S/);
+    expect(rust[1].compare).not.toBeNull();
+  });
+
   it("an unknown id fails on both sides", async () => {
     const cwd = fixtureDirty();
     captureTurn(cwd);

@@ -23,11 +23,18 @@ const PRE2: SnapshotMeta = { ...PRE, id: "pre2" };
 const CMP: SnapshotCompare = { files: ["a.ts"], fileCount: 1, commits: [{ sha: "s", subject: "work" }], commitCount: 1, branchChange: null };
 
 function setup(over: { busy?: () => string | null; confirm?: () => Promise<boolean>; restore?: (cwd: string, id: string) => Promise<SnapshotMeta> } = {}) {
+  // The pre-restores the fake restore returned are listed afterwards, as the backend's are.
+  const written: SnapshotMeta[] = [];
+  const restoreImpl = over.restore ?? (async () => PRE);
   const api = {
-    list: vi.fn(async () => [turn("t1", 300, 1), turn("t0", 100, 0)]),
+    list: vi.fn(async () => [...written, turn("t1", 300, 1), turn("t0", 100, 0)]),
     compare: vi.fn(async () => CMP),
     compareMany: vi.fn(async (_cwd: string, ids: string[]) => ids.map((id) => ({ id, compare: CMP as SnapshotCompare | null, error: null as string | null }))),
-    restore: vi.fn(over.restore ?? (async () => PRE)),
+    restore: vi.fn(async (cwd: string, id: string) => {
+      const pre = await restoreImpl(cwd, id);
+      written.unshift(pre);
+      return pre;
+    }),
   };
   const confirm = vi.fn(over.confirm ?? (async () => true));
   const rp = useRestorePoints({ cwd: () => WT, busyReason: over.busy ?? (() => null), api, confirm });
@@ -271,6 +278,77 @@ describe("useRestorePoints", () => {
     expect(rp.running.value).toBe(false);
     await rp.undo();
     expect(api.restore).toHaveBeenLastCalledWith(WT, "partial");
+  });
+
+  it("a remembered undo whose pre-restore is no longer listed is dropped, for every later instance too", async () => {
+    const first = setup();
+    await first.rp.refresh();
+    await first.rp.goBack("t1");
+    expect(first.rp.undoTarget.value?.id).toBe("pre");
+    // The pre-restore pruned (or the worktree removed with its snapshots).
+    first.api.list.mockResolvedValue([turn("t1", 300, 1), turn("t0", 100, 0)]);
+    const again = useRestorePoints({ cwd: () => WT, busyReason: () => null, api: first.api, confirm: async () => true });
+    expect(again.undoTarget.value?.id).toBe("pre");
+    await again.refresh();
+    expect(again.undoTarget.value).toBeNull();
+    expect(again.restored.value).toBeNull();
+    const later = useRestorePoints({ cwd: () => WT, busyReason: () => null, api: first.api, confirm: async () => true });
+    expect(later.undoTarget.value).toBeNull();
+  });
+
+  it("a still-listed pre-restore keeps the remembered undo", async () => {
+    const first = setup();
+    await first.rp.refresh();
+    await first.rp.goBack("t1");
+    first.api.list.mockResolvedValue([PRE, turn("t1", 300, 1), turn("t0", 100, 0)]);
+    const again = useRestorePoints({ cwd: () => WT, busyReason: () => null, api: first.api, confirm: async () => true });
+    await again.refresh();
+    expect(again.undoTarget.value?.id).toBe("pre");
+    expect(again.restored.value?.id).toBe("t1");
+  });
+
+  it("a failed partial-undo listing leaves a running load to show its listing", async () => {
+    const { rp, api } = setup({
+      restore: async () => {
+        throw new Error("update-index failed");
+      },
+    });
+    await rp.refresh();
+    let releaseLoad!: (l: SnapshotMeta[]) => void;
+    api.list
+      .mockImplementationOnce(() => new Promise<SnapshotMeta[]>((r) => (releaseLoad = r)))
+      .mockRejectedValueOnce(new Error("list down"));
+    const loading = rp.refresh();
+    expect(await rp.goBack("t1")).toBe("failed");
+    expect(api.list).toHaveBeenCalledTimes(3);
+    releaseLoad([turn("t9", 900, 9), turn("t1", 300, 1), turn("t0", 100, 0)]);
+    await loading;
+    expect(rp.sessions.value[0].points.map((p) => p.id)).toEqual(["t9", "t1", "t0"]);
+    expect(rp.loading.value).toBe(false);
+    expect(rp.error.value).toContain("update-index failed");
+  });
+
+  it("a successful partial-undo listing supersedes an older running load, and loading ends", async () => {
+    const since = Date.now();
+    const partial: SnapshotMeta = { ...PRE, id: "partial", label: "before restoring t1", timestampMs: since + 5 };
+    const { rp, api } = setup({
+      restore: async () => {
+        throw new Error("update-index failed");
+      },
+    });
+    await rp.refresh();
+    let releaseLoad!: (l: SnapshotMeta[]) => void;
+    api.list
+      .mockImplementationOnce(() => new Promise<SnapshotMeta[]>((r) => (releaseLoad = r)))
+      .mockResolvedValueOnce([partial, turn("t1", 300, 1), turn("t0", 100, 0)]);
+    const loading = rp.refresh();
+    expect(await rp.goBack("t1")).toBe("failed");
+    expect(rp.undoTarget.value?.id).toBe("partial");
+    expect(rp.loading.value).toBe(false);
+    // The older load's listing (before the pre-restore) does not drop the undo.
+    releaseLoad([turn("t1", 300, 1), turn("t0", 100, 0)]);
+    await loading;
+    expect(rp.undoTarget.value?.id).toBe("partial");
   });
 
   it("a restore refused before writing (no pre-restore since the click) offers no undo", async () => {

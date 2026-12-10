@@ -133,6 +133,49 @@ describe("parity: snapshot-restore", () => {
     }
   });
 
+  it("both sides refuse a branch another worktree is rebasing (its HEAD detached), and write nothing", async () => {
+    const setup = () => {
+      const cwd = fixtureDirty();
+      git(cwd, ["commit", "-qam", "base"]);
+      git(cwd, ["checkout", "-qb", "feature"]);
+      writeFileSync(join(cwd, "a.txt"), "feature side\n");
+      git(cwd, ["commit", "-qam", "feature edit"]);
+      const snap = runProbe("snapshot-create", { cwd, kind: "manual", label: "on feature" });
+      expect(snap.ok, `probe error: ${snap.error}`).toBe(true);
+      git(cwd, ["checkout", "-q", "main"]);
+      writeFileSync(join(cwd, "a.txt"), "main side\n");
+      git(cwd, ["commit", "-qam", "main edit"]);
+      const linked = `${cwd}-wt`;
+      git(cwd, ["worktree", "add", "-q", linked, "feature"]);
+      try {
+        execFileSync("git", ["rebase", "main"], { cwd: linked, stdio: "ignore", env: { ...process.env, GIT_EDITOR: "true" } });
+      } catch { /* stops on the conflict, as intended */ }
+      expect(git(linked, ["worktree", "list", "--porcelain"])).toContain("detached");
+      return { cwd, linked, id: snap.value.id, tip: git(cwd, ["rev-parse", "feature"]).trim() };
+    };
+    const rustSide = setup();
+    const nodeSide = setup();
+    try {
+      const rust = runProbe("snapshot-restore", { cwd: rustSide.cwd, id: rustSide.id });
+      expect(rust.ok).toBe(false);
+      expect(rust.error).toContain(`branch feature is being rebased in another worktree (${rustSide.linked})`);
+      const res = await dev.fetch("/api/snapshot-restore", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd: nodeSide.cwd, id: nodeSide.id }),
+      });
+      expect(res.ok).toBe(false);
+      expect((await res.json()).error).toBe(`branch feature is being rebased in another worktree (${nodeSide.linked})`);
+      for (const side of [rustSide, nodeSide]) {
+        expect(runProbe("snapshot-list", { cwd: side.cwd }).value).toHaveLength(1);
+        expect(git(side.cwd, ["rev-parse", "feature"]).trim()).toBe(side.tip);
+        expect(git(side.cwd, ["symbolic-ref", "--short", "HEAD"]).trim()).toBe("main");
+      }
+    } finally {
+      for (const side of [rustSide, nodeSide]) rmSync(side.linked, { recursive: true, force: true });
+    }
+  });
+
   it("both sides refuse a retention that would delete everything", async () => {
     const cwd = fixtureDirty();
     const created = runProbe("snapshot-create", { cwd, kind: "manual", label: "keep" });
