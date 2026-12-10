@@ -128,7 +128,11 @@ function forgetSession(ptySession: number): void {
 
 /** The PTY session each stored tab ran, by local tab id (any instance, this page). */
 const ptyByTab = new Map<number, number>();
-/** Tabs reported removed: never stored again (a capture may end after the removal). */
+/**
+ * Tabs reported removed: never stored again (a capture may end after the removal).
+ * Never pruned on purpose: one integer per tab closed in this page, and tab ids
+ * are monotonic (never reused), so an entry can never shadow a new tab.
+ */
 const removedTabs = new Set<number>();
 /** Per stored tab, a watch that forgets its entry when its session ends unannounced. */
 const deathWatches = new Map<number, WatchStopHandle>();
@@ -409,6 +413,12 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
       return;
     }
     const st = stateOf(c.tab, c.prev);
+    // `first`: the first status this instance sees for the tab starts a turn
+    // when it is `working` (the spec's "first status" rule). That includes a
+    // tab reattached after a reload whose output replayed no status: its
+    // first live `working` may come mid-turn, so the point is taken then, not
+    // at the turn's real start. Deliberate: a late point beats none, and the
+    // turn's true start is unknowable from here.
     const prev = { status: st.status, since: st.since, first: st.first };
     st.status = c.tab.status;
     // A replayed status began before the reload, and the replay does not

@@ -1,7 +1,9 @@
 /**
  * v4 restore points, pure: the task's agent-turn snapshots grouped by session,
  * and the texts of the restore pane (a point's name, what going back would
- * undo, the confirmation). Lazy: imported only by the restore pane's code.
+ * undo, the confirmation). Lazy: imported by the restore pane's code and, for
+ * `restoreBusyReason`, statically by WorkspaceBody, itself lazy (the
+ * workspace chunk); never from the main chunk.
  */
 import type { SnapshotCompare, SnapshotMeta } from "../utils/backend";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";

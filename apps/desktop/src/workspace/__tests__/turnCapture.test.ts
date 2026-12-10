@@ -523,6 +523,26 @@ describe("createTurnCapture", () => {
     expect(f.calls[0].session.key).not.toBe("old");
   });
 
+  it("a reattached tab whose first non-replayed status is working counts a turn (mid-turn point, by the first-status rule)", async () => {
+    // After a reload, the agent was already working and its replay carried no
+    // status: the first status seen is a live `working`. It counts as a turn
+    // start (the spec's "first status" rule), so the point is taken mid-turn.
+    const f = fakeCapture();
+    storeEntry(7, { key: "mine", agent: "claude", startedAtMs: 50 });
+    const mine = metaFor({ key: "mine", ptySession: 7, agent: "claude", startedAtMs: 50, turn: 2 }, "Claude Code turn 2");
+    const tc = make({ capture: f.capture, list: async () => [mine] });
+    const again = tab({ id: 99, sessionId: 7, status: "working" });
+    change(again, "working");
+    await tc.whenIdle();
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].session).toMatchObject({ key: "mine", turn: 3 });
+    // The rest of that turn is not another turn.
+    change(again, "blocked");
+    change(again, "working");
+    await tc.whenIdle();
+    expect(f.calls).toHaveLength(1);
+  });
+
   it("a replayed idle counts as lasted: a real working right after the reload is a turn", async () => {
     const f = fakeCapture();
     const tc = make({ capture: f.capture });
