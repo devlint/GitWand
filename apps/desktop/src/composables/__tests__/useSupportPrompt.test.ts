@@ -108,23 +108,20 @@ describe("useSupportPrompt (persisted)", () => {
     sp.recordFirstSeen(new Date(NOW.getTime() - 20 * DAY));
     useTierStats().recordFile("/r", "a.ts", stats({ same_change: 12 }));
 
-    sp.offerAfterMerge(NOW);
-    expect(sp.visible.value).toBe(true);
+    expect(sp.offerAfterMerge(NOW)).toBe(true);
 
     sp.later(NOW);
-    expect(sp.visible.value).toBe(false);
+    expect(sp.offerAfterMerge(NOW)).toBe(false);
 
     __resetSupportPromptForTests();
-    sp.offerAfterMerge(new Date(NOW.getTime() + DAY));
-    expect(sp.visible.value).toBe(false);
+    expect(sp.offerAfterMerge(new Date(NOW.getTime() + DAY))).toBe(false);
   });
 
   it("does not show before the thresholds", () => {
     const sp = useSupportPrompt();
     sp.recordFirstSeen(NOW);
     useTierStats().recordFile("/r", "a.ts", stats({ same_change: 3 }));
-    sp.offerAfterMerge(NOW);
-    expect(sp.visible.value).toBe(false);
+    expect(sp.offerAfterMerge(NOW)).toBe(false);
   });
 
   it("recordFirstSeen keeps the first date", () => {
@@ -132,7 +129,15 @@ describe("useSupportPrompt (persisted)", () => {
     sp.recordFirstSeen(new Date(NOW.getTime() - 20 * DAY));
     sp.recordFirstSeen(NOW);
     useTierStats().recordFile("/r", "a.ts", stats({ same_change: 12 }));
-    sp.offerAfterMerge(NOW);
-    expect(sp.visible.value).toBe(true);
+    expect(sp.offerAfterMerge(NOW)).toBe(true);
+  });
+
+  it("following a support link ends it", () => {
+    const sp = useSupportPrompt();
+    sp.recordFirstSeen(new Date(NOW.getTime() - 20 * DAY));
+    useTierStats().recordFile("/r", "a.ts", stats({ same_change: 12 }));
+    sp.openSupport("github");
+    __resetSupportPromptForTests();
+    expect(sp.offerAfterMerge(NOW)).toBe(false);
   });
 });

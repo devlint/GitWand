@@ -56,7 +56,6 @@ const TimeMachinePanel = defineAsyncComponent(() => import("./components/TimeMac
 import UndoToast from "./components/UndoToast.vue";
 import { useTimeMachine } from "./composables/useTimeMachine";
 import { useUndoToast } from "./composables/useUndoToast";
-import { useSupportPrompt } from "./composables/useSupportPrompt";
 import { useSnapshots } from "./composables/useSnapshots";
 const TagsPanel = defineAsyncComponent(() => import("./components/TagsPanel.vue"));
 const WorktreeManager = defineAsyncComponent(() => import("./components/WorktreeManager.vue"));
@@ -805,9 +804,16 @@ async function doMerge(branch: string, noFf: boolean = false) {
 // ─── Merge success modal ──────────────────────────────────
 const showMergeSuccess = ref(false);
 // The support invitation, offered (if due) once the merge-success modal is
-// dismissed, never on top of it.
-const { visible: supportPromptVisible, recordFirstSeen, offerAfterMerge } = useSupportPrompt();
-recordFirstSeen();
+// dismissed, never on top of it. Its logic is a lazy chunk: App.vue keeps
+// only the flag.
+const supportPromptVisible = ref(false);
+const loadSupportPrompt = () => import("./composables/useSupportPrompt").then((m) => m.useSupportPrompt());
+onMounted(() => { void loadSupportPrompt().then((sp) => sp.recordFirstSeen()).catch(() => {}); });
+function offerAfterMerge() {
+  void loadSupportPrompt()
+    .then((sp) => { if (sp.offerAfterMerge()) supportPromptVisible.value = true; })
+    .catch(() => {});
+}
 /** Branch that was just merged — offered for cleanup in MergeSuccessModal. */
 const lastMergedBranch = ref<string | null>(null);
 
@@ -5229,7 +5235,7 @@ onUnmounted(() => {
       @close="onMergeSuccessClose" @push="onMergeSuccessPush" @delete-branch="onMergeSuccessDeleteBranch" />
 
     <!-- Support invitation (useSupportPrompt: after a merge, local thresholds, twice at most) -->
-    <SupportPromptModal v-if="supportPromptVisible && !showMergeSuccess" />
+    <SupportPromptModal v-if="supportPromptVisible && !showMergeSuccess" @close="supportPromptVisible = false" />
 
     <!-- Split commit modal (driven by the useSplitCommit composable's
          module-level state). Lazy — the `v-if` keeps its chunk out of main

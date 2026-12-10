@@ -8,8 +8,12 @@
  *
  * 100 % local: the state lives in localStorage, the numbers come from
  * useTierStats (also local). Nothing is sent anywhere.
+ *
+ * Kept out of the main chunk: App.vue imports this module dynamically (to
+ * record the first launch and when a merge completes) and owns only the
+ * modal's visibility flag.
  */
-import { ref, computed, readonly } from "vue";
+import { computed } from "vue";
 import { useTierStats } from "./useTierStats";
 import { useSettings } from "./useSettings";
 import { openExternalUrl } from "../utils/backend";
@@ -116,7 +120,6 @@ function save(s: SupportPromptState): void {
 
 // ─── Module state (singleton) ─────────────────────────────────────
 let state = load();
-const visible = ref(false);
 
 function setState(next: SupportPromptState): void {
   state = next;
@@ -135,29 +138,24 @@ const resolvedCount = computed(() => {
 });
 const statsSince = computed(() => tierStats.value.since);
 
-/** After a merge GitWand helped complete: show the invitation if it is due. */
-function offerAfterMerge(now: Date = new Date()): void {
+/** After a merge GitWand helped complete: is the invitation due now? */
+function offerAfterMerge(now: Date = new Date()): boolean {
   const enabled = useSettings().settings.value.supportPrompt !== false;
-  if (shouldOfferSupport(state, { resolved: resolvedCount.value, statsSince: statsSince.value, enabled, now })) {
-    visible.value = true;
-  }
+  return shouldOfferSupport(state, { resolved: resolvedCount.value, statsSince: statsSince.value, enabled, now });
 }
 
 function later(now: Date = new Date()): void {
-  visible.value = false;
   setState(afterLater(state, now));
 }
 
 /** A support link was followed: thank-you received, never ask again. */
 function openSupport(which: "coffee" | "github"): void {
-  visible.value = false;
   setState({ ...state, done: true });
   void openExternalUrl(which === "coffee" ? SUPPORT_URL : GITHUB_URL).catch(() => {});
 }
 
 export function useSupportPrompt() {
   return {
-    visible: readonly(visible),
     resolvedCount,
     statsSince,
     recordFirstSeen,
@@ -170,5 +168,4 @@ export function useSupportPrompt() {
 /** Test-only: reload the module state from storage (simulates a restart). */
 export function __resetSupportPromptForTests(): void {
   state = load();
-  visible.value = false;
 }

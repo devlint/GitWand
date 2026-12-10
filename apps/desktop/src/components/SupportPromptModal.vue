@@ -7,6 +7,18 @@ import BaseModal from "./BaseModal.vue";
 const { t, locale } = useI18n();
 const { resolvedCount, statsSince, later, openSupport } = useSupportPrompt();
 
+const emit = defineEmits<{ close: [] }>();
+
+function onLater() {
+  later();
+  emit("close");
+}
+
+function onSupport(which: "coffee" | "github") {
+  openSupport(which);
+  emit("close");
+}
+
 const sinceLabel = computed(() => {
   const iso = statsSince.value;
   if (!iso) return "";
@@ -29,7 +41,7 @@ const countLabel = computed(() => {
 </script>
 
 <template>
-  <BaseModal size="sm" hide-header :aria-label="t('support.title')" @close="later()">
+  <BaseModal size="sm" hide-header :aria-label="t('support.title')" @close="onLater">
     <div class="spm-body">
       <div class="spm-icon" aria-hidden="true">
         <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke-width="1.6"
@@ -55,13 +67,13 @@ const countLabel = computed(() => {
       </p>
 
       <div class="spm-actions">
-        <button type="button" class="bm-btn bm-btn--primary spm-coffee" @click="openSupport('coffee')">
+        <button type="button" class="bm-btn bm-btn--primary spm-coffee" @click="onSupport('coffee')">
           {{ t('support.donate') }}
         </button>
-        <button type="button" class="spm-link" @click="openSupport('github')">
+        <button type="button" class="spm-link" @click="onSupport('github')">
           {{ t('support.star') }}
         </button>
-        <button type="button" class="spm-link spm-link--muted" @click="later()">
+        <button type="button" class="spm-link spm-link--muted" @click="onLater">
           {{ t('support.later') }}
         </button>
       </div>

@@ -165,7 +165,11 @@ const BUDGETS = {
   // dompurify 3.5.x (security, #333): 1,016 KB — its SAFE_FOR_TEMPLATES fix
   // adds 2,007 bytes to main, where useSafeHtml loads it; measured at
   // 1,040,325 bytes.
-  main_max_kb: 1016,
+  // Support invitation (#335): 1,017 KB — its logic and modal are lazy;
+  // main keeps its en strings (en.ts is the main-chunk locale), the
+  // `supportPrompt` setting default and App.vue's flag and dynamic import;
+  // measured at 1,041,527 bytes (+1,202).
+  main_max_kb: 1017,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
