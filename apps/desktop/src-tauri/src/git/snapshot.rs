@@ -850,8 +850,17 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
 /// worktree folder moved away still compares equal to its record, spelled
 /// `<common>/worktrees/<name>/../../../wt/.git` or not. Mirrored by
 /// `snapshotCanonicalKey` in dev-server.mjs.
+///
+/// Absolute paths only: a relative one would be resolved against the
+/// process's directory, which means nothing here (every caller passes git's
+/// absolute output or a path joined to one).
 fn canonical_key(path: &str) -> PathBuf {
     use std::path::Component;
+    debug_assert!(
+        Path::new(path).is_absolute(),
+        "canonical_key takes absolute paths only: {}",
+        path
+    );
     let mut folded = PathBuf::new();
     for c in Path::new(path).components() {
         match c {
@@ -947,8 +956,11 @@ fn common_git_dir(cwd: &str) -> Result<PathBuf, String> {
 /// The git dir of the linked worktree recorded at `path`, found as git finds
 /// it: the `<common>/worktrees/<name>` whose `gitdir` file points at
 /// `<path>/.git`. Never by running git in `path`, whose folder may be gone,
-/// moved, or now hold another repository. Paths are compared canonicalised
-/// when they exist, as written otherwise (a folder gone).
+/// moved, or now hold another repository. A relative `gitdir` (git >= 2.48
+/// `--relative-paths`) is relative to its `worktrees/<name>` directory. Both
+/// sides are compared through `canonical_key`: `..` folded, the nearest
+/// existing ancestor canonicalised and the missing components appended, so a
+/// folder gone or moved still matches its record.
 fn linked_git_dir(common: &Path, path: &str) -> Option<PathBuf> {
     let want = canonical_key(&Path::new(path).join(".git").to_string_lossy());
     std::fs::read_dir(common.join("worktrees"))

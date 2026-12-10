@@ -3485,7 +3485,9 @@ function applySnapshotState(cwd, target) {
 /**
  * Mirror of `canonical_key`: `.`/`..` folded (`resolve`), then the nearest
  * existing ancestor's real path with the missing components appended, so a
- * path compares the same whether it exists or not.
+ * path compares the same whether it exists or not. Absolute paths only, as in
+ * Rust (where a relative one is a debug assertion): `resolve` would read a
+ * relative one against the dev-server's own directory.
  */
 function snapshotCanonicalKey(path) {
   let existing = resolve(path);
