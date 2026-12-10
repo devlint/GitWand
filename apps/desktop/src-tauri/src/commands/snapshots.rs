@@ -7,8 +7,9 @@
 
 use crate::git::repo_lock;
 use crate::git::snapshot::{
-    create_snapshot_inner, list_snapshots_inner, prune_snapshots_inner, restore_snapshot_inner,
-    SnapshotMeta,
+    capture_agent_turn_inner, compare_snapshot_inner, create_snapshot_inner, list_snapshots_inner,
+    prune_snapshots_inner, restore_snapshot_inner, SnapshotCompare, SnapshotMeta, SnapshotSession,
+    SnapshotWorktree, TurnCapture, DEFAULT_TURNS_PER_WORKTREE,
 };
 
 #[tauri::command]
@@ -38,7 +39,34 @@ pub(crate) async fn snapshot_prune(
     cwd: String,
     max_age_days: u32,
     max_count: usize,
+    max_turns_per_worktree: Option<usize>,
 ) -> Result<usize, String> {
     let _repo = repo_lock::write(&cwd);
-    prune_snapshots_inner(&cwd, max_age_days, max_count)
+    prune_snapshots_inner(
+        &cwd,
+        max_age_days,
+        max_count,
+        max_turns_per_worktree.unwrap_or(DEFAULT_TURNS_PER_WORKTREE),
+    )
+}
+
+/// v4 restore points — snapshot the worktree before an agent turn, or return
+/// the latest one of that worktree when nothing changed since (`reused`).
+/// The write guard also serialises captures of the same worktree.
+#[tauri::command]
+pub(crate) async fn snapshot_capture_turn(
+    cwd: String,
+    worktree: SnapshotWorktree,
+    session: SnapshotSession,
+    label: String,
+) -> Result<Option<TurnCapture>, String> {
+    let _repo = repo_lock::write(&cwd);
+    capture_agent_turn_inner(&cwd, worktree, session, &label)
+}
+
+/// v4 restore points — what restoring snapshot `id` would undo.
+#[tauri::command]
+pub(crate) async fn snapshot_compare(cwd: String, id: String) -> Result<SnapshotCompare, String> {
+    let _repo = repo_lock::read(&cwd);
+    compare_snapshot_inner(&cwd, &id)
 }

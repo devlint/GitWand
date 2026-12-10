@@ -867,12 +867,32 @@ pub fn snapshot_prune_parity(
     cwd: String,
     max_age_days: u32,
     max_count: usize,
+    max_turns_per_worktree: Option<usize>,
 ) -> Result<usize, String> {
     tauri::async_runtime::block_on(commands::snapshots::snapshot_prune(
         cwd,
         max_age_days,
         max_count,
+        max_turns_per_worktree,
     ))
+}
+
+pub fn snapshot_capture_turn_parity(
+    cwd: String,
+    worktree: git::snapshot::SnapshotWorktree,
+    session: git::snapshot::SnapshotSession,
+    label: String,
+) -> Result<Option<git::snapshot::TurnCapture>, String> {
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_capture_turn(
+        cwd, worktree, session, label,
+    ))
+}
+
+pub fn snapshot_compare_parity(
+    cwd: String,
+    id: String,
+) -> Result<git::snapshot::SnapshotCompare, String> {
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_compare(cwd, id))
 }
 
 pub fn git_submodule_branches_parity(
@@ -1323,6 +1343,8 @@ pub fn run() {
             commands::snapshots::snapshot_list,
             commands::snapshots::snapshot_restore,
             commands::snapshots::snapshot_prune,
+            commands::snapshots::snapshot_capture_turn,
+            commands::snapshots::snapshot_compare,
             commands::ops::git_revert_commit,
             commands::ops::git_create_tag,
             commands::ops::git_list_tags,

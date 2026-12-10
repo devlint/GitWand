@@ -32,6 +32,7 @@
 // privés de lib.rs. On ne peut pas importer les commandes directement : la
 // proc-macro de Tauri génère une aide `__cmd__<name>` qui entre en conflit si
 // la fn elle-même est `pub`. Voir le bloc "Parity probe re-exports" dans lib.rs.
+use gitwand_desktop_lib::git::snapshot::{SnapshotSession, SnapshotWorktree};
 use gitwand_desktop_lib::{
     agent_lock_parse_pid_parity, agent_lock_reason_parity, agent_permissions_parity,
     ai_http_request_parity, claude_hooks_parity, command_parity, get_conflicted_files_parity,
@@ -42,7 +43,8 @@ use gitwand_desktop_lib::{
     git_stash_list_parity, git_status_libgit2_parity, git_status_parity,
     git_submodule_branches_parity, gl_disable_auto_merge_parity, gl_enable_auto_merge_parity,
     list_repo_dir_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
-    read_commit_template_parity, read_file_parity, scan_secrets_parity, snapshot_create_parity,
+    read_commit_template_parity, read_file_parity, scan_secrets_parity,
+    snapshot_capture_turn_parity, snapshot_compare_parity, snapshot_create_parity,
     snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity, task_changes_parity,
     task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity, terminal_parity,
     worktree_agent_lock_parity, worktree_guard_parity, worktree_merge_back_check_parity,
@@ -56,7 +58,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: parity-probe <command>");
-        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, get-conflicted-files, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, git-ahead-behind, task-file-diff, worktree-agent-lock, lock-reason, parse-pid");
+        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, get-conflicted-files, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, git-ahead-behind, task-file-diff, worktree-agent-lock, lock-reason, parse-pid, snapshot-list, snapshot-create, snapshot-restore, snapshot-prune, snapshot-capture-turn, snapshot-compare");
         return ExitCode::from(2);
     }
 
@@ -579,7 +581,49 @@ fn main() -> ExitCode {
                 .get("maxCount")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(200) as usize;
-            to_json(snapshot_prune_parity(cwd, days, count))
+            let turns = input
+                .get("maxTurnsPerWorktree")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            to_json(snapshot_prune_parity(cwd, days, count, turns))
+        }
+        "snapshot-capture-turn" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let label = match must_str("label") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let worktree = input.get("worktree").cloned().unwrap_or(Value::Null);
+            let worktree: SnapshotWorktree = match serde_json::from_value(worktree) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("invalid arg worktree: {}", e);
+                    return ExitCode::from(2);
+                }
+            };
+            let session = input.get("session").cloned().unwrap_or(Value::Null);
+            let session: SnapshotSession = match serde_json::from_value(session) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("invalid arg session: {}", e);
+                    return ExitCode::from(2);
+                }
+            };
+            to_json(snapshot_capture_turn_parity(cwd, worktree, session, label))
+        }
+        "snapshot-compare" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let id = match must_str("id") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(snapshot_compare_parity(cwd, id))
         }
         "snapshot-create" => {
             let cwd = match must_str("cwd") {

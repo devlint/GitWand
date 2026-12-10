@@ -110,6 +110,8 @@ export const DOMAINS = {
     ],
     rustModules: [
       "commands/secrets.rs",
+      // Time Machine, including the v4 restore points (snapshot_capture_turn,
+      // snapshot_compare): filed as a whole module.
       "commands/snapshots.rs",
       "commands/stack.rs",
       "commands/tracked_ignored.rs",

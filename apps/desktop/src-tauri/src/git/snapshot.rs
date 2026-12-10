@@ -60,7 +60,74 @@ pub struct SnapshotMeta {
     /// the same one (spec §9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_base: Option<SnapshotBase>,
+    /// v4 restore points — the agent session and turn an `agent-turn`
+    /// snapshot was taken before. Absent from every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SnapshotSession>,
 }
+
+/// v4 — which agent session (and which of its turns) an `agent-turn`
+/// snapshot belongs to.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotSession {
+    /// The frontend's stable key for the agent tab.
+    pub key: String,
+    /// The PTY session id, when the tab had one.
+    pub pty_session: Option<i64>,
+    pub agent: String,
+    pub started_at_ms: u64,
+    /// 0 for the capture before launch, then 1, 2, … per turn.
+    pub turn: u32,
+}
+
+/// Result of `capture_agent_turn_inner`: the snapshot, and whether it is an
+/// existing one returned because nothing changed since it was taken.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnCapture {
+    pub meta: SnapshotMeta,
+    pub reused: bool,
+}
+
+/// What going back to a snapshot would undo: the live state against it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotCompare {
+    /// Paths that differ between the snapshot's tree and the live worktree
+    /// (untracked files included), sorted.
+    pub files: Vec<String>,
+    pub file_count: usize,
+    /// Commits reachable from HEAD and not from the snapshot's HEAD, newest
+    /// first, at most `COMPARE_MAX_COMMITS`.
+    pub commits: Vec<CompareCommit>,
+    pub commit_count: usize,
+    /// Set when the restore would put HEAD back on another branch.
+    pub branch_change: Option<BranchChange>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareCommit {
+    pub sha: String,
+    pub subject: String,
+}
+
+/// `from` is the current branch, `to` the snapshot's `headRef`; `None` means
+/// a detached HEAD.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchChange {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// Kind of the snapshots taken before each agent turn.
+pub(crate) const AGENT_TURN_KIND: &str = "agent-turn";
+/// Default number of `agent-turn` snapshots kept per worktree.
+pub(crate) const DEFAULT_TURNS_PER_WORKTREE: usize = 50;
+/// Commit subjects returned by `compare_snapshot_inner`.
+const COMPARE_MAX_COMMITS: usize = 20;
 
 /// The base a worktree was created from (`worktree::record`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -95,6 +162,24 @@ fn run(cwd: &str, args: &[&str]) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Same as `run`, without trimming stdout (NUL-separated output, where a path
+/// may start or end with a space).
+fn run_raw(cwd: &str, args: &[&str]) -> Result<String, String> {
+    let out = git_cmd()
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("failed to run git {:?}: {}", args, e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Same as `run`, but with `GIT_INDEX_FILE` pointed at a scratch index.
@@ -197,6 +282,42 @@ pub(crate) fn create_snapshot_full(
     worktree: Option<SnapshotWorktree>,
     worktree_base: Option<SnapshotBase>,
 ) -> Result<Option<SnapshotMeta>, String> {
+    let Some(state) = capture_state(cwd)? else {
+        return Ok(None);
+    };
+    write_snapshot(cwd, state, kind, label, worktree, worktree_base, None).map(Some)
+}
+
+/// The repository state a snapshot records, computed and written as objects
+/// but not yet anchored by a commit or a ref.
+struct CapturedState {
+    head_sha: String,
+    head_ref: Option<String>,
+    merge_head: Option<String>,
+    worktree_tree: String,
+    info_blob: String,
+}
+
+/// The live worktree as a tree: a copy of the real index, then `add -A`, in a
+/// scratch index (the real index is never touched).
+fn live_worktree_tree(cwd: &str, dir: &Path) -> Result<String, String> {
+    let tmp_index = scratch(dir, "index");
+    let real_index = dir.join("index");
+    if real_index.exists() {
+        std::fs::copy(&real_index, &tmp_index)
+            .map_err(|e| format!("failed to copy index: {}", e))?;
+    }
+    let tree = (|| -> Result<String, String> {
+        run_with_index(cwd, &tmp_index, &["add", "-A", "."])?;
+        run_with_index(cwd, &tmp_index, &["write-tree"])
+    })();
+    let _ = std::fs::remove_file(&tmp_index);
+    tree
+}
+
+/// HEAD, merge state, worktree tree and `index-info` blob of `cwd`. `None`
+/// when there is no HEAD.
+fn capture_state(cwd: &str) -> Result<Option<CapturedState>, String> {
     let head_sha = match run(cwd, &["rev-parse", "HEAD"]) {
         Ok(s) if !s.is_empty() => s,
         _ => return Ok(None),
@@ -211,20 +332,9 @@ pub(crate) fn create_snapshot_full(
     let dir = git_dir(cwd)?;
 
     // ── 1. worktreeTree: a copy of the real index, then `add -A`.
-    let tmp_index = scratch(&dir, "index");
-    let real_index = dir.join("index");
-    if real_index.exists() {
-        std::fs::copy(&real_index, &tmp_index)
-            .map_err(|e| format!("failed to copy index: {}", e))?;
-    }
-    let worktree_tree = (|| -> Result<String, String> {
-        run_with_index(cwd, &tmp_index, &["add", "-A", "."])?;
-        run_with_index(cwd, &tmp_index, &["write-tree"])
-    })();
-    let _ = std::fs::remove_file(&tmp_index);
-    let worktree_tree = worktree_tree?;
+    let worktree_tree = live_worktree_tree(cwd, &dir)?;
 
-    // ── 2. metaTree: { "index-info": <blob of `git ls-files -s`> }.
+    // ── 2. index-info: the blob of `git ls-files -s`.
     //    `write-tree` cannot be used on the real index here: it errors out on
     //    a conflicted index ("a.txt: unmerged"). `ls-files -s` round-trips
     //    stages 1/2/3 through `update-index --index-info` on restore.
@@ -239,6 +349,28 @@ pub(crate) fn create_snapshot_full(
     let _ = std::fs::remove_file(&info_path);
     let info_blob = info_blob?;
 
+    Ok(Some(CapturedState {
+        head_sha,
+        head_ref,
+        merge_head,
+        worktree_tree,
+        info_blob,
+    }))
+}
+
+/// Anchor a captured state: meta commit, snapshot commit, ref.
+fn write_snapshot(
+    cwd: &str,
+    state: CapturedState,
+    kind: &str,
+    label: &str,
+    worktree: Option<SnapshotWorktree>,
+    worktree_base: Option<SnapshotBase>,
+    session: Option<SnapshotSession>,
+) -> Result<SnapshotMeta, String> {
+    let dir = git_dir(cwd)?;
+
+    // ── 3. metaTree: { "index-info": <blob> }.
     let meta_index = scratch(&dir, "meta");
     let meta_tree = (|| -> Result<String, String> {
         run_with_index(
@@ -248,7 +380,7 @@ pub(crate) fn create_snapshot_full(
                 "update-index",
                 "--add",
                 "--cacheinfo",
-                &format!("100644,{},index-info", info_blob),
+                &format!("100644,{},index-info", state.info_blob),
             ],
         )?;
         run_with_index(cwd, &meta_index, &["write-tree"])
@@ -260,7 +392,7 @@ pub(crate) fn create_snapshot_full(
         &["commit-tree", &meta_tree, "-m", "gitwand-snapshot-meta"],
     )?;
 
-    // ── 3. snapshotCommit + ref.
+    // ── 4. snapshotCommit + ref.
     let timestamp_ms = stamp_ms();
     let mut meta = SnapshotMeta {
         id: String::new(),
@@ -268,20 +400,21 @@ pub(crate) fn create_snapshot_full(
         kind: kind.to_string(),
         label: label.to_string(),
         timestamp_ms,
-        head_sha: head_sha.clone(),
-        head_ref,
-        merge_head,
+        head_sha: state.head_sha.clone(),
+        head_ref: state.head_ref,
+        merge_head: state.merge_head,
         worktree,
         worktree_base,
+        session,
     };
     let message = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
     let commit = run(
         cwd,
         &[
             "commit-tree",
-            &worktree_tree,
+            &state.worktree_tree,
             "-p",
-            &head_sha,
+            &state.head_sha,
             "-p",
             &meta_commit,
             "-m",
@@ -301,7 +434,194 @@ pub(crate) fn create_snapshot_full(
 
     meta.id = id;
     meta.commit = commit;
-    Ok(Some(meta))
+    Ok(meta)
+}
+
+/// A worktree path as a grouping key: a trailing separator does not make a
+/// different worktree.
+fn worktree_key(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        path
+    } else {
+        trimmed
+    }
+}
+
+/// The worktree key of a snapshot, `None` when it records no worktree.
+fn snapshot_worktree_key(meta: &SnapshotMeta) -> Option<&str> {
+    meta.worktree.as_ref().map(|w| worktree_key(&w.path))
+}
+
+/// v4 restore points — snapshot `cwd` before an agent turn.
+///
+/// Dedupe: when HEAD, the merge state, the index (`index-info` blob) and the
+/// worktree tree all equal those of the latest `agent-turn` snapshot of the
+/// same worktree, that snapshot is returned with `reused: true` and nothing
+/// is written. A turn that changed nothing therefore adds no restore point.
+///
+/// After a new capture, that worktree's `agent-turn` snapshots beyond the
+/// `DEFAULT_TURNS_PER_WORKTREE` newest are deleted.
+///
+/// `Ok(None)` when there is no HEAD. Lock-free by design, see the module doc.
+pub(crate) fn capture_agent_turn_inner(
+    cwd: &str,
+    worktree: SnapshotWorktree,
+    session: SnapshotSession,
+    label: &str,
+) -> Result<Option<TurnCapture>, String> {
+    let Some(state) = capture_state(cwd)? else {
+        return Ok(None);
+    };
+    let key = worktree_key(&worktree.path).to_string();
+
+    let all = list_snapshots_inner(cwd)?; // newest first
+    let latest = all
+        .iter()
+        .find(|s| s.kind == AGENT_TURN_KIND && snapshot_worktree_key(s) == Some(key.as_str()));
+    if let Some(prev) = latest {
+        if same_state(cwd, prev, &state) {
+            return Ok(Some(TurnCapture {
+                meta: prev.clone(),
+                reused: true,
+            }));
+        }
+    }
+
+    let meta = write_snapshot(
+        cwd,
+        state,
+        AGENT_TURN_KIND,
+        label,
+        Some(worktree),
+        None,
+        Some(session),
+    )?;
+    cap_turns_of_worktree(cwd, &key, DEFAULT_TURNS_PER_WORKTREE)?;
+    Ok(Some(TurnCapture {
+        meta,
+        reused: false,
+    }))
+}
+
+/// Whether `prev` recorded exactly `state`. Any read that fails counts as a
+/// difference: a new snapshot is the safe answer.
+fn same_state(cwd: &str, prev: &SnapshotMeta, state: &CapturedState) -> bool {
+    if prev.head_sha != state.head_sha || prev.merge_head != state.merge_head {
+        return false;
+    }
+    let tree = run(cwd, &["rev-parse", &format!("{}^{{tree}}", prev.commit)]);
+    if tree.as_deref() != Ok(state.worktree_tree.as_str()) {
+        return false;
+    }
+    let info = run(
+        cwd,
+        &["rev-parse", &format!("{}^2:index-info", prev.commit)],
+    );
+    info.as_deref() == Ok(state.info_blob.as_str())
+}
+
+/// Delete the `agent-turn` refs of worktree `key` beyond the `max` newest.
+fn cap_turns_of_worktree(cwd: &str, key: &str, max: usize) -> Result<usize, String> {
+    let all = list_snapshots_inner(cwd)?; // newest first
+    let mut deleted = 0usize;
+    for snap in all
+        .iter()
+        .filter(|s| s.kind == AGENT_TURN_KIND && snapshot_worktree_key(s) == Some(key))
+        .skip(max)
+    {
+        delete_snapshot_ref(cwd, &snap.id)?;
+        deleted += 1;
+    }
+    Ok(deleted)
+}
+
+fn delete_snapshot_ref(cwd: &str, id: &str) -> Result<(), String> {
+    run(
+        cwd,
+        &[
+            "update-ref",
+            "-d",
+            &format!("{}/{}", SNAPSHOT_REF_PREFIX, id),
+        ],
+    )
+    .map(|_| ())
+}
+
+/// v4 restore points — what restoring snapshot `id` would undo: the files
+/// that differ between its tree and the live worktree (untracked included),
+/// the commits that would leave HEAD, and the branch HEAD would move to.
+///
+/// Reads only; the live tree is built in a scratch index (its blobs are
+/// written to the object store, as for a capture). Lock-free by design.
+pub(crate) fn compare_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotCompare, String> {
+    let target = list_snapshots_inner(cwd)?
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| format!("snapshot {} not found", id))?;
+
+    let dir = git_dir(cwd)?;
+    let live_tree = live_worktree_tree(cwd, &dir)?;
+    let snap_tree = format!("{}^{{tree}}", target.commit);
+    let raw = run_raw(
+        cwd,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "-z",
+            &snap_tree,
+            &live_tree,
+        ],
+    )?;
+    let mut files: Vec<String> = raw
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+
+    let not_snap_head = format!("^{}", target.head_sha);
+    let commit_count = run(cwd, &["rev-list", "--count", "HEAD", &not_snap_head])?
+        .parse::<usize>()
+        .map_err(|e| format!("bad rev-list count: {}", e))?;
+    let max = format!("-{}", COMPARE_MAX_COMMITS);
+    let log = run(
+        cwd,
+        &["log", &max, "--format=%H%x1f%s", "HEAD", &not_snap_head],
+    )?;
+    let commits: Vec<CompareCommit> = log
+        .lines()
+        .filter_map(|line| {
+            let (sha, subject) = line.split_once('\u{1f}')?;
+            Some(CompareCommit {
+                sha: sha.to_string(),
+                subject: subject.to_string(),
+            })
+        })
+        .collect();
+
+    let current = run(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .ok()
+        .filter(|s| !s.is_empty());
+    let branch_change = if current != target.head_ref {
+        Some(BranchChange {
+            from: current,
+            to: target.head_ref.clone(),
+        })
+    } else {
+        None
+    };
+
+    Ok(SnapshotCompare {
+        file_count: files.len(),
+        files,
+        commits,
+        commit_count,
+        branch_change,
+    })
 }
 
 /// All snapshots for `cwd`, newest first.
@@ -498,8 +818,13 @@ pub(crate) fn apply_snapshot_state(cwd: &str, target: &SnapshotMeta) -> Result<(
     Ok(())
 }
 
-/// Delete snapshot refs older than `max_age_days` or beyond `max_count`,
-/// newest kept. Returns the number of refs deleted.
+/// Delete snapshot refs older than `max_age_days`, beyond `max_count`, or,
+/// for `agent-turn` snapshots, beyond `max_turns_per_worktree` in their
+/// worktree; newest kept. Returns the number of refs deleted.
+///
+/// `max_count` counts every kind but `agent-turn`, so agent turns never push
+/// out the user's other snapshots; `agent-turn` snapshots are capped per
+/// `worktree.path` instead. The age limit applies to all.
 ///
 /// Only refs are deleted; the objects are reclaimed by git's own `gc`, which
 /// is why a snapshot costs nothing once pruned.
@@ -507,6 +832,7 @@ pub(crate) fn prune_snapshots_inner(
     cwd: &str,
     max_age_days: u32,
     max_count: usize,
+    max_turns_per_worktree: usize,
 ) -> Result<usize, String> {
     // Refuse the degenerate retention rather than obey it. A 0-day or 0-count
     // cap means "delete every snapshot", which is never what someone
@@ -514,11 +840,11 @@ pub(crate) fn prune_snapshots_inner(
     // refs actually go. The frontend clamps at the input and guards again in
     // `useSnapshots.prune`; both of those are one edit away from regressing,
     // and a hand-edited settings file bypasses them entirely.
-    if max_age_days < 1 || max_count < 1 {
+    if max_age_days < 1 || max_count < 1 || max_turns_per_worktree < 1 {
         return Err(format!(
             "refusing a retention that would delete every snapshot \
-             (max_age_days={}, max_count={})",
-            max_age_days, max_count
+             (max_age_days={}, max_count={}, max_turns_per_worktree={})",
+            max_age_days, max_count, max_turns_per_worktree
         ));
     }
 
@@ -526,20 +852,25 @@ pub(crate) fn prune_snapshots_inner(
     let cutoff = now_ms().saturating_sub(u64::from(max_age_days) * 86_400_000);
 
     let mut deleted = 0usize;
-    for (idx, snap) in all.iter().enumerate() {
-        let too_many = idx >= max_count;
+    let mut others = 0usize;
+    let mut turns_per_worktree: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::new();
+    for snap in &all {
+        let too_many = if snap.kind == AGENT_TURN_KIND {
+            let seen = turns_per_worktree
+                .entry(snapshot_worktree_key(snap).unwrap_or(""))
+                .or_insert(0);
+            *seen += 1;
+            *seen > max_turns_per_worktree
+        } else {
+            others += 1;
+            others > max_count
+        };
         let too_old = snap.timestamp_ms < cutoff;
         if !too_many && !too_old {
             continue;
         }
-        run(
-            cwd,
-            &[
-                "update-ref",
-                "-d",
-                &format!("{}/{}", SNAPSHOT_REF_PREFIX, snap.id),
-            ],
-        )?;
+        delete_snapshot_ref(cwd, &snap.id)?;
         deleted += 1;
     }
     Ok(deleted)
@@ -1055,7 +1386,7 @@ mod tests {
             );
         }
 
-        let deleted = prune_snapshots_inner(repo.cwd(), 365, 2).unwrap();
+        let deleted = prune_snapshots_inner(repo.cwd(), 365, 2, 50).unwrap();
         assert_eq!(deleted, 3);
 
         let list = list_snapshots_inner(repo.cwd()).unwrap();
@@ -1076,7 +1407,7 @@ mod tests {
 
         for (days, count) in [(0u32, 200usize), (14, 0), (0, 0)] {
             assert!(
-                prune_snapshots_inner(repo.cwd(), days, count).is_err(),
+                prune_snapshots_inner(repo.cwd(), days, count, 50).is_err(),
                 "days={} count={} should be refused",
                 days,
                 count
@@ -1128,8 +1459,289 @@ mod tests {
         ]);
         repo.git(&["update-ref", "refs/gitwand/snapshots/1-oldsnap", &backdated]);
 
-        let deleted = prune_snapshots_inner(repo.cwd(), 1, 100).unwrap();
+        let deleted = prune_snapshots_inner(repo.cwd(), 1, 100, 50).unwrap();
         assert_eq!(deleted, 1);
         assert!(list_snapshots_inner(repo.cwd()).unwrap().is_empty());
+    }
+
+    // ── v4 restore points: agent-turn capture, dedupe, prune, compare ──
+
+    fn commit_base(repo: &TempRepo) {
+        repo.write("a.txt", "v1\n");
+        repo.write("b.txt", "b1\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+    }
+
+    fn wt_of(path: &str) -> SnapshotWorktree {
+        SnapshotWorktree {
+            path: path.to_string(),
+            branch: Some("main".into()),
+            name: "main".into(),
+        }
+    }
+
+    fn session(turn: u32) -> SnapshotSession {
+        SnapshotSession {
+            key: "tab-1".into(),
+            pty_session: Some(7),
+            agent: "claude".into(),
+            started_at_ms: 1_000,
+            turn,
+        }
+    }
+
+    fn turn(repo: &TempRepo, n: u32) -> TurnCapture {
+        capture_agent_turn_inner(
+            repo.cwd(),
+            wt_of(repo.cwd()),
+            session(n),
+            &format!("Claude Code turn {}", n),
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    fn stdout(repo: &TempRepo, args: &[&str]) -> String {
+        String::from_utf8_lossy(&repo.git(args).stdout)
+            .trim()
+            .to_string()
+    }
+
+    #[test]
+    fn capture_turn_writes_session_and_worktree() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let cap = turn(&repo, 1);
+        assert!(!cap.reused);
+        let list = list_snapshots_inner(repo.cwd()).unwrap();
+        assert_eq!(list.len(), 1);
+        let s = &list[0];
+        assert_eq!(s.kind, "agent-turn");
+        assert_eq!(s.label, "Claude Code turn 1");
+        assert_eq!(s.id, cap.meta.id);
+        assert_eq!(s.session.as_ref().map(|x| x.turn), Some(1));
+        assert_eq!(s.session.as_ref(), Some(&session(1)));
+        assert_eq!(
+            s.worktree.as_ref().map(|w| w.path.as_str()),
+            Some(repo.cwd())
+        );
+        // camelCase on the wire.
+        let json = serde_json::to_string(&cap).unwrap();
+        assert!(json.contains("\"ptySession\":7"), "{}", json);
+        assert!(json.contains("\"startedAtMs\":1000"), "{}", json);
+        assert!(json.contains("\"reused\":false"), "{}", json);
+    }
+
+    #[test]
+    fn capture_turn_on_repo_without_head_returns_none() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "v1\n");
+        let out = capture_agent_turn_inner(repo.cwd(), wt_of(repo.cwd()), session(1), "x").unwrap();
+        assert!(out.is_none());
+    }
+
+    #[test]
+    fn capture_turn_reuses_when_nothing_changed() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        repo.write("a.txt", "dirty\n");
+        let first = turn(&repo, 1);
+        let second = turn(&repo, 2);
+        assert!(second.reused);
+        assert_eq!(second.meta.id, first.meta.id);
+        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn capture_turn_new_on_any_change() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        turn(&repo, 1);
+        // (a) an edit to a tracked file
+        repo.write("a.txt", "v2\n");
+        assert!(!turn(&repo, 2).reused, "tracked edit");
+        // (b) a new untracked file
+        repo.write("new.txt", "n\n");
+        assert!(!turn(&repo, 3).reused, "untracked file");
+        // (c) index only: the worktree is unchanged, only the stage moves
+        repo.git(&["add", "a.txt"]);
+        assert!(!turn(&repo, 4).reused, "index only");
+        // (d) a commit (HEAD)
+        repo.git(&["commit", "-qm", "c2"]);
+        assert!(!turn(&repo, 5).reused, "HEAD moved");
+        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), 5);
+    }
+
+    #[test]
+    fn capture_turn_dedupes_per_worktree_only() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let linked = format!("{}-wt", repo.cwd());
+        repo.git(&["worktree", "add", "-q", "-b", "task", &linked]);
+        let res = (|| {
+            let in_linked = capture_agent_turn_inner(
+                &linked,
+                wt_of(&format!("{}/", linked)),
+                session(1),
+                "linked",
+            )
+            .unwrap()
+            .unwrap();
+            assert!(!in_linked.reused);
+            // Same worktree, trailing separator aside: reused.
+            let again = capture_agent_turn_inner(&linked, wt_of(&linked), session(2), "linked 2")
+                .unwrap()
+                .unwrap();
+            assert!(
+                again.reused,
+                "trailing separator must not defeat the dedupe"
+            );
+            // The main checkout has identical content and HEAD, but its own key.
+            let main = turn(&repo, 1);
+            assert!(!main.reused, "another worktree's turn must not dedupe");
+        })();
+        let _ = std::fs::remove_dir_all(&linked);
+        res
+    }
+
+    #[test]
+    fn prune_caps_turns_per_worktree() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        repo.write("a.txt", "discarded\n");
+        let discard = create_snapshot_inner(repo.cwd(), "discard", "d")
+            .unwrap()
+            .unwrap();
+        for i in 0..55u32 {
+            repo.write("a.txt", &format!("turn {}\n", i));
+            assert!(!turn(&repo, i + 1).reused);
+        }
+        let list = list_snapshots_inner(repo.cwd()).unwrap();
+        let turns: Vec<_> = list.iter().filter(|s| s.kind == "agent-turn").collect();
+        assert_eq!(turns.len(), 50);
+        // The newest are the ones kept.
+        assert_eq!(turns[0].session.as_ref().unwrap().turn, 55);
+        assert_eq!(turns[49].session.as_ref().unwrap().turn, 6);
+        assert!(list.iter().any(|s| s.id == discard.id), "discard kept");
+    }
+
+    #[test]
+    fn prune_global_cap_ignores_turns() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        for i in 0..2 {
+            repo.write("a.txt", &format!("d{}\n", i));
+            create_snapshot_inner(repo.cwd(), "discard", "d")
+                .unwrap()
+                .unwrap();
+        }
+        for i in 0..3u32 {
+            repo.write("a.txt", &format!("t{}\n", i));
+            turn(&repo, i + 1);
+        }
+        let deleted = prune_snapshots_inner(repo.cwd(), 365, 1, 50).unwrap();
+        assert_eq!(deleted, 1);
+        let list = list_snapshots_inner(repo.cwd()).unwrap();
+        assert_eq!(list.iter().filter(|s| s.kind == "discard").count(), 1);
+        assert_eq!(list.iter().filter(|s| s.kind == "agent-turn").count(), 3);
+    }
+
+    #[test]
+    fn prune_caps_turns_with_the_parameter_and_refuses_zero() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        for i in 0..4u32 {
+            repo.write("a.txt", &format!("t{}\n", i));
+            turn(&repo, i + 1);
+        }
+        assert!(prune_snapshots_inner(repo.cwd(), 14, 200, 0).is_err());
+        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), 4);
+        assert_eq!(prune_snapshots_inner(repo.cwd(), 14, 200, 2).unwrap(), 2);
+        let list = list_snapshots_inner(repo.cwd()).unwrap();
+        let turns: Vec<u32> = list
+            .iter()
+            .map(|s| s.session.as_ref().unwrap().turn)
+            .collect();
+        assert_eq!(turns, vec![4, 3]);
+    }
+
+    #[test]
+    fn compare_lists_files_commits_and_branch() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        repo.write("b.txt", "b2\n");
+        repo.write("a.txt", "v2\n");
+        repo.git(&["commit", "-qam", "first"]);
+        repo.write("c.txt", "c\n");
+        repo.git(&["add", "c.txt"]);
+        repo.git(&["commit", "-qm", "second"]);
+        repo.git(&["rm", "-q", "c.txt"]);
+        repo.git(&["commit", "-qm", "third undoes c"]);
+        repo.git(&["checkout", "-qb", "feature"]);
+        let newest = stdout(&repo, &["rev-parse", "HEAD"]);
+
+        let cmp = compare_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(cmp.files, vec!["a.txt".to_string(), "b.txt".to_string()]);
+        assert_eq!(cmp.file_count, 2);
+        assert_eq!(cmp.commit_count, 3);
+        assert_eq!(cmp.commits.len(), 3);
+        assert_eq!(cmp.commits[0].sha, newest);
+        assert_eq!(cmp.commits[0].subject, "third undoes c");
+        assert_eq!(cmp.commits[2].subject, "first");
+        assert_eq!(
+            cmp.branch_change,
+            Some(BranchChange {
+                from: Some("feature".into()),
+                to: Some("main".into()),
+            })
+        );
+        let json = serde_json::to_string(&cmp).unwrap();
+        assert!(json.contains("\"fileCount\":2"), "{}", json);
+        assert!(json.contains("\"branchChange\""), "{}", json);
+    }
+
+    #[test]
+    fn compare_sees_untracked_files_and_no_branch_change() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        let cmp = compare_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert!(cmp.files.is_empty());
+        assert_eq!(cmp.commit_count, 0);
+        assert_eq!(cmp.branch_change, None);
+        repo.write("dir/untracked file.txt", "u\n");
+        let cmp = compare_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(cmp.files, vec!["dir/untracked file.txt".to_string()]);
+        // The compare never touched the live index.
+        assert!(stdout(&repo, &["diff", "--cached", "--name-only"]).is_empty());
+    }
+
+    #[test]
+    fn compare_caps_commits_at_20() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        for i in 0..25 {
+            repo.git(&["commit", "-q", "--allow-empty", "-m", &format!("c{}", i)]);
+        }
+        let cmp = compare_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(cmp.commits.len(), 20);
+        assert_eq!(cmp.commit_count, 25);
+        assert_eq!(cmp.commits[0].subject, "c24");
+    }
+
+    #[test]
+    fn compare_unknown_id_errors() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        assert!(compare_snapshot_inner(repo.cwd(), "nope").is_err());
     }
 }
