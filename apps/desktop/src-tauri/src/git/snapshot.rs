@@ -243,14 +243,23 @@ fn git_dir(cwd: &str) -> Result<PathBuf, String> {
 
 /// A scratch path under the git dir. Never place scratch files inside the
 /// working tree: `git add -A .` would add the scratch file to the snapshot.
+///
+/// Unique within the process (a sequence number, not only the clock): two
+/// compares can run at once under the shared read lock, and two calls in the
+/// same millisecond must not share a scratch index.
 fn scratch(dir: &Path, tag: &str) -> PathBuf {
+    let seq = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
     dir.join(format!(
-        "gitwand-snapshot-{}-{}-{}",
+        "gitwand-snapshot-{}-{}-{}-{}",
         tag,
         std::process::id(),
-        now_ms()
+        now_ms(),
+        seq
     ))
 }
+
+/// Sequence number of `scratch` names.
+static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Capture the current repo state. Returns `Ok(None)` when there is no HEAD
 /// (freshly `git init`-ed repo): there is nothing to anchor a snapshot to.
@@ -497,7 +506,11 @@ pub(crate) fn capture_agent_turn_inner(
         None,
         Some(session),
     )?;
-    cap_turns_of_worktree(cwd, &key, DEFAULT_TURNS_PER_WORKTREE)?;
+    // The snapshot exists at this point: a failed cap must not report the
+    // capture as failed. The next prune (repository open) catches up.
+    if let Err(e) = cap_turns_of_worktree(cwd, &key, DEFAULT_TURNS_PER_WORKTREE) {
+        eprintln!("[snapshot] capping agent turns of {} failed: {}", key, e);
+    }
     Ok(Some(TurnCapture {
         meta,
         reused: false,
@@ -507,7 +520,12 @@ pub(crate) fn capture_agent_turn_inner(
 /// Whether `prev` recorded exactly `state`. Any read that fails counts as a
 /// difference: a new snapshot is the safe answer.
 fn same_state(cwd: &str, prev: &SnapshotMeta, state: &CapturedState) -> bool {
-    if prev.head_sha != state.head_sha || prev.merge_head != state.merge_head {
+    // headRef counts: a branch change alone (same sha) must not reuse the old
+    // snapshot, or restoring it would put HEAD back on the wrong branch.
+    if prev.head_sha != state.head_sha
+        || prev.head_ref != state.head_ref
+        || prev.merge_head != state.merge_head
+    {
         return false;
     }
     let tree = run(cwd, &["rev-parse", &format!("{}^{{tree}}", prev.commit)]);
@@ -583,25 +601,35 @@ pub(crate) fn compare_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotComp
     files.sort();
     files.dedup();
 
-    let not_snap_head = format!("^{}", target.head_sha);
-    let commit_count = run(cwd, &["rev-list", "--count", "HEAD", &not_snap_head])?
-        .parse::<usize>()
-        .map_err(|e| format!("bad rev-list count: {}", e))?;
-    let max = format!("-{}", COMPARE_MAX_COMMITS);
-    let log = run(
-        cwd,
-        &["log", &max, "--format=%H%x1f%s", "HEAD", &not_snap_head],
-    )?;
-    let commits: Vec<CompareCommit> = log
-        .lines()
-        .filter_map(|line| {
-            let (sha, subject) = line.split_once('\u{1f}')?;
-            Some(CompareCommit {
-                sha: sha.to_string(),
-                subject: subject.to_string(),
+    // An unborn HEAD (orphan branch) has no commit to leave: the files are
+    // still worth listing, the commit side is empty.
+    let head_born = run(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    let (commits, commit_count) = if head_born {
+        let not_snap_head = format!("^{}", target.head_sha);
+        let commit_count = run(cwd, &["rev-list", "--count", "HEAD", &not_snap_head])?
+            .parse::<usize>()
+            .map_err(|e| format!("bad rev-list count: {}", e))?;
+        let max = format!("-{}", COMPARE_MAX_COMMITS);
+        let log = run(
+            cwd,
+            &["log", &max, "--format=%H%x1f%s", "HEAD", &not_snap_head],
+        )?;
+        let commits: Vec<CompareCommit> = log
+            .lines()
+            .filter_map(|line| {
+                let (sha, subject) = line.split_once('\u{1f}')?;
+                Some(CompareCommit {
+                    sha: sha.to_string(),
+                    subject: subject.to_string(),
+                })
             })
-        })
-        .collect();
+            .collect();
+        (commits, commit_count)
+    } else {
+        (Vec::new(), 0)
+    };
 
     let current = run(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .ok()
@@ -1570,39 +1598,54 @@ mod tests {
         // (d) a commit (HEAD)
         repo.git(&["commit", "-qm", "c2"]);
         assert!(!turn(&repo, 5).reused, "HEAD moved");
-        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), 5);
+        // (e) a branch change alone: same sha, same tree, same index. Reusing
+        // turn 5 would restore "before turn 6" onto the old branch.
+        repo.git(&["checkout", "-qb", "feature"]);
+        let branch_only = turn(&repo, 6);
+        assert!(!branch_only.reused, "branch changed");
+        assert_eq!(branch_only.meta.head_ref.as_deref(), Some("feature"));
+        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), 6);
     }
 
     #[test]
     fn capture_turn_dedupes_per_worktree_only() {
+        /// Removes the linked worktree's directory even when an assert panics.
+        struct DirGuard(String);
+        impl Drop for DirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
         let repo = TempRepo::new();
         commit_base(&repo);
         let linked = format!("{}-wt", repo.cwd());
-        repo.git(&["worktree", "add", "-q", "-b", "task", &linked]);
-        let res = (|| {
-            let in_linked = capture_agent_turn_inner(
-                &linked,
-                wt_of(&format!("{}/", linked)),
-                session(1),
-                "linked",
-            )
+        let _guard = DirGuard(linked.clone());
+        // Both checkouts detached at the same commit, so HEAD, headRef, tree
+        // and index are all equal: only the worktree key tells them apart.
+        repo.git(&["worktree", "add", "-q", "--detach", &linked]);
+        repo.git(&["checkout", "-q", "--detach"]);
+        let in_linked = capture_agent_turn_inner(
+            &linked,
+            wt_of(&format!("{}/", linked)),
+            session(1),
+            "linked",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!in_linked.reused);
+        assert_eq!(in_linked.meta.head_ref, None);
+        // Same worktree, trailing separator aside: reused.
+        let again = capture_agent_turn_inner(&linked, wt_of(&linked), session(2), "linked 2")
             .unwrap()
             .unwrap();
-            assert!(!in_linked.reused);
-            // Same worktree, trailing separator aside: reused.
-            let again = capture_agent_turn_inner(&linked, wt_of(&linked), session(2), "linked 2")
-                .unwrap()
-                .unwrap();
-            assert!(
-                again.reused,
-                "trailing separator must not defeat the dedupe"
-            );
-            // The main checkout has identical content and HEAD, but its own key.
-            let main = turn(&repo, 1);
-            assert!(!main.reused, "another worktree's turn must not dedupe");
-        })();
-        let _ = std::fs::remove_dir_all(&linked);
-        res
+        assert!(
+            again.reused,
+            "trailing separator must not defeat the dedupe"
+        );
+        // The main checkout has identical state, but its own key.
+        let main = turn(&repo, 1);
+        assert!(!main.reused, "another worktree's turn must not dedupe");
     }
 
     #[test]
@@ -1736,6 +1779,37 @@ mod tests {
         assert_eq!(cmp.commits.len(), 20);
         assert_eq!(cmp.commit_count, 25);
         assert_eq!(cmp.commits[0].subject, "c24");
+    }
+
+    #[test]
+    fn compare_on_an_unborn_head_lists_files_without_commits() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        // An orphan branch: HEAD names a branch with no commit yet.
+        repo.git(&["checkout", "-q", "--orphan", "fresh"]);
+        repo.write("n.txt", "n\n");
+        let cmp = compare_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(cmp.files, vec!["n.txt".to_string()]);
+        assert_eq!(cmp.commit_count, 0);
+        assert!(cmp.commits.is_empty());
+        assert_eq!(
+            cmp.branch_change,
+            Some(BranchChange {
+                from: Some("fresh".into()),
+                to: Some("main".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn scratch_names_are_unique_within_a_millisecond() {
+        let dir = std::path::Path::new("/x");
+        let a = scratch(dir, "index");
+        let b = scratch(dir, "index");
+        assert_ne!(a, b);
     }
 
     #[test]
