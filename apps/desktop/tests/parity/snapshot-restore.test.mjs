@@ -134,6 +134,46 @@ describe("parity: snapshot-restore", () => {
     }
   });
 
+  it("both sides keep a file ignored now but not under the snapshot's rules, and an empty folder", async () => {
+    const repos = [fixtureDirty(), fixtureDirty()];
+    const rustSnap = runProbe("snapshot-create", { cwd: repos[0], kind: "manual", label: "before" });
+    expect(rustSnap.ok, `probe error: ${rustSnap.error}`).toBe(true);
+    const nodeCreate = await dev.fetch("/api/snapshot-create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], kind: "manual", label: "before" }),
+    });
+    expect(nodeCreate.ok).toBe(true);
+    const nodeSnap = await nodeCreate.json();
+
+    for (const cwd of repos) {
+      writeFileSync(join(cwd, ".gitignore"), ".env\nvendor/\n");
+      git(cwd, ["add", ".gitignore"]);
+      git(cwd, ["commit", "-qm", "ignore"]);
+      writeFileSync(join(cwd, ".env"), "SECRET=1\n");
+      mkdirSync(join(cwd, "vendor", "m"), { recursive: true });
+      writeFileSync(join(cwd, "vendor", "m", "i.js"), "x\n");
+      mkdirSync(join(cwd, "empty-before"));
+    }
+
+    const rustRestore = runProbe("snapshot-restore", { cwd: repos[0], id: rustSnap.value.id });
+    expect(rustRestore.ok, `probe error: ${rustRestore.error}`).toBe(true);
+    const nodeRestore = await dev.fetch("/api/snapshot-restore", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], id: nodeSnap.id }),
+    });
+    expect(nodeRestore.ok).toBe(true);
+
+    expect(repoState(repos[0])).toEqual(repoState(repos[1]));
+    for (const cwd of repos) {
+      expect(existsSync(join(cwd, ".gitignore"))).toBe(false);
+      expect(readFileSync(join(cwd, ".env"), "utf-8")).toBe("SECRET=1\n");
+      expect(existsSync(join(cwd, "vendor", "m", "i.js"))).toBe(true);
+      expect(existsSync(join(cwd, "empty-before"))).toBe(true);
+    }
+  });
+
   it("both sides refuse to move a branch checked out in another worktree, and write nothing", async () => {
     const setup = () => {
       const cwd = fixtureDirty();

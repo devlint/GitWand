@@ -10,7 +10,7 @@
 
 import { createServer } from "node:http";
 import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, utimesSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
+import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, copyFileSync, utimesSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
 import { resolve, join, dirname, basename, sep, isAbsolute, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Socket } from "node:net";
@@ -3439,16 +3439,50 @@ function listSnapshots(cwd) {
   return out;
 }
 
+/** Mirror of `snapshot::untracked_absent_from`. */
+function snapshotUntrackedAbsentFrom(cwd, commit) {
+  const raw = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity });
+  const candidates = raw(["ls-files", "-o", "--exclude-standard", "-z"])
+    .split("\0")
+    .filter((p) => p && !p.endsWith("/"));
+  if (candidates.length === 0) return [];
+  const kept = new Set(raw(["ls-tree", "-r", "--name-only", "-z", `${commit}^{tree}`]).split("\0"));
+  return candidates.filter((p) => !kept.has(p));
+}
+
+/** Mirror of `snapshot::remove_untracked`: best effort, emptied folders only. */
+function snapshotRemoveUntracked(root, paths) {
+  const parents = [];
+  for (const rel of paths) {
+    const full = join(root, rel);
+    try {
+      if (lstatSync(full).isDirectory()) continue;
+      unlinkSync(full);
+      parents.push(dirname(full));
+    } catch { /* left in place: loses nothing */ }
+  }
+  const prefix = root.endsWith("/") ? root : `${root}/`;
+  for (const dir of [...new Set(parents)].sort((a, b) => b.split("/").length - a.split("/").length)) {
+    let d = dir;
+    while (d !== root && d.startsWith(prefix)) {
+      try { rmdirSync(d); } catch { break; }
+      d = dirname(d);
+    }
+  }
+}
+
 /** Mirror of `snapshot::apply_snapshot_state`: tree, exact index, merge state. */
 function applySnapshotState(cwd, target) {
   // No output cap, like snapshot.rs: `ls-files -s` on a large repo runs
   // past Node's 1 MB default and fails with ENOBUFS.
   const g = (args, opts = {}) =>
     execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
+  // Steps 2a/2b of snapshot.rs: the untracked files the snapshot lacks,
+  // listed BEFORE read-tree under the current ignore rules (exactly what the
+  // `pre-restore` capture holds), then removed with the folders that emptied.
+  const doomed = snapshotUntrackedAbsentFrom(cwd, target.commit);
   g(["read-tree", "-u", "--reset", `${target.commit}^{tree}`]);
-  // Step 2b of snapshot.rs: untracked files the snapshot lacks go away
-  // (ignored files and nested repositories stay; `pre-restore` keeps them).
-  g(["clean", "-f", "-d", "-q"]);
+  snapshotRemoveUntracked(cwd, doomed);
 
   // Staged into a scratch index and moved into place only on success — see
   // the step 3 comment in snapshot.rs. Emptying the live index first would

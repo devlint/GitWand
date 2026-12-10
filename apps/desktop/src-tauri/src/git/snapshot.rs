@@ -997,11 +997,88 @@ fn operation_on_branch(dir: &Path, branch: &str, wanted: &str) -> Option<&'stati
     }
 }
 
+/// Untracked, non-ignored files under `cwd` (current ignore rules) whose
+/// path is not in `commit`'s tree. Paths relative to `cwd`, like the
+/// capture's `add -A .`. Nested repositories (`dir/`) are left out.
+fn untracked_absent_from(cwd: &str, commit: &str) -> Result<Vec<String>, String> {
+    let untracked = run_raw(cwd, &["ls-files", "-o", "--exclude-standard", "-z"])?;
+    let candidates: Vec<&str> = untracked
+        .split('\0')
+        .filter(|p| !p.is_empty() && !p.ends_with('/'))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tree = run_raw(
+        cwd,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "-z",
+            &format!("{}^{{tree}}", commit),
+        ],
+    )?;
+    let kept: std::collections::HashSet<&str> = tree.split('\0').collect();
+    Ok(candidates
+        .into_iter()
+        .filter(|p| !kept.contains(p))
+        .map(str::to_string)
+        .collect())
+}
+
+/// Remove `paths` (relative to `root`) that are still files or symlinks, then
+/// every parent folder this emptied, up to `root`. Errors are ignored: a file
+/// left behind loses nothing.
+fn remove_untracked(root: &Path, paths: &[String]) {
+    let mut parents: Vec<PathBuf> = Vec::new();
+    for rel in paths {
+        let full = root.join(rel);
+        let is_file = std::fs::symlink_metadata(&full)
+            .map(|m| !m.is_dir())
+            .unwrap_or(false);
+        if is_file && std::fs::remove_file(&full).is_ok() {
+            if let Some(parent) = full.parent() {
+                parents.push(parent.to_path_buf());
+            }
+        }
+    }
+    // Deepest first, so a child folder goes before its parent.
+    parents.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    parents.dedup();
+    for dir in parents {
+        let mut d = dir.as_path();
+        while d != root && d.starts_with(root) {
+            // `remove_dir` refuses a non-empty folder: that is the check.
+            if std::fs::remove_dir(d).is_err() {
+                break;
+            }
+            match d.parent() {
+                Some(p) => d = p,
+                None => break,
+            }
+        }
+    }
+}
+
 /// Steps 2–4 of a restore: the working tree, the exact index (conflict
 /// stages included) and the merge state of `target`, in `cwd`. HEAD is the
 /// caller's. Shared by the in-place restore and, v3.13, the restore into a
 /// new worktree (`worktree::restore`).
 pub(crate) fn apply_snapshot_state(cwd: &str, target: &SnapshotMeta) -> Result<(), String> {
+    // ── 2a. Files the snapshot does not have, listed BEFORE anything is
+    //    written. `read-tree -u` only rewrites paths it knows, so an
+    //    untracked file created after the snapshot would survive the
+    //    restore, while the confirmation (built from `compare_snapshot`,
+    //    which counts it) says it goes away. They are listed under the
+    //    CURRENT ignore rules, the ones the caller's `pre-restore` capture
+    //    (`add -A`) just used: so the list is exactly what that capture
+    //    holds, and the undo brings each one back. `git clean` after
+    //    read-tree would read the snapshot's `.gitignore` instead and delete
+    //    a file ignored now but not then (`.env`, `node_modules/`), which no
+    //    capture holds. A nested repository is listed as `dir/` and skipped.
+    let doomed = untracked_absent_from(cwd, &target.commit)?;
+
     // ── 2. Working tree + index from the snapshot's tree.
     run(
         cwd,
@@ -1013,17 +1090,11 @@ pub(crate) fn apply_snapshot_state(cwd: &str, target: &SnapshotMeta) -> Result<(
         ],
     )?;
 
-    // ── 2b. Files the snapshot does not have. `read-tree -u` only rewrites
-    //    paths it knows, so an untracked file created after the snapshot
-    //    would survive the restore, while the confirmation (built from
-    //    `compare_snapshot`, which counts it) says it goes away. The index
-    //    now IS the snapshot's tree, so every non-ignored untracked file is
-    //    one the snapshot lacks: `clean` without `-x` removes exactly those
-    //    (ignored files are never in a snapshot, so they stay), and without
-    //    `-ff` it leaves nested repositories alone. Nothing is lost: the
-    //    caller captured them in its `pre-restore` snapshot, which the undo
-    //    restores.
-    run(cwd, &["clean", "-f", "-d", "-q"])?;
+    // ── 2b. Remove them, then the folders that removal emptied (an empty
+    //    folder that was already there stays: no capture could restore it).
+    //    Best effort: a file that cannot be removed is left in place, which
+    //    loses nothing, and the restore goes on to rebuild the index.
+    remove_untracked(Path::new(cwd), &doomed);
 
     // ── 3. Exact index, including conflict stages 1/2/3.
     //
@@ -1477,6 +1548,38 @@ mod tests {
             std::fs::read_to_string(repo.path.join("dir/deep.txt")).unwrap(),
             "after\n"
         );
+    }
+
+    #[test]
+    fn restore_keeps_files_ignored_now_but_not_in_the_snapshot_rules() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "v1\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        // The snapshot predates the ignore rules.
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+
+        repo.write(".gitignore", ".env\nnode_modules/\n");
+        repo.git(&["add", ".gitignore"]);
+        repo.git(&["commit", "-qm", "ignore"]);
+        repo.write(".env", "SECRET=1\n");
+        repo.write("node_modules/m/index.js", "x\n");
+        std::fs::create_dir(repo.path.join("empty-before")).unwrap();
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+
+        // The snapshot's tree has no .gitignore: both files would read as
+        // untracked under its rules, yet no capture holds them.
+        assert!(!repo.path.join(".gitignore").exists());
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join(".env")).unwrap(),
+            "SECRET=1\n"
+        );
+        assert!(repo.path.join("node_modules/m/index.js").exists());
+        // An empty folder no capture could restore is left alone.
+        assert!(repo.path.join("empty-before").is_dir());
     }
 
     #[test]
