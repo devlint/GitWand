@@ -316,6 +316,102 @@ describe("createTurnCapture", () => {
     expect(stored()[42]).toMatchObject({ key: f.calls[0].session.key, agent: "claude", startedAtMs: f.calls[0].session.startedAtMs });
   });
 
+  it("a live tab (no replay) whose PTY session has a stored identity for its agent continues it", async () => {
+    // Stored this app run: PTY ids are unique within a run.
+    const f = fakeCapture();
+    storeEntry(7, { key: "mine", agent: "claude", startedAtMs: 50 });
+    const mine = metaFor({ key: "mine", ptySession: 7, agent: "claude", startedAtMs: 50, turn: 4 }, "Claude Code turn 4");
+    const tc = make({ capture: f.capture, list: async () => [mine] });
+    change(tab({ sessionId: 7 }), "working");
+    await tc.whenIdle();
+    expect(f.calls[0].session).toMatchObject({ key: "mine", startedAtMs: 50, turn: 5 });
+    expect(stored()[7].key).toBe("mine");
+  });
+
+  it("a stored identity for another agent is not continued, and is rewritten", async () => {
+    const f = fakeCapture();
+    storeEntry(7, { key: "codex-one", agent: "codex", startedAtMs: 50 });
+    const list = vi.fn(async () => []);
+    const tc = make({ capture: f.capture, list });
+    change(tab({ sessionId: 7 }), "working");
+    await tc.whenIdle();
+    expect(list).not.toHaveBeenCalled();
+    expect(f.calls[0].session.key).not.toBe("codex-one");
+    expect(stored()[7]).toMatchObject({ key: f.calls[0].session.key, agent: "claude" });
+  });
+
+  it("a tab whose agent changes starts a new session and rewrites the entry", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    const t = tab({ type: "shell", agentSeen: "claude" });
+    change(t, "working");
+    await tc.whenIdle();
+    change(t, "yourTurn");
+    t.agentSeen = "codex";
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls.map((c) => [c.session.agent, c.session.turn, c.label])).toEqual([
+      ["claude", 1, "Claude Code turn 1"],
+      ["codex", 1, "Codex turn 1"],
+    ]);
+    expect(f.calls[1].session.key).not.toBe(f.calls[0].session.key);
+    expect(stored()[7]).toMatchObject({ key: f.calls[1].session.key, agent: "codex" });
+  });
+
+  it("a failed listing while continuing a session starts a new key (no repeated turn numbers)", async () => {
+    const f = fakeCapture();
+    storeEntry(7, { key: "mine", agent: "claude", startedAtMs: 50 });
+    const tc = make({ capture: f.capture, list: async () => Promise.reject(new Error("no list")) });
+    const t = tab({ sessionId: 7 });
+    change(t, "yourTurn", { replay: true });
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls[0].session.turn).toBe(1);
+    expect(f.calls[0].session.key).not.toBe("mine");
+    expect(stored()[7].key).toBe(f.calls[0].session.key);
+  });
+
+  it("a closed tab's identity is forgotten", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    const s = useTerminalSessions();
+    const t = await s.openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    await tc.whenIdle();
+    expect(stored()[42]).toBeDefined();
+    await s.closeTab(WT.path, t.id);
+    expect(stored()[42]).toBeUndefined();
+  });
+
+  it("an ended session's identity is forgotten", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    let exit: (code: number | null) => void = () => {};
+    await useTerminalSessions().openTab(WT.path, WT.path, () => {}, {
+      type: "claude",
+      spawn: async (_o, onExit) => {
+        exit = onExit;
+        return 9;
+      },
+    });
+    await tc.whenIdle();
+    expect(stored()[9]).toBeDefined();
+    exit(0);
+    expect(stored()[9]).toBeUndefined();
+  });
+
+  it("at most 100 identities are kept, the oldest sessions dropped first", async () => {
+    for (let i = 100; i < 205; i++) storeEntry(i, { key: `k${i}`, agent: "claude", startedAtMs: i });
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    change(tab({ sessionId: 7 }), "working");
+    await tc.whenIdle();
+    const ids = Object.keys(stored()).map(Number);
+    expect(ids).toHaveLength(100);
+    expect(ids).toContain(7);
+    expect(ids).toContain(204);
+    expect(ids).not.toContain(105);
+  });
+
   it("a tab not reattached (no replay) whose PTY id matches a listed turn starts a new key", async () => {
     // PTY ids restart with the app: an old session can share this tab's id.
     const f = fakeCapture();

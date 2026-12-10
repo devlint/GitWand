@@ -4,16 +4,23 @@
  *
  * A turn starts when a tab whose agent is known goes to `working` from
  * `yourTurn` or its first status, or from `idle` / `unknown` held 2 s or more
- * (`isTurnStart`). Replayed statuses (after a reload) capture nothing. Each
- * tab is one session: a generated key, the time it started and its turn
- * count. Each tab's identity (key, agent, start) is kept in sessionStorage by
- * PTY session id once that id is known: it survives a window reload and not
- * an app restart, which restarts PTY ids. A tab whose first observed change is
- * a replay (a session reattached after a reload) takes its key from there
- * only, and its turn count from the worktree's latest turn with that key; no
- * entry, a new key. Captures of one worktree run one at a time. A capture the backend
- * reused (nothing changed since the worktree's latest turn) does not count a
- * turn; a failed one is silent. Labels are English, like other snapshot labels.
+ * (`isTurnStart`). Replayed statuses (after a reload) capture nothing.
+ *
+ * Each tab is one session per agent: a key, the time it started and its turn
+ * count. That identity is kept in sessionStorage by PTY session id once the
+ * id is known (`gitwand.restorePoints.sessions`): it survives a window
+ * reload, not an app restart, and PTY ids are unique within an app run, so a
+ * tab whose PTY session has a stored identity for the same agent continues
+ * it (key, start, and the turn count of the worktree's latest turn with that
+ * key), replayed or not; no entry, a new key. A tab whose agent changes
+ * starts a new session and rewrites the entry. A listing that fails while
+ * continuing a session starts a new key rather than repeat turn numbers under
+ * the old one. Entries leave when their tab is closed or its session ends,
+ * and at most 100 are kept.
+ *
+ * Captures of one worktree run one at a time. A capture the backend reused
+ * (nothing changed since the worktree's latest turn) does not count a turn; a
+ * failed one is silent. Labels are English, like other snapshot labels.
  *
  * Lazy: imported only by WorkspaceBody (the workspace chunk).
  */
@@ -21,6 +28,8 @@ import { watch, type WatchStopHandle } from "vue";
 import { onStatusChange, type StatusChange } from "../composables/useAgentStatus";
 import {
   defaultTabTitle,
+  onTabExit,
+  onTabRemoved,
   setBeforeAgentSpawn,
   type AgentType,
   type TerminalTab,
@@ -86,14 +95,34 @@ function storedSession(ptySession: number): StoredSession | null {
   return e;
 }
 
-function storeSession(ptySession: number, e: StoredSession): void {
+/** At most this many identities are kept; the oldest sessions go first. */
+const MAX_STORED = 100;
+
+function writeSessions(all: Record<string, StoredSession>): void {
   try {
-    const all = readSessions();
-    all[String(ptySession)] = e;
     storage()?.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(all));
   } catch {
     // No storage: a reload starts a new session key.
   }
+}
+
+function storeSession(ptySession: number, e: StoredSession): void {
+  const all = readSessions();
+  all[String(ptySession)] = e;
+  const ids = Object.keys(all);
+  if (ids.length > MAX_STORED) {
+    ids.sort((a, b) => (all[a]?.startedAtMs ?? 0) - (all[b]?.startedAtMs ?? 0));
+    for (const id of ids.slice(0, ids.length - MAX_STORED)) delete all[id];
+  }
+  writeSessions(all);
+}
+
+/** Forgets a PTY session's identity, if it is still `key`'s. */
+function forgetSession(ptySession: number, key: string): void {
+  const all = readSessions();
+  if (all[String(ptySession)]?.key !== key) return;
+  delete all[String(ptySession)];
+  writeSessions(all);
 }
 
 /** The hook this module installed last: a stop clears only its own. */
@@ -137,10 +166,12 @@ interface TabState {
   startedAtMs: number;
   /** The last turn counted (0 before the first). */
   turn: number;
-  /** The key and the count are settled (a reattached tab's are read from storage and the listing). */
-  seeded: boolean;
-  /** The PTY session this identity was stored under, once known. */
-  stored: number | null;
+  /** The agent this identity is for; null until known. */
+  agent: AgentType | null;
+  /** The turn count is known; false for a continued session until the listing is read. */
+  countKnown: boolean;
+  /** What was last stored (`<pty>|<key>|<agent>`), to write only on change. */
+  storedSig: string | null;
 }
 
 function newKey(): string {
@@ -171,15 +202,11 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
   let stopped = false;
   /** Watches for the PTY session id of tabs launched with a turn 0. */
   const idWatches = new Set<WatchStopHandle>();
+  /** Identities this instance stored, by local tab id: forgotten when the tab or its session goes. */
+  const owned = new Map<number, { pty: number; key: string }>();
 
-  /**
-   * The tab's state, created on first sight. Only a tab whose first observed
-   * change is a replay (a session reattached after a reload: nothing else
-   * gets replayed output) reads the listing to continue its session. PTY ids
-   * restart with the app, so a fresh tab whose id matches an old session's
-   * must not continue it.
-   */
-  function stateOf(tab: TerminalTab, status: AgentStatus, replay = false): TabState {
+  /** The tab's state, created on first sight. */
+  function stateOf(tab: TerminalTab, status: AgentStatus): TabState {
     let st = tabs.get(tab);
     if (!st) {
       st = {
@@ -189,46 +216,77 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
         key: newKey(),
         startedAtMs: now(),
         turn: 0,
-        seeded: !replay || tab.sessionId < 0,
-        stored: null,
+        agent: null,
+        countKnown: true,
+        storedSig: null,
       };
       tabs.set(tab, st);
     }
     return st;
   }
 
+  function freshIdentity(st: TabState): void {
+    st.key = newKey();
+    st.startedAtMs = now();
+    st.turn = 0;
+    st.countKnown = true;
+  }
+
   /**
-   * A reattached tab continues its session: the key stored for its PTY
-   * session in this app run (none: a new key), and the turn count of the
-   * worktree's latest turn with that key.
+   * Settles the tab's identity for `agent`: the first time, the identity stored
+   * for its PTY session when it is the same agent's (continued), else the new
+   * one; a different agent later, a new session. Then stores it.
    */
-  async function seed(tab: TerminalTab, st: TabState, wt: Worktree, agent: AgentType): Promise<void> {
-    if (st.seeded) return;
-    st.seeded = true;
-    const known = tab.sessionId >= 0 ? storedSession(tab.sessionId) : null;
-    if (!known || known.agent !== agent) return;
-    st.key = known.key;
-    st.startedAtMs = known.startedAtMs;
+  function resolve(tab: TerminalTab, st: TabState, agent: AgentType): void {
+    if (st.agent !== agent) {
+      if (st.agent === null) {
+        const known = tab.sessionId >= 0 ? storedSession(tab.sessionId) : null;
+        if (known && known.agent === agent) {
+          st.key = known.key;
+          st.startedAtMs = known.startedAtMs;
+          st.turn = 0;
+          st.countKnown = false;
+        }
+      } else {
+        freshIdentity(st);
+      }
+      st.agent = agent;
+    }
+    remember(tab, st);
+  }
+
+  /** Stores the tab's identity under its PTY session, once both are known; only when it changed. */
+  function remember(tab: TerminalTab, st: TabState): void {
+    if (!st.agent || tab.sessionId < 0) return;
+    const sig = `${tab.sessionId}|${st.key}|${st.agent}`;
+    if (st.storedSig === sig) return;
+    st.storedSig = sig;
+    storeSession(tab.sessionId, { key: st.key, agent: st.agent, startedAtMs: st.startedAtMs });
+    owned.set(tab.id, { pty: tab.sessionId, key: st.key });
+  }
+
+  /**
+   * A continued session's turn count: the worktree's latest turn with its key.
+   * A failed listing starts a new key instead, so no turn number repeats
+   * within a key (the session then shows as two groups).
+   */
+  async function settleCount(tab: TerminalTab, st: TabState, wt: Worktree): Promise<void> {
+    if (st.countKnown) return;
+    st.countKnown = true;
     try {
       const metas = await list(wt.path);
       let best: { turn: number; at: number } | null = null;
       for (const m of metas) {
         const s = m.session;
-        if (m.kind !== "agent-turn" || !s || s.key !== known.key) continue;
+        if (m.kind !== "agent-turn" || !s || s.key !== st.key) continue;
         if (!m.worktree || !samePath(m.worktree.path, wt.path)) continue;
         if (!best || m.timestampMs > best.at) best = { turn: s.turn, at: m.timestampMs };
       }
       if (best) st.turn = best.turn;
     } catch {
-      // No listing: the count starts again from 1 under the same key.
+      freshIdentity(st);
+      remember(tab, st);
     }
-  }
-
-  /** Stores the tab's identity under its PTY session, once settled and once that id is known. */
-  function remember(tab: TerminalTab, st: TabState, agent: AgentType | null): void {
-    if (!st.seeded || !agent || tab.sessionId < 0 || st.stored === tab.sessionId) return;
-    st.stored = tab.sessionId;
-    storeSession(tab.sessionId, { key: st.key, agent, startedAtMs: st.startedAtMs });
   }
 
   /** Queues `job` behind the worktree's running captures. */
@@ -256,10 +314,12 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
   }
 
   /** Captures turn `st.turn + 1` (computed when the job runs); counts it unless reused or failed. */
-  function captureTurn(tab: TerminalTab, st: TabState, wt: Worktree, agent: AgentType): Promise<void> {
+  function captureTurn(tab: TerminalTab, st: TabState, wt: Worktree): Promise<void> {
     return enqueue(wt, async () => {
-      await seed(tab, st, wt, agent);
-      remember(tab, st, agent);
+      await settleCount(tab, st, wt);
+      const agent = st.agent;
+      if (!agent) return;
+      remember(tab, st);
       const turn = st.turn + 1;
       const session: SnapshotSession = {
         key: st.key,
@@ -282,7 +342,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
 
   function onChange(c: StatusChange): void {
     const t = now();
-    const st = stateOf(c.tab, c.prev, c.replay === true);
+    const st = stateOf(c.tab, c.prev);
     const prev = { status: st.status, since: st.since, first: st.first };
     st.status = c.tab.status;
     // A replayed status began before the reload, and the replay does not
@@ -291,13 +351,13 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
     // `idle` is a turn. Errs toward a capture; the backend dedupes.
     st.since = c.replay ? Number.NEGATIVE_INFINITY : t;
     st.first = false;
-    if (!stopped) remember(c.tab, st, agentOf(c.tab));
-    if (c.replay || stopped || !deps.enabled()) return;
-    const agent = c.tab.agentSeen;
-    if (!agent || !isTurnStart(prev, c.tab.status, t)) return;
+    const agent = agentOf(c.tab);
+    if (stopped || !agent) return;
+    resolve(c.tab, st, agent);
+    if (c.replay || !deps.enabled() || !isTurnStart(prev, c.tab.status, t)) return;
     const wt = deps.worktreeOf(c.scope);
     if (!wt) return;
-    void captureTurn(c.tab, st, wt, agent);
+    void captureTurn(c.tab, st, wt);
   }
 
   /**
@@ -310,7 +370,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
     const wt = deps.worktreeOf(scope);
     if (!agent || !wt) return null;
     const st = stateOf(tab, tab.status);
-    st.seeded = true;
+    resolve(tab, st, agent);
     const session: SnapshotSession = { key: st.key, ptySession: null, agent, startedAtMs: st.startedAtMs, turn: 0 };
     // The PTY session id comes after the spawn: store the identity then, so a
     // reload before the first turn still continues this session.
@@ -320,7 +380,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
         if (id < 0) return;
         off();
         idWatches.delete(off);
-        if (!stopped) remember(tab, st, agent);
+        if (!stopped) remember(tab, st);
       },
       { flush: "sync" },
     );
@@ -329,13 +389,27 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
       try {
         const res = await capture(wt.path, wt, session, `${defaultTabTitle(agent)} before the session`);
         if (res && !res.reused) notify(wt.path);
-        if (!stopped) remember(tab, st, agent);
+        if (!stopped) remember(tab, st);
       } catch {
         // Silent, as above.
       }
     });
   }
 
+  // A closed tab or an ended session no longer needs its identity.
+  // (onTabRemoved has no unsubscribe: a stopped instance's listener does nothing.)
+  onTabRemoved((tabId) => {
+    const o = owned.get(tabId);
+    if (stopped || !o) return;
+    owned.delete(tabId);
+    forgetSession(o.pty, o.key);
+  });
+  const offExit = onTabExit((_scope, tab) => {
+    const o = owned.get(tab.id);
+    if (stopped || !o) return;
+    owned.delete(tab.id);
+    forgetSession(o.pty, o.key);
+  });
   const offStatus = onStatusChange(onChange);
   setBeforeAgentSpawn(beforeSpawn);
   installedHook = beforeSpawn;
@@ -352,6 +426,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
       if (stopped) return;
       stopped = true;
       offStatus();
+      offExit();
       for (const off of idWatches) off();
       idWatches.clear();
       if (installedHook === beforeSpawn) {
