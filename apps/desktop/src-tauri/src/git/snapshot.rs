@@ -918,8 +918,10 @@ fn linked_git_dir(common: &Path, path: &str) -> Option<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .find(|dir| {
+            // Relative (git >= 2.48 `--relative-paths`) means relative to
+            // this `worktrees/<name>` directory, not to the process.
             std::fs::read_to_string(dir.join("gitdir"))
-                .map(|g| canonical_key(g.trim()) == want)
+                .map(|g| canonical_key(&dir.join(g.trim()).to_string_lossy()) == want)
                 .unwrap_or(false)
         })
 }
@@ -2291,6 +2293,51 @@ mod tests {
         repo.git(&["checkout", "-q", "feature"]);
         assert!(!git_in(repo.cwd(), &["rebase", "main"]).status.success());
         let err = restore_snapshot_inner(&linked, &snap.id).unwrap_err();
+        assert!(
+            err.starts_with("branch feature is being rebased in another worktree ("),
+            "{}",
+            err
+        );
+    }
+
+    #[test]
+    fn restore_refuses_a_rebased_branch_in_a_worktree_recorded_with_relative_paths() {
+        // git >= 2.48: `worktree add --relative-paths` writes a gitdir file
+        // relative to `.git/worktrees/<name>`.
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        repo.git(&["checkout", "-qb", "feature"]);
+        repo.write("a.txt", "feature\n");
+        repo.git(&["commit", "-qam", "f1"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "on feature")
+            .unwrap()
+            .unwrap();
+        repo.git(&["checkout", "-q", "main"]);
+        repo.write("a.txt", "main\n");
+        repo.git(&["commit", "-qam", "m2"]);
+        let linked = format!("{}-wt", repo.cwd());
+        let _guard = LinkedDir(linked.clone());
+        repo.git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--relative-paths",
+            &linked,
+            "feature",
+        ]);
+        let recorded = std::fs::read_dir(repo.path.join(".git").join("worktrees"))
+            .unwrap()
+            .flatten()
+            .map(|e| std::fs::read_to_string(e.path().join("gitdir")).unwrap())
+            .next()
+            .unwrap();
+        assert!(
+            !Path::new(recorded.trim()).is_absolute(),
+            "expected a relative gitdir, got {}",
+            recorded
+        );
+        assert!(!git_in(&linked, &["rebase", "main"]).status.success());
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
         assert!(
             err.starts_with("branch feature is being rebased in another worktree ("),
             "{}",

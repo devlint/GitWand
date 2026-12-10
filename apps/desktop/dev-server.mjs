@@ -3535,7 +3535,10 @@ function snapshotLinkedGitDir(common, path) {
   for (const name of names) {
     const dir = join(common, "worktrees", name);
     try {
-      if (snapshotCanonicalKey(readFileSync(join(dir, "gitdir"), "utf-8").trim()) === want) return dir;
+      // Relative (git >= 2.48 `--relative-paths`) means relative to this
+      // `worktrees/<name>` directory, not to the process.
+      const recorded = readFileSync(join(dir, "gitdir"), "utf-8").trim();
+      if (snapshotCanonicalKey(resolve(dir, recorded)) === want) return dir;
     } catch { /* not a worktree record */ }
   }
   return null;
