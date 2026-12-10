@@ -16,7 +16,8 @@
  * starts a new session and rewrites the entry. A listing that fails while
  * continuing a session starts a new key rather than repeat turn numbers under
  * the old one. Entries leave when their tab is closed or its session ends,
- * and at most 100 are kept.
+ * and at most 100 are kept. They are written even with Time Machine off, so a
+ * session keeps its count if it is turned back on.
  *
  * Captures of one worktree run one at a time. A capture the backend reused
  * (nothing changed since the worktree's latest turn) does not count a turn; a
@@ -117,12 +118,36 @@ function storeSession(ptySession: number, e: StoredSession): void {
   writeSessions(all);
 }
 
-/** Forgets a PTY session's identity, if it is still `key`'s. */
-function forgetSession(ptySession: number, key: string): void {
+/** Forgets a PTY session's identity: the session is gone (ids are unique within an app run). */
+function forgetSession(ptySession: number): void {
   const all = readSessions();
-  if (all[String(ptySession)]?.key !== key) return;
+  if (!(String(ptySession) in all)) return;
   delete all[String(ptySession)];
   writeSessions(all);
+}
+
+/** The PTY session each stored tab ran, by local tab id (any instance, this page). */
+const ptyByTab = new Map<number, number>();
+let pruning = false;
+
+/**
+ * Forgets a stored identity when its tab is removed or its session ends.
+ * Registered once per page, not per instance: it holds no instance, and an
+ * entry an earlier instance stored is pruned all the same.
+ */
+function registerPruning(): void {
+  if (pruning) return;
+  pruning = true;
+  onTabRemoved((tabId) => {
+    const pty = ptyByTab.get(tabId);
+    if (pty === undefined) return;
+    ptyByTab.delete(tabId);
+    forgetSession(pty);
+  });
+  onTabExit((_scope, tab) => {
+    ptyByTab.delete(tab.id);
+    if (tab.sessionId >= 0) forgetSession(tab.sessionId);
+  });
 }
 
 /** The hook this module installed last: a stop clears only its own. */
@@ -190,6 +215,9 @@ function agentOf(tab: TerminalTab): AgentType | null {
 export function __resetTurnCaptureForTests(): void {
   chains.clear();
   installedHook = null;
+  ptyByTab.clear();
+  // useTerminalSessions' own reset drops its listeners: register again.
+  pruning = false;
 }
 
 export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
@@ -202,8 +230,6 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
   let stopped = false;
   /** Watches for the PTY session id of tabs launched with a turn 0. */
   const idWatches = new Set<WatchStopHandle>();
-  /** Identities this instance stored, by local tab id: forgotten when the tab or its session goes. */
-  const owned = new Map<number, { pty: number; key: string }>();
 
   /** The tab's state, created on first sight. */
   function stateOf(tab: TerminalTab, status: AgentStatus): TabState {
@@ -255,14 +281,17 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
     remember(tab, st);
   }
 
-  /** Stores the tab's identity under its PTY session, once both are known; only when it changed. */
+  /**
+   * Stores the tab's identity under its PTY session, once both are known;
+   * only when it changed, and never for an ended session (its entry is pruned).
+   */
   function remember(tab: TerminalTab, st: TabState): void {
-    if (!st.agent || tab.sessionId < 0) return;
+    if (!st.agent || tab.sessionId < 0 || !tab.alive || tab.status === "exited") return;
     const sig = `${tab.sessionId}|${st.key}|${st.agent}`;
     if (st.storedSig === sig) return;
     st.storedSig = sig;
     storeSession(tab.sessionId, { key: st.key, agent: st.agent, startedAtMs: st.startedAtMs });
-    owned.set(tab.id, { pty: tab.sessionId, key: st.key });
+    ptyByTab.set(tab.id, tab.sessionId);
   }
 
   /**
@@ -396,20 +425,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
     });
   }
 
-  // A closed tab or an ended session no longer needs its identity.
-  // (onTabRemoved has no unsubscribe: a stopped instance's listener does nothing.)
-  onTabRemoved((tabId) => {
-    const o = owned.get(tabId);
-    if (stopped || !o) return;
-    owned.delete(tabId);
-    forgetSession(o.pty, o.key);
-  });
-  const offExit = onTabExit((_scope, tab) => {
-    const o = owned.get(tab.id);
-    if (stopped || !o) return;
-    owned.delete(tab.id);
-    forgetSession(o.pty, o.key);
-  });
+  registerPruning();
   const offStatus = onStatusChange(onChange);
   setBeforeAgentSpawn(beforeSpawn);
   installedHook = beforeSpawn;
@@ -426,7 +442,6 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
       if (stopped) return;
       stopped = true;
       offStatus();
-      offExit();
       for (const off of idWatches) off();
       idWatches.clear();
       if (installedHook === beforeSpawn) {

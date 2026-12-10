@@ -399,6 +399,57 @@ describe("createTurnCapture", () => {
     expect(stored()[9]).toBeUndefined();
   });
 
+  it("after a remount, closing a tab the previous instance stored forgets its entry", async () => {
+    const f = fakeCapture();
+    const old = make({ capture: f.capture });
+    const s = useTerminalSessions();
+    const t = await s.openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    await old.whenIdle();
+    old.stop();
+    make({ capture: f.capture });
+    expect(stored()[42]).toBeDefined();
+    // The new instance has seen no status of this tab.
+    await s.closeTab(WT.path, t.id);
+    expect(stored()[42]).toBeUndefined();
+  });
+
+  it("a stopped instance stores nothing more, and pruning stays single", async () => {
+    const f = fakeCapture();
+    for (let i = 0; i < 3; i++) make({ capture: f.capture }).stop();
+    const tc = make({ capture: f.capture });
+    const s = useTerminalSessions();
+    const t = await s.openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    await tc.whenIdle();
+    tc.stop();
+    // A stopped instance does not write for the tab it saw.
+    store.delete(SESSIONS_STORAGE_KEY);
+    change(t, "yourTurn");
+    change(t, "working");
+    expect(stored()[42]).toBeUndefined();
+    await s.closeTab(WT.path, t.id);
+    expect(store.has(SESSIONS_STORAGE_KEY) ? stored()[42] : undefined).toBeUndefined();
+  });
+
+  it("no entry is written for a session that has ended (a listing failing after the exit)", async () => {
+    storeEntry(7, { key: "mine", agent: "claude", startedAtMs: 50 });
+    let fail: (e: Error) => void = () => {};
+    const list = vi.fn(() => new Promise<SnapshotMeta[]>((_r, j) => (fail = j)));
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture, list });
+    const t = tab({ sessionId: 7 });
+    change(t, "yourTurn", { replay: true });
+    change(t, "working");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(list).toHaveBeenCalled();
+    // The session ends meanwhile, and its entry is pruned.
+    t.alive = false;
+    t.status = "exited";
+    store.delete(SESSIONS_STORAGE_KEY);
+    fail(new Error("no list"));
+    await tc.whenIdle();
+    expect(stored()[7]).toBeUndefined();
+  });
+
   it("at most 100 identities are kept, the oldest sessions dropped first", async () => {
     for (let i = 100; i < 205; i++) storeEntry(i, { key: `k${i}`, agent: "claude", startedAtMs: i });
     const f = fakeCapture();
