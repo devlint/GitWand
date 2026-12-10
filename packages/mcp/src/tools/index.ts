@@ -1182,7 +1182,7 @@ async function toolResolvHunkLlm(cwd: string, args: Record<string, unknown>) {
   // ─── Validation ────────────────────────────────────────────────────────────
   // Check 1: residual conflict markers in the LLM's ANSWER only. The rest of
   // the file may legitimately still contain other, unresolved hunks.
-  const RESIDUAL_MARKER_RE = /^(<{7}\s|>{7}\s|\|{7}\s|={7}$)/m;
+  const RESIDUAL_MARKER_RE = /^(<{7}\s|>{7}\s|\|{7}\s|={7}\r?$)/m;
   const hasResidualMarkers = RESIDUAL_MARKER_RE.test(resolution);
 
   // Check 2: syntax for structured formats (JSON, YAML, TOML), with the same
