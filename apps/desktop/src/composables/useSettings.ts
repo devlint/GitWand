@@ -499,6 +499,11 @@ export interface AppSettings {
    * changed only through `switchInterface`, which reloads. Default: false.
    */
   workspacePreview: boolean;
+  /**
+   * Now and then, after a merge GitWand helped with, offer to support the
+   * project (useSupportPrompt: at most twice, local thresholds). Default: true.
+   */
+  supportPrompt: boolean;
 }
 
 export type TerminalMode = "floating" | "fullscreen" | "bottom";
@@ -612,6 +617,7 @@ export const defaultAppSettings: AppSettings = {
   remoteImagesByRepo:                {},
   gravatarEnabled:                   false,
   workspacePreview:                  false,
+  supportPrompt:                     true,
 };
 
 const SETTINGS_KEY = "gitwand-settings";
