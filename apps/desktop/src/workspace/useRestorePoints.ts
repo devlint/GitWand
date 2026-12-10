@@ -242,6 +242,8 @@ export function useRestorePoints(opts: {
    * have moved HEAD, so the compares are read again.
    */
   async function offerPartialUndo(cwd: string, id: string, since: number): Promise<void> {
+    // Loads started before this listing have this generation; a later one, more.
+    const startGen = generation;
     let l: SnapshotMeta[];
     try {
       l = await api.list(cwd);
@@ -249,15 +251,18 @@ export function useRestorePoints(opts: {
       // A load already running is left to finish and show its listing.
       return;
     }
-    // This listing is newer than any load still running: theirs predate the
-    // failed restore (and its pre-restore), so they are dropped.
-    ++generation;
-    loading.value = false;
     const label = `before restoring ${id}`;
     const pre = l
       .filter((m) => m.kind === "pre-restore" && m.label === label && m.timestampMs >= since)
       .sort((a, b) => b.timestampMs - a.timestampMs)[0];
     if (pre) setUndo(cwd, pre, null);
+    // A load started since is newer than this listing (and lists the
+    // pre-restore too): it shows its own. Otherwise this listing is newer than
+    // any load still running, whose listing predates the pre-restore and
+    // would drop the undo: they are dropped.
+    if (generation !== startGen) return;
+    ++generation;
+    loading.value = false;
     show(l, cwd);
   }
 

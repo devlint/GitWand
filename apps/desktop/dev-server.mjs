@@ -3500,7 +3500,8 @@ function refuseBranchInOtherWorktree(cwd, branch) {
   const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity }).trim();
   const own = snapshotCanonicalKey(g(["rev-parse", "--show-toplevel"]));
   const wanted = `refs/heads/${branch}`;
-  for (const block of g(["worktree", "list", "--porcelain"]).split("\n\n")) {
+  const common = resolve(cwd, g(["rev-parse", "--git-common-dir"]));
+  for (const [index, block] of g(["worktree", "list", "--porcelain"]).split("\n\n").entries()) {
     let path = null;
     let onBranch = false;
     let detached = false;
@@ -3511,21 +3512,37 @@ function refuseBranchInOtherWorktree(cwd, branch) {
     }
     if (path === null || (!onBranch && !detached) || snapshotCanonicalKey(path) === own) continue;
     if (onBranch) throw new Error(`branch ${branch} is checked out in another worktree (${path})`);
-    const what = snapshotOperationOnBranch(path, branch, wanted);
+    // The first block is always the main worktree: its git dir is the common dir.
+    const dir = index === 0 ? common : snapshotLinkedGitDir(common, path);
+    const what = dir === null ? null : snapshotOperationOnBranch(dir, branch, wanted);
     if (what) throw new Error(`branch ${branch} is being ${what} in another worktree (${path})`);
   }
 }
 
-/** Mirror of `operation_on_branch`: "rebased" / "bisected" / null. */
-function snapshotOperationOnBranch(path, branch, wanted) {
-  let dir;
+/**
+ * Mirror of `linked_git_dir`: the `<common>/worktrees/<name>` whose `gitdir`
+ * points at `<path>/.git`, never found by running git in `path` (its folder
+ * may be gone, moved, or hold another repository). null when none.
+ */
+function snapshotLinkedGitDir(common, path) {
+  const want = snapshotCanonicalKey(join(path, ".git"));
+  let names;
   try {
-    dir = execFileSync(GIT, ["rev-parse", "--absolute-git-dir"], {
-      cwd: path, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    names = readdirSync(join(common, "worktrees"));
   } catch {
-    return null; // its folder gone: not in an operation
+    return null;
   }
+  for (const name of names) {
+    const dir = join(common, "worktrees", name);
+    try {
+      if (snapshotCanonicalKey(readFileSync(join(dir, "gitdir"), "utf-8").trim()) === want) return dir;
+    } catch { /* not a worktree record */ }
+  }
+  return null;
+}
+
+/** Mirror of `operation_on_branch`: "rebased" / "bisected" / null, from the worktree's git dir. */
+function snapshotOperationOnBranch(dir, branch, wanted) {
   const read = (rel) => {
     try {
       return readFileSync(join(dir, rel), "utf-8").trim();
@@ -3749,7 +3766,6 @@ function snapshotLiveState(cwd) {
   return { tree, headBorn, branch };
 }
 
-/** Mirror of `compare_against`: snapshot `target` against the live state. */
 /**
  * The text of a failed git command as snapshot.rs's `run` gives it:
  * `git ["a", "b"] failed: <stderr, trimmed>` (Rust's `{:?}` of the args).
@@ -3759,6 +3775,7 @@ function snapshotGitError(args, err) {
   return new Error(`git ${debugArgs} failed: ${String(err.stderr ?? err.message ?? "").trim()}`);
 }
 
+/** Mirror of `compare_against`: snapshot `target` against the live state. */
 function snapshotCompareAgainst(cwd, target, live) {
   const g = (args) => {
     try {

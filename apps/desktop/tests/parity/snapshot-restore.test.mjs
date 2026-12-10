@@ -12,7 +12,7 @@
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
@@ -133,7 +133,7 @@ describe("parity: snapshot-restore", () => {
     }
   });
 
-  it("both sides refuse a branch another worktree is rebasing (its HEAD detached), and write nothing", async () => {
+  it("both sides refuse a branch another worktree is rebasing (its HEAD detached, its folder moved), and write nothing", async () => {
     const setup = () => {
       const cwd = fixtureDirty();
       git(cwd, ["commit", "-qam", "base"]);
@@ -156,6 +156,9 @@ describe("parity: snapshot-restore", () => {
     const rustSide = setup();
     const nodeSide = setup();
     try {
+      // The rebasing worktree's folder moved away: git (and both ports)
+      // still find its rebase through the repository's worktree records.
+      for (const side of [rustSide, nodeSide]) renameSync(side.linked, `${side.linked}-moved`);
       const rust = runProbe("snapshot-restore", { cwd: rustSide.cwd, id: rustSide.id });
       expect(rust.ok).toBe(false);
       expect(rust.error).toContain(`branch feature is being rebased in another worktree (${rustSide.linked})`);
@@ -172,7 +175,10 @@ describe("parity: snapshot-restore", () => {
         expect(git(side.cwd, ["symbolic-ref", "--short", "HEAD"]).trim()).toBe("main");
       }
     } finally {
-      for (const side of [rustSide, nodeSide]) rmSync(side.linked, { recursive: true, force: true });
+      for (const side of [rustSide, nodeSide]) {
+        rmSync(side.linked, { recursive: true, force: true });
+        rmSync(`${side.linked}-moved`, { recursive: true, force: true });
+      }
     }
   });
 

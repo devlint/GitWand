@@ -351,6 +351,32 @@ describe("useRestorePoints", () => {
     expect(rp.undoTarget.value?.id).toBe("partial");
   });
 
+  it("a refresh started after the partial-undo listing began wins over it", async () => {
+    const since = Date.now();
+    const partial: SnapshotMeta = { ...PRE, id: "partial", label: "before restoring t1", timestampMs: since + 5 };
+    const { rp, api } = setup({
+      restore: async () => {
+        throw new Error("update-index failed");
+      },
+    });
+    await rp.refresh();
+    let releasePartial!: (l: SnapshotMeta[]) => void;
+    api.list
+      .mockImplementationOnce(() => new Promise<SnapshotMeta[]>((r) => (releasePartial = r)))
+      .mockResolvedValueOnce([partial, turn("t9", 900, 9), turn("t1", 300, 1), turn("t0", 100, 0)]);
+    const going = rp.goBack("t1");
+    // The partial-undo listing has begun; a focus refresh starts after it.
+    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    await rp.refresh();
+    expect(rp.sessions.value[0].points.map((p) => p.id)).toEqual(["t9", "t1", "t0"]);
+    // The older partial listing answers last: the undo is offered, the newer listing stays.
+    releasePartial([partial, turn("t1", 300, 1), turn("t0", 100, 0)]);
+    expect(await going).toBe("failed");
+    expect(rp.undoTarget.value?.id).toBe("partial");
+    expect(rp.sessions.value[0].points.map((p) => p.id)).toEqual(["t9", "t1", "t0"]);
+    expect(rp.loading.value).toBe(false);
+  });
+
   it("a restore refused before writing (no pre-restore since the click) offers no undo", async () => {
     const { rp, api } = setup({
       restore: async () => {

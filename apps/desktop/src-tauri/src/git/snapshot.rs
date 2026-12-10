@@ -859,7 +859,8 @@ pub(crate) fn refuse_branch_in_other_worktree(cwd: &str, branch: &str) -> Result
     let own = canonical_key(&run(cwd, &["rev-parse", "--show-toplevel"])?);
     let raw = run(cwd, &["worktree", "list", "--porcelain"])?;
     let wanted = format!("refs/heads/{}", branch);
-    for block in raw.split("\n\n") {
+    let common = common_git_dir(cwd)?;
+    for (index, block) in raw.split("\n\n").enumerate() {
         let mut path: Option<&str> = None;
         let mut on_branch = false;
         let mut detached = false;
@@ -882,7 +883,14 @@ pub(crate) fn refuse_branch_in_other_worktree(cwd: &str, branch: &str) -> Result
                 branch, p
             ));
         }
-        if let Some(what) = operation_on_branch(p, branch, &wanted) {
+        // The first block is always the main worktree, whose git dir is the
+        // common dir itself.
+        let dir = if index == 0 {
+            Some(common.clone())
+        } else {
+            linked_git_dir(&common, p)
+        };
+        if let Some(what) = dir.and_then(|d| operation_on_branch(&d, branch, &wanted)) {
             return Err(format!(
                 "branch {} is being {} in another worktree ({})",
                 branch, what, p
@@ -892,12 +900,34 @@ pub(crate) fn refuse_branch_in_other_worktree(cwd: &str, branch: &str) -> Result
     Ok(())
 }
 
-/// `Some("rebased")` / `Some("bisected")` when the detached worktree at
-/// `path` is rebasing or bisecting `wanted` (`refs/heads/<branch>`), as git
-/// itself reads it (`is_worktree_being_rebased` / `_bisected`). A worktree
-/// whose git dir cannot be read (its folder gone) is not in an operation.
-fn operation_on_branch(path: &str, branch: &str, wanted: &str) -> Option<&'static str> {
-    let dir = PathBuf::from(run(path, &["rev-parse", "--absolute-git-dir"]).ok()?);
+/// The repository's common git dir (the main worktree's git dir), absolute.
+fn common_git_dir(cwd: &str) -> Result<PathBuf, String> {
+    let raw = run(cwd, &["rev-parse", "--git-common-dir"])?;
+    Ok(Path::new(cwd).join(raw))
+}
+
+/// The git dir of the linked worktree recorded at `path`, found as git finds
+/// it: the `<common>/worktrees/<name>` whose `gitdir` file points at
+/// `<path>/.git`. Never by running git in `path`, whose folder may be gone,
+/// moved, or now hold another repository. Paths are compared canonicalised
+/// when they exist, as written otherwise (a folder gone).
+fn linked_git_dir(common: &Path, path: &str) -> Option<PathBuf> {
+    let want = canonical_key(&Path::new(path).join(".git").to_string_lossy());
+    std::fs::read_dir(common.join("worktrees"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|dir| {
+            std::fs::read_to_string(dir.join("gitdir"))
+                .map(|g| canonical_key(g.trim()) == want)
+                .unwrap_or(false)
+        })
+}
+
+/// `Some("rebased")` / `Some("bisected")` when the worktree whose git dir is
+/// `dir` is rebasing or bisecting `wanted` (`refs/heads/<branch>`), as git
+/// itself reads it (`is_worktree_being_rebased` / `_bisected`).
+fn operation_on_branch(dir: &Path, branch: &str, wanted: &str) -> Option<&'static str> {
     let read = |rel: &str| {
         std::fs::read_to_string(dir.join(rel))
             .ok()
@@ -2208,6 +2238,63 @@ mod tests {
         assert_eq!(
             stdout(&repo, &["symbolic-ref", "--short", "HEAD"]),
             "feature"
+        );
+    }
+
+    #[test]
+    fn restore_refuses_a_rebased_branch_even_when_that_worktree_folder_moved() {
+        let repo = TempRepo::new();
+        let (snap, linked, _guard) = feature_in_linked_worktree(&repo);
+        assert!(!git_in(&linked, &["rebase", "main"]).status.success());
+        // The folder moved away (git still records the old path, as for a
+        // removed one): git checkout still refuses the branch, so must we.
+        let moved = format!("{}-moved", linked);
+        let _moved_guard = LinkedDir(moved.clone());
+        std::fs::rename(&linked, &moved).unwrap();
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
+        assert!(
+            err.starts_with("branch feature is being rebased in another worktree ("),
+            "{}",
+            err
+        );
+        // And when another repository now sits at that path.
+        std::fs::create_dir_all(&linked).unwrap();
+        git_in(&linked, &["init", "-q"]);
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
+        assert!(
+            err.contains("is being rebased in another worktree"),
+            "{}",
+            err
+        );
+    }
+
+    #[test]
+    fn restore_refuses_a_branch_the_main_worktree_is_rebasing() {
+        // Restoring from the linked worktree while the MAIN one rebases it.
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        repo.git(&["checkout", "-qb", "feature"]);
+        repo.write("a.txt", "feature\n");
+        repo.git(&["commit", "-qam", "f1"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.write("a.txt", "main\n");
+        repo.git(&["commit", "-qam", "m2"]);
+        let linked = format!("{}-wt", repo.cwd());
+        let _guard = LinkedDir(linked.clone());
+        repo.git(&["worktree", "add", "-q", &linked, "feature"]);
+        let snap = create_snapshot_inner(&linked, "manual", "on feature")
+            .unwrap()
+            .unwrap();
+        assert!(git_in(&linked, &["checkout", "-q", "--detach"])
+            .status
+            .success());
+        repo.git(&["checkout", "-q", "feature"]);
+        assert!(!git_in(repo.cwd(), &["rebase", "main"]).status.success());
+        let err = restore_snapshot_inner(&linked, &snap.id).unwrap_err();
+        assert!(
+            err.starts_with("branch feature is being rebased in another worktree ("),
+            "{}",
+            err
         );
     }
 }
