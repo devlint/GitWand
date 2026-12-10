@@ -9,7 +9,7 @@ description: Release history for GitWand — the native Git client with AI confl
 
 ### Conflicts in CRLF files, resolved again
 
-On Windows, with `core.autocrlf=true`, Git writes every conflict marker with a carriage return, the `=======` separator included. GitWand's parser expected that line to end right after the seven `=`, so it never found the separator: the incoming side was read as part of yours, and no conflict in such a file was resolved automatically. A two-way hunk could even be proposed as a deletion. The parser now accepts the carriage return, and the resolved file keeps its CRLF endings. We found it while writing an article on Git under Windows.
+On Windows, with `core.autocrlf=true`, Git writes every conflict marker with a carriage return, the `=======` separator included. GitWand's parser expected that line to end right after the seven `=`, so it never found the separator: the incoming side was read as part of yours, and no conflict in such a file was resolved automatically. A two-way hunk could even be proposed as a deletion. The parser now accepts the carriage return, and the resolved file keeps its CRLF endings. We found it while writing [Git on Windows](/blog/git-on-windows-line-endings).
 
 ### A first look at GitWand 4
 

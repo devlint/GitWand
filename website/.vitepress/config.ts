@@ -476,6 +476,7 @@ export default defineConfig({
           text: 'Blog',
           items: [
             { text: 'All articles', link: '/blog/' },
+            { text: 'Git on Windows: line endings & co.', link: '/blog/git-on-windows-line-endings' },
             { text: 'The best Git client for Linux', link: '/blog/best-git-client-linux-2026' },
             { text: 'Connecting GitWand MCP to your agent', link: '/blog/gitwand-mcp-setup' },
             { text: 'Parallel AI agents with worktrees', link: '/blog/parallel-ai-agents-git-worktrees' },

@@ -6,6 +6,12 @@ description: Technical articles on Git workflows, AI-powered conflict resolution
 # Blog
 
 <div class="blog-list">
+  <a href="/blog/git-on-windows-line-endings" class="blog-card">
+    <div class="blog-meta">December 10, 2026 · 10 min read</div>
+    <h2 class="blog-title">Git on Windows: choosing a client, and the conflicts Windows itself causes</h2>
+    <p class="blog-excerpt">Four Windows-specific sources of diffs and conflicts nobody wrote: <strong>CRLF vs LF</strong> (<code>core.autocrlf</code>, <code>text=auto</code>, <code>eol</code>, <code>-X renormalize</code>), file names that differ only in case, the 260-character path limit (<code>core.longpaths</code>) and the executable bit. The setting behind each, the durable fix, what to check in a client because of them, and what GitWand does on Windows, including <strong>a CRLF bug I found, and fixed, while writing this</strong>.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
   <a href="/blog/best-git-client-linux-2026" class="blog-card">
     <div class="blog-meta">December 1, 2026 · 10 min read</div>
     <h2 class="blog-title">The best Git client for Linux in 2026: an honest guide</h2>
