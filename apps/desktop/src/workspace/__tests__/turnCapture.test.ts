@@ -21,7 +21,7 @@ vi.mock("../../utils/backend", () => ({
 }));
 
 import { reactive } from "vue";
-import { isTurnStart, createTurnCapture } from "../turnCapture";
+import { isTurnStart, createTurnCapture, __resetTurnCaptureForTests, SESSIONS_STORAGE_KEY } from "../turnCapture";
 import { useTerminalSessions, __resetForTests, type TerminalTab } from "../../composables/useTerminalSessions";
 import { terminalOpen } from "../../utils/backend";
 import type { SnapshotMeta, SnapshotSession, TurnCapture } from "../../utils/backend";
@@ -132,9 +132,22 @@ describe("createTurnCapture", () => {
     return tc;
   };
 
+  let store: Map<string, string>;
+  const stored = () => JSON.parse(store.get(SESSIONS_STORAGE_KEY) ?? "{}");
+  const storeEntry = (pty: number, e: { key: string; agent: string; startedAtMs: number }) =>
+    store.set(SESSIONS_STORAGE_KEY, JSON.stringify({ ...stored(), [pty]: e }));
+
   beforeEach(() => {
     __resetForTests();
+    __resetTurnCaptureForTests();
     listener = null;
+    // sessionStorage: survives a window reload, not an app restart.
+    store = new Map();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
     vi.useFakeTimers();
     vi.setSystemTime(100_000);
   });
@@ -142,6 +155,7 @@ describe("createTurnCapture", () => {
     for (const s of stops) s();
     stops = [];
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("a replayed status change captures nothing", async () => {
@@ -266,6 +280,42 @@ describe("createTurnCapture", () => {
     expect(f.calls[3].session).toMatchObject({ key, turn: 4 });
   });
 
+  it("a reattached tab with a colliding listing entry but no stored identity starts a new key", async () => {
+    // An earlier app run's session had the same PTY id and agent.
+    const f = fakeCapture();
+    const old = metaFor({ key: "old", ptySession: 7, agent: "claude", startedAtMs: 1, turn: 5 }, "Claude Code turn 5");
+    const list = vi.fn(async () => [old]);
+    const tc = make({ capture: f.capture, list });
+    const t = tab({ sessionId: 7 });
+    change(t, "yourTurn", { replay: true });
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls[0].session.turn).toBe(1);
+    expect(f.calls[0].session.key).not.toBe("old");
+    expect(stored()[7].key).toBe(f.calls[0].session.key);
+  });
+
+  it("a reattached tab with a stored identity continues its key and the count of that key", async () => {
+    const f = fakeCapture();
+    storeEntry(7, { key: "mine", agent: "claude", startedAtMs: 50 });
+    const other = metaFor({ key: "old", ptySession: 7, agent: "claude", startedAtMs: 1, turn: 9 }, "Claude Code turn 9");
+    const mine = metaFor({ key: "mine", ptySession: 7, agent: "claude", startedAtMs: 50, turn: 2 }, "Claude Code turn 2");
+    const tc = make({ capture: f.capture, list: async () => [mine, other] });
+    const t = tab({ sessionId: 7 });
+    change(t, "yourTurn", { replay: true });
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls[0].session).toMatchObject({ key: "mine", startedAtMs: 50, turn: 3 });
+  });
+
+  it("the turn-0 tab's identity is stored once its PTY session is known", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    await useTerminalSessions().openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    await tc.whenIdle();
+    expect(stored()[42]).toMatchObject({ key: f.calls[0].session.key, agent: "claude", startedAtMs: f.calls[0].session.startedAtMs });
+  });
+
   it("a tab not reattached (no replay) whose PTY id matches a listed turn starts a new key", async () => {
     // PTY ids restart with the app: an old session can share this tab's id.
     const f = fakeCapture();
@@ -314,6 +364,7 @@ describe("createTurnCapture", () => {
       return { meta: metaFor(session, label), reused: false };
     });
     const next = make({ capture: fresh, list });
+    storeEntry(8, { key: "k8", agent: "claude", startedAtMs: 1 });
     const again = tab({ id: 2, sessionId: 8 });
     change(again, "yourTurn", { replay: true });
     change(again, "working");

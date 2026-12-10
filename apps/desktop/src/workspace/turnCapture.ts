@@ -6,14 +6,18 @@
  * `yourTurn` or its first status, or from `idle` / `unknown` held 2 s or more
  * (`isTurnStart`). Replayed statuses (after a reload) capture nothing. Each
  * tab is one session: a generated key, the time it started and its turn
- * count; a tab seen first with a PTY session already known (reattached after
- * a reload) continues the latest turn of the worktree with that PTY session
- * and agent. Captures of one worktree run one at a time. A capture the backend
+ * count. Each tab's identity (key, agent, start) is kept in sessionStorage by
+ * PTY session id once that id is known: it survives a window reload and not
+ * an app restart, which restarts PTY ids. A tab whose first observed change is
+ * a replay (a session reattached after a reload) takes its key from there
+ * only, and its turn count from the worktree's latest turn with that key; no
+ * entry, a new key. Captures of one worktree run one at a time. A capture the backend
  * reused (nothing changed since the worktree's latest turn) does not count a
  * turn; a failed one is silent. Labels are English, like other snapshot labels.
  *
  * Lazy: imported only by WorkspaceBody (the workspace chunk).
  */
+import { watch, type WatchStopHandle } from "vue";
 import { onStatusChange, type StatusChange } from "../composables/useAgentStatus";
 import {
   defaultTabTitle,
@@ -45,6 +49,50 @@ export function isTurnStart(
     default:
       // `blocked` (a permission answered), `working`, `exited`: the same turn, or none.
       return false;
+  }
+}
+
+/** Where each PTY session's identity is kept across a window reload. */
+export const SESSIONS_STORAGE_KEY = "gitwand.restorePoints.sessions";
+
+interface StoredSession {
+  key: string;
+  agent: string;
+  startedAtMs: number;
+}
+
+function storage(): Storage | null {
+  try {
+    return (globalThis as { sessionStorage?: Storage }).sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readSessions(): Record<string, StoredSession> {
+  try {
+    const raw = storage()?.getItem(SESSIONS_STORAGE_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, StoredSession>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The identity stored for a PTY session, checked (stored data is not trusted). */
+function storedSession(ptySession: number): StoredSession | null {
+  const e = readSessions()[String(ptySession)];
+  if (!e || typeof e.key !== "string" || typeof e.agent !== "string" || typeof e.startedAtMs !== "number") return null;
+  return e;
+}
+
+function storeSession(ptySession: number, e: StoredSession): void {
+  try {
+    const all = readSessions();
+    all[String(ptySession)] = e;
+    storage()?.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // No storage: a reload starts a new session key.
   }
 }
 
@@ -89,8 +137,10 @@ interface TabState {
   startedAtMs: number;
   /** The last turn counted (0 before the first). */
   turn: number;
-  /** The listing was read (or needs no reading) for this tab. */
+  /** The key and the count are settled (a reattached tab's are read from storage and the listing). */
   seeded: boolean;
+  /** The PTY session this identity was stored under, once known. */
+  stored: number | null;
 }
 
 function newKey(): string {
@@ -105,6 +155,12 @@ function agentOf(tab: TerminalTab): AgentType | null {
   return tab.type === "shell" || tab.type === "setup" ? null : tab.type;
 }
 
+/** Reset module-level state. Used in tests only. */
+export function __resetTurnCaptureForTests(): void {
+  chains.clear();
+  installedHook = null;
+}
+
 export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
   const capture = deps.capture ?? snapshotCaptureTurn;
   const list = deps.list ?? snapshotList;
@@ -113,6 +169,8 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
   const running = new Set<Promise<void>>();
   const listeners = new Set<(path: string) => void>();
   let stopped = false;
+  /** Watches for the PTY session id of tabs launched with a turn 0. */
+  const idWatches = new Set<WatchStopHandle>();
 
   /**
    * The tab's state, created on first sight. Only a tab whose first observed
@@ -132,33 +190,45 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
         startedAtMs: now(),
         turn: 0,
         seeded: !replay || tab.sessionId < 0,
+        stored: null,
       };
       tabs.set(tab, st);
     }
     return st;
   }
 
-  /** A reattached tab continues its session: the worktree's latest turn with the same PTY session and agent. */
+  /**
+   * A reattached tab continues its session: the key stored for its PTY
+   * session in this app run (none: a new key), and the turn count of the
+   * worktree's latest turn with that key.
+   */
   async function seed(tab: TerminalTab, st: TabState, wt: Worktree, agent: AgentType): Promise<void> {
     if (st.seeded) return;
     st.seeded = true;
+    const known = tab.sessionId >= 0 ? storedSession(tab.sessionId) : null;
+    if (!known || known.agent !== agent) return;
+    st.key = known.key;
+    st.startedAtMs = known.startedAtMs;
     try {
       const metas = await list(wt.path);
-      let best: { session: SnapshotSession; at: number } | null = null;
+      let best: { turn: number; at: number } | null = null;
       for (const m of metas) {
         const s = m.session;
-        if (m.kind !== "agent-turn" || !s || !m.worktree || !samePath(m.worktree.path, wt.path)) continue;
-        if (s.ptySession !== tab.sessionId || s.agent !== agent) continue;
-        if (!best || m.timestampMs > best.at) best = { session: s, at: m.timestampMs };
+        if (m.kind !== "agent-turn" || !s || s.key !== known.key) continue;
+        if (!m.worktree || !samePath(m.worktree.path, wt.path)) continue;
+        if (!best || m.timestampMs > best.at) best = { turn: s.turn, at: m.timestampMs };
       }
-      if (best) {
-        st.key = best.session.key;
-        st.startedAtMs = best.session.startedAtMs;
-        st.turn = best.session.turn;
-      }
+      if (best) st.turn = best.turn;
     } catch {
-      // No listing: a new session key.
+      // No listing: the count starts again from 1 under the same key.
     }
+  }
+
+  /** Stores the tab's identity under its PTY session, once settled and once that id is known. */
+  function remember(tab: TerminalTab, st: TabState, agent: AgentType | null): void {
+    if (!st.seeded || !agent || tab.sessionId < 0 || st.stored === tab.sessionId) return;
+    st.stored = tab.sessionId;
+    storeSession(tab.sessionId, { key: st.key, agent, startedAtMs: st.startedAtMs });
   }
 
   /** Queues `job` behind the worktree's running captures. */
@@ -189,6 +259,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
   function captureTurn(tab: TerminalTab, st: TabState, wt: Worktree, agent: AgentType): Promise<void> {
     return enqueue(wt, async () => {
       await seed(tab, st, wt, agent);
+      remember(tab, st, agent);
       const turn = st.turn + 1;
       const session: SnapshotSession = {
         key: st.key,
@@ -220,6 +291,7 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
     // `idle` is a turn. Errs toward a capture; the backend dedupes.
     st.since = c.replay ? Number.NEGATIVE_INFINITY : t;
     st.first = false;
+    if (!stopped) remember(c.tab, st, agentOf(c.tab));
     if (c.replay || stopped || !deps.enabled()) return;
     const agent = c.tab.agentSeen;
     if (!agent || !isTurnStart(prev, c.tab.status, t)) return;
@@ -240,10 +312,24 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
     const st = stateOf(tab, tab.status);
     st.seeded = true;
     const session: SnapshotSession = { key: st.key, ptySession: null, agent, startedAtMs: st.startedAtMs, turn: 0 };
+    // The PTY session id comes after the spawn: store the identity then, so a
+    // reload before the first turn still continues this session.
+    const off = watch(
+      () => tab.sessionId,
+      (id) => {
+        if (id < 0) return;
+        off();
+        idWatches.delete(off);
+        if (!stopped) remember(tab, st, agent);
+      },
+      { flush: "sync" },
+    );
+    idWatches.add(off);
     return enqueue(wt, async () => {
       try {
         const res = await capture(wt.path, wt, session, `${defaultTabTitle(agent)} before the session`);
         if (res && !res.reused) notify(wt.path);
+        if (!stopped) remember(tab, st, agent);
       } catch {
         // Silent, as above.
       }
@@ -266,6 +352,8 @@ export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
       if (stopped) return;
       stopped = true;
       offStatus();
+      for (const off of idWatches) off();
+      idWatches.clear();
       if (installedHook === beforeSpawn) {
         setBeforeAgentSpawn(null);
         installedHook = null;
