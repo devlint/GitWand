@@ -2660,6 +2660,31 @@ export async function snapshotCompare(cwd: string, id: string): Promise<Snapshot
   return (await res.json()) as SnapshotCompare;
 }
 
+/** One answer of `snapshotCompareMany`: the comparison, or why it failed. */
+export interface SnapshotCompareEntry {
+  id: string;
+  compare: SnapshotCompare | null;
+  error: string | null;
+}
+
+/**
+ * v4 restore points — `snapshotCompare` for several snapshots in one call:
+ * the backend builds the live tree once for the whole batch. One entry per
+ * id, in order; an unknown id is an entry with `error`.
+ */
+export async function snapshotCompareMany(cwd: string, ids: string[]): Promise<SnapshotCompareEntry[]> {
+  if (isTauri()) {
+    return await tauriInvoke("snapshot_compare_many", { cwd, ids });
+  }
+  const res = await devFetch(`${DEV_SERVER}/api/snapshot-compare-many`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cwd, ids }),
+  });
+  if (!res.ok) throw new Error(((await res.json()) as any).error ?? `compare failed: ${res.status}`);
+  return (await res.json()) as SnapshotCompareEntry[];
+}
+
 /**
  * v3.8: `snapshotsEnabled` carries the user's Time Machine setting to the
  * backend, which snapshots the repo before running this. Omitted means "no

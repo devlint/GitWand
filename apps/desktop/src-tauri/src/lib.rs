@@ -895,6 +895,13 @@ pub fn snapshot_compare_parity(
     tauri::async_runtime::block_on(commands::snapshots::snapshot_compare(cwd, id))
 }
 
+pub fn snapshot_compare_many_parity(
+    cwd: String,
+    ids: Vec<String>,
+) -> Result<Vec<git::snapshot::SnapshotCompareEntry>, String> {
+    tauri::async_runtime::block_on(commands::snapshots::snapshot_compare_many(cwd, ids))
+}
+
 pub fn git_submodule_branches_parity(
     cwd: String,
     submodule_path: String,
@@ -1345,6 +1352,7 @@ pub fn run() {
             commands::snapshots::snapshot_prune,
             commands::snapshots::snapshot_capture_turn,
             commands::snapshots::snapshot_compare,
+            commands::snapshots::snapshot_compare_many,
             commands::ops::git_revert_commit,
             commands::ops::git_create_tag,
             commands::ops::git_list_tags,

@@ -104,6 +104,39 @@ describe("parity: snapshot-compare", () => {
     expect(rust.branchChange).toEqual({ from: "fresh", to: "main" });
   });
 
+  it("compare-many: one entry per id in order, an unknown id an entry with its error, identical on both sides", async () => {
+    const cwd = fixtureDirty();
+    const first = captureTurn(cwd);
+    writeFileSync(join(cwd, "b.txt"), "beta EDITED\n");
+    git(cwd, ["add", "-A"]);
+    git(cwd, ["commit", "-qm", "agent: first"]);
+    const second = runProbe("snapshot-capture-turn", {
+      cwd,
+      worktree: { path: cwd, branch: "main", name: "main" },
+      session: { key: "tab-1", ptySession: 1, agent: "claude", startedAtMs: 1, turn: 2 },
+      label: "Claude Code turn 2",
+    }).value.meta;
+    writeFileSync(join(cwd, "late.txt"), "untracked\n");
+
+    const ids = [second.id, "nope", first.id];
+    const { rust } = await assertParity(dev, {
+      command: "snapshot-compare-many",
+      args: { cwd, ids },
+      httpPath: "/api/snapshot-compare-many",
+      method: "POST",
+      body: { cwd, ids },
+    });
+    expect(rust.map((e) => e.id)).toEqual(ids);
+    expect(rust[1]).toEqual({ id: "nope", compare: null, error: "snapshot nope not found" });
+    expect(rust[0].compare.files).toEqual(["late.txt"]);
+    expect(rust[2].compare.commitCount).toBe(1);
+    // Each entry is the single compare of its snapshot.
+    for (const e of [rust[0], rust[2]]) {
+      const single = runProbe("snapshot-compare", { cwd, id: e.id });
+      expect(e.compare).toEqual(single.value);
+    }
+  });
+
   it("an unknown id fails on both sides", async () => {
     const cwd = fixtureDirty();
     captureTurn(cwd);

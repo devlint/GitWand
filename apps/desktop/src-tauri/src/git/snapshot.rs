@@ -598,9 +598,89 @@ pub(crate) fn compare_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotComp
         .into_iter()
         .find(|s| s.id == id)
         .ok_or_else(|| format!("snapshot {} not found", id))?;
+    let live = LiveState::read(cwd)?;
+    compare_against(cwd, &target, &live)
+}
 
-    let dir = git_dir(cwd)?;
-    let live_tree = live_worktree_tree(cwd, &dir)?;
+/// One answer of `compare_snapshots_inner`: the comparison, or why this
+/// snapshot could not be compared (unknown id, unreadable objects).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotCompareEntry {
+    pub id: String,
+    pub compare: Option<SnapshotCompare>,
+    pub error: Option<String>,
+}
+
+/// v4 restore points — `compare_snapshot_inner` for several snapshots at
+/// once: the snapshot list, the live tree (a full `add -A` into a scratch
+/// index), HEAD and the current branch are read ONCE, then each snapshot is
+/// diffed against them. One entry per id, in the order given; an unknown id
+/// is an entry with `error`, not a failure of the whole batch.
+pub(crate) fn compare_snapshots_inner(
+    cwd: &str,
+    ids: &[String],
+) -> Result<Vec<SnapshotCompareEntry>, String> {
+    let all = list_snapshots_inner(cwd)?;
+    let live = LiveState::read(cwd)?;
+    Ok(ids
+        .iter()
+        .map(|id| {
+            let result = all
+                .iter()
+                .find(|s| &s.id == id)
+                .ok_or_else(|| format!("snapshot {} not found", id))
+                .and_then(|target| compare_against(cwd, target, &live));
+            match result {
+                Ok(compare) => SnapshotCompareEntry {
+                    id: id.clone(),
+                    compare: Some(compare),
+                    error: None,
+                },
+                Err(e) => SnapshotCompareEntry {
+                    id: id.clone(),
+                    compare: None,
+                    error: Some(e),
+                },
+            }
+        })
+        .collect())
+}
+
+/// What a compare reads from the live repository, shared by every snapshot
+/// of a batch.
+struct LiveState {
+    tree: String,
+    head_born: bool,
+    branch: Option<String>,
+}
+
+impl LiveState {
+    fn read(cwd: &str) -> Result<Self, String> {
+        let dir = git_dir(cwd)?;
+        let tree = live_worktree_tree(cwd, &dir)?;
+        // An unborn HEAD (orphan branch) has no commit to leave: the files are
+        // still worth listing, the commit side is empty.
+        let head_born = run(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        let branch = run(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .ok()
+            .filter(|s| !s.is_empty());
+        Ok(LiveState {
+            tree,
+            head_born,
+            branch,
+        })
+    }
+}
+
+/// `target` against the live state `live`.
+fn compare_against(
+    cwd: &str,
+    target: &SnapshotMeta,
+    live: &LiveState,
+) -> Result<SnapshotCompare, String> {
     let snap_tree = format!("{}^{{tree}}", target.commit);
     let raw = run_raw(
         cwd,
@@ -611,7 +691,7 @@ pub(crate) fn compare_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotComp
             "--no-ext-diff",
             "-z",
             &snap_tree,
-            &live_tree,
+            &live.tree,
         ],
     )?;
     let mut files: Vec<String> = raw
@@ -622,12 +702,7 @@ pub(crate) fn compare_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotComp
     files.sort();
     files.dedup();
 
-    // An unborn HEAD (orphan branch) has no commit to leave: the files are
-    // still worth listing, the commit side is empty.
-    let head_born = run(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"])
-        .map(|s| !s.is_empty())
-        .unwrap_or(false);
-    let (commits, commit_count) = if head_born {
+    let (commits, commit_count) = if live.head_born {
         let not_snap_head = format!("^{}", target.head_sha);
         let commit_count = run(cwd, &["rev-list", "--count", "HEAD", &not_snap_head])?
             .parse::<usize>()
@@ -652,12 +727,9 @@ pub(crate) fn compare_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotComp
         (Vec::new(), 0)
     };
 
-    let current = run(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .ok()
-        .filter(|s| !s.is_empty());
-    let branch_change = if current != target.head_ref {
+    let branch_change = if live.branch != target.head_ref {
         Some(BranchChange {
-            from: current,
+            from: live.branch.clone(),
             to: target.head_ref.clone(),
         })
     } else {
@@ -726,6 +798,14 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
         .find(|s| s.id == id)
         .ok_or_else(|| format!("snapshot {} not found", id))?;
 
+    // ── 0. A branch checked out in another worktree is refused before
+    //    anything is written. `update-ref` + `symbolic-ref` never refuse it
+    //    (unlike `checkout`): that worktree's branch would move back under
+    //    it, its commits reachable only from the reflog.
+    if let Some(branch) = target.head_ref.as_deref() {
+        refuse_branch_in_other_worktree(cwd, branch)?;
+    }
+
     let redo = create_snapshot_inner(cwd, "pre-restore", &format!("before restoring {}", id))?
         .ok_or_else(|| "cannot snapshot current state before restore".to_string())?;
 
@@ -761,6 +841,41 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
     apply_snapshot_state(cwd, &target)?;
 
     Ok(redo)
+}
+
+/// A path as a comparable key: canonicalised when it exists (symlinks such
+/// as macOS's `/var` → `/private/var`, `.`/`..`, case on case-insensitive
+/// volumes resolved by the filesystem), as given otherwise.
+fn canonical_key(path: &str) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
+}
+
+/// `Err` when `refs/heads/<branch>` is checked out in a worktree other than
+/// the one of `cwd`, naming that worktree as `git worktree list` gives it.
+pub(crate) fn refuse_branch_in_other_worktree(cwd: &str, branch: &str) -> Result<(), String> {
+    let own = canonical_key(&run(cwd, &["rev-parse", "--show-toplevel"])?);
+    let raw = run(cwd, &["worktree", "list", "--porcelain"])?;
+    let wanted = format!("refs/heads/{}", branch);
+    for block in raw.split("\n\n") {
+        let mut path: Option<&str> = None;
+        let mut on_branch = false;
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                path = Some(p);
+            } else if line.strip_prefix("branch ") == Some(wanted.as_str()) {
+                on_branch = true;
+            }
+        }
+        if let (Some(p), true) = (path, on_branch) {
+            if canonical_key(p) != own {
+                return Err(format!(
+                    "branch {} is checked out in another worktree ({})",
+                    branch, p
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Steps 2–4 of a restore: the working tree, the exact index (conflict
@@ -1864,5 +1979,108 @@ mod tests {
         let repo = TempRepo::new();
         commit_base(&repo);
         assert!(compare_snapshot_inner(repo.cwd(), "nope").is_err());
+    }
+
+    /// Removes a linked worktree's directory even when an assert panics.
+    struct LinkedDir(String);
+    impl Drop for LinkedDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn restore_refuses_a_branch_checked_out_in_another_worktree() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "on main")
+            .unwrap()
+            .unwrap();
+        // main moves on, the main checkout leaves it, another worktree takes it.
+        repo.write("a.txt", "v2\n");
+        repo.git(&["commit", "-qam", "c2"]);
+        let main_tip = stdout(&repo, &["rev-parse", "main"]);
+        repo.git(&["checkout", "-qb", "side"]);
+        let linked = format!("{}-wt", repo.cwd());
+        let _guard = LinkedDir(linked.clone());
+        repo.git(&["worktree", "add", "-q", &linked, "main"]);
+        repo.write("dirty.txt", "keep me\n");
+        let before = list_snapshots_inner(repo.cwd()).unwrap().len();
+
+        let err = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap_err();
+        assert!(
+            err.starts_with("branch main is checked out in another worktree ("),
+            "{}",
+            err
+        );
+        // Nothing written: no pre-restore, main not moved, still on side,
+        // the dirty file untouched.
+        assert_eq!(list_snapshots_inner(repo.cwd()).unwrap().len(), before);
+        assert_eq!(stdout(&repo, &["rev-parse", "main"]), main_tip);
+        assert_eq!(stdout(&repo, &["symbolic-ref", "--short", "HEAD"]), "side");
+        assert!(repo.path.join("dirty.txt").exists());
+    }
+
+    #[test]
+    fn restore_allows_its_own_worktree_branch_from_a_linked_worktree() {
+        // The check compares canonical paths: the linked worktree restoring
+        // the branch it has checked out itself is not refused, even through a
+        // path spelled with a trailing separator.
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        repo.git(&["branch", "feature"]);
+        let linked = format!("{}-wt", repo.cwd());
+        let _guard = LinkedDir(linked.clone());
+        repo.git(&["worktree", "add", "-q", &linked, "feature"]);
+        let spelled = format!("{}/", linked);
+        let snap = create_snapshot_inner(&spelled, "manual", "on feature")
+            .unwrap()
+            .unwrap();
+        std::fs::write(format!("{}/a.txt", linked), "changed\n").unwrap();
+        restore_snapshot_inner(&spelled, &snap.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(format!("{}/a.txt", linked)).unwrap(),
+            "v1\n"
+        );
+    }
+
+    #[test]
+    fn compare_many_reads_each_id_and_reports_unknown_ones() {
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let first = turn(&repo, 1).meta;
+        repo.write("a.txt", "v2\n");
+        repo.git(&["commit", "-qam", "c2"]);
+        let second = turn(&repo, 2).meta;
+        repo.write("new.txt", "n\n");
+
+        let ids = vec![second.id.clone(), "nope".to_string(), first.id.clone()];
+        let got = compare_snapshots_inner(repo.cwd(), &ids).unwrap();
+        assert_eq!(
+            got.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            vec![second.id.as_str(), "nope", first.id.as_str()]
+        );
+        // Each entry equals the single compare of the same snapshot.
+        assert_eq!(
+            got[0].compare.as_ref(),
+            Some(&compare_snapshot_inner(repo.cwd(), &second.id).unwrap())
+        );
+        assert_eq!(
+            got[2].compare.as_ref(),
+            Some(&compare_snapshot_inner(repo.cwd(), &first.id).unwrap())
+        );
+        assert_eq!(got[2].compare.as_ref().unwrap().commit_count, 1);
+        assert_eq!(got[0].compare.as_ref().unwrap().files, vec!["new.txt"]);
+        assert!(got[0].error.is_none());
+        assert_eq!(got[1].compare, None);
+        assert_eq!(got[1].error.as_deref(), Some("snapshot nope not found"));
+        // camelCase on the wire.
+        let json = serde_json::to_string(&got[1]).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":"nope","compare":null,"error":"snapshot nope not found"}"#
+        );
+        // An empty batch is an empty answer.
+        assert!(compare_snapshots_inner(repo.cwd(), &[]).unwrap().is_empty());
     }
 }

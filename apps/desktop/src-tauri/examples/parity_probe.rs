@@ -44,11 +44,11 @@ use gitwand_desktop_lib::{
     git_submodule_branches_parity, gl_disable_auto_merge_parity, gl_enable_auto_merge_parity,
     list_repo_dir_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
     read_commit_template_parity, read_file_parity, scan_secrets_parity,
-    snapshot_capture_turn_parity, snapshot_compare_parity, snapshot_create_parity,
-    snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity, task_changes_parity,
-    task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity, terminal_parity,
-    worktree_agent_lock_parity, worktree_guard_parity, worktree_merge_back_check_parity,
-    worktree_resolve_base_parity,
+    snapshot_capture_turn_parity, snapshot_compare_many_parity, snapshot_compare_parity,
+    snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity,
+    task_changes_parity, task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity,
+    terminal_parity, worktree_agent_lock_parity, worktree_guard_parity,
+    worktree_merge_back_check_parity, worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
         eprintln!("usage: parity-probe <command>");
-        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, get-conflicted-files, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, git-ahead-behind, task-file-diff, worktree-agent-lock, lock-reason, parse-pid, snapshot-list, snapshot-create, snapshot-restore, snapshot-prune, snapshot-capture-turn, snapshot-compare");
+        eprintln!("commands: command-parity, git-operation-action, git-status, git-status-fast, git-log, git-branches, git-diff, git-show, git-combined-diff, git-file-lineage, git-blame, read-file, read-commit-template, ai-http-request, list-repo-dir, git-stash-list, git-bisect-status, get-conflicted-files, git-submodule-branches, git-commit-submodule-changes, scan-secrets, gh-enable-auto-merge, gh-disable-auto-merge, gl-enable-auto-merge, gl-disable-auto-merge, claude-hooks, agent-permissions, terminal, tasks-sync, task-changes, git-ahead-behind, task-file-diff, worktree-agent-lock, lock-reason, parse-pid, snapshot-list, snapshot-create, snapshot-restore, snapshot-prune, snapshot-capture-turn, snapshot-compare, snapshot-compare-many");
         return ExitCode::from(2);
     }
 
@@ -624,6 +624,21 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(snapshot_compare_parity(cwd, id))
+        }
+        "snapshot-compare-many" => {
+            let cwd = match must_str("cwd") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let ids = input.get("ids").cloned().unwrap_or(Value::Null);
+            let ids: Vec<String> = match serde_json::from_value(ids) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("invalid arg ids: {}", e);
+                    return ExitCode::from(2);
+                }
+            };
+            to_json(snapshot_compare_many_parity(cwd, ids))
         }
         "snapshot-create" => {
             let cwd = match must_str("cwd") {

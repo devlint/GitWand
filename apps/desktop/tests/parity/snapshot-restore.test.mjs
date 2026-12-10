@@ -12,7 +12,7 @@
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
@@ -94,6 +94,43 @@ describe("parity: snapshot-restore", () => {
     const state = repoState(rustRepo);
     expect(state.status).toContain("a.txt");
     expect(state.status).toContain("d.txt");
+  });
+
+  it("both sides refuse to move a branch checked out in another worktree, and write nothing", async () => {
+    const setup = () => {
+      const cwd = fixtureDirty();
+      const snap = runProbe("snapshot-create", { cwd, kind: "manual", label: "on main" });
+      expect(snap.ok, `probe error: ${snap.error}`).toBe(true);
+      git(cwd, ["commit", "-qam", "moves main"]);
+      git(cwd, ["checkout", "-qb", "side"]);
+      const linked = `${cwd}-wt`;
+      git(cwd, ["worktree", "add", "-q", linked, "main"]);
+      return { cwd, linked, id: snap.value.id, mainTip: git(cwd, ["rev-parse", "main"]).trim() };
+    };
+    const rustSide = setup();
+    const nodeSide = setup();
+    try {
+      const rust = runProbe("snapshot-restore", { cwd: rustSide.cwd, id: rustSide.id });
+      expect(rust.ok).toBe(false);
+      expect(rust.error).toContain(`branch main is checked out in another worktree (${rustSide.linked})`);
+
+      const res = await dev.fetch("/api/snapshot-restore", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cwd: nodeSide.cwd, id: nodeSide.id }),
+      });
+      expect(res.ok).toBe(false);
+      expect((await res.json()).error).toBe(`branch main is checked out in another worktree (${nodeSide.linked})`);
+
+      for (const side of [rustSide, nodeSide]) {
+        // Nothing written: no pre-restore, main where the other worktree left it.
+        expect(runProbe("snapshot-list", { cwd: side.cwd }).value).toHaveLength(1);
+        expect(git(side.cwd, ["rev-parse", "main"]).trim()).toBe(side.mainTip);
+        expect(git(side.cwd, ["symbolic-ref", "--short", "HEAD"]).trim()).toBe("side");
+      }
+    } finally {
+      for (const side of [rustSide, nodeSide]) rmSync(side.linked, { recursive: true, force: true });
+    }
   });
 
   it("both sides refuse a retention that would delete everything", async () => {

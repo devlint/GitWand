@@ -213,4 +213,33 @@ describe("dev-server restore points", { timeout: 60_000 }, () => {
     // Omitted: the default of 50, so nothing more goes.
     expect((await post("/api/snapshot-prune", { cwd: path, maxAgeDays: 365, maxCount: 1 })).body).toEqual({ deleted: 0 });
   });
+
+  it("compare-many: one entry per id, unknown ids as entries; a payload Rust would refuse is a 400", async () => {
+    const { path, g } = repo();
+    const t1 = (await turn(path, 1))!.meta;
+    writeFileSync(join(path, "a.txt"), "v2\n");
+    g("commit", "-qam", "c2");
+    const r = await post("/api/snapshot-compare-many", { cwd: path, ids: [t1.id, "nope"] });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual([
+      { id: t1.id, compare: { files: ["a.txt"], fileCount: 1, commits: [expect.objectContaining({ subject: "c2" })], commitCount: 1, branchChange: null }, error: null },
+      { id: "nope", compare: null, error: "snapshot nope not found" },
+    ]);
+    expect((await post("/api/snapshot-compare-many", { cwd: path, ids: [] })).body).toEqual([]);
+    expect((await post("/api/snapshot-compare-many", { cwd: path, ids: "x" })).status).toBe(400);
+    expect((await post("/api/snapshot-compare-many", { cwd: path, ids: [1] })).status).toBe(400);
+    expect((await post("/api/snapshot-compare-many", { ids: [] })).status).toBe(400);
+  });
+
+  it("restore: the worktree's own branch through a linked worktree is not refused", async () => {
+    const { path, g } = repo();
+    g("branch", "feature");
+    const linked = `${path}-wt`;
+    dirs.push(linked);
+    g("worktree", "add", "-q", linked, "feature");
+    const snap = await post("/api/snapshot-create", { cwd: `${linked}/`, kind: "manual", label: "x" });
+    writeFileSync(join(linked, "a.txt"), "changed\n");
+    const r = await post("/api/snapshot-restore", { cwd: `${linked}/`, id: (snap.body as Meta).id });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  });
 });

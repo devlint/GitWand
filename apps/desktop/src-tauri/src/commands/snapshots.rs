@@ -7,9 +7,10 @@
 
 use crate::git::repo_lock;
 use crate::git::snapshot::{
-    capture_agent_turn_inner, compare_snapshot_inner, create_snapshot_inner, list_snapshots_inner,
-    prune_snapshots_inner, restore_snapshot_inner, SnapshotCompare, SnapshotMeta, SnapshotSession,
-    SnapshotWorktree, TurnCapture, DEFAULT_TURNS_PER_WORKTREE,
+    capture_agent_turn_inner, compare_snapshot_inner, compare_snapshots_inner,
+    create_snapshot_inner, list_snapshots_inner, prune_snapshots_inner, restore_snapshot_inner,
+    SnapshotCompare, SnapshotCompareEntry, SnapshotMeta, SnapshotSession, SnapshotWorktree,
+    TurnCapture, DEFAULT_TURNS_PER_WORKTREE,
 };
 
 #[tauri::command]
@@ -69,4 +70,17 @@ pub(crate) async fn snapshot_capture_turn(
 pub(crate) async fn snapshot_compare(cwd: String, id: String) -> Result<SnapshotCompare, String> {
     let _repo = repo_lock::read(&cwd);
     compare_snapshot_inner(&cwd, &id)
+}
+
+/// v4 restore points — `snapshot_compare` for every row the restore pane
+/// shows, in one call: the live tree is built once, under one read guard,
+/// instead of once per row (each row queued behind the next turn capture's
+/// write guard otherwise). An unknown id is an entry with `error`.
+#[tauri::command]
+pub(crate) async fn snapshot_compare_many(
+    cwd: String,
+    ids: Vec<String>,
+) -> Result<Vec<SnapshotCompareEntry>, String> {
+    let _repo = repo_lock::read(&cwd);
+    compare_snapshots_inner(&cwd, &ids)
 }

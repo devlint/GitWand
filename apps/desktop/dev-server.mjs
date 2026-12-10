@@ -3482,6 +3482,36 @@ function applySnapshotState(cwd, target) {
   }
 }
 
+/** Mirror of `canonical_key`: the real path when it exists, as given otherwise. */
+function snapshotCanonicalKey(path) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * Mirror of `refuse_branch_in_other_worktree`: throws when
+ * `refs/heads/<branch>` is checked out in a worktree other than `cwd`'s.
+ */
+function refuseBranchInOtherWorktree(cwd, branch) {
+  const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity }).trim();
+  const own = snapshotCanonicalKey(g(["rev-parse", "--show-toplevel"]));
+  const wanted = `refs/heads/${branch}`;
+  for (const block of g(["worktree", "list", "--porcelain"]).split("\n\n")) {
+    let path = null;
+    let onBranch = false;
+    for (const line of block.split("\n")) {
+      if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+      else if (line === `branch ${wanted}`) onBranch = true;
+    }
+    if (path !== null && onBranch && snapshotCanonicalKey(path) !== own) {
+      throw new Error(`branch ${branch} is checked out in another worktree (${path})`);
+    }
+  }
+}
+
 function restoreSnapshot(cwd, id) {
   // No output cap, like snapshot.rs: `ls-files -s` on a large repo runs
   // past Node's 1 MB default and fails with ENOBUFS.
@@ -3489,6 +3519,10 @@ function restoreSnapshot(cwd, id) {
     execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
   const target = listSnapshots(cwd).find((s) => s.id === id);
   if (!target) throw new Error(`snapshot ${id} not found`);
+
+  // A branch checked out in another worktree is refused before anything is
+  // written — see step 0 in snapshot.rs: `update-ref` never refuses it.
+  if (target.headRef) refuseBranchInOtherWorktree(cwd, target.headRef);
 
   const redo = createSnapshot(cwd, "pre-restore", `before restoring ${id}`);
 
@@ -3643,13 +3677,31 @@ function compareUtf8(a, b) {
 function compareSnapshot(cwd, id) {
   const target = listSnapshots(cwd).find((s) => s.id === id);
   if (!target) throw new Error(`snapshot ${id} not found`);
-  const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity });
+  return snapshotCompareAgainst(cwd, target, snapshotLiveState(cwd));
+}
 
-  const dir = snapshotGitDir(cwd);
-  const liveTree = snapshotLiveTree(cwd, dir);
-  const raw = g(["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", `${target.commit}^{tree}`, liveTree]);
-  const files = [...new Set(raw.split("\0").filter((p) => p !== ""))].sort(compareUtf8);
+/**
+ * Mirror of `compare_snapshots_inner`: the list, the live tree, HEAD and the
+ * branch read once, then one entry per id in the order given; an unknown id
+ * is an entry with `error`, not a failure of the whole batch.
+ */
+function compareSnapshots(cwd, ids) {
+  const all = listSnapshots(cwd);
+  const live = snapshotLiveState(cwd);
+  return ids.map((id) => {
+    try {
+      const target = all.find((s) => s.id === id);
+      if (!target) throw new Error(`snapshot ${id} not found`);
+      return { id, compare: snapshotCompareAgainst(cwd, target, live), error: null };
+    } catch (err) {
+      return { id, compare: null, error: err.stderr?.toString() || err.message };
+    }
+  });
+}
 
+/** Mirror of `LiveState::read`: what a compare reads from the live repository. */
+function snapshotLiveState(cwd) {
+  const tree = snapshotLiveTree(cwd, snapshotGitDir(cwd));
   // An unborn HEAD (orphan branch) has no commit to leave: the files are
   // still worth listing, the commit side is empty.
   let headBorn = false;
@@ -3658,9 +3710,24 @@ function compareSnapshot(cwd, id) {
       cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"],
     }).trim() !== "";
   } catch { /* unborn */ }
+  let branch = null;
+  try {
+    branch = execFileSync(GIT, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+      cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || null;
+  } catch { /* detached */ }
+  return { tree, headBorn, branch };
+}
+
+/** Mirror of `compare_against`: snapshot `target` against the live state. */
+function snapshotCompareAgainst(cwd, target, live) {
+  const g = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity });
+  const raw = g(["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", `${target.commit}^{tree}`, live.tree]);
+  const files = [...new Set(raw.split("\0").filter((p) => p !== ""))].sort(compareUtf8);
+
   let commits = [];
   let commitCount = 0;
-  if (headBorn) {
+  if (live.headBorn) {
     const notSnapHead = `^${target.headSha}`;
     const count = g(["rev-list", "--count", "HEAD", notSnapHead]).trim();
     if (!/^\d+$/.test(count)) throw new Error(`bad rev-list count: ${count}`);
@@ -3676,14 +3743,8 @@ function compareSnapshot(cwd, id) {
       });
   }
 
-  let current = null;
-  try {
-    current = execFileSync(GIT, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
-      cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"],
-    }).trim() || null;
-  } catch { /* detached */ }
   const to = target.headRef ?? null;
-  const branchChange = current !== to ? { from: current, to } : null;
+  const branchChange = live.branch !== to ? { from: live.branch, to } : null;
 
   return { files, fileCount: files.length, commits, commitCount, branchChange };
 }
@@ -11631,6 +11692,21 @@ async function handleRequest(req, res) {
       if (!cwd || !id) return jsonResponse(req, res, { error: "Missing cwd or id" }, 400);
       try {
         return jsonResponse(req, res, compareSnapshot(resolve(cwd), id));
+      } catch (err) {
+        return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
+      }
+    }
+
+    // POST /api/snapshot-compare-many  { cwd, ids } — mirrors snapshot_compare_many
+    if (url.pathname === "/api/snapshot-compare-many" && req.method === "POST") {
+      const { cwd, ids } = await readBody(req);
+      // The Tauri command refuses a payload it cannot deserialise into a
+      // `Vec<String>`; so does this.
+      if (!cwd || !Array.isArray(ids) || !ids.every((v) => typeof v === "string")) {
+        return jsonResponse(req, res, { error: "Missing cwd or invalid ids" }, 400);
+      }
+      try {
+        return jsonResponse(req, res, compareSnapshots(resolve(cwd), ids));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
