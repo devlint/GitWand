@@ -102,7 +102,14 @@ onBeforeUnmount(() => {
     </div>
     <div v-else class="ws-restore__body">
       <div v-if="error" class="ws-restore__error" role="alert">
-        <p class="ws-restore__line ws-restore__line--error">{{ error }}</p>
+        <div class="ws-restore__error-row">
+          <p class="ws-restore__line ws-restore__line--error">{{ error }}</p>
+          <button type="button" class="btn btn--icon ws-restore__dismiss ws-restore__error-dismiss" :aria-label="tw('restore.dismiss')" :title="tw('restore.dismiss')" @click="rp.dismissError()">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
         <button v-if="loadFailed" type="button" class="btn btn--ghost btn--sm ws-restore__retry" @click="rp.refresh()">{{ tw("restore.retry") }}</button>
       </div>
       <p v-if="restored && undoTarget" class="ws-restore__done" role="status">
@@ -207,7 +214,17 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: var(--space-2);
 }
+.ws-restore__error-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  align-self: stretch;
+}
+.ws-restore__error-row > .ws-restore__line {
+  flex: 1;
+}
 .ws-restore__dismiss {
+  flex: none;
   width: 20px;
   height: 20px;
   border-radius: var(--radius-sm);

@@ -218,6 +218,18 @@ describe("RestorePane", () => {
     expect(host.querySelector(".ws-restore__undo-last")).not.toBeNull();
   });
 
+  it("an action's error line can be dismissed", async () => {
+    fakes.restore.mockRejectedValueOnce(new Error("locked"));
+    await mount();
+    goBack(0).click();
+    await settle();
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("locked");
+    expect(host.querySelector(".ws-restore__retry")).toBeNull();
+    host.querySelector<HTMLButtonElement>(".ws-restore__error-dismiss")!.click();
+    await settle();
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
   it("window focus reads the list again", async () => {
     await mount();
     window.dispatchEvent(new Event("focus"));

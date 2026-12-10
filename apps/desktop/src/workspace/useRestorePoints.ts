@@ -60,9 +60,13 @@ export function useRestorePoints(opts: {
   const list = shallowRef<SnapshotMeta[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
-  /** What the error line is: a failed listing (Retry), a refusal under a busy agent, or a failed action. */
-  const errorKind = ref<"load" | "busy" | "action" | null>(null);
-  function setError(kind: "load" | "busy" | "action", message: string): void {
+  /**
+   * What the error line is: a failed listing (Retry), a refusal under a busy
+   * agent, a point no longer listed, or a failed action. Any can be dismissed.
+   */
+  type ErrorKind = "load" | "busy" | "gone" | "action";
+  const errorKind = ref<ErrorKind | null>(null);
+  function setError(kind: ErrorKind, message: string): void {
     error.value = message;
     errorKind.value = kind;
   }
@@ -145,7 +149,8 @@ export function useRestorePoints(opts: {
       const l = await api.list(cwd);
       if (gen !== generation) return;
       list.value = l;
-      if (errorKind.value === "load") clearError();
+      // A listing read: its own failure is over, and a point found gone is no longer listed.
+      if (errorKind.value === "load" || errorKind.value === "gone") clearError();
     } catch (e) {
       if (gen === generation) setError("load", tw("restore.loadError", messageOf(e)));
     } finally {
@@ -155,6 +160,11 @@ export function useRestorePoints(opts: {
 
   function refresh(): Promise<void> {
     return load();
+  }
+
+  /** The error line closed. */
+  function dismissError(): void {
+    clearError();
   }
 
   /** The "Restored to…" line closed; the undo stays at the bottom. */
@@ -180,7 +190,7 @@ export function useRestorePoints(opts: {
     const point = list.value.find((m) => m.id === id);
     const cwd = opts.cwd();
     if (!point || cwd === null) {
-      setError("action", tw("restore.gone"));
+      setError("gone", tw("restore.gone"));
       return "failed";
     }
     running.value = true;
@@ -246,6 +256,6 @@ export function useRestorePoints(opts: {
 
   return {
     sessions, loading, error, loadFailed, running, undoTarget, restored,
-    compareOf, compareFailed, goBack, undo, refresh, dismissDone,
+    compareOf, compareFailed, goBack, undo, refresh, dismissDone, dismissError,
   };
 }

@@ -172,17 +172,20 @@ describe("useRestorePoints", () => {
     expect(rp.undoTarget.value?.id).toBe("pre");
   });
 
-  it("a focus refresh racing the restore's own reload keeps the done line", async () => {
-    let release!: () => void;
+  it("a focus refresh while the restore's own reload is pending keeps the done line", async () => {
     const { rp, api } = setup();
     await rp.refresh();
+    // The post-restore reload waits on this deferred.
+    let releaseReload!: (l: SnapshotMeta[]) => void;
+    api.list.mockImplementationOnce(() => new Promise<SnapshotMeta[]>((r) => (releaseReload = r)));
     const going = rp.goBack("t1");
-    // The restore's reload and a focus refresh both in flight; the focus one answers last.
-    api.list.mockImplementationOnce(async () => [turn("t1", 300, 1), turn("t0", 100, 0)]);
-    api.list.mockImplementationOnce(() => new Promise((r) => (release = () => r([turn("t1", 300, 1), turn("t0", 100, 0)]))));
-    await vi.waitFor(() => expect(api.restore).toHaveBeenCalled());
+    // The reload has started (second listing): the restore is done and the line is set.
+    await vi.waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(rp.restored.value?.id).toBe("t1");
+    // A focus refresh now, before the reload answers.
     const focus = rp.refresh();
-    release?.();
+    expect(rp.restored.value?.id).toBe("t1");
+    releaseReload([turn("t1", 300, 1), turn("t0", 100, 0)]);
     await going;
     await focus;
     expect(rp.restored.value?.id).toBe("t1");
@@ -204,13 +207,29 @@ describe("useRestorePoints", () => {
     expect(cached.value).toEqual(B);
   });
 
-  it("a point no longer listed: failed with a reason, nothing asked", async () => {
+  it("a point no longer listed: failed with a reason, nothing asked; the next listing clears it", async () => {
     const { rp, api, confirm } = setup();
     await rp.refresh();
     expect(await rp.goBack("gone")).toBe("failed");
     expect(rp.error.value).toBe("This restore point is no longer there.");
     expect(confirm).not.toHaveBeenCalled();
     expect(api.restore).not.toHaveBeenCalled();
+    await rp.refresh();
+    expect(rp.error.value).toBeNull();
+  });
+
+  it("a failed restore's error survives a listing and goes with dismissError", async () => {
+    const { rp } = setup({
+      restore: async () => {
+        throw new Error("locked");
+      },
+    });
+    await rp.refresh();
+    expect(await rp.goBack("t1")).toBe("failed");
+    await rp.refresh();
+    expect(rp.error.value).toContain("locked");
+    rp.dismissError();
+    expect(rp.error.value).toBeNull();
   });
 
   it("the refusal's reason leaves once no agent is busy; other errors stay", async () => {

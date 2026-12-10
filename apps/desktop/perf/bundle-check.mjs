@@ -282,11 +282,14 @@ const BUDGETS = {
   //   2026-12-10 (v4 slice 17, restore pane review fixes) 5304 KB — fresh
   //   compare on confirm, Retry, dismiss and their strings, all lazy;
   //   measured 5304, raised without asking by the same authorisation.
+  //   2026-12-10 (v4 slice 17, restore pane review round 2) 5305 KB — the
+  //   error line's dismiss; measured 5305, raised without asking by the same
+  //   authorisation.
   //
-  // Kept at 5304. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5305. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_304,
+  total_max_kb: 5_305,
 };
 
 if (!safeStatDir(DIST)) {
