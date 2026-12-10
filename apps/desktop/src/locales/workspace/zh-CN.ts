@@ -468,6 +468,8 @@ const dict: Record<WorkspaceKey, string> = {
   "restore.undoLast": "撤销上一次还原",
   "restore.failed": "还原失败：{0}",
   "restore.undoFailed": "撤销失败：{0}",
+  "restore.dismiss": "关闭",
+  "restore.gone": "此还原点已不存在。",
 };
 
 export default dict;

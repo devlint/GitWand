@@ -477,6 +477,8 @@ const en = {
   "restore.undoLast": "Undo the last restore",
   "restore.failed": "Restore failed: {0}",
   "restore.undoFailed": "Undo failed: {0}",
+  "restore.dismiss": "Dismiss",
+  "restore.gone": "This restore point is no longer there.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

@@ -10,13 +10,16 @@
  * then only says why (the composable refuses).
  *
  * Reads the list when shown, after a capture in its worktree (`onCaptured`),
- * after a restore or an undo, and on window focus. With Time Machine off it
+ * after a restore or an undo, on window focus, and when the task's agents
+ * stop being busy (their turn's changes make the cached compares stale). With Time Machine off it
  * shows only that, and the way to the setting. State in `useRestorePoints`.
  */
 import { onBeforeUnmount, onMounted, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { tw } from "../utils/workspaceStrings";
 import type { SnapshotMeta } from "../utils/backend";
+import { AGENT_KINDS } from "../utils/terminalTabRecord";
+import type { AgentType } from "../composables/useTerminalSessions";
 import { samePath } from "./paths";
 import { doneLine, pointName, undoesSummary } from "./restorePoints";
 import { useRestorePoints } from "./useRestorePoints";
@@ -40,11 +43,10 @@ const emit = defineEmits<{
 }>();
 
 const rp = useRestorePoints({ cwd: () => props.cwd, busyReason: () => props.busyReason });
-const { sessions, loading, error, running, undoTarget, restored } = rp;
+const { sessions, loading, error, loadFailed, running, undoTarget, restored } = rp;
 
-const ICON_AGENTS = ["claude", "codex", "opencode", "antigravity"] as const;
-type IconAgent = (typeof ICON_AGENTS)[number];
-const iconAgent = (a: string): IconAgent | null => (ICON_AGENTS.includes(a as IconAgent) ? (a as IconAgent) : null);
+/** The session's agent, when it is one AgentIcon draws. */
+const iconAgent = (a: string): AgentType | null => (AGENT_KINDS.includes(a) ? (a as AgentType) : null);
 
 /** "14:02", with the date when not today. */
 function when(ms: number): string {
@@ -67,6 +69,13 @@ function refreshIfOn(): void {
 
 onMounted(refreshIfOn);
 watch(() => props.enabled, refreshIfOn);
+// The agents done: what their turn changed is read again.
+watch(
+  () => props.busyReason,
+  (now, was) => {
+    if (now === null && was !== null) refreshIfOn();
+  },
+);
 const offCaptured = props.onCaptured?.((path) => {
   if (samePath(path, props.cwd)) refreshIfOn();
 });
@@ -92,10 +101,18 @@ onBeforeUnmount(() => {
       <button type="button" class="btn btn--ghost btn--sm ws-restore__settings" @click="emit('open-settings')">{{ tw("restore.openSettings") }}</button>
     </div>
     <div v-else class="ws-restore__body">
-      <p v-if="error" class="ws-restore__line ws-restore__line--error" role="alert">{{ error }}</p>
+      <div v-if="error" class="ws-restore__error" role="alert">
+        <p class="ws-restore__line ws-restore__line--error">{{ error }}</p>
+        <button v-if="loadFailed" type="button" class="btn btn--ghost btn--sm ws-restore__retry" @click="rp.refresh()">{{ tw("restore.retry") }}</button>
+      </div>
       <p v-if="restored && undoTarget" class="ws-restore__done" role="status">
         <span>{{ doneLine(restored) }}</span>
-        <button type="button" class="btn btn--ghost btn--sm" :disabled="running" @click="rp.undo()">{{ tw("restore.undo") }}</button>
+        <button type="button" class="btn btn--ghost btn--sm ws-restore__undo" :disabled="running" @click="rp.undo()">{{ tw("restore.undo") }}</button>
+        <button type="button" class="btn btn--icon ws-restore__dismiss" :aria-label="tw('restore.dismiss')" :title="tw('restore.dismiss')" @click="rp.dismissDone()">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
       </p>
       <p v-if="loading && sessions.length === 0" class="ws-restore__line">{{ tw("restore.loading") }}</p>
       <p v-else-if="sessions.length === 0 && !error" class="ws-restore__line">{{ tw("restore.empty") }}</p>
@@ -183,6 +200,17 @@ onBeforeUnmount(() => {
 }
 .ws-restore__line--error {
   color: var(--color-danger);
+}
+.ws-restore__error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.ws-restore__dismiss {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
 }
 .ws-restore__done {
   display: flex;

@@ -433,7 +433,7 @@ const dict: Record<WorkspaceKey, string> = {
   "palette.view.restore": "Mostrar / ocultar los puntos de restauración de la tarea",
   "restore.title": "Puntos de restauración",
   "restore.close": "Cerrar los puntos de restauración",
-  "restore.session": "{0} · sesión de las {1}",
+  "restore.session": "{0} · sesión iniciada {1}",
   "restore.beforeTurn": "Antes del turno {0}",
   "restore.beforeSession": "Antes de la sesión",
   "restore.undoes": "deshace {0}",
@@ -468,6 +468,8 @@ const dict: Record<WorkspaceKey, string> = {
   "restore.undoLast": "Deshacer la última restauración",
   "restore.failed": "Error al restaurar: {0}",
   "restore.undoFailed": "Error al deshacer: {0}",
+  "restore.dismiss": "Ocultar",
+  "restore.gone": "Este punto de restauración ya no existe.",
 };
 
 export default dict;

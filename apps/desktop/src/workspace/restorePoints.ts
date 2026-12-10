@@ -42,6 +42,15 @@ export function groupRestorePoints(list: readonly SnapshotMeta[], worktreePath: 
   return sessions;
 }
 
+/**
+ * Why going back is refused now: an agent tab of the task is working or
+ * waiting for an answer (checked at the click and again on confirm). Null
+ * when none is.
+ */
+export function restoreBusyReason(tabs: readonly { status: string }[]): string | null {
+  return tabs.some((t) => t.status === "working" || t.status === "blocked") ? tw("restore.agentWorking") : null;
+}
+
 /** "Before turn N", or "Before the session" for turn 0. */
 export function pointName(m: SnapshotMeta): string {
   const n = m.session?.turn ?? 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupRestorePoints, restoreConfirmMessage } from "../restorePoints";
+import { groupRestorePoints, restoreBusyReason, restoreConfirmMessage } from "../restorePoints";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
 function turn(id: string, ts: number, key: string, n: number, path = "/repo/wt", agent = "claude"): SnapshotMeta {
@@ -67,5 +67,14 @@ describe("restoreConfirmMessage", () => {
   });
   it("no compare: says what it could not read", () => {
     expect(restoreConfirmMessage(null)).toMatch(/could not/i);
+  });
+});
+
+describe("restoreBusyReason", () => {
+  it("a working or blocked tab refuses; idle, yourTurn, unknown, exited do not", () => {
+    expect(restoreBusyReason([{ status: "idle" }, { status: "working" }])).toMatch(/working or waiting/);
+    expect(restoreBusyReason([{ status: "blocked" }])).toMatch(/working or waiting/);
+    expect(restoreBusyReason([{ status: "idle" }, { status: "yourTurn" }, { status: "unknown" }, { status: "exited" }])).toBeNull();
+    expect(restoreBusyReason([])).toBeNull();
   });
 });

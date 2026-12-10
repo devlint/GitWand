@@ -5,7 +5,7 @@
  * workspace provides ("askConfirm"), here a spy.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, type App } from "vue";
+import { createApp, h, nextTick, reactive, type App } from "vue";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
 const fakes = vi.hoisted(() => ({
@@ -59,15 +59,18 @@ async function settle() {
   }
 }
 
+const live = reactive({ busyReason: null as string | null });
+
 async function mount(p: { enabled?: boolean; busyReason?: string | null } = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
+  live.busyReason = p.busyReason ?? null;
   app = createApp({
     render: () =>
       h(RestorePane, {
         cwd: WT,
         enabled: p.enabled ?? true,
-        busyReason: p.busyReason ?? null,
+        busyReason: live.busyReason,
         agentName: (a: string) => (a === "claude" ? "Claude Code" : a),
         onCaptured: (cb: (path: string) => void) => {
           captured = cb;
@@ -166,7 +169,7 @@ describe("RestorePane", () => {
     expect(fakes.restore).toHaveBeenCalledWith(WT, "t1");
     expect(host.querySelector(".ws-restore__done")!.textContent).toContain("Restored to before turn 1");
     expect(host.querySelector(".ws-restore__undo-last")).not.toBeNull();
-    host.querySelector<HTMLButtonElement>(".ws-restore__done button")!.click();
+    host.querySelector<HTMLButtonElement>(".ws-restore__done .ws-restore__undo")!.click();
     await settle();
     expect(fakes.restore).toHaveBeenLastCalledWith(WT, "pre");
     expect(host.querySelector(".ws-restore__undo-last")).toBeNull();
@@ -181,6 +184,38 @@ describe("RestorePane", () => {
     captured!(WT + "/");
     await settle();
     expect(fakes.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("the agents no longer busy: the list is read again and the refusal leaves", async () => {
+    await mount({ busyReason: "An agent of this task is working" });
+    goBack(0).click();
+    await settle();
+    expect(host.querySelector("[role=alert]")).not.toBeNull();
+    live.busyReason = null;
+    await settle();
+    expect(fakes.list).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("a failed listing: the error with Retry, which reads again", async () => {
+    fakes.list.mockRejectedValueOnce(new Error("boom"));
+    await mount();
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("boom");
+    host.querySelector<HTMLButtonElement>(".ws-restore__retry")!.click();
+    await settle();
+    expect(fakes.list).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(rows()).toHaveLength(3);
+  });
+
+  it("the done line can be dismissed; the bottom undo stays", async () => {
+    await mount();
+    goBack(0).click();
+    await settle();
+    host.querySelector<HTMLButtonElement>(".ws-restore__dismiss")!.click();
+    await settle();
+    expect(host.querySelector(".ws-restore__done")).toBeNull();
+    expect(host.querySelector(".ws-restore__undo-last")).not.toBeNull();
   });
 
   it("window focus reads the list again", async () => {

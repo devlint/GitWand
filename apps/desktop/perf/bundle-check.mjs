@@ -279,11 +279,14 @@ const BUDGETS = {
   //   the pane (about 10 KB), its composable and its strings in the five
   //   workspace dictionaries, all lazy (main unchanged at 1023); measured
   //   5303, raised without asking by the same authorisation.
+  //   2026-12-10 (v4 slice 17, restore pane review fixes) 5304 KB — fresh
+  //   compare on confirm, Retry, dismiss and their strings, all lazy;
+  //   measured 5304, raised without asking by the same authorisation.
   //
-  // Kept at 5303. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5304. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_303,
+  total_max_kb: 5_304,
 };
 
 if (!safeStatDir(DIST)) {

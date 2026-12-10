@@ -9,12 +9,16 @@
  *   working or waiting (checked at the click and again once the confirmation
  *   is answered), then `snapshot_restore`, whose `pre-restore` becomes
  *   `undoTarget` until the next restore or the undo.
- * - `restored`: the point just restored, for the "Restored to…" line; a
- *   refresh from outside (capture, focus) drops it, the undo stays.
+ * - The confirmation reads the compare afresh (the cached one may predate the
+ *   agent's last turn) and caches what it read.
+ * - `restored`: the point just restored, for the "Restored to…" line; it
+ *   stays until the next restore, the undo or `dismissDone()`.
+ * - A refusal's reason (an agent busy) leaves the error line once
+ *   `busyReason()` is null again.
  *
  * Lazy: imported only by RestorePane.
  */
-import { getCurrentInstance, inject, ref, shallowRef, computed, type Ref } from "vue";
+import { computed, getCurrentInstance, inject, ref, shallowRef, watch, type Ref } from "vue";
 import {
   snapshotCompare,
   snapshotList,
@@ -56,12 +60,25 @@ export function useRestorePoints(opts: {
   const list = shallowRef<SnapshotMeta[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
+  /** What the error line is: a failed listing (Retry), a refusal under a busy agent, or a failed action. */
+  const errorKind = ref<"load" | "busy" | "action" | null>(null);
+  function setError(kind: "load" | "busy" | "action", message: string): void {
+    error.value = message;
+    errorKind.value = kind;
+  }
+  function clearError(): void {
+    error.value = null;
+    errorKind.value = null;
+  }
+  const loadFailed = computed(() => errorKind.value === "load");
   /** A restore or an undo is running. */
   const running = ref(false);
   const undoTarget = shallowRef<SnapshotMeta | null>(null);
   const restored = shallowRef<SnapshotMeta | null>(null);
   /** Compares by id; replaced (not cleared) on refresh, so a stale read lands in the old map. */
-  const compares = shallowRef(new Map<string, { value: Ref<SnapshotCompare | null>; failed: Ref<boolean>; done: Promise<void> }>());
+  /** `settled`: a newer read (the confirmation's) was stored; the first read, if later, is dropped. */
+  type CompareEntry = { value: Ref<SnapshotCompare | null>; failed: Ref<boolean>; settled: boolean };
+  const compares = shallowRef(new Map<string, CompareEntry>());
   let generation = 0;
 
   const sessions = computed<RestoreSession[]>(() => {
@@ -69,24 +86,39 @@ export function useRestorePoints(opts: {
     return cwd === null ? [] : groupRestorePoints(list.value, cwd);
   });
 
-  function entry(id: string) {
+  function entry(id: string): CompareEntry {
     const map = compares.value;
     let e = map.get(id);
     if (!e) {
-      const value = shallowRef<SnapshotCompare | null>(null);
-      const failed = ref(false);
+      const made: CompareEntry = { value: shallowRef<SnapshotCompare | null>(null), failed: ref(false), settled: false };
       const cwd = opts.cwd();
-      const done =
-        cwd === null
-          ? Promise.resolve()
-          : api.compare(cwd, id).then(
-              (c) => void (value.value = c),
-              () => void (failed.value = true),
-            );
-      e = { value, failed, done };
+      if (cwd !== null) {
+        api.compare(cwd, id).then(
+          (c) => {
+            if (!made.settled) made.value.value = c;
+          },
+          () => {
+            if (!made.settled) made.failed.value = true;
+          },
+        );
+      }
+      e = made;
       map.set(id, e);
     }
     return e;
+  }
+
+  /** Puts a compare read outside `entry` (the confirmation's) in the cache. */
+  function storeCompare(id: string, c: SnapshotCompare | null): void {
+    const map = compares.value;
+    const e = map.get(id);
+    if (e) {
+      e.settled = true;
+      e.value.value = c;
+      e.failed.value = c === null;
+    } else {
+      map.set(id, { value: shallowRef(c), failed: ref(c === null), settled: true });
+    }
   }
 
   /** What going back to `id` would undo; null until read (or when the read failed). */
@@ -99,11 +131,10 @@ export function useRestorePoints(opts: {
     return entry(id).failed.value;
   }
 
-  /** Reads the list again; compares are read again when next asked. `keepDone` keeps the "Restored to…" line. */
-  async function load(keepDone: boolean): Promise<void> {
+  /** Reads the list again; compares are read again when next asked. */
+  async function load(): Promise<void> {
     const cwd = opts.cwd();
     const gen = ++generation;
-    if (!keepDone) restored.value = null;
     compares.value = new Map();
     if (cwd === null) {
       list.value = [];
@@ -114,55 +145,77 @@ export function useRestorePoints(opts: {
       const l = await api.list(cwd);
       if (gen !== generation) return;
       list.value = l;
-      if (!running.value) error.value = null;
+      if (errorKind.value === "load") clearError();
     } catch (e) {
-      if (gen === generation) error.value = tw("restore.loadError", messageOf(e));
+      if (gen === generation) setError("load", tw("restore.loadError", messageOf(e)));
     } finally {
       if (gen === generation) loading.value = false;
     }
   }
 
   function refresh(): Promise<void> {
-    return load(false);
+    return load();
   }
+
+  /** The "Restored to…" line closed; the undo stays at the bottom. */
+  function dismissDone(): void {
+    restored.value = null;
+  }
+
+  // The agent no longer busy: its refusal is no longer the reason.
+  watch(
+    () => opts.busyReason(),
+    (now) => {
+      if (now === null && errorKind.value === "busy") clearError();
+    },
+  );
 
   async function goBack(id: string): Promise<GoBackResult> {
     if (running.value) return "refused";
     const busy = opts.busyReason();
     if (busy) {
-      error.value = busy;
+      setError("busy", busy);
       return "refused";
     }
     const point = list.value.find((m) => m.id === id);
     const cwd = opts.cwd();
-    if (!point || cwd === null) return "failed";
+    if (!point || cwd === null) {
+      setError("action", tw("restore.gone"));
+      return "failed";
+    }
     running.value = true;
     try {
-      const e = entry(id);
-      await e.done;
+      // Fresh: the cached compare may predate the agent's last turn.
+      let fresh: SnapshotCompare | null = null;
+      try {
+        fresh = await api.compare(cwd, id);
+      } catch {
+        // The confirmation says it could not be read.
+      }
+      storeCompare(id, fresh);
       const ok = await confirm({
         title: confirmTitle(point),
-        message: restoreConfirmMessage(e.value.value),
+        message: restoreConfirmMessage(fresh),
         confirmLabel: tw("restore.goBack"),
         danger: true,
       });
       if (!ok) return "cancelled";
       const busyNow = opts.busyReason();
       if (busyNow) {
-        error.value = busyNow;
+        setError("busy", busyNow);
         return "refused";
       }
       const pre = await api.restore(cwd, id);
       undoTarget.value = pre;
       restored.value = point;
-      error.value = null;
+      clearError();
     } catch (e) {
-      error.value = tw("restore.failed", messageOf(e));
+      setError("action", tw("restore.failed", messageOf(e)));
       return "failed";
     } finally {
       running.value = false;
     }
-    await load(true);
+    await load();
     return "restored";
   }
 
@@ -173,7 +226,7 @@ export function useRestorePoints(opts: {
     if (!target || cwd === null || running.value) return;
     const busy = opts.busyReason();
     if (busy) {
-      error.value = busy;
+      setError("busy", busy);
       return;
     }
     running.value = true;
@@ -181,15 +234,18 @@ export function useRestorePoints(opts: {
       await api.restore(cwd, target.id);
       undoTarget.value = null;
       restored.value = null;
-      error.value = null;
+      clearError();
     } catch (e) {
-      error.value = tw("restore.undoFailed", messageOf(e));
+      setError("action", tw("restore.undoFailed", messageOf(e)));
       return;
     } finally {
       running.value = false;
     }
-    await load(false);
+    await load();
   }
 
-  return { sessions, loading, error, running, undoTarget, restored, compareOf, compareFailed, goBack, undo, refresh };
+  return {
+    sessions, loading, error, loadFailed, running, undoTarget, restored,
+    compareOf, compareFailed, goBack, undo, refresh, dismissDone,
+  };
 }

@@ -95,6 +95,7 @@ import { onPrChanged } from "./prPaneSignal";
 import { createPrSendToAgent, PR_SEND_PROVIDE_KEY } from "./usePrSendToAgent";
 import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
 import { createTurnCapture } from "./turnCapture";
+import { restoreBusyReason } from "./restorePoints";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
@@ -828,8 +829,8 @@ function onRailView(view: RailView): void {
  * Why the restore pane refuses to go back now: an agent tab of the task is
  * working or waiting for an answer. Read again on confirm by the pane.
  */
-function restoreBusyReason(path: string): string | null {
-  return tabsOf(path).some((tab) => tab.status === "working" || tab.status === "blocked") ? tw("restore.agentWorking") : null;
+function restoreBusyOf(path: string): string | null {
+  return restoreBusyReason(tabsOf(path));
 }
 const agentDisplayName = (a: string): string => AGENT_NAMES[a as TerminalTabType]?.() ?? a;
 /** The restore pane's way to the Time Machine setting (Settings → Git). */
@@ -1893,7 +1894,7 @@ async function backToClassic() {
         class="ws-tree-pane"
         :cwd="panePath"
         :enabled="settings.snapshotsEnabled"
-        :busy-reason="restoreBusyReason(panePath)"
+        :busy-reason="restoreBusyOf(panePath)"
         :agent-name="agentDisplayName"
         :on-captured="turnCapture.onCaptured"
         @close="closePane"
