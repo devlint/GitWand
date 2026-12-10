@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The desktop main-bundle budget is raised to 1,014 KB** (measured at 1,038,318 bytes): the workspace is a lazy chunk, but every main-chunk module it reuses adds an entry to the main chunk's export list.
 - Internal: the terminal panel's surface (tab strip, emulator, search) is one component shared by the classic panel and the workspace, the output of a tab with no surface mounted is buffered outside it, and the startup work both interfaces need (git binary, link handler, tooltip directive) runs before either is mounted.
 
+### Fixed
+
+- **Conflicts in a CRLF working tree are parsed again.** With `core.autocrlf=true` (the usual setting on Windows) Git writes the `=======` separator as `=======\r`, which the conflict parser did not recognize: every line after `<<<<<<<` was read as *ours*, so no conflict in such a file was auto-resolved, and a diff2 hunk could be proposed as a deletion. The separator now accepts the `\r`; the resolved file keeps its CRLF endings. The MCP server's residual-marker check (`gitwand_resolve_hunk_llm`) also sees a CRLF separator now.
+
 ### Security
 
 - **Patched Rust dependencies of the desktop app.** `libz-sys` 1.1.33 (the zlib that libgit2 uses to read git objects: heap buffer overflow, RUSTSEC-2026-0544, and a build script that leaked environment variables, RUSTSEC-2026-0418); `rustls-webpki` 0.103.17 (distrusted emSign intermediates were accepted on HTTPS connections, which carry update checks and launch telemetry); `url` 2.5.9 (with `form_urlencoded` 1.2.3), `cookie` 0.18.3, `tokio` 1.54.1, `crossbeam-epoch` 0.9.21, `event-listener` 5.4.2 and `rustix` 1.1.6; and two crates withdrawn from crates.io, `async-executor` and `clipboard-win`. `webpki-root-certs` 1.0.12 too, though it is not built into the app. Lockfile only, no code change, and no other crate moves.

@@ -69,7 +69,9 @@ export function withBaseAvailability(cs: ConfidenceScore, baseAvailability: numb
 /** Marqueurs de conflit Git standard */
 const MARKER_OURS = /^<{7}\s/;
 const MARKER_BASE = /^\|{7}\s/;
-const MARKER_SEPARATOR = /^={7}$/;
+// `\r?` : in a CRLF working tree (core.autocrlf=true) Git writes the
+// separator as `=======\r`; the other markers already accept it through `\s`.
+const MARKER_SEPARATOR = /^={7}\r?$/;
 const MARKER_THEIRS = /^>{7}\s/;
 
 /**
