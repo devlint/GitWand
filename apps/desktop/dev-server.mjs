@@ -10,7 +10,7 @@
 
 import { createServer } from "node:http";
 import { execSync, execFileSync, spawnSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
+import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSync, unlinkSync, realpathSync, renameSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, utimesSync, chmodSync, watch, openSync, fstatSync, readSync, closeSync, constants as fsConstants } from "node:fs";
 import { resolve, join, dirname, basename, sep, isAbsolute, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Socket } from "node:net";
@@ -3309,7 +3309,16 @@ function snapshotLiveTree(cwd, dir) {
   const tmpIndex = snapshotScratch(dir, "index");
   try {
     const realIndex = join(dir, "index");
-    if (existsSync(realIndex)) copyFileSync(realIndex, tmpIndex);
+    if (existsSync(realIndex)) {
+      copyFileSync(realIndex, tmpIndex);
+      // Keep the index's mtime: git's racy-entry check compares each entry's
+      // mtime with the index file's own. Node's copy stamps "now", so an
+      // entry rewritten in the same second with the same size (v1 -> v2)
+      // would read as clean and the edit would vanish from the tree. Rust's
+      // `fs::copy` keeps it on macOS (copyfile with COPYFILE_STAT).
+      const st = statSync(realIndex);
+      utimesSync(tmpIndex, st.atime, st.mtime);
+    }
     const opts = { cwd, encoding: "utf-8", maxBuffer: Infinity, env: { ...process.env, GIT_INDEX_FILE: tmpIndex } };
     execFileSync(GIT, ["add", "-A", "."], opts);
     return execFileSync(GIT, ["write-tree"], opts).trim();
@@ -11593,11 +11602,17 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/snapshot-capture-turn" && req.method === "POST") {
       const { cwd, worktree, session, label } = await readBody(req);
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
-      // The Tauri command refuses a payload it cannot deserialise; so does this.
+      // The Tauri command refuses a payload it cannot deserialise into
+      // `SnapshotWorktree` / `SnapshotSession`; so does this. Options may be
+      // null or absent; `startedAtMs` is a u64, `turn` a u32, `ptySession` an i64.
+      const isUint = (v, max) => Number.isSafeInteger(v) && v >= 0 && v <= max;
+      const optional = (v, ok) => v === undefined || v === null || ok(v);
       if (
         typeof worktree?.path !== "string" || typeof worktree?.name !== "string" ||
+        !optional(worktree?.branch, (v) => typeof v === "string") ||
         typeof session?.key !== "string" || typeof session?.agent !== "string" ||
-        !Number.isInteger(session?.startedAtMs) || !Number.isInteger(session?.turn) ||
+        !optional(session?.ptySession, (v) => Number.isSafeInteger(v)) ||
+        !isUint(session?.startedAtMs, Number.MAX_SAFE_INTEGER) || !isUint(session?.turn, 0xffffffff) ||
         typeof label !== "string"
       ) {
         return jsonResponse(req, res, { error: "Missing or invalid worktree, session or label" }, 400);

@@ -109,6 +109,8 @@ describe("parity: snapshot-compare", () => {
     captureTurn(cwd);
     const probe = runProbe("snapshot-compare", { cwd, id: "nope" });
     expect(probe.ok).toBe(false);
+    // Same text on both sides, so the two error paths stay in step.
+    expect(probe.error).toMatch(/snapshot nope not found/);
     const res = await dev.fetch(`/api/snapshot-compare?cwd=${encodeURIComponent(cwd)}&id=nope`);
     expect(res.ok).toBe(false);
     expect((await res.json()).error).toMatch(/snapshot nope not found/);

@@ -126,12 +126,32 @@ describe("dev-server restore points", { timeout: 60_000 }, () => {
   });
 
   it("caps a worktree at 50 turns after a capture, other kinds kept", async () => {
-    const { path } = repo();
+    const { path, g } = repo();
     writeFileSync(join(path, "a.txt"), "discarded\n");
-    const discard = (await post("/api/snapshot-create", { cwd: path, kind: "discard", label: "d" })).body as Meta;
-    for (let i = 0; i < 52; i++) {
-      writeFileSync(join(path, "a.txt"), `turn ${i}\n`);
-      expect((await turn(path, i + 1))!.reused).toBe(false);
+    const discard = (await post("/api/snapshot-create", { cwd: path, kind: "discard", label: "d" })).body as Meta & {
+      commit: string;
+      headSha: string;
+    };
+    // Seed turns 1–50 with plumbing (the shape `write_snapshot` writes: the
+    // discard's tree and meta commit, a turn's JSON as message), older than
+    // the two real captures below. 50 HTTP captures would take ~25 s.
+    const metaCommit = g("rev-parse", `${discard.commit}^2`);
+    for (let n = 1; n <= 50; n++) {
+      const timestampMs = 1_000 + n;
+      const meta = {
+        id: "", commit: "", kind: "agent-turn", label: `Claude Code turn ${n}`, timestampMs,
+        headSha: discard.headSha, headRef: "main", mergeHead: null,
+        worktree: { path, branch: "main", name: "main" },
+        session: { key: "tab-1", ptySession: 7, agent: "claude", startedAtMs: 1000, turn: n },
+      };
+      const commit = g("commit-tree", `${discard.commit}^{tree}`, "-p", discard.headSha, "-p", metaCommit, "-m", JSON.stringify(meta));
+      g("update-ref", `refs/gitwand/snapshots/${timestampMs}-${commit.slice(0, 8)}`, commit);
+    }
+    expect((await list(path)).filter((s) => s.kind === "agent-turn")).toHaveLength(50);
+
+    for (const n of [51, 52]) {
+      writeFileSync(join(path, "a.txt"), `turn ${n}\n`);
+      expect((await turn(path, n))!.reused).toBe(false);
     }
     const all = await list(path);
     const turns = all.filter((s) => s.kind === "agent-turn");
@@ -139,6 +159,34 @@ describe("dev-server restore points", { timeout: 60_000 }, () => {
     expect(turns[0].session?.turn).toBe(52);
     expect(turns[49].session?.turn).toBe(3);
     expect(all.some((s) => s.id === discard.id)).toBe(true);
+  });
+
+  it("refuses a session or worktree the Rust deserialiser would refuse", async () => {
+    const { path } = repo();
+    const worktree = { path, branch: "main", name: "main" };
+    const session = { key: "tab-1", ptySession: 7, agent: "claude", startedAtMs: 1000, turn: 1 };
+    const bad = [
+      { worktree: { ...worktree, branch: 3 }, session },
+      { worktree, session: { ...session, ptySession: 1.5 } },
+      { worktree, session: { ...session, ptySession: "7" } },
+      { worktree, session: { ...session, startedAtMs: -1 } },
+      { worktree, session: { ...session, startedAtMs: 1.5 } },
+      { worktree, session: { ...session, turn: -1 } },
+      { worktree, session: { ...session, turn: 2 ** 32 } },
+    ];
+    for (const b of bad) {
+      const r = await post("/api/snapshot-capture-turn", { cwd: path, label: "x", ...b });
+      expect(r.status, JSON.stringify(b)).toBe(400);
+    }
+    // Options may be null.
+    const ok = await post("/api/snapshot-capture-turn", {
+      cwd: path,
+      label: "x",
+      worktree: { ...worktree, branch: null },
+      session: { ...session, ptySession: null },
+    });
+    expect(ok.status).toBe(200);
+    expect(await list(path)).toHaveLength(1);
   });
 
   it("prune: maxCount ignores turns, turns capped per worktree, zero refused", async () => {
