@@ -307,14 +307,35 @@ struct CapturedState {
     info_blob: String,
 }
 
+/// Copy the index to a scratch path, keeping its modification and access
+/// times. `std::fs::copy` gives the copy a fresh mtime on Linux; git then
+/// stops treating an entry written in the same second as the index as racy,
+/// and an edit that kept the file's size and second-granular mtime is missed
+/// by `add -A` (the dev-server hit it about 1 run in 13).
+fn copy_index(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::copy(src, dst).map_err(|e| format!("failed to copy index: {}", e))?;
+    let meta = std::fs::metadata(src).map_err(|e| format!("failed to read index times: {}", e))?;
+    let mut times = std::fs::FileTimes::new();
+    if let Ok(m) = meta.modified() {
+        times = times.set_modified(m);
+    }
+    if let Ok(a) = meta.accessed() {
+        times = times.set_accessed(a);
+    }
+    std::fs::File::options()
+        .write(true)
+        .open(dst)
+        .and_then(|f| f.set_times(times))
+        .map_err(|e| format!("failed to keep the index times on its copy: {}", e))
+}
+
 /// The live worktree as a tree: a copy of the real index, then `add -A`, in a
 /// scratch index (the real index is never touched).
 fn live_worktree_tree(cwd: &str, dir: &Path) -> Result<String, String> {
     let tmp_index = scratch(dir, "index");
     let real_index = dir.join("index");
     if real_index.exists() {
-        std::fs::copy(&real_index, &tmp_index)
-            .map_err(|e| format!("failed to copy index: {}", e))?;
+        copy_index(&real_index, &tmp_index)?;
     }
     let tree = (|| -> Result<String, String> {
         run_with_index(cwd, &tmp_index, &["add", "-A", "."])?;
@@ -1810,6 +1831,32 @@ mod tests {
         let a = scratch(dir, "index");
         let b = scratch(dir, "index");
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn scratch_index_copy_keeps_the_source_mtime() {
+        // A fresh mtime on the copy makes git stop treating an entry edited
+        // in the same second as racy, and a same-size edit then vanishes
+        // from the snapshot tree. The copy must carry the source's times.
+        let repo = TempRepo::new();
+        commit_base(&repo);
+        let src = repo.path.join(".git").join("index");
+        let past = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&src)
+            .unwrap()
+            .set_times(
+                std::fs::FileTimes::new()
+                    .set_modified(past)
+                    .set_accessed(past),
+            )
+            .unwrap();
+        let dst = repo.path.join(".git").join("test-scratch-index");
+        copy_index(&src, &dst).unwrap();
+        let got = std::fs::metadata(&dst).unwrap().modified().unwrap();
+        let _ = std::fs::remove_file(&dst);
+        assert_eq!(got, past);
     }
 
     #[test]
