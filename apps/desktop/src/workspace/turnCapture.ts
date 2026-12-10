@@ -1,0 +1,259 @@
+/**
+ * v4 restore points: a snapshot of the task's worktree at the start of each
+ * agent turn, and one before an agent tab GitWand launches (turn 0).
+ *
+ * A turn starts when a tab whose agent is known goes to `working` from
+ * `yourTurn` or its first status, or from `idle` / `unknown` held 2 s or more
+ * (`isTurnStart`). Replayed statuses (after a reload) capture nothing. Each
+ * tab is one session: a generated key, the time it started and its turn
+ * count; a tab seen first with a PTY session already known (reattached after
+ * a reload) continues the latest turn of the worktree with that PTY session
+ * and agent. Captures of one worktree run one at a time. A capture the backend
+ * reused (nothing changed since the worktree's latest turn) does not count a
+ * turn; a failed one is silent. Labels are English, like other snapshot labels.
+ *
+ * Lazy: imported only by WorkspaceBody (the workspace chunk).
+ */
+import { onStatusChange, type StatusChange } from "../composables/useAgentStatus";
+import {
+  defaultTabTitle,
+  setBeforeAgentSpawn,
+  type AgentType,
+  type TerminalTab,
+} from "../composables/useTerminalSessions";
+import { snapshotCaptureTurn, snapshotList, type SnapshotSession } from "../utils/backend";
+import type { AgentStatus } from "../utils/agentStatus";
+import { samePath } from "./paths";
+
+/** How long `idle` or `unknown` must last for a change to `working` to be a new turn. */
+const QUIET_MS = 2000;
+
+/** Pure. Whether a change to `next` starts an agent turn, given the status it leaves. */
+export function isTurnStart(
+  prev: { status: AgentStatus; since: number; first: boolean },
+  next: AgentStatus,
+  now: number,
+): boolean {
+  if (next !== "working") return false;
+  if (prev.first) return true;
+  switch (prev.status) {
+    case "yourTurn":
+      return true;
+    case "idle":
+    case "unknown":
+      return now - prev.since >= QUIET_MS;
+    default:
+      // `blocked` (a permission answered), `working`, `exited`: the same turn, or none.
+      return false;
+  }
+}
+
+/** The hook this module installed last: a stop clears only its own. */
+let installedHook: ((scope: string, cwd: string, tab: TerminalTab) => Promise<void>) | null = null;
+
+export interface Worktree {
+  path: string;
+  branch: string | null;
+  name: string;
+}
+
+export interface TurnCaptureDeps {
+  enabled: () => boolean;
+  /** The task a terminal scope belongs to, as the snapshot's worktree; null when not a task. */
+  worktreeOf: (scope: string) => Worktree | null;
+  capture?: typeof snapshotCaptureTurn;
+  /** Reads the worktree's earlier turns, to continue a reattached tab's count. */
+  list?: typeof snapshotList;
+  now?: () => number;
+}
+
+export interface TurnCapture {
+  /** Called with the worktree's path after a capture that wrote a new snapshot. Returns the unsubscribe. */
+  onCaptured(cb: (worktreePath: string) => void): () => void;
+  /** Resolves once no capture is queued or running. */
+  whenIdle(): Promise<void>;
+  stop(): void;
+}
+
+interface TabState {
+  status: AgentStatus;
+  since: number;
+  first: boolean;
+  key: string;
+  startedAtMs: number;
+  /** The last turn counted (0 before the first). */
+  turn: number;
+  /** The listing was read (or needs no reading) for this tab. */
+  seeded: boolean;
+}
+
+function newKey(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** The agent a tab runs: the one seen, else its type when it is an agent tab. */
+function agentOf(tab: TerminalTab): AgentType | null {
+  if (tab.agentSeen) return tab.agentSeen;
+  return tab.type === "shell" || tab.type === "setup" ? null : tab.type;
+}
+
+export function createTurnCapture(deps: TurnCaptureDeps): TurnCapture {
+  const capture = deps.capture ?? snapshotCaptureTurn;
+  const list = deps.list ?? snapshotList;
+  const now = deps.now ?? (() => Date.now());
+  const tabs = new WeakMap<TerminalTab, TabState>();
+  /** The tail of each worktree's capture chain, by normalised path. */
+  const chains = new Map<string, Promise<void>>();
+  const running = new Set<Promise<void>>();
+  const listeners = new Set<(path: string) => void>();
+  let stopped = false;
+
+  function stateOf(tab: TerminalTab, status: AgentStatus): TabState {
+    let st = tabs.get(tab);
+    if (!st) {
+      st = {
+        status,
+        since: now(),
+        first: true,
+        key: newKey(),
+        startedAtMs: now(),
+        turn: 0,
+        // A tab first seen with its PTY session known may be a reattached one.
+        seeded: tab.sessionId < 0,
+      };
+      tabs.set(tab, st);
+    }
+    return st;
+  }
+
+  /** A reattached tab continues its session: the worktree's latest turn with the same PTY session and agent. */
+  async function seed(tab: TerminalTab, st: TabState, wt: Worktree, agent: AgentType): Promise<void> {
+    if (st.seeded) return;
+    st.seeded = true;
+    try {
+      const metas = await list(wt.path);
+      let best: { session: SnapshotSession; at: number } | null = null;
+      for (const m of metas) {
+        const s = m.session;
+        if (m.kind !== "agent-turn" || !s || !m.worktree || !samePath(m.worktree.path, wt.path)) continue;
+        if (s.ptySession !== tab.sessionId || s.agent !== agent) continue;
+        if (!best || m.timestampMs > best.at) best = { session: s, at: m.timestampMs };
+      }
+      if (best) {
+        st.key = best.session.key;
+        st.startedAtMs = best.session.startedAtMs;
+        st.turn = best.session.turn;
+      }
+    } catch {
+      // No listing: a new session key.
+    }
+  }
+
+  /** Queues `job` behind the worktree's running captures. */
+  function enqueue(wt: Worktree, job: () => Promise<void>): Promise<void> {
+    const id = wt.path.replace(/\\/g, "/").replace(/\/+$/, "");
+    const prev = chains.get(id) ?? Promise.resolve();
+    const next = prev.then(() => (stopped ? undefined : job())).catch(() => {});
+    chains.set(id, next);
+    running.add(next);
+    void next.finally(() => {
+      running.delete(next);
+      if (chains.get(id) === next) chains.delete(id);
+    });
+    return next;
+  }
+
+  function notify(path: string): void {
+    for (const cb of [...listeners]) {
+      try {
+        cb(path);
+      } catch (err) {
+        console.error("[turn-capture] listener failed", err);
+      }
+    }
+  }
+
+  /** Captures turn `st.turn + 1` (computed when the job runs); counts it unless reused or failed. */
+  function captureTurn(tab: TerminalTab, st: TabState, wt: Worktree, agent: AgentType): Promise<void> {
+    return enqueue(wt, async () => {
+      await seed(tab, st, wt, agent);
+      const turn = st.turn + 1;
+      const session: SnapshotSession = {
+        key: st.key,
+        ptySession: tab.sessionId >= 0 ? tab.sessionId : null,
+        agent,
+        startedAtMs: st.startedAtMs,
+        turn,
+      };
+      try {
+        const res = await capture(wt.path, wt, session, `${defaultTabTitle(agent)} turn ${turn}`);
+        if (res && !res.reused) {
+          st.turn = Math.max(st.turn, turn);
+          notify(wt.path);
+        }
+      } catch {
+        // Silent: a safety net never gets in the agent's way.
+      }
+    });
+  }
+
+  function onChange(c: StatusChange): void {
+    const t = now();
+    const st = stateOf(c.tab, c.prev);
+    const prev = { status: st.status, since: st.since, first: st.first };
+    st.status = c.tab.status;
+    st.since = t;
+    st.first = false;
+    if (c.replay || stopped || !deps.enabled()) return;
+    const agent = c.tab.agentSeen;
+    if (!agent || !isTurnStart(prev, c.tab.status, t)) return;
+    const wt = deps.worktreeOf(c.scope);
+    if (!wt) return;
+    void captureTurn(c.tab, st, wt, agent);
+  }
+
+  /** Turn 0: before an agent tab GitWand launches. useTerminalSessions waits at most 2 s for it. */
+  async function beforeSpawn(scope: string, _cwd: string, tab: TerminalTab): Promise<void> {
+    if (stopped || !deps.enabled()) return;
+    const agent = agentOf(tab);
+    const wt = deps.worktreeOf(scope);
+    if (!agent || !wt) return;
+    const st = stateOf(tab, tab.status);
+    st.seeded = true;
+    const session: SnapshotSession = { key: st.key, ptySession: null, agent, startedAtMs: st.startedAtMs, turn: 0 };
+    await enqueue(wt, async () => {
+      try {
+        const res = await capture(wt.path, wt, session, `${defaultTabTitle(agent)} before the session`);
+        if (res && !res.reused) notify(wt.path);
+      } catch {
+        // Silent, as above.
+      }
+    });
+  }
+
+  const offStatus = onStatusChange(onChange);
+  setBeforeAgentSpawn(beforeSpawn);
+  installedHook = beforeSpawn;
+
+  return {
+    onCaptured(cb) {
+      listeners.add(cb);
+      return () => void listeners.delete(cb);
+    },
+    async whenIdle() {
+      while (running.size > 0) await Promise.all([...running]);
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      offStatus();
+      if (installedHook === beforeSpawn) {
+        setBeforeAgentSpawn(null);
+        installedHook = null;
+      }
+      listeners.clear();
+    },
+  };
+}

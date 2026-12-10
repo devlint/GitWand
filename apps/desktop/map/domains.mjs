@@ -772,6 +772,8 @@ export const DOMAINS = {
       "workspace/usePrSendToAgent.ts",
       // The one send to the task's agent every sender calls: target, mode switch, paste, in-flight guard.
       "workspace/agentSend.ts",
+      // Restore points: the snapshot before each agent turn and before an agent tab's launch.
+      "workspace/turnCapture.ts",
       // The fixed English texts pasted to the agent: failing CI, secrets to remove, open the PR.
       "workspace/agentWorkText.ts",
       // Polls for a value that appears later (the terminal entry the send waits for).

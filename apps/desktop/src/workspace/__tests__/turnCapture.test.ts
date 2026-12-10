@@ -1,0 +1,323 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+let listener: ((c: any) => void) | null = null;
+vi.mock("../../composables/useAgentStatus", () => ({
+  onStatusChange: (cb: (c: any) => void) => {
+    listener = cb;
+    return () => {
+      listener = null;
+    };
+  },
+}));
+
+vi.mock("../../utils/backend", () => ({
+  terminalOpen: vi.fn(async () => 42),
+  terminalWrite: vi.fn(async () => {}),
+  terminalResize: vi.fn(async () => {}),
+  terminalClose: vi.fn(async () => {}),
+  terminalAttach: vi.fn(async () => {}),
+  snapshotCaptureTurn: vi.fn(async () => null),
+  snapshotList: vi.fn(async () => []),
+}));
+
+import { reactive } from "vue";
+import { isTurnStart, createTurnCapture } from "../turnCapture";
+import { useTerminalSessions, __resetForTests, type TerminalTab } from "../../composables/useTerminalSessions";
+import type { SnapshotMeta, SnapshotSession, TurnCapture } from "../../utils/backend";
+
+const WT: { path: string; branch: string | null; name: string } = { path: "/repo/wt", branch: "task/x", name: "Task X" };
+
+interface Call {
+  cwd: string;
+  worktree: typeof WT;
+  session: SnapshotSession;
+  label: string;
+}
+
+let seq = 0;
+function metaFor(session: SnapshotSession, label: string): SnapshotMeta {
+  seq++;
+  return {
+    id: `${1000 + seq}-abc`,
+    commit: "c".repeat(40),
+    kind: "agent-turn",
+    label,
+    timestampMs: 1000 + seq,
+    headSha: "h".repeat(40),
+    headRef: "task/x",
+    session,
+    worktree: WT,
+  } as unknown as SnapshotMeta;
+}
+
+/** A fake capture recording calls; `gate` holds each call until released. */
+function fakeCapture(opts: { reused?: () => boolean; delayMs?: number } = {}) {
+  const calls: Call[] = [];
+  const log: string[] = [];
+  const capture = vi.fn(async (cwd: string, worktree: typeof WT, session: SnapshotSession, label: string): Promise<TurnCapture | null> => {
+    calls.push({ cwd, worktree, session: { ...session }, label });
+    log.push(`start ${session.turn}`);
+    if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+    else await Promise.resolve();
+    log.push(`end ${session.turn}`);
+    return { meta: metaFor(session, label), reused: opts.reused?.() ?? false };
+  });
+  return { calls, log, capture };
+}
+
+function tab(over: Partial<TerminalTab> = {}): TerminalTab {
+  return reactive({
+    id: 1,
+    sessionId: 7,
+    title: "Claude Code",
+    titleManual: false,
+    alive: true,
+    exitCode: null,
+    type: "claude",
+    hasUnread: false,
+    cwd: WT.path,
+    readOnly: false,
+    status: "unknown",
+    statusSource: null,
+    statusSince: 0,
+    agentSeen: "claude",
+    hooked: false,
+    ...over,
+  }) as TerminalTab;
+}
+
+/** Emits a status change the way useAgentStatus does (the tab already carries the new status). */
+function change(t: TerminalTab, next: TerminalTab["status"], extra: Record<string, unknown> = {}, scope = WT.path) {
+  const prev = t.status;
+  t.status = next;
+  t.statusSince = Date.now();
+  listener?.({ scope, tab: t, prev, event: null, source: "hook", ...extra });
+}
+
+describe("isTurnStart", () => {
+  const at = (status: any, since: number, first = false) => ({ status, since, first });
+  it("yourTurn → working starts a turn", () => {
+    expect(isTurnStart(at("yourTurn", 0), "working", 10)).toBe(true);
+  });
+  it("the first status, unknown → working, starts a turn", () => {
+    expect(isTurnStart(at("unknown", 0, true), "working", 10)).toBe(true);
+  });
+  it("idle must last 2 s", () => {
+    expect(isTurnStart(at("idle", 1000), "working", 2999)).toBe(false);
+    expect(isTurnStart(at("idle", 1000), "working", 3000)).toBe(true);
+  });
+  it("unknown (not first) held 3 s starts a turn", () => {
+    expect(isTurnStart(at("unknown", 0), "working", 3000)).toBe(true);
+  });
+  it("blocked → working and working → working do not", () => {
+    expect(isTurnStart(at("blocked", 0), "working", 100_000)).toBe(false);
+    expect(isTurnStart(at("working", 0), "working", 100_000)).toBe(false);
+  });
+  it("only a change to working counts", () => {
+    expect(isTurnStart(at("yourTurn", 0), "idle", 100_000)).toBe(false);
+  });
+});
+
+describe("createTurnCapture", () => {
+  let stops: Array<() => void> = [];
+  const make = (deps: Partial<Parameters<typeof createTurnCapture>[0]> = {}) => {
+    const tc = createTurnCapture({
+      enabled: () => true,
+      worktreeOf: (scope) => (scope === WT.path ? WT : null),
+      list: async () => [],
+      ...deps,
+    });
+    stops.push(() => tc.stop());
+    return tc;
+  };
+
+  beforeEach(() => {
+    __resetForTests();
+    listener = null;
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+  });
+  afterEach(() => {
+    for (const s of stops) s();
+    stops = [];
+    vi.useRealTimers();
+  });
+
+  it("a replayed status change captures nothing", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    const t = tab();
+    change(t, "working", { replay: true });
+    await tc.whenIdle();
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("a plain shell captures nothing", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    const t = tab({ type: "shell", agentSeen: null });
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("three turns of one tab count 1, 2, 3 under one key, with the tab's PTY session", async () => {
+    const f = fakeCapture();
+    const seen: string[] = [];
+    const tc = make({ capture: f.capture });
+    tc.onCaptured((p) => seen.push(p));
+    const t = tab();
+    for (let i = 0; i < 3; i++) {
+      change(t, "working");
+      await tc.whenIdle();
+      change(t, "yourTurn");
+    }
+    expect(f.calls.map((c) => c.session.turn)).toEqual([1, 2, 3]);
+    expect(new Set(f.calls.map((c) => c.session.key)).size).toBe(1);
+    expect(f.calls.every((c) => c.session.ptySession === 7 && c.session.agent === "claude")).toBe(true);
+    expect(f.calls.map((c) => c.label)).toEqual(["Claude Code turn 1", "Claude Code turn 2", "Claude Code turn 3"]);
+    expect(f.calls[0].cwd).toBe(WT.path);
+    expect(f.calls[0].worktree).toEqual(WT);
+    expect(seen).toEqual([WT.path, WT.path, WT.path]);
+  });
+
+  it("the pre-spawn hook captures turn 0, then the first turn is 1 under the same key", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    const s = useTerminalSessions();
+    const t = await s.openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].session).toMatchObject({ turn: 0, ptySession: null, agent: "claude" });
+    expect(f.calls[0].label).toBe("Claude Code before the session");
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls[1].session).toMatchObject({ turn: 1, ptySession: 42 });
+    expect(f.calls[1].session.key).toBe(f.calls[0].session.key);
+    expect(f.calls[1].session.startedAtMs).toBe(f.calls[0].session.startedAtMs);
+  });
+
+  it("a hook capture slower than 2 s does not hold the launch past 2 s", async () => {
+    const f = fakeCapture({ delayMs: 5000 });
+    const tc = make({ capture: f.capture });
+    const s = useTerminalSessions();
+    let opened: TerminalTab | null = null;
+    void s.openTab(WT.path, WT.path, () => {}, { type: "claude" }).then((t) => (opened = t));
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(opened).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(opened).not.toBeNull();
+    // The capture goes on on its own; the next turn is still 1.
+    change(opened!, "working");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await tc.whenIdle();
+    expect(f.calls.map((c) => c.session.turn)).toEqual([0, 1]);
+  });
+
+  it("a shell tab gets no pre-spawn capture", async () => {
+    const f = fakeCapture();
+    make({ capture: f.capture });
+    await useTerminalSessions().openTab(WT.path, WT.path, () => {});
+    await useTerminalSessions().openTab(WT.path, WT.path, () => {}, { type: "setup" });
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("two tabs of one worktree turning to working in one tick capture one at a time", async () => {
+    const f = fakeCapture({ delayMs: 100 });
+    const tc = make({ capture: f.capture });
+    const a = tab({ id: 1, sessionId: 7 });
+    const b = tab({ id: 2, sessionId: 8 });
+    change(a, "working");
+    change(b, "working");
+    await vi.advanceTimersByTimeAsync(1000);
+    await tc.whenIdle();
+    expect(f.log).toEqual(["start 1", "end 1", "start 1", "end 1"]);
+    expect(f.calls[0].session.key).not.toBe(f.calls[1].session.key);
+  });
+
+  it("a reattached tab continues its session's count from the listing", async () => {
+    const f = fakeCapture();
+    const first = make({ capture: f.capture });
+    const t = tab();
+    change(t, "working");
+    await first.whenIdle();
+    change(t, "yourTurn");
+    change(t, "working");
+    await first.whenIdle();
+    first.stop();
+    const key = f.calls[0].session.key;
+    const history = f.calls.map((c) => metaFor(c.session, c.label));
+    const list = vi.fn(async () => history);
+    const second = make({ capture: f.capture, list });
+    // After a reload: a new tab object for the same PTY session.
+    const again = tab({ id: 99, sessionId: 7 });
+    change(again, "working");
+    await second.whenIdle();
+    expect(list).toHaveBeenCalledWith(WT.path);
+    expect(f.calls[2].session).toMatchObject({ key, turn: 3, ptySession: 7 });
+  });
+
+  it("a tab whose session is not in the listing starts a new key", async () => {
+    const f = fakeCapture();
+    const other = metaFor({ key: "old", ptySession: 7, agent: "codex", startedAtMs: 1, turn: 4 }, "Codex turn 4");
+    const tc = make({ capture: f.capture, list: async () => [other] });
+    change(tab(), "working");
+    await tc.whenIdle();
+    expect(f.calls[0].session.turn).toBe(1);
+    expect(f.calls[0].session.key).not.toBe("old");
+  });
+
+  it("disabled: no capture, and the pre-spawn hook returns at once", async () => {
+    const f = fakeCapture({ delayMs: 5000 });
+    const tc = make({ capture: f.capture, enabled: () => false });
+    change(tab(), "working");
+    await tc.whenIdle();
+    let opened = false;
+    void useTerminalSessions().openTab(WT.path, WT.path, () => {}, { type: "claude" }).then(() => (opened = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(opened).toBe(true);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it("a reused result does not advance the turn counter", async () => {
+    let reuse = true;
+    const f = fakeCapture({ reused: () => reuse });
+    const seen: string[] = [];
+    const tc = make({ capture: f.capture });
+    tc.onCaptured((p) => seen.push(p));
+    const t = tab();
+    change(t, "working");
+    await tc.whenIdle();
+    change(t, "yourTurn");
+    reuse = false;
+    change(t, "working");
+    await tc.whenIdle();
+    expect(f.calls.map((c) => c.session.turn)).toEqual([1, 1]);
+    expect(seen).toEqual([WT.path]);
+  });
+
+  it("a failed capture is silent and does not advance the counter", async () => {
+    let fail = true;
+    const capture = vi.fn(async (_c: string, _w: typeof WT, session: SnapshotSession, label: string) => {
+      if (fail) throw new Error("boom");
+      return { meta: metaFor(session, label), reused: false };
+    });
+    const tc = make({ capture });
+    const t = tab();
+    change(t, "working");
+    await tc.whenIdle();
+    change(t, "yourTurn");
+    fail = false;
+    change(t, "working");
+    await tc.whenIdle();
+    expect(capture.mock.calls.map((c) => c[2].turn)).toEqual([1, 1]);
+  });
+
+  it("after stop, nothing is captured and the hook is gone", async () => {
+    const f = fakeCapture();
+    const tc = make({ capture: f.capture });
+    tc.stop();
+    change(tab(), "working");
+    await useTerminalSessions().openTab(WT.path, WT.path, () => {}, { type: "claude" });
+    expect(f.calls).toHaveLength(0);
+  });
+});

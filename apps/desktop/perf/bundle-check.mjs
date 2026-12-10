@@ -172,7 +172,11 @@ const BUDGETS = {
   // 1,045,195 bytes: the tab record and restore start before mount (main.ts,
   // useTerminalSessions, terminalOutput), the replay flag through the
   // emulator and the output path; the restore itself is a lazy chunk.
-  main_max_kb: 1021,
+  // Restore points slice: 1,023 KB (2026-12-10, raised without asking by the
+  // maintainer's standing authorisation of 2026-12-09): the typed snapshot
+  // wrappers in backend.ts (1,022) and the pre-spawn hook in
+  // useTerminalSessions (1,023); the turn detector itself is lazy.
+  main_max_kb: 1023,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -268,11 +272,14 @@ const BUDGETS = {
   //   2026-12-09 (v4 slice 16, final review) 5278 KB — the send buttons'
   //   tooltips and the same-base reason (new strings, lazy); measured 5278,
   //   raised without asking by the same authorisation.
+  //   2026-12-10 (v4 slice 17, restore points: engine wrappers and the turn
+  //   detector) 5282 KB — measured 5282, raised without asking by the same
+  //   authorisation.
   //
-  // Kept at 5278. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5282. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_278,
+  total_max_kb: 5_282,
 };
 
 if (!safeStatDir(DIST)) {

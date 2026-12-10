@@ -158,6 +158,39 @@ function saveRecord(): void {
   });
 }
 
+// Called before an agent tab GitWand launches is spawned (v4 restore points:
+// the capture before the session). Set by the workspace; the snapshot code
+// stays out of this module.
+type BeforeAgentSpawn = (scope: string, cwd: string, tab: TerminalTab) => Promise<void>;
+let beforeAgentSpawn: BeforeAgentSpawn | null = null;
+/** How long a launch waits for the pre-spawn hook; past that it goes on, the hook finishing on its own. */
+const BEFORE_SPAWN_MAX_MS = 2000;
+
+export function setBeforeAgentSpawn(hook: BeforeAgentSpawn | null): void {
+  beforeAgentSpawn = hook;
+}
+
+/**
+ * The pre-spawn hook's wait for an agent tab, at most 2 s, never rejecting;
+ * null when there is nothing to wait for (no hook, or a shell / setup tab):
+ * the spawn then starts in the same tick, as before.
+ */
+function beforeSpawnWait(scope: string, cwd: string, tab: TerminalTab): Promise<void> | null {
+  const hook = beforeAgentSpawn;
+  if (!hook || tab.type === "shell" || tab.type === "setup") return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let run: Promise<void>;
+  try {
+    run = hook(scope, cwd, tab).catch(() => {});
+  } catch {
+    // A hook that throws synchronously does not stop the launch.
+    return null;
+  }
+  return Promise.race([run, new Promise<void>((resolve) => (timer = setTimeout(resolve, BEFORE_SPAWN_MAX_MS)))]).finally(
+    () => clearTimeout(timer),
+  );
+}
+
 /** Records the agent first seen running in `tab` (a shell where one was started). */
 export function markAgentSeen(tab: TerminalTab, agent: AgentType | null): void {
   if (tab.agentSeen !== null || agent === null) return;
@@ -249,6 +282,7 @@ export function __resetForTests(): void {
   unclaimed.value = [];
   recordQueued = false;
   waiting.clear();
+  beforeAgentSpawn = null;
 }
 
 export function useTerminalSessions() {
@@ -314,7 +348,8 @@ export function useTerminalSessions() {
     // Taille initiale standard ; le panel re-fit au mount.
     // Route output by stable tab.id so chunks arriving before terminalOpen
     // resolves (and before sessionId is assigned) are never dropped.
-    const done = spawnInto(tab, list, scope, cwd, onChunk, opts);
+    const wait = beforeSpawnWait(scope, cwd, tab);
+    const done = wait ? wait.then(() => spawnInto(tab, list, scope, cwd, onChunk, opts)) : spawnInto(tab, list, scope, cwd, onChunk, opts);
     opening.set(tab.id, done);
     try {
       await done;

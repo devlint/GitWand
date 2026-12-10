@@ -94,6 +94,7 @@ import { usePrPaneRepo } from "./usePrPaneRepo";
 import { onPrChanged } from "./prPaneSignal";
 import { createPrSendToAgent, PR_SEND_PROVIDE_KEY } from "./usePrSendToAgent";
 import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
+import { createTurnCapture } from "./turnCapture";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
@@ -753,6 +754,15 @@ const agentSend = createAgentSend({
   surface: (path) => surfaces.get(path),
 });
 provide(AGENT_SEND_KEY, agentSend.api);
+// Restore points: a snapshot of the task's worktree before each agent turn,
+// and before an agent tab the workspace launches. Off with Time Machine.
+const turnCapture = createTurnCapture({
+  enabled: () => settings.value.snapshotsEnabled,
+  worktreeOf: (scope) => {
+    const task = taskAt(scope);
+    return task ? { path: task.path, branch: task.branch || null, name: taskTitle(task) } : null;
+  },
+});
 const prSend = createPrSendToAgent({
   send: agentSend.api,
   path: () => prShownPath.value,
@@ -966,6 +976,7 @@ onBeforeUnmount(() => {
   offPrChanged();
   prSend.stop();
   agentSend.stop();
+  turnCapture.stop();
   stopPrStanding();
   prRepo.show(null);
   repoWatcher.setFolderPath(null);
