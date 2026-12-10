@@ -12,7 +12,7 @@
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
@@ -94,6 +94,44 @@ describe("parity: snapshot-restore", () => {
     const state = repoState(rustRepo);
     expect(state.status).toContain("a.txt");
     expect(state.status).toContain("d.txt");
+  });
+
+  it("both sides remove the untracked files the snapshot does not have, ignored ones kept", async () => {
+    const repos = [fixtureDirty(), fixtureDirty()];
+    for (const cwd of repos) writeFileSync(join(cwd, ".git", "info", "exclude"), "*.log\n");
+    const rustSnap = runProbe("snapshot-create", { cwd: repos[0], kind: "manual", label: "before" });
+    expect(rustSnap.ok, `probe error: ${rustSnap.error}`).toBe(true);
+    const nodeCreate = await dev.fetch("/api/snapshot-create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], kind: "manual", label: "before" }),
+    });
+    expect(nodeCreate.ok).toBe(true);
+    const nodeSnap = await nodeCreate.json();
+
+    for (const cwd of repos) {
+      writeFileSync(join(cwd, "after.txt"), "after\n");
+      mkdirSync(join(cwd, "made-later"), { recursive: true });
+      writeFileSync(join(cwd, "made-later", "deep.txt"), "after\n");
+      writeFileSync(join(cwd, "build.log"), "ignored\n");
+    }
+
+    const rustRestore = runProbe("snapshot-restore", { cwd: repos[0], id: rustSnap.value.id });
+    expect(rustRestore.ok, `probe error: ${rustRestore.error}`).toBe(true);
+    const nodeRestore = await dev.fetch("/api/snapshot-restore", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], id: nodeSnap.id }),
+    });
+    expect(nodeRestore.ok).toBe(true);
+
+    expect(repoState(repos[0])).toEqual(repoState(repos[1]));
+    for (const cwd of repos) {
+      expect(existsSync(join(cwd, "after.txt"))).toBe(false);
+      expect(existsSync(join(cwd, "made-later"))).toBe(false);
+      expect(existsSync(join(cwd, "build.log"))).toBe(true);
+      expect(existsSync(join(cwd, "d.txt"))).toBe(true);
+    }
   });
 
   it("both sides refuse to move a branch checked out in another worktree, and write nothing", async () => {

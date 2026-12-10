@@ -3446,6 +3446,9 @@ function applySnapshotState(cwd, target) {
   const g = (args, opts = {}) =>
     execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
   g(["read-tree", "-u", "--reset", `${target.commit}^{tree}`]);
+  // Step 2b of snapshot.rs: untracked files the snapshot lacks go away
+  // (ignored files and nested repositories stay; `pre-restore` keeps them).
+  g(["clean", "-f", "-d", "-q"]);
 
   // Staged into a scratch index and moved into place only on success — see
   // the step 3 comment in snapshot.rs. Emptying the live index first would

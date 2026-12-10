@@ -1013,6 +1013,18 @@ pub(crate) fn apply_snapshot_state(cwd: &str, target: &SnapshotMeta) -> Result<(
         ],
     )?;
 
+    // ── 2b. Files the snapshot does not have. `read-tree -u` only rewrites
+    //    paths it knows, so an untracked file created after the snapshot
+    //    would survive the restore, while the confirmation (built from
+    //    `compare_snapshot`, which counts it) says it goes away. The index
+    //    now IS the snapshot's tree, so every non-ignored untracked file is
+    //    one the snapshot lacks: `clean` without `-x` removes exactly those
+    //    (ignored files are never in a snapshot, so they stay), and without
+    //    `-ff` it leaves nested repositories alone. Nothing is lost: the
+    //    caller captured them in its `pre-restore` snapshot, which the undo
+    //    restores.
+    run(cwd, &["clean", "-f", "-d", "-q"])?;
+
     // ── 3. Exact index, including conflict stages 1/2/3.
     //
     //    Built in a SCRATCH index and moved into place only once
@@ -1420,6 +1432,50 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(repo.path.join("k.txt")).unwrap(),
             "keep\n"
+        );
+    }
+
+    #[test]
+    fn restore_removes_untracked_files_the_snapshot_does_not_have() {
+        let repo = TempRepo::new();
+        repo.write(".gitignore", "*.log\n");
+        repo.write("a.txt", "v1\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.write("kept.txt", "in the snapshot\n");
+
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+
+        // After the snapshot: new untracked files (one in a new folder), and
+        // an ignored one, which no snapshot ever holds.
+        repo.write("new.txt", "after\n");
+        repo.write("dir/deep.txt", "after\n");
+        repo.write("build.log", "ignored\n");
+
+        let redo = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+
+        assert!(!repo.path.join("new.txt").exists());
+        assert!(!repo.path.join("dir").exists());
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("kept.txt")).unwrap(),
+            "in the snapshot\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("build.log")).unwrap(),
+            "ignored\n"
+        );
+
+        // The undo brings them back.
+        restore_snapshot_inner(repo.cwd(), &redo.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("new.txt")).unwrap(),
+            "after\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("dir/deep.txt")).unwrap(),
+            "after\n"
         );
     }
 
