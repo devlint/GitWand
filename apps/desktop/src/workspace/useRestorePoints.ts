@@ -2,9 +2,11 @@
  * v4 restore points: the restore pane's state for one task's worktree.
  *
  * - `sessions`: its agent-turn snapshots, grouped (`groupRestorePoints`).
- * - `compareOf(id)`: what going back to a point would undo, read on first
- *   ask (the rows rendered) and cached by id until the next `refresh`. The
- *   confirmation uses the same value.
+ * - `compareOf(id)`: what going back to a point would undo. Each listing
+ *   reads them for every row shown in ONE `snapshot_compare_many` call (the
+ *   backend builds the live tree once), never one call per row: up to 50
+ *   rows, each a full `add -A` under the read guard, would queue the next
+ *   turn capture (write guard) behind them. Kept until the next listing.
  * - `goBack(id)`: refused while `busyReason()` says an agent of the task is
  *   working or waiting (checked at the click and again once the confirmation
  *   is answered), then `snapshot_restore`, whose `pre-restore` becomes
@@ -13,6 +15,12 @@
  *   agent's last turn) and caches what it read.
  * - `restored`: the point just restored, for the "Restored to…" line; it
  *   stays until the next restore, the undo or `dismissDone()`.
+ * - `undoTarget` and `restored` outlive the pane: they are kept by worktree
+ *   (module-level `memory`), so closing the restore view and opening it again
+ *   still offers the undo.
+ * - A restore that fails after its `pre-restore` was written (HEAD moved,
+ *   then the index could not be written) still offers that `pre-restore` as
+ *   the undo, the error line staying.
  * - A refusal's reason (an agent busy) leaves the error line once
  *   `busyReason()` is null again.
  *
@@ -21,18 +29,33 @@
 import { computed, getCurrentInstance, inject, ref, shallowRef, watch, type Ref } from "vue";
 import {
   snapshotCompare,
+  snapshotCompareMany,
   snapshotList,
   snapshotRestore,
   type SnapshotCompare,
   type SnapshotMeta,
 } from "../utils/backend";
 import { tw } from "../utils/workspaceStrings";
+import { pathKey } from "./paths";
 import { confirmTitle, groupRestorePoints, restoreConfirmMessage, type RestoreSession } from "./restorePoints";
 
 export interface RestorePointsApi {
   list: typeof snapshotList;
   compare: typeof snapshotCompare;
+  compareMany: typeof snapshotCompareMany;
   restore: typeof snapshotRestore;
+}
+
+/** What the last restore of a worktree left to undo, by `pathKey`: survives the pane's unmount. */
+interface Remembered {
+  undoTarget: SnapshotMeta | null;
+  restored: SnapshotMeta | null;
+}
+const memory = new Map<string, Remembered>();
+
+/** Reset module-level state. Used in tests only. */
+export function __resetRestoreMemoryForTests(): void {
+  memory.clear();
 }
 
 export type AskConfirm = (o: { title: string; message: string; confirmLabel?: string; danger?: boolean }) => Promise<boolean>;
@@ -51,7 +74,12 @@ export function useRestorePoints(opts: {
   /** Tests: the confirmation (default: the workspace's dialog, "askConfirm"; none answers no). */
   confirm?: AskConfirm;
 }) {
-  const api: RestorePointsApi = opts.api ?? { list: snapshotList, compare: snapshotCompare, restore: snapshotRestore };
+  const api: RestorePointsApi = opts.api ?? {
+    list: snapshotList,
+    compare: snapshotCompare,
+    compareMany: snapshotCompareMany,
+    restore: snapshotRestore,
+  };
   const injected = getCurrentInstance() ? inject<AskConfirm | null>("askConfirm", null) : null;
   const injectedBusy = getCurrentInstance() ? inject<(() => boolean) | null>("askConfirmBusy", null) : null;
   const confirm: AskConfirm =
@@ -77,9 +105,19 @@ export function useRestorePoints(opts: {
   const loadFailed = computed(() => errorKind.value === "load");
   /** A restore or an undo is running. */
   const running = ref(false);
-  const undoTarget = shallowRef<SnapshotMeta | null>(null);
-  const restored = shallowRef<SnapshotMeta | null>(null);
-  /** Compares by id; replaced (not cleared) on refresh, so a stale read lands in the old map. */
+  const startCwd = opts.cwd();
+  const kept = startCwd === null ? undefined : memory.get(pathKey(startCwd));
+  const undoTarget = shallowRef<SnapshotMeta | null>(kept?.undoTarget ?? null);
+  const restored = shallowRef<SnapshotMeta | null>(kept?.restored ?? null);
+  /** Sets the undo and the done line, and keeps them for the worktree beyond this pane. */
+  function setUndo(cwd: string | null, target: SnapshotMeta | null, point: SnapshotMeta | null): void {
+    undoTarget.value = target;
+    restored.value = point;
+    if (cwd === null) return;
+    if (target === null && point === null) memory.delete(pathKey(cwd));
+    else memory.set(pathKey(cwd), { undoTarget: target, restored: point });
+  }
+  /** Compares by id; replaced by each listing, so a stale read lands in the old map. */
   /** `settled`: a newer read (the confirmation's) was stored; the first read, if later, is dropped. */
   type CompareEntry = { value: Ref<SnapshotCompare | null>; failed: Ref<boolean>; settled: boolean };
   const compares = shallowRef(new Map<string, CompareEntry>());
@@ -90,26 +128,46 @@ export function useRestorePoints(opts: {
     return cwd === null ? [] : groupRestorePoints(list.value, cwd);
   });
 
+  function newEntry(): CompareEntry {
+    return { value: shallowRef<SnapshotCompare | null>(null), failed: ref(false), settled: false };
+  }
+
+  /** A row's entry; every listed row has one (`show`), filled by the listing's batch. */
   function entry(id: string): CompareEntry {
     const map = compares.value;
     let e = map.get(id);
     if (!e) {
-      const made: CompareEntry = { value: shallowRef<SnapshotCompare | null>(null), failed: ref(false), settled: false };
-      const cwd = opts.cwd();
-      if (cwd !== null) {
-        api.compare(cwd, id).then(
-          (c) => {
-            if (!made.settled) made.value.value = c;
-          },
-          () => {
-            if (!made.settled) made.failed.value = true;
-          },
-        );
-      }
-      e = made;
+      e = newEntry();
       map.set(id, e);
     }
     return e;
+  }
+
+  /**
+   * Shows listing `l`: new compare entries for its rows, all read in one
+   * batch. A read the confirmation stored meanwhile (`settled`) wins.
+   */
+  function show(l: SnapshotMeta[], cwd: string): void {
+    list.value = l;
+    const map = new Map<string, CompareEntry>();
+    const ids = groupRestorePoints(l, cwd).flatMap((s) => s.points.map((p) => p.id));
+    for (const id of ids) map.set(id, newEntry());
+    compares.value = map;
+    if (ids.length === 0) return;
+    api.compareMany(cwd, ids).then(
+      (entries) => {
+        const byId = new Map(entries.map((x) => [x.id, x]));
+        for (const [id, e] of map) {
+          if (e.settled) continue;
+          const got = byId.get(id)?.compare ?? null;
+          if (got) e.value.value = got;
+          else e.failed.value = true;
+        }
+      },
+      () => {
+        for (const e of map.values()) if (!e.settled) e.failed.value = true;
+      },
+    );
   }
 
   /** Puts a compare read outside `entry` (the confirmation's) in the cache. */
@@ -135,20 +193,20 @@ export function useRestorePoints(opts: {
     return entry(id).failed.value;
   }
 
-  /** Reads the list again; compares are read again when next asked. */
+  /** Reads the list again, and the compares of its rows (one batch). */
   async function load(): Promise<void> {
     const cwd = opts.cwd();
     const gen = ++generation;
-    compares.value = new Map();
     if (cwd === null) {
       list.value = [];
+      compares.value = new Map();
       return;
     }
     loading.value = true;
     try {
       const l = await api.list(cwd);
       if (gen !== generation) return;
-      list.value = l;
+      show(l, cwd);
       // A listing read: its own failure is over, and a point found gone is no longer listed.
       if (errorKind.value === "load" || errorKind.value === "gone") clearError();
     } catch (e) {
@@ -169,7 +227,29 @@ export function useRestorePoints(opts: {
 
   /** The "Restored to…" line closed; the undo stays at the bottom. */
   function dismissDone(): void {
-    restored.value = null;
+    setUndo(opts.cwd(), undoTarget.value, null);
+  }
+
+  /**
+   * After a failed restore of `id` begun at `since`: the `pre-restore` it
+   * wrote (its label names `id`, it is not older than the click), newest
+   * first; offered as the undo. Its listing is shown too: the restore may
+   * have moved HEAD, so the compares are read again.
+   */
+  async function offerPartialUndo(cwd: string, id: string, since: number): Promise<void> {
+    const gen = ++generation;
+    let l: SnapshotMeta[];
+    try {
+      l = await api.list(cwd);
+    } catch {
+      return;
+    }
+    const label = `before restoring ${id}`;
+    const pre = l
+      .filter((m) => m.kind === "pre-restore" && m.label === label && m.timestampMs >= since)
+      .sort((a, b) => b.timestampMs - a.timestampMs)[0];
+    if (pre) setUndo(cwd, pre, null);
+    if (gen === generation) show(l, cwd);
   }
 
   // The agent no longer busy: its refusal is no longer the reason.
@@ -194,6 +274,8 @@ export function useRestorePoints(opts: {
       return "failed";
     }
     running.value = true;
+    const clickedAt = Date.now();
+    let restoring = false;
     try {
       // Fresh: the cached compare may predate the agent's last turn.
       let fresh: SnapshotCompare | null = null;
@@ -215,12 +297,15 @@ export function useRestorePoints(opts: {
         setError("busy", busyNow);
         return "refused";
       }
+      restoring = true;
       const pre = await api.restore(cwd, id);
-      undoTarget.value = pre;
-      restored.value = point;
+      setUndo(cwd, pre, point);
       clearError();
     } catch (e) {
       setError("action", tw("restore.failed", messageOf(e)));
+      // A restore refused before writing (another worktree's branch) left no
+      // pre-restore; one that failed halfway did, and it is the way back.
+      if (restoring) await offerPartialUndo(cwd, id, clickedAt);
       return "failed";
     } finally {
       running.value = false;
@@ -242,8 +327,7 @@ export function useRestorePoints(opts: {
     running.value = true;
     try {
       await api.restore(cwd, target.id);
-      undoTarget.value = null;
-      restored.value = null;
+      setUndo(cwd, null, null);
       clearError();
     } catch (e) {
       setError("action", tw("restore.undoFailed", messageOf(e)));

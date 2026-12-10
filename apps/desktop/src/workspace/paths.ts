@@ -21,6 +21,15 @@ export function samePath(a: string, b: string): boolean {
 }
 
 /**
+ * A map key for a path: two paths get the same key exactly when `samePath`
+ * holds (a path with a drive letter is lowercased; one without cannot equal it).
+ */
+export function pathKey(p: string): string {
+  const x = normalise(p);
+  return DRIVE.test(x) ? x.toLowerCase() : x;
+}
+
+/**
  * `rel` (always written with `/`, as git prints it) under `base`, in `base`'s
  * own spelling: a Windows task path (`C:\\Users\\x\\repo`) gets backslashes.
  */

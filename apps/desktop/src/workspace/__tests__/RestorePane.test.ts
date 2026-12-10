@@ -11,6 +11,7 @@ import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 const fakes = vi.hoisted(() => ({
   list: vi.fn(),
   compare: vi.fn(),
+  compareMany: vi.fn(),
   restore: vi.fn(),
 }));
 
@@ -18,10 +19,12 @@ vi.mock("../../utils/backend", async (orig) => ({
   ...(await orig<typeof import("../../utils/backend")>()),
   snapshotList: fakes.list,
   snapshotCompare: fakes.compare,
+  snapshotCompareMany: fakes.compareMany,
   snapshotRestore: fakes.restore,
 }));
 
 import RestorePane from "../RestorePane.vue";
+import { __resetRestoreMemoryForTests } from "../useRestorePoints";
 
 const WT = "/repo/wt";
 
@@ -89,11 +92,14 @@ const goBack = (i: number) => rows()[i].querySelector<HTMLButtonElement>(".ws-re
 
 beforeEach(() => {
   fakes.list.mockResolvedValue([turn("t2", 300, 2), turn("t1", 200, 1), turn("t0", 100, 0)]);
-  fakes.compare.mockImplementation(async (_cwd: string, id: string) => (id === "t2" ? cmp(2, 1) : id === "t1" ? cmp(7, 1) : cmp(9, 2)));
+  const cmpOf = (id: string) => (id === "t2" ? cmp(2, 1) : id === "t1" ? cmp(7, 1) : cmp(9, 2));
+  fakes.compare.mockImplementation(async (_cwd: string, id: string) => cmpOf(id));
+  fakes.compareMany.mockImplementation(async (_cwd: string, ids: string[]) => ids.map((id) => ({ id, compare: cmpOf(id), error: null })));
   fakes.restore.mockResolvedValue(PRE);
 });
 
 afterEach(() => {
+  __resetRestoreMemoryForTests();
   app?.unmount();
   host?.remove();
   app = null;
@@ -117,6 +123,41 @@ describe("RestorePane", () => {
     expect(rows()[0].textContent).toContain("undoes 2 files, 1 commit");
     expect(rows()[1].textContent).toContain("undoes 7 files, 1 commit");
     expect(rows()[2].textContent).toContain("undoes 9 files, 2 commits");
+  });
+
+  it("one compare call per listing for all rows, none per row", async () => {
+    await mount();
+    expect(fakes.compareMany).toHaveBeenCalledTimes(1);
+    expect(fakes.compareMany).toHaveBeenCalledWith(WT, ["t2", "t1", "t0"]);
+    expect(fakes.compare).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(fakes.compareMany).toHaveBeenCalledTimes(2);
+    expect(fakes.compare).not.toHaveBeenCalled();
+  });
+
+  it("closed and shown again after a restore: the done line and the undo are still there", async () => {
+    await mount();
+    goBack(1).click();
+    await settle();
+    expect(host.querySelector(".ws-restore__done")).not.toBeNull();
+    app!.unmount();
+    host.remove();
+    await mount();
+    expect(host.querySelector(".ws-restore__done")!.textContent).toContain("Restored to before turn 1");
+    host.querySelector<HTMLButtonElement>(".ws-restore__undo-last")!.click();
+    await settle();
+    expect(fakes.restore).toHaveBeenLastCalledWith(WT, "pre");
+  });
+
+  it("a restore refused for another worktree's branch: the error line, no undo", async () => {
+    fakes.restore.mockRejectedValueOnce(new Error("branch main is checked out in another worktree (/repo/main)"));
+    await mount();
+    goBack(0).click();
+    await settle();
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("checked out in another worktree");
+    expect(host.querySelector(".ws-restore__undo-last")).toBeNull();
+    expect(host.querySelector(".ws-restore__done")).toBeNull();
   });
 
   it("Go back disabled with the busy reason as its tooltip", async () => {

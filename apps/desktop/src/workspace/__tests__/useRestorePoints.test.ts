@@ -3,9 +3,9 @@
  * (the real git behaviour of list, compare and restore is covered by the
  * backend's own tests).
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
-import { useRestorePoints } from "../useRestorePoints";
+import { __resetRestoreMemoryForTests, useRestorePoints } from "../useRestorePoints";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
 const WT = "/repo/wt";
@@ -26,12 +26,17 @@ function setup(over: { busy?: () => string | null; confirm?: () => Promise<boole
   const api = {
     list: vi.fn(async () => [turn("t1", 300, 1), turn("t0", 100, 0)]),
     compare: vi.fn(async () => CMP),
+    compareMany: vi.fn(async (_cwd: string, ids: string[]) => ids.map((id) => ({ id, compare: CMP as SnapshotCompare | null, error: null as string | null }))),
     restore: vi.fn(over.restore ?? (async () => PRE)),
   };
   const confirm = vi.fn(over.confirm ?? (async () => true));
   const rp = useRestorePoints({ cwd: () => WT, busyReason: over.busy ?? (() => null), api, confirm });
   return { rp, api, confirm };
 }
+
+beforeEach(() => {
+  __resetRestoreMemoryForTests();
+});
 
 describe("useRestorePoints", () => {
   it("lists the worktree's sessions", async () => {
@@ -49,16 +54,43 @@ describe("useRestorePoints", () => {
     expect(rp.error.value).toContain("boom");
   });
 
-  it("compareOf reads once per id and caches until the next refresh", async () => {
+  it("each listing reads the rows' compares in one batch, never one call per row", async () => {
     const { rp, api } = setup();
     await rp.refresh();
     const r = rp.compareOf("t1");
+    const r0 = rp.compareOf("t0");
     rp.compareOf("t1");
     await vi.waitFor(() => expect(r.value).toEqual(CMP));
-    expect(api.compare).toHaveBeenCalledTimes(1);
+    expect(r0.value).toEqual(CMP);
+    expect(api.compareMany).toHaveBeenCalledTimes(1);
+    expect(api.compareMany).toHaveBeenCalledWith(WT, ["t1", "t0"]);
+    expect(api.compare).not.toHaveBeenCalled();
     await rp.refresh();
-    rp.compareOf("t1");
-    expect(api.compare).toHaveBeenCalledTimes(2);
+    expect(api.compareMany).toHaveBeenCalledTimes(2);
+    expect(api.compare).not.toHaveBeenCalled();
+  });
+
+  it("a batch entry with an error, or a failed batch, marks those rows failed", async () => {
+    const { rp, api } = setup();
+    api.compareMany.mockResolvedValueOnce([
+      { id: "t1", compare: CMP, error: null },
+      { id: "t0", compare: null, error: "snapshot t0 not found" },
+    ]);
+    await rp.refresh();
+    await vi.waitFor(() => expect(rp.compareFailed("t0")).toBe(true));
+    expect(rp.compareFailed("t1")).toBe(false);
+    expect(rp.compareOf("t1").value).toEqual(CMP);
+    api.compareMany.mockRejectedValueOnce(new Error("boom"));
+    await rp.refresh();
+    await vi.waitFor(() => expect(rp.compareFailed("t1")).toBe(true));
+    expect(rp.compareFailed("t0")).toBe(true);
+  });
+
+  it("no row, no batch", async () => {
+    const { rp, api } = setup();
+    api.list.mockResolvedValueOnce([PRE]);
+    await rp.refresh();
+    expect(api.compareMany).not.toHaveBeenCalled();
   });
 
   it("refused when an agent is busy at the click: no confirmation, no restore", async () => {
@@ -190,6 +222,81 @@ describe("useRestorePoints", () => {
     await focus;
     expect(rp.restored.value?.id).toBe("t1");
     expect(rp.undoTarget.value?.id).toBe("pre");
+  });
+
+  it("the undo and the done line survive the pane: a new instance for the worktree has them", async () => {
+    const first = setup();
+    await first.rp.refresh();
+    await first.rp.goBack("t1");
+    // The pane unmounted, then shown again: a new composable for the same worktree,
+    // spelled with a trailing separator.
+    const api2 = { ...first.api };
+    const again = useRestorePoints({ cwd: () => WT + "/", busyReason: () => null, api: api2, confirm: async () => true });
+    expect(again.undoTarget.value?.id).toBe("pre");
+    expect(again.restored.value?.id).toBe("t1");
+    // Another worktree has nothing to undo.
+    const other = useRestorePoints({ cwd: () => "/repo/other", busyReason: () => null, api: api2, confirm: async () => true });
+    expect(other.undoTarget.value).toBeNull();
+    // dismissDone is kept too; the undo clears both for the next instance.
+    again.dismissDone();
+    const third = useRestorePoints({ cwd: () => WT, busyReason: () => null, api: api2, confirm: async () => true });
+    expect(third.restored.value).toBeNull();
+    expect(third.undoTarget.value?.id).toBe("pre");
+    await third.undo();
+    const fourth = useRestorePoints({ cwd: () => WT, busyReason: () => null, api: api2, confirm: async () => true });
+    expect(fourth.undoTarget.value).toBeNull();
+    expect(fourth.restored.value).toBeNull();
+  });
+
+  it("a restore that fails halfway offers the pre-restore it wrote as the undo, the error staying", async () => {
+    const t0 = Date.now();
+    const partial: SnapshotMeta = { ...PRE, id: "partial", label: "before restoring t1", timestampMs: t0 + 5 };
+    const older: SnapshotMeta = { ...PRE, id: "older", label: "before restoring t1", timestampMs: t0 - 60_000 };
+    const otherPoint: SnapshotMeta = { ...PRE, id: "other", label: "before restoring t0", timestampMs: t0 + 9 };
+    let failed = false;
+    const { rp, api } = setup({
+      restore: async () => {
+        failed = true;
+        throw new Error("update-index failed");
+      },
+    });
+    api.list.mockImplementation(async () =>
+      failed ? [otherPoint, partial, older, turn("t1", 300, 1), turn("t0", 100, 0)] : [turn("t1", 300, 1), turn("t0", 100, 0)],
+    );
+    await rp.refresh();
+    expect(await rp.goBack("t1")).toBe("failed");
+    expect(rp.error.value).toContain("update-index failed");
+    expect(rp.undoTarget.value?.id).toBe("partial");
+    expect(rp.restored.value).toBeNull();
+    expect(rp.running.value).toBe(false);
+    await rp.undo();
+    expect(api.restore).toHaveBeenLastCalledWith(WT, "partial");
+  });
+
+  it("a restore refused before writing (no pre-restore since the click) offers no undo", async () => {
+    const { rp, api } = setup({
+      restore: async () => {
+        throw new Error("branch main is checked out in another worktree (/repo/main)");
+      },
+    });
+    // An older pre-restore of the same point, from an earlier restore: not this one.
+    api.list.mockResolvedValue([{ ...PRE, label: "before restoring t1", timestampMs: 1 }, turn("t1", 300, 1), turn("t0", 100, 0)]);
+    await rp.refresh();
+    expect(await rp.goBack("t1")).toBe("failed");
+    expect(rp.error.value).toContain("checked out in another worktree");
+    expect(rp.undoTarget.value).toBeNull();
+  });
+
+  it("a failure before the restore call (the confirmation throws) lists nothing again", async () => {
+    const { rp, api } = setup({
+      confirm: async () => {
+        throw new Error("dialog gone");
+      },
+    });
+    await rp.refresh();
+    expect(await rp.goBack("t1")).toBe("failed");
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(rp.undoTarget.value).toBeNull();
   });
 
   it("the confirmation reads the compare afresh, not the cached one, and caches it", async () => {

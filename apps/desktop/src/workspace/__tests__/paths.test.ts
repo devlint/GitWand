@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { joinTaskPath, samePath } from "../paths";
+import { joinTaskPath, pathKey, samePath } from "../paths";
 
 describe("samePath", () => {
   it("backslashes and forward slashes are the same separator", () => {
@@ -42,5 +42,12 @@ describe("joinTaskPath", () => {
   });
   it("a forward-slash drive path stays forward", () => {
     expect(joinTaskPath("C:/Users/x/repo", "src/a.ts")).toBe("C:/Users/x/repo/src/a.ts");
+  });
+});
+
+describe("pathKey", () => {
+  it("one key exactly for the paths samePath holds for", () => {
+    const paths = ["C:\\repo\\wt", "c:/Repo/WT/", "/Users/a/Repo", "/users/a/repo", "/Users/a/Repo/", "C:/Repo", "/c/repo", "/"];
+    for (const a of paths) for (const b of paths) expect(pathKey(a) === pathKey(b)).toBe(samePath(a, b));
   });
 });

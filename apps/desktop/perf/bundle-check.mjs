@@ -285,11 +285,16 @@ const BUDGETS = {
   //   2026-12-10 (v4 slice 17, restore pane review round 2) 5305 KB — the
   //   error line's dismiss; measured 5305, raised without asking by the same
   //   authorisation.
+  //   2026-12-10 (v4 slice 17, final review fixes) 5306 KB — one batch
+  //   compare per listing, the undo kept by worktree, the undo after a
+  //   half-failed restore (lazy), and the `snapshotCompareMany` wrapper in
+  //   backend.ts (main stays at 1023); measured 5306, raised without asking
+  //   by the same authorisation.
   //
-  // Kept at 5305. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5306. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_305,
+  total_max_kb: 5_306,
 };
 
 if (!safeStatDir(DIST)) {
