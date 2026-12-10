@@ -9,7 +9,7 @@
 //! with the same mechanics as the in-place restore. `setup` is the
 //! frontend's, as for any new worktree.
 
-use crate::git::snapshot::{apply_snapshot_state, list_snapshots_inner};
+use crate::git::snapshot::{apply_snapshot_state, list_snapshots_inner, Removal};
 use crate::worktree::create::{create_worktree, CreateRequest, CreatedWorktree};
 use crate::worktree::include::IncludeWarning;
 use crate::worktree::record::{self, Kind};
@@ -118,7 +118,7 @@ pub(crate) fn restore_as_worktree(
             (if on.is_empty() { fork.clone() } else { on }, fork)
         }
     };
-    let restored = apply_snapshot_state(&created.path, &snap).and_then(|_| {
+    let restored = apply_snapshot_state(&created.path, &snap, &Removal::none()).and_then(|_| {
         if let Some(mut rec) = record::find(&common, &path) {
             rec.base_ref = base_ref.clone();
             rec.base_commit = base_commit.clone();

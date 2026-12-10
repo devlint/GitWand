@@ -12,7 +12,7 @@
 
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { runProbe } from "./probe.mjs";
@@ -171,6 +171,60 @@ describe("parity: snapshot-restore", () => {
       expect(readFileSync(join(cwd, ".env"), "utf-8")).toBe("SECRET=1\n");
       expect(existsSync(join(cwd, "vendor", "m", "i.js"))).toBe(true);
       expect(existsSync(join(cwd, "empty-before"))).toBe(true);
+    }
+  });
+
+  it("both sides never remove through a symlink the restore brings back, and keep a case twin", async () => {
+    const setup = () => {
+      const cwd = fixtureDirty();
+      const outside = `${cwd}-outside`;
+      mkdirSync(outside);
+      writeFileSync(join(outside, "x.txt"), "PRECIOUS\n");
+      symlinkSync(outside, join(cwd, "lib"));
+      writeFileSync(join(cwd, "Foo.txt"), "snap\n");
+      git(cwd, ["add", "lib"]);
+      git(cwd, ["commit", "-qm", "lib link"]);
+      return { cwd, outside };
+    };
+    const after = (cwd) => {
+      git(cwd, ["rm", "-q", "lib"]);
+      git(cwd, ["commit", "-qm", "real lib"]);
+      mkdirSync(join(cwd, "lib"));
+      writeFileSync(join(cwd, "lib", "x.txt"), "mine\n");
+      rmSync(join(cwd, "Foo.txt"));
+      writeFileSync(join(cwd, "foo.txt"), "now\n");
+    };
+    const [r, n] = [setup(), setup()];
+    const rustSnap = runProbe("snapshot-create", { cwd: r.cwd, kind: "manual", label: "before" });
+    expect(rustSnap.ok, `probe error: ${rustSnap.error}`).toBe(true);
+    const nodeCreate = await dev.fetch("/api/snapshot-create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: n.cwd, kind: "manual", label: "before" }),
+    });
+    expect(nodeCreate.ok).toBe(true);
+    const nodeSnap = await nodeCreate.json();
+    after(r.cwd);
+    after(n.cwd);
+
+    const rustRestore = runProbe("snapshot-restore", { cwd: r.cwd, id: rustSnap.value.id });
+    expect(rustRestore.ok, `probe error: ${rustRestore.error}`).toBe(true);
+    const nodeRestore = await dev.fetch("/api/snapshot-restore", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: n.cwd, id: nodeSnap.id }),
+    });
+    expect(nodeRestore.ok).toBe(true);
+
+    // Each link names its own outside folder, so the link blob and HEAD differ.
+    const loose = (cwd) => ({ ...repoState(cwd), head: undefined, index: undefined });
+    expect(loose(r.cwd)).toEqual(loose(n.cwd));
+    for (const { cwd, outside } of [r, n]) {
+      expect(readFileSync(join(outside, "x.txt"), "utf-8")).toBe("PRECIOUS\n");
+      expect(lstatSync(join(cwd, "lib")).isSymbolicLink()).toBe(true);
+      expect(readdirSync(cwd).filter((f) => f.toLowerCase() === "foo.txt")).toEqual(["Foo.txt"]);
+      expect(readFileSync(join(cwd, "Foo.txt"), "utf-8")).toBe("snap\n");
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 

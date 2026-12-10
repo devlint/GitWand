@@ -809,6 +809,12 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
     let redo = create_snapshot_inner(cwd, "pre-restore", &format!("before restoring {}", id))?
         .ok_or_else(|| "cannot snapshot current state before restore".to_string())?;
 
+    // Listed now, before HEAD moves: a failure here writes nothing.
+    let removal = Removal {
+        root: run(cwd, &["rev-parse", "--show-toplevel"])?,
+        paths: paths_to_remove(cwd, &target.commit, &redo.commit)?,
+    };
+
     // ── 1. HEAD. Move the ref, never `checkout`: the worktree is fixed in
     //    step 2 anyway, and `checkout` would refuse on a dirty tree.
     //
@@ -838,7 +844,7 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
         }
     }
 
-    apply_snapshot_state(cwd, &target)?;
+    apply_snapshot_state(cwd, &target, &removal)?;
 
     Ok(redo)
 }
@@ -997,43 +1003,63 @@ fn operation_on_branch(dir: &Path, branch: &str, wanted: &str) -> Option<&'stati
     }
 }
 
-/// Untracked, non-ignored files under `cwd` (current ignore rules) whose
-/// path is not in `commit`'s tree. Paths relative to `cwd`, like the
-/// capture's `add -A .`. Nested repositories (`dir/`) are left out.
-fn untracked_absent_from(cwd: &str, commit: &str) -> Result<Vec<String>, String> {
-    let untracked = run_raw(cwd, &["ls-files", "-o", "--exclude-standard", "-z"])?;
-    let candidates: Vec<&str> = untracked
-        .split('\0')
-        .filter(|p| !p.is_empty() && !p.ends_with('/'))
-        .collect();
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let tree = run_raw(
+/// The files a restore removes: paths in the `pre-restore` capture's tree
+/// (`redo`) that the target snapshot's tree lacks. Taken from the capture
+/// itself, so every one of them is held by the undo, whatever the ignore
+/// rules were then or are now, and a file created after the capture is never
+/// touched. Root-relative paths (`--no-relative` against a `diff.relative`
+/// config). Computed before anything is written.
+fn paths_to_remove(cwd: &str, target: &str, redo: &str) -> Result<Vec<String>, String> {
+    let out = run_raw(
         cwd,
         &[
-            "ls-tree",
-            "-r",
+            "diff",
+            "--no-relative",
+            "--no-renames",
             "--name-only",
             "-z",
-            &format!("{}^{{tree}}", commit),
+            "--diff-filter=A",
+            &format!("{}^{{tree}}", target),
+            &format!("{}^{{tree}}", redo),
         ],
     )?;
-    let kept: std::collections::HashSet<&str> = tree.split('\0').collect();
-    Ok(candidates
-        .into_iter()
-        .filter(|p| !kept.contains(p))
+    Ok(out
+        .split('\0')
+        .filter(|p| !p.is_empty())
         .map(str::to_string)
         .collect())
 }
 
-/// Remove `paths` (relative to `root`) that are still files or symlinks, then
-/// every parent folder this emptied, up to `root`. Errors are ignored: a file
-/// left behind loses nothing.
-fn remove_untracked(root: &Path, paths: &[String]) {
+/// Remove `paths` (relative to `root`) BEFORE `read-tree` rewrites the
+/// worktree, while each one still names the file the capture took: after
+/// it, a parent restored as a symlink would send the unlink outside the repo,
+/// and on a case-insensitive volume `foo.txt` would be the `Foo.txt` just
+/// written. Files and symlinks only (a nested repository's folder stays);
+/// a path with a symlink among its parents is skipped. Then every folder
+/// this emptied goes, up to `root`; one that was already empty stays. Best
+/// effort: a file left behind loses nothing.
+fn remove_paths(root: &Path, paths: &[String]) {
     let mut parents: Vec<PathBuf> = Vec::new();
     for rel in paths {
         let full = root.join(rel);
+        let mut parent_ok = true;
+        let mut d = full.parent();
+        while let Some(dir) = d {
+            if dir == root || !dir.starts_with(root) {
+                break;
+            }
+            match std::fs::symlink_metadata(dir) {
+                Ok(m) if m.is_dir() => {}
+                _ => {
+                    parent_ok = false;
+                    break;
+                }
+            }
+            d = dir.parent();
+        }
+        if !parent_ok {
+            continue;
+        }
         let is_file = std::fs::symlink_metadata(&full)
             .map(|m| !m.is_dir())
             .unwrap_or(false);
@@ -1061,23 +1087,39 @@ fn remove_untracked(root: &Path, paths: &[String]) {
     }
 }
 
+/// What step 2a of `apply_snapshot_state` removes: root-relative `paths`
+/// under the worktree's top level `root`. `Removal::none()` for a fresh
+/// worktree, where nothing was there before.
+pub(crate) struct Removal {
+    pub root: String,
+    pub paths: Vec<String>,
+}
+
+impl Removal {
+    pub(crate) fn none() -> Self {
+        Removal {
+            root: String::new(),
+            paths: Vec::new(),
+        }
+    }
+}
+
 /// Steps 2–4 of a restore: the working tree, the exact index (conflict
 /// stages included) and the merge state of `target`, in `cwd`. HEAD is the
 /// caller's. Shared by the in-place restore and, v3.13, the restore into a
 /// new worktree (`worktree::restore`).
-pub(crate) fn apply_snapshot_state(cwd: &str, target: &SnapshotMeta) -> Result<(), String> {
-    // ── 2a. Files the snapshot does not have, listed BEFORE anything is
-    //    written. `read-tree -u` only rewrites paths it knows, so an
-    //    untracked file created after the snapshot would survive the
-    //    restore, while the confirmation (built from `compare_snapshot`,
-    //    which counts it) says it goes away. They are listed under the
-    //    CURRENT ignore rules, the ones the caller's `pre-restore` capture
-    //    (`add -A`) just used: so the list is exactly what that capture
-    //    holds, and the undo brings each one back. `git clean` after
-    //    read-tree would read the snapshot's `.gitignore` instead and delete
-    //    a file ignored now but not then (`.env`, `node_modules/`), which no
-    //    capture holds. A nested repository is listed as `dir/` and skipped.
-    let doomed = untracked_absent_from(cwd, &target.commit)?;
+pub(crate) fn apply_snapshot_state(
+    cwd: &str,
+    target: &SnapshotMeta,
+    remove: &Removal,
+) -> Result<(), String> {
+    // ── 2a. Files the snapshot does not have. `read-tree -u` only rewrites
+    //    paths it knows, so a file created after the snapshot would survive
+    //    the restore, while the confirmation (built from `compare_snapshot`,
+    //    which counts it) says it goes away. See `paths_to_remove` and
+    //    `remove_paths` for why the list comes from the `pre-restore`
+    //    capture and why they go before `read-tree`.
+    remove_paths(Path::new(&remove.root), &remove.paths);
 
     // ── 2. Working tree + index from the snapshot's tree.
     run(
@@ -1089,12 +1131,6 @@ pub(crate) fn apply_snapshot_state(cwd: &str, target: &SnapshotMeta) -> Result<(
             &format!("{}^{{tree}}", target.commit),
         ],
     )?;
-
-    // ── 2b. Remove them, then the folders that removal emptied (an empty
-    //    folder that was already there stays: no capture could restore it).
-    //    Best effort: a file that cannot be removed is left in place, which
-    //    loses nothing, and the restore goes on to rebuild the index.
-    remove_untracked(Path::new(cwd), &doomed);
 
     // ── 3. Exact index, including conflict stages 1/2/3.
     //
@@ -1580,6 +1616,72 @@ mod tests {
         assert!(repo.path.join("node_modules/m/index.js").exists());
         // An empty folder no capture could restore is left alone.
         assert!(repo.path.join("empty-before").is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_never_removes_through_a_symlink_it_brings_back() {
+        let repo = TempRepo::new();
+        let outside = repo.path.with_extension("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("x.txt"), "PRECIOUS\n").unwrap();
+        repo.write("a.txt", "v1\n");
+        std::os::unix::fs::symlink(&outside, repo.path.join("lib")).unwrap();
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+
+        // `lib` becomes a real folder holding a new file of the same name.
+        repo.git(&["rm", "-q", "lib"]);
+        repo.git(&["commit", "-qm", "real lib"]);
+        repo.write("lib/x.txt", "mine\n");
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(outside.join("x.txt")).unwrap(),
+            "PRECIOUS\n"
+        );
+        assert!(std::fs::symlink_metadata(repo.path.join("lib"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn restore_keeps_a_snapshot_file_whose_name_differs_only_in_case() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "v1\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.write("Foo.txt", "snap\n");
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        std::fs::remove_file(repo.path.join("Foo.txt")).unwrap();
+        repo.write("foo.txt", "now\n");
+        // Only meaningful on a case-insensitive volume (macOS default).
+        let insensitive = repo.path.join("FOO.TXT").exists();
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+
+        let names: Vec<String> = std::fs::read_dir(&repo.path)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.eq_ignore_ascii_case("foo.txt"))
+            .collect();
+        assert_eq!(
+            names,
+            vec!["Foo.txt".to_string()],
+            "insensitive={insensitive}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("Foo.txt")).unwrap(),
+            "snap\n"
+        );
     }
 
     #[test]

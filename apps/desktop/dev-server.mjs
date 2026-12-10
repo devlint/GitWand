@@ -3439,50 +3439,54 @@ function listSnapshots(cwd) {
   return out;
 }
 
-/** Mirror of `snapshot::untracked_absent_from`. */
-function snapshotUntrackedAbsentFrom(cwd, commit) {
-  const raw = (args) => execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity });
-  const candidates = raw(["ls-files", "-o", "--exclude-standard", "-z"])
+/** Mirror of `snapshot::paths_to_remove`: in the pre-restore tree, not in the target's. */
+function snapshotPathsToRemove(cwd, target, redo) {
+  return execFileSync(
+    GIT,
+    ["diff", "--no-relative", "--no-renames", "--name-only", "-z", "--diff-filter=A", `${target}^{tree}`, `${redo}^{tree}`],
+    { cwd, encoding: "utf-8", maxBuffer: Infinity },
+  )
     .split("\0")
-    .filter((p) => p && !p.endsWith("/"));
-  if (candidates.length === 0) return [];
-  const kept = new Set(raw(["ls-tree", "-r", "--name-only", "-z", `${commit}^{tree}`]).split("\0"));
-  return candidates.filter((p) => !kept.has(p));
+    .filter(Boolean);
 }
 
-/** Mirror of `snapshot::remove_untracked`: best effort, emptied folders only. */
-function snapshotRemoveUntracked(root, paths) {
+/** Mirror of `snapshot::remove_paths`: before read-tree, no symlinked parent, best effort. */
+function snapshotRemovePaths(root, paths) {
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
   const parents = [];
   for (const rel of paths) {
     const full = join(root, rel);
+    let parentOk = true;
+    for (let d = dirname(full); d !== root && d.startsWith(prefix); d = dirname(d)) {
+      try {
+        if (!lstatSync(d).isDirectory()) { parentOk = false; break; }
+      } catch { parentOk = false; break; }
+    }
+    if (!parentOk) continue;
     try {
       if (lstatSync(full).isDirectory()) continue;
       unlinkSync(full);
       parents.push(dirname(full));
     } catch { /* left in place: loses nothing */ }
   }
-  const prefix = root.endsWith("/") ? root : `${root}/`;
-  for (const dir of [...new Set(parents)].sort((a, b) => b.split("/").length - a.split("/").length)) {
-    let d = dir;
-    while (d !== root && d.startsWith(prefix)) {
+  const depth = (p) => p.split(sep).length;
+  for (const dir of [...new Set(parents)].sort((a, b) => depth(b) - depth(a))) {
+    for (let d = dir; d !== root && d.startsWith(prefix); d = dirname(d)) {
       try { rmdirSync(d); } catch { break; }
-      d = dirname(d);
     }
   }
 }
 
 /** Mirror of `snapshot::apply_snapshot_state`: tree, exact index, merge state. */
-function applySnapshotState(cwd, target) {
+function applySnapshotState(cwd, target, removal = { root: "", paths: [] }) {
   // No output cap, like snapshot.rs: `ls-files -s` on a large repo runs
   // past Node's 1 MB default and fails with ENOBUFS.
   const g = (args, opts = {}) =>
     execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
-  // Steps 2a/2b of snapshot.rs: the untracked files the snapshot lacks,
-  // listed BEFORE read-tree under the current ignore rules (exactly what the
-  // `pre-restore` capture holds), then removed with the folders that emptied.
-  const doomed = snapshotUntrackedAbsentFrom(cwd, target.commit);
+  // Step 2a of snapshot.rs: the files the pre-restore holds and the snapshot
+  // lacks, removed BEFORE read-tree (see `remove_paths` there for why).
+  snapshotRemovePaths(removal.root, removal.paths);
   g(["read-tree", "-u", "--reset", `${target.commit}^{tree}`]);
-  snapshotRemoveUntracked(cwd, doomed);
 
   // Staged into a scratch index and moved into place only on success — see
   // the step 3 comment in snapshot.rs. Emptying the live index first would
@@ -3624,6 +3628,12 @@ function restoreSnapshot(cwd, id) {
   if (target.headRef) refuseBranchInOtherWorktree(cwd, target.headRef);
 
   const redo = createSnapshot(cwd, "pre-restore", `before restoring ${id}`);
+  if (!redo) throw new Error("cannot snapshot current state before restore");
+  // Listed now, before HEAD moves: a failure here writes nothing.
+  const removal = {
+    root: g(["rev-parse", "--show-toplevel"]),
+    paths: snapshotPathsToRemove(cwd, target.commit, redo.commit),
+  };
 
   // Plumbing, not `checkout`: a checkout would refuse on a dirty tree, which
   // is exactly the state an undo has to recover from. `-m` on every ref move:
@@ -3637,7 +3647,7 @@ function restoreSnapshot(cwd, id) {
     g(["update-ref", "-m", reason, "--no-deref", "HEAD", target.headSha]);
   }
 
-  applySnapshotState(cwd, target);
+  applySnapshotState(cwd, target, removal);
   return redo;
 }
 
