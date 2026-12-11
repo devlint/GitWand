@@ -376,7 +376,7 @@ export function useTerminalSessions() {
       onChunk(tab.id, chunk);
     };
     const onExit = (code: number | null) => {
-      exitLive(scope, tab, code);
+      endLive(scope, tab, code);
       opts?.onExit?.(code);
     };
     try {
@@ -414,6 +414,20 @@ export function useTerminalSessions() {
       // render a non-functional tab.
       dropFailed(scope, list, tab);
       throw err; // re-throw: openSession / runHookTab's callers (App.vue, TerminalSurface, WorkspaceBody) surface it
+    }
+  }
+
+  /**
+   * A live session ended. Announced first (the activity feed reads the tab
+   * while it is listed); then a clean exit (code 0) closes the tab: an agent
+   * that quit leaves an empty screen behind (QA 2026-12-11). A failed or
+   * killed session stays, to read its error and code; a hook tab stays, its
+   * output being the point.
+   */
+  function endLive(scope: string, tab: TerminalTab, code: number | null): void {
+    exitLive(scope, tab, code);
+    if (code === 0 && tab.type !== "setup" && listFor(scope).includes(tab)) {
+      void closeTab(scope, tab.id);
     }
   }
 
@@ -505,7 +519,7 @@ export function useTerminalSessions() {
         // A session that had ended before the reload is not a new exit.
         // `info.alive` is the list snapshot: a session that ends between the
         // list and the attach is announced (the previous page never saw that exit).
-        onExit: (code) => (info.alive ? exitLive(scope, tab, code) : markExited(tab, code)),
+        onExit: (code) => (info.alive ? endLive(scope, tab, code) : markExited(tab, code)),
         // Output seen before the reload: no unread dot.
         onReplay: (chunk) => onChunk(tab.id, chunk, true),
       },

@@ -9,7 +9,7 @@ vi.mock("../../utils/backend", () => ({
 }));
 
 import { useTerminalSessions, __resetForTests, onTabExit } from "../useTerminalSessions";
-import { terminalAttach } from "../../utils/backend";
+import { terminalAttach, terminalClose } from "../../utils/backend";
 import type { TerminalSessionInfo } from "../../utils/backend";
 
 const info = (id: number, alive = true, exitCode: number | null = null): TerminalSessionInfo => ({
@@ -119,5 +119,78 @@ describe("useTerminalSessions — onTabExit", () => {
     expect(second).toHaveBeenCalledTimes(2);
     expect(err).toHaveBeenCalledTimes(1);
     err.mockRestore();
+  });
+});
+
+describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", () => {
+  beforeEach(() => {
+    __resetForTests();
+    vi.clearAllMocks();
+  });
+
+  /** Opens a tab of `type` whose session exit the test fires. */
+  async function open(s: ReturnType<typeof useTerminalSessions>, type: "claude" | "shell" | "setup") {
+    let exit: (code: number | null) => void = () => {};
+    const tab = await s.openTab("/r", "/r", () => {}, {
+      type,
+      spawn: async (_o, onExit) => {
+        exit = onExit;
+        return 7;
+      },
+    });
+    return { tab, exit: (code: number | null) => exit(code) };
+  }
+
+  it("an agent tab that exits with 0 leaves the list, its session released, after its exit is announced", async () => {
+    const s = useTerminalSessions();
+    const seen: number[] = [];
+    onTabExit((_s, t) => seen.push(s.tabsFor("/r").includes(t) ? 1 : 0));
+    const { tab, exit } = await open(s, "claude");
+    exit(0);
+    await Promise.resolve();
+    expect(seen).toEqual([1]); // the feed reads the tab while it is still listed
+    expect(s.tabsFor("/r")).not.toContain(tab);
+    expect(terminalClose).toHaveBeenCalledWith(7);
+  });
+
+  it("a shell tab that exits with 0 closes too", async () => {
+    const s = useTerminalSessions();
+    const { tab, exit } = await open(s, "shell");
+    exit(0);
+    expect(s.tabsFor("/r")).not.toContain(tab);
+  });
+
+  it("a failed or killed session stays, to read its error and code", async () => {
+    const s = useTerminalSessions();
+    const a = await open(s, "claude");
+    a.exit(2);
+    const b = await open(s, "shell");
+    b.exit(null);
+    expect(s.tabsFor("/r")).toEqual([a.tab, b.tab]);
+    expect(a.tab).toMatchObject({ status: "exited", exitCode: 2 });
+  });
+
+  it("a hook tab stays: its output is the point", async () => {
+    const s = useTerminalSessions();
+    const { tab, exit } = await open(s, "setup");
+    exit(0);
+    expect(s.tabsFor("/r")).toContain(tab);
+  });
+
+  it("an attached session that exits live with 0 closes; one that had ended before the reload is not touched", async () => {
+    let exit: (code: number | null) => void = () => {};
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
+      exit = opts.onExit!;
+    });
+    const s = useTerminalSessions();
+    const live = await s.attachSession("/r", info(6), { type: "claude" }, () => {});
+    exit(0);
+    expect(s.tabsFor("/r")).not.toContain(live);
+
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
+      opts.onExit?.(0);
+    });
+    const ended = await s.attachSession("/r", info(8, false, 0), { type: "claude" }, () => {});
+    expect(s.tabsFor("/r")).toContain(ended);
   });
 });
