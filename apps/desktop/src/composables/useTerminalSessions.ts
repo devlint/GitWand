@@ -127,8 +127,8 @@ const terminalFocused = ref(false);
 /**
  * When each tab's session was spawned in this page. A clean exit sooner than
  * `QUICK_EXIT_MS` after it keeps the tab: a CLI or wrapper that prints "not
- * logged in" and exits 0 must not vanish unread. A reattached session has no
- * entry: it outlived a reload.
+ * logged in" and exits 0 must not vanish unread. A live session reattached
+ * after a reload counts from the attach: what it prints then is as unread.
  */
 const spawnedAt = new WeakMap<TerminalTab, number>();
 const QUICK_EXIT_MS = 3000;
@@ -528,6 +528,7 @@ export function useTerminalSessions() {
     });
     const list = listFor(scope);
     list.push(tab);
+    if (info.alive) spawnedAt.set(tab, Date.now());
     // Keeps "a scope has an active tab exactly when it has tabs".
     if (opts?.activate || activeByScope.get(scope) == null) activeByScope.set(scope, tab.id);
     saveRecord();

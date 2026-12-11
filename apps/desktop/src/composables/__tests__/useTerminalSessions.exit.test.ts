@@ -195,6 +195,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     });
     const s = useTerminalSessions();
     const live = await s.attachSession("/r", info(6), { type: "claude" }, () => {});
+    later();
     exit(0);
     expect(s.tabsFor("/r")).not.toContain(live);
 
@@ -212,6 +213,18 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     exit(0);
     expect(s.tabsFor("/r")).toContain(tab);
     expect(tab).toMatchObject({ status: "exited", exitCode: 0 });
+  });
+
+  it("a reattached session that exits cleanly right after the attach keeps its tab", async () => {
+    let exit: (code: number | null) => void = () => {};
+    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
+      exit = opts.onExit!;
+    });
+    const s = useTerminalSessions();
+    const tab = await s.attachSession("/r", info(11), { type: "claude" }, () => {});
+    vi.setSystemTime(Date.now() + 1000);
+    exit(0);
+    expect(s.tabsFor("/r")).toContain(tab);
   });
 
   it("the quick-exit window counts from the session being up, not from a slow spawn", async () => {
