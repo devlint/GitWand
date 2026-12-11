@@ -134,6 +134,44 @@ describe("parity: snapshot-restore", () => {
     }
   });
 
+  it("both sides leave unchanged files untouched through a restore and its undo (QA 2026-12-11)", async () => {
+    const repos = [fixtureDirty(), fixtureDirty()];
+    const rustSnap = runProbe("snapshot-create", { cwd: repos[0], kind: "manual", label: "before" });
+    expect(rustSnap.ok, `probe error: ${rustSnap.error}`).toBe(true);
+    const nodeCreate = await dev.fetch("/api/snapshot-create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], kind: "manual", label: "before" }),
+    });
+    expect(nodeCreate.ok).toBe(true);
+    const nodeSnap = await nodeCreate.json();
+
+    // `fixtureDirty`: a.txt modified, d.txt untracked. Neither changes below.
+    const mtimes = (cwd) => ["a.txt", "d.txt"].map((f) => lstatSync(join(cwd, f)).mtimeMs);
+    for (const cwd of repos) writeFileSync(join(cwd, "after.txt"), "after\n");
+    const before = repos.map(mtimes);
+    await new Promise((r) => setTimeout(r, 1100)); // a rewrite now changes the mtime
+
+    const rustRestore = runProbe("snapshot-restore", { cwd: repos[0], id: rustSnap.value.id });
+    expect(rustRestore.ok, `probe error: ${rustRestore.error}`).toBe(true);
+    const restore = (id) => dev.fetch("/api/snapshot-restore", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], id }),
+    });
+    const nodeRestore = await restore(nodeSnap.id);
+    expect(nodeRestore.ok).toBe(true);
+    const nodeRedo = await nodeRestore.json();
+    expect(repos.map(mtimes)).toEqual(before);
+
+    const rustUndo = runProbe("snapshot-restore", { cwd: repos[0], id: rustRestore.value.id });
+    expect(rustUndo.ok, `probe error: ${rustUndo.error}`).toBe(true);
+    expect((await restore(nodeRedo.id)).ok).toBe(true);
+    expect(repos.map(mtimes)).toEqual(before);
+    expect(repoState(repos[0])).toEqual(repoState(repos[1]));
+    for (const cwd of repos) expect(existsSync(join(cwd, "after.txt"))).toBe(true);
+  });
+
   it("both sides keep a file ignored now but not under the snapshot's rules, and an empty folder", async () => {
     const repos = [fixtureDirty(), fixtureDirty()];
     const rustSnap = runProbe("snapshot-create", { cwd: repos[0], kind: "manual", label: "before" });

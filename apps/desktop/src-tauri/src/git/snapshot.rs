@@ -813,6 +813,7 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
     let removal = Removal {
         root: run(cwd, &["rev-parse", "--show-toplevel"])?,
         paths: paths_to_remove(cwd, &target.commit, &redo.commit)?,
+        current_tree: Some(format!("{}^{{tree}}", redo.commit)),
     };
 
     // ── 1. HEAD. Move the ref, never `checkout`: the worktree is fixed in
@@ -1088,12 +1089,15 @@ fn remove_paths(root: &Path, paths: &[String]) {
     }
 }
 
-/// What step 2a of `apply_snapshot_state` removes: root-relative `paths`
-/// under the worktree's top level `root`. `Removal::none()` for a fresh
-/// worktree, where nothing was there before.
+/// What was there before the restore. Step 2a of `apply_snapshot_state`
+/// removes root-relative `paths` under the worktree's top level `root`;
+/// step 2 compares the target against `current_tree`, the `pre-restore`
+/// capture's tree, so it rewrites only what differs. `Removal::none()` for a
+/// fresh worktree, where nothing was there before.
 pub(crate) struct Removal {
     pub root: String,
     pub paths: Vec<String>,
+    pub current_tree: Option<String>,
 }
 
 impl Removal {
@@ -1101,6 +1105,7 @@ impl Removal {
         Removal {
             root: String::new(),
             paths: Vec::new(),
+            current_tree: None,
         }
     }
 }
@@ -1122,16 +1127,55 @@ pub(crate) fn apply_snapshot_state(
     //    capture and why they go before `read-tree`.
     remove_paths(Path::new(&remove.root), &remove.paths);
 
-    // ── 2. Working tree + index from the snapshot's tree.
-    run(
-        cwd,
-        &[
-            "read-tree",
-            "-u",
-            "--reset",
-            &format!("{}^{{tree}}", target.commit),
-        ],
-    )?;
+    // ── 2. Working tree from the snapshot's tree.
+    //
+    //    `read-tree -u` rewrites every path whose index entry does not match
+    //    the file on disk. Against the live index that is every untracked
+    //    file (the index does not hold them) and, after an earlier restore,
+    //    every file (step 3's index has no stat data): a restore, or its
+    //    undo, gave unchanged files a new mtime (QA 2026-12-11), which
+    //    editors, watchers and incremental builds read as an edit. So, when
+    //    the state before the restore is known, read the target against a
+    //    scratch index holding exactly that state (the `pre-restore` tree,
+    //    untracked files included), its stat data refreshed from disk: only
+    //    the paths that differ are written. The paths it deletes are those
+    //    step 2a already removed. The live index is untouched here; step 3
+    //    replaces it.
+    let dir = git_dir(cwd)?;
+    let target_tree = format!("{}^{{tree}}", target.commit);
+    match remove.current_tree.as_deref() {
+        Some(current) => {
+            let worktree_index = scratch(&dir, "restore-worktree");
+            let read = (|| -> Result<(), String> {
+                let in_scratch = |args: &[&str], check: bool| -> Result<(), String> {
+                    let out = git_cmd()
+                        .args(args)
+                        .env("GIT_INDEX_FILE", &worktree_index)
+                        .current_dir(cwd)
+                        .output()
+                        .map_err(|e| format!("failed to run git {:?}: {}", args, e))?;
+                    if check && !out.status.success() {
+                        return Err(format!(
+                            "git {:?} failed: {}",
+                            args,
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        ));
+                    }
+                    Ok(())
+                };
+                in_scratch(&["read-tree", current], true)?;
+                // Exit status ignored: a file that does not match is simply
+                // left stale, and `read-tree -u` then writes it.
+                in_scratch(&["update-index", "-q", "--refresh"], false)?;
+                in_scratch(&["read-tree", "-u", "--reset", &target_tree], true)
+            })();
+            let _ = std::fs::remove_file(&worktree_index);
+            read?;
+        }
+        None => {
+            run(cwd, &["read-tree", "-u", "--reset", &target_tree])?;
+        }
+    }
 
     // ── 3. Exact index, including conflict stages 1/2/3.
     //
@@ -1150,7 +1194,6 @@ pub(crate) fn apply_snapshot_state(
     //    caller holds the repo write guard for the whole restore; the
     //    alternative (`write-tree` on the scratch index) is not available,
     //    since `write-tree` refuses an index carrying conflict stages.
-    let dir = git_dir(cwd)?;
     let info_path = scratch(&dir, "restore");
     let staged_index = scratch(&dir, "restore-index");
     let info = run(
@@ -1798,6 +1841,45 @@ mod tests {
             dir.join("MERGE_HEAD").exists(),
             "restoring a mid-merge snapshot must put the merge back in progress"
         );
+    }
+
+    /// QA 2026-12-11: a restore, then its undo, rewrote files neither of them
+    /// changes (new mtime, same content). The live index does not hold the
+    /// untracked files, and the one step 3 installs has no stat data, so
+    /// `read-tree -u` took every such file for changed. A file the target and
+    /// the current state agree on must keep its mtime.
+    #[test]
+    fn a_restore_and_its_undo_leave_unchanged_files_untouched() {
+        let repo = TempRepo::new();
+        repo.write("tracked.txt", "same\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.write("turn1.txt", "untracked, made in turn 1\n");
+        let before_turn2 = create_snapshot_inner(repo.cwd(), "agent-turn", "turn 2")
+            .unwrap()
+            .unwrap();
+        repo.write("turn2.txt", "made in turn 2\n");
+
+        let stamp = |name: &str| {
+            std::fs::metadata(repo.path.join(name))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let tracked = stamp("tracked.txt");
+        let turn1 = stamp("turn1.txt");
+        // A rewrite within the same second could keep the mtime.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+
+        let redo = restore_snapshot_inner(repo.cwd(), &before_turn2.id).unwrap();
+        assert!(!repo.path.join("turn2.txt").exists());
+        assert_eq!(stamp("tracked.txt"), tracked, "restore rewrote tracked.txt");
+        assert_eq!(stamp("turn1.txt"), turn1, "restore rewrote turn1.txt");
+
+        restore_snapshot_inner(repo.cwd(), &redo.id).unwrap();
+        assert!(repo.path.join("turn2.txt").exists());
+        assert_eq!(stamp("tracked.txt"), tracked, "undo rewrote tracked.txt");
+        assert_eq!(stamp("turn1.txt"), turn1, "undo rewrote turn1.txt");
     }
 
     #[test]

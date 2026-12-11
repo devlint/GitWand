@@ -3482,7 +3482,7 @@ function snapshotRemovePaths(rawRoot, paths) {
 }
 
 /** Mirror of `snapshot::apply_snapshot_state`: tree, exact index, merge state. */
-function applySnapshotState(cwd, target, removal = { root: "", paths: [] }) {
+function applySnapshotState(cwd, target, removal = { root: "", paths: [], currentTree: null }) {
   // No output cap, like snapshot.rs: `ls-files -s` on a large repo runs
   // past Node's 1 MB default and fails with ENOBUFS.
   const g = (args, opts = {}) =>
@@ -3490,12 +3490,31 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [] }) {
   // Step 2a of snapshot.rs: the files the pre-restore holds and the snapshot
   // lacks, removed BEFORE read-tree (see `remove_paths` there for why).
   snapshotRemovePaths(removal.root, removal.paths);
-  g(["read-tree", "-u", "--reset", `${target.commit}^{tree}`]);
+
+  // Step 2 of snapshot.rs: read the target against a scratch index holding
+  // the state before the restore (the `pre-restore` tree), stats refreshed,
+  // so only the paths that differ are rewritten (QA 2026-12-11: unchanged
+  // files got a new mtime). See the step 2 comment there.
+  const dir = snapshotGitDir(cwd);
+  const targetTree = `${target.commit}^{tree}`;
+  if (removal.currentTree) {
+    const worktreeIndex = snapshotScratch(dir, "restore-worktree");
+    const env = { ...process.env, GIT_INDEX_FILE: worktreeIndex };
+    try {
+      g(["read-tree", removal.currentTree], { env });
+      // Exit status ignored: a stale entry is simply written by read-tree -u.
+      try { g(["update-index", "-q", "--refresh"], { env }); } catch { /* stale entries */ }
+      g(["read-tree", "-u", "--reset", targetTree], { env });
+    } finally {
+      try { unlinkSync(worktreeIndex); } catch { /* already gone */ }
+    }
+  } else {
+    g(["read-tree", "-u", "--reset", targetTree]);
+  }
 
   // Staged into a scratch index and moved into place only on success — see
   // the step 3 comment in snapshot.rs. Emptying the live index first would
   // leave it wiped whenever `update-index` fails.
-  const dir = snapshotGitDir(cwd);
   const infoPath = snapshotScratch(dir, "restore");
   const stagedIndex = snapshotScratch(dir, "restore-index");
   try {
@@ -3637,6 +3656,7 @@ function restoreSnapshot(cwd, id) {
   const removal = {
     root: g(["rev-parse", "--show-toplevel"]),
     paths: snapshotPathsToRemove(cwd, target.commit, redo.commit),
+    currentTree: `${redo.commit}^{tree}`,
   };
 
   // Plumbing, not `checkout`: a checkout would refuse on a dirty tree, which
