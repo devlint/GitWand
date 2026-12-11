@@ -124,6 +124,15 @@ const MAX_WAIT_MS = 4000;
 
 const terminalFocused = ref(false);
 
+/**
+ * When each tab's session was spawned in this page. A clean exit sooner than
+ * `QUICK_EXIT_MS` after it keeps the tab: a CLI or wrapper that prints "not
+ * logged in" and exits 0 must not vanish unread. A reattached session has no
+ * entry: it outlived a reload.
+ */
+const spawnedAt = new WeakMap<TerminalTab, number>();
+const QUICK_EXIT_MS = 3000;
+
 // The scope whose terminal is on screen. `undefined` = not tracked (classic
 // interface: only the active-tab rule applies); `null` = tracked, none shown.
 let shownScope: string | null | undefined;
@@ -379,6 +388,7 @@ export function useTerminalSessions() {
       endLive(scope, tab, code);
       opts?.onExit?.(code);
     };
+    spawnedAt.set(tab, Date.now());
     try {
       const sessionId = opts?.spawn
         ? await opts.spawn(onOutput, onExit)
@@ -421,13 +431,17 @@ export function useTerminalSessions() {
    * A live session ended. Announced first (the activity feed reads the tab
    * while it is listed); then a clean exit (code 0) closes the tab: an agent
    * that quit leaves an empty screen behind (QA 2026-12-11). A failed or
-   * killed session stays, to read its error and code; a hook tab stays, its
-   * output being the point.
+   * killed session stays, to read its error and code; so does one that
+   * exited right after it started (see `spawnedAt`), and a hook tab, its
+   * output being the point. The session has already ended: closing it only
+   * forgets its record, nothing is signalled.
    */
   function endLive(scope: string, tab: TerminalTab, code: number | null): void {
     exitLive(scope, tab, code);
-    if (code === 0 && tab.type !== "setup" && listFor(scope).includes(tab)) {
-      void closeTab(scope, tab.id);
+    const started = spawnedAt.get(tab);
+    const quick = started !== undefined && Date.now() - started < QUICK_EXIT_MS;
+    if (code === 0 && !quick && tab.type !== "setup" && listFor(scope).includes(tab)) {
+      closeTab(scope, tab.id).catch((err) => console.error(err));
     }
   }
 

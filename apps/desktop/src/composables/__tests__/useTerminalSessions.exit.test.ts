@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("../../utils/backend", () => ({
   terminalOpen: vi.fn(async () => 42),
@@ -126,7 +126,14 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
   beforeEach(() => {
     __resetForTests();
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
   });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Past the quick-exit window: the session ran a while. */
+  const later = () => vi.setSystemTime(Date.now() + 5000);
 
   /** Opens a tab of `type` whose session exit the test fires. */
   async function open(s: ReturnType<typeof useTerminalSessions>, type: "claude" | "shell" | "setup") {
@@ -146,6 +153,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     const seen: number[] = [];
     onTabExit((_s, t) => seen.push(s.tabsFor("/r").includes(t) ? 1 : 0));
     const { tab, exit } = await open(s, "claude");
+    later();
     exit(0);
     await Promise.resolve();
     expect(seen).toEqual([1]); // the feed reads the tab while it is still listed
@@ -156,6 +164,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
   it("a shell tab that exits with 0 closes too", async () => {
     const s = useTerminalSessions();
     const { tab, exit } = await open(s, "shell");
+    later();
     exit(0);
     expect(s.tabsFor("/r")).not.toContain(tab);
   });
@@ -165,6 +174,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     const a = await open(s, "claude");
     a.exit(2);
     const b = await open(s, "shell");
+    later();
     b.exit(null);
     expect(s.tabsFor("/r")).toEqual([a.tab, b.tab]);
     expect(a.tab).toMatchObject({ status: "exited", exitCode: 2 });
@@ -173,6 +183,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
   it("a hook tab stays: its output is the point", async () => {
     const s = useTerminalSessions();
     const { tab, exit } = await open(s, "setup");
+    later();
     exit(0);
     expect(s.tabsFor("/r")).toContain(tab);
   });
@@ -192,5 +203,26 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     });
     const ended = await s.attachSession("/r", info(8, false, 0), { type: "claude" }, () => {});
     expect(s.tabsFor("/r")).toContain(ended);
+  });
+
+  it("a clean exit right after the spawn keeps the tab, to read why (a wrapper that prints and exits 0)", async () => {
+    const s = useTerminalSessions();
+    const { tab, exit } = await open(s, "claude");
+    vi.setSystemTime(Date.now() + 1000);
+    exit(0);
+    expect(s.tabsFor("/r")).toContain(tab);
+    expect(tab).toMatchObject({ status: "exited", exitCode: 0 });
+  });
+
+  it("a close that fails is logged, not left unhandled", async () => {
+    vi.mocked(terminalClose).mockRejectedValueOnce(new Error("gone"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = useTerminalSessions();
+    const { exit } = await open(s, "claude");
+    later();
+    exit(0);
+    await new Promise((r) => setImmediate(r));
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
   });
 });
