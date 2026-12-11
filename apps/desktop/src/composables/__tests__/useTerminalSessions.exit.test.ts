@@ -214,6 +214,22 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     expect(tab).toMatchObject({ status: "exited", exitCode: 0 });
   });
 
+  it("the quick-exit window counts from the session being up, not from a slow spawn", async () => {
+    const s = useTerminalSessions();
+    let exit: (code: number | null) => void = () => {};
+    const tab = await s.openTab("/r", "/r", () => {}, {
+      type: "claude",
+      spawn: async (_o, onExit) => {
+        exit = onExit;
+        vi.setSystemTime(Date.now() + 5000); // the PTY took 5 s to come up
+        return 9;
+      },
+    });
+    vi.setSystemTime(Date.now() + 1000);
+    exit(0);
+    expect(s.tabsFor("/r")).toContain(tab);
+  });
+
   it("a close that fails is logged, not left unhandled", async () => {
     vi.mocked(terminalClose).mockRejectedValueOnce(new Error("gone"));
     const err = vi.spyOn(console, "error").mockImplementation(() => {});

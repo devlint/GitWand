@@ -417,6 +417,10 @@ export function useTerminalSessions() {
       }
 
       tab.sessionId = sessionId;
+      // The quick-exit window counts from the session being up, not from
+      // the request: a slow PTY or a cold CLI start must not use it up.
+      // Set at the request too, for an exit that comes before this.
+      if (tab.alive) spawnedAt.set(tab, Date.now());
       saveRecord();
     } catch (err) {
       // Fix 4 — PTY spawn failed (backend error, invalid cwd, PTY exhaustion, etc.).
