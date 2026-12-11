@@ -814,6 +814,7 @@ pub(crate) fn restore_snapshot_inner(cwd: &str, id: &str) -> Result<SnapshotMeta
         root: run(cwd, &["rev-parse", "--show-toplevel"])?,
         paths: paths_to_remove(cwd, &target.commit, &redo.commit)?,
         current_tree: Some(format!("{}^{{tree}}", redo.commit)),
+        skip_worktree: skip_worktree_paths(cwd)?,
     };
 
     // ── 1. HEAD. Move the ref, never `checkout`: the worktree is fixed in
@@ -1089,45 +1090,56 @@ fn remove_paths(root: &Path, paths: &[String]) {
     }
 }
 
-/// The live index's skip-worktree paths (`ls-files -t`: tag `S`).
-fn skip_worktree_paths(cwd: &str) -> Result<Vec<String>, String> {
-    Ok(run_raw(cwd, &["ls-files", "-t", "-z"])?
-        .split('\0')
-        .filter_map(|e| e.strip_prefix("S "))
-        .map(str::to_string)
+/// Runs git in `cwd`, on the index file `index` when given; raw stdout.
+fn git_bytes(cwd: &str, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut cmd = git_cmd();
+    cmd.args(args).current_dir(cwd);
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to run git {:?}: {}", args, e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
+}
+
+/// The live index's skip-worktree paths (`ls-files -t`: tag `S`), as raw
+/// bytes: a name that is not UTF-8 must reach `update-index` unchanged.
+pub(crate) fn skip_worktree_paths(cwd: &str) -> Result<Vec<Vec<u8>>, String> {
+    Ok(git_bytes(cwd, None, &["ls-files", "-t", "-z"])?
+        .split(|b| *b == 0)
+        .filter_map(|e| e.strip_prefix(b"S "))
+        .map(<[u8]>::to_vec)
         .collect())
 }
 
 /// Sets the skip-worktree bit, in the index file `index`, on each of `paths`
 /// that it holds at stage 0 (a path the restored state lacks, or holds as a
 /// conflict, is left as it is).
-fn mark_skip_worktree(cwd: &str, index: &Path, paths: &[String]) -> Result<(), String> {
+fn mark_skip_worktree(cwd: &str, index: &Path, paths: &[Vec<u8>]) -> Result<(), String> {
     if paths.is_empty() {
         return Ok(());
     }
-    let listed = git_cmd()
-        .args(["ls-files", "-s", "-z"])
-        .env("GIT_INDEX_FILE", index)
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| format!("failed to run git ls-files: {}", e))?;
-    if !listed.status.success() {
-        return Err(format!(
-            "git ls-files failed: {}",
-            String::from_utf8_lossy(&listed.stderr).trim()
-        ));
-    }
-    let listed = String::from_utf8_lossy(&listed.stdout);
-    let held: std::collections::HashSet<&str> = listed
-        .split('\0')
-        .filter_map(|e| e.split_once('\t'))
-        .filter(|(meta, _)| meta.ends_with(" 0"))
-        .map(|(_, path)| path)
+    let listed = git_bytes(cwd, Some(index), &["ls-files", "-s", "-z"])?;
+    // `<mode> <sha> <stage>\t<path>`: split at the first tab, the path may hold more.
+    let held: std::collections::HashSet<&[u8]> = listed
+        .split(|b| *b == 0)
+        .filter_map(|e| {
+            let tab = e.iter().position(|b| *b == b'\t')?;
+            e[..tab].ends_with(b" 0").then(|| &e[tab + 1..])
+        })
         .collect();
-    let mut input = String::new();
-    for p in paths.iter().filter(|p| held.contains(p.as_str())) {
-        input.push_str(p);
-        input.push('\0');
+    let mut input: Vec<u8> = Vec::new();
+    for p in paths.iter().filter(|p| held.contains(p.as_slice())) {
+        input.extend_from_slice(p);
+        input.push(0);
     }
     if input.is_empty() {
         return Ok(());
@@ -1145,7 +1157,7 @@ fn mark_skip_worktree(cwd: &str, index: &Path, paths: &[String]) -> Result<(), S
         use std::io::Write;
         let mut stdin = child.stdin.take().ok_or("git update-index: no stdin")?;
         stdin
-            .write_all(input.as_bytes())
+            .write_all(&input)
             .map_err(|e| format!("git update-index: {}", e))?;
     }
     let out = child
@@ -1160,15 +1172,18 @@ fn mark_skip_worktree(cwd: &str, index: &Path, paths: &[String]) -> Result<(), S
     Ok(())
 }
 
-/// What was there before the restore. Step 2a of `apply_snapshot_state`
-/// removes root-relative `paths` under the worktree's top level `root`;
-/// step 2 compares the target against `current_tree`, the `pre-restore`
-/// capture's tree, so it rewrites only what differs. `Removal::none()` for a
-/// fresh worktree, where nothing was there before.
+/// What was there before the restore, all read before HEAD moves. Step 2a
+/// of `apply_snapshot_state` removes root-relative `paths` under the
+/// worktree's top level `root`; step 2 compares the target against
+/// `current_tree`, the `pre-restore` capture's tree, so it rewrites only what
+/// differs; `skip_worktree` (see `skip_worktree_paths`) keep their file and
+/// their bit. `Removal::none()` for a fresh worktree, where nothing was there
+/// before.
 pub(crate) struct Removal {
     pub root: String,
     pub paths: Vec<String>,
     pub current_tree: Option<String>,
+    pub skip_worktree: Vec<Vec<u8>>,
 }
 
 impl Removal {
@@ -1177,6 +1192,7 @@ impl Removal {
             root: String::new(),
             paths: Vec::new(),
             current_tree: None,
+            skip_worktree: Vec::new(),
         }
     }
 }
@@ -1190,12 +1206,11 @@ pub(crate) fn apply_snapshot_state(
     target: &SnapshotMeta,
     remove: &Removal,
 ) -> Result<(), String> {
-    // Read before anything is written. A skip-worktree file holds local
-    // edits git does not look at and no snapshot captures (`add -A` takes
-    // its index blob): step 2 must not write over it, and step 3's index,
-    // rebuilt from index-info, which carries no flags, must keep its bit, or
-    // the undo writes over it next.
-    let skipped = skip_worktree_paths(cwd)?;
+    // A skip-worktree file holds local edits git does not look at and no
+    // snapshot captures (`add -A` takes its index blob): step 2 must not
+    // write over it, and step 3's index, rebuilt from index-info, which
+    // carries no flags, must keep its bit, or the undo writes over it next.
+    let skipped = &remove.skip_worktree;
 
     // ── 2a. Files the snapshot does not have. `read-tree -u` only rewrites
     //    paths it knows, so a file created after the snapshot would survive
@@ -1221,42 +1236,57 @@ pub(crate) fn apply_snapshot_state(
     //    replaces it. Skip-worktree entries keep their bit in the scratch
     //    index, so `read-tree` leaves those files alone, as it does against
     //    the live index.
+    //    The scratch index starts as a copy of the live one, read against
+    //    the `pre-restore` tree with `-m`, which keeps the stat data (and the
+    //    skip-worktree bit) of every entry whose content matches: the refresh
+    //    then hashes only the untracked files and what changed, not the whole
+    //    worktree. `-m` refuses an index with conflicts; a plain `read-tree`
+    //    then does, at the cost of that hashing.
+    //
+    //    The scratch index is kept until step 3 succeeds: it holds the target
+    //    tree, so if step 3 fails it is installed instead, and the index
+    //    still matches the HEAD and files just written (as the old in-place
+    //    `read-tree` left it), never the state from before the restore.
     let dir = git_dir(cwd)?;
     let target_tree = format!("{}^{{tree}}", target.commit);
-    match remove.current_tree.as_deref() {
+    let fallback: Option<PathBuf> = match remove.current_tree.as_deref() {
         Some(current) => {
             let worktree_index = scratch(&dir, "restore-worktree");
             let read = (|| -> Result<(), String> {
-                let in_scratch = |args: &[&str], check: bool| -> Result<(), String> {
-                    let out = git_cmd()
-                        .args(args)
-                        .env("GIT_INDEX_FILE", &worktree_index)
-                        .current_dir(cwd)
-                        .output()
-                        .map_err(|e| format!("failed to run git {:?}: {}", args, e))?;
-                    if check && !out.status.success() {
-                        return Err(format!(
-                            "git {:?} failed: {}",
-                            args,
-                            String::from_utf8_lossy(&out.stderr).trim()
-                        ));
-                    }
-                    Ok(())
-                };
-                in_scratch(&["read-tree", current], true)?;
-                mark_skip_worktree(cwd, &worktree_index, &skipped)?;
+                let live = dir.join("index");
+                let seeded = live.exists()
+                    && copy_index(&live, &worktree_index).is_ok()
+                    && git_bytes(cwd, Some(&worktree_index), &["read-tree", "-m", current]).is_ok();
+                if !seeded {
+                    let _ = std::fs::remove_file(&worktree_index);
+                    git_bytes(cwd, Some(&worktree_index), &["read-tree", current])?;
+                }
+                mark_skip_worktree(cwd, &worktree_index, skipped)?;
                 // Exit status ignored: a file that does not match is simply
                 // left stale, and `read-tree -u` then writes it.
-                in_scratch(&["update-index", "-q", "--refresh"], false)?;
-                in_scratch(&["read-tree", "-u", "--reset", &target_tree], true)
+                let _ = git_bytes(
+                    cwd,
+                    Some(&worktree_index),
+                    &["update-index", "-q", "--refresh"],
+                );
+                git_bytes(
+                    cwd,
+                    Some(&worktree_index),
+                    &["read-tree", "-u", "--reset", &target_tree],
+                )?;
+                Ok(())
             })();
-            let _ = std::fs::remove_file(&worktree_index);
-            read?;
+            if let Err(e) = read {
+                let _ = std::fs::remove_file(&worktree_index);
+                return Err(e);
+            }
+            Some(worktree_index)
         }
         None => {
             run(cwd, &["read-tree", "-u", "--reset", &target_tree])?;
+            None
         }
-    }
+    };
 
     // ── 3. Exact index, including conflict stages 1/2/3.
     //
@@ -1277,17 +1307,17 @@ pub(crate) fn apply_snapshot_state(
     //    since `write-tree` refuses an index carrying conflict stages.
     let info_path = scratch(&dir, "restore");
     let staged_index = scratch(&dir, "restore-index");
-    let info = run(
-        cwd,
-        &[
-            "cat-file",
-            "blob",
-            &format!("{}^2:index-info", target.commit),
-        ],
-    )?;
-    std::fs::write(&info_path, format!("{}\n", info))
-        .map_err(|e| format!("failed to write index-info: {}", e))?;
     let applied = (|| -> Result<(), String> {
+        let info = run(
+            cwd,
+            &[
+                "cat-file",
+                "blob",
+                &format!("{}^2:index-info", target.commit),
+            ],
+        )?;
+        std::fs::write(&info_path, format!("{}\n", info))
+            .map_err(|e| format!("failed to write index-info: {}", e))?;
         let file = std::fs::File::open(&info_path)
             .map_err(|e| format!("failed to open index-info: {}", e))?;
         let out = git_cmd()
@@ -1303,12 +1333,18 @@ pub(crate) fn apply_snapshot_state(
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        mark_skip_worktree(cwd, &staged_index, &skipped)?;
+        mark_skip_worktree(cwd, &staged_index, skipped)?;
         std::fs::rename(&staged_index, dir.join("index"))
             .map_err(|e| format!("failed to install the restored index: {}", e))
     })();
     let _ = std::fs::remove_file(&info_path);
     let _ = std::fs::remove_file(&staged_index);
+    if let Some(fallback) = fallback {
+        if applied.is_err() {
+            let _ = std::fs::rename(&fallback, dir.join("index"));
+        }
+        let _ = std::fs::remove_file(&fallback);
+    }
     applied?;
 
     // ── 4. Merge state, made to MATCH the snapshot in both directions.
@@ -2036,7 +2072,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_index_restore_leaves_the_live_index_intact() {
+    fn a_failing_index_restore_leaves_an_index_matching_the_restored_tree() {
         let repo = TempRepo::new();
         repo.write("a.txt", "v1\n");
         repo.write("b.txt", "v1\n");
@@ -2104,17 +2140,24 @@ mod tests {
             &bad_commit,
         ]);
 
+        // The live index now differs from the snapshot's tree (b.txt unstaged).
+        repo.git(&["reset", "-q", "b.txt"]);
+
         let res = restore_snapshot_inner(repo.cwd(), "1-deadbeef");
         assert!(
             res.is_err(),
             "restore should fail on an unusable index-info"
         );
 
-        // The live index must be untouched. Emptying it first and repopulating
-        // in place would leave every tracked file looking deleted, with no
-        // rollback and no obvious way for the user to recover.
+        // HEAD and files are the snapshot's by then: the index must match its
+        // tree. Never wiped (every tracked file would look deleted), and never
+        // the pre-restore index either (the undone work would read as staged
+        // in reverse, and the next commit would bring it back).
         let after = String::from_utf8_lossy(&repo.git(&["ls-files", "-s"]).stdout).to_string();
-        assert_eq!(after, before, "the failed restore wiped the live index");
+        assert_eq!(
+            after, before,
+            "the failed restore left an index that is not the restored tree"
+        );
     }
 
     #[test]
