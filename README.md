@@ -5,7 +5,7 @@
 <h1 align="center">GitWand</h1>
 
 <p align="center">
-  <strong>A fast, native Git client with built-in smart conflict resolution</strong>
+  <strong>A native, open-source Git client that resolves the conflicts that don't need you</strong>
 </p>
 
 <p align="center">
@@ -13,6 +13,7 @@
   <a href="#conflict-resolution-engine">Conflict engine</a> &bull;
   <a href="#cli">CLI</a> &bull;
   <a href="#mcp-server">MCP Server</a> &bull;
+  <a href="#vs-code-extension">VS Code</a> &bull;
   <a href="#architecture">Architecture</a> &bull;
   <a href="./ROADMAP.md">Roadmap</a> &bull;
   <a href="#code-signing-policy">Code signing</a>
@@ -20,7 +21,7 @@
 
 <p align="center">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-8B5CF6">
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-100%25-3178C6">
+  <img alt="Tauri 2 + Rust" src="https://img.shields.io/badge/Tauri%202-Rust%20%2B%20Vue%203-3178C6">
   <img alt="Version" src="https://img.shields.io/badge/version-3.15.2-22c55e">
 </p>
 <p align="center">
@@ -28,88 +29,108 @@
     <img alt="Github Sponsor" src="https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86">
   </a>
 </p>
-<p align="center">
-  <a href="https://www.buymeacoffee.com/devlint" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-violet.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" ></a>
+<p align="center" dir="auto">
+  <a href="https://www.buymeacoffee.com/devlint" rel="nofollow">
+    <img src="https://img.shields.io/badge/Improve%20GitWand-with%20a%20coffee-8250df?style=flat-square&logo=buymeacoffee&logoColor=8250df&labelColor=fff" alt="Buy Me a Coffee"></a>
 </p>
+
 ---
 
-GitWand is a lightweight, native Git client built with Tauri 2 and Vue 3. It covers the full daily workflow — changes, history, branches, push/pull — and goes further with **automatic resolution of trivial merge conflicts**, **integrated PR code review** with inline comments, and a **Git Tree** as the primary history view. Since v1.3, AI assists every step of the workflow — branch naming, PR writing, hunk-level review, semantic squash, and natural-language commit search. v2.7+ adds multi-repo Workspaces and Worktrees; v2.8 adds Agent Sessions (MCP); v2.9 adds a cross-repo Launchpad; v2.10 brings multi-forge pull requests across **GitHub, GitLab, Bitbucket and Azure DevOps**; v2.13 adds inline AI code review; v2.18 overlays CI check annotations directly on the diff; v2.19 adds **OAuth device-flow sign-in for GitHub and Azure DevOps** (no `gh` CLI required) plus **cross-fork pull requests**. The 3.x line makes GitWand a daily driver for AI-assisted work: v3.0 turns the cross-repo dashboard into **Today**, a triaged action inbox, and publishes the **VS Code extension on the Marketplace**; v3.2 adds an **integrated terminal with AI agent tabs** — including one-click AI tasks in isolated worktrees — and a dockable **File Explorer / Editor panel**. v3.11 makes the **Conflict Predictor run the merge** it predicts and adds **Gitea and Forgejo**; v3.12 brings GitWand's own terminal emulator, a WIP row in the Git Tree and AI agents kept away from your tokens; v3.13 turns **worktrees into environments** — per-repo setup and teardown commands, merge-back of an agent's work as a merge, rebase or squash, and removed worktrees restorable from the Time Machine.
+GitWand is a desktop Git client for macOS, Linux and Windows, built with Tauri 2, Rust and Vue 3. It covers the daily workflow (changes, history, branches, sync, pull requests) and is built around a deterministic conflict resolution engine: when a merge, rebase or cherry-pick stops, GitWand resolves the hunks where there is nothing to decide, and hands back the others with an explanation of why.
+
+It is local-first: no account is required, nothing leaves your machine unless you connect a forge or an AI provider, and every AI feature is optional.
+
+The same engine ships as a library (`@gitwand/core`), a command-line tool (`@gitwand/cli`), an MCP server for AI agents (`@gitwand/mcp`) and a VS Code extension.
+
+**At a glance**
+
+- **Conflicts** — automatic resolution of trivial hunks, format-aware merges (JSON, YAML, lockfiles, imports, Vue, CSS, Cargo, Dockerfile…), a Conflict Predictor that runs the merge before you do, a confidence score and a decision trace for every hunk.
+- **History** — a Git Tree as the main view, combined diffs across several commits, guided bisect, blame, file history, and a Time Machine with global undo.
+- **Branches** — stacked branches with one-click restack, interactive rebase, commit splitting, absorb, safe force push.
+- **Pull requests** — GitHub, GitLab, Bitbucket, Azure DevOps, Gitea and Forgejo: review with inline comments and suggestions, CI annotations on the diff, merge, auto-merge, and GitHub issue creation.
+- **Worktrees and agents** — worktrees as environments (setup, teardown, merge-back), AI tasks isolated in their own worktree, an integrated terminal with agent tabs, and MCP sessions.
+- **Multi-repo** — Workspaces and **Today**, an inbox of what needs your attention across repositories.
 
 ## Desktop app
 
-### Git Tree
+### Changes and commits
 
-The **Git Tree** is the primary history view — a full-resolution DAG that renders the branch topology as an SVG with trunk-pinning, lane cooldowns, WIP node, and ref badges. Click any commit to see its diff; right-click to checkout, reset, branch, tag, or cherry-pick. Branches, stashes, and tags are all managed from here without a separate panel. A **filter mode** (v3.2) recalculates the DAG to show only matching commits, with quick branch/author toggles, date-bucket separators, branch-name autocomplete, and `#<PR number>` lookup that resolves straight to the PR's branch.
+- Staged, unstaged, untracked and conflicted files, as a list or a file tree, with the diff alongside. Stage, unstage or discard by file, folder, hunk or line.
+- **Live Repo**: the working tree refreshes itself when files change on disk.
+- Commit with summary and description, signing, git commit templates (imported from `commit.template`), and one commit identity per project. Unpushed commits can be amended from the Git Tree.
+- Typing `#` in a commit message lists the repository's open issues and inserts `#N` or `Fixes #N`.
+- A local **secrets scanner** checks the staged diff before you commit (cloud and forge tokens, private keys, JWTs, high-entropy strings). Nothing is sent over the network.
+- **Commit Review** (optional, AI): a review pass over the staged diff with inline findings, and "Fix with agent" to hand them to a terminal agent.
+- Warnings for tracked files that match `.gitignore`; hooks manager; submodule and nested-repository panels.
 
-### Repository view
+### History: Git Tree
 
-Staged, unstaged, untracked, and conflicted files in a sidebar with inline diffs in the main area. Stage, unstage, discard, and commit without leaving the interface. Partial staging at the line or hunk level.
+The **Git Tree** is the main history view: the branch graph with a pinned trunk, stashes, tags, submodule pointers and a WIP row. Click a commit to see its diff; right-click to check out, reset (including `--keep`), branch, tag, cherry-pick (optionally as work in progress), revert, or open an issue from it.
 
-### Commit workflow
-
-Summary + description fields, optional commit signature, Ctrl+Enter shortcut. **Unpushed commits can be amended** directly from the Git Tree — a pencil icon appears on hover, opening an overlay pre-filled with the existing message.
-
-### Branches
-
-Click the branch name in the header to search, switch, create, or delete branches. Merge any branch from the dedicated merge button. Each non-current branch shows a **merge preview button** that simulates the merge result before committing.
-
-### Merge preview
-
-Before merging a branch, GitWand predicts the outcome without touching the working tree — using `git merge-base`, `git show`, and `git merge-file -p --diff3`. The result shows a per-file breakdown:
-
-- **Auto-resolvable** — GitWand can handle it automatically
-- **Partial** — some hunks need manual resolution
-- **Manual** — complex conflicts requiring human judgment
-- **Add/delete** — file added on one side, deleted on the other
-
-A badge summarises the overall result: `Clean merge`, `100% auto-resolvable`, or `N conflicts to review`.
-
-### Push & Pull
-
-One-click push and pull with badge counters showing ahead/behind commits. Auto-fetch runs in the background every 30 seconds.
+- **Search and filter**: the graph is recomputed to show only matching commits, with branch and author toggles, date separators, `#<PR>` lookup, and natural-language commit search (AI).
+- **Combined diffs**: select several commits, consecutive or not, and review what they change together. The diff is computed by replaying them on their common base, and each line shows which commit wrote it.
+- **Guided bisect**: start from two commits (or one and `HEAD`), mark Good / Bad / Skip from a banner, and land on the first bad commit. A bisect started in a terminal is picked up too.
+- **File history and blame**: `git log --follow`, blame grouped by commit, diff between any two versions of a file.
+- **Monorepo Scope**: restrict the graph, search and stats to one package (pnpm, npm/yarn workspaces, Cargo, Nx, Turborepo, Go).
 
 ### Diff viewer
 
-Side-by-side or inline toggle, persisted across sessions. Syntax highlighting for 30+ languages, word-level diff using LCS, collapsible unchanged regions, canvas minimap, hunk navigation (prev/next), double-column line numbers.
+Side-by-side or inline, syntax highlighting for 30+ languages, word-level changes, collapsible unchanged regions, minimap, hunk navigation and image diffs. A hunk can be edited directly in the diff. Diffs are computed independently of your personal git config (`diff.external`, `noprefix`, textconv…), so what you see is always the real change.
 
-### File history & blame
+### Branches and rewriting
 
-Full file history with `git log --follow`, blame view grouped by commit, time-travel diff between any two versions of a file.
+- Switch, create (optionally with an AI-suggested name), rename, delete, pin and archive branches from the branch selector.
+- **Stacked branches**: record which branch a branch sits on. GitWand detects when a parent moves or is merged (squash merges included) and restacks the whole stack in one `git rebase --onto … --update-refs`, after a preview of every branch that will move. Child PRs are retargeted on GitHub when their parent is merged.
+- Interactive rebase, rebase onto any ref, split a commit by hunks, **Absorb** changes into the commit they belong to, merge with or without fast-forward.
+- **Time Machine**: automatic snapshots of the repository and a global `⌘Z` / `⇧⌘Z` across commits, merges, rebases, resets, stashes and discards.
 
-### Repo switcher & Workspaces
+### Sync
 
-The current repo name in the header opens a dropdown showing recently opened repositories. Pin favourites, switch instantly — no file picker needed. **Workspaces** (v2.7) group multiple repos into a single dashboard with cross-repo status, coordinated push/pull, and quick-create worktrees (`⌘⇧N`). Each project tab carries a **worktree submenu** (v3.2) listing `main` plus every worktree — select one to switch that project's checkout in place, no extra tab.
+Push, pull and fetch with ahead/behind counters, background fetch every 30 seconds, optional auto fast-forward after fetch, auto-stash on pull. Force pushes lease the exact remote commit you were shown, so work pushed by someone else after you decided is never overwritten.
 
-### Today
+### Merges and conflicts
 
-**Today** (`⌘L`; introduced as Launchpad in v2.9, reworked in v3.0) is a cross-repo **triaged action inbox**: everything in flight — WIP, PRs, Issues, Team — sorted into urgency tiers, each row carrying a state-aware primary action (Merge · Review · Resolve · Reply · See failure). Pin or snooze any item; the Team tab loads lazily for performance on large workspaces.
+- **Conflict Predictor**: before a merge, rebase or cherry-pick, GitWand simulates it with `git merge-tree` and shows, per file, what it can resolve on its own and what will need you. It can then run the operation and stop only on the hunks that need a human.
+- **Merge editor**: three-way view with line numbers and minimap, the engine's proposal with its confidence score and explanation (in your language), per-hunk opt-out, and a full code editor for custom resolutions.
+- Tree conflicts (modify/delete, add/delete, both deleted), file-level bulk resolution, and resolution in a scratch worktree that leaves your checkout untouched.
+- Optional AI resolution for the remaining hunks: suggestions are validated after merging and staged for your review, never applied on their own.
+- **Report** a bad resolution in one click: the form describes the file by its type only, and a secrets scan runs before anything is sent.
 
-### Pull Requests & Code Review
+### Pull requests and forges
 
-Browse, create, checkout, and merge pull/merge requests across **GitHub, GitLab, Bitbucket, Azure DevOps, Gitea and Forgejo** without leaving the app. GitWand auto-detects the forge from the remote and routes to the right provider; accounts are managed once in Settings. The PR list sits in the sidebar and the full detail — diff, CI checks, comments, inline review — fills the main area.
+Browse, create, review, check out and merge pull/merge requests on **GitHub, GitLab, Bitbucket, Azure DevOps, Gitea and Forgejo**. The forge is detected from the remote; accounts are set up once in Settings.
 
-- **Sign in with OAuth** — "Sign in with GitHub" and "Sign in with Azure DevOps" use the OAuth device flow; tokens are stored in the OS keychain and the GitHub PR workflow runs tokenless over the REST API, with **no `gh` CLI required** (the CLI path still works when no token is configured)
-- **Cross-fork pull requests** — when `origin` is a fork, open a PR straight against the upstream parent (default), and see the PRs you opened upstream listed alongside your fork's own
-- **Inline comments** — read and write review comments anchored to diff lines, with full threading and code suggestions (` ```suggestion ``` ` blocks applicable in one click)
-- **Inline CI check annotations** — failed-check annotations overlay the diff with gutter icons (❌/⚠/ℹ) and hover tooltips, with a per-file count in the sidebar (GitHub, GitLab and Bitbucket)
-- **Review submission** — Approve / Request changes / Comment, with a draft queue to accumulate comments before sending
-- **🧠 Intelligence panel** — conflict prediction (`git merge-tree` before merging), hotspot analysis, review scope, static AI suggestions, file review history
+- Sign in with the OAuth device flow on GitHub and Azure DevOps. Tokens are kept in the system keychain, and the GitHub workflow works without the `gh` CLI.
+- Cross-fork pull requests: open a PR against the fork's parent, and see the ones you opened upstream.
+- Review with a GitHub-style keyboard map, viewed-file tracking, inline and multi-line comments, ` ```suggestion ``` ` blocks applied in one click, and a draft queue before submitting Approve / Request changes / Comment.
+- CI checks followed live, with failed-check annotations shown in the diff gutter (GitHub, GitLab, Bitbucket).
+- Draft → ready, forge-side auto-merge, editing of title and description, AI-written PR descriptions and release notes.
+- **GitHub issues**: create an issue from the toolbar, from a commit or from selected diff lines (with a permalink), using the repository's issue templates.
 
-### Agent Sessions
+### Workspaces and Today
 
-The **Agents panel** (v2.8) shows active MCP sessions and lets you launch Claude Code directly from GitWand — the agent's changes appear live in the diff viewer. The MCP catalog (`Settings > MCP`) lets you install any MCP server in one click.
+**Workspaces** group several repositories with a shared status view, coordinated push/pull and quick worktree creation. **Today** (`⌘L`) is a cross-repository inbox: work in progress, PRs, issues and team activity, sorted by urgency, each with the next action (merge, review, resolve, reply, see the failure). Items can be pinned or snoozed, and native notifications report PR activity.
 
-### Integrated terminal & AI tasks
+### Worktrees, terminal and AI agents
 
-The **terminal panel** (v3.2) renders through WebGL with inline search (`Ctrl+F`), clickable links, and typed tabs — `shell`, `claude`, `codex` — each with its own icon and an unread-output dot. "Launch Claude Code" / "Launch Codex" open a real PTY tab, and **"New AI task"** creates a scratch git worktree and opens a Claude Code tab in it in one click — the agent works in isolation, and when it's done you either **merge the work back or delete the worktree** from the project tab's submenu. Hardened with a shell-executable whitelist, `safe_repo_path()` on all filesystem operations, and PTY orphan prevention.
+- **Worktrees as environments**: a `worktree` section in `.gitwandrc` defines where worktrees go, which ignored files to copy (`.worktreeinclude`), and the `setup`, `teardown` and `url` of each environment. GitWand shows the commands and asks before running them the first time.
+- **AI tasks**: one click creates a worktree on a fresh branch from the remote default branch, runs its setup, then starts an agent in it. When the agent is done, **merge back** its work as a merge, a rebase or a squash, through the usual merge preview.
+- Removing a worktree stops what runs in it, snapshots its files and runs its teardown. Removed worktrees can be restored from the Time Machine.
+- **Integrated terminal** with shell and agent tabs (Claude Code, Codex and the other supported agent CLIs), search, clickable links and unread markers.
+- **Agent Sessions** shows active MCP sessions; the MCP catalog installs servers in one click.
 
-### File Explorer / Editor
+### AI, optional and explicit
 
-A dockable **Files panel** (v3.2, drag/resize/fullscreen) lists the full repo tree — gitignore-aware, via `git ls-files` — and opens files in a lazy-loaded CodeMirror 6 editor with syntax highlighting, per-tab undo history, and a lock/undo/save toolbar. Reachable from the Files tile in the AppDock, with per-repo layout settings.
+AI features use the provider you choose: Claude API, any OpenAI-compatible endpoint, Ollama, or a local CLI agent (Claude Code, Codex, opencode, GitHub Copilot CLI, Antigravity), each with its own model. They cover commit, branch, stash and PR messages, release notes, hunk-level review, conflict explanation and resolution, semantic squash, absorb targets, blame context and commit search.
 
-### Settings
+Requests to an endpoint other than your machine, Anthropic or OpenAI need your approval first, and allowed endpoints can be revoked in Settings. CLI agents called by GitWand run with restricted permissions (no shell, no file writes, no MCP servers), so a diff cannot make them act.
 
-Language (English, French, Spanish, Brazilian Portuguese, Simplified Chinese — OS auto-detected), theme (dark/light/system), commit signature, diff mode, external editor, Git binary path, and switch behavior (stash/ask/refuse). **AI providers** cover API backends (Claude / OpenAI-compatible / Ollama) and local CLI agents (Claude Code, Codex, opencode, GitHub Copilot CLI), each with its own model picker. **Accounts** manages forge sign-in — OAuth device flow for GitHub and Azure DevOps, App Passwords / CLI for the others. All persisted in app settings.
+### Also included
+
+- **Files** panel: a gitignore-aware file browser with a CodeMirror editor and blame gutter.
+- Command palette (`⌘K`), customizable dock and startup view, full-screen views.
+- Five languages (English, French, Spanish, Brazilian Portuguese, Simplified Chinese), dark and light themes, stable and beta update channels.
+- **GitWand 4 workspace preview**, off by default (Settings › General › Preview): a task-oriented interface with one task per worktree and its terminal sessions.
 
 ### Installing
 
@@ -117,13 +138,22 @@ Download the latest build for your platform from [GitHub Releases](https://githu
 
 - **macOS** — `.dmg` (Universal: Apple Silicon + Intel, Developer ID signed + Apple-notarized)
 - **Linux** — `.AppImage` or `.deb`
-- **Windows** — `.msi` or `.exe`
+- **Windows** — `.msi` or `.exe` (code-signed, see [below](#code-signing-policy))
 
-On Windows, you can also install via [winget](https://learn.microsoft.com/windows/package-manager/):
+Or with a package manager:
 
 ```bash
+# macOS — Homebrew
+brew install --cask devlint/tap/gitwand
+
+# Windows — winget
 winget install Devlint.GitWand
+
+# Arch Linux — AUR
+yay -S gitwand-bin
 ```
+
+GitWand checks for updates on launch and installs them in one click.
 
 ### Running from source
 
@@ -203,8 +233,15 @@ Score formula: `score = typeClassification − dataRisk×0.4 − scopeImpact×0.
 
 For structured files, GitWand uses semantic resolvers before falling back to text matching:
 
-- **JSON / JSONC** — recursive key-by-key merge using `JSON.parse`/`JSON.stringify`. Handles nested objects, detects unresolvable scalar conflicts, strips comments in `.jsonc`.
-- **Markdown** — section-aware merge by ATX heading (H1–H6). Merges independent sections, falls back to text if the same section is modified on both sides.
+- **JSON / JSONC** — key-by-key merge of nested objects; `package.json` and `composer.json` hunks are merged as fragments.
+- **YAML**, **TOML (`Cargo.toml`)**, **`.env`** — key-aware merges.
+- **Lockfiles** — `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`. By default GitWand declines generated files and tells you to re-run the installer (see above).
+- **Imports (TS/JS)** — merges import blocks by module and binding, and reports clashes (the same name imported twice, `import` vs `import type`, `import` vs `require`).
+- **Vue SFC** and **CSS / SCSS / Less** — block-aware merges.
+- **Dockerfile** — stage- and instruction-aware merge that respects deletions, reorders and `COPY --from` ordering.
+- **Markdown** — section-aware merge by heading.
+
+When no format resolver applies, a tree-sitter structural dispatcher and the text patterns take over. Every merged result goes through a post-merge validation (syntax, residual markers) before it is applied.
 
 ### Configurable merge policies
 
@@ -252,8 +289,11 @@ npm install -g @gitwand/cli
 gitwand resolve              # Resolve all conflicted files in the repo
 gitwand resolve --dry-run    # Preview without writing
 gitwand resolve --verbose    # Detailed decision trace
-gitwand status               # Show conflict status per file
 gitwand resolve --ci         # CI mode: JSON output + semantic exit codes
+gitwand status               # Show conflict status per file
+gitwand preview --onto=main  # Predict conflicts before a merge, rebase or cherry-pick
+gitwand scan                 # Scan staged changes for secrets
+gitwand conventions          # Learn this repo's merge conventions from its own history
 ```
 
 ### Enriched JSON output
@@ -382,6 +422,14 @@ GitWand also ships `.claude/commands/` for Claude Code:
 
 ---
 
+## VS Code extension
+
+[![VS Code Marketplace](https://img.shields.io/badge/VS%20Code-Marketplace-22c55e)](https://marketplace.visualstudio.com/items?itemName=Gitwand.gitwand-vscode)
+
+The extension brings the engine into the editor: a CodeLens above each conflict (`Resolve` or `Complex conflict`), diagnostics in the Problems panel, a status bar counter (`3/5 resolvable`) and commands to resolve the current file or every open file. Install it from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=Gitwand.gitwand-vscode).
+
+---
+
 ## Architecture
 
 ```
@@ -392,7 +440,7 @@ gitwand/
 │   │               confidence scoring, tree-sitter structural dispatch
 │   ├── cli/        @gitwand/cli — Command-line interface
 │   ├── mcp/        @gitwand/mcp — MCP server (stdio transport)
-│   │               tools (7), resources (3), Claude Code commands
+│   │               tools (8), resources (3), Claude Code commands
 │   └── vscode/     VS Code extension — CodeLens, diagnostics, status bar
 ├── apps/
 │   └── desktop/    Tauri 2 + Vue 3 desktop app
@@ -475,6 +523,6 @@ This program will not transfer any information to other networked systems unless
 
 MIT — [Laurent Guitton](https://github.com/devlint)
 
-
+---
 
 [![Gitwand — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-devlint-gitwand?utm_source=badge)
