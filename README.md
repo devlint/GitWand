@@ -471,3 +471,7 @@ This program will not transfer any information to other networked systems unless
 ## License
 
 MIT — [Laurent Guitton](https://github.com/devlint)
+
+
+
+[![Gitwand — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-devlint-gitwand?utm_source=badge)
