@@ -1089,6 +1089,77 @@ fn remove_paths(root: &Path, paths: &[String]) {
     }
 }
 
+/// The live index's skip-worktree paths (`ls-files -t`: tag `S`).
+fn skip_worktree_paths(cwd: &str) -> Result<Vec<String>, String> {
+    Ok(run_raw(cwd, &["ls-files", "-t", "-z"])?
+        .split('\0')
+        .filter_map(|e| e.strip_prefix("S "))
+        .map(str::to_string)
+        .collect())
+}
+
+/// Sets the skip-worktree bit, in the index file `index`, on each of `paths`
+/// that it holds at stage 0 (a path the restored state lacks, or holds as a
+/// conflict, is left as it is).
+fn mark_skip_worktree(cwd: &str, index: &Path, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let listed = git_cmd()
+        .args(["ls-files", "-s", "-z"])
+        .env("GIT_INDEX_FILE", index)
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("failed to run git ls-files: {}", e))?;
+    if !listed.status.success() {
+        return Err(format!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&listed.stderr).trim()
+        ));
+    }
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    let held: std::collections::HashSet<&str> = listed
+        .split('\0')
+        .filter_map(|e| e.split_once('\t'))
+        .filter(|(meta, _)| meta.ends_with(" 0"))
+        .map(|(_, path)| path)
+        .collect();
+    let mut input = String::new();
+    for p in paths.iter().filter(|p| held.contains(p.as_str())) {
+        input.push_str(p);
+        input.push('\0');
+    }
+    if input.is_empty() {
+        return Ok(());
+    }
+    let mut child = git_cmd()
+        .args(["update-index", "--skip-worktree", "-z", "--stdin"])
+        .env("GIT_INDEX_FILE", index)
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to run git update-index: {}", e))?;
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().ok_or("git update-index: no stdin")?;
+        stdin
+            .write_all(input.as_bytes())
+            .map_err(|e| format!("git update-index: {}", e))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("git update-index: {}", e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git update-index --skip-worktree failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
 /// What was there before the restore. Step 2a of `apply_snapshot_state`
 /// removes root-relative `paths` under the worktree's top level `root`;
 /// step 2 compares the target against `current_tree`, the `pre-restore`
@@ -1119,6 +1190,13 @@ pub(crate) fn apply_snapshot_state(
     target: &SnapshotMeta,
     remove: &Removal,
 ) -> Result<(), String> {
+    // Read before anything is written. A skip-worktree file holds local
+    // edits git does not look at and no snapshot captures (`add -A` takes
+    // its index blob): step 2 must not write over it, and step 3's index,
+    // rebuilt from index-info, which carries no flags, must keep its bit, or
+    // the undo writes over it next.
+    let skipped = skip_worktree_paths(cwd)?;
+
     // ── 2a. Files the snapshot does not have. `read-tree -u` only rewrites
     //    paths it knows, so a file created after the snapshot would survive
     //    the restore, while the confirmation (built from `compare_snapshot`,
@@ -1140,7 +1218,9 @@ pub(crate) fn apply_snapshot_state(
     //    untracked files included), its stat data refreshed from disk: only
     //    the paths that differ are written. The paths it deletes are those
     //    step 2a already removed. The live index is untouched here; step 3
-    //    replaces it.
+    //    replaces it. Skip-worktree entries keep their bit in the scratch
+    //    index, so `read-tree` leaves those files alone, as it does against
+    //    the live index.
     let dir = git_dir(cwd)?;
     let target_tree = format!("{}^{{tree}}", target.commit);
     match remove.current_tree.as_deref() {
@@ -1164,6 +1244,7 @@ pub(crate) fn apply_snapshot_state(
                     Ok(())
                 };
                 in_scratch(&["read-tree", current], true)?;
+                mark_skip_worktree(cwd, &worktree_index, &skipped)?;
                 // Exit status ignored: a file that does not match is simply
                 // left stale, and `read-tree -u` then writes it.
                 in_scratch(&["update-index", "-q", "--refresh"], false)?;
@@ -1222,6 +1303,7 @@ pub(crate) fn apply_snapshot_state(
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
+        mark_skip_worktree(cwd, &staged_index, &skipped)?;
         std::fs::rename(&staged_index, dir.join("index"))
             .map_err(|e| format!("failed to install the restored index: {}", e))
     })();
@@ -1880,6 +1962,46 @@ mod tests {
         assert!(repo.path.join("turn2.txt").exists());
         assert_eq!(stamp("tracked.txt"), tracked, "undo rewrote tracked.txt");
         assert_eq!(stamp("turn1.txt"), turn1, "undo rewrote turn1.txt");
+    }
+
+    /// A skip-worktree file holds local edits git does not look at, and no
+    /// snapshot captures them: a restore, and its undo, must neither write
+    /// over the file nor drop its bit.
+    #[test]
+    fn a_restore_and_its_undo_keep_a_skip_worktree_file_and_its_bit() {
+        let repo = TempRepo::new();
+        repo.write("local.yml", "committed\n");
+        repo.write("a.txt", "v1\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.git(&["update-index", "--skip-worktree", "local.yml"]);
+        repo.write("local.yml", "my local edit\n");
+        let snap = create_snapshot_inner(repo.cwd(), "agent-turn", "turn 2")
+            .unwrap()
+            .unwrap();
+        repo.write("a.txt", "v2\n");
+
+        let skipped = || {
+            String::from_utf8_lossy(&repo.git(&["ls-files", "-t", "local.yml"]).stdout)
+                .starts_with("S ")
+        };
+        let redo = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+            "my local edit\n"
+        );
+        assert!(skipped(), "restore dropped the skip-worktree bit");
+
+        restore_snapshot_inner(repo.cwd(), &redo.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+            "my local edit\n"
+        );
+        assert!(skipped(), "undo dropped the skip-worktree bit");
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("a.txt")).unwrap(),
+            "v2\n"
+        );
     }
 
     #[test]
