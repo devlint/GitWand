@@ -3611,7 +3611,16 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
       listed = execFileSync(GIT, ["ls-files", "-z"], { cwd: top, encoding: "latin1", maxBuffer: Infinity });
     } catch { /* none tracked */ }
     const tracked = new Set(listed.split("\0"));
-    recorded.skipWorktree = recorded.skipWorktree.filter((p) => !tracked.has(p));
+    // Pinned only with a file to keep (see `apply_snapshot_state`).
+    recorded.skipWorktree = recorded.skipWorktree.filter((p) => {
+      if (tracked.has(p)) return false;
+      try {
+        lstatSync(join(top, Buffer.from(p, "latin1").toString("utf-8")));
+        return true;
+      } catch {
+        return false;
+      }
+    });
     recorded.assumeUnchanged = recorded.assumeUnchanged.filter((p) => !tracked.has(p));
   }
   const flags = {
@@ -3630,9 +3639,11 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   let backup = null;
   // No priming without a backup to put back (none needed without an index).
   let canPrime = !!removal.currentTree;
+  let hadNoIndex = false;
   if (canPrime) {
     const liveIndex = join(dir, "index");
-    if (existsSync(liveIndex)) {
+    hadNoIndex = !existsSync(liveIndex);
+    if (!hadNoIndex) {
       const copy = snapshotScratch(dir, "restore-backup");
       try {
         copyFileSync(liveIndex, copy);
@@ -3655,9 +3666,9 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
       // index alone, its flags set again (see step 2p there).
       try {
         execFileSync(GIT, ["read-tree", "--reset", removal.currentTree], { cwd: top, stdio: "ignore" });
-        snapshotMarkIndexFlags(top, null, flags);
         primed = true;
       } catch { /* not primed: step 2 runs as before */ }
+      if (primed) try { snapshotMarkIndexFlags(top, null, flags); } catch { /* best effort */ }
     }
     if (primed) {
       try { execFileSync(GIT, ["update-index", "-q", "--refresh"], { cwd: top, stdio: "ignore" }); } catch { /* stale entries */ }
@@ -3687,6 +3698,7 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   } catch (err) {
     // git's error, whatever happens to the backup (Rust ignores it too).
     if (backup) try { renameSync(backup, join(dir, "index")); } catch { /* left as primed */ }
+    else if (hadNoIndex) try { unlinkSync(join(dir, "index")); } catch { /* none made */ }
     throw err;
   } finally {
     if (backup) try { unlinkSync(backup); } catch { /* renamed back */ }

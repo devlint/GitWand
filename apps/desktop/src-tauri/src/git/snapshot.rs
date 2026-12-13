@@ -1225,6 +1225,19 @@ fn parse_index_flags(listing: &[u8]) -> IndexFlags {
     flags
 }
 
+/// `rel` (raw bytes, top-level relative) under `top`.
+fn rel_path(top: &str, rel: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Path::new(top).join(std::ffi::OsStr::from_bytes(rel))
+    }
+    #[cfg(not(unix))]
+    {
+        Path::new(top).join(String::from_utf8_lossy(rel).as_ref())
+    }
+}
+
 /// The flags `target` recorded (`index-flags`), none for a snapshot that
 /// recorded none or predates them.
 fn recorded_flags(cwd: &str, target: &SnapshotMeta) -> IndexFlags {
@@ -1434,11 +1447,14 @@ pub(crate) fn apply_snapshot_state(
         let tracked = git_bytes(top, None, &["ls-files", "-z"]).unwrap_or_default();
         let tracked: std::collections::HashSet<&[u8]> = tracked.split(|b| *b == 0).collect();
         owned
-            .skip_worktree
-            .retain(|p| !tracked.contains(p.as_slice()));
-        owned
             .assume_unchanged
             .retain(|p| !tracked.contains(p.as_slice()));
+        // A recorded skip-worktree path keeps its file only if there is one:
+        // pinned without a file, the bit would hide that `read-tree` never
+        // wrote the target's (the file deleted since the snapshot).
+        owned.skip_worktree.retain(|p| {
+            !tracked.contains(p.as_slice()) && rel_path(top, p).symlink_metadata().is_ok()
+        });
     }
     owned
         .skip_worktree
@@ -1471,13 +1487,15 @@ pub(crate) fn apply_snapshot_state(
     //    anyway; if step 2 fails, the index as it was before the priming
     //    (kept in `backup`) goes back, so the untracked files it took in do
     //    not read as staged.
-    let mut keep_files: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+    let mut keep_files: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut backup: Option<PathBuf> = None;
-    // No priming without a backup to put back (an index that does not exist
-    // yet needs none: there is nothing to put back).
+    // No priming without a backup to put back. An index that does not exist
+    // yet has none: a failure removes the one the priming made.
+    let mut had_no_index = false;
     let current = remove.current_tree.as_deref().filter(|_| {
         let live = dir.join("index");
         if !live.exists() {
+            had_no_index = true;
             return true;
         }
         let copy = scratch(&dir, "restore-backup");
@@ -1490,9 +1508,13 @@ pub(crate) fn apply_snapshot_state(
         }
     });
     if let Some(current) = current {
+        // The index is replaced once either read succeeds; setting the
+        // flags again after `--reset` is best effort.
         let primed = git_bytes(top, None, &["read-tree", "-m", current]).is_ok()
-            || (git_bytes(top, None, &["read-tree", "--reset", current]).is_ok()
-                && mark_index_flags(top, None, flags).is_ok());
+            || (git_bytes(top, None, &["read-tree", "--reset", current]).is_ok() && {
+                let _ = mark_index_flags(top, None, flags);
+                true
+            });
         if primed {
             // Exit status ignored: a stale entry is simply written by step 2.
             let _ = git_bytes(top, None, &["update-index", "-q", "--refresh"]);
@@ -1501,15 +1523,17 @@ pub(crate) fn apply_snapshot_state(
             // would delete them. Out of the index instead, it stays on disk,
             // untracked, as the target has it. One the target tracks gets
             // the target's entry, its bit set: its file stays as it is.
-            let removing: std::collections::HashSet<&[u8]> =
-                remove.paths.iter().map(|r| r.as_bytes()).collect();
+            // `remove.paths` are decoded lossily (`paths_to_remove`): the
+            // flag paths, raw bytes, are compared the same way.
+            let removing: std::collections::HashSet<&str> =
+                remove.paths.iter().map(String::as_str).collect();
             let (gone, kept): (Vec<&[u8]>, Vec<&[u8]>) = flags
                 .skip_worktree
                 .iter()
                 .map(Vec::as_slice)
-                .partition(|p| removing.contains(p));
+                .partition(|p| removing.contains(String::from_utf8_lossy(p).as_ref()));
             if update_index_paths(top, None, "--force-remove", &gone).is_ok() {
-                keep_files.extend(gone);
+                keep_files.extend(gone.iter().map(|p| String::from_utf8_lossy(p).into_owned()));
             }
             let _ = pin_skip_worktree(top, &target_tree, &kept);
         }
@@ -1524,7 +1548,7 @@ pub(crate) fn apply_snapshot_state(
     let to_remove: Vec<String> = remove
         .paths
         .iter()
-        .filter(|p| !keep_files.contains(p.as_bytes()))
+        .filter(|p| !keep_files.contains(p.as_str()))
         .cloned()
         .collect();
     remove_paths(Path::new(&remove.root), &to_remove);
@@ -1537,6 +1561,8 @@ pub(crate) fn apply_snapshot_state(
             let _ = std::fs::rename(&copy, dir.join("index"));
         }
         let _ = std::fs::remove_file(&copy);
+    } else if had_no_index && read.is_err() {
+        let _ = std::fs::remove_file(dir.join("index"));
     }
     read?;
 
@@ -2439,6 +2465,30 @@ mod tests {
         let tag =
             String::from_utf8_lossy(&repo.git(&["ls-files", "-t", "local.yml"]).stdout).to_string();
         assert!(tag.starts_with("H "), "the cleared bit came back: {tag:?}");
+    }
+
+    /// A file recorded skip-worktree, deleted since: the restore writes it
+    /// back instead of pinning an entry whose bit would hide it missing.
+    #[test]
+    fn a_restore_writes_back_a_recorded_skip_worktree_file_deleted_since() {
+        let repo = TempRepo::new();
+        repo.write("local.yml", "v1\n");
+        repo.write("a.txt", "a\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.git(&["update-index", "--skip-worktree", "local.yml"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        repo.git(&["update-index", "--no-skip-worktree", "local.yml"]);
+        repo.git(&["rm", "-q", "local.yml"]);
+        repo.git(&["commit", "-qm", "c2"]);
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+            "v1\n"
+        );
     }
 
     #[test]
