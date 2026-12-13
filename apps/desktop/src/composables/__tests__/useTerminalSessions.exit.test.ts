@@ -243,6 +243,47 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     expect(s.tabsFor("/r")).toContain(tab);
   });
 
+  it("a background tab that exits with 0 stays until it has been seen, then closes when left", async () => {
+    const s = useTerminalSessions();
+    const bg = await open(s, "claude");
+    const front = await open(s, "shell"); // now the active tab
+    later();
+    bg.exit(0);
+    expect(s.tabsFor("/r")).toContain(bg.tab);
+    expect(bg.tab.status).toBe("exited");
+    s.setActive("/r", front.tab.id); // still not seen
+    expect(s.tabsFor("/r")).toContain(bg.tab);
+    s.setActive("/r", bg.tab.id); // seen: its last output is read
+    expect(s.tabsFor("/r")).toContain(bg.tab);
+    s.setActive("/r", front.tab.id); // left
+    expect(s.tabsFor("/r")).not.toContain(bg.tab);
+    expect(s.tabsFor("/r")).toContain(front.tab);
+  });
+
+  it("an active tab whose scope is off screen waits for its scope to be shown, then left", async () => {
+    const s = useTerminalSessions();
+    s.setShownScope("/other");
+    const t = await open(s, "claude");
+    later();
+    t.exit(0);
+    expect(s.tabsFor("/r")).toContain(t.tab);
+    s.setShownScope("/r");
+    expect(s.tabsFor("/r")).toContain(t.tab);
+    s.setShownScope("/other");
+    expect(s.tabsFor("/r")).not.toContain(t.tab);
+  });
+
+  it("a pending tab the user closes is forgotten", async () => {
+    const s = useTerminalSessions();
+    const bg = await open(s, "claude");
+    const front = await open(s, "shell");
+    later();
+    bg.exit(0);
+    await s.closeTab("/r", bg.tab.id);
+    s.setActive("/r", front.tab.id);
+    expect(s.tabsFor("/r")).toEqual([front.tab]);
+  });
+
   it("a close that fails is logged, not left unhandled", async () => {
     vi.mocked(terminalClose).mockRejectedValueOnce(new Error("gone"));
     const err = vi.spyOn(console, "error").mockImplementation(() => {});

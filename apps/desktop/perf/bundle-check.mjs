@@ -176,7 +176,10 @@ const BUDGETS = {
   // maintainer's standing authorisation of 2026-12-09): the typed snapshot
   // wrappers in backend.ts (1,022) and the pre-spawn hook in
   // useTerminalSessions (1,023); the turn detector itself is lazy.
-  main_max_kb: 1023,
+  // Tauri QA fixes: 1,024 KB (2026-12-13, raised without asking by the same
+  // authorisation): a clean exit closes its tab, once seen when it was out
+  // of sight (useTerminalSessions, which starts before mount).
+  main_max_kb: 1024,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -290,11 +293,14 @@ const BUDGETS = {
   //   half-failed restore (lazy), and the `snapshotCompareMany` wrapper in
   //   backend.ts (main stays at 1023); measured 5306, raised without asking
   //   by the same authorisation.
+  //   2026-12-13 (packaged QA fixes) 5307 KB — the clean-exit close of a
+  //   terminal tab, once seen, in the main chunk; measured 5307, raised
+  //   without asking by the same authorisation.
   //
-  // Kept at 5306. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5307. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_306,
+  total_max_kb: 5_307,
 };
 
 if (!safeStatDir(DIST)) {

@@ -133,6 +133,13 @@ const terminalFocused = ref(false);
 const spawnedAt = new WeakMap<TerminalTab, number>();
 const QUICK_EXIT_MS = 3000;
 
+/**
+ * Tabs that exited cleanly while out of sight, waiting to be seen (their
+ * last output, such as `claude --resume <id>`, unread): each closes once it
+ * has been on screen and then is not. See `settlePendingCloses`.
+ */
+const pendingClose = new Map<TerminalTab, { scope: string; seen: boolean }>();
+
 // The scope whose terminal is on screen. `undefined` = not tracked (classic
 // interface: only the active-tab rule applies); `null` = tracked, none shown.
 let shownScope: string | null | undefined;
@@ -289,6 +296,7 @@ export function __resetForTests(): void {
   shownScope = undefined;
   removedListeners.length = 0;
   exitListeners.clear();
+  pendingClose.clear();
   restoreWork = null;
   restored.value = false;
   unclaimed.value = [];
@@ -357,6 +365,7 @@ export function useTerminalSessions() {
     const list = listFor(scope);
     list.push(tab);
     activeByScope.set(scope, tab.id);
+    settlePendingCloses();
     // Taille initiale standard ; le panel re-fit au mount.
     // Route output by stable tab.id so chunks arriving before terminalOpen
     // resolves (and before sessionId is assigned) are never dropped.
@@ -434,18 +443,41 @@ export function useTerminalSessions() {
   /**
    * A live session ended. Announced first (the activity feed reads the tab
    * while it is listed); then a clean exit (code 0) closes the tab: an agent
-   * that quit leaves an empty screen behind (QA 2026-12-11). A failed or
-   * killed session stays, to read its error and code; so does one that
-   * exited right after it started (see `spawnedAt`), and a hook tab, its
-   * output being the point. The session has already ended: closing it only
-   * forgets its record, nothing is signalled.
+   * that quit leaves an empty screen behind (QA 2026-12-11). On screen, at
+   * once; out of sight, once it has been seen (see `pendingClose`), so its
+   * last output is not lost unread. A failed or killed session stays, to
+   * read its error and code; so does one that exited right after it started
+   * (see `spawnedAt`), and a hook tab, its output being the point. The
+   * session has already ended: closing it only forgets its record, nothing
+   * is signalled.
    */
   function endLive(scope: string, tab: TerminalTab, code: number | null): void {
     exitLive(scope, tab, code);
     const started = spawnedAt.get(tab);
     const quick = started !== undefined && Date.now() - started < QUICK_EXIT_MS;
-    if (code === 0 && !quick && tab.type !== "setup" && listFor(scope).includes(tab)) {
+    if (code !== 0 || quick || tab.type === "setup" || !listFor(scope).includes(tab)) return;
+    if (isOffScreen(scope, tab.id)) {
+      pendingClose.set(tab, { scope, seen: false });
+    } else {
       closeTab(scope, tab.id).catch((err) => console.error(err));
+    }
+  }
+
+  /**
+   * After the tab or scope on screen changed: a pending tab now on screen is
+   * seen; one seen and now out of sight closes. A tab no longer listed is
+   * forgotten.
+   */
+  function settlePendingCloses(): void {
+    for (const [tab, p] of pendingClose) {
+      if (!listFor(p.scope).includes(tab)) {
+        pendingClose.delete(tab);
+      } else if (!isOffScreen(p.scope, tab.id)) {
+        p.seen = true;
+      } else if (p.seen) {
+        pendingClose.delete(tab);
+        closeTab(p.scope, tab.id).catch((err) => console.error(err));
+      }
     }
   }
 
@@ -460,6 +492,8 @@ export function useTerminalSessions() {
     if (activeByScope.get(scope) === tabId) {
       activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
     }
+    pendingClose.delete(tab);
+    settlePendingCloses();
     emitRemoved(tab.id);
     saveRecord();
     if (tab.sessionId >= 0) {
@@ -473,6 +507,7 @@ export function useTerminalSessions() {
 
   function setActive(scope: string, tabId: number): void {
     activeByScope.set(scope, tabId);
+    settlePendingCloses();
     saveRecord();
   }
 
@@ -531,6 +566,7 @@ export function useTerminalSessions() {
     if (info.alive) spawnedAt.set(tab, Date.now());
     // Keeps "a scope has an active tab exactly when it has tabs".
     if (opts?.activate || activeByScope.get(scope) == null) activeByScope.set(scope, tab.id);
+    settlePendingCloses();
     saveRecord();
     const done = terminalAttach(
       info.id,
@@ -668,6 +704,7 @@ export function useTerminalSessions() {
 
   function setShownScope(scope: string | null | undefined): void {
     shownScope = scope;
+    settlePendingCloses();
   }
 
   function notifyOutput(scope: string): void {
