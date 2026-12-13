@@ -473,8 +473,9 @@ export function useTerminalSessions() {
    * last output is not lost unread. A failed or killed session stays, to
    * read its error and code; so does one that exited right after it started
    * (see `spawnedAt`), and a hook tab, its output being the point. The
-   * session has already ended: closing it only forgets its record, nothing
-   * is signalled.
+   * session has already ended: the backend dropped it before delivering the
+   * exit, so `closeTab`'s `terminalClose` finds nothing to signal (what the
+   * program left running in the background keeps running).
    */
   function endLive(scope: string, tab: TerminalTab, code: number | null): void {
     exitLive(scope, tab, code);

@@ -2104,12 +2104,13 @@ const showHelp = ref(false);
 const showTerminal = ref(terminalPanelWasOpen());
 watch(showTerminal, (open) => rememberTerminalPanel(open));
 const termSessions = useTerminalSessions();
-// The panel closed shows no terminal: output there is unread, and a tab whose
-// program exits cleanly waits to be seen before it closes. Open, the active
-// tab rule alone applies (`undefined`).
+// The terminal on screen is the open panel's, for the repository shown (a
+// scope is a repository path): output to another repository's tabs, or with
+// the panel closed, is unread, and a tab whose program exits cleanly there
+// waits to be seen before it closes.
 watch(
-  () => showTerminal.value && !!repoFolderPath.value,
-  (shown) => termSessions.setShownScope(shown ? undefined : null),
+  () => (showTerminal.value ? repoFolderPath.value ?? null : null),
+  (scope) => termSessions.setShownScope(scope),
   { immediate: true },
 );
 // Sessions from before a window reload that no saved tab claimed (live or
