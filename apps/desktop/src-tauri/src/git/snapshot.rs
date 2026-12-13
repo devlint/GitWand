@@ -1442,7 +1442,11 @@ pub(crate) fn apply_snapshot_state(
     } else {
         remove.root.as_str()
     };
-    let mut owned = if remove.current_tree.is_some() {
+    // Only an undo's: the target is the `pre-restore` capture of a restore,
+    // which may have taken a skip-worktree file out of the index. In any
+    // other snapshot, an untracked file now at a recorded path is not that
+    // file, and the target's content is written.
+    let mut owned = if remove.current_tree.is_some() && target.kind == "pre-restore" {
         recorded_flags(cwd, target)
     } else {
         IndexFlags::default()
@@ -1517,6 +1521,7 @@ pub(crate) fn apply_snapshot_state(
             false
         }
     });
+    let may_touch_index = current.is_some();
     if let Some(current) = current {
         // The index is replaced once either read succeeds; setting the
         // flags again after `--reset` is best effort.
@@ -1542,6 +1547,10 @@ pub(crate) fn apply_snapshot_state(
     //    its file stays as it is. `remove.paths` are decoded lossily
     //    (`paths_to_remove`): the flag paths, raw bytes, are compared the
     //    same way. Best effort.
+    //    Without a backup of the index (priming skipped), the index is not
+    //    touched: the files the target lacks are only kept out of step 2a,
+    //    and `read-tree -u` refuses to delete or overwrite one with local
+    //    edits: the restore then fails with nothing lost.
     if remove.current_tree.is_some() {
         let removing: std::collections::HashSet<&str> =
             remove.paths.iter().map(String::as_str).collect();
@@ -1550,10 +1559,12 @@ pub(crate) fn apply_snapshot_state(
             .iter()
             .map(Vec::as_slice)
             .partition(|p| removing.contains(String::from_utf8_lossy(p).as_ref()));
-        if update_index_paths(top, None, "--force-remove", &gone).is_ok() {
+        if !may_touch_index || update_index_paths(top, None, "--force-remove", &gone).is_ok() {
             keep_files.extend(gone.iter().map(|p| String::from_utf8_lossy(p).into_owned()));
         }
-        let _ = pin_skip_worktree(top, &target_tree, &kept);
+        if may_touch_index {
+            let _ = pin_skip_worktree(top, &target_tree, &kept);
+        }
     }
 
     // ── 2a. Files the snapshot does not have. `read-tree -u` only rewrites
@@ -2500,6 +2511,31 @@ mod tests {
         repo.git(&["update-index", "--no-skip-worktree", "local.yml"]);
         repo.git(&["rm", "-q", "local.yml"]);
         repo.git(&["commit", "-qm", "c2"]);
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+            "v1\n"
+        );
+    }
+
+    /// An untracked file now at a path a (non-undo) snapshot recorded as
+    /// skip-worktree is not that file: the snapshot's content comes back.
+    #[test]
+    fn a_recorded_bit_does_not_pin_an_unrelated_untracked_file() {
+        let repo = TempRepo::new();
+        repo.write("local.yml", "v1\n");
+        repo.write("a.txt", "a\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.git(&["update-index", "--skip-worktree", "local.yml"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        repo.git(&["update-index", "--no-skip-worktree", "local.yml"]);
+        repo.git(&["rm", "-q", "--cached", "local.yml"]);
+        repo.git(&["commit", "-qm", "c2"]);
+        repo.write("local.yml", "generated\n");
 
         restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
         assert_eq!(

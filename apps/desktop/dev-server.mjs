@@ -3604,7 +3604,10 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   const top = removal.root || cwd;
   const live = removal.flags ?? { skipWorktree: [], assumeUnchanged: [] };
   // None in a fresh worktree: a full checkout, nothing local to keep.
-  const recorded = removal.currentTree ? snapshotRecordedFlags(cwd, target) : { skipWorktree: [], assumeUnchanged: [] };
+  // Only an undo's (a `pre-restore` target; see `apply_snapshot_state`).
+  const recorded = removal.currentTree && target.kind === "pre-restore"
+    ? snapshotRecordedFlags(cwd, target)
+    : { skipWorktree: [], assumeUnchanged: [] };
   if (recorded.skipWorktree.length || recorded.assumeUnchanged.length) {
     let listed = "";
     try {
@@ -3682,16 +3685,19 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   // Step 2s of snapshot.rs, primed or not: a skip-worktree file the target
   // does not track leaves the index and stays on disk, untracked; one it
   // tracks gets the target's entry, its bit set.
+  // Without a backup (priming skipped) the index is not touched: the files
+  // are only kept out of step 2a, and read-tree refuses rather than lose them.
+  const mayTouchIndex = canPrime;
   if (removal.currentTree) {
     const removing = new Set(removal.paths);
     const asUtf8 = (p) => Buffer.from(p, "latin1").toString("utf-8");
     const gone = flags.skipWorktree.filter((p) => removing.has(asUtf8(p)));
     const kept = flags.skipWorktree.filter((p) => !removing.has(asUtf8(p)));
     try {
-      snapshotUpdateIndexPaths(top, null, "--force-remove", gone);
+      if (mayTouchIndex) snapshotUpdateIndexPaths(top, null, "--force-remove", gone);
       for (const p of gone) keepFiles.add(asUtf8(p));
     } catch { /* step 2a removes them, as before */ }
-    try { snapshotPinSkipWorktree(top, targetTree, kept); } catch { /* step 2 writes them */ }
+    if (mayTouchIndex) try { snapshotPinSkipWorktree(top, targetTree, kept); } catch { /* step 2 writes them */ }
   }
 
   // Step 2a of snapshot.rs: the files the pre-restore holds and the snapshot
