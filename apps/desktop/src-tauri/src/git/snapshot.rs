@@ -305,6 +305,10 @@ struct CapturedState {
     merge_head: Option<String>,
     worktree_tree: String,
     info_blob: String,
+    /// The `index-flags` blob (see `flagged_entries`), only when an entry
+    /// carries a flag: a snapshot without any keeps the meta tree it always
+    /// had.
+    flags_blob: Option<String>,
 }
 
 /// Copy the index to a scratch path, keeping its modification and access
@@ -379,12 +383,37 @@ fn capture_state(cwd: &str) -> Result<Option<CapturedState>, String> {
     let _ = std::fs::remove_file(&info_path);
     let info_blob = info_blob?;
 
+    // ── 2b. index-flags: index-info carries no flags, so the skip-worktree
+    //    and assume-unchanged entries are recorded beside it (`:/` and
+    //    `--full-name`: the whole index, top-level relative, from any cwd).
+    let flagged = flagged_entries(&git_bytes(
+        cwd,
+        None,
+        &["ls-files", "-v", "-z", "--full-name", "--", ":/"],
+    )?);
+    let flags_blob = if flagged.is_empty() {
+        None
+    } else {
+        let flags_path = scratch(&dir, "flags");
+        let blob = std::fs::write(&flags_path, &flagged)
+            .map_err(|e| format!("failed to write index-flags: {}", e))
+            .and_then(|_| {
+                run(
+                    cwd,
+                    &["hash-object", "-w", flags_path.to_str().unwrap_or_default()],
+                )
+            });
+        let _ = std::fs::remove_file(&flags_path);
+        Some(blob?)
+    };
+
     Ok(Some(CapturedState {
         head_sha,
         head_ref,
         merge_head,
         worktree_tree,
         info_blob,
+        flags_blob,
     }))
 }
 
@@ -413,6 +442,18 @@ fn write_snapshot(
                 &format!("100644,{},index-info", state.info_blob),
             ],
         )?;
+        if let Some(flags) = &state.flags_blob {
+            run_with_index(
+                cwd,
+                &meta_index,
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("100644,{},index-flags", flags),
+                ],
+            )?;
+        }
         run_with_index(cwd, &meta_index, &["write-tree"])
     })();
     let _ = std::fs::remove_file(&meta_index);
@@ -557,7 +598,22 @@ fn same_state(cwd: &str, prev: &SnapshotMeta, state: &CapturedState) -> bool {
         cwd,
         &["rev-parse", &format!("{}^2:index-info", prev.commit)],
     );
-    info.as_deref() == Ok(state.info_blob.as_str())
+    if info.as_deref() != Ok(state.info_blob.as_str()) {
+        return false;
+    }
+    // A change of flags alone is a new state too.
+    let flags = run(
+        cwd,
+        &[
+            "rev-parse",
+            "--quiet",
+            "--verify",
+            &format!("{}^2:index-flags", prev.commit),
+        ],
+    )
+    .ok()
+    .filter(|s| !s.is_empty());
+    flags == state.flags_blob
 }
 
 /// Delete the `agent-turn` refs of worktree `key` beyond the `max` newest.
@@ -1128,11 +1184,36 @@ pub(crate) struct IndexFlags {
 /// only what is under it), as raw bytes: a name that is not UTF-8 must reach
 /// `update-index` unchanged.
 pub(crate) fn index_flags(top: &str) -> Result<IndexFlags, String> {
+    Ok(parse_index_flags(&git_bytes(
+        top,
+        None,
+        &["ls-files", "-v", "-z"],
+    )?))
+}
+
+/// The tag of an `ls-files -v -z` entry, when it carries a flag.
+fn flag_tag(entry: &[u8]) -> Option<u8> {
+    match (entry.first(), entry.get(1)) {
+        (Some(&tag), Some(b' ')) if tag.is_ascii_lowercase() || tag == b'S' => Some(tag),
+        _ => None,
+    }
+}
+
+/// The `ls-files -v -z` entries that carry a flag, each NUL-terminated: the
+/// `index-flags` blob of a snapshot, read back by `parse_index_flags`.
+fn flagged_entries(listing: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for e in listing.split(|b| *b == 0).filter(|e| flag_tag(e).is_some()) {
+        out.extend_from_slice(e);
+        out.push(0);
+    }
+    out
+}
+
+fn parse_index_flags(listing: &[u8]) -> IndexFlags {
     let mut flags = IndexFlags::default();
-    for e in git_bytes(top, None, &["ls-files", "-v", "-z"])?.split(|b| *b == 0) {
-        let (Some(&tag), Some(b' ')) = (e.first(), e.get(1)) else {
-            continue;
-        };
+    for e in listing.split(|b| *b == 0) {
+        let Some(tag) = flag_tag(e) else { continue };
         let path = e[2..].to_vec();
         if tag.is_ascii_lowercase() {
             flags.assume_unchanged.push(path.clone());
@@ -1141,12 +1222,27 @@ pub(crate) fn index_flags(top: &str) -> Result<IndexFlags, String> {
             flags.skip_worktree.push(path);
         }
     }
-    Ok(flags)
+    flags
+}
+
+/// The flags `target` recorded (`index-flags`), none for a snapshot that
+/// recorded none or predates them.
+fn recorded_flags(cwd: &str, target: &SnapshotMeta) -> IndexFlags {
+    git_bytes(
+        cwd,
+        None,
+        &[
+            "cat-file",
+            "blob",
+            &format!("{}^2:index-flags", target.commit),
+        ],
+    )
+    .map(|b| parse_index_flags(&b))
+    .unwrap_or_default()
 }
 
 /// Runs `update-index <flag> -z --stdin` in `top` on the index file `index`
-/// (the live one when `None`), the `paths` fed from a scratch file: a pipe
-/// written while its stderr fills up could block both processes.
+/// (the live one when `None`) for `paths`.
 fn update_index_paths(
     top: &str,
     index: Option<&Path>,
@@ -1161,14 +1257,27 @@ fn update_index_paths(
         input.extend_from_slice(p);
         input.push(0);
     }
+    update_index_stdin(top, index, &[flag, "-z", "--stdin"], &input)
+}
+
+/// Runs `update-index <args>` in `top` on the index file `index` (the live
+/// one when `None`), `input` fed from a scratch file: a pipe written while
+/// its stderr fills up could block both processes.
+fn update_index_stdin(
+    top: &str,
+    index: Option<&Path>,
+    args: &[&str],
+    input: &[u8],
+) -> Result<(), String> {
     let list = scratch(&git_dir(top)?, "restore-paths");
     let run_it = (|| -> Result<(), String> {
-        std::fs::write(&list, &input)
+        std::fs::write(&list, input)
             .map_err(|e| format!("failed to write the path list: {}", e))?;
         let file = std::fs::File::open(&list)
             .map_err(|e| format!("failed to open the path list: {}", e))?;
         let mut cmd = git_cmd();
-        cmd.args(["update-index", flag, "-z", "--stdin"])
+        cmd.arg("update-index")
+            .args(args)
             .current_dir(top)
             .stdin(Stdio::from(file));
         if let Some(index) = index {
@@ -1179,8 +1288,8 @@ fn update_index_paths(
             .map_err(|e| format!("failed to run git update-index: {}", e))?;
         if !out.status.success() {
             return Err(format!(
-                "git update-index {} failed: {}",
-                flag,
+                "git update-index {:?} failed: {}",
+                args,
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
@@ -1188,6 +1297,48 @@ fn update_index_paths(
     })();
     let _ = std::fs::remove_file(&list);
     run_it
+}
+
+/// Gives each of the skip-worktree `paths` that `tree` holds as a file the
+/// entry `tree` has, its bit set, in the live index: `read-tree -u --reset
+/// tree` then finds the entry already right and leaves the file alone, its
+/// local edits with it, whatever the tree holds and even when the path is
+/// untracked now (an undo puts back a skip-worktree file that the restore
+/// had taken out of the index).
+fn pin_skip_worktree(top: &str, tree: &str, paths: &[&[u8]]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let wanted: std::collections::HashSet<&[u8]> = paths.iter().copied().collect();
+    let listing = git_bytes(top, None, &["ls-tree", "-r", "-z", "--full-tree", tree])?;
+    let mut info: Vec<u8> = Vec::new();
+    let mut pinned: Vec<&[u8]> = Vec::new();
+    // `<mode> <type> <sha>\t<path>`: split at the first tab.
+    for e in listing.split(|b| *b == 0) {
+        let Some(tab) = e.iter().position(|b| *b == b'\t') else {
+            continue;
+        };
+        let (head, path) = (&e[..tab], &e[tab + 1..]);
+        let mut parts = head.split(|b| *b == b' ');
+        let (Some(mode), Some(b"blob"), Some(sha)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if let Some(p) = wanted.get(path) {
+            info.extend_from_slice(mode);
+            info.push(b' ');
+            info.extend_from_slice(sha);
+            info.push(b'\t');
+            info.extend_from_slice(path);
+            info.push(0);
+            pinned.push(p);
+        }
+    }
+    if info.is_empty() {
+        return Ok(());
+    }
+    update_index_stdin(top, None, &["-z", "--index-info"], &info)?;
+    update_index_paths(top, None, "--skip-worktree", &pinned)
 }
 
 /// Sets `flags` again, in the index file `index` (the live one when
@@ -1264,14 +1415,25 @@ pub(crate) fn apply_snapshot_state(
     // snapshot captures (see `IndexFlags`): the restore must not write over
     // it nor delete it, and step 3's index, rebuilt from index-info, which
     // carries no flags, must keep its bit (and the assume-unchanged ones
-    // theirs), or the undo writes over it next. Index commands run from the top level, which
+    // theirs), or the undo writes over it next. The flags are those of the
+    // live index and those `target` recorded (an undo: the restore took the
+    // file out of the index). Index commands run from the top level, which
     // these paths are relative to.
-    let flags = &remove.flags;
+    let mut owned = recorded_flags(cwd, target);
+    owned
+        .skip_worktree
+        .extend(remove.flags.skip_worktree.iter().cloned());
+    owned
+        .assume_unchanged
+        .extend(remove.flags.assume_unchanged.iter().cloned());
+    let flags = &owned;
     let top = if remove.root.is_empty() {
         cwd
     } else {
         remove.root.as_str()
     };
+    let dir = git_dir(cwd)?;
+    let target_tree = format!("{}^{{tree}}", target.commit);
 
     // ── 2p. Prime the live index with the state before the restore, so step
     //    2 rewrites only what differs. `read-tree -u` rewrites every path
@@ -1291,9 +1453,21 @@ pub(crate) fn apply_snapshot_state(
     //    Best effort, all of it: HEAD has already moved, so nothing here may
     //    stop the restore. If it cannot be primed, step 2 runs against the
     //    index as it is, as before this priming. Step 3 replaces the index
-    //    anyway.
+    //    anyway; if step 2 fails, the index as it was before the priming
+    //    (kept in `backup`) goes back, so the untracked files it took in do
+    //    not read as staged.
     let mut keep_files: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+    let mut backup: Option<PathBuf> = None;
     if let Some(current) = remove.current_tree.as_deref() {
+        let live = dir.join("index");
+        if live.exists() {
+            let copy = scratch(&dir, "restore-backup");
+            if copy_index(&live, &copy).is_ok() {
+                backup = Some(copy);
+            } else {
+                let _ = std::fs::remove_file(&copy);
+            }
+        }
         let primed = git_bytes(top, None, &["read-tree", "-m", current]).is_ok()
             || (git_bytes(top, None, &["read-tree", "--reset", current]).is_ok()
                 && mark_index_flags(top, None, flags).is_ok());
@@ -1303,16 +1477,19 @@ pub(crate) fn apply_snapshot_state(
             // A skip-worktree file the target does not track: `read-tree -u`
             // refuses to delete it while it holds local edits, and step 2a
             // would delete them. Out of the index instead, it stays on disk,
-            // untracked, as the target has it.
-            let gone: Vec<&[u8]> = flags
+            // untracked, as the target has it. One the target tracks gets
+            // the target's entry, its bit set: its file stays as it is.
+            let removing: std::collections::HashSet<&[u8]> =
+                remove.paths.iter().map(|r| r.as_bytes()).collect();
+            let (gone, kept): (Vec<&[u8]>, Vec<&[u8]>) = flags
                 .skip_worktree
                 .iter()
                 .map(Vec::as_slice)
-                .filter(|p| remove.paths.iter().any(|r| r.as_bytes() == *p))
-                .collect();
+                .partition(|p| removing.contains(p));
             if update_index_paths(top, None, "--force-remove", &gone).is_ok() {
                 keep_files.extend(gone);
             }
+            let _ = pin_skip_worktree(top, &target_tree, &kept);
         }
     }
 
@@ -1332,16 +1509,14 @@ pub(crate) fn apply_snapshot_state(
 
     // ── 2. Working tree + index from the snapshot's tree. The live index
     //    then matches the HEAD and files just written, even if step 3 fails.
-    let dir = git_dir(cwd)?;
-    run(
-        cwd,
-        &[
-            "read-tree",
-            "-u",
-            "--reset",
-            &format!("{}^{{tree}}", target.commit),
-        ],
-    )?;
+    let read = run(cwd, &["read-tree", "-u", "--reset", &target_tree]);
+    if let Some(copy) = backup {
+        if read.is_err() {
+            let _ = std::fs::rename(&copy, dir.join("index"));
+        }
+        let _ = std::fs::remove_file(&copy);
+    }
+    read?;
 
     // ── 3. Exact index, including conflict stages 1/2/3.
     //
@@ -1388,7 +1563,9 @@ pub(crate) fn apply_snapshot_state(
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        mark_index_flags(top, Some(&staged_index), flags)?;
+        // Best effort: HEAD and the files are the snapshot's already, and
+        // an index without these bits beats the one step 2 left.
+        let _ = mark_index_flags(top, Some(&staged_index), flags);
         std::fs::rename(&staged_index, dir.join("index"))
             .map_err(|e| format!("failed to install the restored index: {}", e))
     })();
@@ -2098,7 +2275,8 @@ mod tests {
 
     /// A skip-worktree file tracked after the snapshot: the target does not
     /// track it, so it leaves the index, but its local edits stay on disk
-    /// (step 2a used to delete them).
+    /// (step 2a used to delete them); the undo, from the flags its snapshot
+    /// recorded, puts the entry and its bit back without touching the file.
     #[test]
     fn a_restore_keeps_a_skip_worktree_file_the_target_does_not_track() {
         let repo = TempRepo::new();
@@ -2114,7 +2292,7 @@ mod tests {
         repo.git(&["update-index", "--skip-worktree", "local.yml"]);
         repo.write("local.yml", "my local edit\n");
 
-        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        let redo = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
         assert_eq!(
             std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
             "my local edit\n"
@@ -2123,6 +2301,17 @@ mod tests {
             .trim()
             .to_string();
         assert_eq!(tracked, "", "the target does not track local.yml");
+
+        // The undo puts it back in the index, skip-worktree, the file as it is.
+        restore_snapshot_inner(repo.cwd(), &redo.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+            "my local edit\n",
+            "the undo wrote over the local edits"
+        );
+        let tag =
+            String::from_utf8_lossy(&repo.git(&["ls-files", "-t", "local.yml"]).stdout).to_string();
+        assert!(tag.starts_with("S "), "the undo dropped the bit: {tag:?}");
     }
 
     /// An assume-unchanged entry keeps its bit through a restore and its
@@ -2154,6 +2343,53 @@ mod tests {
         restore_snapshot_inner(repo.cwd(), &redo.id).unwrap();
         assert!(assumed(), "undo dropped the assume-unchanged bit");
         assert!(repo.path.join("b.txt").exists());
+    }
+
+    /// A skip-worktree file whose committed content changed since the
+    /// snapshot: the restore gives it the snapshot's entry and keeps the bit
+    /// and the local edits (it used to write the snapshot's blob over them).
+    #[test]
+    fn a_restore_keeps_a_skip_worktree_file_whose_blob_differs_in_the_target() {
+        let repo = TempRepo::new();
+        repo.write("local.yml", "v1\n");
+        // Not only skip-worktree paths: `add -A .` refuses a pathspec that
+        // matches nothing else.
+        repo.write("a.txt", "a\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        repo.write("local.yml", "v2\n");
+        repo.git(&["commit", "-qam", "c2"]);
+        repo.git(&["update-index", "--skip-worktree", "local.yml"]);
+        repo.write("local.yml", "my local edit\n");
+
+        let redo = restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        let state = || {
+            (
+                std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+                String::from_utf8_lossy(&repo.git(&["ls-files", "-t", "local.yml"]).stdout)
+                    .to_string(),
+            )
+        };
+        let (file, tag) = state();
+        assert_eq!(file, "my local edit\n");
+        assert!(tag.starts_with("S "), "restore dropped the bit: {tag:?}");
+        let staged =
+            String::from_utf8_lossy(&repo.git(&["ls-files", "-s", "local.yml"]).stdout).to_string();
+        let v1 = String::from_utf8_lossy(&repo.git(&["rev-parse", "HEAD:local.yml"]).stdout)
+            .trim()
+            .to_string();
+        assert!(
+            staged.contains(&v1),
+            "the entry is not the snapshot's: {staged}"
+        );
+
+        restore_snapshot_inner(repo.cwd(), &redo.id).unwrap();
+        let (file, tag) = state();
+        assert_eq!(file, "my local edit\n");
+        assert!(tag.starts_with("S "), "undo dropped the bit: {tag:?}");
     }
 
     #[test]

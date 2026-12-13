@@ -3361,7 +3361,21 @@ function snapshotCaptureState(cwd) {
   try {
     writeFileSync(infoPath, g(["ls-files", "-s"]) + "\n");
     const infoBlob = g(["hash-object", "-w", infoPath]);
-    return { headSha, headRef, mergeHead, worktreeTree, infoBlob };
+    // index-flags, only when an entry carries one (see `capture_state`).
+    let flagsBlob = null;
+    const flagged = snapshotFlaggedEntries(execFileSync(GIT, ["ls-files", "-v", "-z", "--full-name", "--", ":/"], {
+      cwd, encoding: "latin1", maxBuffer: Infinity,
+    }));
+    if (flagged) {
+      const flagsPath = snapshotScratch(dir, "flags");
+      try {
+        writeFileSync(flagsPath, Buffer.from(flagged, "latin1"));
+        flagsBlob = g(["hash-object", "-w", flagsPath]);
+      } finally {
+        try { unlinkSync(flagsPath); } catch { /* already gone */ }
+      }
+    }
+    return { headSha, headRef, mergeHead, worktreeTree, infoBlob, flagsBlob };
   } finally {
     try { unlinkSync(infoPath); } catch { /* already gone */ }
   }
@@ -3377,6 +3391,7 @@ function snapshotWrite(cwd, state, kind, label, worktree = null, worktreeBase = 
   try {
     const withMeta = { env: { ...process.env, GIT_INDEX_FILE: metaIndex } };
     g(["update-index", "--add", "--cacheinfo", `100644,${state.infoBlob},index-info`], withMeta);
+    if (state.flagsBlob) g(["update-index", "--add", "--cacheinfo", `100644,${state.flagsBlob},index-flags`], withMeta);
     metaTree = g(["write-tree"], withMeta);
   } finally {
     try { unlinkSync(metaIndex); } catch { /* already gone */ }
@@ -3488,16 +3503,68 @@ function snapshotRemovePaths(rawRoot, paths) {
  * back: a name that is not UTF-8 reaches `update-index` unchanged.
  */
 function snapshotIndexFlags(top) {
+  return snapshotParseIndexFlags(execFileSync(GIT, ["ls-files", "-v", "-z"], { cwd: top, encoding: "latin1", maxBuffer: Infinity }));
+}
+
+/** Mirror of `snapshot::flag_tag`: the tag of an `ls-files -v -z` entry that carries a flag. */
+function snapshotFlagTag(e) {
+  if (e.length < 2 || e[1] !== " ") return null;
+  const tag = e[0];
+  return (tag >= "a" && tag <= "z") || tag === "S" ? tag : null;
+}
+
+/** Mirror of `snapshot::flagged_entries` (latin1 in and out): the `index-flags` blob. */
+function snapshotFlaggedEntries(listing) {
+  return listing.split("\0").filter((e) => snapshotFlagTag(e) !== null).map((e) => e + "\0").join("");
+}
+
+/** Mirror of `snapshot::parse_index_flags`. */
+function snapshotParseIndexFlags(listing) {
   const flags = { skipWorktree: [], assumeUnchanged: [] };
-  const out = execFileSync(GIT, ["ls-files", "-v", "-z"], { cwd: top, encoding: "latin1", maxBuffer: Infinity });
-  for (const e of out.split("\0")) {
-    if (e.length < 2 || e[1] !== " ") continue;
-    const tag = e[0];
+  for (const e of listing.split("\0")) {
+    const tag = snapshotFlagTag(e);
+    if (tag === null) continue;
     const path = e.slice(2);
     if (tag >= "a" && tag <= "z") flags.assumeUnchanged.push(path);
     if (tag === "S" || tag === "s") flags.skipWorktree.push(path);
   }
   return flags;
+}
+
+/** Mirror of `snapshot::recorded_flags`: the flags `target` recorded, none when it has no `index-flags`. */
+function snapshotRecordedFlags(cwd, target) {
+  try {
+    return snapshotParseIndexFlags(execFileSync(GIT, ["cat-file", "blob", `${target.commit}^2:index-flags`], {
+      cwd, encoding: "latin1", maxBuffer: Infinity, stdio: ["ignore", "pipe", "ignore"],
+    }));
+  } catch {
+    return { skipWorktree: [], assumeUnchanged: [] };
+  }
+}
+
+/**
+ * Mirror of `snapshot::pin_skip_worktree`: each skip-worktree path `tree`
+ * holds as a file gets that entry, its bit set, in the live index, so
+ * `read-tree -u --reset` leaves its file alone.
+ */
+function snapshotPinSkipWorktree(top, tree, paths) {
+  if (!paths.length) return;
+  const wanted = new Set(paths);
+  const listing = execFileSync(GIT, ["ls-tree", "-r", "-z", "--full-tree", tree], { cwd: top, encoding: "latin1", maxBuffer: Infinity });
+  let info = "";
+  const pinned = [];
+  for (const e of listing.split("\0")) {
+    const tab = e.indexOf("\t");
+    if (tab === -1) continue;
+    const [mode, type, sha] = e.slice(0, tab).split(" ");
+    const path = e.slice(tab + 1);
+    if (type !== "blob" || !wanted.has(path)) continue;
+    info += `${mode} ${sha}\t${path}\0`;
+    pinned.push(path);
+  }
+  if (!info) return;
+  execFileSync(GIT, ["update-index", "-z", "--index-info"], { cwd: top, input: Buffer.from(info, "latin1") });
+  snapshotUpdateIndexPaths(top, null, "--skip-worktree", pinned);
 }
 
 /** Mirror of `snapshot::update_index_paths`: `update-index <flag> -z --stdin` in `top`. */
@@ -3532,15 +3599,37 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
     execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
   // Read before HEAD moved, relative to the top level: the skip-worktree
   // paths keep their file and their bit (see `apply_snapshot_state`).
-  const flags = removal.flags ?? { skipWorktree: [], assumeUnchanged: [] };
+  // Those of the live index and those `target` recorded (an undo).
+  const live = removal.flags ?? { skipWorktree: [], assumeUnchanged: [] };
+  const recorded = snapshotRecordedFlags(cwd, target);
+  const flags = {
+    skipWorktree: [...recorded.skipWorktree, ...live.skipWorktree],
+    assumeUnchanged: [...recorded.assumeUnchanged, ...live.assumeUnchanged],
+  };
   const top = removal.root || cwd;
+  const dir = snapshotGitDir(cwd);
+  const targetTree = `${target.commit}^{tree}`;
 
   // Step 2p of snapshot.rs: prime the live index with the pre-restore tree
   // (`read-tree -m` keeps matching entries' stat data and flags), so step 2
   // rewrites only what differs (QA 2026-12-11: unchanged files got a new
   // mtime). Best effort: HEAD has already moved.
   const keepFiles = new Set();
+  // The index before the priming, put back if step 2 fails (see there).
+  let backup = null;
   if (removal.currentTree) {
+    const liveIndex = join(dir, "index");
+    if (existsSync(liveIndex)) {
+      const copy = snapshotScratch(dir, "restore-backup");
+      try {
+        copyFileSync(liveIndex, copy);
+        const st = statSync(liveIndex);
+        utimesSync(copy, st.atime, st.mtime);
+        backup = copy;
+      } catch {
+        try { unlinkSync(copy); } catch { /* not there */ }
+      }
+    }
     let primed = false;
     try {
       execFileSync(GIT, ["read-tree", "-m", removal.currentTree], { cwd: top, stdio: "ignore" });
@@ -3557,13 +3646,17 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
     if (primed) {
       try { execFileSync(GIT, ["update-index", "-q", "--refresh"], { cwd: top, stdio: "ignore" }); } catch { /* stale entries */ }
       // A skip-worktree file the target does not track leaves the index and
-      // stays on disk, untracked (see step 2p there).
+      // stays on disk, untracked; one it tracks gets the target's entry, its
+      // bit set (see step 2p there).
       const removing = new Set(removal.paths);
-      const gone = flags.skipWorktree.filter((p) => removing.has(Buffer.from(p, "latin1").toString("utf-8")));
+      const asUtf8 = (p) => Buffer.from(p, "latin1").toString("utf-8");
+      const gone = flags.skipWorktree.filter((p) => removing.has(asUtf8(p)));
+      const kept = flags.skipWorktree.filter((p) => !removing.has(asUtf8(p)));
       try {
         snapshotUpdateIndexPaths(top, null, "--force-remove", gone);
-        for (const p of gone) keepFiles.add(Buffer.from(p, "latin1").toString("utf-8"));
+        for (const p of gone) keepFiles.add(asUtf8(p));
       } catch { /* step 2a removes them, as before */ }
+      try { snapshotPinSkipWorktree(top, targetTree, kept); } catch { /* step 2 writes them */ }
     }
   }
 
@@ -3573,8 +3666,14 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
 
   // Step 2: tree + index from the snapshot's tree; the live index then
   // matches the HEAD and files just written, even if step 3 fails.
-  const dir = snapshotGitDir(cwd);
-  g(["read-tree", "-u", "--reset", `${target.commit}^{tree}`]);
+  try {
+    g(["read-tree", "-u", "--reset", targetTree]);
+  } catch (err) {
+    if (backup) renameSync(backup, join(dir, "index"));
+    throw err;
+  } finally {
+    if (backup) try { unlinkSync(backup); } catch { /* renamed back */ }
+  }
 
   // Staged into a scratch index and moved into place only on success — see
   // the step 3 comment in snapshot.rs. Emptying the live index first would
@@ -3589,7 +3688,7 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
       input: readFileSync(infoPath, "utf-8"),
       env: { ...process.env, GIT_INDEX_FILE: stagedIndex },
     });
-    snapshotMarkIndexFlags(top, stagedIndex, flags);
+    try { snapshotMarkIndexFlags(top, stagedIndex, flags); } catch { /* best effort, see step 3 there */ }
     renameSync(stagedIndex, join(dir, "index"));
   } finally {
     for (const p of [infoPath, stagedIndex]) {
@@ -3813,7 +3912,12 @@ function snapshotSameState(cwd, prev, state) {
       return null;
     }
   };
-  return rev(`${prev.commit}^{tree}`) === state.worktreeTree && rev(`${prev.commit}^2:index-info`) === state.infoBlob;
+  return (
+    rev(`${prev.commit}^{tree}`) === state.worktreeTree &&
+    rev(`${prev.commit}^2:index-info`) === state.infoBlob &&
+    // A change of flags alone is a new state too.
+    rev(`${prev.commit}^2:index-flags`) === (state.flagsBlob ?? null)
+  );
 }
 
 /** Mirror of `cap_turns_of_worktree`: delete that worktree's turns beyond the `max` newest. */

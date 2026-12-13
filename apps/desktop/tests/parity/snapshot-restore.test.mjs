@@ -210,6 +210,50 @@ describe("parity: snapshot-restore", () => {
     expect(repoState(repos[0])).toEqual(repoState(repos[1]));
   });
 
+  it("both sides keep a skip-worktree file the snapshot does not track, and put its entry back on undo", async () => {
+    const repos = [fixtureDirty(), fixtureDirty()];
+    const rustSnap = runProbe("snapshot-create", { cwd: repos[0], kind: "manual", label: "before" });
+    expect(rustSnap.ok, `probe error: ${rustSnap.error}`).toBe(true);
+    const nodeCreate = await dev.fetch("/api/snapshot-create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], kind: "manual", label: "before" }),
+    });
+    expect(nodeCreate.ok).toBe(true);
+    const nodeSnap = await nodeCreate.json();
+    // Tracked after the snapshot, then skip-worktree with local edits.
+    for (const cwd of repos) {
+      writeFileSync(join(cwd, "local.yml"), "committed\n");
+      git(cwd, ["add", "local.yml"]);
+      git(cwd, ["update-index", "--skip-worktree", "local.yml"]);
+      writeFileSync(join(cwd, "local.yml"), "my local edit\n");
+    }
+
+    const restore = (id) => dev.fetch("/api/snapshot-restore", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cwd: repos[1], id }),
+    });
+    const rustRestore = runProbe("snapshot-restore", { cwd: repos[0], id: rustSnap.value.id });
+    expect(rustRestore.ok, `probe error: ${rustRestore.error}`).toBe(true);
+    const nodeRestore = await restore(nodeSnap.id);
+    expect(nodeRestore.ok).toBe(true);
+    const nodeRedo = await nodeRestore.json();
+    for (const cwd of repos) {
+      expect(readFileSync(join(cwd, "local.yml"), "utf-8")).toBe("my local edit\n");
+      expect(git(cwd, ["ls-files", "local.yml"])).toBe("");
+    }
+    const rustUndo = runProbe("snapshot-restore", { cwd: repos[0], id: rustRestore.value.id });
+    expect(rustUndo.ok, `probe error: ${rustUndo.error}`).toBe(true);
+    expect((await restore(nodeRedo.id)).ok).toBe(true);
+
+    for (const cwd of repos) {
+      expect(readFileSync(join(cwd, "local.yml"), "utf-8")).toBe("my local edit\n");
+      expect(git(cwd, ["ls-files", "-t", "local.yml"])).toMatch(/^S /);
+    }
+    expect(repoState(repos[0])).toEqual(repoState(repos[1]));
+  });
+
   it("both sides keep a file ignored now but not under the snapshot's rules, and an empty folder", async () => {
     const repos = [fixtureDirty(), fixtureDirty()];
     const rustSnap = runProbe("snapshot-create", { cwd: repos[0], kind: "manual", label: "before" });
