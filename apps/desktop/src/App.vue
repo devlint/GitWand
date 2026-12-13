@@ -2104,6 +2104,14 @@ const showHelp = ref(false);
 const showTerminal = ref(terminalPanelWasOpen());
 watch(showTerminal, (open) => rememberTerminalPanel(open));
 const termSessions = useTerminalSessions();
+// The panel closed shows no terminal: output there is unread, and a tab whose
+// program exits cleanly waits to be seen before it closes. Open, the active
+// tab rule alone applies (`undefined`).
+watch(
+  () => showTerminal.value && !!repoFolderPath.value,
+  (shown) => termSessions.setShownScope(shown ? undefined : null),
+  { immediate: true },
+);
 // Sessions from before a window reload that no saved tab claimed (live or
 // ended) join the innermost open repository they run in, once it is the one
 // shown; the others keep running until the window closes. The adoption code

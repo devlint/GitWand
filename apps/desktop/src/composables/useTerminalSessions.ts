@@ -139,6 +139,26 @@ const QUICK_EXIT_MS = 3000;
  * has been on screen and then is not. See `settlePendingCloses`.
  */
 const pendingClose = new Map<TerminalTab, { scope: string; seen: boolean }>();
+/** `closeTab` of the composable, which `settlePendingCloses` calls. */
+let closePending: ((scope: string, tabId: number) => void) | null = null;
+
+/**
+ * Called wherever the tab or scope on screen changes: a pending tab now on
+ * screen is seen; one seen and now out of sight closes. A tab no longer
+ * listed is forgotten.
+ */
+function settlePendingCloses(): void {
+  for (const [tab, p] of pendingClose) {
+    if (!tabsByScope.get(p.scope)?.includes(tab)) {
+      pendingClose.delete(tab);
+    } else if (!isOffScreen(p.scope, tab.id)) {
+      p.seen = true;
+    } else if (p.seen) {
+      pendingClose.delete(tab);
+      closePending?.(p.scope, tab.id);
+    }
+  }
+}
 
 // The scope whose terminal is on screen. `undefined` = not tracked (classic
 // interface: only the active-tab rule applies); `null` = tracked, none shown.
@@ -274,6 +294,7 @@ function dropFailed(scope: string, list: TerminalTab[], tab: TerminalTab): void 
   if (activeByScope.get(scope) === tab.id) {
     activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
   }
+  settlePendingCloses();
   saveRecord();
 }
 
@@ -297,6 +318,7 @@ export function __resetForTests(): void {
   removedListeners.length = 0;
   exitListeners.clear();
   pendingClose.clear();
+  closePending = null;
   restoreWork = null;
   restored.value = false;
   unclaimed.value = [];
@@ -306,6 +328,9 @@ export function __resetForTests(): void {
 }
 
 export function useTerminalSessions() {
+  closePending = (scope, tabId) => {
+    closeTab(scope, tabId).catch((err) => console.error(err));
+  };
   function tabsFor(scope: string): TerminalTab[] {
     return listFor(scope);
   }
@@ -460,24 +485,6 @@ export function useTerminalSessions() {
       pendingClose.set(tab, { scope, seen: false });
     } else {
       closeTab(scope, tab.id).catch((err) => console.error(err));
-    }
-  }
-
-  /**
-   * After the tab or scope on screen changed: a pending tab now on screen is
-   * seen; one seen and now out of sight closes. A tab no longer listed is
-   * forgotten.
-   */
-  function settlePendingCloses(): void {
-    for (const [tab, p] of pendingClose) {
-      if (!listFor(p.scope).includes(tab)) {
-        pendingClose.delete(tab);
-      } else if (!isOffScreen(p.scope, tab.id)) {
-        p.seen = true;
-      } else if (p.seen) {
-        pendingClose.delete(tab);
-        closeTab(p.scope, tab.id).catch((err) => console.error(err));
-      }
     }
   }
 
@@ -639,6 +646,7 @@ export function useTerminalSessions() {
     // PTY is up, and closes it when gone (openTab's Fix 3) — we wait for that.
     const tabs = list.splice(0);
     activeByScope.set(scope, null);
+    settlePendingCloses();
     saveRecord();
     // Independent IPC calls — close all sessions concurrently.
     const closed = await Promise.allSettled(
@@ -652,6 +660,7 @@ export function useTerminalSessions() {
     if (kept.length > 0) {
       list.push(...kept.filter((tab) => !list.includes(tab)));
       activeByScope.set(scope, list[list.length - 1].id);
+      settlePendingCloses();
       saveRecord();
       throw (closed.find((r) => r.status === "rejected") as PromiseRejectedResult).reason;
     }
@@ -675,6 +684,7 @@ export function useTerminalSessions() {
       if (gone.some((tab) => tab.id === active)) {
         activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
       }
+      settlePendingCloses();
       for (const tab of gone) {
         emitRemoved(tab.id);
         if (tab.sessionId >= 0) closing.push(terminalClose(tab.sessionId));

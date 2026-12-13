@@ -273,6 +273,19 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     expect(s.tabsFor("/r")).not.toContain(t.tab);
   });
 
+  it("a pending tab made active by another tab's close is seen, then closes when left", async () => {
+    const s = useTerminalSessions();
+    s.setShownScope("/r");
+    const bg = await open(s, "claude");
+    const front = await open(s, "shell");
+    later();
+    bg.exit(0);
+    await s.closeTab("/r", front.tab.id); // bg is now the active tab, on screen
+    expect(s.tabsFor("/r")).toEqual([bg.tab]);
+    s.setShownScope(null); // the terminal is hidden: left
+    expect(s.tabsFor("/r")).toEqual([]);
+  });
+
   it("a pending tab the user closes is forgotten", async () => {
     const s = useTerminalSessions();
     const bg = await open(s, "claude");
