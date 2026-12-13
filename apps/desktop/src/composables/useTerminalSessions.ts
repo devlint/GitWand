@@ -139,6 +139,20 @@ const QUICK_EXIT_MS = 3000;
  * has been on screen and then is not. See `settlePendingCloses`.
  */
 const pendingClose = new Map<TerminalTab, { scope: string; seen: boolean }>();
+/**
+ * Whether the window can be looked at: shown (not minimized nor hidden) and
+ * focused. A tab on screen in a window behind another app is not seen. True
+ * without a document (tests in node).
+ */
+function windowLookedAt(): boolean {
+  if (typeof document === "undefined") return true;
+  return !document.hidden && document.hasFocus();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("focus", () => settlePendingCloses());
+  document.addEventListener("visibilitychange", () => settlePendingCloses());
+}
+
 /** `closeTab` of the composable, which `settlePendingCloses` calls. */
 let closePending: ((scope: string, tabId: number) => void) | null = null;
 
@@ -152,7 +166,7 @@ function settlePendingCloses(): void {
     if (!tabsByScope.get(p.scope)?.includes(tab)) {
       pendingClose.delete(tab);
     } else if (!isOffScreen(p.scope, tab.id)) {
-      p.seen = true;
+      if (windowLookedAt()) p.seen = true;
     } else if (p.seen) {
       pendingClose.delete(tab);
       closePending?.(p.scope, tab.id);
@@ -469,7 +483,8 @@ export function useTerminalSessions() {
    * A live session ended. Announced first (the activity feed reads the tab
    * while it is listed); then a clean exit (code 0) closes the tab: an agent
    * that quit leaves an empty screen behind (QA 2026-12-11). On screen, at
-   * once; out of sight, once it has been seen (see `pendingClose`), so its
+   * once; out of sight (another tab or scope, or the window minimized or
+   * behind another app), once it has been seen (see `pendingClose`), so its
    * last output is not lost unread. A failed or killed session stays, to
    * read its error and code; so does one that exited right after it started
    * (see `spawnedAt`), and a hook tab, its output being the point. The
@@ -481,8 +496,8 @@ export function useTerminalSessions() {
     exitLive(scope, tab, code);
     const started = spawnedAt.get(tab);
     const quick = started !== undefined && Date.now() - started < QUICK_EXIT_MS;
-    if (code !== 0 || quick || tab.type === "setup" || !listFor(scope).includes(tab)) return;
-    if (isOffScreen(scope, tab.id)) {
+    if (code !== 0 || quick || tab.type === "setup" || !tabsByScope.get(scope)?.includes(tab)) return;
+    if (isOffScreen(scope, tab.id) || !windowLookedAt()) {
       pendingClose.set(tab, { scope, seen: false });
     } else {
       closeTab(scope, tab.id).catch((err) => console.error(err));
@@ -582,7 +597,18 @@ export function useTerminalSessions() {
         // A session that had ended before the reload is not a new exit.
         // `info.alive` is the list snapshot: a session that ends between the
         // list and the attach is announced (the previous page never saw that exit).
-        onExit: (code) => (info.alive ? endLive(scope, tab, code) : markExited(tab, code)),
+        // One that had ended cleanly before the reload was waiting to be seen
+        // (`pendingClose` does not survive a reload; one seen on screen had
+        // closed): it waits again. A quick exit, which kept its tab, cannot be
+        // told apart and closes once seen too.
+        onExit: (code) => {
+          if (info.alive) return endLive(scope, tab, code);
+          markExited(tab, code);
+          if (code === 0 && tab.type !== "setup" && tabsByScope.get(scope)?.includes(tab)) {
+            pendingClose.set(tab, { scope, seen: false });
+            settlePendingCloses();
+          }
+        },
         // Output seen before the reload: no unread dot.
         onReplay: (chunk) => onChunk(tab.id, chunk, true),
       },

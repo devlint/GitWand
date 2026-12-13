@@ -2110,7 +2110,12 @@ const termSessions = useTerminalSessions();
 // waits to be seen before it closes.
 watch(
   () => (showTerminal.value ? repoFolderPath.value ?? null : null),
-  (scope) => termSessions.setShownScope(scope),
+  (scope) => {
+    termSessions.setShownScope(scope);
+    // Shown again: its active tab's output is read (as WorkspaceBody does).
+    const active = scope ? termSessions.activeTabId(scope) : null;
+    if (scope && active != null) termSessions.markRead(scope, active);
+  },
   { immediate: true },
 );
 // Sessions from before a window reload that no saved tab claimed (live or
