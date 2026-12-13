@@ -126,11 +126,16 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
   beforeEach(() => {
     __resetForTests();
     vi.clearAllMocks();
-    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    // The interface has mounted and shows "/r".
+    useTerminalSessions().setShownScope("/r");
   });
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  /** Long enough in view to count as seen. */
+  const look = () => vi.advanceTimersByTime(1000);
 
   /** Past the quick-exit window: the session ran a while. */
   const later = () => vi.setSystemTime(Date.now() + 5000);
@@ -203,7 +208,8 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
       opts.onExit?.(0);
     });
     const ended = await s.attachSession("/r", info(8, false, 0), { type: "claude" }, () => {});
-    expect(s.tabsFor("/r")).toContain(ended); // on screen: seen
+    expect(s.tabsFor("/r")).toContain(ended); // on screen
+    look(); // seen
     s.setShownScope("/other"); // left
     expect(s.tabsFor("/r")).not.toContain(ended);
 
@@ -212,6 +218,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     });
     const failed = await s.attachSession("/r", info(9, false, 1), { type: "claude" }, () => {});
     s.setShownScope("/r");
+    look();
     s.setShownScope("/other");
     expect(s.tabsFor("/r")).toContain(failed);
   });
@@ -263,7 +270,8 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     expect(bg.tab.status).toBe("exited");
     s.setActive("/r", front.tab.id); // still not seen
     expect(s.tabsFor("/r")).toContain(bg.tab);
-    s.setActive("/r", bg.tab.id); // seen: its last output is read
+    s.setActive("/r", bg.tab.id); // in view
+    look(); // seen: its last output is read
     expect(s.tabsFor("/r")).toContain(bg.tab);
     s.setActive("/r", front.tab.id); // left
     expect(s.tabsFor("/r")).not.toContain(bg.tab);
@@ -278,6 +286,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     t.exit(0);
     expect(s.tabsFor("/r")).toContain(t.tab);
     s.setShownScope("/r");
+    look();
     expect(s.tabsFor("/r")).toContain(t.tab);
     s.setShownScope("/other");
     expect(s.tabsFor("/r")).not.toContain(t.tab);
@@ -291,9 +300,35 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     later();
     bg.exit(0);
     await s.closeTab("/r", front.tab.id); // bg is now the active tab, on screen
+    look();
     expect(s.tabsFor("/r")).toEqual([bg.tab]);
     s.setShownScope(null); // the terminal is hidden: left
     expect(s.tabsFor("/r")).toEqual([]);
+  });
+
+  it("a glimpse is not a read: a tab left within a second of coming into view stays", async () => {
+    const s = useTerminalSessions();
+    const bg = await open(s, "claude");
+    const front = await open(s, "shell");
+    later();
+    bg.exit(0);
+    s.setActive("/r", bg.tab.id);
+    vi.advanceTimersByTime(300);
+    s.setActive("/r", front.tab.id);
+    look();
+    expect(s.tabsFor("/r")).toContain(bg.tab);
+  });
+
+  it("before the interface says what it shows (a reload), no tab is in view", async () => {
+    const s = useTerminalSessions();
+    s.setShownScope(undefined);
+    const t = await open(s, "claude");
+    later();
+    t.exit(0);
+    look();
+    expect(s.tabsFor("/r")).toContain(t.tab);
+    s.setShownScope("/other"); // mounted, on another task: never seen
+    expect(s.tabsFor("/r")).toContain(t.tab);
   });
 
   it("a pending tab the user closes is forgotten", async () => {

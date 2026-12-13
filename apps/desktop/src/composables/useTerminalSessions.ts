@@ -138,7 +138,14 @@ const QUICK_EXIT_MS = 3000;
  * last output, such as `claude --resume <id>`, unread): each closes once it
  * has been on screen and then is not. See `settlePendingCloses`.
  */
-const pendingClose = new Map<TerminalTab, { scope: string; seen: boolean }>();
+const pendingClose = new Map<TerminalTab, PendingClose>();
+type PendingClose = { scope: string; seen: boolean; timer: ReturnType<typeof setTimeout> | null };
+/**
+ * How long a pending tab must stay in view to count as seen: the click that
+ * brings the window back fires `focus` before it switches away, and that
+ * glimpse is not a read.
+ */
+const SEEN_MS = 1000;
 /**
  * Whether the window can be looked at: shown (not minimized nor hidden) and
  * focused. A tab on screen in a window behind another app is not seen. True
@@ -150,32 +157,68 @@ function windowLookedAt(): boolean {
 }
 if (typeof window !== "undefined") {
   window.addEventListener("focus", () => settlePendingCloses());
+  window.addEventListener("blur", () => settlePendingCloses());
   document.addEventListener("visibilitychange", () => settlePendingCloses());
+}
+
+/**
+ * The tab is in view: its scope's active tab, that scope on screen, the
+ * window looked at. Never before the interface says what it shows
+ * (`shownScope` unset, as after a reload before it mounts).
+ */
+function inView(scope: string, tab: TerminalTab): boolean {
+  return shownScope !== undefined && !isOffScreen(scope, tab.id) && windowLookedAt();
+}
+
+function dropPending(tab: TerminalTab): void {
+  const p = pendingClose.get(tab);
+  if (p?.timer) clearTimeout(p.timer);
+  pendingClose.delete(tab);
+}
+
+function addPending(scope: string, tab: TerminalTab): void {
+  pendingClose.set(tab, { scope, seen: false, timer: null });
+  settlePendingCloses();
 }
 
 /** `closeTab` of the composable, which `settlePendingCloses` calls. */
 let closePending: ((scope: string, tabId: number) => void) | null = null;
 
 /**
- * Called wherever the tab or scope on screen changes: a pending tab now on
- * screen is seen; one seen and now out of sight closes. A tab no longer
- * listed is forgotten.
+ * Called wherever what is in view changes: a pending tab in view for
+ * `SEEN_MS` is seen; one seen and then off screen (another tab or scope)
+ * closes. A window put behind another app only stops the wait. A tab no
+ * longer listed is forgotten.
  */
 function settlePendingCloses(): void {
   for (const [tab, p] of pendingClose) {
     if (!tabsByScope.get(p.scope)?.includes(tab)) {
-      pendingClose.delete(tab);
-    } else if (!isOffScreen(p.scope, tab.id)) {
-      if (windowLookedAt()) p.seen = true;
-    } else if (p.seen) {
-      pendingClose.delete(tab);
-      closePending?.(p.scope, tab.id);
+      dropPending(tab);
+    } else if (inView(p.scope, tab)) {
+      if (!p.seen && !p.timer) {
+        p.timer = setTimeout(() => {
+          p.timer = null;
+          if (pendingClose.get(tab) === p && inView(p.scope, tab)) p.seen = true;
+        }, SEEN_MS);
+      }
+    } else {
+      if (p.timer) {
+        clearTimeout(p.timer);
+        p.timer = null;
+      }
+      if (p.seen && isOffScreen(p.scope, tab.id)) {
+        dropPending(tab);
+        closePending?.(p.scope, tab.id);
+      }
     }
   }
 }
 
-// The scope whose terminal is on screen. `undefined` = not tracked (classic
-// interface: only the active-tab rule applies); `null` = tracked, none shown.
+// The scope whose terminal is on screen, set by both interfaces (the classic
+// one: the repository shown with its panel open). `null` = none shown;
+// `undefined` = not set yet (before the interface mounts, or after the
+// workspace unmounts): only the active-tab rule applies to unread output,
+// and no tab counts as in view for a clean exit.
 let shownScope: string | null | undefined;
 const removedListeners: Array<(tabId: number) => void> = [];
 type TabExitListener = (scope: string, tab: TerminalTab, code: number | null) => void;
@@ -331,7 +374,7 @@ export function __resetForTests(): void {
   shownScope = undefined;
   removedListeners.length = 0;
   exitListeners.clear();
-  pendingClose.clear();
+  for (const tab of [...pendingClose.keys()]) dropPending(tab);
   closePending = null;
   restoreWork = null;
   restored.value = false;
@@ -497,8 +540,8 @@ export function useTerminalSessions() {
     const started = spawnedAt.get(tab);
     const quick = started !== undefined && Date.now() - started < QUICK_EXIT_MS;
     if (code !== 0 || quick || tab.type === "setup" || !tabsByScope.get(scope)?.includes(tab)) return;
-    if (isOffScreen(scope, tab.id) || !windowLookedAt()) {
-      pendingClose.set(tab, { scope, seen: false });
+    if (!inView(scope, tab)) {
+      addPending(scope, tab);
     } else {
       closeTab(scope, tab.id).catch((err) => console.error(err));
     }
@@ -515,7 +558,7 @@ export function useTerminalSessions() {
     if (activeByScope.get(scope) === tabId) {
       activeByScope.set(scope, list.length ? list[list.length - 1].id : null);
     }
-    pendingClose.delete(tab);
+    dropPending(tab);
     settlePendingCloses();
     emitRemoved(tab.id);
     saveRecord();
@@ -605,8 +648,7 @@ export function useTerminalSessions() {
           if (info.alive) return endLive(scope, tab, code);
           markExited(tab, code);
           if (code === 0 && tab.type !== "setup" && tabsByScope.get(scope)?.includes(tab)) {
-            pendingClose.set(tab, { scope, seen: false });
-            settlePendingCloses();
+            addPending(scope, tab);
           }
         },
         // Output seen before the reload: no unread dot.
