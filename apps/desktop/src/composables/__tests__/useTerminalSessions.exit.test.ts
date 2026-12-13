@@ -193,7 +193,7 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     expect(s.tabsFor("/r")).toContain(tab);
   });
 
-  it("an attached session that exits live with 0 closes; one that had ended cleanly before the reload closes once seen", async () => {
+  it("an attached session that exits live with 0 closes; one that had ended before the reload is not touched", async () => {
     let exit: (code: number | null) => void = () => {};
     vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
       exit = opts.onExit!;
@@ -208,19 +208,9 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
       opts.onExit?.(0);
     });
     const ended = await s.attachSession("/r", info(8, false, 0), { type: "claude" }, () => {});
-    expect(s.tabsFor("/r")).toContain(ended); // on screen
-    look(); // seen
-    s.setShownScope("/other"); // left
-    expect(s.tabsFor("/r")).not.toContain(ended);
-
-    vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
-      opts.onExit?.(1);
-    });
-    const failed = await s.attachSession("/r", info(9, false, 1), { type: "claude" }, () => {});
-    s.setShownScope("/r");
     look();
     s.setShownScope("/other");
-    expect(s.tabsFor("/r")).toContain(failed);
+    expect(s.tabsFor("/r")).toContain(ended);
   });
 
   it("a clean exit right after the spawn keeps the tab, to read why (a wrapper that prints and exits 0)", async () => {

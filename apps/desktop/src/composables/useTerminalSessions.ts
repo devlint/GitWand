@@ -640,17 +640,10 @@ export function useTerminalSessions() {
         // A session that had ended before the reload is not a new exit.
         // `info.alive` is the list snapshot: a session that ends between the
         // list and the attach is announced (the previous page never saw that exit).
-        // One that had ended cleanly before the reload was waiting to be seen
-        // (`pendingClose` does not survive a reload; one seen on screen had
-        // closed): it waits again. A quick exit, which kept its tab, cannot be
-        // told apart and closes once seen too.
-        onExit: (code) => {
-          if (info.alive) return endLive(scope, tab, code);
-          markExited(tab, code);
-          if (code === 0 && tab.type !== "setup" && tabsByScope.get(scope)?.includes(tab)) {
-            addPending(scope, tab);
-          }
-        },
+        // One that had ended before the reload stays as it is: a tab waiting
+        // to be seen and one kept on purpose (a quick exit) cannot be told
+        // apart, as `pendingClose` is not saved (ROADMAP follow-up).
+        onExit: (code) => (info.alive ? endLive(scope, tab, code) : markExited(tab, code)),
         // Output seen before the reload: no unread dot.
         onReplay: (chunk) => onChunk(tab.id, chunk, true),
       },
