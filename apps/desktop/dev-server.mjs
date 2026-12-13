@@ -3600,12 +3600,12 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   // Read before HEAD moved, relative to the top level: the skip-worktree
   // paths keep their file and their bit (see `apply_snapshot_state`).
   // Those of the live index and, for a path it does not track, those
-  // `target` recorded (an undo); all recorded ones in a fresh worktree (see
-  // `apply_snapshot_state`).
+  // `target` recorded (an undo; see `apply_snapshot_state`).
   const top = removal.root || cwd;
   const live = removal.flags ?? { skipWorktree: [], assumeUnchanged: [] };
-  const recorded = snapshotRecordedFlags(cwd, target);
-  if (removal.currentTree && (recorded.skipWorktree.length || recorded.assumeUnchanged.length)) {
+  // None in a fresh worktree: a full checkout, nothing local to keep.
+  const recorded = removal.currentTree ? snapshotRecordedFlags(cwd, target) : { skipWorktree: [], assumeUnchanged: [] };
+  if (recorded.skipWorktree.length || recorded.assumeUnchanged.length) {
     let listed = "";
     try {
       listed = execFileSync(GIT, ["ls-files", "-z"], { cwd: top, encoding: "latin1", maxBuffer: Infinity });

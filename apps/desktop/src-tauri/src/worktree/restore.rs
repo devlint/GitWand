@@ -272,6 +272,32 @@ mod tests {
         );
     }
 
+    /// A fresh worktree is a full checkout: the skip-worktree bits the
+    /// snapshot recorded (a sparse checkout's, say) do not come back, or they
+    /// would hide the edits made there.
+    #[test]
+    fn a_restored_worktree_does_not_take_the_recorded_skip_worktree_bits() {
+        let repo = TempRepo::new();
+        repo.write("local.yml", "v1\n");
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "config"]);
+        let wt = task(&repo, "fix");
+        git_at(&wt, &["update-index", "--skip-worktree", "local.yml"]);
+        std::fs::write(wt.join("README.md"), "agent edit\n").unwrap();
+        let id = remove(&repo, &wt);
+
+        let c = restore_as_worktree(&repo.path, &id, None, T).unwrap();
+        let path = PathBuf::from(&c.path);
+        assert!(
+            git_at(&path, &["ls-files", "-t", "local.yml"]).starts_with("H "),
+            "the bit came back"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.join("local.yml")).unwrap(),
+            "v1\n"
+        );
+    }
+
     #[test]
     fn a_restored_task_with_commits_can_still_be_merged_back() {
         let repo = TempRepo::new();

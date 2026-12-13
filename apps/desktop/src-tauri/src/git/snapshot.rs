@@ -1433,17 +1433,21 @@ pub(crate) fn apply_snapshot_state(
     // (an undo: the restore took the file out of the index). A path the live
     // index tracks without a flag keeps none: the user cleared it, and the
     // file's edits are what the restore must undo. In a fresh worktree
-    // (`current_tree` none), the recorded flags apply as they are. Index
-    // commands run from the top level, which these paths are relative to.
+    // (`current_tree` none) none apply: it is a full checkout written from
+    // the snapshot's tree, with no local edits to keep, and a sparse
+    // checkout's bits would hide every edit outside its cone. Index commands
+    // run from the top level, which these paths are relative to.
     let top = if remove.root.is_empty() {
         cwd
     } else {
         remove.root.as_str()
     };
-    let mut owned = recorded_flags(cwd, target);
-    if remove.current_tree.is_some()
-        && !(owned.skip_worktree.is_empty() && owned.assume_unchanged.is_empty())
-    {
+    let mut owned = if remove.current_tree.is_some() {
+        recorded_flags(cwd, target)
+    } else {
+        IndexFlags::default()
+    };
+    if !(owned.skip_worktree.is_empty() && owned.assume_unchanged.is_empty()) {
         let tracked = git_bytes(top, None, &["ls-files", "-z"]).unwrap_or_default();
         let tracked: std::collections::HashSet<&[u8]> = tracked.split(|b| *b == 0).collect();
         owned
@@ -1517,6 +1521,9 @@ pub(crate) fn apply_snapshot_state(
             });
         if primed {
             // Exit status ignored: a stale entry is simply written by step 2.
+            // After `--reset` this hashes every file, untracked ones too: no
+            // more than before the priming, when `read-tree -u` wrote each
+            // one the target holds (step 2a deletes the others).
             let _ = git_bytes(top, None, &["update-index", "-q", "--refresh"]);
             // A skip-worktree file the target does not track: `read-tree -u`
             // refuses to delete it while it holds local edits, and step 2a
