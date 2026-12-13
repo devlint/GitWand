@@ -3599,14 +3599,25 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
     execFileSync(GIT, args, { cwd, encoding: "utf-8", maxBuffer: Infinity, ...opts }).trim();
   // Read before HEAD moved, relative to the top level: the skip-worktree
   // paths keep their file and their bit (see `apply_snapshot_state`).
-  // Those of the live index and those `target` recorded (an undo).
+  // Those of the live index and, for a path it does not track, those
+  // `target` recorded (an undo); all recorded ones in a fresh worktree (see
+  // `apply_snapshot_state`).
+  const top = removal.root || cwd;
   const live = removal.flags ?? { skipWorktree: [], assumeUnchanged: [] };
   const recorded = snapshotRecordedFlags(cwd, target);
+  if (removal.currentTree && (recorded.skipWorktree.length || recorded.assumeUnchanged.length)) {
+    let listed = "";
+    try {
+      listed = execFileSync(GIT, ["ls-files", "-z"], { cwd: top, encoding: "latin1", maxBuffer: Infinity });
+    } catch { /* none tracked */ }
+    const tracked = new Set(listed.split("\0"));
+    recorded.skipWorktree = recorded.skipWorktree.filter((p) => !tracked.has(p));
+    recorded.assumeUnchanged = recorded.assumeUnchanged.filter((p) => !tracked.has(p));
+  }
   const flags = {
     skipWorktree: [...recorded.skipWorktree, ...live.skipWorktree],
     assumeUnchanged: [...recorded.assumeUnchanged, ...live.assumeUnchanged],
   };
-  const top = removal.root || cwd;
   const dir = snapshotGitDir(cwd);
   const targetTree = `${target.commit}^{tree}`;
 
@@ -3617,7 +3628,9 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   const keepFiles = new Set();
   // The index before the priming, put back if step 2 fails (see there).
   let backup = null;
-  if (removal.currentTree) {
+  // No priming without a backup to put back (none needed without an index).
+  let canPrime = !!removal.currentTree;
+  if (canPrime) {
     const liveIndex = join(dir, "index");
     if (existsSync(liveIndex)) {
       const copy = snapshotScratch(dir, "restore-backup");
@@ -3628,8 +3641,11 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
         backup = copy;
       } catch {
         try { unlinkSync(copy); } catch { /* not there */ }
+        canPrime = false;
       }
     }
+  }
+  if (canPrime) {
     let primed = false;
     try {
       execFileSync(GIT, ["read-tree", "-m", removal.currentTree], { cwd: top, stdio: "ignore" });
@@ -3669,7 +3685,8 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   try {
     g(["read-tree", "-u", "--reset", targetTree]);
   } catch (err) {
-    if (backup) renameSync(backup, join(dir, "index"));
+    // git's error, whatever happens to the backup (Rust ignores it too).
+    if (backup) try { renameSync(backup, join(dir, "index")); } catch { /* left as primed */ }
     throw err;
   } finally {
     if (backup) try { unlinkSync(backup); } catch { /* renamed back */ }

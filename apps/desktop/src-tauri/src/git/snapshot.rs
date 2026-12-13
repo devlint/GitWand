@@ -1416,10 +1416,30 @@ pub(crate) fn apply_snapshot_state(
     // it nor delete it, and step 3's index, rebuilt from index-info, which
     // carries no flags, must keep its bit (and the assume-unchanged ones
     // theirs), or the undo writes over it next. The flags are those of the
-    // live index and those `target` recorded (an undo: the restore took the
-    // file out of the index). Index commands run from the top level, which
-    // these paths are relative to.
+    // live index and, for a path it does not track, those `target` recorded
+    // (an undo: the restore took the file out of the index). A path the live
+    // index tracks without a flag keeps none: the user cleared it, and the
+    // file's edits are what the restore must undo. In a fresh worktree
+    // (`current_tree` none), the recorded flags apply as they are. Index
+    // commands run from the top level, which these paths are relative to.
+    let top = if remove.root.is_empty() {
+        cwd
+    } else {
+        remove.root.as_str()
+    };
     let mut owned = recorded_flags(cwd, target);
+    if remove.current_tree.is_some()
+        && !(owned.skip_worktree.is_empty() && owned.assume_unchanged.is_empty())
+    {
+        let tracked = git_bytes(top, None, &["ls-files", "-z"]).unwrap_or_default();
+        let tracked: std::collections::HashSet<&[u8]> = tracked.split(|b| *b == 0).collect();
+        owned
+            .skip_worktree
+            .retain(|p| !tracked.contains(p.as_slice()));
+        owned
+            .assume_unchanged
+            .retain(|p| !tracked.contains(p.as_slice()));
+    }
     owned
         .skip_worktree
         .extend(remove.flags.skip_worktree.iter().cloned());
@@ -1427,11 +1447,6 @@ pub(crate) fn apply_snapshot_state(
         .assume_unchanged
         .extend(remove.flags.assume_unchanged.iter().cloned());
     let flags = &owned;
-    let top = if remove.root.is_empty() {
-        cwd
-    } else {
-        remove.root.as_str()
-    };
     let dir = git_dir(cwd)?;
     let target_tree = format!("{}^{{tree}}", target.commit);
 
@@ -1458,16 +1473,23 @@ pub(crate) fn apply_snapshot_state(
     //    not read as staged.
     let mut keep_files: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
     let mut backup: Option<PathBuf> = None;
-    if let Some(current) = remove.current_tree.as_deref() {
+    // No priming without a backup to put back (an index that does not exist
+    // yet needs none: there is nothing to put back).
+    let current = remove.current_tree.as_deref().filter(|_| {
         let live = dir.join("index");
-        if live.exists() {
-            let copy = scratch(&dir, "restore-backup");
-            if copy_index(&live, &copy).is_ok() {
-                backup = Some(copy);
-            } else {
-                let _ = std::fs::remove_file(&copy);
-            }
+        if !live.exists() {
+            return true;
         }
+        let copy = scratch(&dir, "restore-backup");
+        if copy_index(&live, &copy).is_ok() {
+            backup = Some(copy);
+            true
+        } else {
+            let _ = std::fs::remove_file(&copy);
+            false
+        }
+    });
+    if let Some(current) = current {
         let primed = git_bytes(top, None, &["read-tree", "-m", current]).is_ok()
             || (git_bytes(top, None, &["read-tree", "--reset", current]).is_ok()
                 && mark_index_flags(top, None, flags).is_ok());
@@ -2390,6 +2412,33 @@ mod tests {
         let (file, tag) = state();
         assert_eq!(file, "my local edit\n");
         assert!(tag.starts_with("S "), "undo dropped the bit: {tag:?}");
+    }
+
+    /// A bit the snapshot recorded but the user has cleared since: the file's
+    /// edits are undone like any other, and the bit does not come back.
+    #[test]
+    fn a_restore_ignores_a_recorded_bit_the_live_index_has_cleared() {
+        let repo = TempRepo::new();
+        repo.write("local.yml", "v1\n");
+        repo.write("a.txt", "a\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.git(&["update-index", "--skip-worktree", "local.yml"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        repo.git(&["update-index", "--no-skip-worktree", "local.yml"]);
+        repo.write("local.yml", "agent edit\n");
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+            "v1\n",
+            "the edit survived the restore"
+        );
+        let tag =
+            String::from_utf8_lossy(&repo.git(&["ls-files", "-t", "local.yml"]).stdout).to_string();
+        assert!(tag.starts_with("H "), "the cleared bit came back: {tag:?}");
     }
 
     #[test]
