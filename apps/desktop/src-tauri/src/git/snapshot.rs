@@ -1448,8 +1448,14 @@ pub(crate) fn apply_snapshot_state(
         IndexFlags::default()
     };
     if !(owned.skip_worktree.is_empty() && owned.assume_unchanged.is_empty()) {
-        let tracked = git_bytes(top, None, &["ls-files", "-z"]).unwrap_or_default();
-        let tracked: std::collections::HashSet<&[u8]> = tracked.split(|b| *b == 0).collect();
+        // Unreadable, the live index cannot say which paths it no longer
+        // tracks: then no recorded flag applies.
+        let listed = git_bytes(top, None, &["ls-files", "-z"]);
+        if listed.is_err() {
+            owned = IndexFlags::default();
+        }
+        let listed = listed.unwrap_or_default();
+        let tracked: std::collections::HashSet<&[u8]> = listed.split(|b| *b == 0).collect();
         owned
             .assume_unchanged
             .retain(|p| !tracked.contains(p.as_slice()));
@@ -1525,25 +1531,29 @@ pub(crate) fn apply_snapshot_state(
             // more than before the priming, when `read-tree -u` wrote each
             // one the target holds (step 2a deletes the others).
             let _ = git_bytes(top, None, &["update-index", "-q", "--refresh"]);
-            // A skip-worktree file the target does not track: `read-tree -u`
-            // refuses to delete it while it holds local edits, and step 2a
-            // would delete them. Out of the index instead, it stays on disk,
-            // untracked, as the target has it. One the target tracks gets
-            // the target's entry, its bit set: its file stays as it is.
-            // `remove.paths` are decoded lossily (`paths_to_remove`): the
-            // flag paths, raw bytes, are compared the same way.
-            let removing: std::collections::HashSet<&str> =
-                remove.paths.iter().map(String::as_str).collect();
-            let (gone, kept): (Vec<&[u8]>, Vec<&[u8]>) = flags
-                .skip_worktree
-                .iter()
-                .map(Vec::as_slice)
-                .partition(|p| removing.contains(String::from_utf8_lossy(p).as_ref()));
-            if update_index_paths(top, None, "--force-remove", &gone).is_ok() {
-                keep_files.extend(gone.iter().map(|p| String::from_utf8_lossy(p).into_owned()));
-            }
-            let _ = pin_skip_worktree(top, &target_tree, &kept);
         }
+    }
+
+    // ── 2s. Skip-worktree files, primed or not (their local edits are in no
+    //    snapshot). One the target does not track: `read-tree -u` refuses to
+    //    delete it while it holds local edits, and step 2a would delete them.
+    //    Out of the index instead, it stays on disk, untracked, as the target
+    //    has it. One the target tracks gets the target's entry, its bit set:
+    //    its file stays as it is. `remove.paths` are decoded lossily
+    //    (`paths_to_remove`): the flag paths, raw bytes, are compared the
+    //    same way. Best effort.
+    if remove.current_tree.is_some() {
+        let removing: std::collections::HashSet<&str> =
+            remove.paths.iter().map(String::as_str).collect();
+        let (gone, kept): (Vec<&[u8]>, Vec<&[u8]>) = flags
+            .skip_worktree
+            .iter()
+            .map(Vec::as_slice)
+            .partition(|p| removing.contains(String::from_utf8_lossy(p).as_ref()));
+        if update_index_paths(top, None, "--force-remove", &gone).is_ok() {
+            keep_files.extend(gone.iter().map(|p| String::from_utf8_lossy(p).into_owned()));
+        }
+        let _ = pin_skip_worktree(top, &target_tree, &kept);
     }
 
     // ── 2a. Files the snapshot does not have. `read-tree -u` only rewrites

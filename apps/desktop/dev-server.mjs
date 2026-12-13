@@ -3609,7 +3609,11 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
     let listed = "";
     try {
       listed = execFileSync(GIT, ["ls-files", "-z"], { cwd: top, encoding: "latin1", maxBuffer: Infinity });
-    } catch { /* none tracked */ }
+    } catch {
+      // Unreadable: no recorded flag applies (see `apply_snapshot_state`).
+      recorded.skipWorktree = [];
+      recorded.assumeUnchanged = [];
+    }
     const tracked = new Set(listed.split("\0"));
     // Pinned only with a file to keep (see `apply_snapshot_state`).
     recorded.skipWorktree = recorded.skipWorktree.filter((p) => {
@@ -3672,19 +3676,22 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
     }
     if (primed) {
       try { execFileSync(GIT, ["update-index", "-q", "--refresh"], { cwd: top, stdio: "ignore" }); } catch { /* stale entries */ }
-      // A skip-worktree file the target does not track leaves the index and
-      // stays on disk, untracked; one it tracks gets the target's entry, its
-      // bit set (see step 2p there).
-      const removing = new Set(removal.paths);
-      const asUtf8 = (p) => Buffer.from(p, "latin1").toString("utf-8");
-      const gone = flags.skipWorktree.filter((p) => removing.has(asUtf8(p)));
-      const kept = flags.skipWorktree.filter((p) => !removing.has(asUtf8(p)));
-      try {
-        snapshotUpdateIndexPaths(top, null, "--force-remove", gone);
-        for (const p of gone) keepFiles.add(asUtf8(p));
-      } catch { /* step 2a removes them, as before */ }
-      try { snapshotPinSkipWorktree(top, targetTree, kept); } catch { /* step 2 writes them */ }
     }
+  }
+
+  // Step 2s of snapshot.rs, primed or not: a skip-worktree file the target
+  // does not track leaves the index and stays on disk, untracked; one it
+  // tracks gets the target's entry, its bit set.
+  if (removal.currentTree) {
+    const removing = new Set(removal.paths);
+    const asUtf8 = (p) => Buffer.from(p, "latin1").toString("utf-8");
+    const gone = flags.skipWorktree.filter((p) => removing.has(asUtf8(p)));
+    const kept = flags.skipWorktree.filter((p) => !removing.has(asUtf8(p)));
+    try {
+      snapshotUpdateIndexPaths(top, null, "--force-remove", gone);
+      for (const p of gone) keepFiles.add(asUtf8(p));
+    } catch { /* step 2a removes them, as before */ }
+    try { snapshotPinSkipWorktree(top, targetTree, kept); } catch { /* step 2 writes them */ }
   }
 
   // Step 2a of snapshot.rs: the files the pre-restore holds and the snapshot
