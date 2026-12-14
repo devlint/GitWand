@@ -171,8 +171,9 @@ export function createTaskStats(deps: { load(path: string): Promise<TaskChanges>
   }
 
   function accept(path: string, c: TaskChanges): void {
-    if (stopped) return;
-    const e = entryFor(path);
+    // A path no listing has asked for (never requested, or dropped by `retain`) is not kept.
+    const e = entries.get(path);
+    if (stopped || !e) return;
     clearTimer(e);
     if (e.queued) {
       queue = queue.filter((q) => q !== e);

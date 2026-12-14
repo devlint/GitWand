@@ -218,11 +218,29 @@ describe("createTaskStats", () => {
 
   it("accept stores the value without a load and counts as a read", async () => {
     const q = make();
+    q.request(["/a"], sweep);
+    await flush();
+    calls[0].resolve(changes([row(1, 0)]));
+    await q.idle();
     q.accept("/a", changes([row(4, 2)]));
     expect(q.stats.value.get("/a")?.additions).toBe(4);
     q.request(["/a"], sweep);
     await q.idle();
-    expect(calls.length).toBe(0);
+    expect(calls.length).toBe(1);
+    q.stop();
+  });
+
+  it("accept ignores a path that was never requested or was dropped by retain", async () => {
+    const q = make();
+    q.accept("/z", changes([row(4, 2)]));
+    expect(q.stats.value.has("/z")).toBe(false);
+    q.request(["/a"], sweep);
+    await flush();
+    calls[0].resolve(changes([row(1, 0)]));
+    await q.idle();
+    q.retain(["/b"]);
+    q.accept("/a", changes([row(4, 2)]));
+    expect(q.stats.value.has("/a")).toBe(false);
     q.stop();
   });
 

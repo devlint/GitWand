@@ -43,8 +43,17 @@ vi.mock("../FilesMode.vue", async () => {
       emits: ["request-close-tab", "open-in-editor", "changes"],
       setup(props, { emit, expose }) {
         // As the real one: the read it made goes up once it lands.
+        // Distinguishable from the sweep's answer (+5/−1): the row must show this one.
         onMounted(() =>
-          emit("changes", { target: { ref: "main", source: "default-branch" }, mergeBase: "m", diffBase: "m", files: [], truncated: false, uncommittedOnly: false, reason: null }),
+          emit("changes", {
+            target: { ref: "main", source: "default-branch" },
+            mergeBase: "m",
+            diffBase: "m",
+            files: [{ path: "b.ts", oldPath: null, status: "M", additions: 7, deletions: 2, binary: false, uncommitted: false, conflicted: false }],
+            truncated: false,
+            uncommittedOnly: false,
+            reason: null,
+          }),
         );
         expose({ closeActiveTab: () => false, forceCloseTab() {}, tabPath: () => null, catchUp() {}, dirtyCount: () => 0 });
         return () => h("div", { class: "fm fm-stub" });
@@ -90,6 +99,10 @@ describe("WorkspaceShell — task stats", () => {
     await choose("files");
     await settle();
     expect(calls(X)).toBe(1);
+    expect(row(X)!.querySelector(".ws-row__add")?.textContent).toBe("+7");
+    expect(row(X)!.querySelector(".ws-row__del")?.textContent).toBe("\u22122");
+    // The main checkout's row keeps its own (empty) answer.
+    expect(row("/r1")!.querySelector(".ws-row__stat")).toBeNull();
   });
 
   it("an errored task is never read", async () => {
