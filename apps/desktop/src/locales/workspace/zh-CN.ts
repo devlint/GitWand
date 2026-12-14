@@ -307,6 +307,7 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.prOpen": "#{0} 已打开",
   "integration.prMerged": "#{0} 已合并",
   "integration.noPrInfo": "此仓库没有拉取请求信息。",
+  "integration.step3Later": "创建拉取请求后可用。",
   "integration.openOnForge": "在 GitHub 上打开",
   "integration.ciNone": "没有检查",
   "integration.ciFailingOne": "✗ {0} 个失败",
