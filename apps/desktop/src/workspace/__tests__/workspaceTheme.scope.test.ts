@@ -179,11 +179,19 @@ describe("workspaceTheme.css scope", () => {
     ["GitTreePane.vue", ".ws-tree", ["__head", "__title", "__close"]],
     ["PrPane.vue", ".ws-pr", ["__head", "__title", "__close"]],
     ["RestorePane.vue", ".ws-restore", ["__head", "__title", "__close"]],
+    ["ActivityPanel.vue", ".ws-activity", ["__head", "__heading", "__close"]],
   ];
   it.each(HEAD_OWNERS)("no scoped head rule is left in %s", (file, prefix, heads) => {
     const src = readFileSync(resolve(__dirname, "..", file), "utf8");
     const scoped = strip(/<style scoped[^>]*>([\s\S]*?)<\/style>/.exec(src)?.[1] ?? "");
     for (const h of heads) expect(selectors(scoped).filter((s) => s.startsWith(prefix + h)), prefix + h).toEqual([]);
+  });
+
+  it("the popover frame is in workspaceTheme.css under .ws-root", () => {
+    const body = ruleBodies(css, ".ws-root .ws-popover");
+    for (const d of ["var(--ws-panel)", "var(--ws-line-strong)", "var(--ws-radius-panel)", "var(--ws-popover-shadow)", "var(--ws-text)"]) {
+      expect(body, d).toContain(d);
+    }
   });
 
   it("the three pane bodies use workspace variables, the error line the danger text", () => {

@@ -366,6 +366,15 @@
   color: var(--ws-text);
 }
 
+/* The frame of a popover over the centre (activity, requests); positioning stays scoped. */
+.ws-root .ws-popover {
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-popover-shadow);
+  color: var(--ws-text);
+}
+
 /*
  * Focus rings at the panel edges. The panels clip (`overflow: hidden`) and the
  * global ring is 2 px wide with a 2 px offset, so it needs 4 px of room: this
