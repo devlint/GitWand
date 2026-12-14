@@ -89,6 +89,24 @@
   --ws-agent-opencode: var(--ws-text);
   --ws-agent-antigravity: #4285f4;
   --ws-agent-shell: var(--ws-text-muted);
+  /* Slice 5: Files mode. */
+  --ws-seg-on-bg: #ffffff12;
+  --ws-seg-on-shadow: none;
+  --ws-seg-count-bg: #ffffff12;
+  --ws-badge-m-bg: #f59e0b26;
+  --ws-badge-m-text: #fbbf24;
+  --ws-badge-a-bg: #22c55e26;
+  --ws-badge-a-text: #4ade80;
+  --ws-badge-d-bg: #f8717126;
+  --ws-badge-d-text: #fca5a5;
+  --ws-badge-r-bg: #a78bfa26;
+  --ws-badge-r-text: #c4b5fd;
+  --ws-field-bg: #14141c;
+  --ws-field-border: #6e6e88;
+  --ws-diff-add-bg: #22c55e14;
+  --ws-diff-del-bg: #f871711a;
+  --ws-diff-lineno: #8a8aa8;
+  --ws-empty-icon: #a78bfa;
 }
 
 [data-theme="light"] .ws-root {
@@ -154,6 +172,24 @@
   --ws-agent-claude: #c2613f;
   --ws-agent-codex: #5b7cf0;
   --ws-agent-antigravity: #3b78e7;
+  /* Slice 5: Files mode. */
+  --ws-seg-on-bg: #ffffff;
+  --ws-seg-on-shadow: 0 1px 2px #1d1b2e14;
+  --ws-seg-count-bg: #e4e1ef;
+  --ws-badge-m-bg: #fde3b5;
+  --ws-badge-m-text: #92400e;
+  --ws-badge-a-bg: #dcfce7;
+  --ws-badge-a-text: #15803d;
+  --ws-badge-d-bg: #fee2e2;
+  --ws-badge-d-text: #b91c1c;
+  --ws-badge-r-bg: #ede9fe;
+  --ws-badge-r-text: #6d28d9;
+  --ws-field-bg: #ffffff;
+  --ws-field-border: #86829f;
+  --ws-diff-add-bg: #22c55e1f;
+  --ws-diff-del-bg: #ef44441a;
+  --ws-diff-lineno: #5f5b80;
+  --ws-empty-icon: #7c3aed;
 }
 
 /*

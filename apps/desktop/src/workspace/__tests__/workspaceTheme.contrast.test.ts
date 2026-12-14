@@ -115,6 +115,34 @@ const SLICE4_NAMES = [
   "agent-antigravity", "agent-shell", "frame-gap",
 ].map((n) => `--ws-${n}`);
 
+const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
+  ["--ws-text", "--ws-seg-on-bg", TEXT, "--ws-track"],
+  ["--ws-text-secondary", "--ws-seg-count-bg", TEXT, "--ws-track"],
+  ["--ws-text-secondary", "--ws-inset", TEXT], // row names
+  ["--ws-text-muted", "--ws-inset", TEXT], // folders, hunk headers
+  ["--ws-text-muted", "--ws-sel-bg", TEXT],
+  ["--ws-text", "--ws-sel-bg", TEXT],
+  ["--ws-add", "--ws-inset", TEXT], ["--ws-del", "--ws-inset", TEXT],
+  ["--ws-add", "--ws-sel-bg", TEXT], ["--ws-del", "--ws-sel-bg", TEXT],
+  ["--ws-accent", "--ws-inset", GRAPHIC], ["--ws-accent", "--ws-sel-bg", GRAPHIC], // the list cursor
+  ["--ws-text", "--ws-diff-add-bg", TEXT, "--ws-inset"], ["--ws-text", "--ws-diff-del-bg", TEXT, "--ws-inset"],
+  ["--ws-diff-lineno", "--ws-inset", TEXT],
+  ["--ws-diff-lineno", "--ws-diff-add-bg", TEXT, "--ws-inset"], ["--ws-diff-lineno", "--ws-diff-del-bg", TEXT, "--ws-inset"],
+  ["--ws-add", "--ws-diff-add-bg", TEXT, "--ws-inset"], ["--ws-del", "--ws-diff-del-bg", TEXT, "--ws-inset"],
+  ["--ws-text-muted", "--ws-field-bg", TEXT], // placeholders
+  ["--ws-text", "--ws-field-bg", TEXT],
+  ["--ws-field-border", "--ws-inset", GRAPHIC], ["--ws-field-border", "--ws-field-bg", GRAPHIC],
+  ["--ws-empty-icon", "--ws-inset", GRAPHIC],
+  ["--ws-link", "--ws-btn-secondary-bg", TEXT, "--ws-inset"], // Edit / Blame when on
+];
+for (const k of ["m", "a", "d", "r"]) {
+  SLICE5.push([`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-inset"],
+              [`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-sel-bg"]);
+}
+const SLICE5_NAMES = ["seg-on-bg", "seg-on-shadow", "seg-count-bg", "badge-m-bg", "badge-m-text",
+  "badge-a-bg", "badge-a-text", "badge-d-bg", "badge-d-text", "badge-r-bg", "badge-r-text",
+  "field-bg", "field-border", "diff-add-bg", "diff-del-bg", "diff-lineno", "empty-icon"].map((n) => `--ws-${n}`);
+
 const TABLE_NAMES = [
   "ground", "panel", "panel-border", "panel-shadow", "inset", "inset-border", "raised",
   "tile", "tile-shadow", "line", "line-strong", "hover", "text", "text-secondary", "text-muted",
@@ -177,6 +205,21 @@ describe("workspaceTheme.css contrast", () => {
 
   it.each(LIGHT_ONLY_4)("light-only slice 4 pairs meet theirs (%s on %s)", (fg, bg, min) => {
     check4(themeVars(css, "light"), [fg, bg, min], "light");
+  });
+
+  const themes5 = (["dark", "light"] as const).flatMap((t) => SLICE5.map((p) => [t, p] as const));
+  it.each(themes5)("slice 5 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
+    check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("every variable of the slice 5 table is declared in the dark block", () => {
+    const dark = blockVars(css, ".ws-root");
+    expect(SLICE5_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  it("every variable of the slice 5 table is declared in the light block", () => {
+    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    expect(SLICE5_NAMES.filter((n) => !(n in light))).toEqual([]);
   });
 
   it("light agent colours are their own darker variants", () => {
