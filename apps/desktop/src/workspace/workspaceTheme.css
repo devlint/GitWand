@@ -252,3 +252,17 @@
 .btn.ws-btn--link.ws-btn--sm {
   padding-inline: 0;
 }
+
+/*
+ * Focus rings at the panel edges. The panels clip (`overflow: hidden`) and the
+ * global ring is 2 px wide with a 2 px offset, so it needs 4 px of room: this
+ * slice's controls have it. These do not: the pane's own focus targets (the Git
+ * Tree root and its diff layer fill the pane) and full-width rows of embedded
+ * components (the editor's tab row and segmented switches sit in clipping
+ * boxes). They draw the ring inside instead. Never a `.btn` or the filled mode
+ * segment: an inset ring would vanish on the filled accent.
+ */
+.ws-root .ws-centre :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn):focus-visible,
+.ws-root .ws-tree-pane :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn):focus-visible {
+  outline-offset: -2px;
+}
