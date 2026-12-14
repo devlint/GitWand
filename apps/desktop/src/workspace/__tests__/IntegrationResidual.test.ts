@@ -5,6 +5,8 @@
  * no backend is reached.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import type { ConflictFile } from "../../composables/useGitWand";
 
@@ -212,5 +214,56 @@ describe("IntegrationResidual", () => {
     ];
     for (const [name, ...args] of fire) editor.emit!(name, ...args);
     expect(events).toEqual(fire);
+  });
+
+  it("Finish is the primary, Abort a small danger, each keeping its disabled rules", async () => {
+    await mount({ canFinish: false });
+    const finish = button(tw("integration.finish"))!;
+    const abort = button(tw("integration.abort"))!;
+    expect(finish.className).toContain("ws-btn--primary");
+    expect(finish.className).toContain("ws-btn--sm");
+    for (const old of ["btn--primary", "btn--ghost", "btn--sm"]) expect(`${finish.className} ${abort.className}`.split(" ")).not.toContain(old);
+    expect(abort.className).toContain("ws-btn--danger");
+    expect(abort.className).toContain("ws-btn--sm");
+    expect(finish.disabled).toBe(true);
+    expect(abort.disabled).toBe(false);
+    props.canFinish = true;
+    await settle();
+    expect(finish.disabled).toBe(false);
+    props.busy = true;
+    await settle();
+    expect(finish.disabled).toBe(true);
+    expect(abort.disabled).toBe(true);
+  });
+});
+
+describe("IntegrationResidual styles", () => {
+  const sfc = readFileSync(resolve(__dirname, "../IntegrationResidual.vue"), "utf8");
+  const css = sfc.slice(sfc.indexOf("<style"));
+
+  it("the current file rule is listed with its hover, after the plain hover", () => {
+    const plain = css.indexOf(".ir__file:hover:not(:disabled) {");
+    const state = css.indexOf('.ir__file[aria-current="true"]:hover:not(:disabled)');
+    expect(plain).toBeGreaterThan(-1);
+    expect(state).toBeGreaterThan(plain);
+    expect(css).toMatch(/\.ir__file\[aria-current="true"\],\s*\.ir__file\[aria-current="true"\]:hover:not\(:disabled\)/);
+  });
+
+  it("has no left accent bar", () => {
+    expect(css).not.toContain("inset 2px 0 0");
+  });
+
+  it("the frame uses the panel ground and the frame radius", () => {
+    const body = css.match(/\.ir__body \{[^}]*\}/)![0];
+    expect(body).toContain("var(--ws-panel)");
+    expect(body).toContain("var(--ws-radius-frame)");
+    expect(body).toContain("overflow: hidden");
+    expect(body).toContain("clamp(320px, 60vh, 720px)");
+  });
+
+  it("uses no classic --color- token, no pill, no transition or animation", () => {
+    expect(css).not.toContain("--color-");
+    expect(css).not.toMatch(/border-radius:\s*(999|9999|50%)/);
+    expect(css).not.toMatch(/transition|animation/);
   });
 });
