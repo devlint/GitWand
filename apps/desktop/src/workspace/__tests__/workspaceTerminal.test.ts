@@ -32,19 +32,11 @@ vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(asy
 import { X, container, mountShell, settle, useShellHarness } from "./workspaceShellHarness";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
+import { ruleBodies, strip } from "./cssRules";
 
 useShellHarness();
 
-const css = readFileSync(resolve(__dirname, "../workspaceTerminal.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-
-/** The declarations of every rule whose selector list includes `selector` (as the scope test's helper). */
-function ruleBodies(source: string, selector: string): string {
-  let out = "";
-  for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (m[1].trim().replace(/\s+/g, " ").split(/\s*,\s*/).includes(selector)) out += m[2];
-  }
-  return out;
-}
+const css = strip(readFileSync(resolve(__dirname, "../workspaceTerminal.css"), "utf8"));
 
 function rule(selector: string): string {
   const body = ruleBodies(css, selector);
@@ -61,6 +53,15 @@ describe("workspaceTerminal.css", () => {
     expect(r).toMatch(/background:\s*var\(--ws-inset\);/);
     expect(r).toMatch(/color:\s*var\(--ws-text\);/);
     expect(r).toMatch(/box-shadow:\s*inset 0 2px 0 var\(--ws-tab-agent, var\(--ws-accent\)\);/);
+  });
+
+  it("the active tab covers the terminal's top border where it sits: no hairline", () => {
+    const r = rule(`${S} .tp__tab.tp__tab--active`);
+    expect(r).toMatch(/margin-bottom:\s*-1px;/);
+    expect(r).toMatch(/position:\s*relative;/);
+    expect(r).toMatch(/z-index:\s*1;/);
+    // The 1px it reaches down is the host's border, so it is the host's border width.
+    expect(rule(`${S} .tp__host`)).toMatch(/border:\s*1px solid/);
   });
 
   it("inactive tabs are muted text on the panel, at full opacity", () => {

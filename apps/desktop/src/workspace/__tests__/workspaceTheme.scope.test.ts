@@ -8,41 +8,15 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { ruleBodies, selectors, strip } from "./cssRules";
 
 const SRC = resolve(__dirname, "../..");
-const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
 const SHEETS = ["workspaceTheme.css", "workspaceTerminal.css"] as const;
 const read = (name: string) => strip(readFileSync(resolve(__dirname, "..", name), "utf8"));
 const css = read("workspaceTheme.css");
 
-/** Selectors of every rule, `@media` bodies included. */
-function selectors(source: string): string[] {
-  const out: string[] = [];
-  const walk = (s: string) => {
-    let i = 0;
-    while (i < s.length) {
-      const open = s.indexOf("{", i);
-      if (open < 0) break;
-      const head = s.slice(i, open).trim();
-      let depth = 1, j = open + 1;
-      while (j < s.length && depth) { if (s[j] === "{") depth++; else if (s[j] === "}") depth--; j++; }
-      const body = s.slice(open + 1, j - 1);
-      if (head.startsWith("@")) walk(body);
-      else out.push(...head.split(",").map((x) => x.trim()).filter(Boolean));
-      i = j;
-    }
-  };
-  walk(source);
-  return out;
-}
-
-function ruleBodies(source: string, selector: string): string {
-  let out = "";
-  for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (m[1].trim().replace(/\s+/g, " ").split(/\s*,\s*/).includes(selector)) out += m[2];
-  }
-  return out;
-}
+/** A workspaceTerminal.css selector: under `.ws-root .ws-surface`, the surfaces column or the frame's cards. */
+const under = /^(\[data-theme="light"\] )?\.ws-root \.ws-(surface|surfaces|surfaces--bar|surfaces--perms|frame-perms)(?![\w-])/;
 
 const inScope = (s: string) => /^(\[data-theme="light"\] )?\.ws-root(?![\w-])/.test(s) || /^\.btn\.ws-btn--/.test(s);
 
@@ -52,10 +26,18 @@ describe("workspaceTheme.css scope", () => {
   });
 
   it("every workspaceTerminal.css rule is under .ws-root .ws-surface", () => {
-    const under = /^(\[data-theme="light"\] )?\.ws-root \.ws-(surface|surfaces--bar|surfaces--perms|surfaces|frame-perms)\b/;
     const all = selectors(read("workspaceTerminal.css"));
     expect(all.length).toBeGreaterThan(0);
     expect(all.filter((s) => !under.test(s))).toEqual([]);
+  });
+
+  it("the terminal scope check rejects look-alike class names", () => {
+    for (const s of [".ws-root .ws-surface .tp__tab", ".ws-root .ws-surfaces .ws-surface", ".ws-root .ws-surfaces--bar .ws-surface .tp__host", '[data-theme="light"] .ws-root .ws-surface .tp__host']) {
+      expect(under.test(s), s).toBe(true);
+    }
+    for (const s of [".ws-root .ws-surface-foo .x", ".ws-root .ws-surfaces--barx", ".ws-root .ws-frame-permsx", ".ws-root .x .ws-surface"]) {
+      expect(under.test(s), s).toBe(false);
+    }
   });
 
   it("--gw-vt-ansi is set only under the light theme", () => {

@@ -2248,10 +2248,6 @@ async function backToClassic() {
   flex-direction: column;
   padding: 4px 20px 20px;
 }
-.ws-surface {
-  flex: 1;
-  min-height: 0;
-}
 .ws-confirm__message {
   margin: 0;
   overflow-wrap: anywhere;

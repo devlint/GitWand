@@ -7,8 +7,9 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { REPO_AVATAR_HUES } from "../repoAvatar";
+import { strip } from "./cssRules";
 
-const css = readFileSync(resolve(__dirname, "../workspaceTheme.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = strip(readFileSync(resolve(__dirname, "../workspaceTheme.css"), "utf8"));
 
 /** The `--ws-*: value;` declarations of the rule whose selector list is exactly `selector`. */
 function blockVars(source: string, selector: string): Record<string, string> {
@@ -202,7 +203,7 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("every light ANSI colour is at least 4.5:1 on the light terminal", () => {
-    const term = readFileSync(resolve(__dirname, "../workspaceTerminal.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const term = strip(readFileSync(resolve(__dirname, "../workspaceTerminal.css"), "utf8"));
     let decl: string | null = null;
     for (const m of term.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (m[1].trim().replace(/\s+/g, " ") !== '[data-theme="light"] .ws-root .ws-surface .tp__host') continue;

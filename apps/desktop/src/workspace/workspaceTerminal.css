@@ -49,8 +49,15 @@
   color: var(--ws-text);
   opacity: 1;
 }
-/* The active tab shares the terminal's inset; its top line is the agent's colour. */
+/*
+ * The active tab shares the terminal's inset; its top line is the agent's colour.
+ * It reaches 1px down, over the host's top border, so tab and terminal join with
+ * no hairline (z-index over the host, which is positioned).
+ */
 .ws-root .ws-surface .tp__tab.tp__tab--active {
+  position: relative;
+  z-index: 1;
+  margin-bottom: -1px;
   background: var(--ws-inset);
   color: var(--ws-text);
   font-weight: var(--font-weight-semibold);
