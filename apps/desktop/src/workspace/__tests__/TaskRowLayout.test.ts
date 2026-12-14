@@ -31,6 +31,11 @@ describe("TaskRow line 1", () => {
     expect(ruleOf(".ws-row__l1")).toMatch(/flex-wrap:\s*nowrap;/);
   });
 
+  it("the node's centre sits on line 1's text centre", () => {
+    // margin 2 + padding 8 + half the line = 14 for a 12 px node's top edge.
+    expect(ruleOf(".ws-row__node")).toMatch(/top:\s*14px;/);
+  });
+
   it("the pulse runs only without reduced motion", () => {
     const decls = [...style.matchAll(/animation:/g)];
     expect(decls.length).toBeGreaterThan(0);

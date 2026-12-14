@@ -21,13 +21,14 @@ const base: Task = {
   dismissedPr: null,
 };
 
+const tips = new WeakMap<HTMLElement, unknown>();
 let app: App | null = null;
 let host: HTMLElement;
 function render(summary: SessionSummary, extra: Record<string, unknown> = {}, task: Task = base) {
   host = document.createElement("div");
   document.body.appendChild(host);
   app = createApp({ render: () => h(TaskRow, { task, selected: false, summary, now: 240_000, ...extra } as never) });
-  app.directive("tooltip", {});
+  app.directive("tooltip", { mounted: (el: HTMLElement, b: { value: unknown }) => tips.set(el, b.value) });
   app.mount(host);
 }
 afterEach(() => {
@@ -72,8 +73,10 @@ describe("TaskRow on the trunk", () => {
     render(none, { prMerged: { number: 12, url: "u" } });
     expect(node().dataset.tone).toBe("merged");
     expect(node().classList.contains("ws-row__node--filled")).toBe(false);
-    expect(host.querySelector(".ws-row__chip")!.textContent).toBe("#12");
-    expect(tw("row.prMerged", 12)).toContain("12");
+    const chip = host.querySelector<HTMLElement>(".ws-row__chip")!;
+    expect(chip.textContent).toBe("#12");
+    expect(chip.getAttribute("aria-hidden")).toBe("true");
+    expect(tips.get(chip)).toBe(tw("row.prMerged", 12));
   });
 
   it("line 2 shows the branch then the subtitle", () => {
@@ -88,7 +91,12 @@ describe("TaskRow on the trunk", () => {
     expect(host.querySelector(".ws-row__l2")).toBeNull();
   });
 
-  it("the spoken text is unchanged", () => {
+  it("the spoken text says the status of a working row", () => {
+    render({ ...none, agents: ["claude"], status: "working", tabId: 1 });
+    expect(host.querySelector(".ws-row__sr")!.textContent!.trim()).toBe("Claude Code, working");
+  });
+
+  it("the spoken text matches line 2 for a blocked row", () => {
     render({ ...none, live: 2, agents: ["claude"], status: "blocked", since: 0, tabId: 1 });
     expect(host.querySelector(".ws-row__sr")!.textContent!.trim()).toBe(
       "Claude Code, needs an answer, 4 min, 2 live sessions",

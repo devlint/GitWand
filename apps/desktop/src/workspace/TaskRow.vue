@@ -100,6 +100,7 @@ const subtitle = computed(() =>
 const spokenSessions = computed(() => {
   const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
   if (waiting.value) items.push(twJoin([waiting.value.text, waiting.value.minutes]));
+  else if (props.summary.status) items.push(tw(STATUS_LABEL_KEY[props.summary.status]));
   if (props.summary.live > 0) items.push(liveText.value);
   if (items.length === 0) return "";
   return twJoin(items);
@@ -286,7 +287,7 @@ function onRenameKey(e: KeyboardEvent) {
           </svg>
         </span>
         <span class="ws-row__label">{{ label }}</span>
-        <span v-if="prMerged" class="ws-row__chip" v-tooltip="tw('row.prMerged', prMerged.number)">{{ tw("row.prChip", prMerged.number) }}</span>
+        <span v-if="prMerged" class="ws-row__chip" aria-hidden="true" v-tooltip="tw('row.prMerged', prMerged.number)">{{ tw("row.prChip", prMerged.number) }}</span>
         <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="16" />
         <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
         <!-- The leading space keeps it a separate word from the label. -->
@@ -364,7 +365,7 @@ function onRenameKey(e: KeyboardEvent) {
   --node-ring: var(--ws-idle);
   position: absolute;
   left: -25px;
-  top: 11px;
+  top: 14px;
   width: 12px;
   height: 12px;
   box-sizing: border-box;
@@ -539,18 +540,6 @@ function onRenameKey(e: KeyboardEvent) {
 .ws-row__item {
   width: 100%;
   justify-content: flex-start;
-}
-.ws-row__rename {
-  flex: 1;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-base);
-  color: var(--color-text);
-  background: var(--color-bg-tertiary);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  outline: none;
 }
 .ws-row__rename {
   flex: 1;
