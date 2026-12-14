@@ -4,6 +4,18 @@ import { createApp, h, nextTick, type App } from "vue";
 import ArchivedSection from "../ArchivedSection.vue";
 import type { ArchivedTask } from "../useTasks";
 import { tw } from "../../utils/workspaceStrings";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const source = readFileSync(resolve(__dirname, "../ArchivedSection.vue"), "utf-8");
+const style = source.slice(source.indexOf("<style")).replace(/\/\*[\s\S]*?\*\//g, "");
+/** The body of the rule whose selector list is exactly `selectors`. */
+function ruleOf(...selectors: string[]): string {
+  const blocks = [...style.matchAll(/(?:^|\n)([^{}\n][^{}]*)\{([^}]*)\}/g)];
+  const hit = blocks.find((b) => b[1].split(",").map((x) => x.trim()).join("|") === selectors.join("|"));
+  expect(hit, selectors.join(", ")).toBeDefined();
+  return hit![2];
+}
 
 const NOW = Math.floor(Date.now() / 1000);
 const hidden: ArchivedTask = { id: "h", path: "/x/other-tool", name: null, archivedAt: NOW - 3600, removed: false, snapshotId: null, gone: false };
@@ -122,5 +134,59 @@ describe("ArchivedSection", () => {
     expect([...item("h").querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual([tw("archived.forget")]);
     item("g").querySelector("button")!.click();
     expect(events).toEqual([["forget", "g"]]);
+  });
+
+  it('the header reads "Archived · N"', () => {
+    expect(tw("archived.header", 2)).toBe("Archived · 2");
+  });
+
+  it("Restore is secondary small, Forget danger small", async () => {
+    render();
+    host.querySelector<HTMLButtonElement>(".ws-archived__head")!.click();
+    await nextTick();
+    const [restore, forget] = item("d").querySelectorAll("button");
+    expect([...restore.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--secondary", "ws-btn--sm"]));
+    expect([...forget.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--danger", "ws-btn--sm"]));
+    expect(restore.closest(".ws-archived__actions")).not.toBeNull();
+    expect(forget.closest(".ws-archived__actions")).not.toBeNull();
+    expect(item("d").querySelector(".ws-archived__node")).not.toBeNull();
+  });
+
+  it("the list is a dashed trunk", () => {
+    const list = ruleOf(".ws-archived__list");
+    expect(list).toMatch(/border-left:\s*2px dashed var\(--ws-trunk\);/);
+    expect(list).toMatch(/margin:\s*0 0 0 16px;/);
+    expect(list).toMatch(/padding:\s*0 0 0 18px;/);
+  });
+
+  it("the actions show on hover and on keyboard focus, never hidden outright", () => {
+    const actions = ruleOf(".ws-archived__actions");
+    expect(actions).toMatch(/opacity:\s*0;/);
+    expect(actions).toMatch(/position:\s*absolute;/);
+    expect(actions).toMatch(/position:\s*absolute;/);
+    expect(actions).not.toMatch(/visibility|display:\s*none/);
+    const shown = ruleOf(".ws-archived__item:hover .ws-archived__actions", ".ws-archived__item:focus-within .ws-archived__actions");
+    expect(shown).toMatch(/opacity:\s*1;/);
+  });
+
+  it("the node stays on the name line whatever the buttons' height", () => {
+    expect(ruleOf(".ws-archived__item")).toMatch(/align-items:\s*flex-start;/);
+    const node = ruleOf(".ws-archived__node");
+    // Same offset as TaskRow's node: `left` is measured from the padding edge,
+    // so the item's own padding does not move it off the trunk.
+    expect(node).toMatch(/left:\s*-25px;/);
+    expect(node).toMatch(/top:\s*8px;/);
+    expect(ruleOf(".ws-archived__name")).toMatch(/line-height:\s*16px;/);
+  });
+
+  it("the text starts where a live row's does (10px of left padding)", () => {
+    expect(ruleOf(".ws-archived__item")).toMatch(/padding:\s*6px var\(--space-2\) 6px 10px;/);
+  });
+
+  it("the actions are always shown where there is no hover", () => {
+    const m = style.match(/@media \(hover: none\) \{\s*\.ws-archived__actions \{([^}]*)\}/);
+    expect(m).not.toBeNull();
+    expect(m![1]).toMatch(/opacity:\s*1;/);
+    expect(m![1]).toMatch(/position:\s*static;/);
   });
 });

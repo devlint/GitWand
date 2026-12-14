@@ -158,6 +158,7 @@ let app: App | null = null;
 let host: HTMLElement;
 let editorRef: InstanceType<typeof FilesMode> | null = null;
 let requested: number[] = [];
+let emittedChanges: unknown[] = [];
 let asked: Array<{ message: string; confirmLabel?: string }> = [];
 let answer = true;
 let confirmBusy = false;
@@ -177,6 +178,7 @@ let hostProps: { shown: boolean; watcher: FakeWatcher | null };
 
 async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher()) {
   requested = [];
+  emittedChanges = [];
   hostProps = reactive({ shown, watcher }) as typeof hostProps;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -191,6 +193,7 @@ async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher
           shown: hostProps.shown,
           watcher: hostProps.watcher,
           onRequestCloseTab: (id: number) => requested.push(id),
+          onChanges: (c: unknown) => emittedChanges.push(c),
         }),
     }),
   );
@@ -260,6 +263,11 @@ describe("FilesMode", () => {
       level: "error",
       message: en.filesView.copyPathFailed.replace("{0}", "a.ts").replace("{1}", ""),
     });
+  });
+
+  it("emits_its_loaded_changes_once", async () => {
+    await mountMode();
+    expect(emittedChanges).toEqual([state.changes]);
   });
 
   it("lists_the_changes_and_opens_a_row_on_its_diff_since_start", async () => {

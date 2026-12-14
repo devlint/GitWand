@@ -7,8 +7,10 @@ import ArchivedSection from "./ArchivedSection.vue";
 import HeaderLogo from "../components/header/HeaderLogo.vue";
 import TaskRow from "./TaskRow.vue";
 import { computed } from "vue";
+import { repoAvatarHue, repoInitials } from "./repoAvatar";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
+import type { TaskStat } from "./taskStats";
 import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
 
 const props = defineProps<{
@@ -35,6 +37,8 @@ const props = defineProps<{
   activityOpen?: boolean;
   /** Unread feed entries per task path (a mark on each row). */
   feedUnreadByTask?: ReadonlyMap<string, number>;
+  /** Lines added / removed per task path (absent while unknown). */
+  stats?: ReadonlyMap<string, TaskStat>;
   /** Archived ids whose restore failed (Forget only). */
   archiveFailed?: ReadonlySet<string>;
   /** The merged-PR hint of a task (null for none). */
@@ -74,6 +78,15 @@ const activityLabel = computed(() =>
     : tw("feed.bell"),
 );
 
+/** New task opens on the selected task's repository, else the first one. */
+const newTaskRepo = computed(() => props.selectedRepo ?? props.groups[0]?.repoPath ?? null);
+const newTaskRepoName = computed(
+  () => props.groups.find((g) => g.repoPath === newTaskRepo.value)?.name ?? "",
+);
+const newTaskTip = computed(() =>
+  newTaskRepoName.value ? tw("newTaskIn", newTaskRepoName.value) : tw("sidebar.newTask"),
+);
+
 function ordered(tasks: TaskGroup["tasks"]) {
   return orderWaitingFirst(tasks, props.summaries, props.waitingFirst);
 }
@@ -81,40 +94,24 @@ function ordered(tasks: TaskGroup["tasks"]) {
 
 <template>
   <nav class="ws-sidebar" :aria-label="tw('tasks')">
-    <div class="ws-sidebar__brand"><HeaderLogo /></div>
-    <div class="ws-sidebar__tools">
-      <!-- Notices above the tools (the sessions no tab took after a reload). -->
-      <slot />
+    <div class="ws-sidebar__brand">
+      <HeaderLogo />
       <button
         type="button"
-        class="btn btn--ghost btn--sm ws-sidebar__waiting"
-        :class="{ 'ws-sidebar__waiting--on': waitingFirst }"
-        :aria-pressed="waitingFirst"
-        @click="emit('toggle-waiting-first')"
-      >
-        <svg v-if="waitingFirst" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="20 6 9 17 4 12" />
-        </svg>
-        <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
-        </svg>
-        {{ tw("waitingFirst") }}
-      </button>
-      <button
-        type="button"
-        class="btn btn--ghost btn--sm ws-sidebar__activity"
+        class="btn btn--icon ws-sidebar__activity"
         data-activity-toggle
         aria-controls="ws-activity-panel"
         :aria-expanded="activityOpen === true"
         :aria-label="activityLabel"
         @click="emit('activity')"
       >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" />
         </svg>
-        <span class="ws-sidebar__activity-label" aria-hidden="true">{{ tw("feed.bell") }}</span>
         <span v-if="activityUnread > 0" class="ws-sidebar__activity-badge" aria-hidden="true">{{ activityBadge }}</span>
       </button>
+    </div>
+    <div class="ws-sidebar__tools">
       <button
         v-if="requestCount > 0"
         type="button"
@@ -130,10 +127,17 @@ function ordered(tasks: TaskGroup["tasks"]) {
         <span class="ws-sidebar__requests-label">{{ tw("perm.requests") }}</span>
         <span class="ws-sidebar__badge">{{ requestCount }}</span>
       </button>
+      <!-- Notices below the requests row (the sessions no tab took after a reload). -->
+      <slot />
     </div>
     <div class="ws-sidebar__groups">
       <section v-for="group in groups" :key="group.repoPath" class="ws-group" :data-repo="group.repoPath">
         <header class="ws-group__head">
+          <span
+            class="ws-group__avatar"
+            :style="{ background: repoAvatarHue(group.name) }"
+            aria-hidden="true"
+          >{{ repoInitials(group.name) }}</span>
           <span class="ws-group__name">{{ group.name }}</span>
           <button
             type="button"
@@ -165,6 +169,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :summary="summaries[task.path] ?? NO_SESSION"
               :now="now"
               :feed-unread="feedUnreadByTask?.get(task.path) ?? 0"
+              :stat="stats?.get(task.path) ?? null"
               @select="emit('select', task.path, group.repoPath)"
               @rename="(name) => emit('rename', task, name)"
               :pr-merged="prHint?.(task) ?? null"
@@ -185,24 +190,66 @@ function ordered(tasks: TaskGroup["tasks"]) {
     </div>
 
     <footer class="ws-sidebar__footer">
-      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action ws-sidebar__open" @click="emit('open-repo')">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-        </svg>
-        {{ tw("openRepo") }}
+      <button
+        type="button"
+        class="ws-sidebar__newtask"
+        :disabled="newTaskRepo === null"
+        v-tooltip="newTaskTip"
+        @click="newTaskRepo !== null && emit('new-task', newTaskRepo)"
+      >
+        <span aria-hidden="true">＋</span> {{ tw("sidebar.newTask") }}
       </button>
-      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action ws-sidebar__settings" @click="emit('settings')">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-        </svg>
-        {{ tw("settings") }}
-      </button>
-      <button type="button" class="btn btn--ghost btn--sm ws-sidebar__action ws-sidebar__classic" @click="emit('classic')">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="15 18 9 12 15 6" />
-        </svg>
-        {{ tw("backToClassic") }}
-      </button>
+      <div class="ws-sidebar__tiles">
+        <button
+          type="button"
+          class="btn btn--icon ws-sidebar__tile ws-sidebar__open"
+          :aria-label="tw('openRepo')"
+          v-tooltip="tw('openRepo')"
+          @click="emit('open-repo')"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="btn btn--icon ws-sidebar__tile ws-sidebar__waiting"
+          :aria-pressed="waitingFirst"
+          :aria-label="tw('waitingFirst')"
+          v-tooltip="tw('waitingFirst')"
+          @click="emit('toggle-waiting-first')"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
+          </svg>
+          <!-- Not colour alone: a check mark in the corner while pressed. -->
+          <svg v-if="waitingFirst" class="ws-sidebar__tile-check" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="btn btn--icon ws-sidebar__tile ws-sidebar__settings"
+          :aria-label="tw('settings')"
+          v-tooltip="tw('settings')"
+          @click="emit('settings')"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="btn btn--icon ws-sidebar__tile ws-sidebar__classic"
+          :aria-label="tw('backToClassic')"
+          v-tooltip="tw('backToClassic')"
+          @click="emit('classic')"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+      </div>
     </footer>
   </nav>
 </template>
@@ -213,14 +260,15 @@ function ordered(tasks: TaskGroup["tasks"]) {
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  background: var(--color-bg-secondary);
+  padding: 8px 6px;
+  background: transparent;
 }
-/* GitWand's mark and name, as in the classic header. */
+/* GitWand's mark and name, and the bell. */
 .ws-sidebar__brand {
   display: flex;
   align-items: center;
-  padding: var(--space-5) var(--space-5) var(--space-3);
-  color: var(--color-text);
+  padding: var(--space-3) var(--space-3) var(--space-3);
+  color: var(--ws-text);
 }
 .ws-sidebar__tools {
   display: flex;
@@ -231,49 +279,47 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-sidebar__requests {
   width: 100%;
   justify-content: flex-start;
-  color: var(--color-text);
+  color: var(--ws-waiting-text);
   font-weight: var(--font-weight-semibold);
 }
-.ws-sidebar__requests-label,
-.ws-sidebar__activity-label {
+.ws-sidebar__requests-label {
   flex: 1;
   text-align: left;
 }
 .ws-sidebar__badge {
   min-width: 18px;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-warning);
-  color: var(--color-bg);
+  border-radius: 5px;
+  background: var(--ws-waiting-counter-bg);
+  color: var(--ws-waiting-counter-text);
   font-size: var(--font-size-sm);
   line-height: 18px;
   text-align: center;
 }
 .ws-sidebar__activity {
-  width: 100%;
-  justify-content: flex-start;
-  color: var(--color-text-muted);
+  position: relative;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  border-radius: var(--ws-radius-btn);
+  background: var(--ws-tile);
+  box-shadow: var(--ws-tile-shadow);
+  color: var(--ws-text-secondary);
 }
 .ws-sidebar__activity-badge {
-  min-width: 18px;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-accent);
-  color: var(--color-bg);
-  font-size: var(--font-size-sm);
-  line-height: 18px;
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--ws-waiting);
+  color: var(--ws-badge-text);
+  font-size: var(--font-size-xs);
+  line-height: 16px;
   text-align: center;
-}
-.ws-sidebar__waiting {
-  width: 100%;
-  justify-content: flex-start;
-  color: var(--color-text-muted);
-}
-.ws-sidebar__waiting--on,
-.ws-sidebar__waiting--on:hover:not(:disabled) {
-  background: var(--color-accent-soft);
-  color: var(--color-text);
-  font-weight: var(--font-weight-semibold);
+  box-shadow: 0 0 0 2px var(--ws-ground);
 }
 .ws-sidebar__groups {
   flex: 1;
@@ -287,8 +333,21 @@ function ordered(tasks: TaskGroup["tasks"]) {
 .ws-group__head {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-1) var(--space-2) var(--space-4);
+  gap: var(--space-2);
+  padding: 0 var(--space-1) var(--space-2) var(--space-2);
+}
+.ws-group__avatar {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ws-radius-sm);
+  color: #fff;
+  font-size: var(--font-size-xs);
+  font-weight: 800;
+  line-height: 1;
 }
 .ws-group__name {
   flex: 1;
@@ -296,17 +355,15 @@ function ordered(tasks: TaskGroup["tasks"]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  /* The classic Today section labels ("Repository status"). */
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--ws-text);
 }
 .ws-group__action {
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
 }
 .ws-group__loading {
   margin: 0;
@@ -314,23 +371,67 @@ function ordered(tasks: TaskGroup["tasks"]) {
   font-size: var(--font-size-sm);
   color: var(--color-text-subtle);
 }
+/* The repository's trunk: its tasks hang on it as nodes. */
 .ws-group__tasks {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 18px 16px;
+  padding: 0 0 0 18px;
+  border-left: 2px solid var(--ws-trunk);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
 }
 .ws-sidebar__footer {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-4) var(--space-3);
-  border-top: 1px solid var(--color-border);
+  gap: var(--space-3);
+  padding: var(--space-3);
 }
-.ws-sidebar__action {
-  justify-content: flex-start;
+.ws-sidebar__newtask {
   width: 100%;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--ws-radius-row);
+  background: var(--ws-newtask);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--ws-newtask-shadow);
+}
+.ws-sidebar__newtask:focus-visible {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 2px;
+}
+.ws-sidebar__newtask:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+.ws-sidebar__tiles {
+  display: flex;
+  gap: var(--space-2);
+}
+.ws-sidebar__tile {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--ws-radius-btn);
+  background: var(--ws-tile);
+  box-shadow: var(--ws-tile-shadow);
+  color: var(--ws-text-secondary);
+}
+.ws-sidebar__tile-check {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+}
+.ws-sidebar__waiting {
+  position: relative;
+}
+.ws-sidebar__waiting[aria-pressed="true"] {
+  background: var(--ws-accent-soft);
+  color: var(--ws-link);
+}
+.ws-sidebar__classic {
+  margin-left: auto;
 }
 </style>

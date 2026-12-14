@@ -47,7 +47,7 @@ import { ghBranchPr } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
-import { tw, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
+import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
@@ -61,7 +61,9 @@ import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
-import { taskSubtitle } from "./taskSubtitle";
+import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
+import { useTaskStats } from "./useTaskStats";
+import type { TaskChanges } from "../utils/backend-task-changes";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
@@ -105,6 +107,7 @@ import { useTheme } from "../composables/useTheme";
 import { useAiAvailability } from "./useAiAvailability";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
+import "./workspaceTheme.css";
 
 const emit = defineEmits<{ ready: [] }>();
 
@@ -142,6 +145,7 @@ function sessionsWarning(n: number): string {
 const groups = tasks.groups;
 const selected = tasks.selected;
 const selectedPath = computed(() => selected.value?.path ?? null);
+const taskStats = useTaskStats({ groups, selectedPath });
 const noRepo = computed(() => repoTabs.tabs.value.length === 0);
 
 /**
@@ -438,7 +442,6 @@ function agentNameOfTab(tab: TerminalTab | undefined): string {
 }
 
 /** What the centre header says under the task's title: its repository, agents, status, merged PR. */
-const STATUS_LABEL = { blocked: "row.needsAnswer", yourTurn: "row.yourTurn", working: "row.working", idle: "row.idle" } as const;
 const selectedSubtitle = computed(() => {
   const task = selected.value;
   if (!task) return "";
@@ -448,9 +451,11 @@ const selectedSubtitle = computed(() => {
     summary: summary ?? summarizeSessions(NO_TABS),
     mergedPr: mergedPrs.hintFor(task)?.number ?? null,
     agentName: (a) => AGENT_NAMES[a]?.() ?? "",
-    statusLabel: (s) => tw(STATUS_LABEL[s]),
+    statusLabel: (s) => tw(STATUS_LABEL_KEY[s]),
     mergedLabel: (n) => tw("integration.prMerged", n),
     listSep: tw("status.sep"),
+    ahead: taskStats.ahead.value,
+    aheadLabel: (n) => twCount(n, "header.aheadOne", "header.aheadOther"),
   });
 });
 
@@ -615,11 +620,13 @@ const treeWidth = useTreePaneWidth();
 const centreEl = ref<HTMLElement | null>(null);
 /**
  * The width the task and the pane share: the centre and the pane, not the
- * pane's 4 px resizer (so a clamped pane leaves the task exactly its minimum).
- * While no pane shows, the centre less the resizer the pane would bring.
+ * pane's resizer (so a clamped pane leaves the task exactly its minimum).
+ * While no pane shows, the centre less what the pane would bring: the 10 px gap
+ * column that is its resizer, and the centre's own 1 px borders (clientWidth
+ * excludes them, the pane's arrival does not give them back).
  */
 const splitWidth = ref(0);
-const PANE_RESIZER_PX = 4;
+const PANE_RESIZER_PX = 10;
 /** The pane's width; 0 (not rendered) when the window leaves no room beside the task's minimum. */
 const paneWidth = computed(() => (panePath.value === null ? 0 : treeWidth.widthFor(splitWidth.value)));
 const paneShown = computed(() => paneWidth.value > 0);
@@ -860,6 +867,7 @@ const repoWatcher = useRepoWatcher();
 // No kind covers `.git/worktrees/`; output in a task's terminal (below) and
 // window focus catch the rest.
 const offWatcher = repoWatcher.on(["refs", "head"], () => {
+  taskStats.onRefs();
   const task = selected.value;
   if (task) void tasks.refresh(task.repoPath);
   refreshPane({ kind: "watcher" });
@@ -898,6 +906,7 @@ watch(repoWatcher.healthy, (up) => {
 // Output in a task's terminal may have changed its worktree list (a branch
 // switch, a worktree added): refresh the repositories that list it.
 sessions.setMutationHandler((scope) => {
+  taskStats.onOutput(scope);
   for (const g of groups.value) {
     if (g.tasks.some((t) => t.path === scope)) void tasks.refresh(g.repoPath);
   }
@@ -909,6 +918,7 @@ sessions.setMutationHandler((scope) => {
 });
 
 const onWindowFocus = () => {
+  taskStats.onFocus();
   void tasks.refreshAll();
   refreshPane({ kind: "focus" });
   void refreshPrPane();
@@ -992,6 +1002,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onWindowFocus);
+  taskStats.stop();
   offWatcher();
   clearTimeout(paneOutputTimer);
   void paneRepo.show(null);
@@ -1643,7 +1654,7 @@ async function backToClassic() {
 
 <template>
   <div
-    class="ws-body"
+    class="ws-body ws-root"
     :class="{ 'ws-body--tree': paneShown }"
     :style="{ '--ws-sidebar-width': `${sidebarWidth}px`, '--ws-tree-width': `${paneWidth}px` }"
   >
@@ -1661,6 +1672,7 @@ async function backToClassic() {
       :activity-unread="activityUnread"
       :activity-open="showActivity"
       :feed-unread-by-task="feed.unreadByTask.value"
+      :stats="taskStats.stats.value"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
       :pr-hint="mergedPrs.hintFor"
@@ -1810,6 +1822,7 @@ async function backToClassic() {
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
+          @changes="(c: TaskChanges) => taskStats.accept(path, c)"
         />
         <!-- Mounted when a task first shows Integration mode, then kept (hidden, it reads nothing). -->
         <IntegrationMode
@@ -1985,40 +1998,45 @@ async function backToClassic() {
 <style scoped>
 .ws-body {
   display: grid;
-  /* Sidebar, resizer, centre, tool rail. */
-  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr) auto;
+  /* Sidebar, gap (the resizer), centre, tool rail. */
+  grid-template-columns: var(--ws-sidebar-width) var(--ws-gap) minmax(0, 1fr) auto;
   height: 100vh;
+  padding: var(--ws-gap);
   overflow: hidden;
-  background: var(--color-bg);
+  background: var(--ws-ground);
   color: var(--color-text);
 }
 .ws-body__sidebar {
-  border-right: 1px solid var(--color-border);
+  background: transparent;
 }
-/* Sidebar, resizer, centre, pane resizer, Git Tree pane, tool rail. */
+/* Sidebar, gap, centre, gap (pane resizer), Git Tree pane, tool rail. */
 .ws-body--tree {
-  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr) 4px var(--ws-tree-width) auto;
+  grid-template-columns: var(--ws-sidebar-width) var(--ws-gap) minmax(0, 1fr) var(--ws-gap) var(--ws-tree-width) auto;
 }
 .ws-body__rail {
   grid-column: -2;
   grid-row: 1;
+  margin-left: var(--ws-gap);
 }
 .ws-tree-pane {
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--color-border);
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-panel-border);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-panel-shadow);
+  overflow: hidden;
 }
+/* The gap column is the handle; the tint is a 2 px line centred in it. */
 .ws-resizer {
   cursor: col-resize;
-  margin-left: -2px;
-  width: 6px;
   z-index: 1;
   background: transparent;
   transition: background var(--transition-base);
 }
 .ws-resizer:hover,
 .ws-resizer:focus-visible {
-  background: var(--color-accent-soft);
+  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)) center / 2px 100% no-repeat;
 }
 .ws-centre {
   position: relative;
@@ -2026,6 +2044,11 @@ async function backToClassic() {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-panel-border);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-panel-shadow);
+  overflow: hidden;
 }
 /* The terminal keeps at least half the height under a stack of cards. */
 .ws-perms {

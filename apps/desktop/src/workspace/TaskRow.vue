@@ -11,7 +11,10 @@ import { useI18n } from "../composables/useI18n";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
+import { formatStatCount, showsStat, type TaskStat } from "./taskStats";
 import { branchUnderName, taskTitle } from "./taskLabel";
+import { taskNodeLook } from "./taskNode";
+import { rowSubtitle, STATUS_LABEL_KEY } from "./taskSubtitle";
 
 const props = defineProps<{
   task: Task;
@@ -23,6 +26,8 @@ const props = defineProps<{
   prMerged?: { number: number; url: string } | null;
   /** Unread activity feed entries of this task (the mark shows above 0, never on the selected row). */
   feedUnread?: number;
+  /** The task's lines added / removed; nothing is shown while unknown, truncated or 0/0. */
+  stat?: TaskStat | null;
 }>();
 
 const emit = defineEmits<{
@@ -34,7 +39,20 @@ const emit = defineEmits<{
   dismissPr: [number: number];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const stat = computed(() => {
+  const s = props.stat;
+  if (!showsStat(s)) return null;
+  const fmt = (n: number) => formatStatCount(n, locale.value);
+  return {
+    add: s.additions > 0 ? "+" + fmt(s.additions) : "",
+    del: s.deletions > 0 ? "\u2212" + fmt(s.deletions) : "",
+    spoken: twJoin([
+      s.additions > 0 ? twCount(s.additions, "row.addedOne", "row.addedOther") : "",
+      s.deletions > 0 ? twCount(s.deletions, "row.removedOne", "row.removedOther") : "",
+    ]),
+  };
+});
 /** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
 const AGENT_NAMES: Record<AgentType, () => string> = {
   claude: () => t("terminal.menuClaude"),
@@ -78,6 +96,18 @@ const waiting = computed(() => {
     minutes: since === null ? "" : tw("row.waitedMinutes", waitingMinutes(since, props.now)),
   };
 });
+/** The state node's colour and fill; a live status wins over the merged-PR hint. */
+const nodeLook = computed(() => taskNodeLook(props.summary.status, !!props.prMerged));
+/** Line 2 after the branch: agents, status, minutes waited. */
+const subtitle = computed(() =>
+  rowSubtitle({
+    summary: props.summary,
+    agentName: (a) => AGENT_NAMES[a](),
+    statusLabel: (s) => tw(STATUS_LABEL_KEY[s]),
+    waited: waiting.value?.minutes ?? "",
+    listSep: tw("status.sep"),
+  }),
+);
 /**
  * What assistive tech reads after the label: the agents' names, then the live
  * count, as a list in the UI language ("Claude Code, Codex, 2 live sessions"),
@@ -85,7 +115,9 @@ const waiting = computed(() => {
  */
 const spokenSessions = computed(() => {
   const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
+  if (stat.value) items.unshift(stat.value.spoken);
   if (waiting.value) items.push(twJoin([waiting.value.text, waiting.value.minutes]));
+  else if (props.summary.status) items.push(tw(STATUS_LABEL_KEY[props.summary.status]));
   if (props.summary.live > 0) items.push(liveText.value);
   if (items.length === 0) return "";
   return twJoin(items);
@@ -234,6 +266,12 @@ function onRenameKey(e: KeyboardEvent) {
     :class="{ 'ws-row-wrap--open': menuOpen, 'ws-row-wrap--selected': selected, 'ws-row-wrap--actions': hasActions }"
     @contextmenu="onContextMenu"
   >
+    <span
+      class="ws-row__node"
+      :class="{ 'ws-row__node--filled': nodeLook.filled, 'ws-row__node--halo': nodeLook.halo }"
+      :data-tone="nodeLook.tone"
+      aria-hidden="true"
+    />
     <input
       v-if="renaming"
       ref="renameInput"
@@ -259,37 +297,31 @@ function onRenameKey(e: KeyboardEvent) {
       v-tooltip="rowTooltip"
       @click="emit('select')"
     >
-      <span v-if="task.error" class="ws-row__warn" aria-hidden="true">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-        </svg>
-      </span>
-      <span class="ws-row__text">
+      <span class="ws-row__l1">
+        <span v-if="task.error" class="ws-row__warn" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </span>
         <span class="ws-row__label">{{ label }}</span>
-        <span v-if="branch" class="ws-row__branch">{{ branch }}</span>
+        <span v-if="prMerged" class="ws-row__chip" aria-hidden="true" v-tooltip="tw('row.prMerged', prMerged.number)">{{ tw("row.prChip", prMerged.number) }}</span>
+        <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="16" />
+        <span v-if="stat" class="ws-row__stat" aria-hidden="true">
+          <span v-if="stat.add" class="ws-row__add">{{ stat.add }}</span>
+          <span v-if="stat.del" class="ws-row__del">{{ stat.del }}</span>
+        </span>
+        <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
+        <!-- The leading space keeps it a separate word from the label. -->
+        <span v-if="spokenSessions" class="ws-row__sr">{{ " " + spokenSessions }}</span>
+        <span v-if="feedMark" class="ws-row__feed" role="img" :aria-label="feedMark.label">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+          </svg>
+          <span aria-hidden="true">{{ feedMark.text }}</span>
+        </span>
+        <span v-if="summary.unread && !selected" class="ws-row__unread" role="img" :aria-label="tw('unread')" />
       </span>
-      <span
-        v-if="waiting"
-        class="ws-row__wait"
-        :class="'ws-row__wait--' + waiting.status"
-        aria-hidden="true"
-        v-tooltip="waiting.text"
-      >
-        <svg v-if="waiting.status === 'blocked'" width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 22 12 12 22 2 12z" /></svg>
-        <svg v-else width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="8" /></svg>
-        {{ waiting.minutes }}
-      </span>
-      <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="12" />
-      <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
-      <!-- The leading space keeps it a separate word from the label. -->
-      <span v-if="spokenSessions" class="ws-row__sr">{{ " " + spokenSessions }}</span>
-      <span v-if="feedMark" class="ws-row__feed" role="img" :aria-label="feedMark.label">
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-        </svg>
-        <span aria-hidden="true">{{ feedMark.text }}</span>
-      </span>
-      <span v-if="summary.unread && !selected" class="ws-row__unread" role="img" :aria-label="tw('unread')" />
+      <span v-if="branch || subtitle" class="ws-row__l2"><span v-if="branch" class="ws-row__branch">{{ branch }}</span><!-- The subtitle's words are in the spoken text already. --><span v-if="subtitle" aria-hidden="true">{{ branch ? " · " : "" }}{{ subtitle }}</span></span>
     </button>
     <button
       v-if="hasActions && !renaming"
@@ -330,10 +362,10 @@ function onRenameKey(e: KeyboardEvent) {
     </ul>
     <div v-if="prMerged && !renaming" class="ws-row__pr" role="group" :aria-label="tw('row.prMerged', prMerged.number)">
       <span class="ws-row__pr-text">{{ tw("row.prMerged", prMerged.number) }}</span>
-      <button v-if="canArchive" type="button" class="btn btn--sm" data-action="pr-archive" @click="emit('archive')">
+      <button v-if="canArchive" type="button" class="btn ws-btn--secondary ws-btn--sm" data-action="pr-archive" @click="emit('archive')">
         {{ tw("row.archive") }}
       </button>
-      <button type="button" class="btn btn--ghost btn--sm" data-action="pr-dismiss" @click="emit('dismissPr', prMerged.number)">
+      <button type="button" class="btn ws-btn--link ws-btn--sm" data-action="pr-dismiss" @click="emit('dismissPr', prMerged.number)">
         {{ tw("row.prDismiss") }}
       </button>
     </div>
@@ -348,68 +380,172 @@ function onRenameKey(e: KeyboardEvent) {
   flex-wrap: wrap;
   min-width: 0;
 }
+/* The task's node on its repository's trunk (the list's left border). */
+.ws-row__node {
+  --node-fill: transparent;
+  --node-ring: var(--ws-idle);
+  position: absolute;
+  left: -25px;
+  top: 14px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--node-ring);
+  background: var(--ws-ground);
+}
+.ws-row__node[data-tone="waiting"] {
+  --node-fill: var(--ws-waiting);
+  --node-ring: var(--ws-waiting-ring);
+}
+.ws-row__node[data-tone="you"] {
+  --node-fill: var(--ws-you);
+  --node-ring: var(--ws-you);
+}
+.ws-row__node[data-tone="working"] {
+  --node-fill: var(--ws-working);
+  --node-ring: var(--ws-working);
+}
+.ws-row__node[data-tone="idle"] {
+  --node-fill: transparent;
+  --node-ring: var(--ws-idle);
+}
+.ws-row__node[data-tone="merged"] {
+  --node-fill: transparent;
+  --node-ring: var(--ws-pr-ring);
+}
+.ws-row__node--filled {
+  background: var(--node-fill);
+}
+.ws-row__node--halo {
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--node-fill) 20%, transparent);
+}
+/* The pulse is a ring that grows and fades: transform and opacity only, so it
+   never repaints. The static halo above stays for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .ws-row__node--halo {
+    box-shadow: none;
+  }
+  .ws-row__node--halo::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      transparent 0 50%,
+      color-mix(in srgb, var(--node-fill) 45%, transparent) 50%
+    );
+    pointer-events: none;
+    animation: ws-node-pulse 2.4s ease-out infinite;
+  }
+  @keyframes ws-node-pulse {
+    0% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(2.2);
+      opacity: 0;
+    }
+  }
+}
 .ws-row__pr {
   flex-basis: 100%;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-3) var(--space-2) var(--space-4);
+  padding: var(--space-1) var(--space-3) var(--space-2) 10px;
   font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
 }
 .ws-row__pr-text {
   flex: 1;
   min-width: 0;
 }
-/* As a classic dock entry: its height, radius and hover; the selected row in the accent tint. */
+/* Two lines: the label and its marks, then the branch and the agents' state. */
 .ws-row {
   position: relative;
   width: 100%;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: flex-start;
-  gap: var(--space-3);
-  padding-block: var(--space-3);
-  padding-inline: var(--space-4) var(--space-3);
-  border-radius: var(--radius-sm);
+  gap: 0;
+  padding: 8px 10px;
+  margin: 2px 0;
+  border-radius: var(--ws-radius-row);
   font-size: var(--font-size-md);
-  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular, 400);
+  color: var(--ws-text-secondary);
+  text-align: left;
   min-width: 0;
 }
 .ws-row:hover:not(:disabled) {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
+  background: var(--ws-hover);
+  color: var(--ws-text-secondary);
 }
-/* The accent mixed with the text colour: the plain accent on its soft tint
-   is under 4.5:1. Workspace only: --color-accent is shared with RepoTabStrip. */
 .ws-row--selected,
 .ws-row--selected:hover:not(:disabled) {
-  background: var(--color-accent-soft);
-  color: color-mix(in srgb, var(--color-accent) 70%, var(--color-text));
+  background: var(--ws-sel-bg);
+  color: var(--ws-text);
+  box-shadow: inset 0 0 0 1px var(--ws-sel-ring), var(--ws-sel-shadow);
 }
 .ws-row--selected .ws-row__label {
   font-weight: var(--font-weight-semibold);
 }
-.ws-row__text {
-  flex: 1;
-  min-width: 0;
+.ws-row__l1 {
   display: flex;
-  flex-direction: column;
-  text-align: left;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
-.ws-row__label,
-.ws-row__branch {
+.ws-row__l2 {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--ws-text-muted);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ws-row__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
 .ws-row__branch {
   font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-subtle);
 }
-/* The subtle grey is too faint on the selected row's tint. */
-.ws-row--selected .ws-row__branch {
-  color: var(--color-text-muted);
+/* The merged pull request's number. */
+.ws-row__chip {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--ws-pr-chip-bg);
+  color: var(--ws-pr-text);
+}
+/* Lines changed (shown from the stats slice): never shrinks, the label does. */
+.ws-row__stat {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+}
+.ws-row__add,
+.ws-row__del {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-sm);
+}
+.ws-row__add {
+  color: var(--ws-add);
+}
+.ws-row__del {
+  color: var(--ws-del);
 }
 /* The "…" button's room at the row's end, so it never covers the live count or the unread dot. */
 .ws-row-wrap--actions .ws-row {
@@ -419,17 +555,16 @@ function onRenameKey(e: KeyboardEvent) {
 .ws-row__more {
   position: absolute;
   right: var(--space-1);
-  top: 50%;
-  transform: translateY(-50%);
+  top: 9px;
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-sm);
-  /* The row's own background under it: hovered, or selected (a translucent tint). */
-  background: var(--color-bg-hover);
+  border-radius: var(--ws-radius-sm);
+  /* The row's own background under it: hovered, or selected. */
+  background: var(--ws-hover);
   opacity: 0;
 }
 .ws-row-wrap--selected .ws-row__more {
-  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg-secondary);
+  background: var(--ws-sel-bg);
 }
 .ws-row-wrap:hover .ws-row__more,
 .ws-row-wrap--open .ws-row__more,
@@ -458,39 +593,25 @@ function onRenameKey(e: KeyboardEvent) {
   flex: 1;
   min-width: 0;
   box-sizing: border-box;
+  margin: 2px 0;
   padding: var(--space-2) var(--space-3);
   font-size: var(--font-size-base);
   color: var(--color-text);
   background: var(--color-bg-tertiary);
   border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
+  border-radius: var(--ws-radius-sm);
   outline: none;
 }
 .ws-row__warn {
   display: inline-flex;
   color: var(--color-warning);
-  flex-shrink: 0;
+  flex: none;
 }
 .ws-row__agent {
-  flex-shrink: 0;
-}
-.ws-row__wait {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-}
-.ws-row__wait--blocked {
-  color: var(--color-accent);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-row__wait--yourTurn {
-  color: var(--color-text-muted);
+  flex: none;
 }
 .ws-row__live {
-  flex-shrink: 0;
+  flex: none;
   min-width: 16px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
@@ -515,16 +636,16 @@ function onRenameKey(e: KeyboardEvent) {
 }
 /* Unread feed events: a bell with the count, apart from the output dot. */
 .ws-row__feed {
-  flex-shrink: 0;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--color-accent);
+  color: var(--ws-link);
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
 }
 .ws-row__unread {
-  flex-shrink: 0;
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { taskSubtitle, type SubtitleInput } from "../taskSubtitle";
+import { rowSubtitle, taskSubtitle, type SubtitleInput } from "../taskSubtitle";
 import type { SessionSummary } from "../taskSummary";
 
 const NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
@@ -42,5 +42,45 @@ describe("taskSubtitle", () => {
     const i = { ...input({ agents: ["claude"], status: "idle" }, 7), statusLabel: () => "", repoName: "" };
     expect(taskSubtitle(i)).toBe("Claude Code · #7 merged");
     expect(taskSubtitle({ ...input({}), repoName: "", agentName: () => "" })).toBe("");
+  });
+});
+
+describe("taskSubtitle ahead", () => {
+  const aheadLabel = (n: number) => `${n} commits ahead`;
+  it("ahead after the repository", () => {
+    expect(taskSubtitle({ ...input({ agents: ["claude"], status: "working" }), ahead: 3, aheadLabel })).toBe(
+      "GitWand · 3 commits ahead · Claude Code · working",
+    );
+  });
+  it("ahead 0 or null is left out", () => {
+    for (const ahead of [0, null, undefined]) {
+      expect(taskSubtitle({ ...input({ agents: ["claude"] }), ahead, aheadLabel })).toBe("GitWand · Claude Code");
+    }
+  });
+});
+
+describe("rowSubtitle", () => {
+  const row = (summary: Partial<SessionSummary>, waited = "", listSep?: string) => ({
+    summary: { live: 0, unread: false, agents: [], status: null, since: null, tabId: null, ...summary } as SessionSummary,
+    agentName: (a: string) => NAMES[a],
+    statusLabel: (s: string) => (s === "blocked" ? "needs an answer" : s),
+    waited,
+    listSep,
+  });
+
+  it("agent, status, minutes", () => {
+    expect(rowSubtitle(row({ agents: ["claude"], status: "blocked" }, "4 min"))).toBe("Claude Code · needs an answer · 4 min");
+  });
+
+  it("no minutes for working", () => {
+    expect(rowSubtitle(row({ agents: ["claude"], status: "working" }, "4 min"))).toBe("Claude Code · working");
+  });
+
+  it("is empty with no session", () => {
+    expect(rowSubtitle(row({}))).toBe("");
+  });
+
+  it("two agents joined with listSep", () => {
+    expect(rowSubtitle(row({ agents: ["claude", "codex"] }, "", "，"))).toBe("Claude Code，Codex");
   });
 });
