@@ -81,9 +81,11 @@ export function useTaskStats(opts: {
         next.set(g.repoPath, key);
         if (known.get(g.repoPath) !== key) changed.push(...paths);
       }
-      known = next;
       core.retain(statTargets(groups));
-      if (typeof document !== "undefined" && document.hidden) return; // onFocus sweeps on return
+      // Hidden: `known` stays as it was, so the first visible listing (or the
+      // visibilitychange sweep below) still finds these tasks new.
+      if (typeof document !== "undefined" && document.hidden) return;
+      known = next;
       if (changed.length > 0) core.request(changed, sweep);
     },
     { immediate: true, flush: "sync" },
@@ -95,6 +97,10 @@ export function useTaskStats(opts: {
     () => {
       ahead.value = null;
       aheadSeq++;
+      // The throttle follows the selection: no trailing read for the old path, no stale stamps.
+      if (aheadTimer !== null) clearTimeout(aheadTimer);
+      aheadTimer = null;
+      aheadAt.clear();
     },
     { flush: "sync" },
   );
@@ -119,7 +125,7 @@ export function useTaskStats(opts: {
     if (aheadTimer !== null) return; // the trailing read is already scheduled
     aheadTimer = setTimeout(() => {
       aheadTimer = null;
-      if (!stopped && path === opts.selectedPath.value) readSelectedAhead();
+      if (!stopped) readSelectedAhead();
     }, wait);
   }
 
@@ -152,7 +158,18 @@ export function useTaskStats(opts: {
     readSelectedAhead();
   }
 
+  // A window shown again without a focus event (tab switch, un-minimise) catches up too.
+  const onVisible = () => {
+    if (!document.hidden) onFocus();
+  };
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("visibilitychange", onVisible);
+  }
+
   function stop(): void {
+    if (typeof document !== "undefined" && document.removeEventListener) {
+      document.removeEventListener("visibilitychange", onVisible);
+    }
     stopped = true;
     aheadSeq++;
     stopGroups();

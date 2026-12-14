@@ -217,6 +217,39 @@ describe("useTaskStats", () => {
       expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(["/a", "/b"]);
     });
 
+    it("a task listed while hidden is read when the window becomes visible, without a focus event", async () => {
+      const listeners: Array<() => void> = [];
+      const doc = { hidden: true, addEventListener: (_: string, f: () => void) => listeners.push(f), removeEventListener: () => {} };
+      vi.stubGlobal("document", doc);
+      try {
+        const { load, groups } = setup();
+        await vi.advanceTimersByTimeAsync(0);
+        load.mockClear();
+        groups.value = [group(task("/a"), task("/b"), task("/new"))];
+        await vi.advanceTimersByTimeAsync(0);
+        expect(load).not.toHaveBeenCalled();
+        doc.hidden = false;
+        listeners.forEach((f) => f()); // visibilitychange
+        await vi.advanceTimersByTimeAsync(0);
+        expect(load.mock.calls.map((c) => c[0])).toContain("/new");
+        // ...and the next listing also still finds it new if nothing read it
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("the first visible listing reads a task that appeared while hidden", async () => {
+      const { load, groups } = setup();
+      await stale();
+      load.mockClear();
+      vi.stubGlobal("document", { hidden: true });
+      groups.value = [group(task("/a"), task("/b"), task("/new"))];
+      vi.unstubAllGlobals();
+      groups.value = [group(task("/a"), task("/b"), task("/new"))];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load.mock.calls.map((c) => c[0])).toContain("/new");
+    });
+
     it("nothing is swept while the window is hidden", async () => {
       const { load, groups, api } = setup();
       await stale();
@@ -236,6 +269,23 @@ describe("useTaskStats", () => {
   });
 
   describe("ahead re-read on output", () => {
+    it("a selection change drops the old path's trailing read and reads the new one", async () => {
+      const { standing, selectedPath, api } = setup({ standing: async () => standingOf(4) });
+      await vi.advanceTimersByTimeAsync(6000);
+      api.onOutput("/a");
+      await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS); // reads /a
+      api.onOutput("/a");
+      await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS); // /a trailing pending
+      selectedPath.value = "/b";
+      await vi.advanceTimersByTimeAsync(0);
+      standing.mockClear();
+      api.onOutput("/b");
+      await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS);
+      expect(standing).not.toHaveBeenCalled(); // /b was read on selection: its output waits its turn
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(standing.mock.calls.map((c) => c[0])).toEqual(["/b"]);
+    });
+
     it("is read at most once per 5 s for the selected path, the last output still read (trailing)", async () => {
       let n = 1;
       const { standing, api } = setup({ standing: async () => standingOf(n) });

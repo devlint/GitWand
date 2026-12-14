@@ -47,12 +47,10 @@ const stat = computed(() => {
   return {
     add: s.additions > 0 ? "+" + fmt(s.additions) : "",
     del: s.deletions > 0 ? "\u2212" + fmt(s.deletions) : "",
-    spoken: [
+    spoken: twJoin([
       s.additions > 0 ? twCount(s.additions, "row.addedOne", "row.addedOther") : "",
       s.deletions > 0 ? twCount(s.deletions, "row.removedOne", "row.removedOther") : "",
-    ]
-      .filter(Boolean)
-      .join(tw("status.sep")),
+    ]),
   };
 });
 /** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
