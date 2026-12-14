@@ -64,8 +64,24 @@ describe("integrationSteps.css", () => {
     expect(has(`${P} .im__warn`, "color: var(--ws-waiting-text)")).toBe(true);
     const status = ruleIndex(`${P} .im__status`);
     expect(status).toBeGreaterThanOrEqual(0);
-    expect(ruleIndex(`${P} .im__status:empty`)).toBeGreaterThan(status);
-    expect(has(`${P} .im__status:empty`, "display: none")).toBe(true);
+    expect(ruleIndex(`${P} .im__status--publish:empty`)).toBeGreaterThan(status);
+    expect(has(`${P} .im__status--publish:empty`, "display: none")).toBe(true);
+  });
+
+  it("only step 2's status box hides when empty: the other boxes are focus fallbacks", () => {
+    expect(ruleIndex(`${P} .im__status:empty`)).toBe(-1);
+    expect(css).not.toMatch(/\.im__status:empty/);
+    // The modifier is on step 2's box only (IntegrationMode's and IntegrationMerge's boxes take the focus).
+    for (const [file, n] of [["IntegrationPublish.vue", 1], ["IntegrationMode.vue", 0], ["IntegrationMerge.vue", 0]] as const) {
+      const src = readFileSync(resolve(__dirname, "..", file), "utf8");
+      expect(src.match(/class="im__status im__status--publish"/g)?.length ?? 0, file).toBe(n);
+    }
+  });
+
+  it("the visually hidden pattern is whole", () => {
+    for (const d of ["position: absolute", "width: 1px", "height: 1px", "margin: -1px", "padding: 0", "border: 0", "overflow: hidden", "clip: rect(0 0 0 0)", "white-space: nowrap"]) {
+      expect(has(`${P} .im__sr`, d), d).toBe(true);
+    }
   });
 
   it("no --color- token, no transition or animation", () => {

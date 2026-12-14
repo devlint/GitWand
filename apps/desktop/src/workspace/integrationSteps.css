@@ -82,7 +82,8 @@
 /* The status box (a focus target, tabindex -1) and the merge view's heading. */
 .ws-root .ws-integration .im__subhead { font-weight: 600; }
 .ws-root .ws-integration .im__status { display: flex; flex-direction: column; gap: 8px; }
-.ws-root .ws-integration .im__status:empty { display: none; }
+/* Step 2's box only: the other status boxes are focus fallbacks, and a hidden box cannot take the focus. */
+.ws-root .ws-integration .im__status--publish:empty { display: none; }
 .ws-root .ws-integration .im__subhead:focus-visible,
 .ws-root .ws-integration .im__status:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 2px; }
 
@@ -91,4 +92,4 @@
 .ws-root .ws-integration .im__link:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
 
 /* Visually hidden: a done step's "(done)" in its heading. */
-.ws-root .ws-integration .im__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ws-root .ws-integration .im__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; margin: -1px; padding: 0; border: 0; clip: rect(0 0 0 0); white-space: nowrap; }

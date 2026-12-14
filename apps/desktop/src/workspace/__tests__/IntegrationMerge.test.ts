@@ -11,6 +11,7 @@ import type { PrStanding } from "../usePrStanding";
 import type { MergeBlock } from "../mergeBlock";
 import type { MergeMethod } from "../useIntegrationActions";
 import type { Refusal } from "../integrationRefusal";
+import type { StepState } from "../integrationChrome";
 import { tw } from "../../utils/workspaceStrings";
 
 const PR_URL = "https://github.com/o/r/pull/412";
@@ -30,6 +31,7 @@ type Props = {
   retrying: boolean;
   agent?: { reason: string | null } | null;
   agentError?: string;
+  step?: StepState;
 };
 
 let app: App | null = null;
@@ -280,17 +282,17 @@ describe("IntegrationMerge — the step's state", () => {
   });
 
   it("later with no PR or a closed one: the later line first; unavailable: none", async () => {
-    await mount({ pr: { kind: "none", previous: null }, step: "later" } as never);
+    await mount({ pr: { kind: "none", previous: null }, step: "later" });
     const body = host.querySelector(".im__step-body")!;
     expect(body.firstElementChild!.classList.contains("im__later")).toBe(true);
     expect(body.firstElementChild!.textContent).toBe(tw("integration.step3Later"));
     app!.unmount();
     host.remove();
-    await mount({ pr: { ...OPEN, state: "closed" } as PrStanding, step: "later" } as never);
+    await mount({ pr: { ...OPEN, state: "closed" } as PrStanding, step: "later" });
     expect(host.querySelector(".im__later")?.textContent).toBe(tw("integration.step3Later"));
     app!.unmount();
     host.remove();
-    await mount({ pr: { kind: "unavailable" }, step: "later" } as never);
+    await mount({ pr: { kind: "unavailable" }, step: "later" });
     expect(host.querySelector(".im__later")).toBeNull();
   });
 
@@ -300,7 +302,7 @@ describe("IntegrationMerge — the step's state", () => {
   });
 
   it("done: the check in the dot and a hidden (done) in the heading", async () => {
-    await mount({ step: "done" } as never);
+    await mount({ step: "done" });
     expect(host.querySelector(".im__dot svg")).not.toBeNull();
     expect(host.querySelector("h2 .im__sr")!.textContent).toBe(tw("integration.stepDone"));
   });

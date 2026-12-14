@@ -175,7 +175,7 @@ watch(
         <span v-if="push && !pushWarns" class="im__value">{{ pushLine }}</span>
       </div>
       <div class="im__step-body">
-        <div ref="statusEl" class="im__status" tabindex="-1">
+        <div ref="statusEl" class="im__status im__status--publish" tabindex="-1">
           <p v-if="pushWarns" class="im__line">{{ pushLine }}</p>
           <p v-if="refusalLine" class="im__line" role="status">
             {{ refusalLine }}
@@ -294,7 +294,7 @@ watch(
 
 <style scoped>
 /* The step's shared rules (im__step, im__line, im__link…) and the modifiers that combine with
-   them (im__warn, im__status:empty) are in integrationSteps.css, which outranks scoped rules. */
+   them (im__warn, im__status--publish:empty) are in integrationSteps.css, which outranks scoped rules. */
 .im__form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 640px; }
 .im__field { display: flex; flex-direction: column; gap: var(--space-1); font-size: 12px; }
 .im__label { color: var(--color-text-muted); }

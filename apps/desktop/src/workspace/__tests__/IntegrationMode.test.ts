@@ -1243,3 +1243,28 @@ describe("IntegrationMode — the steps as cards on a rail", () => {
     expect(lines).toEqual([tw("integration.draftNoMerge")]);
   });
 });
+
+describe("IntegrationMode — step 1's blocked fact", () => {
+  it("a merge with no target is blocked: step 1 open, never current", async () => {
+    await mount();
+    await setState(
+      snapshot({
+        target: null, plan: null, standing: null,
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "feat", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    const s1 = host.querySelector<HTMLElement>(".im__step")!;
+    expect(s1.dataset.state).toBe("open");
+    expect(s1.getAttribute("aria-current")).toBeNull();
+    expect(s1.querySelector(".im__dot svg")).toBeNull();
+  });
+
+  it("only step 2's status box carries the hide-when-empty modifier", async () => {
+    await mount();
+    await setState(snapshot());
+    const boxes = [...host.querySelectorAll(".im__status")];
+    expect(boxes.filter((b) => b.classList.contains("im__status--publish"))).toHaveLength(1);
+    expect(host.querySelectorAll(".im__step")[1].querySelector(".im__status--publish")).not.toBeNull();
+  });
+});

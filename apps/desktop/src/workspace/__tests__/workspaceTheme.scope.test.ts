@@ -123,6 +123,7 @@ describe("workspaceTheme.css scope", () => {
       if (/btn/.test(m[1])) expect(m[2], m[1].trim()).not.toMatch(/border-radius\s*:\s*50%/);
     }
   });
+
   it("every integrationSteps.css rule is under .ws-root .ws-integration", () => {
     const all = selectors(read("integrationSteps.css"));
     expect(all.length).toBeGreaterThan(0);
