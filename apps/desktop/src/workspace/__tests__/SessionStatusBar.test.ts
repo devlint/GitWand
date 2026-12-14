@@ -15,8 +15,8 @@ afterEach(() => {
   app = null;
   host.innerHTML = "";
 });
-function mount(chips: StatusChips) {
-  app = createApp(SessionStatusBar, { chips });
+function mount(chips: StatusChips, onRestore?: () => void) {
+  app = createApp(SessionStatusBar, { chips, onRestore });
   app.mount(host);
   return host.querySelector<HTMLElement>(".ws-statusbar")!;
 }
@@ -66,5 +66,37 @@ describe("SessionStatusBar", () => {
     const chip = style.match(/\.ws-statusbar__chip \{([^}]*)\}/)![1];
     expect(chip).toMatch(/border-radius:\s*var\(--ws-radius-sm\)/);
     expect(style).not.toMatch(/--radius-pill|9999px/);
+  });
+
+  it("the chip opens the restore view and says how many", () => {
+    let opened = 0;
+    const bar = mount({ agent: { type: "claude", name: "Claude Code", status: "" }, restorePoints: 3 }, () => opened++);
+    const chip = bar.querySelector<HTMLButtonElement>("button.ws-statusbar__restore")!;
+    expect(chip.type).toBe("button");
+    expect(chip.classList.contains("ws-statusbar__chip")).toBe(true);
+    expect(chip.getAttribute("aria-label")).toBe("3 restore points, show");
+    expect(chip.querySelector("svg")).not.toBeNull();
+    expect(chip.textContent).toContain("3");
+    chip.click();
+    expect(opened).toBe(1);
+    const one = mount({ agent: null, restorePoints: 1 });
+    expect(one.querySelector(".ws-statusbar__restore")!.getAttribute("aria-label")).toBe("1 restore point, show");
+  });
+
+  it("with a count and a shell tab, the bar shows the restore chip alone", () => {
+    const bar = mount({ agent: null, restorePoints: 2 });
+    expect(bar.querySelector(".ws-statusbar__agent")).toBeNull();
+    expect(bar.children.length).toBe(1);
+    expect(bar.querySelector(".ws-statusbar__restore")).not.toBeNull();
+  });
+
+  it("no chip without a count", () => {
+    const bar = mount({ agent: { type: "claude", name: "C", status: "" }, restorePoints: null });
+    expect(bar.querySelector(".ws-statusbar__restore")).toBeNull();
+  });
+
+  it("source: the chip has a focus ring", () => {
+    const src = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8");
+    expect(src).toMatch(/\.ws-statusbar__restore:focus-visible/);
   });
 });

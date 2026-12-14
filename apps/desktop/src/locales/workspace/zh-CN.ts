@@ -51,6 +51,8 @@ const dict: Record<WorkspaceKey, string> = {
   "status.yourTurn": "轮到你了",
   "status.exited": "已退出",
   "statusBar.label": "会话状态",
+  "statusBar.restoreOne": "1 个还原点，显示",
+  "statusBar.restoreOther": "{0} 个还原点，显示",
   "status.sep": "，",
   "status.since": "{0} 起",
   "status.fromHooks": "来自 Claude Code 钩子",

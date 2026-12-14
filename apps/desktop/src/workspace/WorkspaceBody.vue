@@ -101,6 +101,7 @@ import { createPrSendToAgent, PR_SEND_PROVIDE_KEY } from "./usePrSendToAgent";
 import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
 import { createTurnCapture } from "./turnCapture";
 import { restoreBusyReason } from "./restorePoints";
+import { useRestoreCount } from "./useRestoreCount";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
@@ -456,6 +457,7 @@ const selectedChips = computed(() => {
     tab: id === null ? null : (tabsOf(path).find((t) => t.id === id) ?? null),
     agentName: (a) => AGENT_NAMES[a]?.() ?? a,
     statusWord: (s) => tw(`status.${s}`),
+    restorePoints: restoreCount.count.value,
   });
 });
 
@@ -803,6 +805,12 @@ const turnCapture = createTurnCapture({
     return task ? { path: task.path, branch: task.branch || null, name: taskTitle(task) } : null;
   },
 });
+// The status bar's restore-point count: the selected task only, throttled, off with Time Machine.
+const restoreCount = useRestoreCount({
+  selectedPath,
+  enabled: () => settings.value.snapshotsEnabled,
+  onCaptured: turnCapture.onCaptured,
+});
 const prSend = createPrSendToAgent({
   send: agentSend.api,
   path: () => prShownPath.value,
@@ -858,6 +866,10 @@ function toggleRestoreView(): void {
   if (path === null || railState.value.disabledReason !== null) return;
   togglePaneView(path, "restore");
 }
+/** The status bar chip: show the restore view, never toggle it away. */
+function showRestoreView(): void {
+  if (paneViewShown.value !== "restore") toggleRestoreView();
+}
 function onRailView(view: RailView): void {
   if (view === "tree") togglePane();
   else if (view === "pr") togglePrView();
@@ -899,6 +911,7 @@ const repoWatcher = useRepoWatcher();
 // window focus catch the rest.
 const offWatcher = repoWatcher.on(["refs", "head"], () => {
   taskStats.onRefs();
+  restoreCount.onRefs();
   const task = selected.value;
   if (task) void tasks.refresh(task.repoPath);
   refreshPane({ kind: "watcher" });
@@ -950,6 +963,7 @@ sessions.setMutationHandler((scope) => {
 
 const onWindowFocus = () => {
   taskStats.onFocus();
+  restoreCount.onFocus();
   void tasks.refreshAll();
   refreshPane({ kind: "focus" });
   void refreshPrPane();
@@ -1034,6 +1048,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onWindowFocus);
   taskStats.stop();
+  restoreCount.stop();
   offWatcher();
   clearTimeout(paneOutputTimer);
   void paneRepo.show(null);
@@ -1843,7 +1858,7 @@ async function backToClassic() {
             keep-focus
             @launch-error="reportLaunchError"
           />
-          <SessionStatusBar v-if="selectedChips" :chips="selectedChips" />
+          <SessionStatusBar v-if="selectedChips" :chips="selectedChips" @restore="showRestoreView" />
         </div>
         <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
         <FilesMode

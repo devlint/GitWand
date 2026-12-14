@@ -2,13 +2,15 @@
 /**
  * Session mode's status bar: chips under the terminal, what the workspace
  * knows about the active tab. Only known parts get a chip (no model, context,
- * pause or stop). Task 7 adds the restore-point chip after the agent chip.
+ * pause or stop). The restore-point chip, after the agent chip, is a button that
+ * opens the restore view; it exists only for a count the workspace has read.
  */
 import AgentIcon from "../components/AgentIcon.vue";
-import { tw } from "../utils/workspaceStrings";
+import { tw, twCount } from "../utils/workspaceStrings";
 import type { StatusChips } from "./sessionChrome";
 
 defineProps<{ chips: StatusChips }>();
+const restoreLabel = (n: number) => twCount(n, "statusBar.restoreOne", "statusBar.restoreOther");
 defineEmits<{ restore: [] }>();
 </script>
 
@@ -19,6 +21,21 @@ defineEmits<{ restore: [] }>();
       <span>{{ chips.agent.name }}</span>
       <span v-if="chips.agent.status" class="ws-statusbar__status"><span aria-hidden="true">·</span> {{ chips.agent.status }}</span>
     </span>
+    <button
+      v-if="chips.restorePoints !== null"
+      type="button"
+      class="ws-statusbar__chip ws-statusbar__restore"
+      :aria-label="restoreLabel(chips.restorePoints)"
+      v-tooltip="restoreLabel(chips.restorePoints)"
+      @click="$emit('restore')"
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.07" />
+        <path d="M2.5 2.5v3h3" />
+        <path d="M8 5v3.2l2 1.3" />
+      </svg>
+      <span aria-hidden="true">{{ chips.restorePoints }}</span>
+    </button>
   </div>
 </template>
 
@@ -44,5 +61,18 @@ defineEmits<{ restore: [] }>();
   border-radius: var(--ws-radius-sm);
   background: var(--ws-chip-bg);
   box-shadow: var(--ws-chip-shadow);
+}
+.ws-statusbar__restore {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.ws-statusbar__restore:hover {
+  color: var(--ws-text);
+}
+.ws-statusbar__restore:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 </style>

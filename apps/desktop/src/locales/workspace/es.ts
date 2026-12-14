@@ -51,6 +51,8 @@ const dict: Record<WorkspaceKey, string> = {
   "status.yourTurn": "Tu turno",
   "status.exited": "Finalizado",
   "statusBar.label": "Estado de la sesión",
+  "statusBar.restoreOne": "1 punto de restauración, mostrar",
+  "statusBar.restoreOther": "{0} puntos de restauración, mostrar",
   "status.sep": ", ",
   "status.since": "desde {0}",
   "status.fromHooks": "por los hooks de Claude Code",

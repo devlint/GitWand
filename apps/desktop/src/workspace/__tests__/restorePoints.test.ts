@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupRestorePoints, restoreBusyReason, restoreConfirmMessage } from "../restorePoints";
+import { groupRestorePoints, restoreBusyReason, restoreConfirmMessage, restorePointCount } from "../restorePoints";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
 function turn(id: string, ts: number, key: string, n: number, path = "/repo/wt", agent = "claude"): SnapshotMeta {
@@ -76,5 +76,16 @@ describe("restoreBusyReason", () => {
     expect(restoreBusyReason([{ status: "blocked" }])).toMatch(/working or waiting/);
     expect(restoreBusyReason([{ status: "idle" }, { status: "yourTurn" }, { status: "unknown" }, { status: "exited" }])).toBeNull();
     expect(restoreBusyReason([])).toBeNull();
+  });
+});
+
+describe("restorePointCount", () => {
+  it("restorePointCount counts this worktree's agent-turn points only", () => {
+    const other = turn("o", 5, "k2", 1, "/elsewhere");
+    const pre: SnapshotMeta = { ...turn("p", 6, "k", 1), kind: "pre-restore", session: undefined, worktree: undefined };
+    const list = [turn("a", 1, "k", 1), turn("b", 2, "k", 2), turn("c", 3, "k3", 1), other, pre];
+    expect(restorePointCount(list, "/repo/wt")).toBe(3);
+    expect(restorePointCount(list, "/nowhere")).toBe(0);
+    expect(restorePointCount([], "/repo/wt")).toBe(0);
   });
 });

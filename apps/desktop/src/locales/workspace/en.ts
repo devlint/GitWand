@@ -58,6 +58,8 @@ const en = {
   "status.yourTurn": "Your turn",
   "status.exited": "Exited",
   "statusBar.label": "Session status",
+  "statusBar.restoreOne": "1 restore point, show",
+  "statusBar.restoreOther": "{0} restore points, show",
   "status.sep": ", ",
   "status.since": "since {0}",
   "status.fromHooks": "from Claude Code hooks",
