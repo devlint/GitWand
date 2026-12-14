@@ -50,6 +50,7 @@ const dict: Record<WorkspaceKey, string> = {
   "status.blocked": "Necesita una respuesta",
   "status.yourTurn": "Tu turno",
   "status.exited": "Finalizado",
+  "statusBar.label": "Estado de la sesión",
   "status.sep": ", ",
   "status.since": "desde {0}",
   "status.fromHooks": "por los hooks de Claude Code",

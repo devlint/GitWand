@@ -789,6 +789,7 @@ export const DOMAINS = {
       // A permission request's card (above the tab that asked) and the panel listing them all.
       "workspace/PermissionCard.vue",
       "workspace/RequestsPanel.vue",
+      "workspace/SessionStatusBar.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
@@ -1191,6 +1192,7 @@ export const FATES = {
   },
   "components/terminal/TerminalSurface.vue": { fate: "keep", note: "Already the Session mode's surface in the workspace preview.", reviewed: false },
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
+  "workspace/SessionStatusBar.vue": { fate: "keep", note: "Session mode: chips under the terminal, what the workspace knows about the active tab.", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
   "workspace/ActivityPanel.vue": { fate: "keep", note: "The activity feed, newest first by day, from the sidebar's bell.", reviewed: false },

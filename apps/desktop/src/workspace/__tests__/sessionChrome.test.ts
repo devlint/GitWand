@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { agentLineVar, headerAgent, modeCount, tabAgent } from "../sessionChrome";
+import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "../sessionChrome";
 import type { TaskStat } from "../taskStats";
 import { summarizeSessions } from "../taskSummary";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
@@ -87,5 +87,37 @@ describe("modeCount", () => {
   });
   it("counts files, not lines: a binary-only change is 1", () => {
     expect(modeCount(stat({ files: 1, additions: 0, deletions: 0 }))).toBe(1);
+  });
+});
+
+describe("statusChips", () => {
+  const io = {
+    agentName: (a: string) => ({ claude: "Claude Code", codex: "Codex" } as Record<string, string>)[a] ?? a,
+    statusWord: (s: string) => ({ working: "Working", blocked: "Needs an answer", yourTurn: "Your turn", exited: "Exited" } as Record<string, string>)[s],
+  };
+  it("a working claude tab: its agent and \"Working\"", () => {
+    expect(statusChips({ ...io, tab: tab({ id: 1, type: "claude", status: "working" }) })).toEqual({
+      agent: { type: "claude", name: "Claude Code", status: "Working" },
+      restorePoints: null,
+    });
+  });
+  it("idle or unknown: the name alone", () => {
+    for (const status of ["idle", "unknown"] as const) {
+      expect(statusChips({ ...io, tab: tab({ id: 1, type: "codex", status }) })?.agent).toEqual({ type: "codex", name: "Codex", status: "" });
+    }
+  });
+  it("exited: \"Exited\"", () => {
+    expect(statusChips({ ...io, tab: tab({ id: 1, type: "claude", status: "exited", alive: false }) })?.agent?.status).toBe("Exited");
+    expect(statusChips({ ...io, tab: tab({ id: 1, type: "claude", status: "idle", alive: false }) })?.agent?.status).toBe("Exited");
+  });
+  it("a shell tab and no restore count: null", () => {
+    expect(statusChips({ ...io, tab: tab({ id: 1, type: "shell" }) })).toBeNull();
+    expect(statusChips({ ...io, tab: tab({ id: 1, type: "shell" }), restorePoints: null })).toBeNull();
+  });
+  it("no tab: null", () => {
+    expect(statusChips({ ...io, tab: null })).toBeNull();
+  });
+  it("a restore count alone keeps the bar", () => {
+    expect(statusChips({ ...io, tab: tab({ id: 1, type: "shell" }), restorePoints: 3 })).toEqual({ agent: null, restorePoints: 3 });
   });
 });

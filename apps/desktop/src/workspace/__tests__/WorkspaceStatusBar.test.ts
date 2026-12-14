@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+/** The status bar under the terminal: a direct child of .ws-surfaces, following the active tab. */
+
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("../../utils/backend", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
+    listDir: vi.fn(async () => {
+      throw new Error("no listing in tests");
+    }),
+    clipboardReadText: vi.fn(async () => ""),
+    clipboardWriteText: vi.fn(async () => true),
+    openExternalUrl: vi.fn(async () => {}),
+  }),
+);
+vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
+vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
+vi.mock("../workspaceMenu", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
+);
+vi.mock("../../utils/backend-agent", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+);
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
+
+import { X, container, mountShell, settle, useShellHarness } from "./workspaceShellHarness";
+import { useTasks } from "../useTasks";
+import { useTerminalSessions } from "../../composables/useTerminalSessions";
+
+useShellHarness();
+
+const bar = () => container.querySelector(".ws-statusbar");
+const surfaces = () => container.querySelector<HTMLElement>(".ws-surfaces")!;
+
+async function selectX() {
+  await mountShell();
+  useTasks().select(X);
+  await settle();
+}
+
+describe("WorkspaceBody — status bar", () => {
+  it("a shell tab alone has no status bar", async () => {
+    await selectX();
+    await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+    await settle();
+    expect(bar()).toBeNull();
+    expect(surfaces().classList.contains("ws-surfaces--bar")).toBe(false);
+  });
+
+  it("a claude tab gets one, under the terminal", async () => {
+    await selectX();
+    await useTerminalSessions().openTab(X, X, () => {}, { type: "claude" });
+    await settle();
+    expect(bar()).not.toBeNull();
+    expect(surfaces().lastElementChild).toBe(bar());
+    expect(surfaces().classList.contains("ws-surfaces--bar")).toBe(true);
+    expect(bar()!.textContent).toContain("Claude Code");
+  });
+
+  it("the bar follows the active tab", async () => {
+    await selectX();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await sessions.openTab(X, X, () => {}, { type: "shell" });
+    await settle();
+    expect(bar()).toBeNull();
+    sessions.setActive(X, sessions.tabsFor(X)[0].id);
+    await settle();
+    expect(bar()).not.toBeNull();
+  });
+
+  it("another task's tabs never show in the bar", async () => {
+    await selectX();
+    const sessions = useTerminalSessions();
+    await sessions.openTab("/r1", "/r1", () => {}, { type: "claude" });
+    await sessions.openTab(X, X, () => {}, { type: "shell" });
+    await settle();
+    expect(bar()).toBeNull();
+  });
+});

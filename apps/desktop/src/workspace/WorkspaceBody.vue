@@ -62,7 +62,8 @@ import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
-import { agentLineVar, headerAgent, modeCount, tabAgent } from "./sessionChrome";
+import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./sessionChrome";
+import SessionStatusBar from "./SessionStatusBar.vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
 import type { TaskChanges } from "../utils/backend-task-changes";
@@ -445,6 +446,18 @@ function agentNameOfTab(tab: TerminalTab | undefined): string {
   const name = tab?.agentSeen ? AGENT_NAMES[tab.agentSeen] : undefined;
   return name ? name() : tw("perm.agent");
 }
+
+/** The status bar's chips: the selected task's active tab only. */
+const selectedChips = computed(() => {
+  const path = selectedPath.value;
+  if (path === null) return null;
+  const id = sessions.activeTabId(path);
+  return statusChips({
+    tab: id === null ? null : (tabsOf(path).find((t) => t.id === id) ?? null),
+    agentName: (a) => AGENT_NAMES[a]?.() ?? a,
+    statusWord: (s) => tw(`status.${s}`),
+  });
+});
 
 /** What the centre header says under the task's title: its repository, agents, status, merged PR. */
 const selectedSubtitle = computed(() => {
@@ -1815,7 +1828,7 @@ async function backToClassic() {
           />
         </div>
         <TaskLauncher v-if="sessionShown && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
-        <div v-show="selectedHasTabs && sessionShown" class="ws-centre__main ws-surfaces">
+        <div v-show="selectedHasTabs && sessionShown" class="ws-centre__main ws-surfaces" :class="{ 'ws-surfaces--bar': selectedChips }">
           <TerminalSurface
             v-for="path in surfacePaths"
             v-show="path === selectedPath"
@@ -1830,6 +1843,7 @@ async function backToClassic() {
             keep-focus
             @launch-error="reportLaunchError"
           />
+          <SessionStatusBar v-if="selectedChips" :chips="selectedChips" />
         </div>
         <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
         <FilesMode
