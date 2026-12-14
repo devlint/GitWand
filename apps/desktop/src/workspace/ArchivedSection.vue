@@ -188,20 +188,31 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
   color: var(--ws-text-muted);
 }
 /* Faded, not removed: the buttons stay in the tab order, and focusing one
-   shows the pair. */
+   shows the pair. They overlay the end of the line, out of the flow, so the
+   name and the date keep their full width while they are hidden. */
 .ws-archived__actions {
-  flex: none;
+  position: absolute;
+  right: var(--space-2);
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   gap: var(--space-2);
+  padding-left: 18px;
+  background: linear-gradient(to right, transparent, var(--ws-ground) 18px);
   opacity: 0;
 }
 .ws-archived__item:hover .ws-archived__actions,
 .ws-archived__item:focus-within .ws-archived__actions {
   opacity: 1;
 }
-/* No hover to reveal them: always shown. */
+/* No hover to reveal them: always shown, back in the flow after the text. */
 @media (hover: none) {
   .ws-archived__actions {
+    position: static;
+    transform: none;
+    padding-left: 0;
+    background: none;
+    flex: none;
     opacity: 1;
   }
 }

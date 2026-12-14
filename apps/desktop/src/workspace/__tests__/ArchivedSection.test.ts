@@ -162,6 +162,8 @@ describe("ArchivedSection", () => {
   it("the actions show on hover and on keyboard focus, never hidden outright", () => {
     const actions = ruleOf(".ws-archived__actions");
     expect(actions).toMatch(/opacity:\s*0;/);
+    expect(actions).toMatch(/position:\s*absolute;/);
+    expect(actions).toMatch(/position:\s*absolute;/);
     expect(actions).not.toMatch(/visibility|display:\s*none/);
     const shown = ruleOf(".ws-archived__item:hover .ws-archived__actions", ".ws-archived__item:focus-within .ws-archived__actions");
     expect(shown).toMatch(/opacity:\s*1;/);
@@ -176,6 +178,9 @@ describe("ArchivedSection", () => {
   });
 
   it("the actions are always shown where there is no hover", () => {
-    expect(style).toMatch(/@media \(hover: none\) \{\s*\.ws-archived__actions \{\s*opacity:\s*1;/);
+    const m = style.match(/@media \(hover: none\) \{\s*\.ws-archived__actions \{([^}]*)\}/);
+    expect(m).not.toBeNull();
+    expect(m![1]).toMatch(/opacity:\s*1;/);
+    expect(m![1]).toMatch(/position:\s*static;/);
   });
 });
