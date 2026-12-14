@@ -25,6 +25,7 @@ import { defineAsyncComponent, defineComponent, provide, watch, type PropType } 
 import { PR_PANEL_KEY, type PrPanelState } from "../composables/usePrPanel";
 import { tw } from "../utils/workspaceStrings";
 import ToolIcon from "../components/icons/ToolIcon.vue";
+import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { RAIL_VIEW_ICON } from "./toolRail";
 import type { PrStanding } from "./usePrStanding";
 
@@ -92,25 +93,22 @@ watch(
         </svg>
       </button>
     </header>
-    <div v-if="error && standing.kind === 'pr'" class="ws-pr__state" role="alert">
-      <p class="ws-pr__line ws-pr__line--error">{{ tw("pr.loadError", error) }}</p>
-      <button type="button" class="btn btn--ghost btn--sm ws-pr__retry" @click="emit('retry')">{{ tw("pr.retry") }}</button>
+    <div v-if="error && standing.kind === 'pr'" class="ws-pr__state ws-pr__state--line">
+      <p class="ws-pr__line ws-pr__line--error" role="alert">{{ tw("pr.loadError", error) }}</p>
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm ws-pr__retry" @click="emit('retry')">{{ tw("pr.retry") }}</button>
     </div>
-    <div v-else-if="standing.kind === 'none'" class="ws-pr__state">
-      <p class="ws-pr__line">{{ tw("pr.none") }}</p>
-      <button type="button" class="btn btn--ghost btn--sm ws-pr__integration" @click="emit('open-integration')">{{ tw("pr.openIntegration") }}</button>
-    </div>
-    <div v-else-if="standing.kind === 'unavailable'" class="ws-pr__state">
-      <p class="ws-pr__line">{{ tw("pr.githubOnly") }}</p>
-    </div>
+    <WorkspaceEmpty v-else-if="standing.kind === 'none'" class="ws-pr__state" icon="pr" :line="tw('pr.none')">
+      <button type="button" class="btn ws-btn--primary ws-btn--sm ws-pr__integration" @click="emit('open-integration')">{{ tw("pr.openIntegration") }}</button>
+    </WorkspaceEmpty>
+    <WorkspaceEmpty v-else-if="standing.kind === 'unavailable'" class="ws-pr__state" icon="pr" :line="tw('pr.githubOnly')" />
     <div v-else-if="standing.kind === 'pr' && panel" class="ws-pr__body">
       <p v-if="sendError" class="ws-pr__line ws-pr__line--error ws-pr__send-error" role="alert">{{ sendError }}</p>
       <PanelProvider :key="panelKey(panel)" :panel="panel">
         <PrDetailView pane @refresh="emit('retry')" @open-help="() => {}" />
       </PanelProvider>
     </div>
-    <div v-else class="ws-pr__state">
-      <p class="ws-pr__line">{{ tw("pr.loading") }}</p>
+    <div v-else class="ws-pr__state ws-pr__state--line">
+      <p class="ws-pr__line" role="status">{{ tw("pr.loading") }}</p>
     </div>
   </section>
 </template>
@@ -128,8 +126,11 @@ watch(
 .ws-pr__state {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: var(--space-3);
+}
+/* The error and loading lines: plain, left-aligned, padded; the empty states carry their own. */
+.ws-pr__state--line {
+  align-items: flex-start;
   padding: var(--space-5);
 }
 .ws-pr__line {

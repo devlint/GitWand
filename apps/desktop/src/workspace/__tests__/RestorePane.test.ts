@@ -189,8 +189,12 @@ describe("RestorePane", () => {
     expect(host.querySelector("[role=alert]")!.textContent).toContain("An agent of this task is working");
   });
 
-  it("Time Machine off: the disabled state with the way to the setting, no listing", async () => {
+  it("Time Machine off: an empty state, Open the setting is the one primary", async () => {
     await mount({ enabled: false });
+    const empty = host.querySelector(".ws-empty.ws-restore__state")!;
+    expect(empty).not.toBeNull();
+    expect(empty.querySelector("svg.tool-icon")).not.toBeNull();
+    expect(empty.querySelectorAll("button")).toHaveLength(1);
     expect(host.textContent).toMatch(/Time Machine is off/);
     expect(rows()).toHaveLength(0);
     expect(fakes.list).not.toHaveBeenCalled();
@@ -198,10 +202,26 @@ describe("RestorePane", () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it("no restore point yet: the empty state", async () => {
+  it("no point yet: an empty state with no action", async () => {
     fakes.list.mockResolvedValue([]);
     await mount();
-    expect(host.textContent).toContain("taken when an agent starts working");
+    const empty = host.querySelector(".ws-restore__body .ws-empty.ws-restore__empty")!;
+    expect(empty).not.toBeNull();
+    expect(empty.textContent).toContain(tw("restore.empty"));
+    expect(empty.querySelector("button")).toBeNull();
+  });
+
+  it("no empty state while loading or with an error", async () => {
+    fakes.list.mockRejectedValue(new Error("boom"));
+    await mount();
+    expect(host.querySelector(".ws-restore__error")).not.toBeNull();
+    expect(host.querySelector(".ws-empty")).toBeNull();
+    app!.unmount();
+    host.remove();
+    fakes.list.mockReturnValue(new Promise(() => {}));
+    await mount();
+    expect(host.querySelector(".ws-empty")).toBeNull();
+    expect(host.textContent).toContain(tw("restore.loading"));
   });
 
   it("the confirmation lists files, commit subjects (at most 20, 'and N more') and the branch", async () => {
@@ -382,7 +402,7 @@ describe("RestorePane", () => {
     app!.unmount();
     host.remove();
     await mount({ enabled: false });
-    expect(host.querySelector(".ws-restore__settings")!.className).toBe("btn ws-btn--secondary ws-btn--sm ws-restore__settings");
+    expect(host.querySelector(".ws-restore__settings")!.className).toBe("btn ws-btn--primary ws-btn--sm ws-restore__settings");
     app!.unmount();
     host.remove();
     fakes.list.mockRejectedValueOnce(new Error("boom"));

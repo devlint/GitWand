@@ -18,6 +18,7 @@ import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { tw } from "../utils/workspaceStrings";
 import ToolIcon from "../components/icons/ToolIcon.vue";
+import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { RAIL_VIEW_ICON } from "./toolRail";
 import type { SnapshotMeta } from "../utils/backend";
 import { AGENT_KINDS } from "../utils/terminalTabRecord";
@@ -103,10 +104,9 @@ onBeforeUnmount(() => {
         </svg>
       </button>
     </header>
-    <div v-if="!enabled" class="ws-restore__state">
-      <p class="ws-restore__line">{{ tw("restore.disabled") }}</p>
-      <button type="button" class="btn ws-btn--secondary ws-btn--sm ws-restore__settings" @click="emit('open-settings')">{{ tw("restore.openSettings") }}</button>
-    </div>
+    <WorkspaceEmpty v-if="!enabled" class="ws-restore__state" icon="restore" :line="tw('restore.disabled')">
+      <button type="button" class="btn ws-btn--primary ws-btn--sm ws-restore__settings" @click="emit('open-settings')">{{ tw("restore.openSettings") }}</button>
+    </WorkspaceEmpty>
     <div v-else class="ws-restore__body">
       <div v-if="error" class="ws-restore__error" role="alert">
         <div class="ws-restore__error-row">
@@ -129,7 +129,7 @@ onBeforeUnmount(() => {
         </button>
       </p>
       <p v-if="loading && sessions.length === 0" class="ws-restore__line">{{ tw("restore.loading") }}</p>
-      <p v-else-if="sessions.length === 0 && !error" class="ws-restore__line">{{ tw("restore.empty") }}</p>
+      <WorkspaceEmpty v-else-if="sessions.length === 0 && !error" class="ws-restore__empty" icon="restore" :line="tw('restore.empty')" />
       <section v-for="(s, i) in sessions" :key="s.key" class="ws-restore__session">
         <h3 class="ws-restore__session-head">
           <AgentIcon v-if="iconAgent(s.agent)" :agent="iconAgent(s.agent)!" :size="12" />
@@ -183,11 +183,7 @@ onBeforeUnmount(() => {
   background: var(--ws-panel);
 }
 .ws-restore__state {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
   gap: var(--space-3);
-  padding: var(--space-5);
 }
 .ws-restore__body {
   flex: 1;
