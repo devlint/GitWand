@@ -1339,6 +1339,11 @@ describe("FilesMode", () => {
 describe("look", () => {
   const sfc = readFileSync(resolve(__dirname, "../FilesMode.vue"), "utf8");
   const css = strip(/<style scoped>([\s\S]*?)<\/style>/.exec(sfc)?.[1] ?? "");
+  afterEach(() => {
+    delete disk["src/a.ts"];
+    delete disk["lib/b.ts"];
+    useFileExplorer().disposeRepo("/task2");
+  });
   const has = (sel: string, decl: string) => ruleBodies(css, sel).replace(/\s+/g, " ").includes(decl);
 
   it("the_toolbar_sits_in_the_header_row_after_the_path", async () => {
@@ -1353,7 +1358,6 @@ describe("look", () => {
     expect(path.textContent).toBe("src/a.ts");
     expect(path.title).toBe("src/a.ts");
     expect(path.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    delete disk["src/a.ts"];
   });
 
   it("with_no_file_open_the_header_holds_the_toolbar_alone", async () => {
@@ -1372,12 +1376,11 @@ describe("look", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     const w = fakeWatcher();
-    const refs: Array<InstanceType<typeof FilesMode> | null> = [null, null];
     app = createApp(
       defineComponent({
         setup: () => () => [
-          h(FilesMode, { ref: (r: unknown) => (refs[0] = r as never), taskPath: TASK, shown: true, watcher: w }),
-          h(FilesMode, { ref: (r: unknown) => (refs[1] = r as never), taskPath: "/task2", shown: true, watcher: w }),
+          h(FilesMode, { taskPath: TASK, shown: true, watcher: w }),
+          h(FilesMode, { taskPath: "/task2", shown: true, watcher: w }),
         ],
       }),
     );
@@ -1396,9 +1399,6 @@ describe("look", () => {
     const heads = roots.map((r) => r.querySelector(".fm__head")!);
     expect(heads.map((x) => x.querySelectorAll(".fea__toolbar").length)).toEqual([1, 1]);
     expect(heads.map((x) => x.querySelector(".fm__path")?.textContent)).toEqual(["src/a.ts", "lib/b.ts"]);
-    useFileExplorer().disposeRepo("/task2");
-    delete disk["src/a.ts"];
-    delete disk["lib/b.ts"];
   });
 
   it("no_attribution_strip", async () => {
@@ -1414,6 +1414,9 @@ describe("look", () => {
     expect(has(".fm__right", "background: var(--ws-inset)")).toBe(true);
     expect(has(".fm__right", "border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) 0")).toBe(true);
     expect(has(".fm", "padding: 4px 20px 20px")).toBe(true);
+    expect(has(".fm__head", "justify-content: flex-end")).toBe(true);
+    expect(has(".fm__path", "flex: 1 1 0")).toBe(true);
+    expect(css).not.toMatch(/margin-left: auto/);
     expect(css).not.toMatch(/--radius-pill|9999px|transition|animation/);
   });
 });

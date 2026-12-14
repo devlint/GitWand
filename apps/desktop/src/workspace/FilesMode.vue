@@ -353,29 +353,29 @@ defineExpose({
           ><span class="fm__path-name">{{ nameOf(activePath) }}</span></span>
         <!-- FileEditorArea teleports its toolbar here (display: contents) -->
       </div>
-    <FileEditorArea
-      ref="editor"
-      class="fm__area"
-      :toolbar-target="headEl"
-      :store-key="taskPath"
-      :cwd="taskPath"
-      :status-of="statusOf"
-      :size-of="sizeOf"
-      :status-pending="statusPending"
-      :task-changes="taskChanges"
-      :loaders="editorLoaders"
-      :watcher="gatedWatcher"
-      :handoffs="handoffs"
-      :disk-change="diskChange"
-      :empty-hint="leftView === 'changes' && changes?.files.length ? tw('filesModeEmptyChanges') : undefined"
-      @request-close-tab="(id: number) => emit('request-close-tab', id)"
-      @open-in-editor="(p: string) => emit('open-in-editor', p)"
-      @active-path="onActivePath"
-    >
-      <template #conflicted>
-        <span class="fm__hint">{{ tw("filesModeResolveInClassic") }}</span>
-      </template>
-    </FileEditorArea>
+      <FileEditorArea
+        ref="editor"
+        class="fm__area"
+        :toolbar-target="headEl"
+        :store-key="taskPath"
+        :cwd="taskPath"
+        :status-of="statusOf"
+        :size-of="sizeOf"
+        :status-pending="statusPending"
+        :task-changes="taskChanges"
+        :loaders="editorLoaders"
+        :watcher="gatedWatcher"
+        :handoffs="handoffs"
+        :disk-change="diskChange"
+        :empty-hint="leftView === 'changes' && changes?.files.length ? tw('filesModeEmptyChanges') : undefined"
+        @request-close-tab="(id: number) => emit('request-close-tab', id)"
+        @open-in-editor="(p: string) => emit('open-in-editor', p)"
+        @active-path="onActivePath"
+      >
+        <template #conflicted>
+          <span class="fm__hint">{{ tw("filesModeResolveInClassic") }}</span>
+        </template>
+      </FileEditorArea>
     </div>
   </div>
 </template>
@@ -397,12 +397,11 @@ defineExpose({
   overflow: hidden;
 }
 .fm__head {
-  display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; flex-wrap: wrap;
   min-height: 44px; padding: 8px 14px; border-bottom: 1px solid var(--ws-inset-border);
 }
-.fm__head > :first-child:not(.fm__path) { margin-left: auto; }
 .fm__path {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--ws-text);
 }
 .fm__path-dir { color: var(--ws-text-muted); }
