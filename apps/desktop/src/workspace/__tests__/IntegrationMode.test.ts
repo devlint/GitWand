@@ -1268,3 +1268,88 @@ describe("IntegrationMode — step 1's blocked fact", () => {
     expect(host.querySelectorAll(".im__step")[1].querySelector(".im__status--publish")).not.toBeNull();
   });
 });
+
+describe("IntegrationMode — buttons by level", () => {
+  const PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+  const DETAIL = { state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true };
+  function prAs(state: "open" | "merged") {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) =>
+      s === state ? ({ ...PR, ...(state === "merged" ? { merged_at: "2026-12-07T10:00:00Z", merge_commit_oid: "m" } : {}) } as never) : null,
+    );
+    vi.mocked(ghPrDetail).mockResolvedValue(DETAIL as never);
+  }
+
+  it("one primary at most, in the current card", async () => {
+    const setups: Array<[string, () => void, IntegrationSnapshot]> = [
+      ["behind, no PR", () => {}, snapshot()],
+      ["up to date, push ahead", () => {}, snapshot({ status: { ...GIT_STATUS, ahead: 2 } as never }, { behind: 0 })],
+      ["PR open", () => prAs("open"), snapshot({ status: GIT_STATUS as never }, { behind: 0 })],
+      ["PR merged", () => prAs("merged"), snapshot({ status: GIT_STATUS as never }, { behind: 0 })],
+      ["draft PR, push ahead", () => {
+        vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...PR, is_draft: true } as never) : null));
+        vi.mocked(ghPrDetail).mockResolvedValue({ ...DETAIL, draft: true } as never);
+      }, snapshot({ status: { ...GIT_STATUS, ahead: 1 } as never }, { behind: 0 })],
+    ];
+    for (const [name, arrange, snap] of setups) {
+      arrange();
+      await mount();
+      await setState(snap);
+      const primaries = [...host.querySelectorAll<HTMLElement>(".ws-btn--primary")];
+      expect(primaries.length, name).toBeLessThanOrEqual(1);
+      for (const p of primaries) expect(p.closest<HTMLElement>(".im__step")!.dataset.state, name).toBe("current");
+      // A current step's lead action is the primary one in each of these set-ups.
+      expect(primaries, name).toHaveLength(1);
+      expect(host.querySelectorAll(".btn--primary, .btn--ghost"), name).toHaveLength(0);
+      app!.unmount();
+      app = null;
+      host.remove();
+      vi.mocked(ghBranchPr).mockReset().mockResolvedValue(null);
+    }
+  });
+
+  it("Update is primary when step 1 is current", async () => {
+    await mount();
+    await setState(snapshot());
+    expect([...host.querySelector(".im__update")!.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--primary", "ws-btn--sm", "im__update"]));
+  });
+
+  it("Update is secondary when step 1 is not current", async () => {
+    prAs("open");
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }), { kind: "up-to-date" });
+    const u = host.querySelector<HTMLButtonElement>(".im__update")!;
+    expect(host.querySelectorAll<HTMLElement>(".im__step")[0].dataset.state).not.toBe("current");
+    expect([...u.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--secondary", "ws-btn--sm"]));
+    expect(u.classList.contains("ws-btn--primary")).toBe(false);
+    expect(u.disabled).toBe(false);
+    fakes.updater!.update.mockResolvedValue({ kind: "up-to-date" } satisfies UpdateResult);
+    u.click();
+    await settle();
+    expect(fakes.updater!.update).toHaveBeenCalledWith(expect.objectContaining({ plan: PLAN }));
+  });
+
+  it("step 1's Update anyway and Open Files are secondary and link", async () => {
+    await mount({ agentState: "unknown" });
+    await setState(snapshot());
+    updateButton()!.click();
+    await settle();
+    expect([...button(tw("integration.updateAnyway"))!.classList]).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    app!.unmount();
+    app = null;
+    host.remove();
+    await mount();
+    await setState(snapshot({ status: { branch: "feat", staged: [], unstaged: [{ path: "a", status: "M" }], untracked: [], conflicted: [] } as never }));
+    updateButton()!.click();
+    await settle();
+    expect([...button(tw("integration.openFiles"))!.classList]).toEqual(["btn", "ws-btn--link", "ws-btn--sm"]);
+  });
+
+  it("no guardrails box", async () => {
+    prAs("open");
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    expect(text()).not.toMatch(/Guardrails|Garde-fous/);
+    expect(host.querySelector(".im__guard")).toBeNull();
+  });
+});

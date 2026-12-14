@@ -91,5 +91,13 @@
 .ws-root .ws-integration .im__link { padding: 0 4px; background: transparent; color: var(--ws-link); border-radius: var(--ws-radius-sm); }
 .ws-root .ws-integration .im__link:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
 
+/* The branch's PR as a chip, its ↗ inside (in the chip's colour). Merged is violet, as in the spec. */
+.ws-root .ws-integration .im__chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; font-size: var(--font-size-xs); font-weight: 600; }
+.ws-root .ws-integration .im__chip[data-tone="open"] { background: var(--ws-pr-chip-bg); color: var(--ws-pr-text); }
+.ws-root .ws-integration .im__chip[data-tone="draft"] { background: var(--ws-seg-count-bg); color: var(--ws-text-secondary); }
+.ws-root .ws-integration .im__chip[data-tone="closed"] { background: var(--ws-danger-bg); color: var(--ws-danger-text); }
+.ws-root .ws-integration .im__chip[data-tone="merged"] { background: var(--ws-badge-r-bg); color: var(--ws-badge-r-text); }
+.ws-root .ws-integration .im__chip .im__chip-link { padding: 0 2px; color: inherit; }
+
 /* Visually hidden: a done step's "(done)" in its heading. */
 .ws-root .ws-integration .im__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; margin: -1px; padding: 0; border: 0; clip: rect(0 0 0 0); white-space: nowrap; }

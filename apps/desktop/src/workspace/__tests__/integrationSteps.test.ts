@@ -98,4 +98,25 @@ describe("integrationSteps.css", () => {
     expect(has(`${P} .im__steps`, "flex: 1 1 420px")).toBe(true);
     expect(has(`${P} .im__body`, "flex-wrap: wrap")).toBe(true);
   });
+
+  it("PR chips: 6 px boxes, one tone each, the link inside takes the chip's colour", () => {
+    for (const d of ["display: inline-flex", "align-items: center", "gap: 4px", "padding: 2px 8px", "border-radius: 6px", "font-size: var(--font-size-xs)", "font-weight: 600"]) {
+      expect(has(`${P} .im__chip`, d), d).toBe(true);
+    }
+    const tones: Array<[string, string, string]> = [
+      ["open", "var(--ws-pr-chip-bg)", "var(--ws-pr-text)"],
+      ["draft", "var(--ws-seg-count-bg)", "var(--ws-text-secondary)"],
+      ["closed", "var(--ws-danger-bg)", "var(--ws-danger-text)"],
+      ["merged", "var(--ws-badge-r-bg)", "var(--ws-badge-r-text)"],
+    ];
+    for (const [t, bg, fg] of tones) {
+      const sel = `${P} .im__chip[data-tone="${t}"]`;
+      expect(has(sel, `background: ${bg}`), t).toBe(true);
+      expect(has(sel, `color: ${fg}`), t).toBe(true);
+    }
+    expect(has(`${P} .im__chip .im__chip-link`, "padding: 0 2px")).toBe(true);
+    expect(has(`${P} .im__chip .im__chip-link`, "color: inherit")).toBe(true);
+    // After .im__link, which it overrides at a higher specificity anyway.
+    expect(ruleIndex(`${P} .im__chip .im__chip-link`)).toBeGreaterThan(ruleIndex(`${P} .im__link`));
+  });
 });

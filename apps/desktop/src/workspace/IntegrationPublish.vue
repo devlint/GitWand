@@ -13,7 +13,7 @@ import { formAvailability, type PrFormState } from "./prDraft";
 import { refusalSentence, type Refusal } from "./integrationRefusal";
 import type { FormPatch } from "./useIntegrationFlow";
 import "./integrationSteps.css";
-import type { StepState } from "./integrationChrome";
+import { prChipTone, type StepState } from "./integrationChrome";
 import type { TaskTarget } from "../utils/backend-task-changes";
 import { tw, twCount } from "../utils/workspaceStrings";
 
@@ -59,6 +59,9 @@ const emit = defineEmits<{
   "ask-pr": [];
 }>();
 
+/** The step's lead actions are primary only while it is the current step; otherwise secondary (never hidden). */
+const lead = computed(() => (props.step === "current" ? "ws-btn--primary" : "ws-btn--secondary"));
+
 const pushLine = computed(() => {
   const p = props.push;
   if (!p) return "";
@@ -80,6 +83,8 @@ const pushLine = computed(() => {
 });
 /** Behind / diverged: a sentence, no button. Up to date: nothing to push. */
 const canPush = computed(() => props.push?.kind === "unpublished" || props.push?.kind === "untracked" || props.push?.kind === "ahead");
+/** A draft with commits to push shows both Push and Ready for review: Push leads (one primary per surface). */
+const readyLead = computed(() => (canPush.value ? "ws-btn--secondary" : lead.value));
 const pushWarns = computed(() => props.push?.kind === "behind" || props.push?.kind === "diverged");
 
 const refusalLine = computed(() => refusalSentence(props.refusal, "integration.pushAgentWorking"));
@@ -96,7 +101,7 @@ const AskAgentButton = () =>
     "button",
     {
       type: "button",
-      class: "btn btn--ghost btn--sm",
+      class: "btn ws-btn--secondary ws-btn--sm",
       disabled: askReason.value !== null || props.busy !== null || props.generating,
       title: askReason.value ?? tw("integration.askAgentPrTitle"),
       onClick: () => emit("ask-pr"),
@@ -182,7 +187,7 @@ watch(
             <button
               v-if="refusal?.kind === 'agent-unknown'"
               type="button"
-              class="btn btn--ghost btn--sm"
+              class="btn ws-btn--secondary ws-btn--sm"
               :disabled="busy !== null"
               @click="(e: MouseEvent) => { noteFocus(e); emit('push', true); }"
             >{{ tw("integration.pushAnyway") }}</button>
@@ -192,12 +197,13 @@ watch(
         </div>
         <p v-if="dirty && push" class="im__line im__muted">
           {{ tw("integration.dirtyNotPushed") }}
-          <button type="button" class="btn btn--ghost btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
+          <button type="button" class="btn ws-btn--link ws-btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
         </p>
         <div v-if="canPush">
           <button
             type="button"
-            class="btn btn--primary btn--sm"
+            class="btn"
+            :class="[lead, 'ws-btn--sm']"
             :disabled="busy !== null"
             @click="(e: MouseEvent) => { noteFocus(e); emit('push', false); }"
           >{{ busy === "push" ? tw("integration.pushing") : tw("integration.push") }}</button>
@@ -214,12 +220,12 @@ watch(
           </p>
         </template>
         <p v-else class="im__line">
-          {{ prLine }}
-          <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.url)">↗</button>
+          <span class="im__chip" :data-tone="prChipTone(pr.state)">{{ prLine }}<button type="button" class="im__link im__chip-link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.url)">↗</button></span>
           <button
             v-if="pr.state === 'draft'"
             type="button"
-            class="btn btn--ghost btn--sm"
+            class="btn"
+            :class="[readyLead, 'ws-btn--sm']"
             :disabled="busy !== null"
             @click="(e: MouseEvent) => { noteFocus(e); emit('ready'); }"
           >{{ busy === "ready" ? tw("integration.readying") : tw("integration.ready") }}</button>
@@ -273,13 +279,14 @@ watch(
             <button
               v-if="aiAvailable"
               type="button"
-              class="btn btn--ghost btn--sm"
+              class="btn ws-btn--secondary ws-btn--sm"
               :disabled="generating || busy !== null"
               @click="emit('generate')"
             >{{ generating ? tw("integration.generating") : tw("integration.generate") }}</button>
             <button
               type="submit"
-              class="btn btn--primary btn--sm"
+              class="btn"
+              :class="[lead, 'ws-btn--sm']"
               :disabled="busy !== null || generating || !form.title.trim()"
               @click="noteFocus"
             >{{ busy === "create" ? tw("integration.creating") : tw("integration.openPr") }}</button>
@@ -293,14 +300,15 @@ watch(
 </template>
 
 <style scoped>
-/* The step's shared rules (im__step, im__line, im__link…) and the modifiers that combine with
+/* The step's shared rules (im__step, im__line, im__link, im__chip…) and the modifiers that combine with
    them (im__warn, im__status--publish:empty) are in integrationSteps.css, which outranks scoped rules. */
 .im__form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 640px; }
-.im__field { display: flex; flex-direction: column; gap: var(--space-1); font-size: 12px; }
-.im__label { color: var(--color-text-muted); }
-.im__input { font: inherit; font-size: 12px; padding: var(--space-1) var(--space-2); color: var(--color-text); background: var(--color-bg-secondary, var(--color-bg)); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
-.im__input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 0; }
+.im__field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--font-size-sm); }
+.im__label { color: var(--ws-text-muted); }
+.im__input { font: inherit; font-size: var(--font-size-sm); padding: 6px 10px; color: var(--ws-text); background: var(--ws-field-bg); border: 1px solid var(--ws-field-border); border-radius: var(--ws-radius-sm); }
+.im__input:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 0; }
 .im__textarea { resize: vertical; font-family: var(--font-mono); }
 .im__check { display: inline-flex; align-items: center; gap: var(--space-1); }
-.im__base { margin-left: auto; font-family: var(--font-mono); }
+.im__check input { accent-color: var(--ws-accent); }
+.im__base { margin-left: auto; font-family: var(--font-mono); color: var(--ws-text-muted); }
 </style>

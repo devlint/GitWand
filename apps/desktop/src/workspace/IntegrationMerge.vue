@@ -67,6 +67,9 @@ const blockLine = computed(() => (props.block ? mergeBlockSentence(props.block, 
 
 const refusalLine = computed(() => refusalSentence(props.refusal, "integration.mergeAgentWorking"));
 
+/** Merge and Archive are primary only while this is the current step; otherwise secondary (never hidden). */
+const lead = computed(() => (props.step === "current" ? "ws-btn--primary" : "ws-btn--secondary"));
+
 /** Why the step is not available yet: asked only when it is "later" (never while the PR loads). */
 const laterKey = computed(() => (props.step === "later" ? step3LaterKey(props.pr) : null));
 
@@ -113,7 +116,7 @@ watch(
             <button
               v-if="agent && pr.ci.kind === 'failing'"
               type="button"
-              class="btn btn--ghost btn--sm"
+              class="btn ws-btn--secondary ws-btn--sm"
               :disabled="agent.reason !== null"
               :title="agent.reason ?? tw('integration.ciSendTitle')"
               @click="emit('send-ci')"
@@ -139,7 +142,7 @@ watch(
               <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.url)">↗</button>
             </p>
             <div>
-              <button type="button" class="btn btn--primary btn--sm" @click="emit('archive')">{{ tw("integration.archive") }}</button>
+              <button type="button" class="btn" :class="[lead, 'ws-btn--sm']" @click="emit('archive')">{{ tw("integration.archive") }}</button>
             </div>
           </template>
           <p v-else-if="pr.kind === 'pr' && pr.state === 'draft'" class="im__line im__muted">{{ tw("integration.draftNoMerge") }}</p>
@@ -149,7 +152,7 @@ watch(
               <button
                 v-if="refusal?.kind === 'agent-unknown'"
                 type="button"
-                class="btn btn--ghost btn--sm"
+                class="btn ws-btn--secondary ws-btn--sm"
                 :disabled="busy !== null"
                 @click="(e: MouseEvent) => { noteFocus(e); emit('merge-anyway'); }"
               >{{ tw("integration.mergeAnyway") }}</button>
@@ -177,7 +180,7 @@ watch(
               <button
                 v-if="block?.kind === 'ci-unreadable'"
                 type="button"
-                class="btn btn--ghost btn--sm"
+                class="btn ws-btn--secondary ws-btn--sm"
                 :class="{ 'btn--disabled': retrying }"
                 :aria-disabled="retrying ? 'true' : undefined"
                 @click="(e: MouseEvent) => { if (retrying) return; noteFocus(e); emit('retry'); }"
@@ -189,7 +192,8 @@ watch(
               </select>
               <button
                 type="button"
-                class="btn btn--primary btn--sm"
+                class="btn"
+                :class="[lead, 'ws-btn--sm']"
                 :disabled="busy !== null"
                 @click="(e: MouseEvent) => { noteFocus(e); emit('merge'); }"
               >{{ busy === "merge" ? tw("integration.merging") : tw("integration.merge") }}</button>
@@ -202,7 +206,7 @@ watch(
 </template>
 
 <style scoped>
-/* The step's shared rules (im__step, im__line, im__link…) are in integrationSteps.css. */
-.im__select { font: inherit; font-size: 12px; padding: var(--space-1) var(--space-2); color: var(--color-text); background: var(--color-bg-secondary, var(--color-bg)); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
-.im__select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 0; }
+/* The step's shared rules (im__step, im__line, im__link, im__fail…) are in integrationSteps.css. */
+.im__select { font: inherit; font-size: var(--font-size-sm); padding: 6px 10px; color: var(--ws-text); background: var(--ws-field-bg); border: 1px solid var(--ws-field-border); border-radius: var(--ws-radius-sm); }
+.im__select:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 0; }
 </style>

@@ -12,6 +12,7 @@ import type { PrStanding } from "../usePrStanding";
 import type { PrFormState } from "../prDraft";
 import type { Refusal } from "../integrationRefusal";
 import { tw } from "../../utils/workspaceStrings";
+import type { StepState } from "../integrationChrome";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -33,6 +34,7 @@ type Props = {
   mismatch: { prBase: string; target: string } | null;
   agent?: { reason: string | null } | null;
   agentError?: string;
+  step?: StepState;
 };
 
 let app: App | null = null;
@@ -275,7 +277,7 @@ describe("IntegrationPublish — ask the agent to open the PR", () => {
     await mount({ agent: AGENT });
     expect(host.querySelector("form")).not.toBeNull();
     const b = ask()!;
-    expect(b.className).toBe("btn btn--ghost btn--sm");
+    expect(b.className).toBe("btn ws-btn--secondary ws-btn--sm");
     expect(b.type).toBe("button");
     expect(b.title).toBe(tw("integration.askAgentPrTitle"));
     b.click();
@@ -342,5 +344,92 @@ describe("IntegrationPublish — styles", () => {
     expect(host.querySelector(".im__step")!.getAttribute("data-state")).toBe("open");
     expect(host.querySelector(".im__step > .im__rail .im__dot")!.textContent).toBe("2");
     expect(host.querySelector(".im__step > .im__card")).not.toBeNull();
+  });
+});
+
+describe("IntegrationPublish — buttons, chip and fields", () => {
+  const PR = (state: "open" | "draft" | "closed" | "merged"): PrStanding =>
+    ({ kind: "pr", number: 412, url: PR_URL, base: "main", headOid: "h", state, ci: null, merge: null }) as PrStanding;
+  const classes = (b: Element | null | undefined) => [...(b?.classList ?? [])];
+  const remount = async (over: Partial<Props>) => {
+    app?.unmount();
+    app = null;
+    host?.remove();
+    return mount(over);
+  };
+
+  it("the PR is a chip with its link inside", async () => {
+    await mount({ pr: PR("open") });
+    const chip = host.querySelector<HTMLElement>('.im__chip[data-tone="open"]')!;
+    expect(chip).not.toBeNull();
+    expect(chip.textContent).toContain(tw("integration.prOpen", 412));
+    const link = chip.querySelector<HTMLButtonElement>(`button[aria-label="${tw("integration.openOnForge")}"]`)!;
+    expect(link.textContent).toBe("↗");
+    expect(link.classList.contains("im__link")).toBe(true);
+    link.click();
+    expect(emitted).toEqual([["open", PR_URL]]);
+    for (const s of ["draft", "closed", "merged"] as const) {
+      await remount({ pr: PR(s) });
+      expect(host.querySelector(`.im__chip[data-tone="${s}"]`), s).not.toBeNull();
+    }
+    // A former PR stays a sentence: it is not the branch's state.
+    await remount({ pr: { kind: "none", previous: { number: 410, url: PR_URL, state: "merged" } } });
+    expect(host.querySelector(".im__chip")).toBeNull();
+  });
+
+  it("Push is primary only as the lead", async () => {
+    await mount({ push: { kind: "ahead", ahead: 1 }, step: "current" });
+    expect(classes(button(tw("integration.push")))).toEqual(["btn", "ws-btn--primary", "ws-btn--sm"]);
+    await remount({ push: { kind: "ahead", ahead: 1 }, step: "open" });
+    expect(classes(button(tw("integration.push")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+  });
+
+  it("Ready for review and Open the pull request follow the lead; the others are secondary or link", async () => {
+    await mount({ pr: PR("draft"), step: "current" });
+    expect(classes(button(tw("integration.ready")))).toEqual(["btn", "ws-btn--primary", "ws-btn--sm"]);
+    await remount({ pr: PR("draft") });
+    expect(classes(button(tw("integration.ready")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    await remount({ step: "current", agent: { reason: null } });
+    expect(classes(button(tw("integration.openPr")))).toEqual(["btn", "ws-btn--primary", "ws-btn--sm"]);
+    expect(classes(button(tw("integration.generate")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    expect(classes(button(tw("integration.askAgentPr")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+    await remount({});
+    expect(classes(button(tw("integration.openPr")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    await remount({ refusal: { kind: "agent-unknown" }, dirty: true });
+    expect(classes(button(tw("integration.pushAnyway")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    expect(classes(button(tw("integration.openFiles")))).toEqual(["btn", "ws-btn--link", "ws-btn--sm"]);
+    expect(host.querySelectorAll(".btn--primary, .btn--ghost, .btn--sm")).toHaveLength(0);
+  });
+
+  it("a draft with commits to push: Push leads, Ready for review stays secondary (one primary)", async () => {
+    await mount({ pr: PR("draft"), push: { kind: "ahead", ahead: 2 }, step: "current" });
+    expect(classes(button(tw("integration.push")))).toEqual(["btn", "ws-btn--primary", "ws-btn--sm"]);
+    expect(classes(button(tw("integration.ready")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+  });
+
+  it("the mismatch warning keeps its colour class", async () => {
+    await mount({ pr: PR("open"), mismatch: { prBase: "dev", target: "main" } });
+    const w = host.querySelector(".im__warn")!;
+    expect(w).not.toBeNull();
+    expect(w.classList.contains("im__line")).toBe(true);
+  });
+
+  it("the fields take the field style, at the step lines' size", () => {
+    const src = readFileSync(resolve(__dirname, "../IntegrationPublish.vue"), "utf8");
+    const scoped = (/<style scoped>([\s\S]*?)<\/style>/.exec(src)?.[1] ?? "").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (sel: string) => new RegExp(`(?:^|\\})\\s*${sel.replace(/[.]/g, "\\.")}\\s*\\{([^}]*)\\}`).exec(scoped)?.[1] ?? "";
+    for (const d of ["padding: 6px 10px", "color: var(--ws-text)", "background: var(--ws-field-bg)", "border: 1px solid var(--ws-field-border)", "border-radius: var(--ws-radius-sm)", "font-size: var(--font-size-sm)"]) {
+      expect(rule(".im__input"), d).toContain(d);
+    }
+    expect(rule(".im__input:focus-visible")).toContain("outline: 2px solid var(--ws-accent)");
+    expect(rule(".im__input:focus-visible")).toContain("outline-offset: 0");
+    expect(rule(".im__field")).toContain("font-size: var(--font-size-sm)");
+    expect(rule(".im__label")).toContain("color: var(--ws-text-muted)");
+    expect(rule(".im__base")).toContain("color: var(--ws-text-muted)");
+    expect(rule(".im__check input")).toContain("accent-color: var(--ws-accent)");
+    expect(scoped).not.toMatch(/--color-/);
+    expect(scoped).not.toMatch(/transition\s*:|animation\s*:/);
   });
 });

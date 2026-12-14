@@ -504,10 +504,10 @@ defineExpose({
                     <button
                       v-if="refusal?.kind === 'agent-unknown'"
                       type="button"
-                      class="btn btn--ghost btn--sm"
+                      class="btn ws-btn--secondary ws-btn--sm"
                       @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(true); }"
                     >{{ tw("integration.updateAnyway") }}</button>
-                    <button v-if="refusal?.kind === 'dirty'" type="button" class="btn btn--ghost btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
+                    <button v-if="refusal?.kind === 'dirty'" type="button" class="btn ws-btn--link ws-btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
                   </p>
                   <p v-if="updater.running.value" class="im__line im__muted" role="status">{{ runningLine }}</p>
                   <p v-else-if="resultLine" class="im__line" :class="{ im__alert: resultFailed }" :role="resultFailed ? 'alert' : 'status'">{{ resultLine }}</p>
@@ -515,7 +515,8 @@ defineExpose({
                 <div>
                   <button
                     type="button"
-                    class="btn btn--primary btn--sm im__update"
+                    class="btn"
+                    :class="[steps[0] === 'current' ? 'ws-btn--primary' : 'ws-btn--secondary', 'ws-btn--sm', 'im__update']"
                     :disabled="updater.running.value || (upToDate && !snapshot.plan.fetchRemote)"
                     @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(false); }"
                   >{{ tw("integration.update", snapshot.plan.ref) }}</button>
