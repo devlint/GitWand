@@ -315,6 +315,7 @@ const en = {
   "integration.prMerged": "#{0} merged",
   "integration.noPrInfo": "No pull request information for this repository.",
   "integration.step3Later": "Available once a pull request is open.",
+  "integration.stepDone": " (done)",
   "integration.openOnForge": "Open on GitHub",
   "integration.ciNone": "No checks",
   "integration.ciFailingOne": "✗ {0} failing",

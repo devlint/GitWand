@@ -269,3 +269,39 @@ describe("IntegrationMerge — send a failing CI to the agent", () => {
     expect(host.querySelector(".im__step-head")!.contains(alert!)).toBe(false);
   });
 });
+
+describe("IntegrationMerge — the step's state", () => {
+  it("standalone: open, a dot 3 with no rail line, a card", async () => {
+    await mount();
+    expect(host.querySelector(".im__step")!.getAttribute("data-state")).toBe("open");
+    expect(host.querySelector(".im__step > .im__rail .im__dot")!.textContent).toBe("3");
+    expect(host.querySelector(".im__rail-line")).toBeNull();
+    expect(host.querySelector(".im__step > .im__card")).not.toBeNull();
+  });
+
+  it("later with no PR or a closed one: the later line first; unavailable: none", async () => {
+    await mount({ pr: { kind: "none", previous: null }, step: "later" } as never);
+    const body = host.querySelector(".im__step-body")!;
+    expect(body.firstElementChild!.classList.contains("im__later")).toBe(true);
+    expect(body.firstElementChild!.textContent).toBe(tw("integration.step3Later"));
+    app!.unmount();
+    host.remove();
+    await mount({ pr: { ...OPEN, state: "closed" } as PrStanding, step: "later" } as never);
+    expect(host.querySelector(".im__later")?.textContent).toBe(tw("integration.step3Later"));
+    app!.unmount();
+    host.remove();
+    await mount({ pr: { kind: "unavailable" }, step: "later" } as never);
+    expect(host.querySelector(".im__later")).toBeNull();
+  });
+
+  it("not later: no later line, even with no PR", async () => {
+    await mount({ pr: { kind: "none", previous: null } });
+    expect(host.querySelector(".im__later")).toBeNull();
+  });
+
+  it("done: the check in the dot and a hidden (done) in the heading", async () => {
+    await mount({ step: "done" } as never);
+    expect(host.querySelector(".im__dot svg")).not.toBeNull();
+    expect(host.querySelector("h2 .im__sr")!.textContent).toBe(tw("integration.stepDone"));
+  });
+});

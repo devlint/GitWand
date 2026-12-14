@@ -308,6 +308,7 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.prMerged": "#{0} mergée",
   "integration.noPrInfo": "Pas d'information de pull request pour ce dépôt.",
   "integration.step3Later": "Disponible dès qu'une pull request est ouverte.",
+  "integration.stepDone": " (terminé)",
   "integration.openOnForge": "Ouvrir sur GitHub",
   "integration.ciNone": "Aucune vérification",
   "integration.ciFailingOne": "✗ {0} en échec",

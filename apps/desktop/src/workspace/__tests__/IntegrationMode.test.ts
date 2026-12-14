@@ -1168,3 +1168,78 @@ describe("IntegrationMode — send work to the agent", () => {
     expect(text()).not.toContain(tw("pr.send.failed"));
   });
 });
+
+describe("IntegrationMode — the steps as cards on a rail", () => {
+  const PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+  const steps = () => [...host.querySelectorAll<HTMLElement>(".im__step")];
+
+  it("each step has a rail dot and a card", async () => {
+    await mount();
+    await setState(snapshot());
+    expect(host.querySelectorAll(".im__step > .im__rail .im__dot")).toHaveLength(3);
+    expect(host.querySelectorAll(".im__step > .im__card")).toHaveLength(3);
+    expect(host.querySelector(".im__num")).toBeNull();
+    // The steps sit in the body's step column; the rail line joins steps 1–2 and 2–3 only.
+    expect(host.querySelectorAll(".im > .im__body > .im__steps > .im__step")).toHaveLength(3);
+    expect(host.querySelectorAll(".im__rail-line")).toHaveLength(2);
+    expect(steps()[2].querySelector(".im__rail-line")).toBeNull();
+    for (const r of host.querySelectorAll(".im__rail")) expect(r.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("step states follow the snapshot and the PR", async () => {
+    await mount();
+    await setState(snapshot({}, { behind: 3 }));
+    let [s1, s2, s3] = steps();
+    expect(s1.dataset.state).toBe("current");
+    expect(s1.getAttribute("aria-current")).toBe("step");
+    expect(s2.getAttribute("aria-current")).toBeNull();
+    expect(s3.dataset.state).toBe("later");
+    expect(s3.querySelector(".im__later")?.textContent).toBe(tw("integration.step3Later"));
+    expect(s1.querySelector(".im__dot svg")).toBeNull();
+    expect(s1.querySelector(".im__dot")!.textContent).toBe("1");
+    app!.unmount();
+    host.remove();
+
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? (PR as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    [s1, s2, s3] = steps();
+    expect(s1.dataset.state).toBe("done");
+    expect(s1.querySelector(".im__dot svg")).not.toBeNull();
+    expect(s1.querySelector("h2")!.textContent!.endsWith(tw("integration.stepDone"))).toBe(true);
+    expect(s2.dataset.state).toBe("done");
+    expect(s3.dataset.state).toBe("current");
+    expect(s3.getAttribute("aria-current")).toBe("step");
+    expect(host.querySelector(".im__later")).toBeNull();
+  });
+
+  it("a merge outside this task, or a standing not read, never reads as up to date", async () => {
+    await mount();
+    await setState(
+      snapshot({
+        ownTarget: true,
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "main", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    expect(steps()[0].dataset.state).toBe("open");
+    await setState(snapshot({ standing: null }));
+    expect(steps()[0].dataset.state).toBe("open");
+    expect(steps()[0].querySelector(".im__dot svg")).toBeNull();
+  });
+
+  it("no step 3 later line on a draft: the draft line alone", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...PR, is_draft: true } as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: true, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    const s3 = steps()[2];
+    expect(s3.dataset.state).toBe("later");
+    expect(s3.querySelector(".im__later")).toBeNull();
+    expect(text()).not.toContain(tw("integration.step3Later"));
+    const lines = [...s3.querySelectorAll(".im__step-body p")].map((p) => p.textContent?.trim());
+    expect(lines).toEqual([tw("integration.draftNoMerge")]);
+  });
+});

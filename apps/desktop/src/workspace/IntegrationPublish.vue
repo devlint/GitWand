@@ -13,10 +13,11 @@ import { formAvailability, type PrFormState } from "./prDraft";
 import { refusalSentence, type Refusal } from "./integrationRefusal";
 import type { FormPatch } from "./useIntegrationFlow";
 import "./integrationSteps.css";
+import type { StepState } from "./integrationChrome";
 import type { TaskTarget } from "../utils/backend-task-changes";
 import { tw, twCount } from "../utils/workspaceStrings";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** Null until the state is read. */
   push: PushStanding | null;
   /** Uncommitted changes: noted (they are not pushed), never a refusal. */
@@ -41,7 +42,9 @@ const props = defineProps<{
   agent?: { reason: string | null } | null;
   /** The last ask's failure line ("" when none). */
   agentError?: string;
-}>();
+  /** The step's state on the rail (IntegrationMode's `stepStates`); open when mounted alone. */
+  step?: StepState;
+}>(), { step: "open" });
 
 const emit = defineEmits<{
   push: [anyway: boolean];
@@ -156,133 +159,142 @@ watch(
 </script>
 
 <template>
-  <section class="im__step" aria-labelledby="im-step2">
-    <div class="im__step-head">
-      <span class="im__num" aria-hidden="true">2</span>
-      <h2 id="im-step2" class="im__title">{{ tw("integration.step2") }}</h2>
-      <span v-if="push && !pushWarns" class="im__value">{{ pushLine }}</span>
+  <section
+    class="im__step"
+    :data-state="step"
+    :aria-current="step === 'current' ? 'step' : undefined"
+    aria-labelledby="im-step2"
+  >
+    <div class="im__rail" aria-hidden="true">
+      <span class="im__dot"><svg v-if="step === 'done'" class="im__dot-check" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5l2.5 2.5L11 4.5" /></svg><template v-else>2</template></span>
+      <span class="im__rail-line" />
     </div>
-    <div class="im__step-body">
-      <div ref="statusEl" class="im__status" tabindex="-1">
-        <p v-if="pushWarns" class="im__line">{{ pushLine }}</p>
-        <p v-if="refusalLine" class="im__line" role="status">
-          {{ refusalLine }}
+    <div class="im__card">
+      <div class="im__step-head">
+        <h2 id="im-step2" class="im__title">{{ tw("integration.step2") }}<span v-if="step === 'done'" class="im__sr">{{ tw("integration.stepDone") }}</span></h2>
+        <span v-if="push && !pushWarns" class="im__value">{{ pushLine }}</span>
+      </div>
+      <div class="im__step-body">
+        <div ref="statusEl" class="im__status" tabindex="-1">
+          <p v-if="pushWarns" class="im__line">{{ pushLine }}</p>
+          <p v-if="refusalLine" class="im__line" role="status">
+            {{ refusalLine }}
+            <button
+              v-if="refusal?.kind === 'agent-unknown'"
+              type="button"
+              class="btn btn--ghost btn--sm"
+              :disabled="busy !== null"
+              @click="(e: MouseEvent) => { noteFocus(e); emit('push', true); }"
+            >{{ tw("integration.pushAnyway") }}</button>
+          </p>
+          <p v-if="notice" class="im__line im__muted" role="status">{{ notice }}</p>
+          <p v-if="error" class="im__line im__alert" role="alert">{{ error }}</p>
+        </div>
+        <p v-if="dirty && push" class="im__line im__muted">
+          {{ tw("integration.dirtyNotPushed") }}
+          <button type="button" class="btn btn--ghost btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
+        </p>
+        <div v-if="canPush">
           <button
-            v-if="refusal?.kind === 'agent-unknown'"
+            type="button"
+            class="btn btn--primary btn--sm"
+            :disabled="busy !== null"
+            @click="(e: MouseEvent) => { noteFocus(e); emit('push', false); }"
+          >{{ busy === "push" ? tw("integration.pushing") : tw("integration.push") }}</button>
+        </div>
+
+        <!-- The branch's PR -->
+        <p v-if="pr.kind === 'loading'" class="im__line im__muted">{{ tw("integration.loading") }}</p>
+        <p v-else-if="pr.kind === 'unavailable'" class="im__line im__muted">{{ tw("integration.noPrInfo") }}</p>
+        <template v-else-if="pr.kind === 'none'">
+          <p class="im__line im__muted">{{ tw("integration.noPr") }}</p>
+          <p v-if="pr.previous" class="im__line im__muted">
+            {{ pr.previous.state === "merged" ? tw("integration.prevMerged", pr.previous.number) : tw("integration.prevClosed", pr.previous.number) }}
+            <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.previous.url)">↗</button>
+          </p>
+        </template>
+        <p v-else class="im__line">
+          {{ prLine }}
+          <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.url)">↗</button>
+          <button
+            v-if="pr.state === 'draft'"
             type="button"
             class="btn btn--ghost btn--sm"
             :disabled="busy !== null"
-            @click="(e: MouseEvent) => { noteFocus(e); emit('push', true); }"
-          >{{ tw("integration.pushAnyway") }}</button>
+            @click="(e: MouseEvent) => { noteFocus(e); emit('ready'); }"
+          >{{ busy === "ready" ? tw("integration.readying") : tw("integration.ready") }}</button>
         </p>
-        <p v-if="notice" class="im__line im__muted" role="status">{{ notice }}</p>
-        <p v-if="error" class="im__line im__alert" role="alert">{{ error }}</p>
-      </div>
-      <p v-if="dirty && push" class="im__line im__muted">
-        {{ tw("integration.dirtyNotPushed") }}
-        <button type="button" class="btn btn--ghost btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
-      </p>
-      <div v-if="canPush">
-        <button
-          type="button"
-          class="btn btn--primary btn--sm"
-          :disabled="busy !== null"
-          @click="(e: MouseEvent) => { noteFocus(e); emit('push', false); }"
-        >{{ busy === "push" ? tw("integration.pushing") : tw("integration.push") }}</button>
-      </div>
+        <p
+          v-if="mismatch && pr.kind === 'pr' && (pr.state === 'open' || pr.state === 'draft')"
+          class="im__line im__warn"
+        >{{ tw("integration.baseMismatch", mismatch.prBase, mismatch.target) }}</p>
 
-      <!-- The branch's PR -->
-      <p v-if="pr.kind === 'loading'" class="im__line im__muted">{{ tw("integration.loading") }}</p>
-      <p v-else-if="pr.kind === 'unavailable'" class="im__line im__muted">{{ tw("integration.noPrInfo") }}</p>
-      <template v-else-if="pr.kind === 'none'">
-        <p class="im__line im__muted">{{ tw("integration.noPr") }}</p>
-        <p v-if="pr.previous" class="im__line im__muted">
-          {{ pr.previous.state === "merged" ? tw("integration.prevMerged", pr.previous.number) : tw("integration.prevClosed", pr.previous.number) }}
-          <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.previous.url)">↗</button>
-        </p>
-      </template>
-      <p v-else class="im__line">
-        {{ prLine }}
-        <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.url)">↗</button>
-        <button
-          v-if="pr.state === 'draft'"
-          type="button"
-          class="btn btn--ghost btn--sm"
-          :disabled="busy !== null"
-          @click="(e: MouseEvent) => { noteFocus(e); emit('ready'); }"
-        >{{ busy === "ready" ? tw("integration.readying") : tw("integration.ready") }}</button>
-      </p>
-      <p
-        v-if="mismatch && pr.kind === 'pr' && (pr.state === 'open' || pr.state === 'draft')"
-        class="im__line im__warn"
-      >{{ tw("integration.baseMismatch", mismatch.prBase, mismatch.target) }}</p>
-
-      <!-- The form: no open PR, the branch published with nothing unpushed, a branch target -->
-      <!-- What the push would do; behind / diverged: the push line already says to update or pull. -->
-      <p v-if="offer === 'push-first' && pushFirstLine" class="im__line im__muted">
-        {{ pushFirstLine }}
-        <AskAgentButton v-if="canAsk" />
-      </p>
-      <p v-else-if="offer === 'not-branch'" class="im__line im__muted">{{ tw("integration.targetNotBranch") }}</p>
-      <form v-else-if="offer === 'form'" class="im__form" @submit.prevent="emit('create')">
-        <label class="im__field">
-          <span class="im__label">{{ tw("integration.formTitle") }}</span>
-          <input
-            type="text"
-            class="im__input"
-            :value="form.title"
-            :disabled="busy === 'create' || generating"
-            @input="(e: Event) => emit('update:form', { title: valueOf(e) })"
-          />
-        </label>
-        <label class="im__field">
-          <span class="im__label">{{ tw("integration.formBody") }}</span>
-          <textarea
-            class="im__input im__textarea"
-            rows="6"
-            :value="form.body"
-            :disabled="busy === 'create' || generating"
-            @input="(e: Event) => emit('update:form', { body: valueOf(e) })"
-          />
-        </label>
-        <div class="im__line">
-          <label class="im__check">
-            <input
-              type="checkbox"
-              :checked="form.draft"
-              :disabled="busy === 'create'"
-              @change="(e: Event) => emit('update:form', { draft: (e.target as HTMLInputElement).checked })"
-            />
-            {{ tw("integration.formDraft") }}
-          </label>
-          <span class="im__muted im__base">{{ tw("integration.formBase", base!) }}</span>
-        </div>
-        <div class="im__line">
-          <button
-            v-if="aiAvailable"
-            type="button"
-            class="btn btn--ghost btn--sm"
-            :disabled="generating || busy !== null"
-            @click="emit('generate')"
-          >{{ generating ? tw("integration.generating") : tw("integration.generate") }}</button>
-          <button
-            type="submit"
-            class="btn btn--primary btn--sm"
-            :disabled="busy !== null || generating || !form.title.trim()"
-            @click="noteFocus"
-          >{{ busy === "create" ? tw("integration.creating") : tw("integration.openPr") }}</button>
+        <!-- The form: no open PR, the branch published with nothing unpushed, a branch target -->
+        <!-- What the push would do; behind / diverged: the push line already says to update or pull. -->
+        <p v-if="offer === 'push-first' && pushFirstLine" class="im__line im__muted">
+          {{ pushFirstLine }}
           <AskAgentButton v-if="canAsk" />
-        </div>
-      </form>
-      <p v-if="agentError" class="im__line im__alert" role="alert">{{ agentError }}</p>
+        </p>
+        <p v-else-if="offer === 'not-branch'" class="im__line im__muted">{{ tw("integration.targetNotBranch") }}</p>
+        <form v-else-if="offer === 'form'" class="im__form" @submit.prevent="emit('create')">
+          <label class="im__field">
+            <span class="im__label">{{ tw("integration.formTitle") }}</span>
+            <input
+              type="text"
+              class="im__input"
+              :value="form.title"
+              :disabled="busy === 'create' || generating"
+              @input="(e: Event) => emit('update:form', { title: valueOf(e) })"
+            />
+          </label>
+          <label class="im__field">
+            <span class="im__label">{{ tw("integration.formBody") }}</span>
+            <textarea
+              class="im__input im__textarea"
+              rows="6"
+              :value="form.body"
+              :disabled="busy === 'create' || generating"
+              @input="(e: Event) => emit('update:form', { body: valueOf(e) })"
+            />
+          </label>
+          <div class="im__line">
+            <label class="im__check">
+              <input
+                type="checkbox"
+                :checked="form.draft"
+                :disabled="busy === 'create'"
+                @change="(e: Event) => emit('update:form', { draft: (e.target as HTMLInputElement).checked })"
+              />
+              {{ tw("integration.formDraft") }}
+            </label>
+            <span class="im__muted im__base">{{ tw("integration.formBase", base!) }}</span>
+          </div>
+          <div class="im__line">
+            <button
+              v-if="aiAvailable"
+              type="button"
+              class="btn btn--ghost btn--sm"
+              :disabled="generating || busy !== null"
+              @click="emit('generate')"
+            >{{ generating ? tw("integration.generating") : tw("integration.generate") }}</button>
+            <button
+              type="submit"
+              class="btn btn--primary btn--sm"
+              :disabled="busy !== null || generating || !form.title.trim()"
+              @click="noteFocus"
+            >{{ busy === "create" ? tw("integration.creating") : tw("integration.openPr") }}</button>
+            <AskAgentButton v-if="canAsk" />
+          </div>
+        </form>
+        <p v-if="agentError" class="im__line im__alert" role="alert">{{ agentError }}</p>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-/* The step's shared rules (im__step, im__line, im__link…) are in integrationSteps.css. */
-.im__status:empty { display: none; }
-.im__warn { color: var(--color-warning, var(--color-text)); }
+/* The step's shared rules (im__step, im__line, im__link…) and the modifiers that combine with
+   them (im__warn, im__status:empty) are in integrationSteps.css, which outranks scoped rules. */
 .im__form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 640px; }
 .im__field { display: flex; flex-direction: column; gap: var(--space-1); font-size: 12px; }
 .im__label { color: var(--color-text-muted); }

@@ -12,6 +12,8 @@ import type { PrStanding } from "../usePrStanding";
 import type { PrFormState } from "../prDraft";
 import type { Refusal } from "../integrationRefusal";
 import { tw } from "../../utils/workspaceStrings";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const PR_URL = "https://github.com/o/r/pull/412";
 
@@ -323,5 +325,22 @@ describe("IntegrationPublish — ask the agent to open the PR", () => {
       await remount({ ...c, push: { kind: "unpublished" }, agent: AGENT });
       expect(ask()!.disabled, JSON.stringify(c)).toBe(true);
     }
+  });
+});
+
+describe("IntegrationPublish — styles", () => {
+  it("no scoped .im__warn or .im__status rule is left", () => {
+    const src = readFileSync(resolve(__dirname, "../IntegrationPublish.vue"), "utf8");
+    const scoped = /<style scoped>([\s\S]*?)<\/style>/.exec(src)?.[1] ?? "";
+    expect(scoped).not.toMatch(/\.im__warn\b/);
+    expect(scoped).not.toMatch(/\.im__status\b/);
+    expect(scoped).not.toMatch(/transition\s*:|animation\s*:/);
+  });
+
+  it("a step prop draws the step's state; standalone it is open", async () => {
+    await mount();
+    expect(host.querySelector(".im__step")!.getAttribute("data-state")).toBe("open");
+    expect(host.querySelector(".im__step > .im__rail .im__dot")!.textContent).toBe("2");
+    expect(host.querySelector(".im__step > .im__card")).not.toBeNull();
   });
 });

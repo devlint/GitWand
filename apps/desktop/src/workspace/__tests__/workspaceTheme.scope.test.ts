@@ -6,6 +6,8 @@
  * terminal strip, so its rules sit under `.ws-root .ws-surface` (or the frame).
  * workspaceFiles.css restyles the shared Files internals (editor area, tree),
  * so its rules sit under `.ws-root .ws-files`.
+ * integrationSteps.css (Integration mode's steps) sits under `.ws-root .ws-integration`;
+ * it loads with the lazy IntegrationMode chunk, so its three step components import it.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -22,6 +24,9 @@ const under = /^(\[data-theme="light"\] )?\.ws-root \.ws-(surface|surfaces|surfa
 
 /** A workspaceFiles.css selector: under `.ws-root .ws-files`, Files mode's root. */
 const underFiles = /^(\[data-theme="light"\] )?\.ws-root \.ws-files(?![\w-])/;
+
+/** An integrationSteps.css selector: under `.ws-root .ws-integration`, Integration mode's root. */
+const underIntegration = /^(\[data-theme="light"\] )?\.ws-root \.ws-integration(?![\w-])/;
 
 const inScope = (s: string) => /^(\[data-theme="light"\] )?\.ws-root(?![\w-])/.test(s) || /^\.btn\.ws-btn--/.test(s);
 
@@ -116,6 +121,44 @@ describe("workspaceTheme.css scope", () => {
     expect(css).not.toContain("9999px");
     for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (/btn/.test(m[1])) expect(m[2], m[1].trim()).not.toMatch(/border-radius\s*:\s*50%/);
+    }
+  });
+  it("every integrationSteps.css rule is under .ws-root .ws-integration", () => {
+    const all = selectors(read("integrationSteps.css"));
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.filter((s) => !underIntegration.test(s))).toEqual([]);
+  });
+
+  it("the integration scope check rejects look-alike class names", () => {
+    for (const s of [".ws-root .ws-integration", ".ws-root .ws-integration .im__line", '[data-theme="light"] .ws-root .ws-integration .im__dot']) {
+      expect(underIntegration.test(s), s).toBe(true);
+    }
+    for (const s of [".ws-root .ws-integrationx", ".ws-root .ws-integration-old .im__line", ".ws-root .x .ws-integration", ".im__line"]) {
+      expect(underIntegration.test(s), s).toBe(false);
+    }
+  });
+
+  it("only the three step components import integrationSteps.css", () => {
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) { walk(p); continue; }
+        if (!/\.(vue|ts|css|mjs)$/.test(name) || /\.test\.ts$/.test(name)) continue;
+        if (readFileSync(p, "utf8").includes("integrationSteps.css")) hits.push(relative(SRC, p));
+      }
+    };
+    walk(SRC);
+    expect(hits.sort()).toEqual(["workspace/IntegrationMerge.vue", "workspace/IntegrationMode.vue", "workspace/IntegrationPublish.vue"]);
+  });
+
+  it("no pill radius in integrationSteps.css", () => {
+    const sheet = read("integrationSteps.css");
+    expect(sheet).not.toContain("--radius-pill");
+    expect(sheet).not.toContain("9999px");
+    for (const m of sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      // Circles only for the step dots (non-interactive marks).
+      if (!/\.im__dot\s*$/.test(m[1].trim())) expect(m[2], m[1].trim()).not.toMatch(/border-radius\s*:\s*50%/);
     }
   });
 });
