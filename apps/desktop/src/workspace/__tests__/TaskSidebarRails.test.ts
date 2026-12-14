@@ -109,6 +109,32 @@ describe("TaskSidebar rails", () => {
     expect(host.querySelector(".ws-sidebar__waiting")!.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("the New task tooltip falls back to the bare label with no repository", async () => {
+    const tips: unknown[] = [];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    app = createApp({
+      render: () =>
+        h(TaskSidebar, {
+          groups: [], selected: null, selectedRepo: null, loading: [], summaries: {},
+          waitingFirst: false, now: 0, requestCount: 0, activityUnread: 0,
+        } as never),
+    });
+    app.directive("tooltip", { mounted: (_el: unknown, b: { value: unknown }) => tips.push(b.value) });
+    app.mount(host);
+    expect(tips).toContain(tw("sidebar.newTask"));
+    expect(tips).not.toContain(tw("newTaskIn", ""));
+  });
+
+  it("the pressed waiting tile has a non-colour cue", () => {
+    const on = render({ waitingFirst: true });
+    expect(on.host.querySelector(".ws-sidebar__waiting .ws-sidebar__tile-check")).not.toBeNull();
+    app!.unmount();
+    document.body.innerHTML = "";
+    const off = render({ waitingFirst: false });
+    expect(off.host.querySelector(".ws-sidebar__waiting .ws-sidebar__tile-check")).toBeNull();
+  });
+
   it("no pill radius", () => {
     const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../TaskSidebar.vue"), "utf8");
     const style = src.slice(src.indexOf("<style"));
