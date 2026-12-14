@@ -283,7 +283,7 @@ describe("IntegrationMerge — the step's state", () => {
     expect(host.querySelector(".im__step > .im__card")).not.toBeNull();
   });
 
-  it("later with no PR or a closed one: the later line first; unavailable: none", async () => {
+  it("later with no PR or a closed one: the later line first; unavailable (an open step): none", async () => {
     await mount({ pr: { kind: "none", previous: null }, step: "later" });
     const body = host.querySelector(".im__step-body")!;
     expect(body.firstElementChild!.classList.contains("im__later")).toBe(true);
@@ -294,7 +294,7 @@ describe("IntegrationMerge — the step's state", () => {
     expect(host.querySelector(".im__later")?.textContent).toBe(tw("integration.step3Later"));
     app!.unmount();
     host.remove();
-    await mount({ pr: { kind: "unavailable" }, step: "later" });
+    await mount({ pr: { kind: "unavailable" }, step: "open" });
     expect(host.querySelector(".im__later")).toBeNull();
   });
 

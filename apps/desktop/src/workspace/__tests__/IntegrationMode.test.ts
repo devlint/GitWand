@@ -1309,6 +1309,45 @@ describe("IntegrationMode — buttons by level", () => {
     }
   });
 
+  it("a merge in progress on a merged-PR task: one primary, Finish, and one current card", async () => {
+    prAs("merged");
+    await mount();
+    await setState(
+      snapshot(
+        {
+          repoState: { state: "merge", hasConflict: false, operationHead: "m" } as never,
+          status: { ...GIT_STATUS, conflicted: [] } as never,
+        },
+        { behind: 0 },
+      ),
+    );
+    await settle();
+    // The PR was read as merged (Archive is shown), yet the merge is what is finished first.
+    expect(button(tw("integration.archive"))).not.toBeNull();
+    const primaries = [...host.querySelectorAll<HTMLElement>(".ws-btn--primary")];
+    expect(primaries).toHaveLength(1);
+    expect(primaries[0].textContent?.trim()).toBe(tw("integration.finish"));
+    expect(host.querySelectorAll('[data-state="current"]')).toHaveLength(1);
+    expect(host.querySelectorAll<HTMLElement>(".im__step")[0].dataset.state).toBe("current");
+  });
+
+  it("forge unreadable, pushed and up to date: step 2 is not checked, step 3 is a plain card", async () => {
+    vi.mocked(gitRemoteInfo).mockResolvedValue({ provider: "gitlab" } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    const [s1, s2, s3] = [...host.querySelectorAll<HTMLElement>(".im__step")];
+    expect(s1.dataset.state).toBe("done");
+    expect(s2.dataset.state).toBe("current");
+    expect(s2.querySelector(".im__dot svg")).toBeNull();
+    expect(s2.querySelector(".im__dot")!.textContent).toBe("2");
+    expect(s3.dataset.state).toBe("open");
+    expect(s3.querySelector(".im__later")).toBeNull();
+    expect(text()).toContain(tw("integration.noPrInfo"));
+    // A current step with nothing to do here: no primary is invented.
+    expect(host.querySelectorAll(".ws-btn--primary").length).toBeLessThanOrEqual(1);
+    for (const p of host.querySelectorAll<HTMLElement>(".ws-btn--primary")) expect(p.closest<HTMLElement>(".im__step")!.dataset.state).toBe("current");
+  });
+
   it("Update is primary when step 1 is current", async () => {
     await mount();
     await setState(snapshot());

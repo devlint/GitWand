@@ -68,6 +68,19 @@ describe("integrationSteps.css", () => {
     expect(has(`${P} .im__status--publish:empty`, "display: none")).toBe(true);
   });
 
+  it("the PR form's base label is pushed right in the sheet, after .im__muted (whose margin: 0 would win)", () => {
+    const muted = ruleIndex(`${P} .im__muted`);
+    expect(muted).toBeGreaterThanOrEqual(0);
+    expect(ruleIndex(`${P} .im__base`)).toBeGreaterThan(muted);
+    expect(has(`${P} .im__base`, "margin-left: auto")).toBe(true);
+    expect(has(`${P} .im__base`, "font-family: var(--font-mono)")).toBe(true);
+    // The scoped block no longer sets the margin or the font: at (0,2,0) it lost to .im__muted's (0,3,0).
+    const src = readFileSync(resolve(__dirname, "../IntegrationPublish.vue"), "utf8");
+    const scoped = (/<style scoped>([\s\S]*?)<\/style>/.exec(src)?.[1] ?? "").replace(/\/\*[\s\S]*?\*\//g, "");
+    const base = /(?:^|\})\s*\.im__base\s*\{([^}]*)\}/.exec(scoped)?.[1] ?? "";
+    expect(base).not.toMatch(/margin|font-family/);
+  });
+
   it("only step 2's status box hides when empty: the other boxes are focus fallbacks", () => {
     expect(ruleIndex(`${P} .im__status:empty`)).toBe(-1);
     expect(css).not.toMatch(/\.im__status:empty/);

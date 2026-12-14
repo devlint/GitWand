@@ -75,6 +75,8 @@
 
 /* Modifiers: after .im__line, which they combine with. */
 .ws-root .ws-integration .im__muted { margin: 0; font-size: var(--font-size-sm); color: var(--ws-text-muted); }
+/* The PR form's base label (muted): after .im__muted, whose margin: 0 would otherwise cancel the push right. */
+.ws-root .ws-integration .im__base { margin-left: auto; font-family: var(--font-mono); }
 .ws-root .ws-integration .im__alert { margin: 0; font-size: var(--font-size-sm); color: var(--ws-danger-text); }
 .ws-root .ws-integration .im__fail { color: var(--ws-danger-text); }
 .ws-root .ws-integration .im__warn { color: var(--ws-waiting-text); }

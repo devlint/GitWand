@@ -301,7 +301,7 @@ watch(
 
 <style scoped>
 /* The step's shared rules (im__step, im__line, im__link, im__chip…) and the modifiers that combine with
-   them (im__warn, im__status--publish:empty) are in integrationSteps.css, which outranks scoped rules. */
+   them (im__warn, im__status--publish:empty, im__base) are in integrationSteps.css, which outranks scoped rules. */
 .im__form { display: flex; flex-direction: column; gap: var(--space-2); max-width: 640px; }
 .im__field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--font-size-sm); }
 .im__label { color: var(--ws-text-muted); }
@@ -310,5 +310,6 @@ watch(
 .im__textarea { resize: vertical; font-family: var(--font-mono); }
 .im__check { display: inline-flex; align-items: center; gap: var(--space-1); }
 .im__check input { accent-color: var(--ws-accent); }
-.im__base { margin-left: auto; font-family: var(--font-mono); color: var(--ws-text-muted); }
+/* Its margin and font are in integrationSteps.css, after .im__muted. */
+.im__base { color: var(--ws-text-muted); }
 </style>
