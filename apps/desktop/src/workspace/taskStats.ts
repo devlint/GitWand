@@ -173,9 +173,16 @@ export function createTaskStats(deps: { load(path: string): Promise<TaskChanges>
   function accept(path: string, c: TaskChanges): void {
     if (stopped) return;
     const e = entryFor(path);
+    clearTimer(e);
+    if (e.queued) {
+      queue = queue.filter((q) => q !== e);
+      e.queued = false;
+    }
+    e.rerun = false;
     e.lastStart = now();
     e.seq++;
     setValue(path, statOf(c));
+    checkIdle();
   }
 
   function retain(paths: readonly string[]): void {

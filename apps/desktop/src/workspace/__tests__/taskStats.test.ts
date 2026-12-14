@@ -51,7 +51,9 @@ describe("formatStatCount", () => {
     expect(formatStatCount(999, "en")).toBe("999");
     expect(formatStatCount(1234, "en")).toBe("1.2K");
     expect(formatStatCount(12_345, "en")).toBe("12K");
-    expect(formatStatCount(1234, "fr")).toBe(new Intl.NumberFormat("fr", { notation: "compact", maximumFractionDigits: 1 }).format(1234));
+    const fr = new Intl.NumberFormat("fr", { notation: "compact" });
+    expect(formatStatCount(1234, "fr")).toBe(fr.format(1234));
+    expect(formatStatCount(12_345, "fr")).toBe(fr.format(12_345));
   });
 });
 
@@ -221,6 +223,61 @@ describe("createTaskStats", () => {
     q.request(["/a"], sweep);
     await q.idle();
     expect(calls.length).toBe(0);
+    q.stop();
+  });
+
+  it("accept cancels an armed trailing timer", async () => {
+    const q = make();
+    q.request(["/a"], targeted);
+    await flush();
+    calls[0].resolve(changes([row(1, 0)]));
+    await q.idle();
+    q.request(["/a"], targeted); // arms the 5 s timer
+    q.accept("/a", changes([row(7, 0)]));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(calls.length).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    q.stop();
+  });
+
+  it("accept removes a queued path from the queue", async () => {
+    const q = make();
+    q.request(["/a", "/b", "/c"], sweep);
+    await flush();
+    q.accept("/c", changes([row(7, 0)]));
+    calls[0].resolve(changes([row(1, 0)]));
+    calls[1].resolve(changes([row(1, 0)]));
+    await q.idle();
+    expect(calls.map((c) => c.path)).toEqual(["/a", "/b"]);
+    expect(q.stats.value.get("/c")?.additions).toBe(7);
+    q.stop();
+  });
+
+  it("the min age follows the injected clock", async () => {
+    let t = 0;
+    const local: Call[] = [];
+    const q = createTaskStats({
+      now: () => t,
+      load: (path) => new Promise<TaskChanges>((resolve, reject) => local.push({ path, resolve, reject })),
+    });
+    q.request(["/a"], targeted);
+    await flush();
+    local[0].resolve(changes([row(1, 0)]));
+    await q.idle();
+    t = 1_000;
+    q.request(["/a"], targeted); // age 1 000 -> timer in 4 000 ms
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(local.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(local.length).toBe(2);
+    t = 5_999; // age 4 999 on the injected clock: a sweep-style request is still skipped
+    local[1].resolve(changes([row(1, 0)]));
+    await q.idle();
+    q.request(["/a"], { minAgeMs: 5_000, trailing: false });
+    expect(local.length).toBe(2);
+    t = 6_000;
+    q.request(["/a"], { minAgeMs: 5_000, trailing: false });
+    expect(local.length).toBe(3);
     q.stop();
   });
 
