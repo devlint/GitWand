@@ -1986,40 +1986,45 @@ async function backToClassic() {
 <style scoped>
 .ws-body {
   display: grid;
-  /* Sidebar, resizer, centre, tool rail. */
-  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr) auto;
+  /* Sidebar, gap (the resizer), centre, tool rail. */
+  grid-template-columns: var(--ws-sidebar-width) var(--ws-gap) minmax(0, 1fr) auto;
   height: 100vh;
+  padding: var(--ws-gap);
   overflow: hidden;
-  background: var(--color-bg);
+  background: var(--ws-ground);
   color: var(--color-text);
 }
 .ws-body__sidebar {
-  border-right: 1px solid var(--color-border);
+  background: transparent;
 }
-/* Sidebar, resizer, centre, pane resizer, Git Tree pane, tool rail. */
+/* Sidebar, gap, centre, gap (pane resizer), Git Tree pane, tool rail. */
 .ws-body--tree {
-  grid-template-columns: var(--ws-sidebar-width) 4px minmax(0, 1fr) 4px var(--ws-tree-width) auto;
+  grid-template-columns: var(--ws-sidebar-width) var(--ws-gap) minmax(0, 1fr) var(--ws-gap) var(--ws-tree-width) auto;
 }
 .ws-body__rail {
   grid-column: -2;
   grid-row: 1;
+  margin-left: var(--ws-gap);
 }
 .ws-tree-pane {
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--color-border);
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-panel-border);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-panel-shadow);
+  overflow: hidden;
 }
+/* The gap column is the handle; the tint is a 2 px line centred in it. */
 .ws-resizer {
   cursor: col-resize;
-  margin-left: -2px;
-  width: 6px;
   z-index: 1;
   background: transparent;
   transition: background var(--transition-base);
 }
 .ws-resizer:hover,
 .ws-resizer:focus-visible {
-  background: var(--color-accent-soft);
+  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)) center / 2px 100% no-repeat;
 }
 .ws-centre {
   position: relative;
@@ -2027,6 +2032,11 @@ async function backToClassic() {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-panel-border);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-panel-shadow);
+  overflow: hidden;
 }
 /* The terminal keeps at least half the height under a stack of cards. */
 .ws-perms {

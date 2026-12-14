@@ -147,3 +147,64 @@
   --color-text-secondary: var(--color-text-muted);
   --color-text-meta: color-mix(in srgb, var(--color-text) 35%, var(--color-text-muted));
 }
+
+/*
+ * Button levels. Always used with .btn: focus ring (button:focus-visible) and
+ * disabled (.btn:disabled) stay the global ones, so no level sets opacity or outline.
+ */
+.btn.ws-btn--primary {
+  padding: 7px 14px;
+  font-weight: var(--font-weight-semibold);
+  border: 1px solid transparent;
+  border-radius: var(--ws-radius-btn);
+  background: var(--ws-accent);
+  color: var(--ws-on-accent);
+  box-shadow: var(--ws-glow);
+}
+.btn.ws-btn--primary:hover:not(:disabled) {
+  background: var(--ws-accent-hover);
+}
+.btn.ws-btn--secondary {
+  padding: 7px 14px;
+  font-weight: var(--font-weight-semibold);
+  border: 1px solid transparent;
+  border-radius: var(--ws-radius-btn);
+  background: var(--ws-btn-secondary-bg);
+  border-color: var(--ws-btn-secondary-border);
+  color: var(--ws-btn-secondary-text);
+}
+.btn.ws-btn--secondary:hover:not(:disabled) {
+  background: var(--ws-btn-secondary-hover);
+}
+.btn.ws-btn--link {
+  padding: 7px 14px;
+  font-weight: var(--font-weight-semibold);
+  border: 1px solid transparent;
+  border-radius: var(--ws-radius-btn);
+  background: transparent;
+  border-color: transparent;
+  padding-inline: 0;
+  color: var(--ws-link);
+}
+.btn.ws-btn--link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+.btn.ws-btn--danger {
+  padding: 7px 14px;
+  font-weight: var(--font-weight-semibold);
+  border: 1px solid transparent;
+  border-radius: var(--ws-radius-btn);
+  background: var(--ws-danger-bg);
+  border-color: var(--ws-danger-border);
+  color: var(--ws-danger-text);
+}
+.btn.ws-btn--danger:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+/* After every level: the small size wins the tie on specificity by order. */
+.btn.ws-btn--sm {
+  padding: 4px 10px;
+  font-size: var(--font-size-base);
+  border-radius: var(--ws-radius-sm);
+}
