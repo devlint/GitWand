@@ -323,6 +323,7 @@ describe("PermissionCard", () => {
     button(host, tw("perm.deny"))!.click();
     await nextTick();
     expect(shapes).toEqual([
+      { expanded: false, denying: false },
       { expanded: true, denying: false },
       { expanded: true, denying: true },
     ]);

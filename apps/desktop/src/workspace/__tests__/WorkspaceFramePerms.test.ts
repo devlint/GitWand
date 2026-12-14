@@ -210,6 +210,27 @@ describe("WorkspaceBody — permission cards in the terminal frame", () => {
     expect(agentPermissionAnswer).toHaveBeenCalledWith(second, "allow", undefined);
   });
 
+  it("a card moved to Files and back reports its shape afresh: expanding again re-arms the card below", async () => {
+    const second = "f".repeat(32);
+    await claudeAsks({ text: lines(9), also: [{ id: second, text: "ls" }] });
+    const frameCards = () => [...container.querySelectorAll(".ws-frame-perms .ws-perm")];
+    buttonIn(frameCards()[0], tw("perm.moreLinesOther", 3))!.click();
+    await settle();
+    await choose("files");
+    await choose("session");
+    // Mounted again in the frame: collapsed. Past the guard, then expand the top card again.
+    await sleep(ALLOW_ARM_MS + 20);
+    buttonIn(frameCards()[0], tw("perm.moreLinesOther", 3))!.click();
+    await settle();
+    buttonIn(frameCards()[1], tw("perm.allow"))!.click();
+    await settle();
+    expect(agentPermissionAnswer).not.toHaveBeenCalled();
+    await sleep(ALLOW_ARM_MS + 20);
+    buttonIn(frameCards()[1], tw("perm.allow"))!.click();
+    await settle();
+    expect(agentPermissionAnswer).toHaveBeenCalledWith(second, "allow", undefined);
+  });
+
   describe("source rules", () => {
     const sfc = readFileSync(resolve(__dirname, "../PermissionCard.vue"), "utf-8");
     const style = strip(sfc.slice(sfc.indexOf("<style")));
