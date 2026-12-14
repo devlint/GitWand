@@ -61,3 +61,14 @@ describe("WorkspaceBody — panels on the ground", () => {
     expect(ruleOf(".ws-body__rail")).toMatch(/margin-left:\s*var\(--ws-gap\);/);
   });
 });
+
+describe("WorkspaceBody — error and notice strips", () => {
+  it("error and notice strips use the workspace variables", () => {
+    const error = ruleOf(".ws-error");
+    expect(error).toContain("var(--ws-danger-bg)");
+    expect(error).toContain("var(--ws-line)");
+    expect(error).not.toContain("--color-");
+    expect(ruleOf(".ws-notice")).toContain("var(--ws-accent-soft)");
+    expect(ruleOf(".ws-error__text:focus-visible")).toContain("var(--ws-focus)");
+  });
+});

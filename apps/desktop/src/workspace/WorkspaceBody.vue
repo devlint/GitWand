@@ -1819,7 +1819,7 @@ async function backToClassic() {
           @focusout="(e: FocusEvent) => onNoticeFocus(e, n.id, false)"
         >
           <span class="ws-error__text">{{ n.text }}</span>
-          <button v-if="n.link" type="button" class="btn btn--secondary btn--sm" @click="openNoticeLink(n.id, n.link.url)">{{ n.link.label }}</button>
+          <button v-if="n.link" type="button" class="btn ws-btn--secondary ws-btn--sm" @click="openNoticeLink(n.id, n.link.url)">{{ n.link.label }}</button>
           <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissNotice(n.id)">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -2203,10 +2203,10 @@ async function backToClassic() {
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  background: var(--color-danger-soft);
-  color: var(--color-text);
+  background: var(--ws-danger-bg);
+  color: var(--ws-text);
   font-size: var(--font-size-base);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--ws-line);
 }
 .ws-error__text {
   flex: 1;
@@ -2219,7 +2219,7 @@ async function backToClassic() {
   white-space: pre-line;
 }
 .ws-error__text:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--ws-focus);
   outline-offset: 2px;
 }
 /* The notices' live region: a column of lines, nothing when empty. */
@@ -2230,7 +2230,7 @@ async function backToClassic() {
 }
 /* The informational variant: same line, the accent's soft tint instead of the danger's. */
 .ws-notice {
-  background: var(--color-accent-soft);
+  background: var(--ws-accent-soft);
 }
 .ws-error__close {
   width: 22px;

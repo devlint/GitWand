@@ -63,10 +63,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section id="ws-requests-panel" ref="root" class="ws-requests" :aria-label="tw('perm.requests')">
-    <header class="ws-requests__head">
-      <h2 class="ws-requests__title">{{ tw("perm.requests") }}</h2>
-      <button type="button" class="btn btn--icon ws-requests__close" :aria-label="t('common.close')" @click="emit('close')">
+  <section id="ws-requests-panel" ref="root" class="ws-requests ws-popover" :aria-label="tw('perm.requests')">
+    <header class="ws-requests__head ws-pane-head">
+      <h2 class="ws-requests__title ws-pane-head__title">{{ tw("perm.requests") }}</h2>
+      <button type="button" class="btn btn--icon ws-requests__close ws-pane-head__close" :aria-label="t('common.close')" @click="emit('close')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
         </svg>
@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
               </span>
               <button
                 type="button"
-                class="btn btn--ghost btn--sm ws-requests__go"
+                class="btn ws-btn--secondary ws-btn--sm ws-requests__go"
                 :disabled="r.scope === null || r.tabId === null"
                 @click="r.scope !== null && r.tabId !== null && emit('go', r.scope, r.tabId)"
               >
@@ -113,29 +113,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   width: min(560px, calc(100% - 2 * var(--space-5)));
   max-height: calc(100% - 2 * var(--space-3));
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-popover);
   overflow: hidden;
-}
-.ws-requests__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-}
-.ws-requests__title {
-  flex: 1;
-  margin: 0;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-requests__close {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
 }
 /* The cards are bordered, rounded boxes: apart from each other and from the panel's edges. */
 .ws-requests__list {
@@ -158,7 +136,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-sm);
 }
 </style>

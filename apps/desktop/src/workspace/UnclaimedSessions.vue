@@ -67,7 +67,7 @@ function statusText(row: UnclaimedRow): string {
             <button
               v-if="row.openIn"
               type="button"
-              class="btn btn--ghost btn--sm ws-unclaimed__btn ws-unclaimed__open"
+              class="btn ws-btn--secondary ws-btn--sm ws-unclaimed__btn ws-unclaimed__open"
               :aria-describedby="cwdId(row)"
               @click="emit('open', row.info.id)"
             >
@@ -75,7 +75,7 @@ function statusText(row: UnclaimedRow): string {
             </button>
             <button
               type="button"
-              class="btn btn--ghost btn--sm ws-unclaimed__btn ws-unclaimed__close"
+              class="btn ws-btn--secondary ws-btn--sm ws-unclaimed__btn ws-unclaimed__close"
               :aria-describedby="cwdId(row)"
               @click="emit('close', row.info.id)"
             >
@@ -84,7 +84,7 @@ function statusText(row: UnclaimedRow): string {
           </span>
         </li>
       </ul>
-      <button type="button" class="btn btn--ghost btn--sm ws-unclaimed__btn ws-unclaimed__close-all" @click="emit('close-all')">
+      <button type="button" class="btn ws-btn--danger ws-btn--sm ws-unclaimed__btn ws-unclaimed__close-all" @click="emit('close-all')">
         {{ tw("unclaimed.closeAll") }}
       </button>
     </div>
@@ -96,14 +96,14 @@ function statusText(row: UnclaimedRow): string {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-row);
+  background: var(--ws-panel);
 }
 .ws-unclaimed__toggle {
   width: 100%;
   justify-content: flex-start;
-  color: var(--color-text);
+  color: var(--ws-text);
   border-radius: var(--radius-sm);
   text-align: left;
 }
@@ -145,13 +145,13 @@ function statusText(row: UnclaimedRow): string {
   text-align: left;
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
-  color: var(--color-text);
+  color: var(--ws-text);
 }
 .ws-unclaimed__meta {
   display: flex;
   gap: var(--space-2);
   font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
 }
 .ws-unclaimed__actions {
   display: flex;

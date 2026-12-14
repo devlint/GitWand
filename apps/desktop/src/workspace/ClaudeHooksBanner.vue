@@ -19,7 +19,7 @@ const planned = computed(() => JSON.stringify(props.status.planned, null, 2));
   <section v-if="done" class="ws-hooks" :aria-label="tw('hooks.setting')">
     <p class="ws-hooks__text" role="status">{{ tw("hooks.restart") }}</p>
     <div class="ws-hooks__actions">
-      <button type="button" class="btn btn--primary ws-hooks__ok" @click="$emit('close')">{{ tw("hooks.ok") }}</button>
+      <button type="button" class="btn ws-btn--primary ws-btn--sm ws-hooks__ok" @click="$emit('close')">{{ tw("hooks.ok") }}</button>
     </div>
   </section>
   <section v-else class="ws-hooks" :aria-label="tw('hooks.setting')">
@@ -31,34 +31,36 @@ const planned = computed(() => JSON.stringify(props.status.planned, null, 2));
     </details>
     <p v-if="error" class="ws-hooks__error" role="alert">{{ error }}</p>
     <div class="ws-hooks__actions">
-      <button type="button" class="btn btn--primary" :disabled="busy" @click="$emit('install')">{{ tw("hooks.install") }}</button>
-      <button type="button" class="btn btn--ghost" @click="$emit('not-now')">{{ tw("hooks.notNow") }}</button>
-      <button type="button" class="btn btn--ghost" @click="$emit('never')">{{ tw("hooks.never") }}</button>
+      <button type="button" class="btn ws-btn--primary ws-btn--sm" :disabled="busy" @click="$emit('install')">{{ tw("hooks.install") }}</button>
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm" @click="$emit('not-now')">{{ tw("hooks.notNow") }}</button>
+      <button type="button" class="btn ws-btn--link ws-btn--sm" @click="$emit('never')">{{ tw("hooks.never") }}</button>
     </div>
   </section>
 </template>
 
 <style scoped>
 .ws-hooks {
+  margin: 0 24px 12px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
-  background: var(--color-bg-secondary);
-  color: var(--color-text);
+  gap: 8px;
+  background: var(--ws-inset);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-frame);
+  color: var(--ws-text);
   font-size: var(--font-size-base);
-  border-bottom: 1px solid var(--color-border);
 }
 .ws-hooks__text {
   margin: 0;
 }
 .ws-hooks__details summary {
   cursor: pointer;
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
 }
 .ws-hooks__path {
   margin: var(--space-2) 0 0;
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-sm);
 }
 .ws-hooks__json {
@@ -66,14 +68,14 @@ const planned = computed(() => JSON.stringify(props.status.planned, null, 2));
   padding: var(--space-3);
   max-height: 200px;
   overflow: auto;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
   font-size: var(--font-size-sm);
 }
 .ws-hooks__error {
   margin: 0;
-  color: var(--color-danger);
+  color: var(--ws-danger-text);
 }
 .ws-hooks__actions {
   display: flex;

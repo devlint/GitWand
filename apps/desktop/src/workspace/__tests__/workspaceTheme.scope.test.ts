@@ -180,6 +180,7 @@ describe("workspaceTheme.css scope", () => {
     ["PrPane.vue", ".ws-pr", ["__head", "__title", "__close"]],
     ["RestorePane.vue", ".ws-restore", ["__head", "__title", "__close"]],
     ["ActivityPanel.vue", ".ws-activity", ["__head", "__heading", "__close"]],
+    ["RequestsPanel.vue", ".ws-requests", ["__head", "__title", "__close"]],
   ];
   it.each(HEAD_OWNERS)("no scoped head rule is left in %s", (file, prefix, heads) => {
     const src = readFileSync(resolve(__dirname, "..", file), "utf8");
