@@ -25,10 +25,12 @@ const rows = computed(() =>
     <p v-if="rows?.kind === 'same'" class="ist__same">{{ tw("integration.where.same", target) }}</p>
     <div v-else-if="rows" class="ist__graph">
       <svg class="ist__lanes" width="30" height="78" viewBox="0 0 30 78" aria-hidden="true">
-        <path class="ist__lane ist__lane--target" d="M7 0 V78" />
-        <path class="ist__lane ist__lane--task" d="M21 0 V39 Q21 52 7 65" />
-        <circle class="ist__node ist__node--task" cx="21" cy="13" r="5" />
-        <circle class="ist__node ist__node--target" cx="7" cy="39" r="5" />
+        <!-- A zero count has no tip: neither its node nor its segment above the base is drawn. -->
+        <path v-if="behind > 0" class="ist__lane ist__lane--target" d="M7 0 V65" />
+        <path class="ist__lane ist__lane--target ist__lane--history" d="M7 65 V78" />
+        <path v-if="ahead > 0" class="ist__lane ist__lane--task" d="M21 0 V39 Q21 52 7 65" />
+        <circle v-if="ahead > 0" class="ist__node ist__node--task" cx="21" cy="13" r="5" />
+        <circle v-if="behind > 0" class="ist__node ist__node--target" cx="7" cy="39" r="5" />
         <circle class="ist__node ist__node--base" cx="7" cy="65" r="5" />
       </svg>
       <ul class="ist__rows">

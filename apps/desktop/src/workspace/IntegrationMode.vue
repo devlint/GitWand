@@ -158,9 +158,13 @@ const standingLine = computed(() => {
  * "Where the branch stands" beside the steps: only from a standing actually read against the
  * plan's target, and not while step 1 says something else (own target, another operation, a merge).
  */
-const whereShown = computed(() => {
+/** Step 1 can say where the task stands against the plan's target (no own target, no operation, no merge). */
+const standingShown = computed(() => !!(snapshot.value?.plan && !snapshot.value.ownTarget && !otherOp.value && !merging.value));
+const whereShown = computed(() => standingShown.value && !!snapshot.value?.standing);
+/** Its props, read once whereShown holds (the template needs no narrowing). */
+const where = computed(() => {
   const s = snapshot.value;
-  return !!(s?.plan && s.standing && !s.ownTarget && !otherOp.value && !merging.value);
+  return whereShown.value && s?.plan && s.standing ? { target: s.plan.ref, ahead: s.standing.ahead, behind: s.standing.behind } : null;
 });
 
 const predictionLine = computed(() => {
@@ -470,7 +474,7 @@ defineExpose({
             <div class="im__step-head">
               <!-- No plan (no target yet, or none): the step's sentence stands alone. -->
               <h2 v-if="snapshot?.plan" id="im-step1" class="im__title">{{ tw("integration.step1", snapshot.plan.ref) }}<span v-if="steps[0] === 'done'" class="im__sr">{{ tw("integration.stepDone") }}</span></h2>
-              <span v-if="snapshot?.plan && !snapshot.ownTarget && !otherOp && !merging" class="im__value">{{ standingLine }}</span>
+              <span v-if="standingShown" class="im__value">{{ standingLine }}</span>
             </div>
             <div class="im__step-body">
               <p v-if="state.error.value" class="im__alert" role="alert">{{ state.error.value }}</p>
@@ -581,13 +585,7 @@ defineExpose({
           @retry="onRetry"
         />
       </div>
-      <IntegrationStanding
-        v-if="whereShown && snapshot?.plan && snapshot.standing"
-        :branch="branch"
-        :target="snapshot.plan.ref"
-        :ahead="snapshot.standing.ahead"
-        :behind="snapshot.standing.behind"
-      />
+      <IntegrationStanding v-if="where" :branch="branch" v-bind="where" />
     </div>
   </div>
 </template>

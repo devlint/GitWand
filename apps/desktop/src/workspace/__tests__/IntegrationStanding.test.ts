@@ -44,7 +44,7 @@ describe("IntegrationStanding", () => {
     ]);
     const svg = host.querySelector("svg.ist__lanes")!;
     expect(svg.getAttribute("aria-hidden")).toBe("true");
-    expect(svg.querySelectorAll(".ist__lane")).toHaveLength(2);
+    expect(svg.querySelectorAll(".ist__lane")).toHaveLength(3);
     expect(svg.querySelectorAll(".ist__node")).toHaveLength(3);
     expect(host.querySelector(".ist__same")).toBeNull();
   });
@@ -55,7 +55,33 @@ describe("IntegrationStanding", () => {
     expect(rowTexts()[1]).toBe(`origin/main ${tw("integration.where.behindOne", 1)}`);
   });
 
-  it("same commit", async () => {
+  it("0 ahead: no task tip, no task lane; the target and the base drawn", async () => {
+    await mount({ branch: "feat", target: "origin/main", ahead: 0, behind: 7 });
+    const svg = host.querySelector("svg.ist__lanes")!;
+    expect(svg.querySelector(".ist__node--task")).toBeNull();
+    expect(svg.querySelector(".ist__lane--task")).toBeNull();
+    expect(svg.querySelector(".ist__node--target")).not.toBeNull();
+    expect(svg.querySelector(".ist__lane--target:not(.ist__lane--history)")).not.toBeNull();
+    expect(svg.querySelector(".ist__node--base")).not.toBeNull();
+    expect(rowTexts()).toHaveLength(3);
+  });
+
+  it("0 behind: no target tip, no target segment above the base; the task and the base drawn", async () => {
+    await mount({ branch: "feat", target: "origin/main", ahead: 5, behind: 0 });
+    const svg = host.querySelector("svg.ist__lanes")!;
+    expect(svg.querySelector(".ist__node--target")).toBeNull();
+    expect(svg.querySelector(".ist__lane--target:not(.ist__lane--history)")).toBeNull();
+    expect(svg.querySelector(".ist__node--task")).not.toBeNull();
+    expect(svg.querySelector(".ist__lane--task")).not.toBeNull();
+    expect(svg.querySelector(".ist__node--base")).not.toBeNull();
+    expect(rowTexts()).toEqual([
+      `feat ${twCount(5, "integration.where.aheadOne", "integration.where.aheadOther")}`,
+      `origin/main ${twCount(0, "integration.where.behindOne", "integration.where.behindOther")}`,
+      tw("integration.where.base"),
+    ]);
+  });
+
+    it("same commit", async () => {
     await mount({ branch: "feat", target: "origin/main", ahead: 0, behind: 0 });
     expect(host.querySelector(".ist__same")!.textContent).toBe(tw("integration.where.same", "origin/main"));
     expect(host.querySelector("svg")).toBeNull();
@@ -95,7 +121,10 @@ describe("IntegrationStanding styles", () => {
 
   it("uses no classic --color- token, no pill, no transition or animation", () => {
     expect(css).not.toContain("--color-");
-    expect(css).not.toMatch(/border-radius:\s*(999|9999|50%)/);
+    for (const [, v] of css.matchAll(/border-radius:\s*([^;}]+)/g)) {
+      expect(v).not.toMatch(/%/);
+      for (const [, px] of v.matchAll(/(\d+(?:\.\d+)?)px/g)) expect(Number(px)).toBeLessThan(20);
+    }
     expect(css).not.toMatch(/transition|animation/);
   });
 });
