@@ -4,7 +4,7 @@
  * selected task's Session mode in the centre, and the dialogs around them.
  * Mounted by `WorkspaceShell.vue`, which only guards its start.
  */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import GitWandIllustration from "../components/GitWandIllustration.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
@@ -624,6 +624,33 @@ const permAnswers = perm.answers;
 const tabRequests = perm.tabRequests;
 const panelRequests = perm.panelRequests;
 const showRequests = perm.open;
+/** Each shown card's height state, by request id (it reports it with `shape`). */
+const cardShapes = reactive(new Map<string, string>());
+function onCardShape(r: PendingRequest, shape: { expanded: boolean; denying: boolean }) {
+  cardShapes.set(r.requestId, `${shape.expanded ? "e" : ""}${shape.denying ? "d" : ""}`);
+}
+// A card gone takes its entry along.
+watch(tabRequests, (rs) => {
+  for (const id of [...cardShapes.keys()]) if (!rs.some((r) => r.requestId === id)) cardShapes.delete(id);
+});
+/**
+ * What reflows the cards' list: a card expanding or opening its reason field.
+ * A card coming or going is not in it: `position` re-arms the cards it moves.
+ */
+const cardsShapeKey = computed(() =>
+  tabRequests.value
+    .filter((r) => cardShapes.get(r.requestId))
+    .map((r) => `${r.requestId}:${cardShapes.get(r.requestId)}`)
+    .join("|"),
+);
+/**
+ * The frame also reflows when the active tab changes (each card's tab line and
+ * Go to tab come and go): every card in it re-arms Allow then.
+ */
+const frameLayoutKey = computed(() => {
+  const path = selectedPath.value;
+  return `${path === null ? "" : sessions.activeTabId(path)}#${cardsShapeKey.value}`;
+});
 onBeforeUnmount(() => {
   permissions.stop();
   perm.stop();
@@ -1849,10 +1876,12 @@ async function backToClassic() {
             :position="i"
             :agent-name="agentNameOf(r)"
             :agent="agentOfRequest(r)"
+            :layout="cardsShapeKey"
             :tab-label="sessionShown ? undefined : tabLabelOf(r)"
             :busy="permAnswers.busy.value.has(r.requestId)"
             :stale="permAnswers.stale.value.has(r.requestId)"
             @answer="(decision, reason) => void perm.send(r, decision, reason)"
+            @shape="(shape) => onCardShape(r, shape)"
           />
         </div>
         <TaskLauncher v-if="sessionShown && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
@@ -1885,10 +1914,12 @@ async function backToClassic() {
               :position="i"
               :agent-name="agentNameOf(r)"
               :agent="agentOfRequest(r)"
+              :layout="frameLayoutKey"
               :tab-label="fromHiddenTab(r) ? tabLabelOf(r) : undefined"
               :busy="permAnswers.busy.value.has(r.requestId)"
               :stale="permAnswers.stale.value.has(r.requestId)"
               @answer="(decision, reason) => void perm.send(r, decision, reason)"
+              @shape="(shape) => onCardShape(r, shape)"
             >
               <template v-if="fromHiddenTab(r)" #header>
                 <button

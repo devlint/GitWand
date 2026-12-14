@@ -292,6 +292,42 @@ describe("PermissionCard", () => {
     const { host } = render({ request: request({ detail: "@@ -1 +1 @@" }) });
     expect(host.querySelector("pre")?.textContent).toContain("@@ -1 +1 @@");
   });
+  it("a layout change around the card ignores Allow for the first moment again", async () => {
+    const { host, answers, state } = ready({ request: request(), layout: "a" });
+    state.layout = "b";
+    await nextTick();
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([]);
+    vi.advanceTimersByTime(ALLOW_ARM_MS);
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([["allow"]]);
+  });
+
+  it("reports its shape when it expands or opens the reason field", async () => {
+    const text = Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n");
+    const shapes: unknown[] = [];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp({
+      render: () =>
+        h(PermissionCard, {
+          agentName: "Claude Code",
+          request: request({ text }),
+          onShape: (sh: unknown) => shapes.push(sh),
+        } as never),
+    });
+    app.mount(host);
+    mounted.push({ unmount: () => (app.unmount(), host.remove()), host });
+    button(host, tw("perm.moreLinesOther", 3))!.click();
+    await nextTick();
+    button(host, tw("perm.deny"))!.click();
+    await nextTick();
+    expect(shapes).toEqual([
+      { expanded: true, denying: false },
+      { expanded: true, denying: true },
+    ]);
+  });
+
   describe("the warm card (visual language)", () => {
     it("the agent's icon tile when the agent is known", () => {
       const { host } = render({ request: request(), agent: "claude" });

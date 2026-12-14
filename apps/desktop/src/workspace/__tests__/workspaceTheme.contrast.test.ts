@@ -100,6 +100,10 @@ const SLICE4: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-perm-title", "--ws-perm-bg", TEXT], ["--ws-text", "--ws-perm-bg", TEXT],
   ["--ws-text-muted", "--ws-perm-bg", TEXT], ["--ws-danger-text", "--ws-perm-bg", TEXT],
   ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-perm-bg"],
+  // The permission card's toggle (link), plain Deny on hover, and Confirm.
+  ["--ws-link", "--ws-perm-bg", TEXT],
+  ["--ws-danger-text", "--ws-hover", TEXT, "--ws-perm-bg"],
+  ["--ws-danger-text", "--ws-danger-bg", TEXT, "--ws-perm-bg"],
 ];
 const AGENT_LINES = ["--ws-agent-claude", "--ws-agent-codex", "--ws-agent-opencode", "--ws-agent-antigravity", "--ws-agent-shell"];
 for (const v of AGENT_LINES) SLICE4.push([v, "--ws-inset", GRAPHIC], [v, "--ws-panel", GRAPHIC]);

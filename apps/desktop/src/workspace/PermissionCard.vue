@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * One permission request an agent holds open (Claude Code's PermissionRequest
- * hook): the tool, its summary, Allow and Deny. Shown above the terminal of
- * the tab that asked, and in the Requests panel.
+ * hook): the tool, its summary, Deny and Allow. Shown in Session inside the
+ * terminal frame (every tab's cards of the selected task, under the tabs), in
+ * Files and Integration above the content, and in the Requests panel.
  *
  * Never takes the focus on its own and has no keyboard shortcut: an Allow is
  * always an explicit click (or Enter/Space on the button the user tabbed to).
@@ -32,12 +33,24 @@ const props = defineProps<{
   stale?: boolean;
   /** Its place in the list it is shown in: a change re-arms the Allow guard. */
   position?: number;
-  /** The title of the terminal tab that asked, when the card is shown away from it (Files mode). */
+  /**
+   * Any value that changes when the list around the card reflows (the active
+   * tab, a card above expanding): a change re-arms the Allow guard.
+   */
+  layout?: unknown;
+  /**
+   * The title of the terminal tab that asked, when the card is shown away from
+   * it: in Files and Integration, and in Session's frame for a tab not on screen.
+   */
   tabLabel?: string;
   /** The agent of the tab that asked: its icon tile. Absent or null: the shield. */
   agent?: AgentType | null;
 }>();
-const emit = defineEmits<{ answer: [decision: "allow" | "deny", reason?: string] }>();
+const emit = defineEmits<{
+  answer: [decision: "allow" | "deny", reason?: string];
+  /** Its height changed (summary expanded or collapsed, reason field opened or closed). */
+  shape: [shape: { expanded: boolean; denying: boolean }];
+}>();
 
 const summary = computed(() => props.request.summary);
 // Display only: hidden characters (bidi overrides, controls) made visible.
@@ -74,10 +87,13 @@ function arm() {
 }
 arm();
 watch(() => props.position, arm);
+watch(() => props.layout, arm);
 // Expanding moves Allow down: the guard runs again.
 watch(expanded, (open) => {
   if (open) arm();
 });
+// The list it sits in moves the cards under it: the parent hears of it.
+watch([expanded, denying], ([e, d]) => emit("shape", { expanded: e, denying: d }));
 onBeforeUnmount(() => {
   if (armTimer !== null) clearTimeout(armTimer);
 });

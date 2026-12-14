@@ -25,9 +25,10 @@ vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).
 vi.mock("../workspaceMenu", async (importOriginal) =>
   (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
 );
-vi.mock("../../utils/backend-agent", async (importOriginal) =>
-  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
-);
+vi.mock("../../utils/backend-agent", async (importOriginal) => ({
+  ...(await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+  agentPermissionAnswer: vi.fn(async () => "answered"),
+}));
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
 import { perm } from "./workspaceShellMocks";
@@ -37,6 +38,8 @@ import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { terminalWrite } from "../../utils/backend";
 import { tw } from "../../utils/workspaceStrings";
 import { strip } from "./cssRules";
+import { agentPermissionAnswer } from "../../utils/backend-agent";
+import { ALLOW_ARM_MS } from "../permissionAnswers";
 
 useShellHarness();
 
@@ -45,8 +48,11 @@ const cards = () => container.querySelectorAll(".ws-perm");
 const buttonIn = (root: ParentNode, text: string) =>
   [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text);
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`).join("\n");
+
 /** X selected, a claude tab then a shell tab (the shell one active); the claude tab asks. */
-async function claudeAsks(opts: { activeAsks?: boolean } = {}) {
+async function claudeAsks(opts: { activeAsks?: boolean; also?: Array<{ id: string; text: string }>; text?: string } = {}) {
   await mountShell();
   useTasks().select(X);
   await settle();
@@ -63,10 +69,22 @@ async function claudeAsks(opts: { activeAsks?: boolean } = {}) {
       requestId: "c".repeat(32),
       sessionId: asker.sessionId,
       toolName: "Bash",
-      summary: { text: "rm -rf build", detail: null, lineCount: null, truncated: false },
+      summary: { text: opts.text ?? "rm -rf build", detail: null, lineCount: null, truncated: false },
       receivedAt: 1,
     },
   });
+  for (const [i, more] of (opts.also ?? []).entries()) {
+    perm.emit!({
+      kind: "added",
+      request: {
+        requestId: more.id,
+        sessionId: asker.sessionId,
+        toolName: "Bash",
+        summary: { text: more.text, detail: null, lineCount: null, truncated: false },
+        receivedAt: 2 + i,
+      },
+    });
+  }
   await settle();
   return { sessions, asker, other };
 }
@@ -140,6 +158,10 @@ describe("WorkspaceBody — permission cards in the terminal frame", () => {
       input.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
     }
     await settle();
+    // Synthetic events reach only the input they are sent to: what proves the
+    // isolation is the structure (the frame is outside every .ws-surface, asserted
+    // in the first case), which keeps the terminal's key handlers off the card.
+    expect(card.closest(".ws-surface")).toBeNull();
     expect(terminalWrite).not.toHaveBeenCalled();
     expect(sessions.activeTabId(X)).toBe(other.id);
   });
@@ -152,6 +174,40 @@ describe("WorkspaceBody — permission cards in the terminal frame", () => {
     await choose("session");
     expect(cards()).toHaveLength(1);
     expect(container.querySelectorAll(".ws-frame-perms .ws-perm")).toHaveLength(1);
+  });
+
+  it("switching the active tab re-arms Allow on every card in the frame", async () => {
+    const second = "d".repeat(32);
+    const { sessions, asker } = await claudeAsks({ also: [{ id: second, text: "ls" }] });
+    await sleep(ALLOW_ARM_MS + 20);
+    const allows = () =>
+      [...container.querySelectorAll(".ws-frame-perms .ws-perm")].map((c) => buttonIn(c, tw("perm.allow"))!);
+    expect(allows()).toHaveLength(2);
+    sessions.setActive(X, asker.id);
+    await settle();
+    for (const b of allows()) b.click();
+    await settle();
+    expect(agentPermissionAnswer).not.toHaveBeenCalled();
+    await sleep(ALLOW_ARM_MS + 20);
+    allows()[1].click();
+    await settle();
+    expect(agentPermissionAnswer).toHaveBeenCalledWith(second, "allow", undefined);
+  });
+
+  it("expanding the top card re-arms Allow on the card below", async () => {
+    const second = "e".repeat(32);
+    await claudeAsks({ text: lines(9), also: [{ id: second, text: "ls" }] });
+    await sleep(ALLOW_ARM_MS + 20);
+    const [top, below] = [...container.querySelectorAll(".ws-frame-perms .ws-perm")];
+    buttonIn(top, tw("perm.moreLinesOther", 3))!.click();
+    await settle();
+    buttonIn(below, tw("perm.allow"))!.click();
+    await settle();
+    expect(agentPermissionAnswer).not.toHaveBeenCalled();
+    await sleep(ALLOW_ARM_MS + 20);
+    buttonIn(below, tw("perm.allow"))!.click();
+    await settle();
+    expect(agentPermissionAnswer).toHaveBeenCalledWith(second, "allow", undefined);
   });
 
   describe("source rules", () => {
