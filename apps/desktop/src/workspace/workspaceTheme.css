@@ -262,7 +262,7 @@
  * boxes). They draw the ring inside instead. Never a `.btn` or the filled mode
  * segment: an inset ring would vanish on the filled accent.
  */
-.ws-root .ws-centre :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn):focus-visible,
-.ws-root .ws-tree-pane :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn):focus-visible {
+.ws-root .ws-centre :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn, .tcp__head):focus-visible,
+.ws-root .ws-tree-pane :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn, .tcp__head):focus-visible {
   outline-offset: -2px;
 }
