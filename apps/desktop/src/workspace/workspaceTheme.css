@@ -234,6 +234,15 @@
 .btn.ws-btn--danger:hover:not(:disabled) {
   filter: brightness(1.08);
 }
+/* Plain: a level's text colour with no box (the permission card's Deny). */
+.btn.ws-btn--plain {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.btn.ws-btn--plain:hover:not(:disabled) {
+  background: var(--ws-hover);
+}
 /* After every level: the small size wins the tie on specificity by order. */
 .btn.ws-btn--sm {
   padding: 4px 10px;

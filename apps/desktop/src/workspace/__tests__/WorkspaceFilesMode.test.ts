@@ -337,8 +337,9 @@ describe("WorkspaceShell — Session | Files modes", () => {
       },
     });
     await settle();
-    // Session mode: the card is above the tab that asked, which is not the one on screen.
-    expect(container.querySelectorAll(".ws-perm")).toHaveLength(0);
+    // Session mode: the card is in the terminal frame, though the tab that asked is not on screen.
+    expect(container.querySelectorAll(".ws-frame-perms .ws-perm")).toHaveLength(1);
+    expect(container.querySelector(".ws-perms")).toBeNull();
     await choose("files");
     expect(container.querySelectorAll(".ws-perm")).toHaveLength(1);
     // Another task's request does not show here.

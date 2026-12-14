@@ -586,6 +586,16 @@ const permissions = startPermissionRequests({
 function agentNameOf(r: PendingRequest): string {
   return agentNameOfTab(r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId));
 }
+/** The agent of the tab that asked (its tile on the card); null for a shell tab or a tab gone. */
+function agentOfRequest(r: PendingRequest) {
+  return tabAgent(r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId));
+}
+/** In Session the cards sit in the terminal frame; elsewhere (or before a first tab) above the content. */
+const permsInFrame = computed(() => sessionShown.value && selectedHasTabs.value);
+/** A card in the frame from a tab that is not on screen: it names its tab and offers Go to tab. */
+function fromHiddenTab(r: PendingRequest): boolean {
+  return r.scope !== null && r.tabId !== null && r.tabId !== sessions.activeTabId(r.scope);
+}
 /** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
 function tabLabelOf(r: PendingRequest): string | undefined {
   return r.scope === null || r.tabId === null ? undefined : uniqueTabTitle(tabsOf(r.scope), r.tabId, (title, n) => tw("tabTitleNth", title, n)) || undefined;
@@ -595,8 +605,9 @@ const perm = usePermissionUi({
   groups: () => groups.value,
   selectedRepo: () => selected.value?.repoPath ?? null,
   shownTab: () => (hooksTab.value ? { path: hooksTab.value.path, tabId: hooksTab.value.tab.id } : null),
-  // Files and Integration show no terminal tab: every request of the task keeps its card.
-  wholeTask: () => (selectedMode.value !== "session" ? selectedPath.value : null),
+  // Files and Integration show no terminal tab, and Session's frame shows every
+  // tab's cards: every request of the task keeps its card.
+  wholeTask: () => (selectedMode.value !== "session" || selectedHasTabs.value ? selectedPath.value : null),
   agentName: agentNameOf,
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   activate(scope, tabId) {
@@ -1829,13 +1840,15 @@ async function backToClassic() {
           @not-now="afterHooksChoice(hooksConsent.notNow)"
           @never="afterHooksChoice(hooksConsent.never)"
         />
-        <div v-if="tabRequests.length > 0" class="ws-perms">
+        <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
+        <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
           <PermissionCard
             v-for="(r, i) in tabRequests"
             :key="r.requestId"
             :request="r"
             :position="i"
             :agent-name="agentNameOf(r)"
+            :agent="agentOfRequest(r)"
             :tab-label="sessionShown ? undefined : tabLabelOf(r)"
             :busy="permAnswers.busy.value.has(r.requestId)"
             :stale="permAnswers.stale.value.has(r.requestId)"
@@ -1843,7 +1856,11 @@ async function backToClassic() {
           />
         </div>
         <TaskLauncher v-if="sessionShown && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
-        <div v-show="selectedHasTabs && sessionShown" class="ws-centre__main ws-surfaces" :class="{ 'ws-surfaces--bar': selectedChips }">
+        <div
+          v-show="selectedHasTabs && sessionShown"
+          class="ws-centre__main ws-surfaces"
+          :class="{ 'ws-surfaces--bar': selectedChips, 'ws-surfaces--perms': permsInFrame && tabRequests.length > 0 }"
+        >
           <TerminalSurface
             v-for="path in surfacePaths"
             v-show="path === selectedPath"
@@ -1858,6 +1875,32 @@ async function backToClassic() {
             keep-focus
             @launch-error="reportLaunchError"
           />
+          <!-- A direct child of .ws-surfaces (CSS order puts it under the tabs), outside every
+               TerminalSurface: a key typed in a card never reaches the terminal. -->
+          <div v-if="permsInFrame && tabRequests.length > 0" class="ws-frame-perms">
+            <PermissionCard
+              v-for="(r, i) in tabRequests"
+              :key="r.requestId"
+              :request="r"
+              :position="i"
+              :agent-name="agentNameOf(r)"
+              :agent="agentOfRequest(r)"
+              :tab-label="fromHiddenTab(r) ? tabLabelOf(r) : undefined"
+              :busy="permAnswers.busy.value.has(r.requestId)"
+              :stale="permAnswers.stale.value.has(r.requestId)"
+              @answer="(decision, reason) => void perm.send(r, decision, reason)"
+            >
+              <template v-if="fromHiddenTab(r)" #header>
+                <button
+                  type="button"
+                  class="btn ws-btn--secondary ws-btn--sm ws-frame-perms__go"
+                  @click="r.scope !== null && r.tabId !== null && perm.goTo(r.scope, r.tabId)"
+                >
+                  {{ tw("perm.goToTab") }}
+                </button>
+              </template>
+            </PermissionCard>
+          </div>
           <SessionStatusBar v-if="selectedChips" :chips="selectedChips" @restore="showRestoreView" />
         </div>
         <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
@@ -2103,8 +2146,16 @@ async function backToClassic() {
 /* The terminal keeps at least half the height under a stack of cards. */
 .ws-perms {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 20px 0;
   max-height: 50%;
   overflow-y: auto;
+}
+/* Go to tab, at the head of a frame card from a tab not on screen. */
+.ws-frame-perms__go {
+  align-self: flex-start;
 }
 .ws-error {
   display: flex;

@@ -246,7 +246,8 @@ describe("WorkspaceShell — Integration mode", () => {
       },
     });
     await settle();
-    expect(container.querySelectorAll(".ws-perm")).toHaveLength(0);
+    // Session: in the terminal frame (every tab's cards show there).
+    expect(container.querySelectorAll(".ws-frame-perms .ws-perm")).toHaveLength(1);
     await choose("integration");
     expect(container.querySelectorAll(".ws-perm")).toHaveLength(1);
     // Integration shows no tab: the card says which one asked.
