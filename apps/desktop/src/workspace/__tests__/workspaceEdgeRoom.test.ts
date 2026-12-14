@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ruleBodies, strip } from "./cssRules";
+import { balancedParens, ruleBodies, splitSelectorList, strip } from "./cssRules";
 
 const WS = resolve(__dirname, "..");
 const style = (file: string) => {
@@ -26,9 +26,17 @@ const theme = strip(readFileSync(resolve(WS, "workspaceTheme.css"), "utf8"));
 const terminal = strip(readFileSync(resolve(WS, "workspaceTerminal.css"), "utf8"));
 
 const PANE_HEAD = "var(--space-3) var(--space-3) var(--space-3) var(--space-5)";
-/** Every length a padding shorthand gives, in px (`var(--space-3)` is 6 px, `--space-5` 10 px). */
-const SPACE: Record<string, number> = { "var(--space-3)": 6, "var(--space-4)": 8, "var(--space-5)": 10, "var(--ws-frame-gap)": 8 };
-const px = (v: string) => (v in SPACE ? SPACE[v] : parseFloat(v));
+/** A token's px value, read where it is defined: main.css for `--space-*`, workspaceTheme.css for `--ws-frame-gap`. */
+const mainCss = strip(readFileSync(resolve(WS, "../assets/main.css"), "utf8"));
+const token = (name: string) => {
+  const m = new RegExp(`${name}:\\s*(\\d+)px`).exec(name.startsWith("--ws-") ? theme : mainCss);
+  if (!m) throw new Error(`${name} not found`);
+  return Number(m[1]);
+};
+const px = (v: string) => {
+  const m = /^var\((--[\w-]+)\)$/.exec(v);
+  return m ? token(m[1]) : parseFloat(v);
+};
 
 describe("workspace edge room", () => {
   it("this slice's controls keep 4 px from the panel edge", () => {
@@ -39,9 +47,8 @@ describe("workspace edge room", () => {
     for (const [file, cls] of [["GitTreePane.vue", ".ws-tree__head"], ["PrPane.vue", ".ws-pr__head"], ["RestorePane.vue", ".ws-restore__head"]]) {
       expect(decl(style(file), cls, "padding"), file).toBe(PANE_HEAD);
     }
-    // --space-3 is 6 px, --space-5 10 px: every side of a pane head clears 4 px.
-    expect(SPACE["var(--space-3)"]).toBeGreaterThanOrEqual(4);
-    expect(SPACE["var(--space-5)"]).toBeGreaterThanOrEqual(4);
+    // Every side of a pane head clears 4 px, by the tokens' real values.
+    for (const side of PANE_HEAD.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
   });
 
   it("the permission cards in the frame sit inside the frame's inset, with 4 px or more on every side", () => {
@@ -52,12 +59,20 @@ describe("workspace edge room", () => {
   });
 
   it("full-width rows get an inset ring", () => {
-    const m = /\.ws-root \.ws-centre :is\(([^)]+)\):focus-visible,\s*\.ws-root \.ws-tree-pane :is\(([^)]+)\):focus-visible\s*\{([^}]*)\}/.exec(theme);
-    expect(m, "the inset-ring rule exists in workspaceTheme.css").not.toBeNull();
-    const [, centre, tree, declarations] = m!;
-    expect(centre).toBe(tree);
-    expect(declarations.replace(/\s+/g, " ").trim()).toBe("outline-offset: -2px;");
-    const list = centre.split(",").map((s) => s.trim());
+    const rules = [...theme.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /:is\(/.test(m[1]) && /:focus-visible/.test(m[1]));
+    expect(rules, "the inset-ring rule exists in workspaceTheme.css").toHaveLength(1);
+    const heads = splitSelectorList(rules[0][1].trim());
+    expect(heads).toHaveLength(2);
+    const lists = heads.map((h) => {
+      expect(h).toMatch(/^\.ws-root \.ws-(centre|tree-pane) :is\(/);
+      const open = h.indexOf(":is(") + 3;
+      expect(h.slice(open + balancedParens(h, open).length + 2)).toBe(":focus-visible");
+      return balancedParens(h, open);
+    });
+    expect(heads.map((h) => h.split(" :is")[0])).toEqual([".ws-root .ws-centre", ".ws-root .ws-tree-pane"]);
+    expect(lists[0]).toBe(lists[1]);
+    expect(rules[0][2].replace(/\s+/g, " ").trim()).toBe("outline-offset: -2px;");
+    const list = splitSelectorList(lists[0]);
     // Full-width rows of embedded components: the pane's own focus targets, the editor's tab row and segmented switches.
     expect(list).toEqual([".ws-tree", ".ws-tree__layer", ".fe__tab", ".fe__seg-btn", ".fm__seg-btn", ".tcp__head"]);
     // Never a button level (the filled accent would swallow an inset ring) nor the filled mode segment.

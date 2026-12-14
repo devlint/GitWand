@@ -3,17 +3,35 @@
 /** The source without its comments. */
 export const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
 
-/** A selector list split at its top-level commas: the ones inside `:is(…)` / `:not(…)` stay. */
+/**
+ * A selector list split at its top-level commas: the ones inside `(…)` (`:is`,
+ * `:not`), `[…]` or a quoted string stay. Depth never goes below 0.
+ */
 export function splitSelectorList(list: string): string[] {
   const out: string[] = [];
-  let depth = 0, from = 0;
+  let depth = 0, from = 0, quote = "";
   for (let i = 0; i < list.length; i++) {
-    if (list[i] === "(") depth++;
-    else if (list[i] === ")") depth--;
-    else if (list[i] === "," && depth === 0) { out.push(list.slice(from, i)); from = i + 1; }
+    const c = list[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
+    else if (c === "," && depth === 0) { out.push(list.slice(from, i)); from = i + 1; }
   }
   out.push(list.slice(from));
   return out.map((x) => x.trim()).filter(Boolean);
+}
+
+/** The text between the parenthesis that opens at `open` and its balanced close. */
+export function balancedParens(s: string, open: number): string {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === "(") depth++;
+    else if (s[i] === ")" && --depth === 0) return s.slice(open + 1, i);
+  }
+  throw new Error("unbalanced parenthesis");
 }
 
 /** Selectors of every rule, `@media` bodies included. */
