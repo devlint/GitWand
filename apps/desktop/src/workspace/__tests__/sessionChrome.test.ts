@@ -58,6 +58,30 @@ describe("headerAgent", () => {
     // A stale summary pointing at a dead tab does not bring it back.
     expect(headerAgent(tabs, 3, { live: 0, unread: false, agents: [], status: null, since: null, tabId: 2 })).toBeNull();
   });
+  it("an active shell tab's sticky agentSeen never names the tile: the live agent tab does", () => {
+    const tabs = [
+      tab({ id: 1, type: "shell", agentSeen: "claude", status: "working", statusSince: 1 }),
+      tab({ id: 2, type: "codex", status: "blocked", statusSince: 2 }),
+    ];
+    const summary = summarizeSessions(tabs);
+    expect(headerAgent(tabs, 1, summary)).toBe("codex");
+    // Every tile agent is named in the subtitle (the summary's agents).
+    expect(summary.agents).toContain("codex");
+    expect(summary.agents).not.toContain("claude");
+  });
+  it("a shell tab with agentSeen deciding and no agent tab: no tile", () => {
+    const tabs = [tab({ id: 1, type: "shell", agentSeen: "claude", status: "blocked", statusSince: 1 })];
+    const summary = summarizeSessions(tabs);
+    expect(summary.tabId).toBe(1);
+    expect(headerAgent(tabs, 1, summary)).toBeNull();
+    expect(headerAgent(tabs, null, summary)).toBeNull();
+  });
+  it("an agent tab is named by its type, as the subtitle names it", () => {
+    const tabs = [tab({ id: 1, type: "codex", agentSeen: "claude" })];
+    const summary = summarizeSessions(tabs);
+    expect(headerAgent(tabs, 1, summary)).toBe("codex");
+    expect(summary.agents).toEqual(["codex"]);
+  });
   it("no agent at all: null", () => {
     const tabs = [tab({ id: 1, type: "shell" })];
     expect(headerAgent(tabs, 1, summarizeSessions(tabs))).toBeNull();

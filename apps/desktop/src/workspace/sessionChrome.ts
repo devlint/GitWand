@@ -9,18 +9,28 @@ export function tabAgent(tab: Pick<TerminalTab, "type" | "agentSeen"> | null | u
   return tab.type === "shell" || tab.type === "setup" ? null : tab.type;
 }
 
+/** A live agent-type tab's type (the agent it was opened as); null for shell / setup or an exited tab. */
+function liveAgentType(tab: TerminalTab | undefined): AgentType | null {
+  return tab?.alive && tab.type !== "shell" && tab.type !== "setup" ? tab.type : null;
+}
+
 /**
- * The header's agent: the active tab's (alive) agent; else the summary's deciding
- * tab's (summary.tabId); else the summary's first live agent; else null.
+ * The header's agent: the active tab's, when it is a live agent-type tab; else
+ * the summary's deciding tab's (summary.tabId), on the same terms; else the
+ * summary's first live agent; else null.
+ *
+ * Only an agent-type tab counts, by its type, never a shell tab's sticky
+ * `agentSeen`: the subtitle (`summarizeSessions`) names the live agent-type
+ * tabs only, so every agent the tile shows is also named in the subtitle.
  * Only a live tab counts: a task whose agents have all exited shows no tile.
+ * (The status bar's chip describes the active tab itself and keeps `tabAgent`.)
  */
 export function headerAgent(tabs: readonly TerminalTab[], activeId: number | null, summary: SessionSummary): AgentType | null {
   const active = activeId === null ? undefined : tabs.find((t) => t.id === activeId);
-  const fromActive = active?.alive ? tabAgent(active) : null;
+  const fromActive = liveAgentType(active);
   if (fromActive) return fromActive;
   const deciding = summary.tabId === null ? undefined : tabs.find((t) => t.id === summary.tabId);
-  const fromDeciding = deciding?.alive ? tabAgent(deciding) : null;
-  return fromDeciding ?? summary.agents[0] ?? null;
+  return liveAgentType(deciding) ?? summary.agents[0] ?? null;
 }
 
 /** `var(--ws-agent-<agent>)`, or `var(--ws-agent-shell)` for null. */
