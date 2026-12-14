@@ -295,10 +295,11 @@
  * slice's controls have it. These do not: the pane's own focus targets (the Git
  * Tree root and its diff layer fill the pane) and full-width rows of embedded
  * components (the editor's tab row and segmented switches sit in clipping
- * boxes). They draw the ring inside instead. Never a `.btn` or the filled mode
+ * boxes, the commit area's file rows start at its scrolling list's edge).
+ * They draw the ring inside instead. Never a `.btn` or the filled mode
  * segment: an inset ring would vanish on the filled accent.
  */
-.ws-root .ws-centre :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn, .tcp__head):focus-visible,
-.ws-root .ws-tree-pane :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn, .tcp__head):focus-visible {
+.ws-root .ws-centre :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn, .tcp__head, .tcp__open):focus-visible,
+.ws-root .ws-tree-pane :is(.ws-tree, .ws-tree__layer, .fe__tab, .fe__seg-btn, .fm__seg-btn, .tcp__head, .tcp__open):focus-visible {
   outline-offset: -2px;
 }

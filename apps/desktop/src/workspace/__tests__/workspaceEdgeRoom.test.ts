@@ -73,8 +73,9 @@ describe("workspace edge room", () => {
     expect(lists[0]).toBe(lists[1]);
     expect(rules[0][2].replace(/\s+/g, " ").trim()).toBe("outline-offset: -2px;");
     const list = splitSelectorList(lists[0]);
-    // Full-width rows of embedded components: the pane's own focus targets, the editor's tab row and segmented switches.
-    expect(list).toEqual([".ws-tree", ".ws-tree__layer", ".fe__tab", ".fe__seg-btn", ".fm__seg-btn", ".tcp__head"]);
+    // Full-width rows of embedded components: the pane's own focus targets, the editor's tab row and segmented switches,
+    // the commit area's head and its file rows (cut on the left by `.tcp__lists`, a scroll container).
+    expect(list).toEqual([".ws-tree", ".ws-tree__layer", ".fe__tab", ".fe__seg-btn", ".fm__seg-btn", ".tcp__head", ".tcp__open"]);
     // Never a button level (the filled accent would swallow an inset ring) nor the filled mode segment.
     for (const s of list) {
       expect(s).not.toMatch(/^\.btn(?![\w-])/);
