@@ -39,6 +39,7 @@ const dict: Record<WorkspaceKey, string> = {
   crashed: "工作区预览无法启动。",
   closeRepoNamed: "关闭 {0}",
   newTaskIn: "在 {0} 中新建任务",
+  "sidebar.newTask": "新建任务",
   loadingTasks: "正在列出工作树…",
   newTaskName: "任务名称",
   newTaskCreate: "创建任务",

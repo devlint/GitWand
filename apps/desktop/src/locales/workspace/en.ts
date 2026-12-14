@@ -46,6 +46,7 @@ const en = {
   crashed: "The workspace preview could not start.",
   closeRepoNamed: "Close {0}",
   newTaskIn: "New task in {0}",
+  "sidebar.newTask": "New task",
   loadingTasks: "Listing worktrees…",
   newTaskName: "Task name",
   newTaskCreate: "Create task",

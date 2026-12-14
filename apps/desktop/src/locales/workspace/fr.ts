@@ -39,6 +39,7 @@ const dict: Record<WorkspaceKey, string> = {
   crashed: "L'aperçu de l'espace de travail n'a pas pu démarrer.",
   closeRepoNamed: "Fermer {0}",
   newTaskIn: "Nouvelle tâche dans {0}",
+  "sidebar.newTask": "Nouvelle tâche",
   loadingTasks: "Liste des worktrees…",
   newTaskName: "Nom de la tâche",
   newTaskCreate: "Créer la tâche",
