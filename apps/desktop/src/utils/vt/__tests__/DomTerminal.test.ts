@@ -197,17 +197,21 @@ describe("DomTerminal — host ANSI palette (--gw-vt-ansi)", () => {
   const LIGHT =
     "#1d1b2e #b91c1c #166534 #92400e #1d4ed8 #7e22ce #0e7490 #4a4766 #6b6790 #c81e1e #15803d #a16207 #2563eb #9333ea #0369a1 #1d1b2e";
 
+  const opened: DomTerminal[] = [];
+
   function open(ansi?: string) {
     const host = document.createElement("div");
     if (ansi !== undefined) host.style.setProperty("--gw-vt-ansi", ansi);
     document.body.appendChild(host);
     const term = new DomTerminal({});
+    opened.push(term);
     term.open(host);
     const rows = () => [...host.querySelectorAll<HTMLElement>(".gw-vt-row")];
     return { term, host, rows };
   }
 
   afterEach(() => {
+    for (const t of opened.splice(0)) t.dispose();
     document.documentElement.removeAttribute("data-theme");
   });
 
@@ -225,12 +229,13 @@ describe("DomTerminal — host ANSI palette (--gw-vt-ansi)", () => {
 
   it("without it, or with a malformed value, the Tango palette stays", () => {
     const fifteen = LIGHT.split(" ").slice(0, 15).join(" ");
-    for (const ansi of [undefined, fifteen, "red"]) {
+    const nearHex = LIGHT.replace("#b91c1c", "#12345g");
+    const seventeen = LIGHT + " #000000";
+    for (const ansi of [undefined, fifteen, "red", nearHex, seventeen]) {
       const { term, rows } = open(ansi);
       term.write("\x1b[31mR");
       flush();
       expect(rows()[0].innerHTML).toContain("color:#cc0000");
-      term.dispose();
       document.body.innerHTML = "";
     }
   });
@@ -245,6 +250,12 @@ describe("DomTerminal — host ANSI palette (--gw-vt-ansi)", () => {
     await Promise.resolve();
     flush();
     expect(rows()[0].innerHTML).toContain("color:#b91c1c");
+    host.style.removeProperty("--gw-vt-ansi");
+    document.documentElement.setAttribute("data-theme", "dark");
+    await Promise.resolve();
+    flush();
+    expect(rows()[0].innerHTML).toContain("color:#cc0000");
+    expect(rows()[0].innerHTML).not.toContain("#b91c1c");
   });
 
   it("inverse video with the host palette", () => {
