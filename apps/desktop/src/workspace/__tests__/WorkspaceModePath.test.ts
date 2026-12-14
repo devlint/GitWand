@@ -5,7 +5,7 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const changes = vi.hoisted(() => ({ mode: "three" as "three" | "reject" | "empty" | "truncated" }));
+const changes = vi.hoisted(() => ({ mode: "three" as "three" | "two" | "reject" | "empty" | "truncated" }));
 
 vi.mock("../../utils/backend", async (importOriginal) =>
   (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
@@ -29,7 +29,7 @@ vi.mock("../../utils/backend-task-changes", async (importOriginal) =>
         target: { ref: "main", source: "default-branch" },
         mergeBase: "m",
         diffBase: "m",
-        files: changes.mode === "empty" ? [] : [f("a.ts"), f("b.ts"), f("c.ts")],
+        files: changes.mode === "empty" ? [] : changes.mode === "two" ? [f("a.ts"), f("b.ts")] : [f("a.ts"), f("b.ts"), f("c.ts")],
         truncated: changes.mode === "truncated",
         uncommittedOnly: false,
         reason: null,
@@ -84,8 +84,11 @@ describe("WorkspaceBody — mode path", () => {
     await vi.waitFor(() => expect(count()?.textContent).toBe("3"));
     expect(count()!.getAttribute("aria-hidden")).toBe("true");
     expect(container.querySelector(".ws-mode[data-mode=files] .ws-mode__sr")!.textContent).toBe(
-      twCount(3, "mode.filesCountOne", "mode.filesCountOther"),
+      tw("status.sep") + twCount(3, "mode.filesCountOne", "mode.filesCountOther"),
     );
+    // The radio's name (the hidden counter dropped) reads "Files, 3 changed files".
+    const name = [...radio("files").querySelectorAll(".ws-mode__label, .ws-mode__sr")].map((e) => e.textContent).join("");
+    expect(name).toBe(`${tw("modeFiles")}${tw("status.sep")}3 changed files`);
   });
 
   it.each(["reject", "empty", "truncated"] as const)("no counter while unknown, at 0 or truncated (%s)", async (mode) => {
@@ -101,6 +104,28 @@ describe("WorkspaceBody — mode path", () => {
     useTasks().select("/r1");
     await settle();
     expect(count()).toBeNull();
+  });
+
+  it("the count follows the stats while the same task stays selected", async () => {
+    // Only Date is faked, and before the mount: the stats throttle reads the clock it finds there.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await selectX("three");
+      await vi.waitFor(() => expect(count()?.textContent).toBe("3"));
+      const refocus = async () => {
+        vi.setSystemTime(Date.now() + 60_000);
+        window.dispatchEvent(new Event("focus"));
+        await settle();
+      };
+      changes.mode = "two";
+      await refocus();
+      await vi.waitFor(() => expect(count()?.textContent).toBe("2"));
+      changes.mode = "truncated";
+      await refocus();
+      await vi.waitFor(() => expect(count()).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("arrow keys still move between the radios, chevrons skipped", async () => {

@@ -1779,7 +1779,7 @@ async function backToClassic() {
                 :aria-checked="selectedMode === m"
                 :tabindex="selectedMode === m ? 0 : -1"
                 @click="chooseMode(m)"
-              ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
+              ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ tw("status.sep") }}{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
             </template>
           </div>
         </header>
