@@ -308,11 +308,12 @@ const BUDGETS = {
   //   TerminalSurface chunk (+292 B, 65 021 → 65 313, rounds 63 → 64 KB),
   //   main unchanged at 1 048 830 B; measured 5316, raised by the same
   //   authorisation.
+  //   2026-12-14 (v4 visual language, slice 4) 5325 KB — centre header, mode path, workspaceTerminal.css, status bar and restore count chip, permission card in the terminal frame; all in the lazy workspace chunk.
   //
-  // Kept at 5316. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5325. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_316,
+  total_max_kb: 5_325,
 };
 
 if (!safeStatDir(DIST)) {

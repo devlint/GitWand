@@ -91,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Each task's changes on its row.** A row shows the lines its task added and removed against its target (`+N −N`, the same totals as Files mode), and the header shows how many commits the selected task is ahead of the branch Integration would merge into. They come from local git only (no `gh`, no new command), read at most two at a time, at most every 15 s per task, and within 5 s for the task an agent is writing in.
   - **Buttons** come in four levels (primary, secondary, link, danger) instead of grey text.
   - **Not there yet:** the centre (header, tabs, terminal frame, status bar), Files and Integration modes, the tool rail and the dialogs keep their current look until the next parts; the PR and CI state on every row, the model and context in the status bar, Pause / Stop and "written by this session" come later.
+- **The workspace preview's own look, "Git rails" (second part: centre, tabs, terminal and status bar).** The task name now sits in a mono header with the agent's tile, and the modes are shown as a path, with the Files count. Agent tabs join an inset terminal, which is light in the light theme. A status bar under the terminal shows the agent and the task's restore points (click to open them). Permission requests are drawn inside the terminal frame (Deny, then Allow), with "Go to tab" for a request from another tab. The classic interface is unchanged.
 
 ### Changed
 
