@@ -1,0 +1,157 @@
+/*
+ * The shared Files internals in the workspace's language: the editor area's
+ * toolbar (hosted in Files mode's header row), Diff | File and the side
+ * switches, the file tabs, and the All files tree. FileEditorArea and
+ * FileTreePane are shared with the classic interface and stay as they are:
+ * every rule here sits under `.ws-root .ws-files` (Files mode's root), so the
+ * classic Files view, PR review and commit diff are untouched.
+ *
+ * Specificity: these rules are (0,3,0) and up, above the components' scoped
+ * (0,2,0) ones, whatever order the chunks' CSS loads in. A state listed with
+ * its own `:hover` keeps its look under the hover rule.
+ *
+ * Imported by WorkspaceBody.vue only; no animation, no transition.
+ */
+
+/* Toolbar buttons: the secondary small look, written out (they are not `.btn`). */
+.ws-root .ws-files .fe__action-btn {
+  padding: 4px 10px;
+  gap: 6px;
+  border: 1px solid var(--ws-btn-secondary-border);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-btn-secondary-bg);
+  color: var(--ws-btn-secondary-text);
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+}
+.ws-root .ws-files .fe__action-btn:hover:not(:disabled) {
+  background: var(--ws-btn-secondary-hover);
+  color: var(--ws-btn-secondary-text);
+}
+.ws-root .ws-files .fe__action-btn--active,
+.ws-root .ws-files .fe__action-btn--active:hover:not(:disabled) {
+  color: var(--ws-link);
+  border-color: var(--ws-sel-ring);
+}
+
+.ws-root .ws-files .fe__header-divider {
+  background: var(--ws-line);
+}
+
+/* Not hosted (first render only): the toolbar's own row. */
+.ws-root .ws-files .fea__toolbar {
+  border-bottom-color: var(--ws-inset-border);
+}
+
+/* Diff | File and the side switches: the segmented track of `.fm__seg`. */
+.ws-root .ws-files .fe__seg {
+  padding: 3px;
+  gap: 2px;
+  background: var(--ws-track);
+  border: none;
+  border-radius: 9px;
+  overflow: visible;
+}
+.ws-root .ws-files .fe__seg-btn {
+  padding: 4px 10px;
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .fe__seg-btn[aria-checked="true"] {
+  background: var(--ws-seg-on-bg);
+  color: var(--ws-text);
+  box-shadow: var(--ws-seg-on-shadow);
+}
+
+/* File tabs. */
+.ws-root .ws-files .fe__tabs {
+  gap: 2px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--ws-inset-border);
+}
+.ws-root .ws-files .fe__tab {
+  border-right: none;
+  border-radius: var(--ws-radius-sm) var(--ws-radius-sm) 0 0;
+  padding: 6px 12px;
+  color: var(--ws-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+.ws-root .ws-files .fe__tab:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+.ws-root .ws-files .fe__tab--active,
+.ws-root .ws-files .fe__tab--active:hover {
+  background: var(--ws-panel);
+  color: var(--ws-text);
+  box-shadow: inset 0 -2px 0 var(--ws-accent);
+}
+.ws-root .ws-files .fe__tab-dot {
+  background: var(--ws-accent);
+}
+.ws-root .ws-files .fe__tab-close {
+  opacity: 0;
+}
+.ws-root .ws-files .fe__tab:hover .fe__tab-close,
+.ws-root .ws-files .fe__tab:focus-visible .fe__tab-close,
+.ws-root .ws-files .fe__tab--active .fe__tab-close {
+  opacity: .7;
+}
+
+.ws-root .ws-files .fe__notice {
+  color: var(--ws-text-muted);
+  border-bottom-color: var(--ws-inset-border);
+}
+
+/*
+ * The All files tree. FileTreePane positions its rows and indents them by
+ * depth (`rowStyle`): no side margin here, it would shift that math.
+ */
+.ws-root .ws-files .ftp {
+  border-right: none;
+  background: transparent;
+}
+.ws-root .ws-files .ftp__toolbar {
+  padding: 0 12px 8px;
+  border-bottom: none;
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .ftp__row {
+  border-radius: 8px;
+  color: var(--ws-text-secondary);
+}
+.ws-root .ws-files .ftp__row:hover {
+  background: var(--ws-hover);
+}
+/* The tree's cursor row, as the selected row. */
+.ws-root .ws-files .ftp__row--active,
+.ws-root .ws-files .ftp__row--active:hover {
+  background: var(--ws-sel-bg);
+  color: var(--ws-text);
+  box-shadow: inset 0 0 0 1px var(--ws-sel-ring);
+}
+.ws-root .ws-files .ftp__scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ws-accent);
+}
+.ws-root .ws-files .ftp__status--added,
+.ws-root .ws-files .ftp__status--untracked,
+.ws-root .ws-files .ftp__status--renamed {
+  color: var(--ws-badge-a-text);
+}
+.ws-root .ws-files .ftp__status--modified {
+  color: var(--ws-badge-m-text);
+}
+.ws-root .ws-files .ftp__status--deleted,
+.ws-root .ws-files .ftp__status--conflicted {
+  color: var(--ws-badge-d-text);
+}
+.ws-root .ws-files .ftp__badge {
+  border-radius: 5px;
+  background: var(--ws-badge-m-bg);
+  color: var(--ws-badge-m-text);
+}
+.ws-root .ws-files .ftp__badge--conflicted {
+  background: var(--ws-badge-d-bg);
+  color: var(--ws-badge-d-text);
+}

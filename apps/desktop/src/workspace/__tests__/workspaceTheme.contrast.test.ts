@@ -139,7 +139,21 @@ const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-text-muted", "--ws-hover", TEXT, "--ws-inset"], // folder and old path on a hovered row
   ["--ws-danger-text", "--ws-inset", TEXT],
   ["--ws-badge-m-text", "--ws-inset", GRAPHIC], ["--ws-badge-m-text", "--ws-sel-bg", GRAPHIC],
+  // workspaceFiles.css (Task 5): toolbar buttons on the header, the file tabs, the tree's status letters.
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-inset"],
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-inset"],
+  ["--ws-link", "--ws-btn-secondary-hover", TEXT, "--ws-inset"], // Edit / Blame on, hovered
+  ["--ws-text", "--ws-hover", TEXT, "--ws-inset"], // hovered tab
+  ["--ws-accent", "--ws-panel", GRAPHIC], // active tab underline, its dirty dot
+  ["--ws-accent", "--ws-hover", GRAPHIC, "--ws-inset"], // dirty dot on a hovered tab
 ];
+// The tree's status letters, bare on a row (A, M, D colours). On a hovered row only
+// M and D are pinned: light A (#15803d) over the hover tint is 4.34:1, an open
+// question for the maintainer (the commit panel's A letter has the same case).
+for (const k of ["m", "a", "d"]) {
+  SLICE5.push([`--ws-badge-${k}-text`, "--ws-inset", TEXT], [`--ws-badge-${k}-text`, "--ws-sel-bg", TEXT]);
+}
+for (const k of ["m", "d"]) SLICE5.push([`--ws-badge-${k}-text`, "--ws-hover", TEXT, "--ws-inset"]);
 for (const k of ["m", "a", "d", "r"]) {
   SLICE5.push([`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-inset"],
               [`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-sel-bg"]);

@@ -1,9 +1,11 @@
 /**
- * workspaceTheme.css and workspaceTerminal.css must touch nothing outside the
+ * workspaceTheme.css, workspaceTerminal.css and workspaceFiles.css must touch nothing outside the
  * workspace: every rule is under `.ws-root` (or a `.btn.ws-btn--*` modifier),
  * the token remap covers the aliases main.css derives, and only
  * WorkspaceBody.vue imports them. workspaceTerminal.css restyles the shared
  * terminal strip, so its rules sit under `.ws-root .ws-surface` (or the frame).
+ * workspaceFiles.css restyles the shared Files internals (editor area, tree),
+ * so its rules sit under `.ws-root .ws-files`.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -11,12 +13,15 @@ import { join, relative, resolve } from "node:path";
 import { ruleBodies, selectors, strip } from "./cssRules";
 
 const SRC = resolve(__dirname, "../..");
-const SHEETS = ["workspaceTheme.css", "workspaceTerminal.css"] as const;
+const SHEETS = ["workspaceTheme.css", "workspaceTerminal.css", "workspaceFiles.css"] as const;
 const read = (name: string) => strip(readFileSync(resolve(__dirname, "..", name), "utf8"));
 const css = read("workspaceTheme.css");
 
 /** A workspaceTerminal.css selector: under `.ws-root .ws-surface`, the surfaces column or the frame's cards. */
 const under = /^(\[data-theme="light"\] )?\.ws-root \.ws-(surface|surfaces|surfaces--bar|surfaces--perms|frame-perms)(?![\w-])/;
+
+/** A workspaceFiles.css selector: under `.ws-root .ws-files`, Files mode's root. */
+const underFiles = /^(\[data-theme="light"\] )?\.ws-root \.ws-files(?![\w-])/;
 
 const inScope = (s: string) => /^(\[data-theme="light"\] )?\.ws-root(?![\w-])/.test(s) || /^\.btn\.ws-btn--/.test(s);
 
@@ -37,6 +42,21 @@ describe("workspaceTheme.css scope", () => {
     }
     for (const s of [".ws-root .ws-surface-foo .x", ".ws-root .ws-surfaces--barx", ".ws-root .ws-frame-permsx", ".ws-root .x .ws-surface"]) {
       expect(under.test(s), s).toBe(false);
+    }
+  });
+
+  it("every workspaceFiles.css rule is under .ws-root .ws-files", () => {
+    const all = selectors(read("workspaceFiles.css"));
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.filter((s) => !underFiles.test(s))).toEqual([]);
+  });
+
+  it("the files scope check rejects look-alike class names", () => {
+    for (const s of [".ws-root .ws-files .fe__tab", '[data-theme="light"] .ws-root .ws-files .ftp__row', ".ws-root .ws-files:focus-within .x"]) {
+      expect(underFiles.test(s), s).toBe(true);
+    }
+    for (const s of [".ws-root .ws-filesx .fe__tab", ".ws-root .ws-files-old .fe__tab", ".ws-root .x .ws-files .fe__tab", ".fe__tab"]) {
+      expect(underFiles.test(s), s).toBe(false);
     }
   });
 

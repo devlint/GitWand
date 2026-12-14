@@ -840,6 +840,7 @@ export const DOMAINS = {
       "workspace/integrationSteps.css",
       "workspace/workspaceTheme.css",
       "workspace/workspaceTerminal.css",
+      "workspace/workspaceFiles.css",
       "workspace/useMergedPrHints.ts",
       "workspace/usePrStanding.ts",
       "workspace/useTaskArchive.ts",
