@@ -3581,14 +3581,41 @@ function snapshotUpdateIndexPaths(top, index, flag, paths) {
 function snapshotMarkIndexFlags(top, index, flags) {
   if (!flags.skipWorktree.length && !flags.assumeUnchanged.length) return;
   const env = index ? { ...process.env, GIT_INDEX_FILE: index } : process.env;
-  const held = new Set();
+  const blobs = new Map(); // stage-0 path -> blob
   const listed = execFileSync(GIT, ["ls-files", "-s", "-z"], { cwd: top, encoding: "latin1", maxBuffer: Infinity, env });
   for (const entry of listed.split("\0")) {
     const tab = entry.indexOf("\t"); // the path may hold tabs: split at the first
-    if (tab !== -1 && entry.slice(0, tab).endsWith(" 0")) held.add(entry.slice(tab + 1));
+    if (tab === -1) continue;
+    const head = entry.slice(0, tab);
+    if (head.endsWith(" 0")) blobs.set(entry.slice(tab + 1), head.split(" ")[1]);
   }
-  snapshotUpdateIndexPaths(top, index, "--skip-worktree", flags.skipWorktree.filter((p) => held.has(p)));
-  snapshotUpdateIndexPaths(top, index, "--assume-unchanged", flags.assumeUnchanged.filter((p) => held.has(p)));
+  snapshotUpdateIndexPaths(top, index, "--skip-worktree", flags.skipWorktree.filter((p) => blobs.has(p)));
+  // Only where the file is the entry's blob (see `mark_index_flags`).
+  const assumed = snapshotMatchingBlobs(top, flags.assumeUnchanged.filter((p) => blobs.has(p)), blobs);
+  snapshotUpdateIndexPaths(top, index, "--assume-unchanged", assumed);
+}
+
+/** Mirror of `snapshot::matching_blobs`: the paths whose file hashes to their blob; none if unhashable. */
+function snapshotMatchingBlobs(top, paths, blobs) {
+  const files = paths.filter((p) => {
+    if (p.includes("\n")) return false;
+    try {
+      return statSync(join(top, Buffer.from(p, "latin1").toString("utf-8"))).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (!files.length) return [];
+  let out;
+  try {
+    out = execFileSync(GIT, ["hash-object", "--stdin-paths"], {
+      cwd: top, encoding: "latin1", input: Buffer.from(files.map((p) => p + "\n").join(""), "latin1"),
+    });
+  } catch {
+    return [];
+  }
+  const shas = out.split("\n");
+  return files.filter((p, i) => blobs.get(p) === shas[i]);
 }
 
 /** Mirror of `snapshot::apply_snapshot_state`: tree, exact index, merge state. */
@@ -3630,8 +3657,24 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
     });
     recorded.assumeUnchanged = recorded.assumeUnchanged.filter((p) => !tracked.has(p));
   }
+  // A live skip-worktree path with no file, outside a sparse checkout: its
+  // bit goes, so read-tree writes it back (see `apply_snapshot_state`).
+  let sparse = false;
+  try {
+    sparse = execFileSync(GIT, ["config", "--bool", "core.sparseCheckout"], { cwd: top, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim() === "true";
+  } catch { /* unset */ }
+  const onDisk = (p) => {
+    try {
+      lstatSync(join(top, Buffer.from(p, "latin1").toString("utf-8")));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const liveSkip = live.skipWorktree.filter((p) => sparse || onDisk(p));
+  const unskip = live.skipWorktree.filter((p) => !(sparse || onDisk(p)));
   const flags = {
-    skipWorktree: [...recorded.skipWorktree, ...live.skipWorktree],
+    skipWorktree: [...recorded.skipWorktree, ...liveSkip],
     assumeUnchanged: [...recorded.assumeUnchanged, ...live.assumeUnchanged],
   };
   const dir = snapshotGitDir(cwd);
@@ -3678,7 +3721,8 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
       if (primed) try { snapshotMarkIndexFlags(top, null, flags); } catch { /* best effort */ }
     }
     if (primed) {
-      try { execFileSync(GIT, ["update-index", "-q", "--refresh"], { cwd: top, stdio: "ignore" }); } catch { /* stale entries */ }
+      // --really-refresh: assume-unchanged entries too (see step 2p there).
+      try { execFileSync(GIT, ["update-index", "-q", "--really-refresh"], { cwd: top, stdio: "ignore" }); } catch { /* stale entries */ }
     }
   }
 
@@ -3689,6 +3733,7 @@ function applySnapshotState(cwd, target, removal = { root: "", paths: [], curren
   // are only kept out of step 2a, and read-tree refuses rather than lose them.
   const mayTouchIndex = canPrime;
   if (removal.currentTree) {
+    if (mayTouchIndex) try { snapshotUpdateIndexPaths(top, null, "--no-skip-worktree", unskip); } catch { /* best effort */ }
     const removing = new Set(removal.paths);
     const asUtf8 = (p) => Buffer.from(p, "latin1").toString("utf-8");
     const gone = flags.skipWorktree.filter((p) => removing.has(asUtf8(p)));

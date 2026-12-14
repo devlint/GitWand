@@ -1282,31 +1282,42 @@ fn update_index_stdin(
     args: &[&str],
     input: &[u8],
 ) -> Result<(), String> {
+    let mut full = vec!["update-index"];
+    full.extend_from_slice(args);
+    git_stdin(top, index, &full, input).map(|_| ())
+}
+
+/// Runs `git <args>` in `top` on the index file `index` (the live one when
+/// `None`), `input` fed from a scratch file (a pipe written while its stderr
+/// fills up could block both processes); its stdout.
+fn git_stdin(
+    top: &str,
+    index: Option<&Path>,
+    args: &[&str],
+    input: &[u8],
+) -> Result<Vec<u8>, String> {
     let list = scratch(&git_dir(top)?, "restore-paths");
-    let run_it = (|| -> Result<(), String> {
+    let run_it = (|| -> Result<Vec<u8>, String> {
         std::fs::write(&list, input)
             .map_err(|e| format!("failed to write the path list: {}", e))?;
         let file = std::fs::File::open(&list)
             .map_err(|e| format!("failed to open the path list: {}", e))?;
         let mut cmd = git_cmd();
-        cmd.arg("update-index")
-            .args(args)
-            .current_dir(top)
-            .stdin(Stdio::from(file));
+        cmd.args(args).current_dir(top).stdin(Stdio::from(file));
         if let Some(index) = index {
             cmd.env("GIT_INDEX_FILE", index);
         }
         let out = cmd
             .output()
-            .map_err(|e| format!("failed to run git update-index: {}", e))?;
+            .map_err(|e| format!("failed to run git {:?}: {}", args, e))?;
         if !out.status.success() {
             return Err(format!(
-                "git update-index {:?} failed: {}",
+                "git {:?} failed: {}",
                 args,
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        Ok(())
+        Ok(out.stdout)
     })();
     let _ = std::fs::remove_file(&list);
     run_it
@@ -1362,14 +1373,21 @@ fn mark_index_flags(top: &str, index: Option<&Path>, flags: &IndexFlags) -> Resu
         return Ok(());
     }
     let listed = git_bytes(top, index, &["ls-files", "-s", "-z"])?;
-    // `<mode> <sha> <stage>\t<path>`: split at the first tab, the path may hold more.
-    let held: std::collections::HashSet<&[u8]> = listed
+    // `<mode> <sha> <stage>\t<path>`: split at the first tab, the path may
+    // hold more. Each stage-0 path with its blob.
+    let blobs: std::collections::HashMap<&[u8], &[u8]> = listed
         .split(|b| *b == 0)
         .filter_map(|e| {
             let tab = e.iter().position(|b| *b == b'\t')?;
-            e[..tab].ends_with(b" 0").then(|| &e[tab + 1..])
+            let head = &e[..tab];
+            if !head.ends_with(b" 0") {
+                return None;
+            }
+            let sha = head.split(|b| *b == b' ').nth(1)?;
+            Some((&e[tab + 1..], sha))
         })
         .collect();
+    let held: std::collections::HashSet<&[u8]> = blobs.keys().copied().collect();
     fn held_of<'a>(paths: &'a [Vec<u8>], held: &std::collections::HashSet<&[u8]>) -> Vec<&'a [u8]> {
         paths
             .iter()
@@ -1383,12 +1401,44 @@ fn mark_index_flags(top: &str, index: Option<&Path>, flags: &IndexFlags) -> Resu
         "--skip-worktree",
         &held_of(&flags.skip_worktree, &held),
     )?;
-    update_index_paths(
-        top,
-        index,
-        "--assume-unchanged",
-        &held_of(&flags.assume_unchanged, &held),
-    )
+    // Assume-unchanged only where the file is the entry's blob: on a file
+    // the restore wrote with an unstaged edit, the bit would hide the edit
+    // from status, `add -A` and the next snapshot.
+    let assumed = held_of(&flags.assume_unchanged, &held);
+    let assumed: Vec<&[u8]> = matching_blobs(top, &assumed, &blobs);
+    update_index_paths(top, index, "--assume-unchanged", &assumed)
+}
+
+/// The `paths` whose file on disk hashes to their blob in `blobs`. None when
+/// they cannot be hashed: the bit is then left off, which hides nothing.
+fn matching_blobs<'a>(
+    top: &str,
+    paths: &[&'a [u8]],
+    blobs: &std::collections::HashMap<&[u8], &[u8]>,
+) -> Vec<&'a [u8]> {
+    // `--stdin-paths` takes one path a line: a file, not a newline in its name.
+    let files: Vec<&[u8]> = paths
+        .iter()
+        .copied()
+        .filter(|p| !p.contains(&b'\n') && rel_path(top, p).is_file())
+        .collect();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let mut input = Vec::new();
+    for p in &files {
+        input.extend_from_slice(p);
+        input.push(b'\n');
+    }
+    let Ok(out) = git_stdin(top, None, &["hash-object", "--stdin-paths"], &input) else {
+        return Vec::new();
+    };
+    files
+        .into_iter()
+        .zip(out.split(|b| *b == b'\n'))
+        .filter(|(p, sha)| blobs.get(p) == Some(sha))
+        .map(|(p, _)| p)
+        .collect()
 }
 
 /// What was there before the restore, all read before HEAD moves. Step 2a
@@ -1470,9 +1520,18 @@ pub(crate) fn apply_snapshot_state(
             !tracked.contains(p.as_slice()) && rel_path(top, p).symlink_metadata().is_ok()
         });
     }
-    owned
+    // A live skip-worktree path with no file, outside a sparse checkout (where
+    // that is the point of the bit): the user deleted it. Its bit goes, so
+    // `read-tree` writes the target's file instead of the bit hiding it
+    // missing.
+    let sparse = run(top, &["config", "--bool", "core.sparseCheckout"]).as_deref() == Ok("true");
+    let (live_skip, unskip): (Vec<Vec<u8>>, Vec<Vec<u8>>) = remove
+        .flags
         .skip_worktree
-        .extend(remove.flags.skip_worktree.iter().cloned());
+        .iter()
+        .cloned()
+        .partition(|p| sparse || rel_path(top, p).symlink_metadata().is_ok());
+    owned.skip_worktree.extend(live_skip);
     owned
         .assume_unchanged
         .extend(remove.flags.assume_unchanged.iter().cloned());
@@ -1535,7 +1594,10 @@ pub(crate) fn apply_snapshot_state(
             // After `--reset` this hashes every file, untracked ones too: no
             // more than before the priming, when `read-tree -u` wrote each
             // one the target holds (step 2a deletes the others).
-            let _ = git_bytes(top, None, &["update-index", "-q", "--refresh"]);
+            // `--really-refresh`: assume-unchanged entries too, whose stale
+            // stat data otherwise makes `read-tree -u` refuse the restore
+            // ("not uptodate") when the target changes their file.
+            let _ = git_bytes(top, None, &["update-index", "-q", "--really-refresh"]);
         }
     }
 
@@ -1552,6 +1614,10 @@ pub(crate) fn apply_snapshot_state(
     //    and `read-tree -u` refuses to delete or overwrite one with local
     //    edits: the restore then fails with nothing lost.
     if remove.current_tree.is_some() {
+        if may_touch_index {
+            let unskip: Vec<&[u8]> = unskip.iter().map(Vec::as_slice).collect();
+            let _ = update_index_paths(top, None, "--no-skip-worktree", &unskip);
+        }
         let removing: std::collections::HashSet<&str> =
             remove.paths.iter().map(String::as_str).collect();
         let (gone, kept): (Vec<&[u8]>, Vec<&[u8]>) = flags
@@ -2541,6 +2607,60 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
             "v1\n"
+        );
+    }
+
+    /// A skip-worktree file the user deleted (no sparse checkout): the
+    /// restore writes it back and drops the bit, which would hide it missing.
+    #[test]
+    fn a_restore_writes_back_a_deleted_skip_worktree_file() {
+        let repo = TempRepo::new();
+        repo.write("local.yml", "v1\n");
+        repo.write("a.txt", "a\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        repo.git(&["update-index", "--skip-worktree", "local.yml"]);
+        std::fs::remove_file(repo.path.join("local.yml")).unwrap();
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("local.yml")).unwrap(),
+            "v1\n"
+        );
+        let tag =
+            String::from_utf8_lossy(&repo.git(&["ls-files", "-t", "local.yml"]).stdout).to_string();
+        assert!(tag.starts_with("H "), "the bit still hides it: {tag:?}");
+    }
+
+    /// The assume-unchanged bit is not set again on a file the restore wrote
+    /// with an unstaged edit: it would hide the edit.
+    #[test]
+    fn a_restore_leaves_assume_unchanged_off_a_file_with_a_restored_edit() {
+        let repo = TempRepo::new();
+        repo.write("settings.json", "committed\n");
+        repo.write("a.txt", "a\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "c1"]);
+        repo.write("settings.json", "unstaged edit\n");
+        let snap = create_snapshot_inner(repo.cwd(), "manual", "before")
+            .unwrap()
+            .unwrap();
+        repo.write("settings.json", "committed\n");
+        repo.git(&["update-index", "--assume-unchanged", "settings.json"]);
+
+        restore_snapshot_inner(repo.cwd(), &snap.id).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(repo.path.join("settings.json")).unwrap(),
+            "unstaged edit\n"
+        );
+        let tag = String::from_utf8_lossy(&repo.git(&["ls-files", "-v", "settings.json"]).stdout)
+            .to_string();
+        assert!(
+            tag.starts_with("H "),
+            "the bit hides the restored edit: {tag:?}"
         );
     }
 
