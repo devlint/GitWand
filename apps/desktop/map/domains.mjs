@@ -816,6 +816,7 @@ export const DOMAINS = {
       "workspace/prDraft.ts",
       "workspace/pushStanding.ts",
       "workspace/repoAvatar.ts",
+      "workspace/sessionChrome.ts",
       "workspace/taskAhead.ts",
       "workspace/taskLabel.ts",
       "workspace/taskNode.ts",

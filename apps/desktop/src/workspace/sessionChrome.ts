@@ -1,0 +1,26 @@
+import type { AgentType, TerminalTab } from "../composables/useTerminalSessions";
+import type { SessionSummary } from "./taskSummary";
+
+/** The agent a tab runs: the one seen, else its type when it is an agent tab; null for shell / setup. */
+export function tabAgent(tab: Pick<TerminalTab, "type" | "agentSeen"> | null | undefined): AgentType | null {
+  if (!tab) return null;
+  if (tab.agentSeen) return tab.agentSeen;
+  return tab.type === "shell" || tab.type === "setup" ? null : tab.type;
+}
+
+/**
+ * The header's agent: the active tab's (alive) agent; else the summary's deciding
+ * tab's (summary.tabId); else the summary's first live agent; else null.
+ */
+export function headerAgent(tabs: readonly TerminalTab[], activeId: number | null, summary: SessionSummary): AgentType | null {
+  const active = activeId === null ? undefined : tabs.find((t) => t.id === activeId);
+  const fromActive = active?.alive ? tabAgent(active) : null;
+  if (fromActive) return fromActive;
+  const deciding = summary.tabId === null ? undefined : tabs.find((t) => t.id === summary.tabId);
+  return tabAgent(deciding) ?? summary.agents[0] ?? null;
+}
+
+/** `var(--ws-agent-<agent>)`, or `var(--ws-agent-shell)` for null. */
+export function agentLineVar(agent: AgentType | null): string {
+  return `var(--ws-agent-${agent ?? "shell"})`;
+}

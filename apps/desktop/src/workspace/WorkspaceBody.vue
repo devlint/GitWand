@@ -62,6 +62,8 @@ import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
+import { headerAgent } from "./sessionChrome";
+import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
 import type { TaskChanges } from "../utils/backend-task-changes";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
@@ -457,6 +459,13 @@ const selectedSubtitle = computed(() => {
     ahead: taskStats.ahead.value,
     aheadLabel: (n) => twCount(n, "header.aheadOne", "header.aheadOther"),
   });
+});
+
+/** The agent the centre header's tile shows: the active tab's, else the task's deciding or first live one. */
+const headerAgentType = computed(() => {
+  const path = selectedPath.value;
+  if (path === null) return null;
+  return headerAgent(tabsOf(path), sessions.activeTabId(path), summaries.value[path] ?? summarizeSessions(NO_TABS));
 });
 
 /** As the classic `reportAgentLaunchError`: a missing agent CLI gets a clear sentence. */
@@ -1751,6 +1760,7 @@ async function backToClassic() {
       </div>
       <template v-else>
         <header class="ws-centre__head">
+          <span v-if="headerAgentType" class="ws-centre__agent" aria-hidden="true"><AgentIcon :agent="headerAgentType" :size="16" /></span>
           <div class="ws-centre__title">
             <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
             <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
@@ -2108,9 +2118,21 @@ async function backToClassic() {
 .ws-centre__head {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
+  gap: 14px;
+  padding: 20px 24px 16px;
+  background: radial-gradient(600px 120px at 10% 0%, var(--ws-halo-header), transparent);
+  border-bottom: none;
+}
+.ws-centre__agent {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-tile);
+  box-shadow: var(--ws-tile-shadow);
 }
 .ws-centre__title {
   flex: 1;
@@ -2127,12 +2149,16 @@ async function backToClassic() {
   white-space: nowrap;
 }
 .ws-centre__branch {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
 }
 .ws-centre__subtitle {
   font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
+  margin-top: 2px;
 }
 /* A segmented control: a track, one filled segment (the classic Today switch's accent). */
 .ws-modes {
