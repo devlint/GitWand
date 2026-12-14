@@ -60,6 +60,8 @@ const dict: Record<WorkspaceKey, string> = {
   "row.yourTurn": "tu turno",
   "row.working": "trabajando",
   "row.idle": "inactivo",
+  "header.aheadOne": "1 commit por delante",
+  "header.aheadOther": "{0} commits por delante",
   "row.waitedMinutes": "{0} min",
   "row.rename": "Renombrar",
   "row.archive": "Archivar",

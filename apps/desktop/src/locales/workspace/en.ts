@@ -67,6 +67,8 @@ const en = {
   "row.yourTurn": "your turn",
   "row.working": "working",
   "row.idle": "idle",
+  "header.aheadOne": "1 commit ahead",
+  "header.aheadOther": "{0} commits ahead",
   "row.waitedMinutes": "{0} min",
   "row.rename": "Rename",
   "row.archive": "Archive",

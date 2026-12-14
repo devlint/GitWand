@@ -45,6 +45,20 @@ describe("taskSubtitle", () => {
   });
 });
 
+describe("taskSubtitle ahead", () => {
+  const aheadLabel = (n: number) => `${n} commits ahead`;
+  it("ahead after the repository", () => {
+    expect(taskSubtitle({ ...input({ agents: ["claude"], status: "working" }), ahead: 3, aheadLabel })).toBe(
+      "GitWand · 3 commits ahead · Claude Code · working",
+    );
+  });
+  it("ahead 0 or null is left out", () => {
+    for (const ahead of [0, null, undefined]) {
+      expect(taskSubtitle({ ...input({ agents: ["claude"] }), ahead, aheadLabel })).toBe("GitWand · Claude Code");
+    }
+  });
+});
+
 describe("rowSubtitle", () => {
   const row = (summary: Partial<SessionSummary>, waited = "", listSep?: string) => ({
     summary: { live: 0, unread: false, agents: [], status: null, since: null, tabId: null, ...summary } as SessionSummary,

@@ -60,6 +60,8 @@ const dict: Record<WorkspaceKey, string> = {
   "row.yourTurn": "轮到你了",
   "row.working": "工作中",
   "row.idle": "空闲",
+  "header.aheadOne": "领先 1 个提交",
+  "header.aheadOther": "领先 {0} 个提交",
   "row.waitedMinutes": "{0} 分钟",
   "row.rename": "重命名",
   "row.archive": "归档",
