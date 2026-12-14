@@ -198,10 +198,30 @@ describe("DomTerminal — host ANSI palette (--gw-vt-ansi)", () => {
     "#1d1b2e #b91c1c #166534 #92400e #1d4ed8 #7e22ce #0e7490 #4a4766 #6b6790 #c81e1e #15803d #a16207 #2563eb #9333ea #0369a1 #1d1b2e";
 
   const opened: DomTerminal[] = [];
+  const sheets: HTMLStyleElement[] = [];
+  let hostSeq = 0;
+
+  /**
+   * Gives the terminal under `host` the palette, or takes it away. In a browser the
+   * workspace sets it on the host and the terminal root inherits it (custom
+   * properties inherit); jsdom computes no inheritance for them, so a rule under
+   * the host's class lands it on the root, which is where DomTerminal reads it.
+   */
+  function setAnsi(host: HTMLElement, ansi: string | undefined) {
+    let sheet = sheets.find((x) => x.dataset.host === host.className);
+    if (!sheet) {
+      sheet = document.createElement("style");
+      sheet.dataset.host = host.className;
+      document.head.appendChild(sheet);
+      sheets.push(sheet);
+    }
+    sheet.textContent = ansi === undefined ? "" : `.${host.className} .gw-vt { --gw-vt-ansi: ${ansi}; }`;
+  }
 
   function open(ansi?: string) {
     const host = document.createElement("div");
-    if (ansi !== undefined) host.style.setProperty("--gw-vt-ansi", ansi);
+    host.className = `vt-host-${++hostSeq}`;
+    setAnsi(host, ansi);
     document.body.appendChild(host);
     const term = new DomTerminal({});
     opened.push(term);
@@ -213,6 +233,7 @@ describe("DomTerminal — host ANSI palette (--gw-vt-ansi)", () => {
   afterEach(() => {
     for (const t of opened.splice(0)) t.dispose();
     document.documentElement.removeAttribute("data-theme");
+    for (const x of sheets.splice(0)) x.remove();
   });
 
   it("a host's --gw-vt-ansi replaces the 16 ANSI colours", () => {
@@ -245,17 +266,31 @@ describe("DomTerminal — host ANSI palette (--gw-vt-ansi)", () => {
     term.write("\x1b[31mR");
     flush();
     expect(rows()[0].innerHTML).toContain("color:#cc0000");
-    host.style.setProperty("--gw-vt-ansi", LIGHT);
+    setAnsi(host, LIGHT);
     document.documentElement.setAttribute("data-theme", "light");
     await Promise.resolve();
     flush();
     expect(rows()[0].innerHTML).toContain("color:#b91c1c");
-    host.style.removeProperty("--gw-vt-ansi");
+    setAnsi(host, undefined);
     document.documentElement.setAttribute("data-theme", "dark");
     await Promise.resolve();
     flush();
     expect(rows()[0].innerHTML).toContain("color:#cc0000");
     expect(rows()[0].innerHTML).not.toContain("#b91c1c");
+  });
+
+  it("reads the palette on the terminal root, not on its parent", () => {
+    // Set on the parent only, inline: jsdom does not inherit it to the root, so
+    // a read on the parent would find it and a read on the root does not.
+    const host = document.createElement("div");
+    host.style.setProperty("--gw-vt-ansi", LIGHT);
+    document.body.appendChild(host);
+    const term = new DomTerminal({});
+    opened.push(term);
+    term.open(host);
+    term.write("\x1b[31mR");
+    flush();
+    expect(host.querySelector(".gw-vt-row")!.innerHTML).toContain("color:#cc0000");
   });
 
   it("inverse video with the host palette", () => {

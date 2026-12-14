@@ -379,7 +379,8 @@ export class DomTerminal {
     this.themeBg = bg ?? DEFAULT_BG;
     this.emu.defaultFg = this.themeFg;
     this.emu.defaultBg = this.themeBg;
-    const raw = getComputedStyle(this.root.parentElement ?? this.root).getPropertyValue("--gw-vt-ansi").trim();
+    // Custom properties inherit: the host's --gw-vt-ansi reaches the root, as fg does.
+    const raw = getComputedStyle(this.root).getPropertyValue("--gw-vt-ansi").trim();
     if (raw !== this.palRaw) {
       this.palRaw = raw;
       const v = raw.split(/\s+/);
