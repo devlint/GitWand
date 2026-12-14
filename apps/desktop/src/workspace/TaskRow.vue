@@ -417,17 +417,33 @@ function onRenameKey(e: KeyboardEvent) {
 .ws-row__node--halo {
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--node-fill) 20%, transparent);
 }
+/* The pulse is a ring that grows and fades: transform and opacity only, so it
+   never repaints. The static halo above stays for reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .ws-row__node--halo {
-    animation: ws-node-pulse 2.4s ease-in-out infinite;
+    box-shadow: none;
+  }
+  .ws-row__node--halo::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      transparent 0 50%,
+      color-mix(in srgb, var(--node-fill) 45%, transparent) 50%
+    );
+    pointer-events: none;
+    animation: ws-node-pulse 2.4s ease-out infinite;
   }
   @keyframes ws-node-pulse {
-    0%,
-    100% {
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--node-fill) 20%, transparent);
+    0% {
+      transform: scale(1);
+      opacity: 1;
     }
-    50% {
-      box-shadow: 0 0 0 6px color-mix(in srgb, var(--node-fill) 20%, transparent);
+    100% {
+      transform: scale(2.2);
+      opacity: 0;
     }
   }
 }

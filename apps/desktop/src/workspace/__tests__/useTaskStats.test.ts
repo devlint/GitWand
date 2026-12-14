@@ -23,6 +23,10 @@ function group(...tasks: ReturnType<typeof task>[]): TaskGroup {
   return { repoPath: "/r", name: "r", tasks, archived: [], defaultBranch: "main", registryError: null, owner: true } as unknown as TaskGroup;
 }
 
+function repoGroup(repoPath: string, ...tasks: ReturnType<typeof task>[]): TaskGroup {
+  return { ...group(...tasks), repoPath, name: repoPath } as TaskGroup;
+}
+
 function standingOf(ahead: number): RefStanding {
   return { oid: "o", headOid: "h", ahead, behind: 0, localBranch: false, upstream: null, remote: null };
 }
@@ -177,5 +181,78 @@ describe("useTaskStats", () => {
     expect(api.stats.value.has("/b")).toBe(true);
     groups.value = [group(task("/a"))];
     expect(api.stats.value.has("/b")).toBe(false);
+  });
+
+  describe("listing refreshes", () => {
+    const stale = () => vi.advanceTimersByTimeAsync(20_000); // older than the 15 s sweep age
+
+    it("one repository's refresh does not read another repository's tasks", async () => {
+      const { load, groups } = setup({ groups: [repoGroup("/r1", task("/a")), repoGroup("/r2", task("/b"))] });
+      await stale();
+      load.mockClear();
+      groups.value = [repoGroup("/r1", task("/a")), repoGroup("/r2", task("/b"))]; // a refresh, nothing changed
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load).not.toHaveBeenCalled();
+      groups.value = [repoGroup("/r1", task("/a"), task("/a2")), repoGroup("/r2", task("/b"))];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(["/a", "/a2"]); // r1 only
+    });
+
+    it("a new task is read at once, and the others stay retained", async () => {
+      const { load, groups, api } = setup({ groups: [repoGroup("/r1", task("/a")), repoGroup("/r2", task("/b"))] });
+      await stale();
+      load.mockClear();
+      groups.value = [repoGroup("/r1", task("/a")), repoGroup("/r2", task("/b"), task("/c"))];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(["/b", "/c"]);
+      expect([...api.stats.value.keys()].sort()).toEqual(["/a", "/b", "/c"]);
+    });
+
+    it("focus sweeps every task of every repository", async () => {
+      const { load, api } = setup({ groups: [repoGroup("/r1", task("/a")), repoGroup("/r2", task("/b"))] });
+      await stale();
+      load.mockClear();
+      api.onFocus();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(["/a", "/b"]);
+    });
+
+    it("nothing is swept while the window is hidden", async () => {
+      const { load, groups, api } = setup();
+      await stale();
+      load.mockClear();
+      vi.stubGlobal("document", { hidden: true });
+      try {
+        groups.value = [group(task("/a"), task("/b"), task("/new"))];
+        await vi.advanceTimersByTimeAsync(0);
+        expect(load).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      api.onFocus();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(["/a", "/b", "/new"]);
+    });
+  });
+
+  describe("ahead re-read on output", () => {
+    it("is read at most once per 5 s for the selected path, the last output still read (trailing)", async () => {
+      let n = 1;
+      const { standing, api } = setup({ standing: async () => standingOf(n) });
+      await vi.advanceTimersByTimeAsync(6000);
+      standing.mockClear();
+      api.onOutput("/a");
+      await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS);
+      expect(standing).toHaveBeenCalledTimes(1); // first one goes through
+      n = 9;
+      for (let i = 0; i < 2; i++) {
+        api.onOutput("/a");
+        await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS); // 1.5 s apart, 3 s after the read
+      }
+      expect(standing).toHaveBeenCalledTimes(1); // held back: under 5 s since the read
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(standing).toHaveBeenCalledTimes(2); // one trailing read, not two
+      expect(api.ahead.value).toBe(9);
+    });
   });
 });

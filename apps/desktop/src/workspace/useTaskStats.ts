@@ -1,9 +1,11 @@
 // useTaskStats — wires the throttled task stats (taskStats.ts) to the sidebar's
 // refresh triggers, and reads the selected task's ahead count.
-//   - the listing changing sweeps every listed task (skips a read < 15 s old, no trailing);
+//   - the listing changing reads only what changed (new tasks, and the tasks of a repository whose
+//     list changed; a read < 15 s old is skipped, no trailing), never while the window is hidden;
 //   - terminal output in a task, debounced per task, asks for that task alone;
 //   - refs / head changes ask for the selected task and read its ahead again;
-//   - window focus reads the ahead again (the listing refresh it causes sweeps).
+//   - window focus sweeps every task and reads the ahead again;
+//   - the ahead re-read an output asks for is throttled to once per 5 s per path (trailing).
 // An ahead answer for a previously selected task is dropped (sequence guard).
 
 import { ref, watch, type Ref, type ShallowRef } from "vue";
@@ -41,7 +43,11 @@ export function useTaskStats(opts: {
   const debounces = new Map<string, ReturnType<typeof setTimeout>>();
   let aheadSeq = 0;
   let stopped = false;
+  // Start of the selected path's last ahead read, and the trailing re-read an output left waiting.
+  const aheadAt = new Map<string, number>();
+  let aheadTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const sweep = { minAgeMs: STATS_SWEEP_MIN_AGE_MS, trailing: false };
   const targeted = { minAgeMs: STATS_TASK_MIN_AGE_MS, trailing: true };
 
   function readSelectedAhead(): void {
@@ -56,16 +62,29 @@ export function useTaskStats(opts: {
       ahead.value = null;
       return;
     }
+    aheadAt.set(path, Date.now());
     void readAhead(path, target, standing).then((n) => {
       if (!stopped && seq === aheadSeq) ahead.value = n;
     });
   }
 
+  /** The eligible task paths of each repository, as of the previous listing. */
+  let known = new Map<string, string>();
   const stopGroups = watch(
     opts.groups,
     (groups) => {
+      const next = new Map<string, string>();
+      const changed: string[] = [];
+      for (const g of groups) {
+        const paths = statTargets([g]);
+        const key = paths.join("\u0000");
+        next.set(g.repoPath, key);
+        if (known.get(g.repoPath) !== key) changed.push(...paths);
+      }
+      known = next;
       core.retain(statTargets(groups));
-      core.request(statTargets(groups), { minAgeMs: STATS_SWEEP_MIN_AGE_MS, trailing: false });
+      if (typeof document !== "undefined" && document.hidden) return; // onFocus sweeps on return
+      if (changed.length > 0) core.request(changed, sweep);
     },
     { immediate: true, flush: "sync" },
   );
@@ -90,6 +109,20 @@ export function useTaskStats(opts: {
     { immediate: true, flush: "sync" },
   );
 
+  /** An output-driven re-read: at most one per STATS_TASK_MIN_AGE_MS for a path, the last one deferred. */
+  function readSelectedAheadThrottled(path: string): void {
+    const wait = (aheadAt.get(path) ?? -Infinity) + STATS_TASK_MIN_AGE_MS - Date.now();
+    if (wait <= 0) {
+      readSelectedAhead();
+      return;
+    }
+    if (aheadTimer !== null) return; // the trailing read is already scheduled
+    aheadTimer = setTimeout(() => {
+      aheadTimer = null;
+      if (!stopped && path === opts.selectedPath.value) readSelectedAhead();
+    }, wait);
+  }
+
   function onOutput(scope: string): void {
     if (stopped) return;
     const prev = debounces.get(scope);
@@ -101,7 +134,7 @@ export function useTaskStats(opts: {
         if (stopped || !statTargets(opts.groups.value).includes(scope)) return;
         core.request([scope], targeted);
         // An agent's commit moves no ref the watcher sees: output in the selected task re-reads its ahead.
-        if (scope === opts.selectedPath.value) readSelectedAhead();
+        if (scope === opts.selectedPath.value) readSelectedAheadThrottled(scope);
       }, TREE_OUTPUT_DEBOUNCE_MS),
     );
   }
@@ -114,7 +147,9 @@ export function useTaskStats(opts: {
   }
 
   function onFocus(): void {
-    if (!stopped) readSelectedAhead();
+    if (stopped) return;
+    core.request(statTargets(opts.groups.value), sweep);
+    readSelectedAhead();
   }
 
   function stop(): void {
@@ -123,6 +158,8 @@ export function useTaskStats(opts: {
     stopGroups();
     stopSelection();
     stopAhead();
+    if (aheadTimer !== null) clearTimeout(aheadTimer);
+    aheadTimer = null;
     for (const t of debounces.values()) clearTimeout(t);
     debounces.clear();
     core.stop();

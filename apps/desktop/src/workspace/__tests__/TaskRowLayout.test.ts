@@ -56,4 +56,14 @@ describe("TaskRow line 1", () => {
       expect(d.index!).toBeLessThan(end);
     }
   });
+
+  it("the pulse animates only transform and opacity (no repaint of a box-shadow)", () => {
+    const kf = /@keyframes\s+ws-node-pulse\s*\{([\s\S]*?)\n  \}/.exec(style);
+    expect(kf).not.toBeNull();
+    const props = new Set([...kf![1].matchAll(/([a-z-]+)\s*:/g)].map((m) => m[1]));
+    expect([...props].sort()).toEqual(["opacity", "transform"]);
+    // The animation sits on the ring pseudo-element, not on the node.
+    expect(style).toMatch(/\.ws-row__node--halo::after\s*\{[^}]*animation:\s*ws-node-pulse/);
+    expect(style).not.toMatch(/\.ws-row__node--halo\s*\{[^}]*animation:/);
+  });
 });
