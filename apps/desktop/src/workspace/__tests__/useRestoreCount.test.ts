@@ -137,18 +137,44 @@ describe("useRestoreCount", () => {
     expect(rc.count.value).toBeNull();
   });
 
-  it("turned on, the next trigger reads", async () => {
-    const { rc, list, enabled } = setup({ enabled: undefined });
-    enabled.value = false;
-    rc.onRefs();
-    vi.advanceTimersByTime(6000);
+  it("turned on: reads", async () => {
+    const { rc, list, enabled } = setup();
     await flush();
+    enabled.value = false;
+    await flush();
+    expect(rc.count.value).toBeNull();
     list.mockClear();
     enabled.value = true;
-    rc.onFocus();
+    await flush();
+    expect(list).toHaveBeenCalledTimes(0); // the last read is < 5 s old: trailing
+    vi.advanceTimersByTime(5000);
     await flush();
     expect(list).toHaveBeenCalledTimes(1);
     expect(rc.count.value).toBe(2);
+  });
+
+  it("a trailing timer pending for the old selection does not read again", async () => {
+    const { rc, list, selected } = setup();
+    await flush();
+    rc.onRefs(); // trailing timer pending for A
+    selected.value = B;
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(20000);
+    await flush();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenLastCalledWith(B);
+  });
+
+  it("an answer landing after Time Machine was turned off stays null", async () => {
+    let release: ((l: SnapshotMeta[]) => void) | null = null;
+    const { rc, enabled } = setup({ list: () => new Promise((r) => (release = r)) });
+    await flush();
+    enabled.value = false;
+    await flush();
+    release!([turn("1", A)]);
+    await flush();
+    expect(rc.count.value).toBeNull();
   });
 
   it("an answer for a previous selection is dropped", async () => {

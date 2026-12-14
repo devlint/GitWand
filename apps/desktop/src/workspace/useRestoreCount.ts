@@ -88,6 +88,7 @@ export function useRestoreCount(o: {
   const stopSelection = watch(
     o.selectedPath,
     () => {
+      // A selection change reads at once: the previous task's read may still be in flight, its answer is dropped by `seq`.
       seq++;
       inFlight = false;
       again = false;
@@ -103,7 +104,10 @@ export function useRestoreCount(o: {
   const stopEnabled = watch(
     () => o.enabled(),
     (on) => {
-      if (on) return;
+      if (on) {
+        request();
+        return;
+      }
       seq++;
       inFlight = false;
       again = false;
