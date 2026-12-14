@@ -306,13 +306,13 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 
 **The workspace's own visual language, "Git rails" (planned, decided 2026-12-14)**: the maintainer finds the workspace "too simple, too linear, too sober, lacks dynamism"; the twelfth slice's "no new palette" guardrail is lifted. Decided: direction C, airy; dark first, then light; "working" is blue `#60a5fa`; the notification bell sits right of the logo; no "waiting for you" card; four button levels; a light terminal. Spec: `docs/superpowers/specs/2026-12-14-v4-workspace-visual-language-design.md`; plan: `docs/superpowers/plans/2026-12-14-v4-visual-language-shell-sidebar.md`.
 
-- **Variables and shell**: the new design variables and the workspace's shell.
-- **Sidebar**: the task sidebar in the new language.
-- **Local git reads per task**: the sidebar rows fed by local git reads, per task.
-- **Centre header, mode path, agent tabs, terminal frame and status bar, permission card**: the centre of the Session mode.
-- **Files mode**: the Files mode in the new language.
-- **Integration mode and restore points pane**: the Integration mode and the restore points pane.
-- **Tool rail, split-pane frames, activity panel, launcher and empty states, dialogs' frames**: the remaining surfaces.
+- **Variables and shell**: `--ws-*` variables in dark and light, panels on a darker ground with gaps, four button levels, both themes.
+- **Sidebar**: bell beside the logo, repository avatars, trunks and state nodes, two-line rows, archives on a dashed trunk.
+- **Local git reads per task**: +/− on the rows and the ahead count in the header, through existing commands only (no new Tauri command, no `gh`), throttled and coalesced; this is the first half of data option C, the follow-ups below being the second half.
+- **Centre header, mode path, agent tabs, terminal frame and status bar, permission card**: including the light terminal palette (a workspace-only `DomTerminal` option); the embedded components' internals restyled with workspace-scoped CSS.
+- **Files mode**: the Files mode (tree, diff header, Diff | File control, Edit / Blame) in the new language, on the same shared components.
+- **Integration mode and restore points pane**: both restyled in the new language, behaviour unchanged.
+- **Tool rail, split-pane frames, activity panel, launcher and empty states, dialogs' frames**: the remaining surfaces, so that no part of the workspace keeps the old look.
 - **Follow-ups of this design pass (planned, decided 2026-12-14, data option C, second half)**:
   - PR number and CI state on every sidebar row: `gh` polling across every task of every open repository (rate limits, refresh cost, the forge-agnostic path).
   - Model and context % in the terminal status bar: no source today (hooks or OSC 7501).
