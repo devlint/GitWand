@@ -314,6 +314,7 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 - **Files mode**: the Files mode (tree, diff header, Diff | File control, Edit / Blame) in the new language, on the same shared components.
 - **Integration mode and restore points pane**: both restyled in the new language, behaviour unchanged.
 - **Tool rail, split-pane frames, activity panel, launcher and empty states, dialogs' frames**: the remaining surfaces, so that no part of the workspace keeps the old look.
+- **Every rail window in the right column, not a modal (decided by the maintainer, 2026-12-14)**: Stash manager, Tags, Worktrees, Submodules, New issue and Release notes open as views in the split pane beside the task, like the Git Tree, the PR and the restore points, instead of the v3 modal windows; the stash actions reached from the Git Tree pane open there too. Slice to settle when its plan is written (with the tool rail slice, or a slice of its own).
 - **Follow-ups of this design pass (planned, decided 2026-12-14, data option C, second half)**:
   - PR number and CI state on every sidebar row: `gh` polling across every task of every open repository (rate limits, refresh cost, the forge-agnostic path).
   - Model and context % in the terminal status bar: no source today (hooks or OSC 7501).
