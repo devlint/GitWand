@@ -64,9 +64,9 @@ export function pointName(m: SnapshotMeta): string {
   return n === 0 ? tw("restore.beforeSession") : tw("restore.beforeTurn", n);
 }
 
-/** What going back would undo: "undoes 2 files, 1 commit", or "nothing to undo". */
-export function undoesSummary(c: SnapshotCompare): string {
-  if (c.fileCount === 0 && c.commitCount === 0) return tw("restore.nothing");
+/** What going back would undo: "undoes 2 files, 1 commit"; null when it would undo nothing (the row says nothing then). */
+export function undoesSummary(c: SnapshotCompare): string | null {
+  if (c.fileCount === 0 && c.commitCount === 0) return null;
   const parts = [
     c.fileCount > 0 ? twCount(c.fileCount, "restore.filesOne", "restore.filesOther") : "",
     c.commitCount > 0 ? twCount(c.commitCount, "restore.commitsOne", "restore.commitsOther") : "",

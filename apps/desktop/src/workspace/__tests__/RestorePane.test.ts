@@ -5,6 +5,8 @@
  * workspace provides ("askConfirm"), here a spy.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createApp, h, nextTick, reactive, type App } from "vue";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
@@ -277,5 +279,119 @@ describe("RestorePane", () => {
     window.dispatchEvent(new Event("focus"));
     await settle();
     expect(fakes.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("Now only above points, once", async () => {
+    fakes.list.mockResolvedValue([PRE, turn("u1", 500, 1, "k2"), turn("u0", 400, 0, "k2"), turn("t2", 300, 2), turn("t1", 200, 1), turn("t0", 100, 0)]);
+    await mount();
+    const sessions = [...host.querySelectorAll(".ws-restore__session")];
+    expect(sessions).toHaveLength(2);
+    const nows = host.querySelectorAll(".ws-restore__now");
+    expect(nows).toHaveLength(1);
+    const now = nows[0];
+    expect(sessions[0].contains(now)).toBe(true);
+    const first = sessions[0].querySelector(".ws-restore__point")!;
+    expect(now.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(now.textContent).toContain("Now");
+    expect(now.textContent).toContain("current state");
+    expect(now.querySelector(".ws-restore__node--now")!.getAttribute("aria-hidden")).toBe("true");
+    expect(now.querySelector("button")).toBeNull();
+    expect(rows()).toHaveLength(5);
+  });
+
+  it("no Now without a point", async () => {
+    fakes.list.mockResolvedValue([]);
+    await mount();
+    expect(host.querySelector(".ws-restore__now")).toBeNull();
+    expect(host.textContent).toContain("taken when an agent starts working");
+    app!.unmount();
+    host.remove();
+    fakes.list.mockResolvedValue([PRE, turn("t2", 300, 2)]);
+    await mount({ enabled: false });
+    expect(host.querySelector(".ws-restore__now")).toBeNull();
+  });
+
+  it("no nothing-to-undo line", async () => {
+    fakes.compareMany.mockImplementation(async (_cwd: string, ids: string[]) => ids.map((id) => ({ id, compare: id === "t1" ? cmp(0, 0) : cmp(1, 0), error: null })));
+    await mount();
+    expect(rows()[1].querySelector(".ws-restore__summary")).toBeNull();
+    expect(rows()[0].querySelector(".ws-restore__summary")!.textContent).toContain("undoes 1 file");
+    expect(rows()[1].querySelector(".ws-restore__go")).not.toBeNull();
+  });
+
+  it("nodes: the session start is idle, turns are accent", async () => {
+    await mount();
+    expect(rows().map((r) => r.querySelector(".ws-restore__node")!.getAttribute("data-kind"))).toEqual(["turn", "turn", "session"]);
+    for (const r of rows()) expect(r.querySelector(".ws-restore__node")!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("Go back is faded, not removed", async () => {
+    await mount({ busyReason: "An agent of this task is working" });
+    for (let i = 0; i < rows().length; i++) {
+      const b = goBack(i);
+      expect(b.className.split(/\s+/).sort()).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm", "ws-restore__go"].sort());
+      expect(b.hasAttribute("disabled")).toBe(false);
+      expect(b.tabIndex).toBe(0);
+    }
+    const go = rule(".ws-restore__go");
+    expect(go).toContain("opacity: 0");
+    const reveal = css.indexOf(".ws-restore__point:hover .ws-restore__go,\n.ws-restore__point:focus-within .ws-restore__go {");
+    expect(reveal).toBeGreaterThan(-1);
+    expect(css.slice(reveal).match(/\{[^}]*\}/)![0]).toContain("opacity: 1");
+    expect(css).toMatch(/@media \(hover: none\) \{\s*\.ws-restore__go \{\s*opacity: 1;?\s*\}/);
+    const refused = css.indexOf('.ws-restore__point:hover .ws-restore__go[aria-disabled="true"],\n.ws-restore__point:focus-within .ws-restore__go[aria-disabled="true"] {');
+    expect(refused).toBeGreaterThan(reveal);
+    const body = css.slice(refused).match(/\{[^}]*\}/)![0];
+    expect(body).toContain("opacity: 0.5");
+    expect(body).toContain("cursor: not-allowed");
+  });
+
+  it("levels: Undo secondary, Undo the last restore a link", async () => {
+    await mount();
+    goBack(1).click();
+    await settle();
+    const undo = host.querySelector(".ws-restore__done .ws-restore__undo")!;
+    expect(undo.className).toBe("btn ws-btn--secondary ws-btn--sm ws-restore__undo");
+    expect(host.querySelector(".ws-restore__undo-last")!.className).toBe("btn ws-btn--link ws-btn--sm ws-restore__undo-last");
+    expect(host.querySelector(".btn--ghost")).toBeNull();
+    app!.unmount();
+    host.remove();
+    await mount({ enabled: false });
+    expect(host.querySelector(".ws-restore__settings")!.className).toBe("btn ws-btn--secondary ws-btn--sm ws-restore__settings");
+    app!.unmount();
+    host.remove();
+    fakes.list.mockRejectedValueOnce(new Error("boom"));
+    await mount();
+    expect(host.querySelector(".ws-restore__retry")!.className).toBe("btn ws-btn--secondary ws-btn--sm ws-restore__retry");
+  });
+});
+
+const sfc = readFileSync(resolve(__dirname, "../RestorePane.vue"), "utf8");
+const css = sfc.slice(sfc.indexOf("<style")).replace(/\/\*[\s\S]*?\*\//g, "");
+const rule = (sel: string) => css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.\-\[\]="]/g, (c) => `\\${c}`)} \\{[^}]*\\}`))?.[0] ?? "";
+
+describe("RestorePane styles", () => {
+  it("the rail: trunk, rows, nodes", () => {
+    expect(rule(".ws-restore")).toContain("background: var(--ws-panel)");
+    const trunk = rule(".ws-restore__points");
+    for (const d of ["list-style: none", "margin: 0 0 0 8px", "padding: 0 0 0 18px", "border-left: 2px solid var(--ws-trunk)", "gap: 2px"]) expect(trunk).toContain(d);
+    expect(rule(".ws-restore__point:hover")).toContain("background: var(--ws-hover)");
+    expect(css).not.toMatch(/\.ws-restore__now:hover/);
+    const node = rule(".ws-restore__node");
+    for (const d of ["left: -25px", "width: 12px", "height: 12px", "margin-top: -6px", "border-radius: 50%", "border: 2px solid var(--ws-accent)", "background: var(--ws-panel)"]) expect(node).toContain(d);
+    expect(rule('.ws-restore__node[data-kind="session"]')).toContain("border-color: var(--ws-idle)");
+    const now = rule(".ws-restore__node--now");
+    expect(now).toContain("background: var(--ws-you)");
+    expect(now).toContain("border-color: var(--ws-you)");
+  });
+
+  it("uses no classic --color- token, no pill, no transition or animation", () => {
+    expect(css).not.toContain("--color-");
+    for (const [, v] of css.matchAll(/border-radius:\s*([^;}]+)/g)) {
+      if (v.trim() === "50%") continue; // the 12 px nodes: non-interactive circles
+      expect(v).not.toMatch(/%|pill/);
+      for (const [, px] of v.matchAll(/(\d+(?:\.\d+)?)px/g)) expect(Number(px)).toBeLessThan(20);
+    }
+    expect(css).not.toMatch(/transition|animation/);
   });
 });
