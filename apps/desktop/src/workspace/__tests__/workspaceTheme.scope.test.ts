@@ -40,10 +40,17 @@ function ruleBodies(source: string, selector: string): string {
   return out;
 }
 
+const inScope = (s: string) => /^(\[data-theme="light"\] )?\.ws-root(?![\w-])/.test(s) || /^\.btn\.ws-btn--/.test(s);
+
 describe("workspaceTheme.css scope", () => {
   it("every rule is scoped to the workspace", () => {
-    const bad = selectors(css).filter((s) => !/^(\[data-theme="light"\] )?\.ws-root\b/.test(s) && !/^\.btn\.ws-btn--/.test(s));
-    expect(bad).toEqual([]);
+    expect(selectors(css).filter((s) => !inScope(s))).toEqual([]);
+  });
+
+  it("the scope check rejects look-alike class names", () => {
+    expect(inScope(".ws-root .x")).toBe(true);
+    expect(inScope('[data-theme="light"] .ws-root')).toBe(true);
+    for (const s of [".ws-root-foo .x", ".ws-rootx", ".btn.other", ".x .ws-root"]) expect(inScope(s), s).toBe(false);
   });
 
   it("the remap covers every alias main.css derives from a remapped token", () => {
