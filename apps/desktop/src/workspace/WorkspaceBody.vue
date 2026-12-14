@@ -105,6 +105,7 @@ import { useTheme } from "../composables/useTheme";
 import { useAiAvailability } from "./useAiAvailability";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
+import "./workspaceTheme.css";
 
 const emit = defineEmits<{ ready: [] }>();
 
@@ -1643,7 +1644,7 @@ async function backToClassic() {
 
 <template>
   <div
-    class="ws-body"
+    class="ws-body ws-root"
     :class="{ 'ws-body--tree': paneShown }"
     :style="{ '--ws-sidebar-width': `${sidebarWidth}px`, '--ws-tree-width': `${paneWidth}px` }"
   >

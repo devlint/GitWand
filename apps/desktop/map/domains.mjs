@@ -831,6 +831,7 @@ export const DOMAINS = {
       "workspace/IntegrationPublish.vue",
       "workspace/IntegrationResidual.vue",
       "workspace/integrationSteps.css",
+      "workspace/workspaceTheme.css",
       "workspace/useMergedPrHints.ts",
       "workspace/usePrStanding.ts",
       "workspace/useTaskArchive.ts",

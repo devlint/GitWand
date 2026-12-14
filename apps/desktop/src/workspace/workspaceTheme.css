@@ -1,0 +1,149 @@
+/*
+ * The workspace's own visual language (GitWand 4, "Git rails").
+ * Loaded only by WorkspaceBody.vue, so it lands in the workspace chunk; every
+ * rule is scoped to `.ws-root` (or a `.btn.ws-btn--*` modifier). The classic
+ * interface never carries `ws-root`. Dark values on `.ws-root`, light
+ * overrides under `[data-theme="light"]` (set on <html> by useTheme).
+ * Values marked "plan" are contrast corrections of the spec, approved 2026-12-14.
+ */
+
+.ws-root {
+  --ws-ground: #0c0c12;
+  --ws-panel: #14141c;
+  --ws-panel-border: #ffffff0d;
+  --ws-panel-shadow: none;
+  --ws-inset: #0f0f16;
+  --ws-inset-border: #ffffff0a;
+  --ws-raised: #1c1c27;
+  --ws-tile: #17171f;
+  --ws-tile-shadow: none;
+  --ws-line: #ffffff14;
+  --ws-line-strong: #ffffff1f;
+  --ws-hover: #ffffff08;
+
+  --ws-text: #ececf6;
+  --ws-text-secondary: #b9b9d0;
+  --ws-text-muted: #8a8aa8;
+  --ws-trunk: #22222e;
+
+  --ws-accent: #7c3aed;
+  --ws-accent-hover: #6d28d9;
+  --ws-accent-soft: #7c3aed29;
+  --ws-focus: #7c3aed99;
+  --ws-glow: 0 4px 14px #7c3aed55;
+  --ws-on-accent: #ffffff;
+  --ws-link: #c4b5fd;
+
+  --ws-sel-bg: #1b1726;
+  --ws-sel-ring: #7c3aed55;
+  --ws-sel-shadow: none;
+  --ws-halo-header: #7c3aed22;
+
+  --ws-waiting: #f59e0b;
+  --ws-waiting-ring: #f59e0b;
+  --ws-waiting-text: #fbbf24;
+  --ws-waiting-counter-bg: #f59e0b26;
+  --ws-waiting-counter-text: #fbbf24;
+  --ws-badge-text: #1a1000;
+  --ws-working: #60a5fa;
+  --ws-you: #a78bfa;
+  --ws-pr: #22c55e;
+  --ws-pr-ring: #22c55e;
+  --ws-pr-text: #4ade80;
+  --ws-pr-chip-bg: #22c55e1f;
+  --ws-danger-text: #fca5a5;
+  --ws-danger-bg: #f8717114;
+  --ws-danger-border: #f8717140;
+  --ws-idle: #6e6e88;
+  --ws-add: #4ade80;
+  --ws-del: #f87171;
+
+  --ws-btn-secondary-bg: #ffffff0a;
+  --ws-btn-secondary-border: #ffffff1a;
+  --ws-btn-secondary-text: #ececf6;
+  --ws-btn-secondary-hover: #ffffff14;
+
+  --ws-newtask: linear-gradient(135deg, #7c3aed, #5b21b6);
+  --ws-newtask-shadow: 0 8px 24px #7c3aed40;
+
+  --ws-radius-row: 10px;
+  --ws-radius-panel: 14px;
+  --ws-radius-btn: 8px;
+  --ws-radius-sm: 7px;
+  --ws-gap: 10px;
+}
+
+[data-theme="light"] .ws-root {
+  --ws-ground: #eeedf5;
+  --ws-panel: #ffffff;
+  --ws-panel-border: #e4e1ef;
+  --ws-panel-shadow: 0 8px 30px #4c1d9512;
+  --ws-inset: #f7f6fb;
+  --ws-inset-border: #ebe8f4;
+  --ws-raised: #ebe8f4;
+  --ws-tile: #ffffff;
+  --ws-tile-shadow: 0 1px 3px #1d1b2e14;
+  --ws-line: #ebe8f4;
+  --ws-line-strong: #dcd8ea;
+  --ws-hover: #4c1d950a;
+
+  --ws-text: #1d1b2e;
+  --ws-text-secondary: #4a4766;
+  --ws-text-muted: #6b6790;
+  --ws-trunk: #d9d6e6;
+
+  --ws-accent-soft: #7c3aed1f;
+  --ws-focus: #7c3aed66;
+  --ws-link: #6d28d9;
+
+  --ws-sel-bg: #ffffff;
+  --ws-sel-ring: #7c3aed40;
+  --ws-sel-shadow: 0 2px 10px #4c1d9514;
+  --ws-halo-header: #7c3aed14;
+
+  --ws-waiting-ring: #b45309;
+  --ws-waiting-text: #92400e;
+  --ws-waiting-counter-bg: #fde3b5;
+  --ws-waiting-counter-text: #92400e;
+  --ws-working: #3b82f6;
+  --ws-you: #7c3aed;
+  --ws-pr-ring: #15803d;
+  --ws-pr-text: #15803d;
+  --ws-pr-chip-bg: #dcfce7;
+  --ws-danger-text: #b91c1c;
+  --ws-danger-bg: #fff1f1;
+  --ws-danger-border: #fecaca;
+  --ws-idle: #86829f;
+  --ws-add: #166534;
+  --ws-del: #b91c1c;
+
+  --ws-btn-secondary-bg: #ffffff;
+  --ws-btn-secondary-border: #dcd8ea;
+  --ws-btn-secondary-text: #2e2b45;
+  --ws-btn-secondary-hover: #f7f6fb;
+}
+
+/*
+ * Remap of the global tokens inside the workspace. The aliases main.css derives
+ * from them are redeclared here: a custom property resolves its var() where it
+ * is declared (<html>), not where it is used. Status hues are not remapped.
+ */
+.ws-root {
+  --color-bg: var(--ws-panel);
+  --color-bg-secondary: var(--ws-inset);
+  --color-bg-tertiary: var(--ws-raised);
+  --color-border: var(--ws-line);
+  --color-border-strong: var(--ws-line-strong);
+  --color-text: var(--ws-text);
+  --color-text-muted: var(--ws-text-muted);
+  --color-text-subtle: var(--ws-text-muted);
+  --color-accent: var(--ws-accent);
+  --color-accent-hover: var(--ws-accent-hover);
+  --color-accent-soft: var(--ws-accent-soft);
+  --color-accent-text: var(--ws-on-accent);
+  --color-focus-ring: var(--ws-focus);
+
+  --color-bg-hover: var(--color-bg-tertiary);
+  --color-text-secondary: var(--color-text-muted);
+  --color-text-meta: color-mix(in srgb, var(--color-text) 35%, var(--color-text-muted));
+}
