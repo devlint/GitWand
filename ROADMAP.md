@@ -304,6 +304,23 @@ _A new working environment, not a rearranged one: GitWand supervises and control
 - **Left for later**: hook-exact capture (from Claude Code's hooks rather than the status); per-session undo with two agents in a task; restoring as a new worktree from the pane; the classic interface; times shown in the UI language rather than the system locale; a confirmation dialog that updates live if an agent starts while it is open (today the re-check refuses after OK).
 - **Manual QA owed (seventeenth slice)**: _Packaged macOS (debug build), 2026-12-11: restore, undo, refusal while the agent works checked; found then and fixed: a restore and its undo rewrote unchanged files (untracked ones, then every file), now only what differs is written; and, found in its review, skip-worktree files are no longer written over or deleted and keep their bit (restore points now record the index's skip-worktree and assume-unchanged bits); a cleanly exited tab closes only once seen and left (on screen too, Laurent's call of 2026-12-14). Follow-up: the wait to be seen is not saved, so after a window reload such a tab stays until closed by hand (it cannot be told apart from a quick exit kept on purpose); save it in the tab record. Follow-ups from the tenth review of the QA fixes: (1) the restore confirmation still counts a skip-worktree file it keeps (removed or changed) although the restore leaves it; (2) a skip-worktree file the target does not track stays on disk as an ordinary untracked file, which `git add -A` would pick up (local config, credentials): hide it (`info/exclude` until the undo) or warn; (3) local edits to an assume-unchanged file are written over by a restore and are in no snapshot (`add -A` skips the entry), as with `git reset --hard` (pre-existing). Follow-up found then (pre-existing): a snapshot taken with a subfolder of the worktree as `cwd` captures only that subfolder (`add -A .` and `ls-files -s` run there, paths relative to it); check whether a repository can be opened at a subfolder, and capture from the top level._ dev:web QA with a real Claude Code (pending); Tauri (packaged macOS); Windows; Linux.
 
+**The workspace's own visual language, "Git rails" (planned, decided 2026-12-14)**: the maintainer finds the workspace "too simple, too linear, too sober, lacks dynamism"; the twelfth slice's "no new palette" guardrail is lifted. Decided: direction C, airy; dark first, then light; "working" is blue `#60a5fa`; the notification bell sits right of the logo; no "waiting for you" card; four button levels; a light terminal. Spec: `docs/superpowers/specs/2026-12-14-v4-workspace-visual-language-design.md`; plan: `docs/superpowers/plans/2026-12-14-v4-visual-language-shell-sidebar.md`.
+
+- **Variables and shell**: the new design variables and the workspace's shell.
+- **Sidebar**: the task sidebar in the new language.
+- **Local git reads per task**: the sidebar rows fed by local git reads, per task.
+- **Centre header, mode path, agent tabs, terminal frame and status bar, permission card**: the centre of the Session mode.
+- **Files mode**: the Files mode in the new language.
+- **Integration mode and restore points pane**: the Integration mode and the restore points pane.
+- **Tool rail, split-pane frames, activity panel, launcher and empty states, dialogs' frames**: the remaining surfaces.
+- **Follow-ups of this design pass (planned, decided 2026-12-14, data option C, second half)**:
+  - PR number and CI state on every sidebar row: `gh` polling across every task of every open repository (rate limits, refresh cost, the forge-agnostic path).
+  - Model and context % in the terminal status bar: no source today (hooks or OSC 7501).
+  - Pause / Stop actions on an agent (see "Stop, pause, resume" below).
+  - The "written by <agent> in this session" attribution in Files mode (see "Three modes for a task" below: "shows which session wrote a change").
+  - Conflict prediction on a row and guardrails (already 4.x items: "Guardrails per task" below, "Cross-worktree conflict prediction" in v4.2.0).
+  - Until they land, those parts are left out of the UI, never shown as placeholders.
+
 **The environment**
 
 - **Task sidebar, always there** — one row per task (a worktree and its branch), across repositories, grouped by repository; on top, what waits for an answer. Each row: agent or human, status, files changed, PR state, predicted conflict with another task. Replaces the repository tabs, the toolbar and the dock.
