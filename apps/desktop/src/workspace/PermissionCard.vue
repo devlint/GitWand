@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
  * One permission request an agent holds open (Claude Code's PermissionRequest
- * hook): the tool, its summary, Allow and Deny. Shown above the terminal of
- * the tab that asked, and in the Requests panel.
+ * hook): the tool, its summary, Deny and Allow. Shown in Session inside the
+ * terminal frame (every tab's cards of the selected task, under the tabs), in
+ * Files and Integration above the content, and in the Requests panel.
  *
  * Never takes the focus on its own and has no keyboard shortcut: an Allow is
  * always an explicit click (or Enter/Space on the button the user tabbed to).
@@ -10,6 +11,8 @@
  * `stale` (answered elsewhere first).
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import AgentIcon from "../components/AgentIcon.vue";
+import type { AgentType } from "../composables/useTerminalSessions";
 import { notificationLine, showControls } from "../utils/agentPermissions";
 import { tw, twCount } from "../utils/workspaceStrings";
 import { ALLOW_ARM_MS, firstAnnouncement } from "./permissionAnswers";
@@ -30,10 +33,27 @@ const props = defineProps<{
   stale?: boolean;
   /** Its place in the list it is shown in: a change re-arms the Allow guard. */
   position?: number;
-  /** The title of the terminal tab that asked, when the card is shown away from it (Files mode). */
+  /**
+   * Any value that changes when the list around the card reflows (the active
+   * tab, a card above expanding): a change re-arms the Allow guard.
+   */
+  layout?: unknown;
+  /**
+   * The title of the terminal tab that asked, when the card is shown away from
+   * it: in Files and Integration, and in Session's frame for a tab not on screen.
+   */
   tabLabel?: string;
+  /** The agent of the tab that asked: its icon tile. Absent or null: the shield. */
+  agent?: AgentType | null;
 }>();
-const emit = defineEmits<{ answer: [decision: "allow" | "deny", reason?: string] }>();
+const emit = defineEmits<{
+  answer: [decision: "allow" | "deny", reason?: string];
+  /**
+   * Its height changed (summary expanded or collapsed, reason field opened or
+   * closed, action row turned into the stale note or back).
+   */
+  shape: [shape: { expanded: boolean; denying: boolean; stale: boolean }];
+}>();
 
 const summary = computed(() => props.request.summary);
 // Display only: hidden characters (bidi overrides, controls) made visible.
@@ -70,10 +90,19 @@ function arm() {
 }
 arm();
 watch(() => props.position, arm);
+watch(() => props.layout, arm);
 // Expanding moves Allow down: the guard runs again.
 watch(expanded, (open) => {
   if (open) arm();
 });
+// The list it sits in moves the cards under it: the parent hears of it. Also
+// at once: a card mounted again (moved between the frame and `.ws-perms`)
+// starts collapsed, and the parent must not keep its old shape.
+watch(
+  [expanded, denying, () => props.stale],
+  ([e, d, st]) => emit("shape", { expanded: e, denying: d, stale: st }),
+  { immediate: true },
+);
 onBeforeUnmount(() => {
   if (armTimer !== null) clearTimeout(armTimer);
 });
@@ -108,7 +137,8 @@ onMounted(() => {
     <slot name="header" />
     <span class="ws-perm__sr" aria-live="polite">{{ announced }}</span>
     <p class="ws-perm__title">
-      <svg class="ws-perm__icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <span v-if="agent" class="ws-perm__agent" aria-hidden="true"><AgentIcon :agent="agent" :size="16" /></span>
+      <svg v-else class="ws-perm__icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" />
       </svg>
       <span class="ws-perm__asks">{{ tw("perm.asks", agentName, request.toolName) }}</span>
@@ -123,7 +153,7 @@ onMounted(() => {
     <button
       v-if="long"
       type="button"
-      class="btn btn--ghost btn--sm ws-perm__toggle"
+      class="btn ws-btn--link ws-btn--sm ws-perm__toggle"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
@@ -147,23 +177,24 @@ onMounted(() => {
         @keydown.esc.stop.prevent="cancelDeny"
       />
       <div class="ws-perm__actions">
-        <button type="button" class="btn btn--danger btn--sm" :disabled="busy" @click="confirmDeny">
+        <button type="button" class="btn ws-btn--danger ws-btn--sm" :disabled="busy" @click="confirmDeny">
           {{ tw("perm.confirmDeny") }}
         </button>
-        <button type="button" class="btn btn--ghost btn--sm" :disabled="busy" @click="cancelDeny">{{ tw("perm.cancel") }}</button>
+        <button type="button" class="btn ws-btn--secondary ws-btn--sm" :disabled="busy" @click="cancelDeny">{{ tw("perm.cancel") }}</button>
       </div>
     </div>
     <div v-else class="ws-perm__actions">
+      <!-- Deny first; Allow, the only primary, last. -->
+      <button type="button" class="btn ws-btn--danger ws-btn--plain ws-btn--sm" :disabled="busy" @click="denying = true">{{ tw("perm.deny") }}</button>
       <button
         type="button"
-        class="btn btn--primary btn--sm"
+        class="btn ws-btn--primary ws-btn--sm"
         :disabled="busy || summary.truncated || unseen"
         :aria-disabled="armed ? undefined : 'true'"
         @click="allow"
       >
         {{ tw("perm.allow") }}
       </button>
-      <button type="button" class="btn btn--ghost btn--sm" :disabled="busy" @click="denying = true">{{ tw("perm.deny") }}</button>
     </div>
   </section>
 </template>
@@ -172,12 +203,13 @@ onMounted(() => {
 .ws-perm {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
-  background: var(--color-warning-soft);
-  color: var(--color-text);
+  gap: 8px;
+  padding: 14px 16px;
+  background: var(--ws-perm-bg);
+  color: var(--ws-text);
   font-size: var(--font-size-base);
-  border-bottom: 1px solid var(--color-border);
+  border: 1px solid var(--ws-perm-border);
+  border-radius: var(--ws-radius-frame);
 }
 .ws-perm__sr {
   position: absolute;
@@ -197,55 +229,66 @@ onMounted(() => {
   margin: 0;
   font-weight: var(--font-weight-semibold);
 }
+.ws-perm__agent {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-tile);
+}
 .ws-perm__icon {
   flex: none;
-  color: var(--color-warning);
+  color: var(--ws-perm-title);
 }
 .ws-perm__asks {
   min-width: 0;
   overflow-wrap: anywhere;
+  color: var(--ws-perm-title);
 }
 .ws-perm__lines {
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font-weight: var(--font-weight-medium);
   font-size: var(--font-size-sm);
 }
 .ws-perm__summary {
   margin: 0;
-  padding: var(--space-3);
+  padding: 0;
   max-height: 40vh;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  background: transparent;
+  border: none;
+  color: var(--ws-text);
+  font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   line-height: 1.45;
 }
 .ws-perm__summary--collapsed {
   /* Six lines, then the toggle. */
-  max-height: calc(6 * 1.45em + 2 * var(--space-3));
+  max-height: calc(6 * 1.45em);
   overflow: hidden;
 }
 .ws-perm__toggle {
   align-self: flex-start;
-  color: var(--color-text-muted);
 }
 .ws-perm__warn {
   margin: 0;
-  color: var(--color-warning);
+  color: var(--ws-perm-title);
   font-weight: var(--font-weight-medium);
 }
 .ws-perm__tab,
 .ws-perm__hint {
   margin: 0;
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-sm);
 }
 .ws-perm__note {
   margin: 0;
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font-style: italic;
 }
 .ws-perm__deny {
@@ -258,14 +301,15 @@ onMounted(() => {
   flex: 1;
   min-width: 200px;
   padding: var(--space-2) var(--space-3);
-  background: var(--color-bg);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  background: var(--ws-inset);
+  color: var(--ws-text);
+  border: 1px solid var(--ws-inset-border);
+  border-radius: var(--ws-radius-sm);
   font: inherit;
 }
 .ws-perm__actions {
   display: flex;
-  gap: var(--space-2);
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>

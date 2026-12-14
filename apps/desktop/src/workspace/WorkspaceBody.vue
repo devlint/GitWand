@@ -4,7 +4,7 @@
  * selected task's Session mode in the centre, and the dialogs around them.
  * Mounted by `WorkspaceShell.vue`, which only guards its start.
  */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import GitWandIllustration from "../components/GitWandIllustration.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
@@ -62,6 +62,9 @@ import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
+import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./sessionChrome";
+import SessionStatusBar from "./SessionStatusBar.vue";
+import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
 import type { TaskChanges } from "../utils/backend-task-changes";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
@@ -98,6 +101,7 @@ import { createPrSendToAgent, PR_SEND_PROVIDE_KEY } from "./usePrSendToAgent";
 import { AGENT_SEND_KEY, createAgentSend } from "./agentSend";
 import { createTurnCapture } from "./turnCapture";
 import { restoreBusyReason } from "./restorePoints";
+import { useRestoreCount } from "./useRestoreCount";
 import { useResizeObserver } from "../composables/useResizeObserver";
 import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
@@ -108,6 +112,7 @@ import { useAiAvailability } from "./useAiAvailability";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 import "./workspaceTheme.css";
+import "./workspaceTerminal.css";
 
 const emit = defineEmits<{ ready: [] }>();
 
@@ -188,6 +193,8 @@ const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).leng
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
 // ─── Modes: Session (terminals), Files or Integration, per task ───────
+/** Files' changed-file count on the mode path; null while unknown, at 0 or truncated. */
+const filesCount = computed(() => (selectedPath.value === null ? null : modeCount(taskStats.stats.value.get(selectedPath.value))));
 const selectedMode = computed<TaskMode>(() => (selectedPath.value === null ? "session" : modeOf(selectedPath.value)));
 const sessionShown = computed(() => selectedMode.value === "session");
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
@@ -441,6 +448,19 @@ function agentNameOfTab(tab: TerminalTab | undefined): string {
   return name ? name() : tw("perm.agent");
 }
 
+/** The status bar's chips: the selected task's active tab only. */
+const selectedChips = computed(() => {
+  const path = selectedPath.value;
+  if (path === null) return null;
+  const id = sessions.activeTabId(path);
+  return statusChips({
+    tab: id === null ? null : (tabsOf(path).find((t) => t.id === id) ?? null),
+    agentName: (a) => AGENT_NAMES[a]?.() ?? a,
+    statusWord: (s) => tw(`status.${s}`),
+    restorePoints: restoreCount.count.value,
+  });
+});
+
 /** What the centre header says under the task's title: its repository, agents, status, merged PR. */
 const selectedSubtitle = computed(() => {
   const task = selected.value;
@@ -458,6 +478,19 @@ const selectedSubtitle = computed(() => {
     aheadLabel: (n) => twCount(n, "header.aheadOne", "header.aheadOther"),
   });
 });
+
+/** The agent the centre header's tile shows: the active tab's, else the task's deciding or first live one. */
+const headerAgentType = computed(() => {
+  const path = selectedPath.value;
+  if (path === null) return null;
+  return headerAgent(tabsOf(path), sessions.activeTabId(path), summaries.value[path] ?? summarizeSessions(NO_TABS));
+});
+
+/** The agent of a task's active tab (null for a shell or setup tab, or none): its colour is the tab's top line. */
+function activeTabAgent(path: string) {
+  const id = sessions.activeTabId(path);
+  return tabAgent(id === null ? undefined : tabsOf(path).find((t) => t.id === id));
+}
 
 /** As the classic `reportAgentLaunchError`: a missing agent CLI gets a clear sentence. */
 function reportLaunchError(type: TerminalTabType, err: unknown) {
@@ -553,6 +586,16 @@ const permissions = startPermissionRequests({
 function agentNameOf(r: PendingRequest): string {
   return agentNameOfTab(r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId));
 }
+/** The agent of the tab that asked (its tile on the card); null for a shell tab or a tab gone. */
+function agentOfRequest(r: PendingRequest) {
+  return tabAgent(r.scope === null ? undefined : tabsOf(r.scope).find((x) => x.id === r.tabId));
+}
+/** In Session the cards sit in the terminal frame; elsewhere (or before a first tab) above the content. */
+const permsInFrame = computed(() => sessionShown.value && selectedHasTabs.value);
+/** A card in the frame from a tab that is not on screen: it names its tab and offers Go to tab. */
+function fromHiddenTab(r: PendingRequest): boolean {
+  return r.scope !== null && r.tabId !== null && r.tabId !== sessions.activeTabId(r.scope);
+}
 /** The title of the terminal tab that asked (Files mode shows no tab: the card says which). */
 function tabLabelOf(r: PendingRequest): string | undefined {
   return r.scope === null || r.tabId === null ? undefined : uniqueTabTitle(tabsOf(r.scope), r.tabId, (title, n) => tw("tabTitleNth", title, n)) || undefined;
@@ -562,8 +605,9 @@ const perm = usePermissionUi({
   groups: () => groups.value,
   selectedRepo: () => selected.value?.repoPath ?? null,
   shownTab: () => (hooksTab.value ? { path: hooksTab.value.path, tabId: hooksTab.value.tab.id } : null),
-  // Files and Integration show no terminal tab: every request of the task keeps its card.
-  wholeTask: () => (selectedMode.value !== "session" ? selectedPath.value : null),
+  // Files and Integration show no terminal tab, and Session's frame shows every
+  // tab's cards: every request of the task keeps its card.
+  wholeTask: () => (selectedMode.value !== "session" || selectedHasTabs.value ? selectedPath.value : null),
   agentName: agentNameOf,
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   activate(scope, tabId) {
@@ -580,6 +624,34 @@ const permAnswers = perm.answers;
 const tabRequests = perm.tabRequests;
 const panelRequests = perm.panelRequests;
 const showRequests = perm.open;
+/** Each shown card's height state, by request id (it reports it with `shape`). */
+const cardShapes = reactive(new Map<string, string>());
+function onCardShape(r: PendingRequest, shape: { expanded: boolean; denying: boolean; stale: boolean }) {
+  cardShapes.set(r.requestId, `${shape.expanded ? "e" : ""}${shape.denying ? "d" : ""}${shape.stale ? "s" : ""}`);
+}
+// A card gone takes its entry along.
+watch(tabRequests, (rs) => {
+  for (const id of [...cardShapes.keys()]) if (!rs.some((r) => r.requestId === id)) cardShapes.delete(id);
+});
+/**
+ * What reflows the cards' list: a card expanding, opening its reason field, or
+ * turning stale (its action row becomes a one-line note).
+ * A card coming or going is not in it: `position` re-arms the cards it moves.
+ */
+const cardsShapeKey = computed(() =>
+  tabRequests.value
+    .filter((r) => cardShapes.get(r.requestId))
+    .map((r) => `${r.requestId}:${cardShapes.get(r.requestId)}`)
+    .join("|"),
+);
+/**
+ * The frame also reflows when the active tab changes (each card's tab line and
+ * Go to tab come and go): every card in it re-arms Allow then.
+ */
+const frameLayoutKey = computed(() => {
+  const path = selectedPath.value;
+  return `${path === null ? "" : sessions.activeTabId(path)}#${cardsShapeKey.value}`;
+});
 onBeforeUnmount(() => {
   permissions.stop();
   perm.stop();
@@ -772,6 +844,12 @@ const turnCapture = createTurnCapture({
     return task ? { path: task.path, branch: task.branch || null, name: taskTitle(task) } : null;
   },
 });
+// The status bar's restore-point count: the selected task only, throttled, off with Time Machine.
+const restoreCount = useRestoreCount({
+  selectedPath,
+  enabled: () => settings.value.snapshotsEnabled,
+  onCaptured: turnCapture.onCaptured,
+});
 const prSend = createPrSendToAgent({
   send: agentSend.api,
   path: () => prShownPath.value,
@@ -827,6 +905,10 @@ function toggleRestoreView(): void {
   if (path === null || railState.value.disabledReason !== null) return;
   togglePaneView(path, "restore");
 }
+/** The status bar chip: show the restore view, never toggle it away. */
+function showRestoreView(): void {
+  if (paneViewShown.value !== "restore") toggleRestoreView();
+}
 function onRailView(view: RailView): void {
   if (view === "tree") togglePane();
   else if (view === "pr") togglePrView();
@@ -868,6 +950,7 @@ const repoWatcher = useRepoWatcher();
 // window focus catch the rest.
 const offWatcher = repoWatcher.on(["refs", "head"], () => {
   taskStats.onRefs();
+  restoreCount.onRefs();
   const task = selected.value;
   if (task) void tasks.refresh(task.repoPath);
   refreshPane({ kind: "watcher" });
@@ -919,6 +1002,7 @@ sessions.setMutationHandler((scope) => {
 
 const onWindowFocus = () => {
   taskStats.onFocus();
+  restoreCount.onFocus();
   void tasks.refreshAll();
   refreshPane({ kind: "focus" });
   void refreshPrPane();
@@ -1003,6 +1087,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onWindowFocus);
   taskStats.stop();
+  restoreCount.stop();
   offWatcher();
   clearTimeout(paneOutputTimer);
   void paneRepo.show(null);
@@ -1751,23 +1836,25 @@ async function backToClassic() {
       </div>
       <template v-else>
         <header class="ws-centre__head">
+          <span v-if="headerAgentType" class="ws-centre__agent" aria-hidden="true"><AgentIcon :agent="headerAgentType" :size="16" /></span>
           <div class="ws-centre__title">
             <span class="ws-centre__branch">{{ taskTitle(selected) }}</span>
             <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
           </div>
           <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
-            <button
-              v-for="m in MODES"
-              :key="m"
-              type="button"
-              role="radio"
-              class="ws-mode"
-              :class="{ 'ws-mode--current': selectedMode === m }"
-              :data-mode="m"
-              :aria-checked="selectedMode === m"
-              :tabindex="selectedMode === m ? 0 : -1"
-              @click="chooseMode(m)"
-            >{{ tw(MODE_LABEL[m]) }}</button>
+            <template v-for="(m, i) in MODES" :key="m">
+              <span v-if="i > 0" class="ws-modes__chev" aria-hidden="true">›</span>
+              <button
+                type="button"
+                role="radio"
+                class="ws-mode"
+                :class="{ 'ws-mode--current': selectedMode === m }"
+                :data-mode="m"
+                :aria-checked="selectedMode === m"
+                :tabindex="selectedMode === m ? 0 : -1"
+                @click="chooseMode(m)"
+              ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ tw("status.sep") }}{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
+            </template>
           </div>
         </header>
         <ClaudeHooksBanner
@@ -1781,33 +1868,79 @@ async function backToClassic() {
           @not-now="afterHooksChoice(hooksConsent.notNow)"
           @never="afterHooksChoice(hooksConsent.never)"
         />
-        <div v-if="tabRequests.length > 0" class="ws-perms">
+        <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
+        <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
           <PermissionCard
             v-for="(r, i) in tabRequests"
             :key="r.requestId"
             :request="r"
             :position="i"
             :agent-name="agentNameOf(r)"
+            :agent="agentOfRequest(r)"
+            :layout="cardsShapeKey"
             :tab-label="sessionShown ? undefined : tabLabelOf(r)"
             :busy="permAnswers.busy.value.has(r.requestId)"
             :stale="permAnswers.stale.value.has(r.requestId)"
             @answer="(decision, reason) => void perm.send(r, decision, reason)"
+            @shape="(shape) => onCardShape(r, shape)"
           />
         </div>
         <TaskLauncher v-if="sessionShown && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
-        <div v-show="selectedHasTabs && sessionShown" class="ws-centre__main ws-surfaces">
+        <div
+          v-show="selectedHasTabs && sessionShown"
+          class="ws-centre__main ws-surfaces"
+          :class="{ 'ws-surfaces--bar': selectedChips, 'ws-surfaces--perms': permsInFrame && tabRequests.length > 0 }"
+        >
+          <!-- A direct child of .ws-surfaces (CSS order puts it under the tabs), outside every
+               TerminalSurface: a key typed in a card never reaches the terminal. First in the
+               DOM: the cards come before the terminal in the focus order (the terminal keeps
+               Tab for the PTY) and for screen readers. -->
+          <div v-if="permsInFrame && tabRequests.length > 0" class="ws-frame-perms">
+            <PermissionCard
+              v-for="(r, i) in tabRequests"
+              :key="r.requestId"
+              :request="r"
+              :position="i"
+              :agent-name="agentNameOf(r)"
+              :agent="agentOfRequest(r)"
+              :layout="frameLayoutKey"
+              :tab-label="fromHiddenTab(r) ? tabLabelOf(r) : undefined"
+              :busy="permAnswers.busy.value.has(r.requestId)"
+              :stale="permAnswers.stale.value.has(r.requestId)"
+              @answer="(decision, reason) => void perm.send(r, decision, reason)"
+              @shape="(shape) => onCardShape(r, shape)"
+            >
+              <template v-if="fromHiddenTab(r)" #header>
+                <button
+                  type="button"
+                  class="btn ws-btn--secondary ws-btn--sm ws-frame-perms__go"
+                  @click="r.scope !== null && r.tabId !== null && perm.goTo(r.scope, r.tabId)"
+                >
+                  {{ tw("perm.goToTab") }}
+                </button>
+              </template>
+            </PermissionCard>
+          </div>
           <TerminalSurface
             v-for="path in surfacePaths"
             v-show="path === selectedPath"
             :key="path"
             :ref="(el: unknown) => setSurfaceRef(path, el)"
             class="ws-surface"
+            :style="{ '--ws-tab-agent': agentLineVar(activeTabAgent(path)) }"
             :data-scope="path"
             :scope="path"
             :cwd="path"
             :shown="path === selectedPath && sessionShown"
             keep-focus
             @launch-error="reportLaunchError"
+          />
+          <!-- The rail disabled, the restore view cannot open: the count shows as text. -->
+          <SessionStatusBar
+            v-if="selectedChips"
+            :chips="selectedChips"
+            :restore-opens="railState.disabledReason === null"
+            @restore="showRestoreView"
           />
         </div>
         <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
@@ -2053,8 +2186,16 @@ async function backToClassic() {
 /* The terminal keeps at least half the height under a stack of cards. */
 .ws-perms {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 20px 0;
   max-height: 50%;
   overflow-y: auto;
+}
+/* Go to tab, at the head of a frame card from a tab not on screen. */
+.ws-frame-perms__go {
+  align-self: flex-start;
 }
 .ws-error {
   display: flex;
@@ -2108,9 +2249,21 @@ async function backToClassic() {
 .ws-centre__head {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
+  gap: 14px;
+  padding: 20px 24px 16px;
+  background: radial-gradient(600px 120px at 10% 0%, var(--ws-halo-header), transparent);
+  border-bottom: none;
+}
+.ws-centre__agent {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-tile);
+  box-shadow: var(--ws-tile-shadow);
 }
 .ws-centre__title {
   flex: 1;
@@ -2127,42 +2280,80 @@ async function backToClassic() {
   white-space: nowrap;
 }
 .ws-centre__branch {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ws-text);
 }
 .ws-centre__subtitle {
   font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
+  margin-top: 2px;
 }
-/* A segmented control: a track, one filled segment (the classic Today switch's accent). */
+/* The modes as a path: a track, chevrons between the segments, one filled segment. */
 .ws-modes {
   display: flex;
+  align-items: center;
   flex-shrink: 0;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  gap: 2px;
+  padding: 4px;
+  background: var(--ws-track);
+  border: none;
+  border-radius: 11px;
+}
+.ws-modes__chev {
+  color: var(--ws-chevron);
+  font-size: var(--font-size-xs);
+  padding: 0 2px;
+  user-select: none;
 }
 .ws-mode {
-  padding: var(--space-2) var(--space-5);
-  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: var(--ws-radius-btn);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-medium);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   background: transparent;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
-.ws-mode:hover { color: var(--color-text); }
+.ws-mode:hover { color: var(--ws-text); }
 .ws-mode:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 1px;
 }
 .ws-mode--current,
 .ws-mode--current:hover {
-  background: var(--color-accent);
-  color: var(--color-accent-text);
+  background: var(--ws-accent);
+  color: var(--ws-on-accent);
+  box-shadow: var(--ws-glow);
   font-weight: var(--font-weight-semibold);
+}
+.ws-mode__count {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--ws-waiting-counter-bg);
+  color: var(--ws-waiting-counter-text);
+}
+.ws-mode--current .ws-mode__count {
+  background: var(--ws-mode-count-on-bg);
+  color: var(--ws-on-accent);
+}
+.ws-mode__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 .ws-centre__loading {
   color: var(--color-text-muted);
@@ -2175,10 +2366,7 @@ async function backToClassic() {
 .ws-surfaces {
   display: flex;
   flex-direction: column;
-}
-.ws-surface {
-  flex: 1;
-  min-height: 0;
+  padding: 4px 20px 20px;
 }
 .ws-confirm__message {
   margin: 0;

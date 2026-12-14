@@ -67,9 +67,9 @@ const PALETTE: string[] = (() => {
   return out;
 })();
 
-function colorCss(c: number): string {
+function colorCss(c: number, pal: string[]): string {
   if (c >= TRUECOLOR) return "#" + (c & 0xffffff).toString(16).padStart(6, "0");
-  return PALETTE[c & 0xff];
+  return pal[c & 0xff];
 }
 
 /** Shared with TerminalPanel so its shortcut hints match the key handling here. */
@@ -143,6 +143,9 @@ export class DomTerminal {
   /** Theme default colours, used for inverse video and OSC 10/11 replies. */
   private themeFg = DEFAULT_FG;
   private themeBg = DEFAULT_BG;
+  /** ANSI 0–15 from the host's --gw-vt-ansi (16 #rrggbb), else Tango. */
+  private pal: string[] = PALETTE;
+  private palRaw = "";
 
   private cellW = 8;
   private cellH = 16;
@@ -376,6 +379,13 @@ export class DomTerminal {
     this.themeBg = bg ?? DEFAULT_BG;
     this.emu.defaultFg = this.themeFg;
     this.emu.defaultBg = this.themeBg;
+    // Custom properties inherit: the host's --gw-vt-ansi reaches the root, as fg does.
+    const raw = getComputedStyle(this.root).getPropertyValue("--gw-vt-ansi").trim();
+    if (raw !== this.palRaw) {
+      this.palRaw = raw;
+      const v = raw.split(/\s+/);
+      this.pal = v.length === 16 && v.every((x) => /^#[0-9a-f]{6}$/i.test(x)) ? [...v, ...PALETTE.slice(16)] : PALETTE;
+    }
     this.styleCache.clear();
   }
 
@@ -541,8 +551,8 @@ export class DomTerminal {
     if (hit) return hit;
 
     if (fl & BOLD && fg >= 0 && fg < 8) fg += 8; // bold-as-bright, like xterm.js
-    let fgCss = fg === DEFAULT_COLOR ? "" : colorCss(fg);
-    let bgCss = bg === DEFAULT_COLOR ? "" : colorCss(bg);
+    let fgCss = fg === DEFAULT_COLOR ? "" : colorCss(fg, this.pal);
+    let bgCss = bg === DEFAULT_COLOR ? "" : colorCss(bg, this.pal);
     if (fl & INVERSE) {
       const f = fgCss || this.themeFg;
       fgCss = bgCss || this.themeBg;

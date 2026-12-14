@@ -1,0 +1,157 @@
+/*
+ * Workspace terminal frame: the shared TerminalSurface's tab strip and body,
+ * restyled for the workspace only. Imported by WorkspaceBody.vue alone; every
+ * rule sits under `.ws-root .ws-surface` (or the frame, `.ws-root .ws-surfaces…`),
+ * so the classic interface never sees it. The selectors reach (0,3,0) or more,
+ * over TerminalSurface's scoped (0,2,0).
+ *
+ * The shown surface root takes `display: contents`, so its tab strip and body
+ * become flex items of `.ws-surfaces`; the frame's permission cards and the
+ * status bar slot in between them by `order`. `v-show` hides a surface with an
+ * inline `display: none`, which still wins over this class rule. The terminal's
+ * ResizeObserver watches `.tp__host`, which keeps its box.
+ */
+
+/* ─── The frame: tabs, cards, terminal, bar ─────────────────────────── */
+.ws-root .ws-surfaces .ws-surface {
+  display: contents;
+}
+.ws-root .ws-surface .tp__tabs {
+  order: 0;
+  flex: none;
+  padding: 0;
+  gap: 4px;
+}
+/* The permission cards (Session): in the frame's inset, under the tabs and over
+ * the terminal. The first tab joins its square top-left corner, as it joins the host's. */
+.ws-root .ws-surfaces .ws-frame-perms {
+  order: 1;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ws-frame-gap);
+  max-height: 50%;
+  overflow-y: auto;
+  padding: 12px 16px var(--ws-frame-gap);
+  background: var(--ws-inset);
+  border: 1px solid var(--ws-inset-border);
+  border-bottom: none;
+  border-radius: 0 var(--ws-radius-frame) 0 0;
+}
+.ws-root .ws-surface .tp__body {
+  order: 2;
+  flex: 1;
+  min-height: 0;
+}
+.ws-root .ws-surfaces .ws-statusbar {
+  order: 3;
+}
+
+/* ─── Agent tabs ────────────────────────────────────────────────────── */
+.ws-root .ws-surface .tp__tab {
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--ws-text-muted);
+  opacity: 1;
+  font-size: var(--font-size-base);
+}
+.ws-root .ws-surface .tp__tab:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+  opacity: 1;
+}
+/*
+ * The active tab shares the terminal's inset; its top line is the agent's colour.
+ * It reaches 1px down, over the host's top border, so tab and terminal join with
+ * no hairline (z-index over the host, which is positioned).
+ */
+.ws-root .ws-surface .tp__tab.tp__tab--active {
+  position: relative;
+  z-index: 1;
+  margin-bottom: -1px;
+  background: var(--ws-inset);
+  color: var(--ws-text);
+  font-weight: var(--font-weight-semibold);
+  box-shadow: inset 0 2px 0 var(--ws-tab-agent, var(--ws-accent));
+}
+.ws-root .ws-surface .tp__tab--exited {
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-surface .tp__close {
+  opacity: 0;
+}
+.ws-root .ws-surface .tp__tab:hover .tp__close,
+.ws-root .ws-surface .tp__tab:focus-visible .tp__close {
+  opacity: .7;
+}
+/* (0,5,0), as the tab hover rule above: later in the file, so the close's own hover wins. */
+.ws-root .ws-surface .tp__tab .tp__close:hover {
+  opacity: 1;
+  background: var(--ws-hover);
+}
+/* "+" reads as one more, inactive, tab. */
+.ws-root .ws-surface .tp__new {
+  padding: 0 12px;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--ws-text-muted);
+  opacity: 1;
+}
+.ws-root .ws-surface .tp__new:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+  opacity: 1;
+}
+
+/* Status marks: the shapes stay TerminalSurface's, the colours are the workspace's. */
+.ws-root .ws-surface .tp__status--working {
+  background: var(--ws-working);
+}
+.ws-root .ws-surface .tp__status--blocked {
+  background: var(--ws-waiting-ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ws-waiting) 20%, transparent);
+}
+.ws-root .ws-surface .tp__status--yourTurn {
+  border-color: var(--ws-you);
+  opacity: 1;
+}
+.ws-root .ws-surface .tp__unread {
+  background: var(--ws-accent);
+}
+
+/* ─── The terminal: an inset, square where the active tab joins ─────── */
+.ws-root .ws-surface .tp__host,
+.ws-root .ws-surface .tp__empty {
+  inset: 0;
+  padding: 12px 16px 0;
+  background-color: var(--ws-inset);
+  border: 1px solid var(--ws-inset-border);
+  border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) var(--ws-radius-frame);
+  /* DomTerminal reads its default fg from `.gw-vt`, which takes var(--color-text). */
+  --color-text: var(--ws-term-fg);
+}
+/* Cards in the frame (Task 8): the terminal's top joins their inset. */
+.ws-root .ws-surfaces--perms .ws-surface .tp__host,
+.ws-root .ws-surfaces--perms .ws-surface .tp__empty {
+  border-top: none;
+  border-top-right-radius: 0;
+}
+/* Status bar under the frame (Task 6): the bottom corners are the bar's. */
+.ws-root .ws-surfaces--bar .ws-surface .tp__host,
+.ws-root .ws-surfaces--bar .ws-surface .tp__empty {
+  border-radius: 0 var(--ws-radius-frame) 0 0;
+  border-bottom: none;
+}
+
+/* ─── Light: a palette that reads on the light inset, a visible thumb ─ */
+[data-theme="light"] .ws-root .ws-surface .tp__host {
+  --gw-vt-ansi: #1d1b2e #b91c1c #166534 #92400e #1d4ed8 #7e22ce #0e7490 #4a4766 #6b6790 #c81e1e #15803d #a16207 #2563eb #9333ea #0369a1 #1d1b2e;
+}
+[data-theme="light"] .ws-root .ws-surface .gw-vt-thumb {
+  background: var(--ws-term-thumb);
+}
+[data-theme="light"] .ws-root .ws-surface .gw-vt-thumb:hover {
+  background: var(--ws-term-thumb-hover);
+}

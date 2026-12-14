@@ -5,6 +5,9 @@ import RequestsPanel from "../RequestsPanel.vue";
 import { ALLOW_ARM_MS } from "../permissionAnswers";
 import { tw } from "../../utils/workspaceStrings";
 import type { PendingRequest } from "../usePermissionRequests";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { strip } from "./cssRules";
 
 const req = (id: string, receivedAt: number, tool: string, scope: string | null = "/wt"): PendingRequest => ({
   requestId: id.repeat(32).slice(0, 32),
@@ -174,5 +177,20 @@ describe("RequestsPanel", () => {
     render([req("a", 1_000, "Bash")]);
     await nextTick();
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("RequestsPanel — the list's spacing (source rule)", () => {
+  const sfc = readFileSync(resolve(__dirname, "../RequestsPanel.vue"), "utf-8");
+  const style = strip(sfc.slice(sfc.indexOf("<style")));
+  const list = style.match(/\n\.ws-requests__list \{([^}]*)\}/)?.[1] ?? "";
+
+  it("stacks the cards apart from each other and from the panel's edges", () => {
+    expect(list).toMatch(/display:\s*flex;/);
+    expect(list).toMatch(/flex-direction:\s*column;/);
+    // --space-4 is 8px.
+    expect(list).toMatch(/\bgap:\s*var\(--space-4\);/);
+    expect(list).toMatch(/\bpadding:\s*var\(--space-4\);/);
+    expect(list).not.toMatch(/\bpadding:\s*0;/);
   });
 });

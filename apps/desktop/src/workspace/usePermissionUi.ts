@@ -17,8 +17,10 @@ export interface PermissionUiDeps {
   shownTab(): { path: string; tabId: number } | null;
   /**
    * The task whose requests all show, whichever tab asked: set while a mode
-   * without terminal tabs (Files) is on screen, so the cards are never hidden
-   * by it. null: the cards of `shownTab` only.
+   * without terminal tabs (Files, Integration) is on screen, so the cards are
+   * never hidden by it, and in Session while the task has a tab (the terminal
+   * frame shows every tab's cards, naming a tab not on screen). null: the
+   * cards of `shownTab` only.
    */
   wholeTask?(): string | null;
   agentName(r: PendingRequest): string;
@@ -37,7 +39,7 @@ export function usePermissionUi(deps: PermissionUiDeps) {
     onError: deps.onError,
   });
 
-  /** The cards above the tab on screen, oldest first, with those being answered or just answered elsewhere. */
+  /** The cards on screen (the tab's, or the whole task's), oldest first, with those being answered or just answered elsewhere. */
   const tabRequests = computed(() => {
     const whole = deps.wholeTask?.() ?? null;
     if (whole !== null) {

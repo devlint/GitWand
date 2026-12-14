@@ -44,6 +44,11 @@ export function groupRestorePoints(list: readonly SnapshotMeta[], worktreePath: 
   return sessions;
 }
 
+/** The task's agent-turn points: the sum of `groupRestorePoints`' sessions' points. */
+export function restorePointCount(list: readonly SnapshotMeta[], worktreePath: string): number {
+  return groupRestorePoints(list, worktreePath).reduce((n, s) => n + s.points.length, 0);
+}
+
 /**
  * Why going back is refused now: an agent tab of the task is working or
  * waiting for an answer (checked at the click and again on confirm). Null

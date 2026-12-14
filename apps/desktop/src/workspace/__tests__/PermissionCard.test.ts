@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, reactive } from "vue";
+import { createApp, h, nextTick, reactive, ref } from "vue";
 import PermissionCard from "../PermissionCard.vue";
 import { ALLOW_ARM_MS } from "../permissionAnswers";
 import { useI18n } from "../../composables/useI18n";
@@ -291,5 +291,135 @@ describe("PermissionCard", () => {
   it("the detail is shown with the text", () => {
     const { host } = render({ request: request({ detail: "@@ -1 +1 @@" }) });
     expect(host.querySelector("pre")?.textContent).toContain("@@ -1 +1 @@");
+  });
+  it("a layout change around the card ignores Allow for the first moment again", async () => {
+    const { host, answers, state } = ready({ request: request(), layout: "a" });
+    state.layout = "b";
+    await nextTick();
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([]);
+    vi.advanceTimersByTime(ALLOW_ARM_MS);
+    button(host, tw("perm.allow"))!.click();
+    expect(answers).toEqual([["allow"]]);
+  });
+
+  it("reports its shape when it expands or opens the reason field", async () => {
+    const text = Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n");
+    const shapes: unknown[] = [];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp({
+      render: () =>
+        h(PermissionCard, {
+          agentName: "Claude Code",
+          request: request({ text }),
+          onShape: (sh: unknown) => shapes.push(sh),
+        } as never),
+    });
+    app.mount(host);
+    mounted.push({ unmount: () => (app.unmount(), host.remove()), host });
+    button(host, tw("perm.moreLinesOther", 3))!.click();
+    await nextTick();
+    button(host, tw("perm.deny"))!.click();
+    await nextTick();
+    expect(shapes).toEqual([
+      { expanded: false, denying: false, stale: false },
+      { expanded: true, denying: false, stale: false },
+      { expanded: true, denying: true, stale: false },
+    ]);
+  });
+
+  it("reports its shape when it turns stale (its action row becomes a note)", async () => {
+    const shapes: unknown[] = [];
+    const stale = ref(false);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp({
+      render: () =>
+        h(PermissionCard, {
+          agentName: "Claude Code",
+          request: request(),
+          stale: stale.value,
+          onShape: (sh: unknown) => shapes.push(sh),
+        } as never),
+    });
+    app.mount(host);
+    mounted.push({ unmount: () => (app.unmount(), host.remove()), host });
+    stale.value = true;
+    await nextTick();
+    await nextTick();
+    expect(shapes).toEqual([
+      { expanded: false, denying: false, stale: false },
+      { expanded: false, denying: false, stale: true },
+    ]);
+  });
+
+  describe("the warm card (visual language)", () => {
+    it("the agent's icon tile when the agent is known", () => {
+      const { host } = render({ request: request(), agent: "claude" });
+      const tile = host.querySelector(".ws-perm__agent");
+      expect(tile).not.toBeNull();
+      expect(tile!.getAttribute("aria-hidden")).toBe("true");
+      expect(tile!.querySelector("svg")).not.toBeNull();
+      expect(host.querySelector(".ws-perm__icon")).toBeNull();
+      const plain = render({ request: request() }).host;
+      expect(plain.querySelector(".ws-perm__icon")).not.toBeNull();
+      expect(plain.querySelector(".ws-perm__agent")).toBeNull();
+      const none = render({ request: request(), agent: null }).host;
+      expect(none.querySelector(".ws-perm__icon")).not.toBeNull();
+      expect(none.querySelector(".ws-perm__agent")).toBeNull();
+    });
+
+    it("Deny comes before Allow; Allow is the only primary", () => {
+      const { host } = ready({ request: request() });
+      const buttons = [...host.querySelectorAll<HTMLButtonElement>(".ws-perm__actions button")];
+      expect(buttons.map((b) => b.textContent?.trim())).toEqual([tw("perm.deny"), tw("perm.allow")]);
+      expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+      expect(host.querySelector(".ws-btn--primary")!.textContent?.trim()).toBe(tw("perm.allow"));
+      const deny = buttons[0];
+      expect(deny.classList.contains("btn")).toBe(true);
+      expect(deny.classList.contains("ws-btn--danger")).toBe(true);
+      expect(deny.classList.contains("ws-btn--plain")).toBe(true);
+      expect(deny.classList.contains("ws-btn--sm")).toBe(true);
+      expect(buttons[1].classList.contains("ws-btn--sm")).toBe(true);
+    });
+
+    it("no Always button", async () => {
+      const text = Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n");
+      const { host } = ready({ request: request({ text }) });
+      const known = new Set([
+        tw("perm.allow"),
+        tw("perm.deny"),
+        tw("perm.confirmDeny"),
+        tw("perm.cancel"),
+        tw("perm.showLess"),
+        tw("perm.moreLinesOther", 3),
+      ]);
+      const texts = () => [...host.querySelectorAll("button")].map((b) => b.textContent?.trim() ?? "");
+      for (const t of texts()) expect(known.has(t), t).toBe(true);
+      button(host, tw("perm.deny"))!.click();
+      await nextTick();
+      for (const t of texts()) expect(known.has(t), t).toBe(true);
+    });
+
+    it("deny flow: Confirm is a boxed danger, Cancel secondary", async () => {
+      const { host } = ready({ request: request() });
+      button(host, tw("perm.deny"))!.click();
+      await nextTick();
+      const confirm = button(host, tw("perm.confirmDeny"))!;
+      expect([...confirm.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--danger", "ws-btn--sm"]));
+      expect(confirm.classList.contains("ws-btn--plain")).toBe(false);
+      const cancel = button(host, tw("perm.cancel"))!;
+      expect([...cancel.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--secondary", "ws-btn--sm"]));
+      expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(0);
+    });
+
+    it("the more-lines toggle is a small link", () => {
+      const text = Array.from({ length: 9 }, (_, i) => `line ${i}`).join("\n");
+      const { host } = render({ request: request({ text }) });
+      const toggle = host.querySelector(".ws-perm__toggle")!;
+      expect([...toggle.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--link", "ws-btn--sm"]));
+      expect(toggle.classList.contains("btn--ghost")).toBe(false);
+    });
   });
 });

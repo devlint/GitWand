@@ -79,6 +79,18 @@ describe("workspace buttons", () => {
     expect(ruleOf(".btn.ws-btn--link.ws-btn--sm")).toMatch(/padding-inline:\s*0;/);
   });
 
+  it("plain: no box, after every level, before sm", () => {
+    const plain = css.indexOf(".btn.ws-btn--plain {");
+    expect(plain).toBeGreaterThan(-1);
+    for (const l of LEVELS) expect(plain, l).toBeGreaterThan(css.indexOf(`${l} {`));
+    expect(plain).toBeLessThan(css.indexOf(".btn.ws-btn--sm {"));
+    const r = ruleOf(".btn.ws-btn--plain");
+    expect(r).toMatch(/background:\s*transparent;/);
+    expect(r).toMatch(/border-color:\s*transparent;/);
+    expect(r).toMatch(/box-shadow:\s*none;/);
+    expect(ruleOf(".btn.ws-btn--plain:hover:not(:disabled)")).toMatch(/background:\s*var\(--ws-hover\);/);
+  });
+
   it("no level sets opacity or outline (shared disabled and focus)", () => {
     const start = css.indexOf(LEVELS[0] + " {");
     const block = css.slice(start);
