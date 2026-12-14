@@ -166,4 +166,16 @@ describe("ArchivedSection", () => {
     const shown = ruleOf(".ws-archived__item:hover .ws-archived__actions", ".ws-archived__item:focus-within .ws-archived__actions");
     expect(shown).toMatch(/opacity:\s*1;/);
   });
+
+  it("the node stays on the name line whatever the buttons' height", () => {
+    expect(ruleOf(".ws-archived__item")).toMatch(/align-items:\s*flex-start;/);
+    const node = ruleOf(".ws-archived__node");
+    expect(node).toMatch(/left:\s*-25px;/);
+    expect(node).toMatch(/top:\s*8px;/);
+    expect(ruleOf(".ws-archived__name")).toMatch(/line-height:\s*16px;/);
+  });
+
+  it("the actions are always shown where there is no hover", () => {
+    expect(style).toMatch(/@media \(hover: none\) \{\s*\.ws-archived__actions \{\s*opacity:\s*1;/);
+  });
 });

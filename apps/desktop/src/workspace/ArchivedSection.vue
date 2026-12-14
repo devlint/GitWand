@@ -89,25 +89,25 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
           <span class="ws-archived__date">{{ problemOf(a) ?? dateOf(a) }}</span>
         </span>
         <span class="ws-archived__actions">
-        <button
-          v-if="problemOf(a) === null"
-          type="button"
-          class="btn ws-btn--secondary ws-btn--sm"
-          :disabled="busy.has(a.id)"
-          :aria-describedby="nameId(a)"
-          @click="emit('restore', a)"
-        >
-          {{ tw("archived.restore") }}
-        </button>
-        <button
-          type="button"
-          class="btn ws-btn--danger ws-btn--sm"
-          :disabled="busy.has(a.id)"
-          :aria-describedby="nameId(a)"
-          @click="emit('forget', a)"
-        >
-          {{ tw("archived.forget") }}
-        </button>
+          <button
+            v-if="problemOf(a) === null"
+            type="button"
+            class="btn ws-btn--secondary ws-btn--sm"
+            :disabled="busy.has(a.id)"
+            :aria-describedby="nameId(a)"
+            @click="emit('restore', a)"
+          >
+            {{ tw("archived.restore") }}
+          </button>
+          <button
+            type="button"
+            class="btn ws-btn--danger ws-btn--sm"
+            :disabled="busy.has(a.id)"
+            :aria-describedby="nameId(a)"
+            @click="emit('forget', a)"
+          >
+            {{ tw("archived.forget") }}
+          </button>
         </span>
       </li>
     </ul>
@@ -148,7 +148,7 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
 .ws-archived__item {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3);
   padding: 6px var(--space-2) 6px 0;
 }
@@ -198,5 +198,11 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
 .ws-archived__item:hover .ws-archived__actions,
 .ws-archived__item:focus-within .ws-archived__actions {
   opacity: 1;
+}
+/* No hover to reveal them: always shown. */
+@media (hover: none) {
+  .ws-archived__actions {
+    opacity: 1;
+  }
 }
 </style>
