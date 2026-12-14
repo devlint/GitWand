@@ -6,7 +6,6 @@
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
-import GitWandIllustration from "../components/GitWandIllustration.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
@@ -51,6 +50,7 @@ import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../u
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
+import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { useUnclaimedSessions } from "./useUnclaimedSessions";
 import { taskTitle, uniqueTabTitle } from "./taskLabel";
 import { createTaskArchive } from "./useTaskArchive";
@@ -1828,10 +1828,9 @@ async function backToClassic() {
         </div>
       </div>
 
-      <div v-if="noRepo" class="ws-centre__empty ws-centre__norepo">
-        <GitWandIllustration :width="240" />
-        <button type="button" class="btn btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
-      </div>
+      <WorkspaceEmpty v-if="noRepo" class="ws-centre__empty ws-centre__norepo" icon="folder" :line="tw('noRepoLine')">
+        <button type="button" class="btn ws-btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
+      </WorkspaceEmpty>
       <div v-else-if="!selected" class="ws-centre__empty ws-centre__loading" role="status">
         {{ tw("loadingTasks") }}
       </div>
@@ -2243,10 +2242,6 @@ async function backToClassic() {
   align-items: center;
   justify-content: center;
 }
-.ws-centre__norepo {
-  flex-direction: column;
-  gap: var(--space-8);
-}
 .ws-centre__head {
   display: flex;
   align-items: center;
@@ -2357,7 +2352,7 @@ async function backToClassic() {
   border: 0;
 }
 .ws-centre__loading {
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-md);
 }
 .ws-centre__main {

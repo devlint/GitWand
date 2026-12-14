@@ -26,6 +26,7 @@ const dict: Record<WorkspaceKey, string> = {
   closeFileMessage: "{0} tem alterações não salvas.",
   closeFileLabel: "Fechar sem salvar",
   openRepo: "Abrir repositório",
+  noRepoLine: "Abra um repositório para trabalhar nas tarefas dele.",
   settings: "Configurações",
   backToClassic: "Voltar à interface clássica",
   backToClassicConfirm: "Voltar à interface clássica?",

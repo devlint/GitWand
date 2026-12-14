@@ -33,6 +33,7 @@ const en = {
   closeFileMessage: "{0} has unsaved changes.",
   closeFileLabel: "Close without saving",
   openRepo: "Open repository",
+  noRepoLine: "Open a repository to work on its tasks.",
   settings: "Settings",
   backToClassic: "Back to the classic interface",
   backToClassicConfirm: "Go back to the classic interface?",

@@ -26,6 +26,7 @@ const dict: Record<WorkspaceKey, string> = {
   closeFileMessage: "{0} 有未保存的更改。",
   closeFileLabel: "不保存并关闭",
   openRepo: "打开仓库",
+  noRepoLine: "打开一个仓库以处理其任务。",
   settings: "设置",
   backToClassic: "返回经典界面",
   backToClassicConfirm: "返回经典界面？",
