@@ -197,7 +197,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
         v-tooltip="newTaskTip"
         @click="newTaskRepo !== null && emit('new-task', newTaskRepo)"
       >
-        ＋ {{ tw("sidebar.newTask") }}
+        <span aria-hidden="true">＋</span> {{ tw("sidebar.newTask") }}
       </button>
       <div class="ws-sidebar__tiles">
         <button

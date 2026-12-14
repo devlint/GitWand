@@ -141,4 +141,14 @@ describe("TaskSidebar rails", () => {
     expect(style).not.toContain("--radius-pill");
     expect(style).not.toContain("9999px");
   });
+
+  it("the plus glyph of New task is hidden from assistive tech", () => {
+    const { host } = render();
+    const btn = host.querySelector(".ws-sidebar__newtask")!;
+    expect(btn.querySelector('span[aria-hidden="true"]')?.textContent).toBe("＋");
+    const clone = btn.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+    expect(clone.textContent).not.toContain("＋");
+    expect(clone.textContent?.trim()).toBe(tw("sidebar.newTask"));
+  });
 });
