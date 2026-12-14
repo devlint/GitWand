@@ -773,7 +773,7 @@ describe("TaskCommitPanel look", () => {
     commitBtn().click();
     await settle();
     expect(asked.length).toBeGreaterThan(first);
-    expect((asked[0] as { confirmLabel?: string }).confirmLabel).toBe(tw("filesCommitButton"));
+    expect((asked[first] as { confirmLabel?: string }).confirmLabel).toBe(tw("filesCommitButton"));
   });
 
   describe("source", () => {
@@ -789,6 +789,7 @@ describe("TaskCommitPanel look", () => {
       expect(css).not.toContain(".tcp__btn");
       expect(css).not.toContain("--color-");
       expect(css).not.toContain("9999px");
+      expect(css).not.toContain("--radius-pill");
       expect(css).not.toMatch(/border-radius:\s*(999|50%)/);
     });
   });
