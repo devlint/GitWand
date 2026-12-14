@@ -122,7 +122,7 @@ describe("useTerminalSessions — onTabExit", () => {
   });
 });
 
-describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", () => {
+describe("useTerminalSessions — a clean exit closes the tab once seen and left (QA 2026-12-11)", () => {
   beforeEach(() => {
     __resetForTests();
     vi.clearAllMocks();
@@ -153,24 +153,29 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     return { tab, exit: (code: number | null) => exit(code) };
   }
 
-  it("an agent tab that exits with 0 leaves the list, its session released, after its exit is announced", async () => {
+  it("an agent tab that exits with 0 on screen stays to be read, then leaves the list when left, its session released", async () => {
     const s = useTerminalSessions();
     const seen: number[] = [];
     onTabExit((_s, t) => seen.push(s.tabsFor("/r").includes(t) ? 1 : 0));
     const { tab, exit } = await open(s, "claude");
     later();
     exit(0);
-    await Promise.resolve();
     expect(seen).toEqual([1]); // the feed reads the tab while it is still listed
+    look();
+    expect(s.tabsFor("/r")).toContain(tab); // its last lines (`claude --resume`) readable
+    s.setShownScope("/other"); // left
+    await Promise.resolve();
     expect(s.tabsFor("/r")).not.toContain(tab);
     expect(terminalClose).toHaveBeenCalledWith(7);
   });
 
-  it("a shell tab that exits with 0 closes too", async () => {
+  it("a shell tab that exits with 0 closes too, once left", async () => {
     const s = useTerminalSessions();
     const { tab, exit } = await open(s, "shell");
     later();
     exit(0);
+    look();
+    s.setShownScope(null);
     expect(s.tabsFor("/r")).not.toContain(tab);
   });
 
@@ -202,7 +207,10 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     const live = await s.attachSession("/r", info(6), { type: "claude" }, () => {});
     later();
     exit(0);
+    look();
+    s.setShownScope("/other");
     expect(s.tabsFor("/r")).not.toContain(live);
+    s.setShownScope("/r");
 
     vi.mocked(terminalAttach).mockImplementationOnce(async (_id, opts) => {
       opts.onExit?.(0);
@@ -339,6 +347,8 @@ describe("useTerminalSessions — a clean exit closes the tab (QA 2026-12-11)", 
     const { exit } = await open(s, "claude");
     later();
     exit(0);
+    look();
+    s.setShownScope("/other");
     await new Promise((r) => setImmediate(r));
     expect(err).toHaveBeenCalled();
     err.mockRestore();

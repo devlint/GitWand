@@ -134,9 +134,9 @@ const spawnedAt = new WeakMap<TerminalTab, number>();
 const QUICK_EXIT_MS = 3000;
 
 /**
- * Tabs that exited cleanly while out of sight, waiting to be seen (their
- * last output, such as `claude --resume <id>`, unread): each closes once it
- * has been on screen and then is not. See `settlePendingCloses`.
+ * Tabs that exited cleanly, waiting to be seen and left (their last output,
+ * such as `claude --resume <id>`, read): each closes once it has been in
+ * view and then is not. See `settlePendingCloses`.
  */
 const pendingClose = new Map<TerminalTab, PendingClose>();
 type PendingClose = { scope: string; seen: boolean; timer: ReturnType<typeof setTimeout> | null };
@@ -524,11 +524,11 @@ export function useTerminalSessions() {
 
   /**
    * A live session ended. Announced first (the activity feed reads the tab
-   * while it is listed); then a clean exit (code 0) closes the tab: an agent
-   * that quit leaves an empty screen behind (QA 2026-12-11). On screen, at
-   * once; out of sight (another tab or scope, or the window minimized or
-   * behind another app), once it has been seen (see `pendingClose`), so its
-   * last output is not lost unread. A failed or killed session stays, to
+   * while it is listed); then a clean exit (code 0) closes the tab once it
+   * has been seen and is left (see `pendingClose`): an agent that quit leaves
+   * an empty screen behind (QA 2026-12-11), but its last lines, such as
+   * `claude --resume <id>`, stay readable until then (Laurent, 2026-12-14:
+   * on screen too, the tab closes when left). A failed or killed session stays, to
    * read its error and code; so does one that exited right after it started
    * (see `spawnedAt`), and a hook tab, its output being the point. The
    * session has already ended: the backend dropped it before delivering the
@@ -540,11 +540,7 @@ export function useTerminalSessions() {
     const started = spawnedAt.get(tab);
     const quick = started !== undefined && Date.now() - started < QUICK_EXIT_MS;
     if (code !== 0 || quick || tab.type === "setup" || !tabsByScope.get(scope)?.includes(tab)) return;
-    if (!inView(scope, tab)) {
-      addPending(scope, tab);
-    } else {
-      closeTab(scope, tab.id).catch((err) => console.error(err));
-    }
+    addPending(scope, tab);
   }
 
   async function closeTab(scope: string, tabId: number): Promise<void> {
