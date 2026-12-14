@@ -29,7 +29,7 @@
   --ws-accent: #7c3aed;
   --ws-accent-hover: #6d28d9;
   --ws-accent-soft: #7c3aed29;
-  --ws-focus: #7c3aed99;
+  --ws-focus: var(--ws-accent); /* opaque: a focus ring is a graphic (3:1) */
   --ws-glow: 0 4px 14px #7c3aed55;
   --ws-on-accent: #ffffff;
   --ws-link: #c4b5fd;
@@ -137,7 +137,7 @@
   --ws-trunk: #d9d6e6;
 
   --ws-accent-soft: #7c3aed1f;
-  --ws-focus: #7c3aed66;
+  --ws-focus: var(--ws-accent);
   --ws-link: #6d28d9;
 
   --ws-sel-bg: #ffffff;

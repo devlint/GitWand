@@ -452,6 +452,27 @@ describe("workspaceTheme.css contrast", () => {
     expect(contrast(v["--ws-btn-secondary-hover"], v["--ws-panel"])).toBeGreaterThanOrEqual(1.15);
   });
 
+  // The focus ring (every workspace control's :focus-visible, through --color-focus-ring) is a graphic:
+  // opaque, and 3:1 on the panel, the inset and the warm card, both themes. It was the accent at 60 % / 40 %.
+  const FOCUS: Array<[string, string, number]> = [
+    ["--ws-focus", "--ws-panel", GRAPHIC], ["--ws-focus", "--ws-inset", GRAPHIC], ["--ws-focus", "--ws-perm-bg", GRAPHIC],
+  ];
+  const themesFocus = (["dark", "light"] as const).flatMap((t) => FOCUS.map((p) => [t, p] as const));
+  it.each(themesFocus)("the focus ring is opaque and meets 3:1 (%s %j)", (theme, pair) => {
+    const v = themeVars(css, theme);
+    expect(v["--ws-focus"], `${theme}: --ws-focus`).toMatch(/^#[0-9a-f]{6}$/i);
+    check4(v, pair, theme);
+  });
+
+  it("the focus ring is the accent, and --color-focus-ring maps to it inside .ws-root only", () => {
+    expect(blockVars(css, ".ws-root")["--ws-focus"]).toBe("var(--ws-accent)");
+    const light = blockVars(css, '[data-theme="light"] .ws-root')["--ws-focus"];
+    if (light !== undefined) expect(light).toBe("var(--ws-accent)");
+    const remap = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /--color-focus-ring\s*:/.test(m[2]));
+    expect(remap.map((m) => m[1].trim())).toEqual([".ws-root"]);
+    expect(remap[0][2]).toMatch(/--color-focus-ring\s*:\s*var\(--ws-focus\)\s*;/);
+  });
+
   it("over() throws on a malformed top colour and composites a valid one", () => {
     expect(() => over("red", "#000000")).toThrow();
     expect(() => over("#fff", "#000000")).toThrow();
