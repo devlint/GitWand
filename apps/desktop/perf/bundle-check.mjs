@@ -303,11 +303,16 @@ const BUDGETS = {
   //   2026-12-14 (v4 visual language, final review fixes) 5315 KB — throttled
   //   ahead re-read, per-repository sweeps, plural spoken counts; lazy
   //   workspace chunk only; measured 5315, raised by the same authorisation.
+  //   2026-12-14 (v4 visual language slice 4, terminal palette) 5316 KB —
+  //   DomTerminal reads the host's --gw-vt-ansi; it lives in the lazy
+  //   TerminalSurface chunk (+292 B, 65 021 → 65 313, rounds 63 → 64 KB),
+  //   main unchanged at 1 048 830 B; measured 5316, raised by the same
+  //   authorisation.
   //
-  // Kept at 5315. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5316. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_315,
+  total_max_kb: 5_316,
 };
 
 if (!safeStatDir(DIST)) {

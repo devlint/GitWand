@@ -192,3 +192,65 @@ describe("DomTerminal — program status", () => {
     expect(got).toEqual([{ state: "blocked", id: "", app: "codex", kind: "permission" }]);
   });
 });
+
+describe("DomTerminal — host ANSI palette (--gw-vt-ansi)", () => {
+  const LIGHT =
+    "#1d1b2e #b91c1c #166534 #92400e #1d4ed8 #7e22ce #0e7490 #4a4766 #6b6790 #c81e1e #15803d #a16207 #2563eb #9333ea #0369a1 #1d1b2e";
+
+  function open(ansi?: string) {
+    const host = document.createElement("div");
+    if (ansi !== undefined) host.style.setProperty("--gw-vt-ansi", ansi);
+    document.body.appendChild(host);
+    const term = new DomTerminal({});
+    term.open(host);
+    const rows = () => [...host.querySelectorAll<HTMLElement>(".gw-vt-row")];
+    return { term, host, rows };
+  }
+
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  it("a host's --gw-vt-ansi replaces the 16 ANSI colours", () => {
+    const { term, rows } = open(LIGHT);
+    term.write("\x1b[31mR\x1b[0m\x1b[1;31mB\x1b[0m\x1b[38;5;196mC\x1b[38;2;1;2;3mD");
+    flush();
+    const html = rows()[0].innerHTML;
+    expect(html).toContain("color:#b91c1c");
+    expect(html).toContain("color:#c81e1e");
+    expect(html).toContain("color:#ff0000");
+    expect(html).toContain("color:#010203");
+    expect(html).not.toContain("#cc0000");
+  });
+
+  it("without it, or with a malformed value, the Tango palette stays", () => {
+    const fifteen = LIGHT.split(" ").slice(0, 15).join(" ");
+    for (const ansi of [undefined, fifteen, "red"]) {
+      const { term, rows } = open(ansi);
+      term.write("\x1b[31mR");
+      flush();
+      expect(rows()[0].innerHTML).toContain("color:#cc0000");
+      term.dispose();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("a theme switch reads the palette again", async () => {
+    const { term, host, rows } = open();
+    term.write("\x1b[31mR");
+    flush();
+    expect(rows()[0].innerHTML).toContain("color:#cc0000");
+    host.style.setProperty("--gw-vt-ansi", LIGHT);
+    document.documentElement.setAttribute("data-theme", "light");
+    await Promise.resolve();
+    flush();
+    expect(rows()[0].innerHTML).toContain("color:#b91c1c");
+  });
+
+  it("inverse video with the host palette", () => {
+    const { term, rows } = open(LIGHT);
+    term.write("\x1b[7;32mI");
+    flush();
+    expect(rows()[0].innerHTML).toContain("background-color:#166534");
+  });
+});
