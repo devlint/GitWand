@@ -17,6 +17,8 @@
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { tw } from "../utils/workspaceStrings";
+import ToolIcon from "../components/icons/ToolIcon.vue";
+import { RAIL_VIEW_ICON } from "./toolRail";
 import type { SnapshotMeta } from "../utils/backend";
 import { AGENT_KINDS } from "../utils/terminalTabRecord";
 import type { AgentType } from "../composables/useTerminalSessions";
@@ -92,9 +94,10 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ws-restore" :aria-label="tw('restore.title')">
-    <header class="ws-restore__head">
-      <h2 class="ws-restore__title">{{ tw("restore.title") }}</h2>
-      <button type="button" class="btn btn--icon ws-restore__close" :aria-label="tw('restore.close')" :title="tw('restore.close')" @click="emit('close')">
+    <header class="ws-restore__head ws-pane-head">
+      <span class="ws-pane-head__icon" aria-hidden="true"><ToolIcon :name="RAIL_VIEW_ICON.restore" :size="14" /></span>
+      <h2 class="ws-restore__title ws-pane-head__title">{{ tw("restore.title") }}</h2>
+      <button type="button" class="btn btn--icon ws-restore__close ws-pane-head__close" :aria-label="tw('restore.close')" :title="tw('restore.close')" @click="emit('close')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
         </svg>
@@ -178,25 +181,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   height: 100%;
   background: var(--ws-panel);
-}
-.ws-restore__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--ws-line);
-}
-.ws-restore__title {
-  flex: 1;
-  margin: 0;
-  color: var(--ws-text);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-restore__close {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
 }
 .ws-restore__state {
   display: flex;

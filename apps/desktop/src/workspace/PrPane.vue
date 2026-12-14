@@ -24,6 +24,8 @@
 import { defineAsyncComponent, defineComponent, provide, watch, type PropType } from "vue";
 import { PR_PANEL_KEY, type PrPanelState } from "../composables/usePrPanel";
 import { tw } from "../utils/workspaceStrings";
+import ToolIcon from "../components/icons/ToolIcon.vue";
+import { RAIL_VIEW_ICON } from "./toolRail";
 import type { PrStanding } from "./usePrStanding";
 
 const PrDetailView = defineAsyncComponent(() => import("../components/PrDetailView.vue"));
@@ -81,9 +83,10 @@ watch(
 
 <template>
   <section class="ws-pr" :aria-label="tw('pr.title')">
-    <header class="ws-pr__head">
-      <h2 class="ws-pr__title">{{ tw("pr.title") }}</h2>
-      <button type="button" class="btn btn--icon ws-pr__close" :aria-label="tw('pr.close')" :title="tw('pr.close')" @click="emit('close')">
+    <header class="ws-pr__head ws-pane-head">
+      <span class="ws-pane-head__icon" aria-hidden="true"><ToolIcon :name="RAIL_VIEW_ICON.pr" :size="14" /></span>
+      <h2 class="ws-pr__title ws-pane-head__title">{{ tw("pr.title") }}</h2>
+      <button type="button" class="btn btn--icon ws-pr__close ws-pane-head__close" :aria-label="tw('pr.close')" :title="tw('pr.close')" @click="emit('close')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
         </svg>
@@ -119,26 +122,8 @@ watch(
   min-width: 0;
   min-height: 0;
   height: 100%;
-  background: var(--color-bg);
+  background: var(--ws-panel);
   container-type: inline-size;
-}
-.ws-pr__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-}
-.ws-pr__title {
-  flex: 1;
-  margin: 0;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-pr__close {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
 }
 .ws-pr__state {
   display: flex;
@@ -149,12 +134,12 @@ watch(
 }
 .ws-pr__line {
   margin: 0;
-  color: var(--color-text-secondary);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
 }
 .ws-pr__line--error {
-  color: var(--color-danger);
+  color: var(--ws-danger-text);
 }
 .ws-pr__body {
   flex: 1;
@@ -193,7 +178,7 @@ watch(
     max-height: 30%;
     min-height: 96px;
     border-right: none;
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--ws-line);
   }
   .ws-pr :deep(.pdv-diff-viewer) {
     flex: 1 0 auto;

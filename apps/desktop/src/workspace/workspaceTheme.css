@@ -321,6 +321,52 @@
 }
 
 /*
+ * The shared head of the Git Tree, PR and restore panes: the view's rail icon in
+ * an accent tile, the title, the close. The padding keeps 4 px of room for the
+ * close button's focus ring (the panes clip). Order: base, close, close hover.
+ */
+.ws-root .ws-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-root .ws-pane-head__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-accent-soft);
+  color: var(--ws-empty-icon);
+}
+.ws-root .ws-pane-head__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ws-text);
+}
+.ws-root .ws-pane-head__close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-pane-head__close:hover:not(:disabled) {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+
+/*
  * Focus rings at the panel edges. The panels clip (`overflow: hidden`) and the
  * global ring is 2 px wide with a 2 px offset, so it needs 4 px of room: this
  * slice's controls have it. These do not: the pane's own focus targets (the Git

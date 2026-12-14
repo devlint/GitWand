@@ -25,6 +25,7 @@ vi.mock("../../utils/backend", async (orig) => ({
   snapshotRestore: fakes.restore,
 }));
 
+import { tw } from "../../utils/workspaceStrings";
 import RestorePane from "../RestorePane.vue";
 import { __resetRestoreMemoryForTests } from "../useRestorePoints";
 
@@ -66,6 +67,7 @@ async function settle() {
 
 const live = reactive({ busyReason: null as string | null });
 
+let closed = 0;
 async function mount(p: { enabled?: boolean; busyReason?: string | null } = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -82,6 +84,7 @@ async function mount(p: { enabled?: boolean; busyReason?: string | null } = {}) 
           return () => (captured = null);
         },
         "onOpen-settings": onOpenSettings,
+        onClose: () => closed++,
       }),
   });
   app.provide("askConfirm", askConfirm);
@@ -111,6 +114,17 @@ afterEach(() => {
 });
 
 describe("RestorePane", () => {
+  it("the head shows the view's icon, the title and the close button", async () => {
+    closed = 0;
+    await mount();
+    const icon = host.querySelector(".ws-pane-head__icon")!;
+    expect(icon.getAttribute("aria-hidden")).toBe("true");
+    expect(icon.querySelector("svg.tool-icon")).not.toBeNull();
+    expect(host.querySelector(".ws-pane-head__title")!.textContent).toBe(tw("restore.title"));
+    host.querySelector<HTMLButtonElement>(".ws-pane-head__close")!.click();
+    expect(closed).toBe(1);
+  });
+
   it("rows 'Before turn N' and 'Before the session', under the agent's session", async () => {
     await mount();
     expect(host.textContent).toContain("Claude Code");

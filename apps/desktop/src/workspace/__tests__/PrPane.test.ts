@@ -93,6 +93,16 @@ afterEach(() => {
 });
 
 describe("PrPane", () => {
+  it("the head shows the view's icon, the title and the close button", async () => {
+    await mount({ standing: { kind: "loading" }, panel: null, error: null });
+    const icon = host.querySelector(".ws-pane-head__icon")!;
+    expect(icon.getAttribute("aria-hidden")).toBe("true");
+    expect(icon.querySelector("svg.tool-icon")).not.toBeNull();
+    expect(host.querySelector(".ws-pane-head__title")!.textContent).toBe(tw("pr.title"));
+    (host.querySelector(".ws-pane-head__close") as HTMLButtonElement).click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("loading standing: only the loading line", async () => {
     await mount({ standing: { kind: "loading" }, panel: null, error: null });
     expect(host.textContent).toContain(tw("pr.loading"));

@@ -41,13 +41,16 @@ const px = (v: string) => {
 };
 
 describe("workspace edge room", () => {
-  it("this slice's controls keep 4 px from the panel edge", () => {
+  it("this slice's controls keep 4 px from the panel edge; each pane head carries ws-pane-head and no scoped head rule", () => {
     expect(decl(body, ".ws-centre__head", "padding")).toBe("20px 24px 16px");
     expect(decl(body, ".ws-modes", "padding")).toBe("4px");
     expect(decl(body, ".ws-surfaces", "padding")).toBe("4px 20px 20px");
     expect(decl(body, ".ws-perms", "padding")).toBe("12px 20px 0");
-    for (const [file, cls] of [["GitTreePane.vue", ".ws-tree__head"], ["PrPane.vue", ".ws-pr__head"], ["RestorePane.vue", ".ws-restore__head"]]) {
-      expect(decl(style(file), cls, "padding"), file).toBe(PANE_HEAD);
+    expect(decl(theme, ".ws-root .ws-pane-head", "padding")).toBe(PANE_HEAD);
+    for (const [file, prefix] of [["GitTreePane.vue", ".ws-tree"], ["PrPane.vue", ".ws-pr"], ["RestorePane.vue", ".ws-restore"]]) {
+      const src = readFileSync(resolve(WS, file), "utf8");
+      expect(/<header[^>]*class="[^"]*\bws-pane-head\b/.test(src), `${file} head carries ws-pane-head`).toBe(true);
+      expect(ruleBodies(style(file), `${prefix}__head`), file).toBe("");
     }
     // Every side of a pane head clears 4 px, by the tokens' real values.
     for (const side of PANE_HEAD.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
