@@ -103,3 +103,7 @@
 
 /* Visually hidden: a done step's "(done)" in its heading. */
 .ws-root .ws-integration .im__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; margin: -1px; padding: 0; border: 0; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* The Draft checkbox: accent-color only tints the checked state, so the unchecked box takes the theme's colour scheme. */
+.ws-root .ws-integration .im__check input { color-scheme: dark; }
+[data-theme="light"] .ws-root .ws-integration .im__check input { color-scheme: light; }

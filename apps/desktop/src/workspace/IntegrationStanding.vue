@@ -45,7 +45,8 @@ const rows = computed(() =>
 <style scoped>
 /* On the inset, beside the steps; wraps under them when the centre is narrow (.im__body wraps). */
 .ist {
-  flex: 0 1 260px;
+  flex: 1 1 260px;
+  max-width: 360px;
   min-width: 220px;
   padding: 14px 16px;
   background: var(--ws-inset);

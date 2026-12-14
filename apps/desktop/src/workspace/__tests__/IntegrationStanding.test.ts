@@ -119,6 +119,13 @@ describe("IntegrationStanding styles", () => {
     expect(box).toContain("border-radius: var(--ws-radius-panel)");
   });
 
+  it("the box grows to fit short names when there is room, never below 220 px", () => {
+    const box = rule(".ist");
+    expect(box).toContain("flex: 1 1 260px");
+    expect(box).toContain("max-width: 360px");
+    expect(box).toContain("min-width: 220px");
+  });
+
   it("uses no classic --color- token, no pill, no transition or animation", () => {
     expect(css).not.toContain("--color-");
     for (const [, v] of css.matchAll(/border-radius:\s*([^;}]+)/g)) {

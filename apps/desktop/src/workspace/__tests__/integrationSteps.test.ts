@@ -122,4 +122,10 @@ describe("integrationSteps.css", () => {
     expect(has(`${P} .im__chip .im__chip-link:focus-visible`, "outline-color: currentColor")).toBe(true);
     expect(ruleIndex(`${P} .im__chip .im__chip-link:focus-visible`)).toBeGreaterThan(ruleIndex(`${P} .im__link:focus-visible`));
   });
+
+  it("the Draft checkbox follows the theme's colour scheme", () => {
+    const sel = `${P} .im__check input`;
+    expect(has(sel, "color-scheme: dark")).toBe(true);
+    expect(has(`[data-theme="light"] ${sel}`, "color-scheme: light")).toBe(true);
+  });
 });
