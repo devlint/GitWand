@@ -1,12 +1,13 @@
 /**
  * workspaceFiles.css: the shared Files internals (editor toolbar, Diff | File,
- * file tabs, the All files tree) in the workspace's language. Source rules are
- * read from the stylesheet (jsdom resolves no cascade).
+ * file tabs, the All files tree, the diff, the empty state) in the
+ * workspace's language. Source rules are read from the stylesheet (jsdom
+ * resolves no cascade).
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ruleBodies, strip } from "./cssRules";
+import { ruleBodies, selectors, strip } from "./cssRules";
 
 const css = strip(readFileSync(resolve(__dirname, "../workspaceFiles.css"), "utf8"));
 const F = ".ws-root .ws-files";
@@ -125,6 +126,102 @@ describe("workspaceFiles.css", () => {
 
   it("a keyboard-focused tab takes the full text colour", () => {
     expect(rule(`${F} .fe__tab:focus-visible`)).toMatch(/color:\s*var\(--ws-text\);/);
+  });
+
+  it("added and removed lines take the workspace tints, both modes", () => {
+    expect(rule(`${F} .diff-viewer`)).toMatch(/background:\s*var\(--ws-inset\);/);
+    for (const sel of [`${F} .diff-line--context`, `${F} .sbs-cell--context`]) {
+      expect(rule(sel), sel).toMatch(/background:\s*var\(--ws-inset\);/);
+    }
+    for (const sel of [`${F} .diff-line--add`, `${F} .sbs-cell--add`]) {
+      expect(rule(sel), sel).toMatch(/background:\s*var\(--ws-diff-add-bg\);/);
+    }
+    for (const sel of [`${F} .diff-line--delete`, `${F} .sbs-cell--delete`]) {
+      expect(rule(sel), sel).toMatch(/background:\s*var\(--ws-diff-del-bg\);/);
+    }
+    expect(rule(`${F} .sbs-cell--empty`)).toMatch(/background:\s*var\(--ws-hover\);/);
+    expect(rule(`${F} .sbs-gutter`)).toMatch(/background:\s*var\(--ws-inset-border\);/);
+    for (const sel of [`${F} .diff-line--add .line-marker`, `${F} .sbs-cell--add.line-marker`]) {
+      expect(rule(sel), sel).toMatch(/color:\s*var\(--ws-add\);/);
+    }
+    for (const sel of [`${F} .diff-line--delete .line-marker`, `${F} .sbs-cell--delete.line-marker`]) {
+      expect(rule(sel), sel).toMatch(/color:\s*var\(--ws-del\);/);
+    }
+    const hunk = rule(`${F} .hunk-header`);
+    expect(hunk).toMatch(/background:\s*var\(--ws-inset\);/);
+    expect(hunk).toMatch(/color:\s*var\(--ws-text-muted\);/);
+    expect(hunk).toMatch(/border-bottom-color:\s*var\(--ws-inset-border\);/);
+    const map = rule(`${F} .diff-minimap`);
+    expect(map).toMatch(/background:\s*var\(--ws-inset\);/);
+    expect(map).toMatch(/border-left-color:\s*var\(--ws-inset-border\);/);
+  });
+
+  it("line numbers are opaque and use --ws-diff-lineno", () => {
+    const lineNo = selectors(css).filter((s) => /\.line-no(:[\w-]+(\(\d+\))?)?$/.test(s));
+    // The base rule, the inline add / delete variants and the side-by-side ones.
+    for (const sel of [`${F} .line-no`, `${F} .diff-line--add .line-no:nth-child(2)`, `${F} .diff-line--delete .line-no:first-child`,
+      `${F} .sbs-cell--add.line-no`, `${F} .sbs-cell--delete.line-no`]) {
+      expect(lineNo, sel).toContain(sel);
+    }
+    for (const sel of lineNo) {
+      const r = rule(sel);
+      expect(r, sel).toMatch(/color:\s*var\(--ws-diff-lineno\);/);
+      expect(r, sel).toMatch(/opacity:\s*1;/);
+    }
+    expect(rule(`${F} .line-no`)).toMatch(/border-right-color:\s*var\(--ws-inset-border\);/);
+  });
+
+  it("removed text keeps full opacity", () => {
+    expect(rule(`${F} .diff-line--delete .line-content`)).toMatch(/opacity:\s*1;/);
+  });
+
+  it("the diff header drops the repeated path, keeps stats and toggles", () => {
+    const head = rule(`${F} .diff-header`);
+    expect(head).toMatch(/background:\s*transparent;/);
+    expect(head).toMatch(/border-bottom-color:\s*var\(--ws-inset-border\);/);
+    expect(head).toMatch(/padding:\s*8px 14px;/);
+    expect(rule(`${F} .diff-file-info`)).toMatch(/display:\s*none;/);
+    for (const kept of ["diff-stats", "diff-stat", "diff-hunk-nav", "diff-mode-toggle", "diff-mode-btn", "diff-header-right"]) {
+      expect(css, kept).not.toMatch(new RegExp(`\\.${kept}(?![\\w-])[^{]*\\{[^}]*(display:\\s*none|visibility:\\s*hidden)`));
+    }
+    expect(rule(`${F} .diff-stat--add`)).toMatch(/color:\s*var\(--ws-add\);/);
+    expect(rule(`${F} .diff-stat--del`)).toMatch(/color:\s*var\(--ws-del\);/);
+    const toggle = rule(`${F} .diff-mode-toggle`);
+    expect(toggle).toMatch(/background:\s*var\(--ws-track\);/);
+    expect(toggle).toMatch(/border-radius:\s*9px;/);
+    expect(toggle).toMatch(/padding:\s*3px;/);
+    const btn = rule(`${F} .diff-mode-btn`);
+    expect(btn).toMatch(/border-radius:\s*var\(--ws-radius-sm\);/);
+    expect(btn).toMatch(/color:\s*var\(--ws-text-muted\);/);
+    // Listed with its own :hover, so the shared hover rule does not replace it.
+    for (const sel of [`${F} .diff-mode-btn--active`, `${F} .diff-mode-btn--active:hover`]) {
+      const r = rule(sel);
+      expect(r, sel).toMatch(/background:\s*var\(--ws-seg-on-bg\);/);
+      expect(r, sel).toMatch(/color:\s*var\(--ws-text\);/);
+      expect(r, sel).toMatch(/box-shadow:\s*var\(--ws-seg-on-shadow\);/);
+    }
+  });
+
+  it("the empty state has an icon in --ws-empty-icon, only without tabs", () => {
+    const empty = `${F} .fe__editor-pane:not(:has(> .fe__tabs)) > .fe__empty`;
+    const r = rule(empty);
+    expect(r).toMatch(/flex-direction:\s*column;/);
+    expect(r).toMatch(/gap:\s*10px;/);
+    expect(r).toMatch(/color:\s*var\(--ws-text-muted\);/);
+    expect(r).toMatch(/font-size:\s*var\(--font-size-sm\);/);
+    const icon = rule(`${empty}::before`);
+    expect(icon).toMatch(/content:\s*"";/);
+    expect(icon).toMatch(/width:\s*28px;/);
+    expect(icon).toMatch(/height:\s*28px;/);
+    expect(icon).toMatch(/background:\s*var\(--ws-empty-icon\);/);
+    expect(icon).toMatch(/-webkit-mask:\s*url\("data:image\/svg\+xml,[^"]+"\) center \/ contain no-repeat;/);
+    expect(icon).toMatch(/(^|[;\s])mask:\s*url\("data:image\/svg\+xml,[^"]+"\) center \/ contain no-repeat;/);
+    expect(icon).toMatch(/viewBox='0 0 24 24'/);
+    expect(icon).toMatch(/stroke-width='1\.75'/);
+    // Every other `.fe__empty` (loading, binary, the diff's placeholders) keeps its look.
+    for (const sel of selectors(css).filter((s) => s.includes(".fe__empty"))) {
+      expect(sel, sel).toContain(":not(:has(> .fe__tabs)) > .fe__empty");
+    }
   });
 
   it("no --color- token is set, only read through var() fallbacks", () => {

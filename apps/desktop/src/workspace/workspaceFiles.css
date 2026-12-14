@@ -1,10 +1,11 @@
 /*
  * The shared Files internals in the workspace's language: the editor area's
  * toolbar (hosted in Files mode's header row), Diff | File and the side
- * switches, the file tabs, and the All files tree. FileEditorArea and
- * FileTreePane are shared with the classic interface and stay as they are:
- * every rule here sits under `.ws-root .ws-files` (Files mode's root), so the
- * classic Files view, PR review and commit diff are untouched.
+ * switches, the file tabs, the All files tree, the diff and the empty state.
+ * FileEditorArea, FileTreePane and DiffViewer are shared with the classic
+ * interface and stay as they are: every rule here sits under
+ * `.ws-root .ws-files` (Files mode's root), so the classic Files view, PR
+ * review and commit diff are untouched.
  *
  * Specificity: these rules are (0,3,0) and up, above the components' scoped
  * (0,2,0) ones, whatever order the chunks' CSS loads in. A state listed with
@@ -176,4 +177,122 @@
 .ws-root .ws-files .ftp__badge--conflicted {
   background: var(--ws-badge-d-bg);
   color: var(--ws-badge-d-text);
+}
+
+/*
+ * The diff (DiffViewer) on the inset. Its header drops the file name and path:
+ * the Files header row already shows them (decision 3). The stats, hunk
+ * navigation and inline / side-by-side toggle stay.
+ */
+.ws-root .ws-files .diff-viewer {
+  background: var(--ws-inset);
+}
+.ws-root .ws-files .diff-header {
+  background: transparent;
+  border-bottom-color: var(--ws-inset-border);
+  padding: 8px 14px;
+}
+.ws-root .ws-files .diff-file-info {
+  display: none;
+}
+.ws-root .ws-files .diff-stat--add {
+  color: var(--ws-add);
+}
+.ws-root .ws-files .diff-stat--del {
+  color: var(--ws-del);
+}
+.ws-root .ws-files .diff-mode-toggle {
+  background: var(--ws-track);
+  border-radius: 9px;
+  padding: 3px;
+}
+.ws-root .ws-files .diff-mode-btn {
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .diff-mode-btn:hover {
+  color: var(--ws-text);
+}
+.ws-root .ws-files .diff-mode-btn--active,
+.ws-root .ws-files .diff-mode-btn--active:hover {
+  background: var(--ws-seg-on-bg);
+  color: var(--ws-text);
+  box-shadow: var(--ws-seg-on-shadow);
+}
+.ws-root .ws-files .hunk-header {
+  background: var(--ws-inset);
+  color: var(--ws-text-muted);
+  border-bottom-color: var(--ws-inset-border);
+}
+.ws-root .ws-files .diff-minimap {
+  background: var(--ws-inset);
+  border-left-color: var(--ws-inset-border);
+}
+
+/* Lines, inline and side by side. */
+.ws-root .ws-files .diff-line--context,
+.ws-root .ws-files .sbs-cell--context {
+  background: var(--ws-inset);
+}
+.ws-root .ws-files .diff-line--add,
+.ws-root .ws-files .sbs-cell--add {
+  background: var(--ws-diff-add-bg);
+}
+.ws-root .ws-files .diff-line--delete,
+.ws-root .ws-files .sbs-cell--delete {
+  background: var(--ws-diff-del-bg);
+}
+.ws-root .ws-files .sbs-cell--empty {
+  background: var(--ws-hover);
+}
+.ws-root .ws-files .sbs-gutter {
+  background: var(--ws-inset-border);
+}
+/*
+ * Line numbers at full opacity in one readable colour: the shared 0.5 / 0.7
+ * opacities fail 4.5:1 in light. Each shared variant is listed at its own
+ * specificity, plus ours.
+ */
+.ws-root .ws-files .line-no,
+.ws-root .ws-files .diff-line--add .line-no:nth-child(2),
+.ws-root .ws-files .diff-line--delete .line-no:first-child,
+.ws-root .ws-files .sbs-cell--add.line-no,
+.ws-root .ws-files .sbs-cell--delete.line-no {
+  color: var(--ws-diff-lineno);
+  opacity: 1;
+  border-right-color: var(--ws-inset-border);
+}
+.ws-root .ws-files .diff-line--add .line-marker,
+.ws-root .ws-files .sbs-cell--add.line-marker {
+  color: var(--ws-add);
+}
+.ws-root .ws-files .diff-line--delete .line-marker,
+.ws-root .ws-files .sbs-cell--delete.line-marker {
+  color: var(--ws-del);
+}
+/* The shared 0.8 drops removed text under 4.5:1 on the light tint; the tint and the marker say "removed". */
+.ws-root .ws-files .diff-line--delete .line-content {
+  opacity: 1;
+}
+
+/*
+ * No tab open: the hint, centred under a file icon. Without a tab there is no
+ * `.fe__tabs`; every other `.fe__empty` (loading, binary, the diff's
+ * placeholders) needs an active tab. Where `:has()` is missing, the line shows
+ * without the icon.
+ */
+.ws-root .ws-files .fe__editor-pane:not(:has(> .fe__tabs)) > .fe__empty {
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ws-text-muted);
+  font-size: var(--font-size-sm);
+}
+.ws-root .ws-files .fe__editor-pane:not(:has(> .fe__tabs)) > .fe__empty::before {
+  content: "";
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  background: var(--ws-empty-icon);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E") center / contain no-repeat;
 }
