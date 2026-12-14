@@ -26,6 +26,7 @@ import { computed, inject, onBeforeUnmount, ref, shallowRef, toRef, watch } from
 import IntegrationResidual from "./IntegrationResidual.vue";
 import IntegrationPublish from "./IntegrationPublish.vue";
 import IntegrationMerge from "./IntegrationMerge.vue";
+import IntegrationStanding from "./IntegrationStanding.vue";
 import type { TreeWatcher } from "../composables/useLazyRepoTree";
 import { useGitWand } from "../composables/useGitWand";
 import { gitRemoteInfo } from "../utils/backend";
@@ -151,6 +152,15 @@ watch(snapshot, (s) => {
 const standingLine = computed(() => {
   const st = snapshot.value?.standing;
   return st ? tw("integration.behindAhead", st.behind, st.ahead) : "";
+});
+
+/**
+ * "Where the branch stands" beside the steps: only from a standing actually read against the
+ * plan's target, and not while step 1 says something else (own target, another operation, a merge).
+ */
+const whereShown = computed(() => {
+  const s = snapshot.value;
+  return !!(s?.plan && s.standing && !s.ownTarget && !otherOp.value && !merging.value);
 });
 
 const predictionLine = computed(() => {
@@ -571,6 +581,13 @@ defineExpose({
           @retry="onRetry"
         />
       </div>
+      <IntegrationStanding
+        v-if="whereShown && snapshot?.plan && snapshot.standing"
+        :branch="branch"
+        :target="snapshot.plan.ref"
+        :ahead="snapshot.standing.ahead"
+        :behind="snapshot.standing.behind"
+      />
     </div>
   </div>
 </template>

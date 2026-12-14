@@ -311,11 +311,12 @@ const BUDGETS = {
   //   2026-12-14 (v4 visual language, slice 4) 5325 KB — centre header, mode path, workspaceTerminal.css, status bar and restore count chip, permission card in the terminal frame; all in the lazy workspace chunk.
   //   2026-12-14 (v4 visual language slice 5, the Files list) 5326 KB — counted Changes segment, the compared ref in mono, 30 px rows with status badges, filesChrome.ts; all in the lazy FilesMode chunk, main JS 1 048 830 B and main CSS 138 017 B unchanged.
   //   2026-12-14 (v4 visual language slice 6, Integration step cards and rail) 5330 KB — integrationSteps.css rewritten under .ws-root .ws-integration (rail, 28 px dots, warm current card, dashed later card), the three steps' rail and card markup, step states and the step 3 "later" line; all in the lazy IntegrationMode chunk, main JS 1 048 830 B and main CSS 138 017 B unchanged.
+  //   2026-12-14 (v4 visual language slice 6, "Where the branch stands") 5333 KB — IntegrationStanding.vue, the task and target lanes beside the steps with their counts, and its strings; all in the lazy IntegrationMode chunk, main JS 1 048 830 B and main CSS 138 017 B unchanged.
   //
-  // Kept at 5330. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5333. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_330,
+  total_max_kb: 5_333,
 };
 
 if (!safeStatDir(DIST)) {

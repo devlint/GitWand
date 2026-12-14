@@ -1354,3 +1354,58 @@ describe("IntegrationMode — buttons by level", () => {
     expect(host.querySelector(".im__guard")).toBeNull();
   });
 });
+
+describe("IntegrationMode — where the branch stands", () => {
+  it("shown with a standing, beside the steps", async () => {
+    await mount();
+    await setState(snapshot({}, { behind: 12, ahead: 4 }));
+    const ist = host.querySelector(".im__body > .ist");
+    expect(ist).not.toBeNull();
+    expect(ist!.previousElementSibling?.classList.contains("im__steps")).toBe(true);
+    const rows = [...ist!.querySelectorAll(".ist__rows li")].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+    expect(rows).toEqual([
+      `feat ${twCount(4, "integration.where.aheadOne", "integration.where.aheadOther")}`,
+      `origin/main ${twCount(12, "integration.where.behindOne", "integration.where.behindOther")}`,
+      tw("integration.where.base"),
+    ]);
+    // Step 1 keeps its own "behind · ahead" line (decision 5).
+    expect(host.querySelector(".im__value")!.textContent).toBe(tw("integration.behindAhead", 12, 4));
+  });
+
+  it("not shown without a standing", async () => {
+    await mount();
+    await setState(snapshot({ standing: null }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown during a merge (the residual is)", async () => {
+    await mount();
+    fakes.session!.files.value = [{ path: "a.ts", result: { stats: { totalConflicts: 1 } } }];
+    await setState(
+      snapshot({
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "feat", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    expect(host.querySelector(".ir")).not.toBeNull();
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown on its own target", async () => {
+    await mount();
+    await setState(snapshot({ ownTarget: true }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown during another operation", async () => {
+    await mount();
+    await setState(snapshot({ repoState: { state: "rebase_interactive", hasConflict: false, operationHead: null } as never }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown without a plan", async () => {
+    await mount();
+    await setState(snapshot({ target: null, plan: null, standing: null }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+});
