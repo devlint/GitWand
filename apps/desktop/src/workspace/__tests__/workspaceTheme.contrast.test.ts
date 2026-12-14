@@ -136,6 +136,7 @@ const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-link", "--ws-btn-secondary-bg", TEXT, "--ws-inset"], // Edit / Blame when on
   // The changes list (Task 3): a hovered row, the error line and the conflict mark, the uncommitted dot.
   ["--ws-text-secondary", "--ws-hover", TEXT, "--ws-inset"],
+  ["--ws-text-muted", "--ws-hover", TEXT, "--ws-inset"], // folder and old path on a hovered row
   ["--ws-danger-text", "--ws-inset", TEXT],
   ["--ws-badge-m-text", "--ws-inset", GRAPHIC], ["--ws-badge-m-text", "--ws-sel-bg", GRAPHIC],
 ];
@@ -214,6 +215,17 @@ describe("workspaceTheme.css contrast", () => {
   const themes5 = (["dark", "light"] as const).flatMap((t) => SLICE5.map((p) => [t, p] as const));
   it.each(themes5)("slice 5 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
     check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("each badge's text over its square on a hovered row is at least 4.5:1, both themes", () => {
+    // Three layers: the badge square over the hover tint, over the inset.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      for (const k of ["m", "a", "d", "r"]) {
+        const ground = over(v[`--ws-badge-${k}-bg`], over(v["--ws-hover"], v["--ws-inset"]));
+        expect(contrast(v[`--ws-badge-${k}-text`], ground), `${theme}: badge ${k} on hover`).toBeGreaterThanOrEqual(TEXT);
+      }
+    }
   });
 
   it("the count square on the checked segment keeps its text at 4.5:1, both themes", () => {

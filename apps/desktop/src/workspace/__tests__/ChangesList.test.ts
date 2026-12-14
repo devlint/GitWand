@@ -28,8 +28,8 @@ vi.mock("@tanstack/vue-virtual", async () => {
           triggerRef(r);
         },
         getVirtualItems: () =>
-          Array.from({ length: Math.min(30, inst.options.count) }, (_, i) => ({ index: i, key: i, start: i * 24, size: 24 })),
-        getTotalSize: () => inst.options.count * 24,
+          Array.from({ length: Math.min(30, inst.options.count) }, (_, i) => ({ index: i, key: i, start: i * 30, size: 30 })),
+        getTotalSize: () => inst.options.count * 30,
         measureElement: () => {},
         scrollToIndex: () => {},
       };
@@ -147,7 +147,7 @@ describe("ChangesList", () => {
     await nextTick();
     expect(rows().length).toBeLessThan(100);
     expect(rows().length).toBeGreaterThan(0);
-    expect(host.querySelector<HTMLElement>(".cl__sizer")!.style.height).toBe(`${5000 * 24}px`);
+    expect(host.querySelector<HTMLElement>(".cl__sizer")!.style.height).toBe(`${5000 * 30}px`);
     expect(text()).toContain(tw("filesModeTruncated"));
   });
 
@@ -270,6 +270,10 @@ describe("ChangesList look", () => {
   it("the_selected_row_is_styled_as_in_the_sidebar", () => {
     expect(has(".cl__row--active", "background: var(--ws-sel-bg)")).toBe(true);
     expect(has(".cl__row--active", "var(--ws-sel-ring)")).toBe(true);
+    // Hovering the selected row keeps its look (`.cl__row:hover` would win otherwise).
+    expect(has(".cl__row--active:hover", "background: var(--ws-sel-bg)")).toBe(true);
+    expect(has(".cl__row--active:hover", "var(--ws-sel-ring)")).toBe(true);
+    expect(has(".cl__counts::before", 'content: "·" / ""')).toBe(true);
     expect(has(".cl__row", "height: 30px")).toBe(true);
     expect(has(".cl__row", "border-radius: 8px")).toBe(true);
   });

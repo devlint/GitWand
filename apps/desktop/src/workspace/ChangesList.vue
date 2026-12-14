@@ -232,7 +232,7 @@ function onDblClick(i: number) {
 .cl__target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cl__ref { font-family: var(--font-mono); font-weight: 600; color: var(--ws-text); }
 .cl__counts { white-space: nowrap; }
-.cl__counts::before { content: "·"; margin-right: 6px; }
+.cl__counts::before { content: "·" / ""; margin-right: 6px; }
 .cl__note { margin: 0; padding: 8px 12px; color: var(--ws-text-muted); font-style: italic; }
 .cl__error { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--ws-danger-text); }
 .cl__scroll { flex: 1; min-height: 0; overflow: auto; outline: none; }
@@ -244,7 +244,7 @@ function onDblClick(i: number) {
   white-space: nowrap; cursor: default; color: var(--ws-text-secondary);
 }
 .cl__row:hover { background: var(--ws-hover); }
-.cl__row--active {
+.cl__row--active, .cl__row--active:hover {
   background: var(--ws-sel-bg); color: var(--ws-text);
   box-shadow: inset 0 0 0 1px var(--ws-sel-ring), var(--ws-sel-shadow);
 }

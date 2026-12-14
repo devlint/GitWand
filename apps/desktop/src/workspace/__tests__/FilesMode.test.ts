@@ -82,8 +82,8 @@ vi.mock("@tanstack/vue-virtual", async () => {
           triggerRef(r);
         },
         getVirtualItems: () =>
-          Array.from({ length: inst.options.count }, (_, i) => ({ index: i, key: i, start: i * 24, size: 24 })),
-        getTotalSize: () => inst.options.count * 24,
+          Array.from({ length: inst.options.count }, (_, i) => ({ index: i, key: i, start: i * 30, size: 30 })),
+        getTotalSize: () => inst.options.count * 30,
         measureElement: () => {},
         scrollToIndex: () => {},
       };
