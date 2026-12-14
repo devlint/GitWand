@@ -815,11 +815,11 @@ export const DOMAINS = {
       "workspace/permissionAnswers.ts",
       "workspace/prDraft.ts",
       "workspace/pushStanding.ts",
+      "workspace/repoAvatar.ts",
       "workspace/taskLabel.ts",
+      "workspace/taskNode.ts",
       "workspace/taskSubtitle.ts",
       "workspace/taskSummary.ts",
-      "workspace/taskNode.ts",
-      "workspace/repoAvatar.ts",
       "workspace/useAgentAttention.ts",
       "workspace/useAgentLock.ts",
       // Whether an AI provider is usable (release notes), live.
@@ -855,7 +855,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",

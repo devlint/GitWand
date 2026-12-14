@@ -12,6 +12,9 @@ describe("repoInitials", () => {
     ["été-projet", "ÉP"],
     ["日本語", "日本"],
     ["🙂repo", "🙂R"],
+    ["straße", "ST"],
+    ["groß-ﬁle", "GF"],
+    ["ßx", "SX"],
   ])("%j -> %j", (name, expected) => {
     expect(repoInitials(name)).toBe(expected);
   });

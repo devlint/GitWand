@@ -14,10 +14,13 @@ export const REPO_AVATAR_HUES: readonly string[] = [
 export function repoInitials(name: string): string {
   const words = name.split(/[-_.\s]+/).filter((w) => w.length > 0);
   if (words.length === 0) return "?";
-  const first = (w: string) => Array.from(w)[0];
-  const letters =
-    words.length >= 2 ? first(words[0]) + first(words[words.length - 1]) : Array.from(words[0]).slice(0, 2).join("");
-  return letters.toUpperCase();
+  // Uppercasing can lengthen a letter ("ß" -> "SS"): keep one code point of each.
+  const up = (c: string) => Array.from(c.toUpperCase())[0];
+  const picked =
+    words.length >= 2
+      ? [Array.from(words[0])[0], Array.from(words[words.length - 1])[0]]
+      : Array.from(words[0]).slice(0, 2);
+  return picked.map(up).join("");
 }
 
 /** FNV-1a 32-bit over the UTF-16 code units of name.trim().toLowerCase(), modulo the hue count. */
