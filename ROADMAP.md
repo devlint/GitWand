@@ -325,6 +325,11 @@ _A new working environment, not a rearranged one: GitWand supervises and control
   - The "written by <agent> in this session" attribution in Files mode (see "Three modes for a task" below: "shows which session wrote a change").
   - Conflict prediction on a row and guardrails (already 4.x items: "Guardrails per task" below, "Cross-worktree conflict prediction" in v4.2.0).
   - Until they land, those parts are left out of the UI, never shown as placeholders.
+- **Asked by the maintainer for the next slices (2026-12-14, not designed yet)**:
+  - A home screen for the workspace.
+  - The list of worktrees kept in memory, rather than re-read on each visit.
+  - Clicking a task preloads its Files and Integration screens. Today they take a long time to open: find out why first (the calls made on a task click, the lazy chunks), then choose the fix.
+  - Pull and push from the Session tab.
 
 **The environment**
 
