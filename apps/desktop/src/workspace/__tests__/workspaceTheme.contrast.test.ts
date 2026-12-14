@@ -24,8 +24,24 @@ function blockVars(source: string, selector: string): Record<string, string> {
 
 function themeVars(source: string, theme: "dark" | "light"): Record<string, string> {
   const dark = blockVars(source, ".ws-root");
-  if (theme === "dark") return dark;
-  return { ...dark, ...blockVars(source, '[data-theme="light"] .ws-root') };
+  const vars = theme === "dark" ? dark : { ...dark, ...blockVars(source, '[data-theme="light"] .ws-root') };
+  // A `var(--ws-x)` value resolves through the same theme's map.
+  for (const k of Object.keys(vars)) {
+    const ref = /^var\((--ws-[\w-]+)\)$/.exec(vars[k]);
+    if (ref && vars[ref[1]]) vars[k] = vars[ref[1]];
+  }
+  return vars;
+}
+
+/** An 8-digit `top` composited on a 6-digit `under`, rounded per channel. */
+function over(top: string, under: string): string {
+  const m = /^#([0-9a-f]{6})([0-9a-f]{2})$/i.exec(top);
+  if (!m) return top;
+  const a = parseInt(m[2], 16) / 255;
+  return "#" + [0, 2, 4].map((i) => {
+    const t = parseInt(m[1].slice(i, i + 2), 16), u = parseInt(under.slice(1 + i, 3 + i), 16);
+    return Math.round(t * a + u * (1 - a)).toString(16).padStart(2, "0");
+  }).join("");
 }
 
 function luminance(hex: string): number {
@@ -66,6 +82,33 @@ const LIGHT_ONLY: typeof PAIRS = [
   ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT],
 ];
 
+const SLICE4: Array<[fg: string, bg: string, min: number, under?: string]> = [
+  ["--ws-text-muted", "--ws-track", TEXT],            // mode segments at rest
+  ["--ws-chevron", "--ws-track", GRAPHIC],
+  ["--ws-waiting-counter-text", "--ws-waiting-counter-bg", TEXT, "--ws-track"],
+  ["--ws-on-accent", "--ws-mode-count-on-bg", TEXT],
+  ["--ws-text-muted", "--ws-panel", TEXT],             // inactive tabs
+  ["--ws-text", "--ws-inset", TEXT],                   // active tab
+  ["--ws-term-fg", "--ws-inset", TEXT],
+  ["--ws-working", "--ws-inset", GRAPHIC], ["--ws-waiting-ring", "--ws-inset", GRAPHIC],
+  ["--ws-you", "--ws-inset", GRAPHIC], ["--ws-working", "--ws-panel", GRAPHIC],
+  ["--ws-text-muted", "--ws-chip-bg", TEXT, "--ws-inset"],
+  ["--ws-text", "--ws-halo-header", TEXT, "--ws-panel"],
+  ["--ws-text-muted", "--ws-halo-header", TEXT, "--ws-panel"],
+  ["--ws-perm-title", "--ws-perm-bg", TEXT], ["--ws-text", "--ws-perm-bg", TEXT],
+  ["--ws-text-muted", "--ws-perm-bg", TEXT], ["--ws-danger-text", "--ws-perm-bg", TEXT],
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-perm-bg"],
+];
+const AGENT_LINES = ["--ws-agent-claude", "--ws-agent-codex", "--ws-agent-opencode", "--ws-agent-antigravity", "--ws-agent-shell"];
+for (const v of AGENT_LINES) SLICE4.push([v, "--ws-inset", GRAPHIC], [v, "--ws-panel", GRAPHIC]);
+const LIGHT_ONLY_4: typeof SLICE4 = [["--ws-term-thumb", "--ws-inset", GRAPHIC]];
+
+const SLICE4_NAMES = [
+  "track", "chevron", "mode-count-on-bg", "radius-frame", "term-fg", "chip-bg", "chip-shadow",
+  "perm-bg", "perm-border", "perm-title", "agent-claude", "agent-codex", "agent-opencode",
+  "agent-antigravity", "agent-shell", "frame-gap",
+].map((n) => `--ws-${n}`);
+
 const TABLE_NAMES = [
   "ground", "panel", "panel-border", "panel-shadow", "inset", "inset-border", "raised",
   "tile", "tile-shadow", "line", "line-strong", "hover", "text", "text-secondary", "text-muted",
@@ -82,6 +125,15 @@ function check(vars: Record<string, string>, [fg, bg, min]: [string, string, num
   expect(vars[bg], `${theme}: ${bg} missing`).toBeTruthy();
   const ratio = contrast(vars[fg], vars[bg]);
   expect(ratio, `${theme}: ${fg} (${vars[fg]}) on ${bg} (${vars[bg]}) is ${ratio.toFixed(2)}, needs ${min}`).toBeGreaterThanOrEqual(min);
+}
+
+function check4(vars: Record<string, string>, [fg, bg, min, under]: [string, string, number, string?], theme: string) {
+  expect(vars[fg], `${theme}: ${fg} missing`).toBeTruthy();
+  expect(vars[bg], `${theme}: ${bg} missing`).toBeTruthy();
+  if (under) expect(vars[under], `${theme}: ${under} missing`).toBeTruthy();
+  const ground = under ? over(vars[bg], vars[under]) : vars[bg];
+  const ratio = contrast(vars[fg], ground);
+  expect(ratio, `${theme}: ${fg} (${vars[fg]}) on ${bg}${under ? ` over ${under}` : ""} (${ground}) is ${ratio.toFixed(2)}, needs ${min}`).toBeGreaterThanOrEqual(min);
 }
 
 describe("workspaceTheme.css contrast", () => {
@@ -110,5 +162,31 @@ describe("workspaceTheme.css contrast", () => {
   it("every variable of the table is declared in the dark block", () => {
     const dark = blockVars(css, ".ws-root");
     expect(TABLE_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  const themes4 = (["dark", "light"] as const).flatMap((t) => SLICE4.map((p) => [t, p] as const));
+  it.each(themes4)("slice 4 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
+    check4(themeVars(css, theme), pair, theme);
+  });
+
+  it.each(LIGHT_ONLY_4)("light-only slice 4 pairs meet theirs (%s on %s)", (fg, bg, min) => {
+    check4(themeVars(css, "light"), [fg, bg, min], "light");
+  });
+
+  it("light agent colours are their own darker variants", () => {
+    const light = themeVars(css, "light"), dark = themeVars(css, "dark");
+    expect([light["--ws-agent-claude"], light["--ws-agent-codex"], light["--ws-agent-antigravity"]]).toEqual(["#c2613f", "#5b7cf0", "#3b78e7"]);
+    expect([dark["--ws-agent-claude"], dark["--ws-agent-codex"], dark["--ws-agent-antigravity"]]).toEqual(["#d97757", "#7a9dff", "#4285f4"]);
+  });
+
+  it("every variable of the slice 4 table is declared in the dark block", () => {
+    const dark = blockVars(css, ".ws-root");
+    expect(SLICE4_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  it("the light terminal thumb is declared in the light block", () => {
+    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    expect(light["--ws-term-thumb"]).toBe("#86829f");
+    expect(light["--ws-term-thumb-hover"]).toBe("#6b6790");
   });
 });

@@ -71,6 +71,24 @@
   --ws-radius-btn: 8px;
   --ws-radius-sm: 7px;
   --ws-gap: 10px;
+
+  /* Slice 4: centre header, mode path, tabs, terminal frame, permission card. */
+  --ws-track: #0c0c12;
+  --ws-chevron: #6e6e88;
+  --ws-mode-count-on-bg: #4c1d95;
+  --ws-radius-frame: 12px;
+  --ws-frame-gap: 8px;
+  --ws-term-fg: #d4d4e4;
+  --ws-chip-bg: #ffffff08;
+  --ws-chip-shadow: none;
+  --ws-perm-bg: #1d1710;
+  --ws-perm-border: #f59e0b40;
+  --ws-perm-title: #fbbf24;
+  --ws-agent-claude: #d97757;
+  --ws-agent-codex: #7a9dff;
+  --ws-agent-opencode: var(--ws-text);
+  --ws-agent-antigravity: #4285f4;
+  --ws-agent-shell: var(--ws-text-muted);
 }
 
 [data-theme="light"] .ws-root {
@@ -121,6 +139,21 @@
   --ws-btn-secondary-border: #dcd8ea;
   --ws-btn-secondary-text: #2e2b45;
   --ws-btn-secondary-hover: #f7f6fb;
+
+  --ws-track: #f3f1fa;
+  --ws-chevron: #86829f;
+  --ws-term-fg: #2e2b45;
+  --ws-term-thumb: #86829f;
+  --ws-term-thumb-hover: #6b6790;
+  --ws-chip-bg: #ffffff;
+  --ws-chip-shadow: 0 1px 2px #1d1b2e0d;
+  --ws-perm-bg: #fff8eb;
+  --ws-perm-border: #fcd9a0;
+  --ws-perm-title: #b45309;
+  /* Darker variants of the marks' colours: 3:1 on the light terminal and panel. */
+  --ws-agent-claude: #c2613f;
+  --ws-agent-codex: #5b7cf0;
+  --ws-agent-antigravity: #3b78e7;
 }
 
 /*
