@@ -64,6 +64,7 @@ const dict: Record<WorkspaceKey, string> = {
   "row.rename": "重命名",
   "row.archive": "归档",
   "row.prMerged": "拉取请求 #{0} 已合并",
+  "row.prChip": "#{0}",
   "row.prDismiss": "忽略",
   "row.actions": "任务操作",
   "row.renamePlaceholder": "任务名称（留空表示无名称）",

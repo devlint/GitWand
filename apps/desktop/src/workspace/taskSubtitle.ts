@@ -23,3 +23,32 @@ export function taskSubtitle(i: SubtitleInput): string {
   ];
   return parts.filter(Boolean).join(" · ");
 }
+
+/** The key of each status' label in the workspace dictionaries. */
+export const STATUS_LABEL_KEY = {
+  blocked: "row.needsAnswer",
+  yourTurn: "row.yourTurn",
+  working: "row.working",
+  idle: "row.idle",
+} as const;
+
+export interface RowSubtitleInput {
+  summary: SessionSummary;
+  agentName(a: AgentType): string;
+  statusLabel(s: NonNullable<SessionSummary["status"]>): string;
+  /** The waited minutes, already worded; read only for a blocked / your-turn task. */
+  waited: string;
+  listSep?: string;
+}
+
+/** A row's line 2 after its branch: agents, status, waited minutes (blocked / your turn only), " · "-joined; "" when nothing. */
+export function rowSubtitle(i: RowSubtitleInput): string {
+  const { status } = i.summary;
+  const agents = i.summary.agents.map((a) => i.agentName(a)).filter(Boolean).join(i.listSep ?? ", ");
+  const parts = [
+    agents,
+    status === null ? "" : i.statusLabel(status),
+    status === "blocked" || status === "yourTurn" ? i.waited : "",
+  ];
+  return parts.filter(Boolean).join(" · ");
+}

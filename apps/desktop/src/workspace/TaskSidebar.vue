@@ -367,13 +367,14 @@ function ordered(tasks: TaskGroup["tasks"]) {
   font-size: var(--font-size-sm);
   color: var(--color-text-subtle);
 }
+/* The repository's trunk: its tasks hang on it as nodes. */
 .ws-group__tasks {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 18px 16px;
+  padding: 0 0 0 18px;
+  border-left: 2px solid var(--ws-trunk);
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
 }
 .ws-sidebar__footer {
   display: flex;

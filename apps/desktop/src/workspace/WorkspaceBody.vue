@@ -61,7 +61,7 @@ import { startAgentNotifications } from "./useAgentAttention";
 import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
-import { taskSubtitle } from "./taskSubtitle";
+import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
@@ -439,7 +439,6 @@ function agentNameOfTab(tab: TerminalTab | undefined): string {
 }
 
 /** What the centre header says under the task's title: its repository, agents, status, merged PR. */
-const STATUS_LABEL = { blocked: "row.needsAnswer", yourTurn: "row.yourTurn", working: "row.working", idle: "row.idle" } as const;
 const selectedSubtitle = computed(() => {
   const task = selected.value;
   if (!task) return "";
@@ -449,7 +448,7 @@ const selectedSubtitle = computed(() => {
     summary: summary ?? summarizeSessions(NO_TABS),
     mergedPr: mergedPrs.hintFor(task)?.number ?? null,
     agentName: (a) => AGENT_NAMES[a]?.() ?? "",
-    statusLabel: (s) => tw(STATUS_LABEL[s]),
+    statusLabel: (s) => tw(STATUS_LABEL_KEY[s]),
     mergedLabel: (n) => tw("integration.prMerged", n),
     listSep: tw("status.sep"),
   });

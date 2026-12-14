@@ -64,6 +64,7 @@ const dict: Record<WorkspaceKey, string> = {
   "row.rename": "Renommer",
   "row.archive": "Archiver",
   "row.prMerged": "Pull request n°{0} fusionnée",
+  "row.prChip": "#{0}",
   "row.prDismiss": "Ignorer",
   "row.actions": "Actions de la tâche",
   "row.renamePlaceholder": "Nom de la tâche (vide pour aucun)",
