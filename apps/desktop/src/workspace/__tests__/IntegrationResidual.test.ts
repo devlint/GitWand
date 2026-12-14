@@ -239,7 +239,7 @@ describe("IntegrationResidual", () => {
 
 describe("IntegrationResidual styles", () => {
   const sfc = readFileSync(resolve(__dirname, "../IntegrationResidual.vue"), "utf8");
-  const css = sfc.slice(sfc.indexOf("<style"));
+  const css = sfc.slice(sfc.indexOf("<style")).replace(/\/\*[\s\S]*?\*\//g, "");
 
   it("the current file rule is listed with its hover, after the plain hover", () => {
     const plain = css.indexOf(".ir__file:hover:not(:disabled) {");

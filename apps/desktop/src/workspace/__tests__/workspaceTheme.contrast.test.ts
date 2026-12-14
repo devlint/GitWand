@@ -215,6 +215,9 @@ const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-panel"],
   // Residual list on the inset: the current file and its focus.
   ["--ws-text", "--ws-sel-bg", TEXT], ["--ws-accent", "--ws-sel-bg", GRAPHIC],
+  // The residual's hint and alert sit below the frame, in the step card: the inset or the warm start
+  // of the current card (pinned above), or the bare panel when the card is "later" (transparent).
+  ["--ws-text-muted", "--ws-panel", TEXT], ["--ws-danger-text", "--ws-panel", TEXT],
 ];
 const SLICE6_NAMES = ["step-dot-bg", "step-dot-text", "step-cur-dot-bg", "step-cur-dot-text",
   "step-done-dot-bg", "step-done-dot-text", "step-cur-border"].map((n) => `--ws-${n}`);
