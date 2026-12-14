@@ -28,11 +28,12 @@ describe("activityTone", () => {
   });
 
   it("every FeedKind has a tone", () => {
-    const ALL: FeedKind[] = [
-      "blocked", "your-turn", "agent-finished", "agent-failed",
-      "pr-new", "pr-closed", "ci-failed", "ci-passed",
-      "review-requested", "review-decided", "pr-comment",
-    ];
-    for (const k of ALL) expect(["waiting", "you", "pr", "danger", "idle"], k).toContain(activityTone(k));
+    // A Record: a FeedKind added to the store fails vue-tsc here until it is listed.
+    const ALL: Record<FeedKind, true> = {
+      blocked: true, "your-turn": true, "agent-finished": true, "agent-failed": true,
+      "pr-new": true, "pr-closed": true, "ci-failed": true, "ci-passed": true,
+      "review-requested": true, "review-decided": true, "pr-comment": true,
+    };
+    for (const k of Object.keys(ALL) as FeedKind[]) expect(["waiting", "you", "pr", "danger", "idle"], k).toContain(activityTone(k));
   });
 });

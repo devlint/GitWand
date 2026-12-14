@@ -167,7 +167,7 @@ onBeforeUnmount(() => {
               :class="{
                 'ws-activity__row--unread': !e.read,
                 'ws-activity__row--gone': label.gone,
-                }"
+              }"
               :data-tone="activityTone(e.kind)"
               :data-entry="e.id"
               @click="!label.gone && emit('go', e)"
