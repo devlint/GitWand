@@ -2,14 +2,17 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build slice 4 of the workspace's own visual language. It covers the centre header (agent tile, the task name in mono 19 px, the subtitle, the violet halo), the modes as a segmented path with chevrons and a Files counter, agent tabs attached to the terminal, the terminal frame on the inset with a light ANSI palette in light, a status bar of chips under the terminal, and the permission card as a warm card with the button levels. It also fixes the focus rings that the panel edges clip.
+**Goal:** Build slice 4 of the workspace's own visual language. It covers the centre header (agent tile, the task name in mono 19 px, the subtitle, the violet halo), the modes as a segmented path with chevrons and a Files counter, agent tabs attached to the terminal, the terminal frame on the inset with a light ANSI palette in light, a status bar of chips under the terminal (the agent, and the task's restore-point count), and the permission card as a warm card with the button levels, drawn inside the terminal frame in Session mode. It also fixes the focus rings that the panel edges clip.
 
 **Architecture:** Everything lands in the lazy workspace chunk. There are three exceptions:
 - `DomTerminal` (in the main chunk) learns to read an optional 16-colour ANSI palette from a CSS custom property on its host, `--gw-vt-ansi`. Only the workspace stylesheet sets it, under `[data-theme="light"] .ws-root`, so the classic terminal never sees it. `TerminalSurface.vue` itself is not edited.
 - The tab strip and the terminal frame are restyled from a new workspace-only stylesheet, `workspace/workspaceTerminal.css`. It is imported by `WorkspaceBody.vue` and every rule in it sits under `.ws-root .ws-surface`. The colour of the active tab's top line comes from a `--ws-tab-agent` custom property that `WorkspaceBody` binds on each `TerminalSurface` root, so the shared component needs no class hook.
 - The header and status-bar decisions (which agent, which chips, which counter) are pure helpers in `workspace/sessionChrome.ts`. The status bar is a workspace component, `workspace/SessionStatusBar.vue`, placed under the surfaces.
+- In Session mode the permission cards sit **inside the terminal frame**, under the tabs and above the terminal content, without a slot in the shared component. The workspace stylesheet gives the shown `TerminalSurface` root `display: contents`, so its tab strip (`.tp__tabs`) and body (`.tp__body`) become flex items of `.ws-surfaces`, beside two workspace-owned elements. CSS `order` then stacks them: tabs (0), the frame's cards `.ws-frame-perms` (1), the terminal body (2), the status bar (3). The cards stay outside the `TerminalSurface` DOM, so its `keydown` / `focusin` handlers (`TerminalSurface.vue:619`) never see a keystroke typed in a card (the deny reason). In Files and Integration modes the cards keep their place above the content (`.ws-perms`).
 
 **Tech Stack:** Vue 3 `<script setup>`, TypeScript, CSS custom properties, Vitest (node by default, `// @vitest-environment jsdom` for DOM tests), the shell harness (`workspace/__tests__/workspaceShellHarness.ts`, `workspaceShellMocks.ts`), pnpm.
+
+**Decisions:** the maintainer answered the plan's open questions and the spec's contradictions on 2026-12-14; see "Decisions (maintainer, 2026-12-14)" at the end. The tasks below already follow them.
 
 **Spec:** `docs/superpowers/specs/2026-12-14-v4-workspace-visual-language-design.md`. This plan covers build slice 4: "Centre header and mode path", "Agent tabs, terminal, status bar, permission card", "Buttons (four levels)", and "Calls made after the builder check".
 
@@ -28,7 +31,7 @@
   - `pnpm build && node perf/bundle-check.mjs`.
 - **Main bundle:** budget 1024 KB, and the check rounds (`Math.round(bytes / 1024)`, `perf/bundle-check.mjs:323`). The baseline at dc108480 is `index-*.js` at 1 048 830 bytes, so **258 bytes** remain before it reads 1025.
   - The only main-chunk code this plan touches is `utils/vt/DomTerminal.ts` (Task 2). Keep that change small and measure main after Task 2 and in Task 11.
-  - If main reads 1025, stop and report (Open decision 3). Do not raise `main_max_kb`.
+  - If main reads more than 1024 KB, raise `main_max_kb` to the measured figure, with a dated history line in `perf/bundle-check.mjs` naming the light ANSI palette, and report it (maintainer, 2026-12-14). The light palette is never dropped to save the bytes. Any other main growth: stop and report.
 - **Main CSS:** `dist/assets/index-*.css` must keep its byte size; the baseline at dc108480 is 138 017 bytes, re-measured in Task 1. `grep -l -- '--ws-\|--gw-vt-ansi' dist/assets/index-*.css` must list nothing.
 - **Total budget:** if it goes over, raise `total_max_kb` to the measured figure, with a dated history line (standing authorisation), and report both figures.
 - **Workspace CSS:** it lives only in `workspace/workspaceTheme.css` (variables, buttons, edge rings) and `workspace/workspaceTerminal.css` (tab strip and frame), both imported only by `workspace/WorkspaceBody.vue`, plus scoped styles in workspace `.vue` files.
@@ -45,25 +48,26 @@
   - Only status dots and the unread dot are circles (non-interactive marks).
 - **Reduced motion:** this slice adds no animation. The tab's existing `tp-status-pulse` keeps its own `prefers-reduced-motion` rule in `TerminalSurface.vue`, and no workspace rule sets `animation` other than `none`.
 - **Contrast:** text ≥ 4.5:1 and icons or graphics ≥ 3:1, in both themes, enforced by extending `workspaceTheme.contrast.test.ts`. Translucent backgrounds are composited over the surface they sit on before measuring.
-  - Exempt, as pure decoration: the active tab's 2 px agent line, because the active tab is already marked by its inset background and its text colour (Open decision 4).
+  - The active tab's 2 px agent line is a graphic too: in light, the agent colours are darker variants (light theme only) that reach 3:1 on the light terminal and tab ground (`--ws-inset`) and on the panel (maintainer, 2026-12-14). Pinned in the contrast test.
 - **Strings:** every user-visible string goes through `tw()` / `twCount()`, with its key in `locales/workspace/{en,fr,es,pt-BR,zh-CN}.ts`. Those dictionaries are typed `Record<WorkspaceKey, string>`, so `vue-tsc` fails on a missing key. Never import `utils/workspaceStrings.ts` or a workspace dictionary from main-chunk code.
 - **App map:** new source files go in `apps/desktop/map/domains.mjs`, in the workspace (`shell`) list beside `workspace/workspaceTheme.css` (`map/domains.mjs:838`). A new `.vue` file also gets a `FATES` entry (beside `map/domains.mjs:1191`). `src/__tests__/appMap.test.ts` must pass.
 - **Data:** only what the workspace knows is shown; an unknown part is left out, never a placeholder.
   - Known today: the tabs (type, `agentSeen`, `status`, `alive`), the session summaries, and `taskStats` (`files`, `truncated`, `ahead`).
-  - The restore-point count is shown only if Open decision 1 says to build Task 7.
+  - The restore-point count (Task 7): one `snapshot_list` read for the selected task, throttled; left out while unknown, when Time Machine is off, when the read failed, and at 0.
   - Never shown: model, context %, warnings, Pause, Stop, Always.
 - **No new behaviour:** no new Tauri command, no new setting, no new shortcut. The mode radiogroup keeps its keyboard model (`WorkspaceBody.vue:199-210`), and the permission card keeps its Allow guard (`PermissionCard.vue:57-75`).
 - **Existing hooks kept** (tests and code depend on them):
   - centre and modes: `.ws-centre__head`, `.ws-centre__branch`, `.ws-centre__subtitle`, `.ws-modes`, `.ws-mode`, `.ws-mode--current`, `data-mode`;
   - surfaces: `.ws-surfaces`, `.ws-surface`, `data-scope`;
   - permission card: `.ws-perms`, `.ws-perm`, `.ws-perm__tab`, `.ws-perm__lines`, `.ws-perm__toggle`, `.ws-perm__sr`, `pre` (the summary).
+- **Permission cards in Session mode:** inside the terminal frame (`.ws-frame-perms`), every card of the selected task whatever tab is active. A card from a tab that is not the active one names its tab and offers "Go to tab", as the Requests panel does. In Files and Integration modes: `.ws-perms` above the content, as today.
 - **Tests:** component tests may fake the backend wrappers, as the shell harness does. No test in this plan reads git; Task 7 reads the snapshot listing through its wrapper, faked as in `useRestorePoints.test.ts`.
 
 ### Variables added in this slice (in `workspaceTheme.css`; "plan" marks a value the spec does not give or a contrast correction)
 
 | Variable | Dark | Light | Source |
 |---|---|---|---|
-| `--ws-track` (mode path track) | `#0c0c12` | `#f3f1fa` | mockups `.flow` (the spec says "inset": see Contradictions) |
+| `--ws-track` (mode path track) | `#0c0c12` | `#f3f1fa` | mockups `.flow` (the spec says "inset"; maintainer: follow the mockups) |
 | `--ws-chevron` | `#6e6e88` | `#86829f` | plan (mockup `#3a3a4c` / `#c9c5da` are 1.75 / 1.50:1) |
 | `--ws-mode-count-on-bg` (counter on the filled segment, text `--ws-on-accent`) | `#4c1d95` | same | plan (white on `#ffffff33` over violet is 3.98:1) |
 | `--ws-radius-frame` | `12px` | same | mockups |
@@ -71,7 +75,8 @@
 | `--ws-term-thumb` / `--ws-term-thumb-hover` (light only) | — | `#86829f` / `#6b6790` | plan (the classic rgba-white thumb is invisible on `#f7f6fb`) |
 | `--ws-chip-bg` / `--ws-chip-shadow` | `#ffffff08` / `none` | `#ffffff` / `0 1px 2px #1d1b2e0d` | mockups `.pill` |
 | `--ws-perm-bg` / `--ws-perm-border` / `--ws-perm-title` | `#1d1710` / `#f59e0b40` / `#fbbf24` | `#fff8eb` / `#fcd9a0` / `#b45309` | spec + mockups |
-| `--ws-agent-claude` / `-codex` / `-opencode` / `-antigravity` / `-shell` | `#d97757` / `#7a9dff` / `var(--ws-text)` / `#4285f4` / `var(--ws-text-muted)` | same | AgentIcon marks; shell plan |
+| `--ws-agent-claude` / `-codex` / `-opencode` / `-antigravity` / `-shell` | `#d97757` / `#7a9dff` / `var(--ws-text)` / `#4285f4` / `var(--ws-text-muted)` | **`#c2613f`** / **`#5b7cf0`** / `var(--ws-text)` / **`#3b78e7`** / `var(--ws-text-muted)` | AgentIcon marks; light variants by maintainer's decision 4 (on `#f7f6fb`: 3.85 / 3.50 / 3.89:1; the marks' own `#d97757` / `#7a9dff` were 2.90 / 2.41:1) |
+| `--ws-frame-gap` (between the frame's cards and the terminal) | `8px` | same | plan |
 
 Light ANSI palette (`--gw-vt-ansi`, declared on `[data-theme="light"] .ws-root .ws-surface .tp__host`, indices 0–15), each ≥ 4.5:1 on `#f7f6fb` (measured 4.58–15.64):
 `#1d1b2e #b91c1c #166534 #92400e #1d4ed8 #7e22ce #0e7490 #4a4766 #6b6790 #c81e1e #15803d #a16207 #2563eb #9333ea #0369a1 #1d1b2e`.
@@ -84,7 +89,7 @@ Dark keeps the Tango palette (`utils/vt/DomTerminal.ts:48-51`); the 256-colour c
    - `DomTerminal` behaves exactly as before when no `--gw-vt-ansi` is set, or when it is malformed.
    - Every rule of both workspace stylesheets is under `.ws-root`.
    - Tests: Task 2 `without it, or with a malformed value, the Tango palette stays`; Task 5 scope tests; Task 11 Step 2 `git diff v4 --stat -- apps/desktop/src/components` empty; QA of the classic terminal in both themes.
-2. **Main chunk margin (258 bytes).** Only Task 2 adds main-chunk bytes, and the main figure is measured right after it. → Task 2 Step 5.
+2. **Main chunk margin (258 bytes).** Only Task 2 adds main-chunk bytes, and the main figure is measured right after it; over 1024 KB, the budget is raised to the measured figure with a history line (decision 3), any other growth stops the work. → Task 2 Step 5, Task 11 Step 2.
 3. **Theme switch with an agent running.**
    - Behaviour: `DomTerminal`'s existing `MutationObserver` (`DomTerminal.ts:224-229`) already re-reads the default fg/bg; it now also re-reads the palette, so ANSI-indexed output already printed takes the new theme's colours, while truecolor output keeps its own. Nothing is sent to the agent (no OSC 10/11 re-probe).
    - Tests: Task 2 `a theme switch reads the palette again`; QA Step 3 of Task 11.
@@ -92,7 +97,9 @@ Dark keeps the Tango palette (`utils/vt/DomTerminal.ts:48-51`); the 256-colour c
 5. **Permission card safety after the restyle.**
    - Deny now comes first and Allow last. A click aimed at the old Allow position therefore lands on Deny, which is the safe direction.
    - The arm guard, the collapse-to-allow rule and "never takes focus" are unchanged.
-   - Tests: Task 8 runs the existing `PermissionCard.test.ts` cases unchanged, plus `Deny comes before Allow; Allow is the only primary`.
+   - In the terminal frame, a keystroke in a card (the deny reason) must never reach the terminal or its shortcuts, and the terminal keeps its size and focus rules.
+   - Tests: Task 8 runs the existing `PermissionCard.test.ts` cases unchanged, plus `Deny comes before Allow; Allow is the only primary`, `typing a deny reason in the frame sends nothing to the terminal`, `a card from another tab of the task shows in the frame with Go to tab`.
+7. **`display: contents` on the shown surface.** Hidden surfaces (`v-show`, inline `display: none`) stay hidden; the shown one's tab strip, body and the workspace's cards and bar line up in order; `TerminalSurface`'s refit on resize still sees its hosts. → Task 5 tests `hidden surfaces stay hidden` and `the frame stacks tabs, cards, terminal, bar`; QA in Task 11.
 6. **Nothing faked.**
    - No status-bar chip without data.
    - The Files counter only when `taskStats` has read a non-truncated count above 0.
@@ -134,12 +141,15 @@ Dark keeps the Tango palette (`utils/vt/DomTerminal.ts:48-51`); the 256-colour c
       ["--ws-text-muted", "--ws-perm-bg", TEXT], ["--ws-danger-text", "--ws-perm-bg", TEXT],
       ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-perm-bg"],
     ];
+    const AGENT_LINES = ["--ws-agent-claude", "--ws-agent-codex", "--ws-agent-opencode", "--ws-agent-antigravity", "--ws-agent-shell"];
+    for (const v of AGENT_LINES) SLICE4.push([v, "--ws-inset", GRAPHIC], [v, "--ws-panel", GRAPHIC]);
     const LIGHT_ONLY_4: typeof SLICE4 = [["--ws-term-thumb", "--ws-inset", GRAPHIC]];
     ```
   - `themeVars` resolves a `var(--ws-x)` value (as in `--ws-agent-opencode`) through the same theme's map.
   - New tests:
     - `slice 4 pairs meet their minimum, both themes` (`it.each` over theme × `SLICE4`; the failure message names the theme, the pair and the ratio).
     - `light-only slice 4 pairs meet theirs`.
+    - `light agent colours are their own darker variants` (light `--ws-agent-claude|codex|antigravity` are `#c2613f` / `#5b7cf0` / `#3b78e7`; dark keeps `#d97757` / `#7a9dff` / `#4285f4`).
     - Extend `every variable of the table is declared in the dark block` with the dark names of this table (all but `--ws-term-thumb*`). Add `the light terminal thumb is declared in the light block`.
 - [ ] **Step 2: Run, expect FAIL.** `pnpm vitest run src/workspace/__tests__/workspaceTheme.contrast.test.ts` (variables missing).
 - [ ] **Step 3: Implement.** Use the table's values exactly.
@@ -183,10 +193,10 @@ Why a custom property rather than a constructor option: the option would have to
 - [ ] **Step 4: Run, expect PASS.** Also run `pnpm vitest run src/components/__tests__/TerminalPanel.test.ts src/utils/vt`.
 - [ ] **Step 5: Measure main.**
   - `pnpm build && node perf/bundle-check.mjs`. Record the main JS bytes and their difference from Task 1 Step 0 (expected under 200 bytes).
-  - If main reads more than 1024 KB, stop and report (Open decision 3).
+  - If main reads more than 1024 KB, raise `main_max_kb` to the measured figure with a history line (`2026-12-1x (v4 visual language, slice 4): the light ANSI palette read in DomTerminal`) in the same commit, and report it. Keep the palette.
   - The main CSS size must be unchanged.
 - [ ] **Step 6: Commit.**
-  - `git add apps/desktop/src/utils/vt/DomTerminal.ts apps/desktop/src/utils/vt/__tests__/DomTerminal.test.ts`
+  - `git add apps/desktop/src/utils/vt/DomTerminal.ts apps/desktop/src/utils/vt/__tests__/DomTerminal.test.ts` (and `apps/desktop/perf/bundle-check.mjs` if raised)
   - Message: `feat(terminal): an ANSI palette from the host's --gw-vt-ansi, re-read on theme change`
 
 ### Task 3: Centre header — agent tile, mono title, halo
@@ -348,7 +358,13 @@ Strings:
 - terminal body: `.tp__hosts`, `.tp__host`, `.tp__empty`;
 - DomTerminal's own: `.gw-vt-thumb`.
 
-**Produces:** `workspaceTerminal.css`. Every selector starts with `.ws-root .ws-surface` or `[data-theme="light"] .ws-root .ws-surface`, giving at least (0,3,0) over the scoped (0,2,0) and (0,3,0) for `:hover`; hover rules take one more class.
+**Produces:** `workspaceTerminal.css`. Every selector starts with `.ws-root .ws-surface`, `.ws-root .ws-surfaces`, `.ws-root .ws-frame-perms` or their `[data-theme="light"]` forms, giving at least (0,3,0) over the scoped (0,2,0) and (0,3,0) for `:hover`; hover rules take one more class.
+
+The frame's stacking (decision 2, the cards inside the frame):
+- `.ws-root .ws-surfaces .ws-surface { display: contents }`. `v-show` hides a surface with an inline `display: none`, which still wins; when shown it removes it, and the class rule applies.
+- `.ws-root .ws-surfaces { display: flex; flex-direction: column }` (already) and the order of the items: `.ws-surface .tp__tabs { order: 0; flex: none }`, `.ws-frame-perms { order: 1 }` (Task 8), `.ws-surface .tp__body { order: 2; flex: 1; min-height: 0 }`, `.ws-statusbar { order: 3 }` (Task 6).
+- `--ws-tab-agent` is bound on the surface root and still inherits through `display: contents` (inheritance follows the DOM tree).
+- With cards in the frame (`.ws-surfaces--perms`, Task 8), the host's top joins the cards' inset: `.ws-root .ws-surfaces--perms .ws-surface .tp__host, … .tp__empty { border-top: none; border-top-right-radius: 0 }`.
 
 Values:
 - **`.tp__tabs`**: `padding: 0; gap: 4px`.
@@ -387,6 +403,8 @@ Values:
     - `the frame is inset, rounded except where the tab joins`;
     - `the light palette has 16 colours, dark has none`;
     - `no animation or transition`.
+    - `the frame stacks tabs, cards, terminal, bar` (source: `display: contents` on `.ws-root .ws-surfaces .ws-surface`; `order` 0 / 1 / 2 / 3 on `.tp__tabs`, `.ws-frame-perms`, `.tp__body`, `.ws-statusbar`).
+    - Mount case `hidden surfaces stay hidden`: two tasks with tabs; the unselected task's `.ws-surface` has inline `display: none`, the selected one has none.
     - Mount case (jsdom, shell harness): open a claude tab. The `.ws-surface[data-scope="/r1.worktrees/fix"]` element's `style.getPropertyValue("--ws-tab-agent")` is `var(--ws-agent-claude)`. Open a shell tab, so it becomes active: the value is `var(--ws-agent-shell)`.
   - **`workspaceTheme.contrast.test.ts`**: `every light ANSI colour is at least 4.5:1 on the light terminal` (parse `--gw-vt-ansi` from `workspaceTerminal.css`, 16 values, each against light `--ws-inset`).
 - [ ] **Step 2: Run, expect FAIL.** `pnpm vitest run src/workspace/__tests__/workspaceTheme.scope.test.ts src/workspace/__tests__/workspaceTerminal.test.ts src/workspace/__tests__/workspaceTheme.contrast.test.ts`.
@@ -417,7 +435,7 @@ Values:
 export interface StatusChips {
   /** The active tab's agent, its name, and its status in words ("" for idle / unknown). */
   agent: { type: AgentType; name: string; status: string } | null;
-  /** Restore points of the task (Task 7); null while unknown, or when Task 7 is not built. */
+  /** Restore points of the task (Task 7); null while unknown, off, failed or 0. */
   restorePoints: number | null;
 }
 /** Null when no chip has anything to say (then no bar). */
@@ -471,14 +489,14 @@ Strings:
   - `git add apps/desktop/src/workspace/SessionStatusBar.vue apps/desktop/src/workspace/sessionChrome.ts apps/desktop/src/workspace/WorkspaceBody.vue apps/desktop/src/locales/workspace apps/desktop/map/domains.mjs apps/desktop/src/workspace/__tests__`
   - Message: `feat(workspace): status bar of chips under the terminal`
 
-### Task 7 (only if Open decision 1 is "build it"): restore-point count chip
+### Task 7: Restore-point count chip (decision 1: built)
 
 **Files:**
 - Create: `apps/desktop/src/workspace/useRestoreCount.ts`
 - Modify:
   - `apps/desktop/src/workspace/restorePoints.ts` (`restorePointCount`);
   - `apps/desktop/src/workspace/SessionStatusBar.vue` (the chip button);
-  - `apps/desktop/src/workspace/WorkspaceBody.vue`: create `useRestoreCount` with `selectedPath`, `() => settings.value.snapshotsEnabled` and `turnCapture.onCaptured` (line 768); pass `restorePoints`; `@restore` opens the restore view (`togglePaneView(path, "restore")` only when `paneViewShown !== "restore"`, beside `toggleRestoreView` at line 825); stop the count's work in the `onBeforeUnmount` at line 1003;
+  - `apps/desktop/src/workspace/WorkspaceBody.vue`: create `useRestoreCount` with `selectedPath`, `() => settings.value.snapshotsEnabled` and `turnCapture.onCaptured` (line 768); call `restoreCount.onRefs()` beside `taskStats.onRefs()` (line 870) and `restoreCount.onFocus()` beside `taskStats.onFocus()` (line 921); pass `restorePoints`; `@restore` opens the restore view (`togglePaneView(path, "restore")` only when `paneViewShown !== "restore"`, beside `toggleRestoreView` at line 825); stop the count's work in the `onBeforeUnmount` at line 1003;
   - `apps/desktop/src/locales/workspace/*.ts` (`statusBar.restoreOne`, `statusBar.restoreOther`);
   - `apps/desktop/map/domains.mjs`.
 - Test: `apps/desktop/src/workspace/__tests__/useRestoreCount.test.ts`, more cases in `restorePoints.test.ts` and `SessionStatusBar.test.ts`.
@@ -496,10 +514,18 @@ export function useRestoreCount(o: {
   enabled: () => boolean;
   onCaptured: (cb: (worktreePath: string) => void) => () => void;
   list?: typeof snapshotList;
-}): { count: Readonly<Ref<number | null>>; stop(): void };
+  now?: () => number;
+}): {
+  count: Readonly<Ref<number | null>>;
+  onRefs(): void;   // the selected task's refs or head changed
+  onFocus(): void;  // the window got the focus back
+  stop(): void;
+};
 ```
 Rules:
-- One read when the selection changes, and one after a capture for the selected worktree (`samePath`). Nothing for another worktree.
+- Only the selected task is ever read; one read in flight at most.
+- A selection change reads at once. The refs watcher, the window focus and a turn end (a capture for the selected worktree, `samePath`; nothing for another worktree) are targeted requests throttled as the stats reads are: a read less than `STATS_TASK_MIN_AGE_MS` (5 000 ms, `workspace/taskStats.ts`) ago is not repeated at once, it runs once when that age is reached (trailing); a request while a read is in flight reads once more after it.
+- Off (Time Machine disabled): nothing is read and the chip is absent; turned on, the next trigger reads.
 - A sequence guard drops an answer for a previous selection, and `count` goes to `null` synchronously on a selection change.
 - `null` when disabled, when the read fails, or at 0.
 - The chip: `<button type="button" class="ws-statusbar__chip ws-statusbar__restore" :aria-label v-tooltip>`, with an inline stroke "history" icon and the number; label and tooltip `twCount(n, "statusBar.restoreOne", "statusBar.restoreOther")`.
@@ -515,6 +541,9 @@ Strings:
   - `restorePointCount counts this worktree's agent-turn points only`;
   - `reads on selection`;
   - `a capture for the selected task reads again, another task's does not`;
+  - `refs, focus and turn ends within 5 s read once, at the 5 s mark` (fake timers: a read at t=0, then `onRefs` at +1 s, `onFocus` at +2 s, a capture at +3 s: no read until +5 000 ms, then exactly one);
+  - `a request during a read reads once more after it`;
+  - `disabled: no read at all, on any trigger`;
   - `an answer for a previous selection is dropped`;
   - `disabled, failed or 0: null`;
   - `the chip opens the restore view and says how many` (`SessionStatusBar` emits `restore`; aria-label as above);
@@ -526,13 +555,18 @@ Strings:
   - `git add apps/desktop/src/workspace/useRestoreCount.ts apps/desktop/src/workspace/restorePoints.ts apps/desktop/src/workspace/SessionStatusBar.vue apps/desktop/src/workspace/WorkspaceBody.vue apps/desktop/src/locales/workspace apps/desktop/map/domains.mjs apps/desktop/src/workspace/__tests__`
   - Message: `feat(workspace): the task's restore points as a status bar chip`
 
-### Task 8: The permission card — warm card, agent tile, button levels
+### Task 8: The permission card — warm card in the terminal frame, agent tile, button levels
 
 **Files:**
 - Modify:
   - `apps/desktop/src/workspace/PermissionCard.vue`: template at lines 103–163, styles at lines 165–271, new optional prop `agent`;
   - `apps/desktop/src/workspace/workspaceTheme.css`: `.btn.ws-btn--plain`, after the four levels and before `.btn.ws-btn--sm`;
-  - `apps/desktop/src/workspace/WorkspaceBody.vue`: `:agent="agentOfRequest(r)"` on the card (line 1785), where `agentOfRequest` is `tabAgent` of the asking tab (the lookup of `agentNameOf`, line 553); the `.ws-perms` rule (line 2054) gets `display: flex; flex-direction: column; gap: 8px; padding: 12px 20px 0`.
+  - `apps/desktop/src/workspace/WorkspaceBody.vue`:
+    - `:agent="agentOfRequest(r)"` on the card, where `agentOfRequest` is `tabAgent` of the asking tab (the lookup of `agentNameOf`, line 553);
+    - **placement** (decision 2): the cards of `tabRequests` render in one of two places, never both. While `sessionShown && selectedHasTabs`, in `<div v-if="tabRequests.length > 0" class="ws-frame-perms">` inside `.ws-surfaces` (line 1798), after the `TerminalSurface` loop, and `.ws-surfaces` gets the class `ws-surfaces--perms`. Otherwise (Files, Integration, or a Session with no tab yet) in `.ws-perms` (line 1784) as today, its `v-if` gaining `&& !(sessionShown && selectedHasTabs)`;
+    - in the frame, a card whose request comes from a tab that is not the task's active tab (`r.tabId !== sessions.activeTabId(r.scope)`) gets `:tab-label="tabLabelOf(r)"` and, through the card's `header` slot, a `btn ws-btn--secondary ws-btn--sm` "Go to tab" button (`tw("perm.goToTab")`, existing key) calling `perm.goTo(r.scope, r.tabId)` (`usePermissionUi.ts:90`), as the Requests panel does (`RequestsPanel.vue:90-97`). A card from the active tab has neither. In `.ws-perms` the existing rule stays (`tab-label` outside Session);
+    - the `.ws-perms` rule (line 2054) gets `display: flex; flex-direction: column; gap: 8px; padding: 12px 20px 0`;
+  - `apps/desktop/src/workspace/workspaceTerminal.css`: `.ws-root .ws-frame-perms { order: 1; flex: none; display: flex; flex-direction: column; gap: var(--ws-frame-gap); max-height: 50%; overflow-y: auto; padding: 12px 16px var(--ws-frame-gap); background: var(--ws-inset); border: 1px solid var(--ws-inset-border); border-bottom: none; border-radius: 0 var(--ws-radius-frame) 0 0 }` (the first tab joins its square top-left corner, as it joins the host's).
 - Test: more cases in `apps/desktop/src/workspace/__tests__/PermissionCard.test.ts` and `workspaceButtons.test.ts`. The existing cases (buttons found by text) pass unchanged, and so do `WorkspaceFilesMode.test.ts` / `WorkspaceIntegrationMode.test.ts` on `.ws-perm`.
 
 **Interfaces — Produces:**
@@ -567,25 +601,32 @@ Values:
     - **`no Always button`.** The button texts are a subset of the card's known labels.
     - **`deny flow: Confirm is a boxed danger, Cancel secondary`.**
     - **`the more-lines toggle is a small link`.**
+  - `WorkspaceFramePerms.test.ts` (new, shell harness; requests raised as in `WorkspaceFilesMode.test.ts:323-348`):
+    - **`in Session, the card sits in the terminal frame`**: `.ws-surfaces .ws-frame-perms .ws-perm` present, no `.ws-perms`; `.ws-surfaces` has `ws-surfaces--perms`.
+    - **`in Files and Integration, the card stays above the content`**: `.ws-perms .ws-perm`, no `.ws-frame-perms`.
+    - **`a card from another tab of the task shows in the frame with Go to tab`**: claude tab asks, shell tab active: the card is shown, `.ws-perm__tab` reads `tw("perm.inTab", <claude tab title>)`, and the "Go to tab" button makes the claude tab active.
+    - **`a card from the active tab has no tab line and no Go to tab`**.
+    - **`typing a deny reason in the frame sends nothing to the terminal`**: Deny, then type `y` and Enter in the reason field: no `terminalWrite` call (spy on the mocked backend), the active tab is unchanged.
+    - **`the cards never show twice`** when switching Session → Files → Session.
     - Source rules:
       - `.ws-perm` has `var(--ws-perm-bg)`, `1px solid var(--ws-perm-border)` and `var(--ws-radius-frame)`;
       - the style block does not reference `--color-warning`.
   - `workspaceButtons.test.ts`: **`plain: no box, after every level, before sm`.** The index of `.btn.ws-btn--plain {` is greater than each level's index and smaller than that of `.btn.ws-btn--sm {`; the rule has `background: transparent` and `border-color: transparent`.
-- [ ] **Step 2: Run, expect FAIL.** `pnpm vitest run src/workspace/__tests__/PermissionCard.test.ts src/workspace/__tests__/workspaceButtons.test.ts`.
+- [ ] **Step 2: Run, expect FAIL.** `pnpm vitest run src/workspace/__tests__/PermissionCard.test.ts src/workspace/__tests__/workspaceButtons.test.ts src/workspace/__tests__/WorkspaceFramePerms.test.ts`.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS.**
   - Also run `pnpm vitest run src/workspace/__tests__/RequestsPanel*.test.ts src/workspace/__tests__/WorkspaceFilesMode.test.ts src/workspace/__tests__/WorkspaceIntegrationMode.test.ts src/workspace/__tests__/usePermissionUi.test.ts` (if a `RequestsPanel` test does not exist, run `src/workspace`).
   - Then `pnpm exec vue-tsc --noEmit`.
 - [ ] **Step 5: Commit.**
-  - `git add apps/desktop/src/workspace/PermissionCard.vue apps/desktop/src/workspace/workspaceTheme.css apps/desktop/src/workspace/WorkspaceBody.vue apps/desktop/src/workspace/__tests__/PermissionCard.test.ts apps/desktop/src/workspace/__tests__/workspaceButtons.test.ts`
-  - Message: `feat(workspace): the permission card as a warm card, Deny then Allow`
+  - `git add apps/desktop/src/workspace/PermissionCard.vue apps/desktop/src/workspace/workspaceTheme.css apps/desktop/src/workspace/workspaceTerminal.css apps/desktop/src/workspace/WorkspaceBody.vue apps/desktop/src/workspace/__tests__/PermissionCard.test.ts apps/desktop/src/workspace/__tests__/workspaceButtons.test.ts apps/desktop/src/workspace/__tests__/WorkspaceFramePerms.test.ts`
+  - Message: `feat(workspace): the permission card as a warm card in the terminal frame, Deny then Allow`
 
 ### Task 9: Focus rings at the panel edges
 
 Carried from the slice 1–3 review. `.ws-centre` and `.ws-tree-pane` clip with `overflow: hidden` (`WorkspaceBody.vue:2028-2050`). The global ring is 2 px with a 2 px offset (`assets/main.css:308-313`), so a control needs 4 px of room to the panel's inner edge.
 
 Two ways to fix a clipped ring:
-- **Room**: for this slice's controls, which the earlier tasks already place at least 4 px in (header 20/24 px, track 4 px, tabs 4/20 px, perms 12/20 px, status bar inside the 20 px frame).
+- **Room**: for this slice's controls, which the earlier tasks already place at least 4 px in (header 20/24 px, track 4 px, tabs 4/20 px, perms 12/20 px above the content, frame cards 12/16 px inside the 20 px frame, status bar inside the 20 px frame).
 - **Inset ring**: for full-width rows of embedded components, which cannot get room without a redesign. Not for filled-accent controls, whose inset ring would vanish on the violet.
 
 **Files:**
@@ -628,7 +669,7 @@ Two ways to fix a clipped ring:
 - [ ] **Step 1: Checks.** `pnpm exec vue-tsc --noEmit` must give no error (this proves the five dictionaries). `pnpm vitest run` (the whole desktop suite) must pass.
 - [ ] **Step 2: Bundle and shared code.**
   - `pnpm build && node perf/bundle-check.mjs`.
-  - Main stays at 1024 KB, and its bytes do not exceed Task 1's baseline by more than Task 2's measured growth.
+  - Main's bytes do not exceed Task 1's baseline by more than Task 2's measured growth; if Task 2 raised `main_max_kb`, the check passes at the raised figure.
   - Main CSS has exactly the baseline byte size, and `grep -l -- '--ws-\|--gw-vt-ansi' dist/assets/index-*.css` lists nothing.
   - Total: if it is above the current `total_max_kb` (5315), set it to the measured figure with a `2026-12-1x (v4 visual language, slice 4)` history line.
   - `git diff v4 --stat -- apps/desktop/src/components` is empty.
@@ -658,6 +699,9 @@ Two ways to fix a clipped ring:
     - no model, context, warning, pause or stop anywhere;
     - with Task 7 built: the restore chip counts as the restore pane lists and opens it.
   - **Permission card:**
+    - in Session, inside the terminal frame under the tabs, the terminal shorter below it and refitted (no cut row);
+    - a request from a tab that is not shown: the card is still in the frame, names its tab, and "Go to tab" brings that tab up;
+    - typing a deny reason sends nothing to the terminal;
     - warm card, agent tile, command in mono, Deny (red text) and then Allow (violet);
     - Allow still ignores a click during its arm delay, and a long command must be expanded first;
     - the card in Files mode names its tab;
@@ -671,23 +715,25 @@ Two ways to fix a clipped ring:
   - Update `CHANGELOG.md`.
   - Commit: `git add ROADMAP.md CHANGELOG.md apps/desktop/perf/bundle-check.mjs`, message `docs(v4): visual language, centre header, tabs, terminal and status bar`.
 
-## Calls made in this plan (for the maintainer's review)
+## Decisions (maintainer, 2026-12-14)
 
-- **The light ANSI palette is passed as a CSS custom property** (`--gw-vt-ansi`) that `DomTerminal` reads on its host, not as a constructor option. This keeps `TerminalSurface.vue` untouched and the main chunk inside its 258-byte margin.
-- **A theme switch while an agent runs:** the palette is re-read with the default fg/bg, which `DomTerminal` already re-reads today. The spec allowed this "if cheap", and it costs one property read. Truecolor output keeps its colours, and nothing is sent to the agent.
+On the plan's open questions:
+1. **Restore-point count chip: built** (Task 7). One `snapshot_list` read for the selected task, throttled as the stats reads are, refreshed on selection, refs, window focus and turn end; left out when Time Machine is off or the count is unknown (and when the read failed, and at 0).
+2. **Permission card in Session mode: inside the terminal frame**, under the tabs and above the terminal content, within the inset frame, as in the mockup. Every card of the selected task shows there whatever tab is active; a card from a tab that is not shown names its tab and offers "Go to tab". In Files and Integration modes the card keeps its place above the content. (Tasks 5 and 8.)
+3. **Main bundle: if the light palette tips main over 1024 KB, raise `main_max_kb` to the measured figure** with a history line. The light palette is not dropped. (Task 2 Step 5, Task 11 Step 2.)
+4. **Agent colours in light: darker variants**, light theme only, reaching 3:1 on the light terminal and tab ground and on the panel, pinned in the contrast test: Claude `#c2613f`, Codex `#5b7cf0`, Antigravity `#3b78e7`; dark keeps the marks' colours. (Task 1.)
+
+On the spec's contradictions:
+- **Mode track:** follows the mockups' colours (`#0c0c12` dark, `#f3f1fa` light), not the inset the spec names.
+- **Permission button label:** stays "Allow" (`perm.allow`). "Allow once" means nothing without an "Always", which does not exist.
+- **Theme switch while an agent runs:** the terminal keeps re-reading its colours on a theme switch, as `DomTerminal` already does for the default fg/bg, and now for the ANSI palette too. Truecolor output keeps its colours; nothing is sent to the agent.
+- **Chevrons:** pinned to the idle colour (`#6e6e88` / `#86829f`), so they reach 3:1; the mockups' values were 1.75 / 1.50:1.
+
+## Calls made in this plan (builder's, for the maintainer's review)
+
+- **The light ANSI palette is passed as a CSS custom property** (`--gw-vt-ansi`) that `DomTerminal` reads on its host, not as a constructor option, so `TerminalSurface.vue` stays untouched.
 - **The active tab's agent colour comes from `--ws-tab-agent`,** bound by `WorkspaceBody` on each surface. No class hook is added to the shared tab strip.
-- **The mode track uses the mockups' colours** (`#0c0c12` / `#f3f1fa`), not the inset the spec names.
-- **Chevrons use the idle colour,** so they reach 3:1; the mockup values were 1.75:1 and 1.50:1.
+- **The frame hosts the cards through `display: contents` and `order`,** not a slot in `TerminalSurface`: no shared change, and a card's keystrokes never pass through the terminal surface's handlers.
 - **The Files counter uses the waiting counter colours,** as in the mockups. On the filled segment it is a dark violet square with white text.
-- **The permission card keeps its place above the tabs** (Open decision 2) and its strings. "Allow" is not renamed "Allow once", since no "Always" exists.
-- **The status bar's agent chip** shows the active tab's agent and status in words, with the existing strings. A shell tab gets no bar.
+- **The status bar's agent chip** shows the active tab's agent and status in words, with the existing strings. A shell tab with no restore count gets no bar.
 - **The header tile shows the active tab's agent,** falling back to the task's deciding agent tab, then its first live agent.
-
-## Open decisions (for the maintainer)
-
-1. **Restore-point count in the status bar (Task 7).** The spec lists it among the chips "when known", but its "Data" section does not count it as known today. Building it means one `snapshot_list` read for the selected task, on selection and after each captured turn. Build Task 7 or leave the chip out?
-2. **Where the permission card sits in Session mode.**
-   - (a) Above the tabs, as today and as this plan builds it.
-   - (b) Inside the terminal frame, between the terminal and the status bar, as the mockup draws it. That would be workspace-owned, with no shared change, but in Files mode the card would stay above the content.
-3. **If Task 2 pushes main from 1024 to 1025 KB** (258 bytes of headroom at the baseline), raise `main_max_kb` to 1025, or drop the light ANSI palette and keep only the light default fg/bg?
-4. **The active tab's agent line in light.** Claude `#d97757` is 2.90:1 and Codex `#7a9dff` 2.41:1 on `#f7f6fb`. Keep the brand colours as decoration (the plan's choice), or use darker light variants that reach 3:1?
