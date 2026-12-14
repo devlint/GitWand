@@ -23,6 +23,8 @@
 
 **Tech Stack:** Vue 3 `<script setup>`, TypeScript, CSS custom properties, Vitest (node by default, `// @vitest-environment jsdom` for DOM tests), pnpm.
 
+**Decisions:** taken by the controller on 2026-12-14, on the maintainer's "continue" (the maintainer may revise them); see "Decisions (controller, 2026-12-14)" at the end. The tasks below already follow them.
+
 **Spec:** `docs/superpowers/specs/2026-12-14-v4-workspace-visual-language-design.md`. This plan covers build slice 5: "Files mode", "Buttons (four levels)", "Data: show only what is known", and "Calls made after the builder check" (shared internals restyled with workspace-scoped CSS).
 
 **Reference mockups (local, gitignored):**
@@ -112,7 +114,7 @@ The ratios were measured while writing this plan and are pinned by Task 1.
 | `--ws-badge-d-bg` / `--ws-badge-d-text` | `#f8717126` / `#fca5a5` | `#fee2e2` / `#b91c1c` | plan (spec's danger pair) |
 | `--ws-badge-r-bg` / `--ws-badge-r-text` | `#a78bfa26` / `#c4b5fd` | `#ede9fe` / `#6d28d9` | plan |
 | `--ws-field-bg` | `#14141c` | `#ffffff` | mockup `.in` |
-| `--ws-field-border` | `#6e6e88` | `#86829f` | plan, 3:1 (mockup `#ffffff14` is ~1.2:1); see open decision 2 |
+| `--ws-field-border` | `#6e6e88` | `#86829f` | plan, 3:1 (mockup `#ffffff14` is ~1.2:1); decision 2 |
 | `--ws-diff-add-bg` / `--ws-diff-del-bg` | `#22c55e14` / `#f871711a` | `#22c55e1f` / `#ef44441a` | mockup `.ln.add/.del`; light plan |
 | `--ws-diff-lineno` | `#8a8aa8` | `#5f5b80` | plan (mockup `#4a4a60` is 2.2:1; DiffViewer's 0.5 opacity fails both themes) |
 | `--ws-empty-icon` | `#a78bfa` | `#7c3aed` | plan |
@@ -246,7 +248,7 @@ Measured (dark / light):
 
 Values (scoped in `FilesMode.vue`):
 - `.fm`: `padding: 4px 20px 20px; background: transparent`. Keep `display: flex; min-height: 0`.
-- `.fm__left`: `background: var(--ws-inset); border: 1px solid var(--ws-inset-border); border-right-color: var(--ws-line); border-radius: var(--ws-radius-frame) 0 0 var(--ws-radius-frame); overflow: hidden`. Width stays the `useFilesModeWidth` value (see open decision 4).
+- `.fm__left`: `background: var(--ws-inset); border: 1px solid var(--ws-inset-border); border-right-color: var(--ws-line); border-radius: var(--ws-radius-frame) 0 0 var(--ws-radius-frame); overflow: hidden`. Width stays the `useFilesModeWidth` value, default 280 px (decision 4).
 - `.fm__right`: `flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--ws-inset); border: 1px solid var(--ws-inset-border); border-left: none; border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) 0; overflow: hidden`.
 - `.fm__head`: `display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; min-height: 44px; padding: 8px 14px; border-bottom: 1px solid var(--ws-inset-border)`.
 - `.fm__path`: `flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--ws-text)`. `.fm__path-dir`: `color: var(--ws-text-muted)`.
@@ -398,7 +400,7 @@ Values:
 - Modify:
   - `apps/desktop/src/workspace/TaskCommitPanel.vue`: template at lines 355–534, styles at lines 571–end;
   - `apps/desktop/src/workspace/FilesMode.vue`: `.fm__commit` gets `border-top: 1px solid var(--ws-inset-border)`;
-  - `apps/desktop/src/locales/workspace/{en,fr,es,pt-BR,zh-CN}.ts` (`filesCommitButtonOne`, `filesCommitButtonOther`), only if open decision 1 is accepted.
+  - `apps/desktop/src/locales/workspace/{en,fr,es,pt-BR,zh-CN}.ts` (`filesCommitButtonOne`, `filesCommitButtonOther`) (decision 1).
 - Test: more cases in `apps/desktop/src/workspace/__tests__/TaskCommitPanel.test.ts`. Its existing cases find controls by `data-action`, `.tcp__summary` and `.tcp__description`, and pass unchanged.
 
 **Levels** (each control drops `tcp__btn*` and keeps its `data-action`):
@@ -433,7 +435,7 @@ Values:
 - `.tcp__icon:hover`: `background: var(--ws-hover); color: var(--ws-text)`.
 - No `--color-` token remains in the style block.
 
-Strings (open decision 1):
+Strings (decision 1):
 
 | Key | en | fr | es | pt-BR | zh-CN |
 |---|---|---|---|---|---|
@@ -549,7 +551,7 @@ Values:
 - **`.diff-viewer`**: `background: var(--ws-inset)`.
 - **`.diff-header`**:
   - `background: transparent; border-bottom-color: var(--ws-inset-border); padding: 8px 14px`;
-  - `.diff-file-info { display: none }`: the Files header row (Task 2) already shows the path, so the name and path are not repeated (call 2). The stats, hunk navigation and inline / side-by-side toggle stay.
+  - `.diff-file-info { display: none }`: the Files header row (Task 2) already shows the path, so the name and path are not repeated (decision 3). The stats, hunk navigation and inline / side-by-side toggle stay.
 - **`.diff-stat--add` / `--del`**: `var(--ws-add)` / `var(--ws-del)`.
 - **`.diff-mode-toggle`**: `background: var(--ws-track); border-radius: 9px; padding: 3px`. `.diff-mode-btn`: `border-radius: var(--ws-radius-sm); color: var(--ws-text-muted)`. `.diff-mode-btn--active`: `background: var(--ws-seg-on-bg); color: var(--ws-text); box-shadow: var(--ws-seg-on-shadow)`.
 - **`.hunk-header`**: `background: var(--ws-inset); color: var(--ws-text-muted); border-bottom-color: var(--ws-inset-border)`.
@@ -659,12 +661,18 @@ The slice 4 rule (`workspaceTheme.css:265-268`) already draws inset rings for `.
   - Update `CHANGELOG.md`.
   - Commit: `git add ROADMAP.md CHANGELOG.md apps/desktop/perf/bundle-check.mjs`, message `docs(v4): visual language, Files mode`.
 
-## Open decisions (for the maintainer, before Task 1)
+## Decisions (controller, 2026-12-14, on the maintainer's 'continue'; the maintainer may revise)
 
-1. **"Commit N files" or "Commit".** The spec and the mockup say "Commit 3 files". The panel knows the staged count (`staged.length`), so the label can count without faking. That means two new keys in the five dictionaries (Task 4). **Recommendation: count** (staged files only, plain "Commit" at 0, where the button is disabled anyway).
-2. **Field borders at 3:1.** The mockup's field (`.in`) has a 1 px `#ffffff14` border, about 1.2:1 on the inset, and its fill barely differs from the inset. The 3:1 rule for graphics then calls for a visible border (`#6e6e88` / `#86829f`, the idle ring colours already approved in slices 1–3). The alternative is the mockup's faint border, letting the placeholder text identify the field. **Recommendation: 3:1 borders**, consistent with the rule the earlier slices applied.
-3. **The diff's repeated path.** With the path in the Files header row (Task 2), `DiffViewer`'s own header repeats the file name and path in Diff view. **Recommendation: hide `.diff-file-info` in Files mode only** (Task 6). Its stats, hunk navigation and inline / side-by-side toggle stay, and the classic views keep it.
-4. **List width 300 px.** The spec says "list (300 px)". The list is resizable today, with a default of 280 px (`useFilesModeWidth.ts:6`) shared by every task and stored once dragged. **Recommendation: leave the default at 280**, because 20 px is not worth a behaviour change. Alternative: 300 for new users only (the stored width stays), a one-line change plus its test.
+On the plan's questions:
+1. **"Commit N files": count.** The label counts the staged files (`staged.length`), with two new keys in the five dictionaries (`filesCommitButtonOne` / `filesCommitButtonOther`). It is plain "Commit" (`filesCommitButton`) at 0, where the button is disabled anyway. (Task 4.)
+2. **Field borders at 3:1**, in the idle colours already approved in slices 1–3: `--ws-field-border` `#6e6e88` dark / `#86829f` light (3.86 / 3.42:1 on the inset), not the mockup's faint `#ffffff14`. (Tasks 1 and 4.)
+3. **Hide `.diff-file-info` in Files mode only.** The Files header row carries the path; `DiffViewer`'s stats, hunk navigation and inline / side-by-side toggle stay, and the classic views keep their header. (Task 6.)
+4. **The list width stays as it is:** resizable, default 280 px (`useFilesModeWidth.ts:6`), not the spec's 300. No change to `useFilesModeWidth`. (Task 2.)
+
+On the spec's contradictions:
+- **Diff header in one row vs no workspace-owned rebuild:** resolved through `FileEditorArea`'s existing `toolbarTarget`. `FilesMode` owns the row (path, then the teleported toolbar); the shared component is not edited. (Task 2.)
+- **"Changed N" vs the existing label:** the existing "Changes" label (`filesModeChanges`) is kept, with the count square beside it. (Task 3.)
+- **"Compared to `origin/main`":** the line names the target `useTaskChanges` resolved, with the existing "Compared with" wording, and gives way to the uncommitted-only reason when no target resolves. (Task 3.)
 
 ## Calls made in this plan (builder's, for the maintainer's review)
 
@@ -681,7 +689,3 @@ The slice 4 rule (`workspaceTheme.css:265-268`) already draws inset rings for `.
 - **The tree (All files) gets the row look without side margins:** `FileTreePane` positions and indents its rows itself.
 - **"Generate with AI" has no "✦" glyph** (no emoji icons, spec anti-goals). It stays text, as today.
 - **`workspaceFiles.css` is imported by `WorkspaceBody.vue`,** like the other two workspace stylesheets, rather than by the async `FilesMode.vue`. The scope test's "only WorkspaceBody imports" rule holds, and the CSS stays in the workspace chunk either way.
-- **Spec contradictions found:**
-  - "Changed N" vs the existing label "Changes" ("Modifications" in French): the existing label is kept, with the count square;
-  - "Compared to `origin/main`": the line names the target `useTaskChanges` resolved (stack parent, creation branch, default branch or upstream) with the existing "Compared with" wording, and is replaced by the uncommitted-only reason when no target resolves;
-  - the spec's one-row diff header (path, Diff | File, Edit / Blame) vs its own rule of no workspace-owned rebuild of a diff header: resolved by the `toolbarTarget` call above.
