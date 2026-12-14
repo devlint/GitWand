@@ -62,7 +62,7 @@ import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
-import { headerAgent, modeCount } from "./sessionChrome";
+import { agentLineVar, headerAgent, modeCount, tabAgent } from "./sessionChrome";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
 import type { TaskChanges } from "../utils/backend-task-changes";
@@ -110,6 +110,7 @@ import { useAiAvailability } from "./useAiAvailability";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 import "./workspaceTheme.css";
+import "./workspaceTerminal.css";
 
 const emit = defineEmits<{ ready: [] }>();
 
@@ -469,6 +470,12 @@ const headerAgentType = computed(() => {
   if (path === null) return null;
   return headerAgent(tabsOf(path), sessions.activeTabId(path), summaries.value[path] ?? summarizeSessions(NO_TABS));
 });
+
+/** The agent of a task's active tab (null for a shell or setup tab, or none): its colour is the tab's top line. */
+function activeTabAgent(path: string) {
+  const id = sessions.activeTabId(path);
+  return tabAgent(id === null ? undefined : tabsOf(path).find((t) => t.id === id));
+}
 
 /** As the classic `reportAgentLaunchError`: a missing agent CLI gets a clear sentence. */
 function reportLaunchError(type: TerminalTabType, err: unknown) {
@@ -1815,6 +1822,7 @@ async function backToClassic() {
             :key="path"
             :ref="(el: unknown) => setSurfaceRef(path, el)"
             class="ws-surface"
+            :style="{ '--ws-tab-agent': agentLineVar(activeTabAgent(path)) }"
             :data-scope="path"
             :scope="path"
             :cwd="path"
@@ -2238,6 +2246,7 @@ async function backToClassic() {
 .ws-surfaces {
   display: flex;
   flex-direction: column;
+  padding: 4px 20px 20px;
 }
 .ws-surface {
   flex: 1;

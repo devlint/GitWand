@@ -201,6 +201,23 @@ describe("workspaceTheme.css contrast", () => {
     expect(light["--ws-perm-border"]).toBe("#fcd9a0");
   });
 
+  it("every light ANSI colour is at least 4.5:1 on the light terminal", () => {
+    const term = readFileSync(resolve(__dirname, "../workspaceTerminal.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    let decl: string | null = null;
+    for (const m of term.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (m[1].trim().replace(/\s+/g, " ") !== '[data-theme="light"] .ws-root .ws-surface .tp__host') continue;
+      decl = /--gw-vt-ansi\s*:\s*([^;]+);/.exec(m[2])?.[1].trim() ?? decl;
+    }
+    expect(decl, "light --gw-vt-ansi").not.toBeNull();
+    const colours = decl!.split(/\s+/);
+    expect(colours).toHaveLength(16);
+    const ground = themeVars(css, "light")["--ws-inset"];
+    for (const [i, c] of colours.entries()) {
+      const ratio = contrast(c, ground);
+      expect(ratio, `ANSI ${i} (${c}) on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
+    }
+  });
+
   it("over() throws on a malformed top colour and composites a valid one", () => {
     expect(() => over("red", "#000000")).toThrow();
     expect(() => over("#fff", "#000000")).toThrow();

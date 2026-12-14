@@ -1,7 +1,9 @@
 /**
- * workspaceTheme.css must touch nothing outside the workspace: every rule is
- * under `.ws-root` (or a `.btn.ws-btn--*` modifier), the token remap covers
- * the aliases main.css derives, and only WorkspaceBody.vue imports it.
+ * workspaceTheme.css and workspaceTerminal.css must touch nothing outside the
+ * workspace: every rule is under `.ws-root` (or a `.btn.ws-btn--*` modifier),
+ * the token remap covers the aliases main.css derives, and only
+ * WorkspaceBody.vue imports them. workspaceTerminal.css restyles the shared
+ * terminal strip, so its rules sit under `.ws-root .ws-surface` (or the frame).
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -9,7 +11,9 @@ import { join, relative, resolve } from "node:path";
 
 const SRC = resolve(__dirname, "../..");
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
-const css = strip(readFileSync(resolve(__dirname, "../workspaceTheme.css"), "utf8"));
+const SHEETS = ["workspaceTheme.css", "workspaceTerminal.css"] as const;
+const read = (name: string) => strip(readFileSync(resolve(__dirname, "..", name), "utf8"));
+const css = read("workspaceTheme.css");
 
 /** Selectors of every rule, `@media` bodies included. */
 function selectors(source: string): string[] {
@@ -43,8 +47,26 @@ function ruleBodies(source: string, selector: string): string {
 const inScope = (s: string) => /^(\[data-theme="light"\] )?\.ws-root(?![\w-])/.test(s) || /^\.btn\.ws-btn--/.test(s);
 
 describe("workspaceTheme.css scope", () => {
-  it("every rule is scoped to the workspace", () => {
-    expect(selectors(css).filter((s) => !inScope(s))).toEqual([]);
+  it.each(SHEETS)("every rule is scoped to the workspace (%s)", (name) => {
+    expect(selectors(read(name)).filter((s) => !inScope(s))).toEqual([]);
+  });
+
+  it("every workspaceTerminal.css rule is under .ws-root .ws-surface", () => {
+    const under = /^(\[data-theme="light"\] )?\.ws-root \.ws-(surface|surfaces--bar|surfaces--perms|surfaces|frame-perms)\b/;
+    const all = selectors(read("workspaceTerminal.css"));
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.filter((s) => !under.test(s))).toEqual([]);
+  });
+
+  it("--gw-vt-ansi is set only under the light theme", () => {
+    const sheet = read("workspaceTerminal.css");
+    let seen = 0;
+    for (const m of sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/--gw-vt-ansi\s*:/.test(m[2])) continue;
+      seen++;
+      for (const s of m[1].split(",").map((x) => x.trim())) expect(s).toMatch(/^\[data-theme="light"\] \.ws-root /);
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   it("the scope check rejects look-alike class names", () => {
@@ -72,21 +94,22 @@ describe("workspaceTheme.css scope", () => {
     expect(missing).toEqual([]);
   });
 
-  it("only WorkspaceBody.vue imports the stylesheet", () => {
+  it.each(SHEETS)("only WorkspaceBody.vue imports %s", (sheet) => {
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) { walk(p); continue; }
         if (!/\.(vue|ts|css|mjs)$/.test(name) || /\.test\.ts$/.test(name)) continue;
-        if (readFileSync(p, "utf8").includes("workspaceTheme.css")) hits.push(relative(SRC, p));
+        if (readFileSync(p, "utf8").includes(sheet)) hits.push(relative(SRC, p));
       }
     };
     walk(SRC);
     expect(hits).toEqual(["workspace/WorkspaceBody.vue"]);
   });
 
-  it("no pill radius anywhere in it", () => {
+  it.each(SHEETS)("no pill radius in %s", (name) => {
+    const css = read(name);
     expect(css).not.toContain("--radius-pill");
     expect(css).not.toContain("9999px");
     for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
