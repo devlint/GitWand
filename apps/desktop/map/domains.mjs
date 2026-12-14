@@ -792,6 +792,7 @@ export const DOMAINS = {
       "workspace/RequestsPanel.vue",
       "workspace/SessionStatusBar.vue",
       "workspace/TaskLauncher.vue",
+      "workspace/WorkspaceEmpty.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
       // The right-edge tool rail: the v3 tools, the search.
@@ -1199,6 +1200,7 @@ export const FATES = {
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/SessionStatusBar.vue": { fate: "keep", note: "Session mode: chips under the terminal, what the workspace knows about the active tab.", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
+  "workspace/WorkspaceEmpty.vue": { fate: "keep", note: "The workspace's empty state: an accent icon, one sentence, at most one main action.", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
   "workspace/ActivityPanel.vue": { fate: "keep", note: "The activity feed, newest first by day, from the sidebar's bell.", reviewed: false },
   "workspace/ArchivedSection.vue": { fate: "keep", note: "Archived tasks, restorable, under the task list.", reviewed: false },
