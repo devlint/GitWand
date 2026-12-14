@@ -78,7 +78,7 @@ const dict: Record<WorkspaceKey, string> = {
   "unsaved.goneMessage": "{0} ha salido del espacio de trabajo y sus pestañas de archivos se cerraron. Estos archivos tenían cambios sin guardar: {1}",
   "unsaved.copyPaths": "Copiar rutas",
   "unsaved.dismiss": "Cerrar",
-  "archived.header": "Archivadas ({0})",
+  "archived.header": "Archivadas · {0}",
   "archived.restore": "Restaurar",
   "archived.forget": "Olvidar",
   "archived.noSnapshot": "Su instantánea ya no existe: no se puede restaurar.",

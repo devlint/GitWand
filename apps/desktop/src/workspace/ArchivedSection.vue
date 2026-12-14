@@ -83,14 +83,16 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
     </button>
     <ul v-if="open" :id="listId" class="ws-archived__list">
       <li v-for="a in archived" :key="a.id" class="ws-archived__item" :data-archived="a.id">
+        <span class="ws-archived__node" aria-hidden="true" />
         <span class="ws-archived__text">
           <span :id="nameId(a)" v-tooltip="{ text: nameOf(a), when: truncated }" class="ws-archived__name">{{ nameOf(a) }}</span>
           <span class="ws-archived__date">{{ problemOf(a) ?? dateOf(a) }}</span>
         </span>
+        <span class="ws-archived__actions">
         <button
           v-if="problemOf(a) === null"
           type="button"
-          class="btn btn--ghost btn--xs"
+          class="btn ws-btn--secondary ws-btn--sm"
           :disabled="busy.has(a.id)"
           :aria-describedby="nameId(a)"
           @click="emit('restore', a)"
@@ -99,13 +101,14 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
         </button>
         <button
           type="button"
-          class="btn btn--ghost btn--xs"
+          class="btn ws-btn--danger ws-btn--sm"
           :disabled="busy.has(a.id)"
           :aria-describedby="nameId(a)"
           @click="emit('forget', a)"
         >
           {{ tw("archived.forget") }}
         </button>
+        </span>
       </li>
     </ul>
   </div>
@@ -120,8 +123,10 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
   justify-content: flex-start;
   gap: var(--space-2);
   padding-inline: var(--space-4) var(--space-3);
-  color: var(--color-text-subtle);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 .ws-archived__chevron {
   flex-shrink: 0;
@@ -130,19 +135,35 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
 .ws-archived__chevron--open {
   transform: rotate(90deg);
 }
+/* The archived tasks hang on a dashed trunk: no longer a live branch. */
 .ws-archived__list {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 16px;
+  padding: 0 0 0 18px;
+  border-left: 2px dashed var(--ws-trunk);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
 .ws-archived__item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-7);
+  padding: 6px var(--space-2) 6px 0;
+}
+/* Same node as TaskRow's, hollow and idle. Its centre sits on the name's
+   line (6px padding + half of its 16px line = 14px; the node is 12px). */
+.ws-archived__node {
+  position: absolute;
+  left: -25px;
+  top: 8px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--ws-idle);
+  background: var(--ws-ground);
 }
 .ws-archived__text {
   flex: 1;
@@ -159,10 +180,23 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
 }
 .ws-archived__name {
   font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  line-height: 16px;
+  color: var(--ws-text-secondary);
 }
 .ws-archived__date {
   font-size: var(--font-size-xs);
-  color: var(--color-text-subtle);
+  color: var(--ws-text-muted);
+}
+/* Faded, not removed: the buttons stay in the tab order, and focusing one
+   shows the pair. */
+.ws-archived__actions {
+  flex: none;
+  display: flex;
+  gap: var(--space-2);
+  opacity: 0;
+}
+.ws-archived__item:hover .ws-archived__actions,
+.ws-archived__item:focus-within .ws-archived__actions {
+  opacity: 1;
 }
 </style>

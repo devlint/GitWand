@@ -78,7 +78,7 @@ const dict: Record<WorkspaceKey, string> = {
   "unsaved.goneMessage": "{0} a quitté l'espace de travail et ses onglets de fichiers ont été fermés. Ces fichiers avaient des modifications non enregistrées : {1}",
   "unsaved.copyPaths": "Copier les chemins",
   "unsaved.dismiss": "Fermer",
-  "archived.header": "Archivées ({0})",
+  "archived.header": "Archivées · {0}",
   "archived.restore": "Restaurer",
   "archived.forget": "Oublier",
   "archived.noSnapshot": "Son instantané n'existe plus : impossible de la restaurer.",

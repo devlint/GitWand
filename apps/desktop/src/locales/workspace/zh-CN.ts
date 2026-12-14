@@ -78,7 +78,7 @@ const dict: Record<WorkspaceKey, string> = {
   "unsaved.goneMessage": "{0} 已离开工作区，其文件标签页已关闭。这些文件有未保存的更改：{1}",
   "unsaved.copyPaths": "复制路径",
   "unsaved.dismiss": "关闭",
-  "archived.header": "已归档（{0}）",
+  "archived.header": "已归档 · {0}",
   "archived.restore": "恢复",
   "archived.forget": "忘记",
   "archived.noSnapshot": "其快照已不存在，无法恢复。",

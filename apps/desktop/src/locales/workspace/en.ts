@@ -85,7 +85,7 @@ const en = {
   "unsaved.goneMessage": "{0} has left the workspace and its file tabs were closed. These files had unsaved changes: {1}",
   "unsaved.copyPaths": "Copy paths",
   "unsaved.dismiss": "Dismiss",
-  "archived.header": "Archived ({0})",
+  "archived.header": "Archived · {0}",
   "archived.restore": "Restore",
   "archived.forget": "Forget",
   "archived.noSnapshot": "Its snapshot is gone: it cannot be restored.",
