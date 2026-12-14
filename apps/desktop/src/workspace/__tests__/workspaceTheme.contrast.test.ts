@@ -134,6 +134,10 @@ const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-field-border", "--ws-inset", GRAPHIC], ["--ws-field-border", "--ws-field-bg", GRAPHIC],
   ["--ws-empty-icon", "--ws-inset", GRAPHIC],
   ["--ws-link", "--ws-btn-secondary-bg", TEXT, "--ws-inset"], // Edit / Blame when on
+  // The changes list (Task 3): a hovered row, the error line and the conflict mark, the uncommitted dot.
+  ["--ws-text-secondary", "--ws-hover", TEXT, "--ws-inset"],
+  ["--ws-danger-text", "--ws-inset", TEXT],
+  ["--ws-badge-m-text", "--ws-inset", GRAPHIC], ["--ws-badge-m-text", "--ws-sel-bg", GRAPHIC],
 ];
 for (const k of ["m", "a", "d", "r"]) {
   SLICE5.push([`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-inset"],
@@ -210,6 +214,15 @@ describe("workspaceTheme.css contrast", () => {
   const themes5 = (["dark", "light"] as const).flatMap((t) => SLICE5.map((p) => [t, p] as const));
   it.each(themes5)("slice 5 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
     check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("the count square on the checked segment keeps its text at 4.5:1, both themes", () => {
+    // Two layers: the count square over the checked segment, over the track.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const ground = over(v["--ws-seg-count-bg"], over(v["--ws-seg-on-bg"], v["--ws-track"]));
+      expect(contrast(v["--ws-text"], ground), `${theme}: text on the checked count`).toBeGreaterThanOrEqual(TEXT);
+    }
   });
 
   it("every variable of the slice 5 table is declared in the dark block", () => {

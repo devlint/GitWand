@@ -33,6 +33,7 @@ import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFileAtRe
 import { taskFileDiff, type TaskChanges } from "../utils/backend-task-changes";
 import type { TaskChangeRef } from "../composables/useFilePreview";
 import { tw } from "../utils/workspaceStrings";
+import { changedCount, dirOf, nameOf } from "./filesChrome";
 
 const props = defineProps<{
   /** The task's worktree (or checkout) path: where git and the disk are read from. */
@@ -146,6 +147,8 @@ const statusPending = computed(
 
 // ── Left pane.
 const leftView = ref<"changes" | "all">("changes");
+/** The Changes segment's count: only once read, not truncated, at least one file. */
+const segCount = computed(() => changedCount(changes.value));
 /** The commit section's fold, kept here so it survives switching views. */
 const commitCollapsed = ref(false);
 
@@ -167,9 +170,6 @@ function onKeyDown(e: KeyboardEvent) {
 const activePath = ref<string | null>(null);
 /** The header row the editor teleports its toolbar into (FileEditorArea `toolbarTarget`). */
 const headEl = ref<HTMLElement | null>(null);
-// Task 3 moves these to filesChrome.ts.
-const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const { width, startDrag, onKeydown: onResizeKey } = useFilesModeWidth();
 
 function onActivePath(path: string | null) {
@@ -279,7 +279,7 @@ defineExpose({
           class="fm__seg-btn"
           :aria-checked="leftView === 'changes'"
           @click="leftView = 'changes'"
-        >{{ tw("filesModeChanges") }}</button>
+        >{{ tw("filesModeChanges") }}<span v-if="segCount !== null" class="fm__seg-count" aria-hidden="true">{{ segCount }}</span></button>
         <button
           type="button"
           role="radio"
@@ -300,7 +300,7 @@ defineExpose({
       <div v-if="leftView === 'all'" class="fm__tree">
         <div v-if="treeRoot" class="fm__scope" role="group" :aria-label="t('scope.picker')">
           <span class="fm__scope-path" :title="treeRoot">{{ t('scope.active', treeRoot) }}</span>
-          <button type="button" class="btn btn--ghost btn--sm" @click="treeRoot = ''">{{ t('scope.wholeRepo') }}</button>
+          <button type="button" class="btn ws-btn--link ws-btn--sm" @click="treeRoot = ''">{{ t('scope.wholeRepo') }}</button>
         </div>
         <!-- Rows are measured: the pane is not mounted while Files mode is hidden. -->
         <FileTreePane
@@ -405,9 +405,21 @@ defineExpose({
   font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--ws-text);
 }
 .fm__path-dir { color: var(--ws-text-muted); }
-.fm__seg { display: inline-flex; margin: 6px 10px; align-self: flex-start; border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; }
-.fm__seg-btn { padding: var(--space-1) var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-muted); background: transparent; white-space: nowrap; }
-.fm__seg-btn[aria-checked="true"] { color: var(--color-text); background: var(--color-bg-tertiary); }
+.fm__seg {
+  display: inline-flex; gap: 2px; margin: 12px 12px 8px; padding: 3px; align-self: flex-start;
+  background: var(--ws-track); border: none; border-radius: 9px; overflow: visible;
+}
+.fm__seg-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; white-space: nowrap;
+  border: none; border-radius: var(--ws-radius-sm);
+  font-size: var(--font-size-sm); color: var(--ws-text-muted); background: transparent;
+}
+.fm__seg-btn[aria-checked="true"] { background: var(--ws-seg-on-bg); color: var(--ws-text); box-shadow: var(--ws-seg-on-shadow); }
+.fm__seg-count {
+  font-size: var(--font-size-xs); font-weight: 700; padding: 1px 6px; border-radius: 5px;
+  background: var(--ws-seg-count-bg); color: var(--ws-text-secondary);
+}
+.fm__seg-btn[aria-checked="true"] .fm__seg-count { color: var(--ws-text); }
 .fm__commit { display: flex; flex-direction: column; min-height: 0; }
 .fm__commit--open { flex: 0 1 50%; }
 .fm__commit > * { flex: 1; min-height: 0; }

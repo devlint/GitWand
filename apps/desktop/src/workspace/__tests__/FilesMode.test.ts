@@ -106,7 +106,10 @@ vi.mock("../../components/DiffViewer.vue", async () => {
 import FilesMode from "../FilesMode.vue";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
-import { clipboardWriteText, getGitDiff, getGitStatus, readFile, writeFile } from "../../utils/backend";
+import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFile, writeFile } from "../../utils/backend";
+import { changedCount } from "../filesChrome";
+import { modeCount } from "../sessionChrome";
+import { statOf } from "../taskStats";
 import { useLogs } from "../../composables/useLogs";
 import { taskChanges, taskFileDiff } from "../../utils/backend-task-changes";
 import { tw, loadWorkspaceStrings } from "../../utils/workspaceStrings";
@@ -216,7 +219,13 @@ const afterDebounce = async () => {
 };
 
 const rows = () => [...host.querySelectorAll<HTMLElement>("[role=option]")];
-const radio = (label: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent?.trim() === label)!;
+/** A radio's own text: an `aria-hidden` part (the Changes segment's count) is not its name. */
+const ownText = (el: HTMLElement) => {
+  const c = el.cloneNode(true) as HTMLElement;
+  c.querySelectorAll("[aria-hidden=true]").forEach((x) => x.remove());
+  return c.textContent?.trim();
+};
+const radio = (label: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => ownText(b) === label)!;
 const tabs = () => useFileExplorer().tabsFor(TASK);
 const diffPaths = () => [...host.querySelectorAll<HTMLElement>(".stub-diff")].map((d) => d.dataset.path);
 const editButton = () =>
@@ -1276,6 +1285,62 @@ describe("FilesMode", () => {
     expect(after.find((b) => b.title === en.files.toolbarUndo)!.disabled, "locked: no undo").toBe(true);
   });
 
+  it("the_changes_segment_counts_the_changed_files_once_read", async () => {
+    state.changes = list([row("a.ts"), row("b.ts"), row("c.ts")]);
+    await mountMode();
+    const count = radio(tw("filesModeChanges")).querySelector(".fm__seg-count")!;
+    expect(count.textContent).toBe("3");
+    expect(count.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("no_counter_while_unknown_at_0_or_truncated", async () => {
+    vi.mocked(taskChanges).mockRejectedValue(new Error("git failed"));
+    try {
+      await mountMode();
+      expect(host.querySelector(".fm__seg-count")).toBeNull();
+    } finally {
+      vi.mocked(taskChanges).mockImplementation(async () => state.changes);
+      app?.unmount();
+      host.remove();
+    }
+    state.changes = list([]);
+    await mountMode();
+    expect(host.querySelector(".fm__seg-count")).toBeNull();
+    app?.unmount();
+    host.remove();
+    state.changes = list([row("a.ts"), row("b.ts")], { truncated: true });
+    await mountMode();
+    expect(host.querySelector(".fm__seg-count")).toBeNull();
+  });
+
+  it("the_segment_count_equals_the_mode_paths", () => {
+    for (const c of [
+      list([row("a.ts"), row("b.png", { binary: true, additions: 0, deletions: 0 })]),
+      list([]),
+      list([row("a.ts")], { truncated: true }),
+    ]) {
+      expect(changedCount(c)).toBe(modeCount(statOf(c)));
+    }
+  });
+
+  it("whole_repository_is_a_small_link", async () => {
+    vi.mocked(listRepoDir).mockResolvedValueOnce({
+      entries: [{ name: "src", path: "src", kind: "dir", ignored: false, size: 0 }],
+      truncated: false,
+    });
+    await mountMode();
+    radio(tw("filesModeAllFiles")).click();
+    await settle();
+    const folder = [...host.querySelectorAll<HTMLElement>("[role=treeitem]")].find((i) => i.textContent?.includes("src"))!;
+    folder.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await settle();
+    [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent?.trim() === en.filesView.ctxScopeHere)!.click();
+    await settle();
+    const whole = host.querySelector<HTMLButtonElement>(".fm__scope button")!;
+    expect(whole.textContent?.trim()).toBe(en.scope.wholeRepo);
+    expect([...whole.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--link", "ws-btn--sm"]));
+    expect(whole.classList.contains("btn--ghost")).toBe(false);
+  });
 
   describe("commit section", () => {
     const panel = () => host.querySelector<HTMLElement>(".fm__left .tcp");
@@ -1399,6 +1464,17 @@ describe("look", () => {
     const heads = roots.map((r) => r.querySelector(".fm__head")!);
     expect(heads.map((x) => x.querySelectorAll(".fea__toolbar").length)).toEqual([1, 1]);
     expect(heads.map((x) => x.querySelector(".fm__path")?.textContent)).toEqual(["src/a.ts", "lib/b.ts"]);
+  });
+
+  it("the_segmented_control_is_a_track_with_a_counted_segment", () => {
+    expect(has(".fm__seg", "background: var(--ws-track)")).toBe(true);
+    expect(has(".fm__seg", "border-radius: 9px")).toBe(true);
+    expect(has(".fm__seg-btn", "border-radius: var(--ws-radius-sm)")).toBe(true);
+    expect(has('.fm__seg-btn[aria-checked="true"]', "background: var(--ws-seg-on-bg)")).toBe(true);
+    expect(has(".fm__seg-count", "border-radius: 5px")).toBe(true);
+    expect(has(".fm__seg-count", "background: var(--ws-seg-count-bg)")).toBe(true);
+    expect(has('.fm__seg-btn[aria-checked="true"] .fm__seg-count', "color: var(--ws-text)")).toBe(true);
+    expect(ruleBodies(css, ".fm__seg") + ruleBodies(css, ".fm__seg-btn")).not.toMatch(/--color-/);
   });
 
   it("no_attribution_strip", async () => {
