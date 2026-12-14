@@ -104,6 +104,36 @@ describe("WorkspaceBody — permission cards in the terminal frame", () => {
     expect(frame!.querySelector(".ws-perm__agent")).not.toBeNull();
   });
 
+  it("the frame's cards come before the shown terminal in document order (focus and reading order)", async () => {
+    await claudeAsks();
+    const frame = container.querySelector<HTMLElement>(".ws-frame-perms")!;
+    // The first child of .ws-surfaces, before every surface.
+    expect(surfaces().firstElementChild).toBe(frame);
+    const shown = [...container.querySelectorAll<HTMLElement>(".ws-surface")].find((el) => el.style.display !== "none")!;
+    const body = shown.querySelector<HTMLElement>(".tp__body")!;
+    expect(body).not.toBeNull();
+    const card = frame.querySelector(".ws-perm")!;
+    expect(card.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Every button of the card comes before the terminal body.
+    for (const b of card.querySelectorAll("button")) {
+      expect(b.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it("the visual order is unchanged: tabs 0, cards 1, terminal 2, status bar 3", () => {
+    const css = strip(readFileSync(resolve(__dirname, "../workspaceTerminal.css"), "utf-8"));
+    const orderOf = (selector: string) => {
+      const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return css.match(new RegExp(`(?:^|\\n)${esc} \\{([^}]*)\\}`))?.[1].match(/order:\s*(\d+);/)?.[1];
+    };
+    expect(orderOf(".ws-root .ws-surface .tp__tabs")).toBe("0");
+    expect(orderOf(".ws-root .ws-surfaces .ws-frame-perms")).toBe("1");
+    expect(orderOf(".ws-root .ws-surface .tp__body")).toBe("2");
+    expect(orderOf(".ws-root .ws-surfaces .ws-statusbar")).toBe("3");
+    expect(orderOf(".ws-root .ws-surfaces .ws-surface")).toBeUndefined();
+    expect(css).toMatch(/\.ws-root \.ws-surfaces \.ws-surface \{\s*display:\s*contents;/);
+  });
+
   it("in Files and Integration, the card stays above the content", async () => {
     await claudeAsks();
     for (const mode of ["files", "integration"] as const) {

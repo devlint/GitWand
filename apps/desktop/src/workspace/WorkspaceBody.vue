@@ -1890,22 +1890,10 @@ async function backToClassic() {
           class="ws-centre__main ws-surfaces"
           :class="{ 'ws-surfaces--bar': selectedChips, 'ws-surfaces--perms': permsInFrame && tabRequests.length > 0 }"
         >
-          <TerminalSurface
-            v-for="path in surfacePaths"
-            v-show="path === selectedPath"
-            :key="path"
-            :ref="(el: unknown) => setSurfaceRef(path, el)"
-            class="ws-surface"
-            :style="{ '--ws-tab-agent': agentLineVar(activeTabAgent(path)) }"
-            :data-scope="path"
-            :scope="path"
-            :cwd="path"
-            :shown="path === selectedPath && sessionShown"
-            keep-focus
-            @launch-error="reportLaunchError"
-          />
           <!-- A direct child of .ws-surfaces (CSS order puts it under the tabs), outside every
-               TerminalSurface: a key typed in a card never reaches the terminal. -->
+               TerminalSurface: a key typed in a card never reaches the terminal. First in the
+               DOM: the cards come before the terminal in the focus order (the terminal keeps
+               Tab for the PTY) and for screen readers. -->
           <div v-if="permsInFrame && tabRequests.length > 0" class="ws-frame-perms">
             <PermissionCard
               v-for="(r, i) in tabRequests"
@@ -1932,6 +1920,20 @@ async function backToClassic() {
               </template>
             </PermissionCard>
           </div>
+          <TerminalSurface
+            v-for="path in surfacePaths"
+            v-show="path === selectedPath"
+            :key="path"
+            :ref="(el: unknown) => setSurfaceRef(path, el)"
+            class="ws-surface"
+            :style="{ '--ws-tab-agent': agentLineVar(activeTabAgent(path)) }"
+            :data-scope="path"
+            :scope="path"
+            :cwd="path"
+            :shown="path === selectedPath && sessionShown"
+            keep-focus
+            @launch-error="reportLaunchError"
+          />
           <SessionStatusBar v-if="selectedChips" :chips="selectedChips" @restore="showRestoreView" />
         </div>
         <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
