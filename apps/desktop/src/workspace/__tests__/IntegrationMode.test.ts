@@ -1344,8 +1344,7 @@ describe("IntegrationMode — buttons by level", () => {
     expect(s3.querySelector(".im__later")).toBeNull();
     expect(text()).toContain(tw("integration.noPrInfo"));
     // A current step with nothing to do here: no primary is invented.
-    expect(host.querySelectorAll(".ws-btn--primary").length).toBeLessThanOrEqual(1);
-    for (const p of host.querySelectorAll<HTMLElement>(".ws-btn--primary")) expect(p.closest<HTMLElement>(".im__step")!.dataset.state).toBe("current");
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(0);
   });
 
   it("Update is primary when step 1 is current", async () => {
