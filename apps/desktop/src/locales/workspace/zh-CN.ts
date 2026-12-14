@@ -62,6 +62,8 @@ const dict: Record<WorkspaceKey, string> = {
   "row.idle": "空闲",
   "header.aheadOne": "领先 1 个提交",
   "header.aheadOther": "领先 {0} 个提交",
+  "mode.filesCountOne": "1 个文件有改动",
+  "mode.filesCountOther": "{0} 个文件有改动",
   "row.waitedMinutes": "{0} 分钟",
   "row.rename": "重命名",
   "row.archive": "归档",

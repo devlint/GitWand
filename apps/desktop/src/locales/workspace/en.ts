@@ -69,6 +69,8 @@ const en = {
   "row.idle": "idle",
   "header.aheadOne": "1 commit ahead",
   "header.aheadOther": "{0} commits ahead",
+  "mode.filesCountOne": "1 changed file",
+  "mode.filesCountOther": "{0} changed files",
   "row.waitedMinutes": "{0} min",
   "row.rename": "Rename",
   "row.archive": "Archive",

@@ -1,5 +1,6 @@
 import type { AgentType, TerminalTab } from "../composables/useTerminalSessions";
 import type { SessionSummary } from "./taskSummary";
+import type { TaskStat } from "./taskStats";
 
 /** The agent a tab runs: the one seen, else its type when it is an agent tab; null for shell / setup. */
 export function tabAgent(tab: Pick<TerminalTab, "type" | "agentSeen"> | null | undefined): AgentType | null {
@@ -25,4 +26,9 @@ export function headerAgent(tabs: readonly TerminalTab[], activeId: number | nul
 /** `var(--ws-agent-<agent>)`, or `var(--ws-agent-shell)` for null. */
 export function agentLineVar(agent: AgentType | null): string {
   return `var(--ws-agent-${agent ?? "shell"})`;
+}
+
+/** Files' changed-file count for the counter: known, not truncated, above 0; else null. */
+export function modeCount(stat: TaskStat | null | undefined): number | null {
+  return stat && !stat.truncated && stat.files > 0 ? stat.files : null;
 }

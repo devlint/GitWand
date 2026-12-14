@@ -62,7 +62,7 @@ import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
-import { headerAgent } from "./sessionChrome";
+import { headerAgent, modeCount } from "./sessionChrome";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
 import type { TaskChanges } from "../utils/backend-task-changes";
@@ -190,6 +190,8 @@ const surfacePaths = computed(() => taskPaths.value.filter((p) => tabsOf(p).leng
 const selectedHasTabs = computed(() => selectedPath.value !== null && tabsOf(selectedPath.value).length > 0);
 
 // ─── Modes: Session (terminals), Files or Integration, per task ───────
+/** Files' changed-file count on the mode path; null while unknown, at 0 or truncated. */
+const filesCount = computed(() => (selectedPath.value === null ? null : modeCount(taskStats.stats.value.get(selectedPath.value))));
 const selectedMode = computed<TaskMode>(() => (selectedPath.value === null ? "session" : modeOf(selectedPath.value)));
 const sessionShown = computed(() => selectedMode.value === "session");
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
@@ -1766,18 +1768,19 @@ async function backToClassic() {
             <span v-if="selectedSubtitle" class="ws-centre__subtitle">{{ selectedSubtitle }}</span>
           </div>
           <div class="ws-modes" :aria-label="tw('modes')" role="radiogroup" data-keeps-focus @keydown="onModeKeydown">
-            <button
-              v-for="m in MODES"
-              :key="m"
-              type="button"
-              role="radio"
-              class="ws-mode"
-              :class="{ 'ws-mode--current': selectedMode === m }"
-              :data-mode="m"
-              :aria-checked="selectedMode === m"
-              :tabindex="selectedMode === m ? 0 : -1"
-              @click="chooseMode(m)"
-            >{{ tw(MODE_LABEL[m]) }}</button>
+            <template v-for="(m, i) in MODES" :key="m">
+              <span v-if="i > 0" class="ws-modes__chev" aria-hidden="true">›</span>
+              <button
+                type="button"
+                role="radio"
+                class="ws-mode"
+                :class="{ 'ws-mode--current': selectedMode === m }"
+                :data-mode="m"
+                :aria-checked="selectedMode === m"
+                :tabindex="selectedMode === m ? 0 : -1"
+                @click="chooseMode(m)"
+              ><span class="ws-mode__label">{{ tw(MODE_LABEL[m]) }}</span><template v-if="m === 'files' && filesCount !== null"><span class="ws-mode__count" aria-hidden="true">{{ filesCount }}</span><span class="ws-mode__sr">{{ twCount(filesCount, "mode.filesCountOne", "mode.filesCountOther") }}</span></template></button>
+            </template>
           </div>
         </header>
         <ClaudeHooksBanner
@@ -2160,35 +2163,69 @@ async function backToClassic() {
   color: var(--ws-text-muted);
   margin-top: 2px;
 }
-/* A segmented control: a track, one filled segment (the classic Today switch's accent). */
+/* The modes as a path: a track, chevrons between the segments, one filled segment. */
 .ws-modes {
   display: flex;
+  align-items: center;
   flex-shrink: 0;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  gap: 2px;
+  padding: 4px;
+  background: var(--ws-track);
+  border: none;
+  border-radius: 11px;
+}
+.ws-modes__chev {
+  color: var(--ws-chevron);
+  font-size: var(--font-size-xs);
+  padding: 0 2px;
+  user-select: none;
 }
 .ws-mode {
-  padding: var(--space-2) var(--space-5);
-  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: var(--ws-radius-btn);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-medium);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   background: transparent;
   transition: background var(--transition-fast), color var(--transition-fast);
 }
-.ws-mode:hover { color: var(--color-text); }
+.ws-mode:hover { color: var(--ws-text); }
 .ws-mode:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 1px;
 }
 .ws-mode--current,
 .ws-mode--current:hover {
-  background: var(--color-accent);
-  color: var(--color-accent-text);
+  background: var(--ws-accent);
+  color: var(--ws-on-accent);
+  box-shadow: var(--ws-glow);
   font-weight: var(--font-weight-semibold);
+}
+.ws-mode__count {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--ws-waiting-counter-bg);
+  color: var(--ws-waiting-counter-text);
+}
+.ws-mode--current .ws-mode__count {
+  background: var(--ws-mode-count-on-bg);
+  color: var(--ws-on-accent);
+}
+.ws-mode__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 .ws-centre__loading {
   color: var(--color-text-muted);

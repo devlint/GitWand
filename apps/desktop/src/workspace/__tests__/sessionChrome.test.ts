@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { agentLineVar, headerAgent, tabAgent } from "../sessionChrome";
+import { agentLineVar, headerAgent, modeCount, tabAgent } from "../sessionChrome";
+import type { TaskStat } from "../taskStats";
 import { summarizeSessions } from "../taskSummary";
 import type { TerminalTab } from "../../composables/useTerminalSessions";
 
@@ -68,5 +69,23 @@ describe("agentLineVar", () => {
   it("names the agent's variable", () => {
     expect(agentLineVar("claude")).toBe("var(--ws-agent-claude)");
     expect(agentLineVar(null)).toBe("var(--ws-agent-shell)");
+  });
+});
+
+describe("modeCount", () => {
+  const stat = (over: Partial<TaskStat>): TaskStat => ({ additions: 1, deletions: 1, files: 3, truncated: false, target: null, ...over });
+  it("is null while unknown", () => {
+    expect(modeCount(undefined)).toBeNull();
+    expect(modeCount(null)).toBeNull();
+  });
+  it("is null at 0 files or when truncated", () => {
+    expect(modeCount(stat({ files: 0 }))).toBeNull();
+    expect(modeCount(stat({ truncated: true }))).toBeNull();
+  });
+  it("is the file count", () => {
+    expect(modeCount(stat({}))).toBe(3);
+  });
+  it("counts files, not lines: a binary-only change is 1", () => {
+    expect(modeCount(stat({ files: 1, additions: 0, deletions: 0 }))).toBe(1);
   });
 });

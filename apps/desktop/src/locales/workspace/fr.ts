@@ -62,6 +62,8 @@ const dict: Record<WorkspaceKey, string> = {
   "row.idle": "au repos",
   "header.aheadOne": "1 commit d'avance",
   "header.aheadOther": "{0} commits d'avance",
+  "mode.filesCountOne": "1 fichier modifié",
+  "mode.filesCountOther": "{0} fichiers modifiés",
   "row.waitedMinutes": "{0} min",
   "row.rename": "Renommer",
   "row.archive": "Archiver",
