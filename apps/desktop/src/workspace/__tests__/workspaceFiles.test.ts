@@ -224,6 +224,36 @@ describe("workspaceFiles.css", () => {
     }
   });
 
+  it("empty side-by-side cells show the hover shade at full opacity", () => {
+    const r = rule(`${F} .sbs-cell--empty`);
+    expect(r).toMatch(/background:\s*var\(--ws-hover\);/);
+    expect(r).toMatch(/opacity:\s*1;/);
+  });
+
+  it("with the path hidden, the diff header's controls sit on the right", () => {
+    expect(rule(`${F} .diff-header`)).toMatch(/justify-content:\s*flex-end;/);
+  });
+
+  it("hunk navigation and history buttons take the workspace look", () => {
+    for (const b of ["diff-nav-btn", "diff-history-btn"]) {
+      const r = rule(`${F} .${b}`);
+      expect(r, b).toMatch(/background:\s*transparent;/);
+      expect(r, b).toMatch(/color:\s*var\(--ws-text-secondary\);/);
+      expect(r, b).toMatch(/border-radius:\s*var\(--ws-radius-sm\);/);
+    }
+    // Above the scoped `.diff-nav-btn:hover:not(:disabled)` (0,4,0) and `.diff-history-btn:hover` (0,3,0).
+    for (const sel of [`${F} .diff-nav-btn:hover:not(:disabled)`, `${F} .diff-history-btn:hover`]) {
+      const r = rule(sel);
+      expect(r, sel).toMatch(/background:\s*var\(--ws-hover\);/);
+      expect(r, sel).toMatch(/color:\s*var\(--ws-text\);/);
+    }
+    // Disabled: the shared 0.3 opacity is replaced by the muted colour (4.5:1 on the inset).
+    const off = rule(`${F} .diff-nav-btn:disabled`);
+    expect(off).toMatch(/opacity:\s*1;/);
+    expect(off).toMatch(/color:\s*var\(--ws-text-muted\);/);
+    expect(rule(`${F} .diff-nav-count`)).toMatch(/color:\s*var\(--ws-text-muted\);/);
+  });
+
   it("no --color- token is set, only read through var() fallbacks", () => {
     expect(css).not.toMatch(/(^|[;{\s])--color-[\w-]+\s*:/);
   });

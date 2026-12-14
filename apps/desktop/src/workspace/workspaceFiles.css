@@ -187,7 +187,9 @@
 .ws-root .ws-files .diff-viewer {
   background: var(--ws-inset);
 }
+/* With the path hidden, the stats, navigation and toggle sit on the right. */
 .ws-root .ws-files .diff-header {
+  justify-content: flex-end;
   background: transparent;
   border-bottom-color: var(--ws-inset-border);
   padding: 8px 14px;
@@ -219,6 +221,30 @@
   color: var(--ws-text);
   box-shadow: var(--ws-seg-on-shadow);
 }
+/*
+ * Hunk navigation and file history: plain icon buttons on the header, as the
+ * toolbar's. (0,4,0) and (0,5,0): above DiffViewer's scoped rules, its
+ * `.diff-nav-btn:hover:not(:disabled)` included. Disabled, the shared 0.3
+ * opacity gives way to the muted colour, readable on the inset.
+ */
+.ws-root .ws-files .diff-nav-btn,
+.ws-root .ws-files .diff-history-btn {
+  background: transparent;
+  color: var(--ws-text-secondary);
+  border-radius: var(--ws-radius-sm);
+}
+.ws-root .ws-files .diff-nav-btn:hover:not(:disabled),
+.ws-root .ws-files .diff-history-btn:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+.ws-root .ws-files .diff-nav-btn:disabled {
+  opacity: 1;
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-files .diff-nav-count {
+  color: var(--ws-text-muted);
+}
 .ws-root .ws-files .hunk-header {
   background: var(--ws-inset);
   color: var(--ws-text-muted);
@@ -242,8 +268,10 @@
 .ws-root .ws-files .sbs-cell--delete {
   background: var(--ws-diff-del-bg);
 }
+/* The shared 0.5 opacity would halve the shade to nothing. */
 .ws-root .ws-files .sbs-cell--empty {
   background: var(--ws-hover);
+  opacity: 1;
 }
 .ws-root .ws-files .sbs-gutter {
   background: var(--ws-inset-border);

@@ -251,6 +251,23 @@ describe("workspaceTheme.css contrast", () => {
     }
   });
 
+  it("a line number on a selected diff line keeps 4.5:1, both themes", () => {
+    // DiffViewer's `.diff-line--selected` (shared, `!important`) paints
+    // --color-accent-soft over the inset. Its two values are read from main.css,
+    // dark block first, then light.
+    const main = strip(readFileSync(resolve(__dirname, "../../assets/main.css"), "utf8"));
+    const soft = [...main.matchAll(/--color-accent-soft:\s*rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/g)]
+      .map((m) => "#" + [m[1], m[2], m[3]].map((c) => Number(c).toString(16).padStart(2, "0")).join("")
+        + Math.round(Number(m[4]) * 255).toString(16).padStart(2, "0"));
+    expect(soft.length, "dark and light --color-accent-soft").toBe(2);
+    (["dark", "light"] as const).forEach((theme, i) => {
+      const v = themeVars(css, theme);
+      const ground = over(soft[i], v["--ws-inset"]);
+      const ratio = contrast(v["--ws-diff-lineno"], ground);
+      expect(ratio, `${theme}: --ws-diff-lineno on the selected line (${ground}) is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
+    });
+  });
+
   it("every variable of the slice 5 table is declared in the dark block", () => {
     const dark = blockVars(css, ".ws-root");
     expect(SLICE5_NAMES.filter((n) => !(n in dark))).toEqual([]);
