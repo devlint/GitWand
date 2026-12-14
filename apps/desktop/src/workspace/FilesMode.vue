@@ -165,6 +165,11 @@ function onKeyDown(e: KeyboardEvent) {
   editor.value?.onKeyDown(e);
 }
 const activePath = ref<string | null>(null);
+/** The header row the editor teleports its toolbar into (FileEditorArea `toolbarTarget`). */
+const headEl = ref<HTMLElement | null>(null);
+// Task 3 moves these to filesChrome.ts.
+const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const { width, startDrag, onKeydown: onResizeKey } = useFilesModeWidth();
 
 function onActivePath(path: string | null) {
@@ -341,9 +346,17 @@ defineExpose({
       @pointerdown="startDrag"
       @keydown="onResizeKey"
     />
+    <div class="fm__right">
+      <div ref="headEl" class="fm__head">
+        <span v-if="activePath" class="fm__path" :title="activePath"
+          ><span v-if="dirOf(activePath)" class="fm__path-dir">{{ dirOf(activePath) }}/</span
+          ><span class="fm__path-name">{{ nameOf(activePath) }}</span></span>
+        <!-- FileEditorArea teleports its toolbar here (display: contents) -->
+      </div>
     <FileEditorArea
       ref="editor"
       class="fm__area"
+      :toolbar-target="headEl"
       :store-key="taskPath"
       :cwd="taskPath"
       :status-of="statusOf"
@@ -363,12 +376,36 @@ defineExpose({
         <span class="fm__hint">{{ tw("filesModeResolveInClassic") }}</span>
       </template>
     </FileEditorArea>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.fm { display: flex; flex: 1; min-height: 0; min-width: 0; height: 100%; background: var(--color-bg); }
-.fm__left { display: flex; flex-direction: column; min-height: 0; flex-shrink: 0; border-right: 1px solid var(--color-border); }
+.fm { display: flex; flex: 1; min-height: 0; min-width: 0; height: 100%; padding: 4px 20px 20px; background: transparent; }
+.fm__left {
+  display: flex; flex-direction: column; min-height: 0; flex-shrink: 0;
+  background: var(--ws-inset);
+  border: 1px solid var(--ws-inset-border); border-right-color: var(--ws-line);
+  border-radius: var(--ws-radius-frame) 0 0 var(--ws-radius-frame);
+  overflow: hidden;
+}
+.fm__right {
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--ws-inset);
+  border: 1px solid var(--ws-inset-border); border-left: none;
+  border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) 0;
+  overflow: hidden;
+}
+.fm__head {
+  display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap;
+  min-height: 44px; padding: 8px 14px; border-bottom: 1px solid var(--ws-inset-border);
+}
+.fm__head > :first-child:not(.fm__path) { margin-left: auto; }
+.fm__path {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--ws-text);
+}
+.fm__path-dir { color: var(--ws-text-muted); }
 .fm__seg { display: inline-flex; margin: 6px 10px; align-self: flex-start; border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; }
 .fm__seg-btn { padding: var(--space-1) var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-muted); background: transparent; white-space: nowrap; }
 .fm__seg-btn[aria-checked="true"] { color: var(--color-text); background: var(--color-bg-tertiary); }
@@ -380,7 +417,7 @@ defineExpose({
 .fm__scope { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
 .fm__scope-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .fm__resize { width: 5px; margin-left: -3px; cursor: col-resize; flex-shrink: 0; z-index: 1; }
-.fm__resize:hover, .fm__resize:focus-visible { background: var(--color-accent); outline: none; opacity: 0.5; }
-.fm__area { flex: 1; min-width: 0; }
+.fm__resize:hover, .fm__resize:focus-visible { background: var(--ws-accent-soft); outline: none; }
+.fm__area { flex: 1; min-height: 0; min-width: 0; }
 .fm__hint { color: var(--color-text-muted); font-size: 12px; }
 </style>

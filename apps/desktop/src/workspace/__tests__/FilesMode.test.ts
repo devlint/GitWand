@@ -113,6 +113,9 @@ import { tw, loadWorkspaceStrings } from "../../utils/workspaceStrings";
 import { useI18n } from "../../composables/useI18n";
 import fr from "../../locales/workspace/fr";
 import { loadCodeMirror } from "../../utils/codemirrorLibs";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, strip } from "./cssRules";
 
 const TASK = "/task";
 const BASE = "b".repeat(40);
@@ -1330,5 +1333,87 @@ describe("FilesMode", () => {
       await settle();
       expect(tabs()).toHaveLength(0);
     });
+  });
+});
+
+describe("look", () => {
+  const sfc = readFileSync(resolve(__dirname, "../FilesMode.vue"), "utf8");
+  const css = strip(/<style scoped>([\s\S]*?)<\/style>/.exec(sfc)?.[1] ?? "");
+  const has = (sel: string, decl: string) => ruleBodies(css, sel).replace(/\s+/g, " ").includes(decl);
+
+  it("the_toolbar_sits_in_the_header_row_after_the_path", async () => {
+    disk["src/a.ts"] = "x\n";
+    state.changes = list([row("src/a.ts")]);
+    await mountMode();
+    await openFromList("src/a.ts");
+    const head = host.querySelector(".fm__head")!;
+    const toolbar = head.querySelector(".fea__toolbar")!;
+    const path = head.querySelector<HTMLElement>(".fm__path")!;
+    expect(toolbar).toBeTruthy();
+    expect(path.textContent).toBe("src/a.ts");
+    expect(path.title).toBe("src/a.ts");
+    expect(path.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    delete disk["src/a.ts"];
+  });
+
+  it("with_no_file_open_the_header_holds_the_toolbar_alone", async () => {
+    await mountMode();
+    const head = host.querySelector(".fm__head")!;
+    expect(head.querySelector(".fm__path")).toBeNull();
+    expect(head.querySelector(".fea__toolbar")).toBeTruthy();
+    expect(editButton().disabled).toBe(true);
+  });
+
+  it("each_task_toolbar_stays_in_its_own_header", async () => {
+    disk["src/a.ts"] = "x\n";
+    disk["lib/b.ts"] = "y\n";
+    state.changes = list([row("src/a.ts"), row("lib/b.ts")]);
+    useFileExplorer().disposeRepo("/task2");
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    const w = fakeWatcher();
+    const refs: Array<InstanceType<typeof FilesMode> | null> = [null, null];
+    app = createApp(
+      defineComponent({
+        setup: () => () => [
+          h(FilesMode, { ref: (r: unknown) => (refs[0] = r as never), taskPath: TASK, shown: true, watcher: w }),
+          h(FilesMode, { ref: (r: unknown) => (refs[1] = r as never), taskPath: "/task2", shown: true, watcher: w }),
+        ],
+      }),
+    );
+    app.provide("askConfirm", async () => true);
+    app.provide("askConfirmBusy", () => false);
+    app.mount(host);
+    await settle();
+    const roots = [...host.querySelectorAll<HTMLElement>(".fm")];
+    expect(roots).toHaveLength(2);
+    const open = async (root: HTMLElement, path: string) => {
+      [...root.querySelectorAll<HTMLElement>("[role=option]")].find((r) => r.dataset.path === path)!.click();
+      await settle();
+    };
+    await open(roots[0], "src/a.ts");
+    await open(roots[1], "lib/b.ts");
+    const heads = roots.map((r) => r.querySelector(".fm__head")!);
+    expect(heads.map((x) => x.querySelectorAll(".fea__toolbar").length)).toEqual([1, 1]);
+    expect(heads.map((x) => x.querySelector(".fm__path")?.textContent)).toEqual(["src/a.ts", "lib/b.ts"]);
+    useFileExplorer().disposeRepo("/task2");
+    delete disk["src/a.ts"];
+    delete disk["lib/b.ts"];
+  });
+
+  it("no_attribution_strip", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    expect(host.querySelector(".fm__attr")).toBeNull();
+    expect(host.textContent).not.toMatch(/written by|Undo this change/i);
+  });
+
+  it("the_insets_carry_the_workspace_look", () => {
+    expect(has(".fm__left", "background: var(--ws-inset)")).toBe(true);
+    expect(has(".fm__left", "border-radius: var(--ws-radius-frame) 0 0 var(--ws-radius-frame)")).toBe(true);
+    expect(has(".fm__right", "background: var(--ws-inset)")).toBe(true);
+    expect(has(".fm__right", "border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) 0")).toBe(true);
+    expect(has(".fm", "padding: 4px 20px 20px")).toBe(true);
+    expect(css).not.toMatch(/--radius-pill|9999px|transition|animation/);
   });
 });
