@@ -15,8 +15,8 @@ afterEach(() => {
   app = null;
   host.innerHTML = "";
 });
-function mount(chips: StatusChips, onRestore?: () => void) {
-  app = createApp(SessionStatusBar, { chips, onRestore });
+function mount(chips: StatusChips, onRestore?: () => void, restoreOpens?: boolean) {
+  app = createApp(SessionStatusBar, { chips, onRestore, ...(restoreOpens === undefined ? {} : { restoreOpens }) });
   app.mount(host);
   return host.querySelector<HTMLElement>(".ws-statusbar")!;
 }
@@ -81,6 +81,53 @@ describe("SessionStatusBar", () => {
     expect(opened).toBe(1);
     const one = mount({ agent: null, restorePoints: 1 });
     expect(one.querySelector(".ws-statusbar__restore")!.getAttribute("aria-label")).toBe("1 restore point, show");
+  });
+
+  it("the restore view able to open: the chip is a button (explicitly)", () => {
+    let opened = 0;
+    const bar = mount({ agent: null, restorePoints: 2 }, () => opened++, true);
+    const chip = bar.querySelector<HTMLButtonElement>("button.ws-statusbar__restore")!;
+    expect(chip).not.toBeNull();
+    expect(chip.classList.contains("ws-statusbar__restore--static")).toBe(false);
+    chip.click();
+    expect(opened).toBe(1);
+  });
+
+  it("the restore view unable to open (rail disabled): the count is plain text, never a dead button", () => {
+    let opened = 0;
+    const bar = mount({ agent: { type: "claude", name: "Claude Code", status: "" }, restorePoints: 3 }, () => opened++, false);
+    expect(bar.querySelector("button")).toBeNull();
+    const chip = bar.querySelector<HTMLElement>(".ws-statusbar__restore")!;
+    expect(chip.tagName).toBe("SPAN");
+    // The same look: the chip classes, the icon and the count.
+    expect([...chip.classList]).toEqual(expect.arrayContaining(["ws-statusbar__chip", "ws-statusbar__restore", "ws-statusbar__restore--static"]));
+    expect(chip.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
+    expect(chip.querySelector('span[aria-hidden="true"]')!.textContent).toBe("3");
+    // Not interactive: no tab stop, no role, no "show" in what it says.
+    expect(chip.hasAttribute("tabindex")).toBe(false);
+    expect(chip.hasAttribute("role")).toBe(false);
+    expect(chip.querySelector(".ws-statusbar__sr")!.textContent).toBe("3 restore points");
+    chip.click();
+    expect(opened).toBe(0);
+    const one = mount({ agent: null, restorePoints: 1 }, undefined, false);
+    expect(one.querySelector(".ws-statusbar__sr")!.textContent).toBe("1 restore point");
+  });
+
+  it("source: only the button chip takes the pointer and the hover colour", () => {
+    const style = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const css = style.slice(style.indexOf("<style"));
+    expect(css).toMatch(/\nbutton\.ws-statusbar__restore \{[^}]*cursor:\s*pointer;/);
+    expect(css).toMatch(/\nbutton\.ws-statusbar__restore:hover \{/);
+    expect(css).not.toMatch(/\n\.ws-statusbar__restore:hover/);
+    expect(css.match(/\n\.ws-statusbar__restore \{([^}]*)\}/)![1]).not.toMatch(/cursor/);
+    expect(css).toMatch(/\n\.ws-statusbar__restore--static \{[^}]*cursor:\s*default;/);
+  });
+
+  it("source: WorkspaceBody lets the chip open the view only while the rail is enabled", () => {
+    const body = readFileSync(resolve(__dirname, "../WorkspaceBody.vue"), "utf-8");
+    const tag = body.match(/<SessionStatusBar[\s\S]*?\/>/)![0];
+    expect(tag).toMatch(/:restore-opens="railState\.disabledReason === null"/);
+    expect(tag).toMatch(/@restore="showRestoreView"/);
   });
 
   it("with a count and a shell tab, the bar shows the restore chip alone", () => {

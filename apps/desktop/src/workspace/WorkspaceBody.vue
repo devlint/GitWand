@@ -1935,7 +1935,13 @@ async function backToClassic() {
             keep-focus
             @launch-error="reportLaunchError"
           />
-          <SessionStatusBar v-if="selectedChips" :chips="selectedChips" @restore="showRestoreView" />
+          <!-- The rail disabled, the restore view cannot open: the count shows as text. -->
+          <SessionStatusBar
+            v-if="selectedChips"
+            :chips="selectedChips"
+            :restore-opens="railState.disabledReason === null"
+            @restore="showRestoreView"
+          />
         </div>
         <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
         <FilesMode

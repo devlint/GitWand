@@ -4,13 +4,16 @@
  * knows about the active tab. Only known parts get a chip (no model, context,
  * pause or stop). The restore-point chip, after the agent chip, is a button that
  * opens the restore view; it exists only for a count the workspace has read.
+ * When the view cannot open (`restoreOpens` false: the tool rail is disabled),
+ * the count stays, as plain text with the same look, never a dead button.
  */
 import AgentIcon from "../components/AgentIcon.vue";
 import { tw, twCount } from "../utils/workspaceStrings";
 import type { StatusChips } from "./sessionChrome";
 
-defineProps<{ chips: StatusChips }>();
+withDefaults(defineProps<{ chips: StatusChips; restoreOpens?: boolean }>(), { restoreOpens: true });
 const restoreLabel = (n: number) => twCount(n, "statusBar.restoreOne", "statusBar.restoreOther");
+const restoreCount = (n: number) => twCount(n, "statusBar.restoreCountOne", "statusBar.restoreCountOther");
 defineEmits<{ restore: [] }>();
 </script>
 
@@ -21,21 +24,32 @@ defineEmits<{ restore: [] }>();
       <span>{{ chips.agent.name }}</span>
       <span v-if="chips.agent.status" class="ws-statusbar__status"><span aria-hidden="true">·</span> {{ chips.agent.status }}</span>
     </span>
-    <button
-      v-if="chips.restorePoints !== null"
-      type="button"
-      class="ws-statusbar__chip ws-statusbar__restore"
-      :aria-label="restoreLabel(chips.restorePoints)"
-      v-tooltip="restoreLabel(chips.restorePoints)"
-      @click="$emit('restore')"
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.07" />
-        <path d="M2.5 2.5v3h3" />
-        <path d="M8 5v3.2l2 1.3" />
-      </svg>
-      <span aria-hidden="true">{{ chips.restorePoints }}</span>
-    </button>
+    <template v-if="chips.restorePoints !== null">
+      <button
+        v-if="restoreOpens"
+        type="button"
+        class="ws-statusbar__chip ws-statusbar__restore"
+        :aria-label="restoreLabel(chips.restorePoints)"
+        v-tooltip="restoreLabel(chips.restorePoints)"
+        @click="$emit('restore')"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.07" />
+          <path d="M2.5 2.5v3h3" />
+          <path d="M8 5v3.2l2 1.3" />
+        </svg>
+        <span aria-hidden="true">{{ chips.restorePoints }}</span>
+      </button>
+      <span v-else class="ws-statusbar__chip ws-statusbar__restore ws-statusbar__restore--static">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.07" />
+          <path d="M2.5 2.5v3h3" />
+          <path d="M8 5v3.2l2 1.3" />
+        </svg>
+        <span aria-hidden="true">{{ chips.restorePoints }}</span>
+        <span class="ws-statusbar__sr">{{ restoreCount(chips.restorePoints) }}</span>
+      </span>
+    </template>
   </div>
 </template>
 
@@ -66,10 +80,28 @@ defineEmits<{ restore: [] }>();
   border: 0;
   font: inherit;
   color: inherit;
+}
+button.ws-statusbar__restore {
   cursor: pointer;
 }
-.ws-statusbar__restore:hover {
+button.ws-statusbar__restore:hover {
   color: var(--ws-text);
+}
+/* The count as text when the restore view cannot open: the same chip, no pointer. */
+.ws-statusbar__restore--static {
+  position: relative;
+  cursor: default;
+}
+.ws-statusbar__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 .ws-statusbar__restore:focus-visible {
   outline: 2px solid var(--color-focus-ring);

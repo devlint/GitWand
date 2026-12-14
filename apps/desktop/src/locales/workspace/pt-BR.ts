@@ -53,6 +53,8 @@ const dict: Record<WorkspaceKey, string> = {
   "statusBar.label": "Status da sessão",
   "statusBar.restoreOne": "1 ponto de restauração, mostrar",
   "statusBar.restoreOther": "{0} pontos de restauração, mostrar",
+  "statusBar.restoreCountOne": "1 ponto de restauração",
+  "statusBar.restoreCountOther": "{0} pontos de restauração",
   "status.sep": ", ",
   "status.since": "desde {0}",
   "status.fromHooks": "pelos hooks do Claude Code",
