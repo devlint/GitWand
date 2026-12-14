@@ -150,7 +150,7 @@ const truncated = (el: HTMLElement) => el.scrollWidth > el.clientWidth;
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
-  padding: 6px var(--space-2) 6px 0;
+  padding: 6px var(--space-2) 6px 10px;
 }
 /* Same node as TaskRow's, hollow and idle. Its centre sits on the name's
    line (6px padding + half of its 16px line = 14px; the node is 12px). */

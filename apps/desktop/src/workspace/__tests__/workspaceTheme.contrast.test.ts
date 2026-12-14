@@ -50,6 +50,7 @@ const PAIRS: Array<[fg: string, bg: string, min: number]> = [
   ["--ws-text-muted", "--ws-ground", TEXT], ["--ws-text-muted", "--ws-panel", TEXT],
   ["--ws-text-muted", "--ws-inset", TEXT], ["--ws-text-muted", "--ws-sel-bg", TEXT],
   ["--ws-link", "--ws-ground", TEXT], ["--ws-link", "--ws-panel", TEXT],
+  ["--ws-link", "--ws-sel-bg", TEXT],
   ["--ws-waiting-text", "--ws-ground", TEXT], ["--ws-badge-text", "--ws-waiting", TEXT],
   ["--ws-add", "--ws-ground", TEXT], ["--ws-del", "--ws-ground", TEXT],
   ["--ws-add", "--ws-sel-bg", TEXT], ["--ws-del", "--ws-sel-bg", TEXT],

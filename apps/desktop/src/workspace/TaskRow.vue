@@ -621,7 +621,7 @@ function onRenameKey(e: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--color-accent);
+  color: var(--ws-link);
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
 }

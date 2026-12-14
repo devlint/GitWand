@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createApp } from "vue";
 import { twCount } from "../../utils/workspaceStrings";
@@ -64,5 +66,12 @@ describe("TaskRow feed mark", () => {
     a.unmount();
     b.unmount();
     c.unmount();
+  });
+
+  it("the mark's colour is the workspace link colour, readable on the dark ground", () => {
+    const src = readFileSync(resolve(__dirname, "../TaskRow.vue"), "utf8");
+    const rule = /\.ws-row__feed\s*\{([^}]*)\}/.exec(src)![1];
+    expect(rule).toMatch(/color:\s*var\(--ws-link\);/);
+    expect(rule).not.toMatch(/--color-accent/);
   });
 });
