@@ -350,9 +350,10 @@ describe("RestorePane", () => {
     expect(body).toMatch(/background:\s*var\(--ws-btn-secondary-bg\)/);
     // No hover device: a refused Go back is muted the same way.
     const media = css.slice(css.search(/@media \(hover: none\)/));
-    const touch = media.match(/\.ws-restore__go\[aria-disabled="true"\]\s*\{[^}]*\}/)?.[0] ?? "";
+    const touch = media.match(/\.ws-restore__points\s+\.ws-restore__point\s+\.ws-restore__go\[aria-disabled="true"\]\s*\{[^}]*\}/)?.[0] ?? "";
     expect(touch).toMatch(/color:\s*var\(--ws-text-muted\)/);
     expect(touch).toMatch(/cursor:\s*not-allowed/);
+    expect(touch).toMatch(/background:\s*var\(--ws-btn-secondary-bg\)/);
     expect(css).not.toMatch(/opacity:\s*0\.5/);
   });
 

@@ -341,8 +341,10 @@ onBeforeUnmount(() => {
   .ws-restore__go {
     opacity: 1;
   }
-  .ws-restore__go[aria-disabled="true"] {
+  /* (0,5,0): a sticky tap-hover's .btn.ws-btn--secondary:hover:not(:disabled) (0,4,0) cannot tint it. */
+  .ws-restore__points .ws-restore__point .ws-restore__go[aria-disabled="true"] {
     color: var(--ws-text-muted);
+    background: var(--ws-btn-secondary-bg);
     cursor: not-allowed;
   }
 }
