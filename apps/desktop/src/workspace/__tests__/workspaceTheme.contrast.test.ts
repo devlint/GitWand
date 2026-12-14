@@ -330,11 +330,18 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("slice 6 hovers show on their surface, both themes", () => {
+    // A visible step, not one RGB unit: at least 1.05:1 against the surface.
     for (const theme of ["dark", "light"] as const) {
       const v = themeVars(css, theme);
-      expect(over(v["--ws-hover"], v["--ws-panel"]), `${theme}: hover on the panel`).not.toBe(v["--ws-panel"]);
-      expect(over(v["--ws-hover"], v["--ws-inset"]), `${theme}: hover on the inset`).not.toBe(v["--ws-inset"]);
-      expect(over(v["--ws-btn-secondary-hover"], v["--ws-perm-bg"]), `${theme}: secondary hover on the warm card`).not.toBe(v["--ws-perm-bg"]);
+      const steps: Array<[string, string, string]> = [
+        ["--ws-hover", "--ws-panel", "hover on the panel"],
+        ["--ws-hover", "--ws-inset", "hover on the inset"],
+        ["--ws-btn-secondary-hover", "--ws-perm-bg", "secondary hover on the warm card"],
+      ];
+      for (const [top, under, what] of steps) {
+        const ratio = contrast(over(v[top], v[under]), v[under]);
+        expect(ratio, `${theme}: ${what} is ${ratio.toFixed(3)}`).toBeGreaterThanOrEqual(1.05);
+      }
     }
   });
 
