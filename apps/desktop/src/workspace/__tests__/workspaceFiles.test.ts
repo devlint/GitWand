@@ -286,4 +286,15 @@ describe("workspaceFiles.css", () => {
   it("no animation or transition", () => {
     expect(css).not.toMatch(/\b(animation|transition)[\w-]*\s*:/);
   });
+
+  it("every override is (0,3,0) or more: a class follows the .ws-root .ws-files prefix", () => {
+    const prefix = /^(\[data-theme="light"\] )?\.ws-root \.ws-files/;
+    // The scrollbar corner overrides no shared rule: it only replaces the UA's white square.
+    const noOverride = [".ws-root .ws-files ::-webkit-scrollbar-corner", ".ws-root .ws-files::-webkit-scrollbar-corner"];
+    const all = selectors(css).map((s) => s.replace(/\s+/g, " "));
+    expect(all.length).toBeGreaterThan(0);
+    const weak = all.filter((s) => !noOverride.includes(s) && !/\.[A-Za-z_-]/.test(s.replace(prefix, "")));
+    expect(weak).toEqual([]);
+    expect(all.filter((s) => noOverride.includes(s))).toHaveLength(2);
+  });
 });

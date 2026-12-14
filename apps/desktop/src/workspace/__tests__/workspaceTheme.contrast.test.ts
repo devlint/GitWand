@@ -147,6 +147,21 @@ const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-accent", "--ws-panel", GRAPHIC], // active tab underline, its dirty dot
   ["--ws-accent", "--ws-hover", GRAPHIC, "--ws-inset"], // dirty dot on a hovered tab
 ];
+// Final review: the list resizer's keyboard mark (solid accent) on the inset and the panel.
+SLICE5.push(["--ws-accent", "--ws-inset", GRAPHIC], ["--ws-accent", "--ws-panel", GRAPHIC]);
+// Shipped pairs the review found unpinned: a link on the inset, Commit anyway (waiting
+// text on a secondary button over the inset), a hovered danger action, a danger line on
+// the selected row.
+SLICE5.push(
+  ["--ws-link", "--ws-inset", TEXT],
+  ["--ws-waiting-text", "--ws-btn-secondary-bg", TEXT, "--ws-inset"],
+  ["--ws-waiting-text", "--ws-btn-secondary-hover", TEXT, "--ws-inset"], // Commit anyway, hovered
+  ["--ws-danger-text", "--ws-hover", TEXT, "--ws-inset"],
+  ["--ws-danger-text", "--ws-sel-bg", TEXT],
+);
+// The secondary hover carries the text and the secondary text (pinned above on the inset).
+SLICE5.push(["--ws-text", "--ws-btn-secondary-hover", TEXT, "--ws-inset"],
+            ["--ws-text-secondary", "--ws-btn-secondary-hover", TEXT, "--ws-inset"]);
 // The File view's active line: its gutter number on the hover shade over the inset.
 SLICE5.push(["--ws-diff-lineno", "--ws-hover", TEXT, "--ws-inset"]);
 // The tree's and the commit panel's status letters, bare on a row (A, M, D, R colours).
@@ -338,6 +353,16 @@ describe("workspaceTheme.css contrast", () => {
       const ratio = contrast(c, ground);
       expect(ratio, `ANSI ${i} (${c}) on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
     }
+  });
+
+  it("a hovered secondary button shows on the inset and on the panel in light", () => {
+    // #f7f6fb equalled the inset: hovering a small button there showed nothing.
+    const v = themeVars(css, "light");
+    expect(v["--ws-btn-secondary-hover"]).toBe("#eeecf6");
+    expect(v["--ws-btn-secondary-hover"]).not.toBe(v["--ws-inset"]);
+    expect(v["--ws-btn-secondary-hover"]).not.toBe(v["--ws-panel"]);
+    expect(contrast(v["--ws-btn-secondary-hover"], v["--ws-inset"])).toBeGreaterThanOrEqual(1.08);
+    expect(contrast(v["--ws-btn-secondary-hover"], v["--ws-panel"])).toBeGreaterThanOrEqual(1.15);
   });
 
   it("over() throws on a malformed top colour and composites a valid one", () => {

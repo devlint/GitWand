@@ -434,7 +434,9 @@ defineExpose({
 .fm__scope { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
 .fm__scope-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .fm__resize { width: 5px; margin-left: -3px; cursor: col-resize; flex-shrink: 0; z-index: 1; }
-.fm__resize:hover, .fm__resize:focus-visible { background: var(--ws-accent-soft); outline: none; }
+.fm__resize:hover { background: var(--ws-accent-soft); }
+/* The keyboard mark is solid: the soft tint is about 1.1:1 on the inset, the accent 3:1 or more. */
+.fm__resize:focus-visible { background: var(--ws-accent); outline: none; }
 .fm__area { flex: 1; min-height: 0; min-width: 0; }
 .fm__hint { color: var(--color-text-muted); font-size: 12px; }
 </style>

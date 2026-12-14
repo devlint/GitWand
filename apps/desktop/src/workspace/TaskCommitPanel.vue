@@ -612,5 +612,6 @@ const reviewBadgeTooltip = computed(() => {
 .tcp__notice { margin: 0; color: var(--ws-text-muted); }
 .tcp__notice--error { color: var(--ws-danger-text); }
 .tcp__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
-.tcp__warn { color: var(--ws-waiting-text); }
+/* (0,3,0) with the scope attribute: above `.btn.ws-btn--secondary`'s colour by specificity, not by load order. */
+.tcp__actions .tcp__warn { color: var(--ws-waiting-text); }
 </style>

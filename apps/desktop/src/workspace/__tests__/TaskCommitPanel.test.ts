@@ -195,6 +195,8 @@ describe("TaskCommitPanel", () => {
     expect(sections[0].querySelector(".tcp__name")!.textContent).toBe("a.ts");
     expect(sections[0].querySelector(".tcp__folder")!.textContent).toBe("src");
     expect(q(".tcp__count")!.textContent).toBe(tw("filesModeCountOther", 3));
+    // An untracked file reads A, coloured like an added one (as in the list and the tree).
+    expect(sections[1].querySelector<HTMLElement>('[data-path="new.ts"] .tcp__status')!.dataset.status).toBe("A");
   });
 
   it("stage_and_unstage_call_git_then_ask_for_a_refresh", async () => {
@@ -797,6 +799,18 @@ describe("TaskCommitPanel look", () => {
       expect(has(".tcp__lists", "overflow-x: hidden")).toBe(true);
       expect(has(".tcp__name", "text-overflow: ellipsis")).toBe(true);
       expect(has(".tcp__folder", "text-overflow: ellipsis")).toBe(true);
+    });
+    it("Commit anyway's warning colour wins by specificity, not load order", () => {
+      // `.btn.ws-btn--secondary` is (0,2,0); the scoped `.tcp__actions .tcp__warn[data-v]` is (0,3,0).
+      expect(has(".tcp__actions .tcp__warn", "color: var(--ws-waiting-text)")).toBe(true);
+      expect(ruleBodies(css, ".tcp__warn")).toBe("");
+    });
+    it("every status letter the panel shows has its badge colour, untracked as A", () => {
+      // The panel maps git status to A/M/D/R only: a type change arrives as
+      // "modified" (M) and an untracked file as "added" (A), so no T or ? exists here.
+      for (const k of ["M", "A", "D", "R"]) {
+        expect(has(`.tcp__status[data-status="${k}"]`, `color: var(--ws-badge-${k.toLowerCase()}-text)`), k).toBe(true);
+      }
     });
     it("no tcp__btn rule, no --color- token, no pill", () => {
       expect(css).not.toContain(".tcp__btn");

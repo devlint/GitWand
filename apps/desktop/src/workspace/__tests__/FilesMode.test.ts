@@ -1411,6 +1411,14 @@ describe("look", () => {
   });
   const has = (sel: string, decl: string) => ruleBodies(css, sel).replace(/\s+/g, " ").includes(decl);
 
+  it("the_resizer_keyboard_mark_is_the_solid_accent_and_hover_keeps_the_soft_tint", () => {
+    // The soft tint is about 1.1:1 on the inset; the accent is pinned at 3:1 in the contrast test.
+    expect(has(".fm__resize:focus-visible", "background: var(--ws-accent)")).toBe(true);
+    expect(has(".fm__resize:focus-visible", "outline: none")).toBe(true);
+    expect(has(".fm__resize:hover", "background: var(--ws-accent-soft)")).toBe(true);
+    expect(ruleBodies(css, ".fm__resize:focus-visible")).not.toContain("--ws-accent-soft");
+  });
+
   it("the_toolbar_sits_in_the_header_row_after_the_path", async () => {
     disk["src/a.ts"] = "x\n";
     state.changes = list([row("src/a.ts")]);

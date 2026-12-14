@@ -156,7 +156,8 @@
   --ws-btn-secondary-bg: #ffffff;
   --ws-btn-secondary-border: #dcd8ea;
   --ws-btn-secondary-text: #2e2b45;
-  --ws-btn-secondary-hover: #f7f6fb;
+  /* Not the inset's #f7f6fb: a hovered small button on the inset must show. */
+  --ws-btn-secondary-hover: #eeecf6;
 
   --ws-track: #f3f1fa;
   --ws-chevron: #86829f;
