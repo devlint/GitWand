@@ -11,13 +11,15 @@ export function tabAgent(tab: Pick<TerminalTab, "type" | "agentSeen"> | null | u
 /**
  * The header's agent: the active tab's (alive) agent; else the summary's deciding
  * tab's (summary.tabId); else the summary's first live agent; else null.
+ * Only a live tab counts: a task whose agents have all exited shows no tile.
  */
 export function headerAgent(tabs: readonly TerminalTab[], activeId: number | null, summary: SessionSummary): AgentType | null {
   const active = activeId === null ? undefined : tabs.find((t) => t.id === activeId);
   const fromActive = active?.alive ? tabAgent(active) : null;
   if (fromActive) return fromActive;
   const deciding = summary.tabId === null ? undefined : tabs.find((t) => t.id === summary.tabId);
-  return tabAgent(deciding) ?? summary.agents[0] ?? null;
+  const fromDeciding = deciding?.alive ? tabAgent(deciding) : null;
+  return fromDeciding ?? summary.agents[0] ?? null;
 }
 
 /** `var(--ws-agent-<agent>)`, or `var(--ws-agent-shell)` for null. */

@@ -76,6 +76,24 @@ describe("WorkspaceBody — centre header", () => {
     expect(tile()).not.toBeNull();
   });
 
+  it("follows the active tab, not the summary's first agent", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await sessions.openTab(X, X, () => {}, { type: "codex" });
+    await settle();
+    const active = sessions.tabsFor(X).find((t) => t.id === sessions.activeTabId(X));
+    expect(active?.type).toBe("codex");
+    // Codex's mark carries a gradient; Claude's (the summary's first agent) does not.
+    expect(container.querySelector(".ws-centre__agent linearGradient")).not.toBeNull();
+    sessions.setActive(X, sessions.tabsFor(X)[0].id);
+    await settle();
+    expect(container.querySelector(".ws-centre__agent linearGradient")).toBeNull();
+    expect(container.querySelector(".ws-centre__agent svg")).not.toBeNull();
+  });
+
   it("sets the task name in mono, 19px bold", () => {
     const r = ruleOf(".ws-centre__branch");
     expect(r).toMatch(/font-family:\s*var\(--font-mono\);/);

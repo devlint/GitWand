@@ -51,6 +51,12 @@ describe("headerAgent", () => {
     const tabs = [tab({ id: 1, type: "codex", status: "working", statusSince: 1 }), tab({ id: 2, type: "claude", alive: false })];
     expect(headerAgent(tabs, 2, summarizeSessions(tabs))).toBe("codex");
   });
+  it("all agent tabs dead: no tile", () => {
+    const tabs = [tab({ id: 1, type: "claude", alive: false }), tab({ id: 2, type: "codex", alive: false })];
+    expect(headerAgent(tabs, 1, summarizeSessions(tabs))).toBeNull();
+    // A stale summary pointing at a dead tab does not bring it back.
+    expect(headerAgent(tabs, 3, { live: 0, unread: false, agents: [], status: null, since: null, tabId: 2 })).toBeNull();
+  });
   it("no agent at all: null", () => {
     const tabs = [tab({ id: 1, type: "shell" })];
     expect(headerAgent(tabs, 1, summarizeSessions(tabs))).toBeNull();
