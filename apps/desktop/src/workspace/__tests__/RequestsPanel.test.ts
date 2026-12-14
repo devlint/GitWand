@@ -7,7 +7,7 @@ import { tw } from "../../utils/workspaceStrings";
 import type { PendingRequest } from "../usePermissionRequests";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ruleBodies, strip } from "./cssRules";
+import { ruleBodies, strip, styleOf } from "./cssRules";
 
 const req = (id: string, receivedAt: number, tool: string, scope: string | null = "/wt"): PendingRequest => ({
   requestId: id.repeat(32).slice(0, 32),
@@ -182,7 +182,7 @@ describe("RequestsPanel", () => {
 
 describe("RequestsPanel — the list's spacing (source rule)", () => {
   const sfc = readFileSync(resolve(__dirname, "../RequestsPanel.vue"), "utf-8");
-  const style = strip(sfc.slice(sfc.indexOf("<style scoped>") + 14));
+  const style = strip(styleOf(sfc));
   const list = style.match(/\n\.ws-requests__list \{([^}]*)\}/)?.[1] ?? "";
 
   it("stacks the cards apart from each other and from the panel's edges", () => {
@@ -222,9 +222,9 @@ describe("RequestsPanel — the new language", () => {
 
   it("no scoped frame property is left on .ws-requests", () => {
     const sfc = readFileSync(resolve(__dirname, "../RequestsPanel.vue"), "utf-8");
-    const body = ruleBodies(strip(sfc.slice(sfc.indexOf("<style scoped>") + 14)), ".ws-requests");
+    const body = ruleBodies(strip(styleOf(sfc)), ".ws-requests");
     for (const prop of ["background", "border", "border-radius", "box-shadow"]) expect(body, prop).not.toMatch(new RegExp(`(^|[;\\s])${prop}:`));
     expect(body).toContain("width: min(560px");
-    expect(strip(sfc.slice(sfc.indexOf("<style scoped>") + 14))).not.toContain("--color-");
+    expect(strip(styleOf(sfc))).not.toContain("--color-");
   });
 });

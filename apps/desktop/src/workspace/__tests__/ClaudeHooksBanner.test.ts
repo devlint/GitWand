@@ -4,7 +4,7 @@ import { createApp } from "vue";
 import ClaudeHooksBanner from "../ClaudeHooksBanner.vue";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ruleBodies, strip } from "./cssRules";
+import { ruleBodies, strip, styleOf } from "./cssRules";
 import { tw } from "../../utils/workspaceStrings";
 import type { ClaudeHooksStatus } from "../../utils/backend-agent";
 
@@ -54,7 +54,7 @@ describe("ClaudeHooksBanner — levels and card", () => {
 
   it("is an inset card on workspace variables", () => {
     const sfc = readFileSync(resolve(__dirname, "../ClaudeHooksBanner.vue"), "utf-8");
-    const style = strip(sfc.slice(sfc.indexOf("<style scoped>") + 14));
+    const style = strip(styleOf(sfc));
     const card = ruleBodies(style, ".ws-hooks");
     expect(card).toContain("var(--ws-inset)");
     expect(card).toContain("var(--ws-radius-frame)");

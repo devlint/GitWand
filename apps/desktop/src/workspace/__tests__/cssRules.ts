@@ -63,3 +63,8 @@ export function ruleBodies(source: string, selector: string): string {
   }
   return out;
 }
+
+/** The body of the SFC's scoped `<style>` block. */
+export function styleOf(sfc: string): string {
+  return /<style scoped[^>]*>([\s\S]*?)<\/style>/.exec(sfc)?.[1] ?? "";
+}

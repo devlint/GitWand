@@ -157,9 +157,6 @@ function statusText(row: UnclaimedRow): string {
   display: flex;
   gap: var(--space-1);
 }
-.ws-unclaimed__btn {
-  border-radius: var(--radius-sm);
-}
 .ws-unclaimed__close-all {
   align-self: flex-start;
 }
