@@ -35,8 +35,9 @@ function themeVars(source: string, theme: "dark" | "light"): Record<string, stri
 
 /** An 8-digit `top` composited on a 6-digit `under`, rounded per channel. */
 function over(top: string, under: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(top)) return top; // already opaque
   const m = /^#([0-9a-f]{6})([0-9a-f]{2})$/i.exec(top);
-  if (!m) return top;
+  if (!m) throw new Error(`over() needs a 6- or 8-digit hex, got "${top}"`);
   const a = parseInt(m[2], 16) / 255;
   return "#" + [0, 2, 4].map((i) => {
     const t = parseInt(m[1].slice(i, i + 2), 16), u = parseInt(under.slice(1 + i, 3 + i), 16);
@@ -188,5 +189,21 @@ describe("workspaceTheme.css contrast", () => {
     const light = blockVars(css, '[data-theme="light"] .ws-root');
     expect(light["--ws-term-thumb"]).toBe("#86829f");
     expect(light["--ws-term-thumb-hover"]).toBe("#6b6790");
+  });
+
+  it("slice 4 values that no contrast pair covers are pinned", () => {
+    const dark = themeVars(css, "dark"), light = themeVars(css, "light");
+    expect(dark["--ws-radius-frame"]).toBe("12px");
+    expect(dark["--ws-frame-gap"]).toBe("8px");
+    expect(dark["--ws-chip-shadow"]).toBe("none");
+    expect(dark["--ws-perm-border"]).toBe("#f59e0b40");
+    expect(light["--ws-chip-shadow"]).toBe("0 1px 2px #1d1b2e0d");
+    expect(light["--ws-perm-border"]).toBe("#fcd9a0");
+  });
+
+  it("over() throws on a malformed top colour and composites a valid one", () => {
+    expect(() => over("red", "#000000")).toThrow();
+    expect(() => over("#fff", "#000000")).toThrow();
+    expect(over("#ffffff80", "#000000")).toBe("#808080");
   });
 });
