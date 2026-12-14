@@ -82,11 +82,11 @@ describe("task changes on real git", () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (e: unknown) => unhandled.push(e);
     process.on("unhandledRejection", onUnhandled);
+    const stats = createTaskStats({
+      load: (p) => Promise.resolve().then(() => devTaskChanges(p, deps) as TaskChanges),
+      now: () => t,
+    });
     try {
-      const stats = createTaskStats({
-        load: (p) => Promise.resolve().then(() => devTaskChanges(p, deps) as TaskChanges),
-        now: () => t,
-      });
       const sweep = { minAgeMs: 15_000, trailing: false };
       stats.request([wt], sweep);
       await stats.idle();
@@ -99,8 +99,8 @@ describe("task changes on real git", () => {
       await new Promise((r) => setTimeout(r, 0));
       expect(stats.stats.value.has(wt)).toBe(false);
       expect(unhandled).toEqual([]);
-      stats.stop();
     } finally {
+      stats.stop();
       process.off("unhandledRejection", onUnhandled);
     }
   }, GIT_TEST_TIMEOUT_MS);

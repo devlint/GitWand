@@ -88,4 +88,17 @@ describe("readAhead on real git", () => {
     const { wt } = repoWithTask();
     expect(await readAhead(wt, { ref: "gone", source: "created-from" }, standing)).toBeNull();
   }, GIT_TEST_TIMEOUT_MS);
+
+  it("an unborn HEAD gives null", async () => {
+    const repo = tmp();
+    git(repo, "init", "-q", "-b", "main");
+    expect(await readAhead(repo, MAIN, standing)).toBeNull();
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("a removed worktree gives null", async () => {
+    const { repo, wt } = repoWithTask();
+    commit(wt, "t.txt", "1\n", "t");
+    git(repo, "worktree", "remove", "--force", wt);
+    expect(await readAhead(wt, MAIN, standing)).toBeNull();
+  }, GIT_TEST_TIMEOUT_MS);
 });
