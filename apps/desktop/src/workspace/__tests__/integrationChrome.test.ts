@@ -89,7 +89,7 @@ describe("step3LaterKey", () => {
     ["none", NONE, "integration.step3Later"],
     ["none with a closed previous", { kind: "none", previous: { number: 1, url: "u", state: "closed" } }, "integration.step3Later"],
     ["closed", pr("closed"), "integration.step3Later"],
-    ["unavailable", UNAVAILABLE, "integration.noPrInfo"],
+    ["unavailable (step 2 already says it)", UNAVAILABLE, null],
     ["draft", pr("draft"), null],
     ["open", pr("open"), null],
     ["merged", pr("merged"), null],

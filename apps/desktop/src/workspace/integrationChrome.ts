@@ -44,9 +44,8 @@ export function stepStates(f: {
 }
 
 /** Why step 3 is not available yet, as a key; null when it is (or when its body already says why). */
-export function step3LaterKey(pr: PrStanding): "integration.step3Later" | "integration.noPrInfo" | null {
+export function step3LaterKey(pr: PrStanding): "integration.step3Later" | null {
   if (pr.kind === "none") return "integration.step3Later";
-  if (pr.kind === "unavailable") return "integration.noPrInfo";
   if (pr.kind === "pr" && pr.state === "closed") return "integration.step3Later";
   return null;
 }
