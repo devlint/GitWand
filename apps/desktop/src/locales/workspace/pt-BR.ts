@@ -67,6 +67,7 @@ const dict: Record<WorkspaceKey, string> = {
   "row.archive": "Arquivar",
   "row.prMerged": "Pull request #{0} mesclado",
   "row.prChip": "#{0}",
+  "row.diffStat": "{0} linhas adicionadas, {1} removidas",
   "row.prDismiss": "Dispensar",
   "row.actions": "Ações da tarefa",
   "row.renamePlaceholder": "Nome da tarefa (vazio para nenhum)",

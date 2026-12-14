@@ -74,6 +74,7 @@ const en = {
   "row.archive": "Archive",
   "row.prMerged": "Pull request #{0} merged",
   "row.prChip": "#{0}",
+  "row.diffStat": "{0} lines added, {1} removed",
   "row.prDismiss": "Dismiss",
   "row.actions": "Task actions",
   "row.renamePlaceholder": "Task name (empty for none)",

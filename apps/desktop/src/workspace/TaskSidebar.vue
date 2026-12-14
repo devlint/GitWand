@@ -10,6 +10,7 @@ import { computed } from "vue";
 import { repoAvatarHue, repoInitials } from "./repoAvatar";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
+import type { TaskStat } from "./taskStats";
 import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
 
 const props = defineProps<{
@@ -36,6 +37,8 @@ const props = defineProps<{
   activityOpen?: boolean;
   /** Unread feed entries per task path (a mark on each row). */
   feedUnreadByTask?: ReadonlyMap<string, number>;
+  /** Lines added / removed per task path (absent while unknown). */
+  stats?: ReadonlyMap<string, TaskStat>;
   /** Archived ids whose restore failed (Forget only). */
   archiveFailed?: ReadonlySet<string>;
   /** The merged-PR hint of a task (null for none). */
@@ -166,6 +169,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               :summary="summaries[task.path] ?? NO_SESSION"
               :now="now"
               :feed-unread="feedUnreadByTask?.get(task.path) ?? 0"
+              :stat="stats?.get(task.path) ?? null"
               @select="emit('select', task.path, group.repoPath)"
               @rename="(name) => emit('rename', task, name)"
               :pr-merged="prHint?.(task) ?? null"

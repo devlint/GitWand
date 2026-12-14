@@ -30,7 +30,7 @@ import { useI18n } from "../composables/useI18n";
 import { useLogs } from "../composables/useLogs";
 import type { RepoChangeEvent } from "../utils/backend";
 import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFileAtRevision, revealInFileManager } from "../utils/backend";
-import { taskFileDiff } from "../utils/backend-task-changes";
+import { taskFileDiff, type TaskChanges } from "../utils/backend-task-changes";
 import type { TaskChangeRef } from "../composables/useFilePreview";
 import { tw } from "../utils/workspaceStrings";
 
@@ -49,6 +49,8 @@ const emit = defineEmits<{
   /** A dirty tab's close: the host asks before it is lost. */
   "request-close-tab": [tabId: number];
   "open-in-editor": [path: string];
+  /** The task's changes, each time a read lands (the sidebar's +/− reuses it). */
+  changes: [changes: TaskChanges];
 }>();
 
 const { t } = useI18n();
@@ -62,6 +64,9 @@ const taskPath = toRef(props, "taskPath");
 const shown = toRef(props, "shown");
 const gatedWatcher = useGatedWatcher(toRef(props, "watcher"), shown);
 const { changes, error: changesError, refresh: refreshChanges, byPath } = useTaskChanges(taskPath, gatedWatcher, { active: shown });
+watch(changes, (c) => {
+  if (c) emit("changes", c);
+});
 const status = useWatchedLoad(taskPath, gatedWatcher, (p) => getGitStatus(p), { active: shown });
 const repoFiles = computed(() => (status.data.value ? statusToEntries(status.data.value) : []));
 

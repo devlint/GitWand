@@ -47,7 +47,7 @@ import { ghBranchPr } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
-import { tw, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
+import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
@@ -62,6 +62,8 @@ import { useActivityFeed, type FeedEntry } from "./activityFeed";
 import { startFeedReading } from "./useFeedReading";
 import { summarizeSessions, type SessionSummary } from "./taskSummary";
 import { STATUS_LABEL_KEY, taskSubtitle } from "./taskSubtitle";
+import { useTaskStats } from "./useTaskStats";
+import type { TaskChanges } from "../utils/backend-task-changes";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
@@ -143,6 +145,7 @@ function sessionsWarning(n: number): string {
 const groups = tasks.groups;
 const selected = tasks.selected;
 const selectedPath = computed(() => selected.value?.path ?? null);
+const taskStats = useTaskStats({ groups, selectedPath });
 const noRepo = computed(() => repoTabs.tabs.value.length === 0);
 
 /**
@@ -451,6 +454,8 @@ const selectedSubtitle = computed(() => {
     statusLabel: (s) => tw(STATUS_LABEL_KEY[s]),
     mergedLabel: (n) => tw("integration.prMerged", n),
     listSep: tw("status.sep"),
+    ahead: taskStats.ahead.value,
+    aheadLabel: (n) => twCount(n, "header.aheadOne", "header.aheadOther"),
   });
 });
 
@@ -862,6 +867,7 @@ const repoWatcher = useRepoWatcher();
 // No kind covers `.git/worktrees/`; output in a task's terminal (below) and
 // window focus catch the rest.
 const offWatcher = repoWatcher.on(["refs", "head"], () => {
+  taskStats.onRefs();
   const task = selected.value;
   if (task) void tasks.refresh(task.repoPath);
   refreshPane({ kind: "watcher" });
@@ -900,6 +906,7 @@ watch(repoWatcher.healthy, (up) => {
 // Output in a task's terminal may have changed its worktree list (a branch
 // switch, a worktree added): refresh the repositories that list it.
 sessions.setMutationHandler((scope) => {
+  taskStats.onOutput(scope);
   for (const g of groups.value) {
     if (g.tasks.some((t) => t.path === scope)) void tasks.refresh(g.repoPath);
   }
@@ -911,6 +918,7 @@ sessions.setMutationHandler((scope) => {
 });
 
 const onWindowFocus = () => {
+  taskStats.onFocus();
   void tasks.refreshAll();
   refreshPane({ kind: "focus" });
   void refreshPrPane();
@@ -994,6 +1002,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", onWindowFocus);
+  taskStats.stop();
   offWatcher();
   clearTimeout(paneOutputTimer);
   void paneRepo.show(null);
@@ -1663,6 +1672,7 @@ async function backToClassic() {
       :activity-unread="activityUnread"
       :activity-open="showActivity"
       :feed-unread-by-task="feed.unreadByTask.value"
+      :stats="taskStats.stats.value"
       :archive-failed="archiver.failed.value"
       :archive-busy="archiver.busy.value"
       :pr-hint="mergedPrs.hintFor"
@@ -1812,6 +1822,7 @@ async function backToClassic() {
           :agent-working="tabsOf(path).some((tab) => tab.alive && tab.status === 'working')"
           @request-close-tab="(id: number) => void onRequestCloseTab(path, id)"
           @open-in-editor="(file: string) => void openInTaskEditor(path, file)"
+          @changes="(c: TaskChanges) => taskStats.accept(path, c)"
         />
         <!-- Mounted when a task first shows Integration mode, then kept (hidden, it reads nothing). -->
         <IntegrationMode

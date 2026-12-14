@@ -11,6 +11,7 @@ import { useI18n } from "../composables/useI18n";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { waitingMinutes, type AgentType, type SessionSummary } from "./taskSummary";
 import type { Task } from "./useTasks";
+import { formatStatCount, showsStat, type TaskStat } from "./taskStats";
 import { branchUnderName, taskTitle } from "./taskLabel";
 import { taskNodeLook } from "./taskNode";
 import { rowSubtitle, STATUS_LABEL_KEY } from "./taskSubtitle";
@@ -25,6 +26,8 @@ const props = defineProps<{
   prMerged?: { number: number; url: string } | null;
   /** Unread activity feed entries of this task (the mark shows above 0, never on the selected row). */
   feedUnread?: number;
+  /** The task's lines added / removed; nothing is shown while unknown, truncated or 0/0. */
+  stat?: TaskStat | null;
 }>();
 
 const emit = defineEmits<{
@@ -36,7 +39,17 @@ const emit = defineEmits<{
   dismissPr: [number: number];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const stat = computed(() => {
+  const s = props.stat;
+  if (!showsStat(s)) return null;
+  const fmt = (n: number) => formatStatCount(n, locale.value);
+  return {
+    add: s.additions > 0 ? "+" + fmt(s.additions) : "",
+    del: s.deletions > 0 ? "\u2212" + fmt(s.deletions) : "",
+    spoken: tw("row.diffStat", s.additions, s.deletions),
+  };
+});
 /** An agent's name as the "+" menu says it: read with its icon by assistive tech. */
 const AGENT_NAMES: Record<AgentType, () => string> = {
   claude: () => t("terminal.menuClaude"),
@@ -99,6 +112,7 @@ const subtitle = computed(() =>
  */
 const spokenSessions = computed(() => {
   const items = props.summary.agents.map((a) => AGENT_NAMES[a]());
+  if (stat.value) items.unshift(stat.value.spoken);
   if (waiting.value) items.push(twJoin([waiting.value.text, waiting.value.minutes]));
   else if (props.summary.status) items.push(tw(STATUS_LABEL_KEY[props.summary.status]));
   if (props.summary.live > 0) items.push(liveText.value);
@@ -289,6 +303,10 @@ function onRenameKey(e: KeyboardEvent) {
         <span class="ws-row__label">{{ label }}</span>
         <span v-if="prMerged" class="ws-row__chip" aria-hidden="true" v-tooltip="tw('row.prMerged', prMerged.number)">{{ tw("row.prChip", prMerged.number) }}</span>
         <AgentIcon v-for="agent in summary.agents" :key="agent" class="ws-row__agent" :agent="agent" :size="16" />
+        <span v-if="stat" class="ws-row__stat" aria-hidden="true">
+          <span v-if="stat.add" class="ws-row__add">{{ stat.add }}</span>
+          <span v-if="stat.del" class="ws-row__del">{{ stat.del }}</span>
+        </span>
         <span v-if="summary.live > 0" class="ws-row__live" aria-hidden="true" v-tooltip="liveText">{{ summary.live }}</span>
         <!-- The leading space keeps it a separate word from the label. -->
         <span v-if="spokenSessions" class="ws-row__sr">{{ " " + spokenSessions }}</span>
@@ -496,8 +514,19 @@ function onRenameKey(e: KeyboardEvent) {
 /* Lines changed (shown from the stats slice): never shrinks, the label does. */
 .ws-row__stat {
   flex: none;
-  font-size: 11px;
+  display: inline-flex;
+  gap: 4px;
+}
+.ws-row__add,
+.ws-row__del {
   font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-sm);
+}
+.ws-row__add {
+  color: var(--ws-add);
+}
+.ws-row__del {
+  color: var(--ws-del);
 }
 /* The "…" button's room at the row's end, so it never covers the live count or the unread dot. */
 .ws-row-wrap--actions .ws-row {

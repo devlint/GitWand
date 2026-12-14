@@ -185,3 +185,13 @@ export async function filesModeStub() {
     }),
   };
 }
+
+/** An empty `TaskChanges` (no target, no files): what the stats read answers in shell tests that do not look at it. */
+export function emptyTaskChanges() {
+  return { target: null, mergeBase: null, diffBase: null, files: [], truncated: false, uncommittedOnly: false, reason: null };
+}
+
+/** `utils/backend-task-changes`: every read answers `answer(cwd)` (default: empty). */
+export function backendTaskChangesMock<T extends object>(real: T, answer: (cwd: string) => unknown = () => emptyTaskChanges()) {
+  return { ...real, taskChanges: vi.fn(async (cwd: string) => answer(cwd)), taskFileDiff: vi.fn() };
+}
