@@ -383,7 +383,7 @@ const reviewBadgeTooltip = computed(() => {
               <button
                 v-if="section === 'staged'"
                 type="button"
-                class="tcp__btn"
+                class="btn ws-btn--link ws-btn--sm"
                 data-action="unstage-all"
                 :disabled="attemptRunning"
                 @click="unstage(staged.map((e) => e.path))"
@@ -391,14 +391,14 @@ const reviewBadgeTooltip = computed(() => {
               <button
                 v-else
                 type="button"
-                class="tcp__btn"
+                class="btn ws-btn--link ws-btn--sm"
                 data-action="stage-all"
                 :disabled="attemptRunning"
                 @click="stage(changes.map((e) => e.path))"
               >{{ tw("filesCommitStageAll") }}</button>
               <button
                 type="button"
-                class="tcp__btn tcp__btn--danger"
+                class="btn ws-btn--danger ws-btn--plain ws-btn--sm"
                 data-action="discard-all"
                 :disabled="attemptRunning"
                 @click="discard(section, (section === 'staged' ? staged : changes).map((e) => e.path))"
@@ -482,7 +482,7 @@ const reviewBadgeTooltip = computed(() => {
           <button
             v-if="secretsScanner.activeFindings.value.length > 0"
             type="button"
-            class="tcp__btn tcp__btn--warn"
+            class="btn ws-btn--secondary ws-btn--sm tcp__warn"
             data-action="secrets"
             :title="t('secrets.badgeTooltip', secretsScanner.activeFindings.value.length)"
             :aria-label="t('secrets.badgeTooltip', secretsScanner.activeFindings.value.length)"
@@ -491,7 +491,7 @@ const reviewBadgeTooltip = computed(() => {
           <button
             v-if="commitReview.effectiveEnabled.value && staged.length > 0"
             type="button"
-            class="tcp__btn"
+            class="btn ws-btn--secondary ws-btn--sm"
             data-action="review"
             :disabled="commitReview.running.value"
             @click="reviewStaged"
@@ -503,7 +503,7 @@ const reviewBadgeTooltip = computed(() => {
           <button
             v-if="commitReview.findings.value.length > 0"
             type="button"
-            class="tcp__btn"
+            class="btn ws-btn--secondary ws-btn--sm"
             data-action="review-findings"
             :title="reviewBadgeTooltip"
             :aria-label="reviewBadgeTooltip"
@@ -511,7 +511,7 @@ const reviewBadgeTooltip = computed(() => {
           >● {{ commitReview.findings.value.length }}</button>
           <button
             type="button"
-            class="tcp__btn"
+            class="btn ws-btn--secondary ws-btn--sm"
             data-action="generate"
             :disabled="generating || staged.length === 0"
             :title="generating ? tw('filesCommitGenerating') : tw('filesCommitGenerate')"
@@ -519,12 +519,12 @@ const reviewBadgeTooltip = computed(() => {
           >{{ generating ? tw("filesCommitGenerating") : tw("filesCommitGenerate") }}</button>
           <button
             type="button"
-            class="tcp__btn tcp__btn--primary"
+            class="btn ws-btn--primary ws-btn--sm"
             data-action="commit"
             :disabled="blocker !== null"
             :title="blockerText || undefined"
             @click="onCommit"
-          >{{ tw("filesCommitButton") }}</button>
+          >{{ staged.length > 0 ? twCount(staged.length, "filesCommitButtonOne", "filesCommitButtonOther") : tw("filesCommitButton") }}</button>
         </div>
       </div>
     </div>
@@ -569,44 +569,43 @@ const reviewBadgeTooltip = computed(() => {
 </template>
 
 <style scoped>
-.tcp { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--color-border); font-size: var(--font-size-xs); }
-.tcp__head { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-text); text-align: left; border-radius: var(--radius-sm); }
-.tcp__head:hover { background: var(--color-bg-tertiary); }
-.tcp__chevron { width: 10px; color: var(--color-text-muted); }
+.tcp { display: flex; flex-direction: column; min-height: 0; border-top: none; font-size: var(--font-size-xs); }
+.tcp__head { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-1) var(--space-3); background: transparent; color: var(--ws-text); text-align: left; border-radius: var(--radius-sm); }
+.tcp__head:hover { background: var(--ws-hover); }
+.tcp__chevron { width: 10px; color: var(--ws-text-muted); }
 .tcp__title { font-weight: 600; }
-.tcp__count { color: var(--color-text-muted); }
+.tcp__count { color: var(--ws-text-muted); }
 .tcp__body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .tcp__lists { flex: 1; min-height: 0; overflow-y: auto; }
-.tcp__empty { margin: var(--space-2) var(--space-3); color: var(--color-text-muted); }
+.tcp__empty { margin: var(--space-2) var(--space-3); color: var(--ws-text-muted); }
 .tcp__section-head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-3); }
-.tcp__section-title { flex: 1; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.tcp__section-title { flex: 1; color: var(--ws-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
 .tcp__section-count { margin-left: var(--space-1); }
 .tcp__rows { list-style: none; margin: 0; padding: 0; }
 .tcp__row { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-3) 0 0; min-width: 0; }
 .tcp__open { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; padding: 2px 0 2px var(--space-3); background: transparent; color: inherit; font: inherit; text-align: left; border-radius: var(--radius-sm); cursor: pointer; }
-.tcp__row:hover { background: var(--color-bg-tertiary); }
-.tcp__status { width: 12px; flex-shrink: 0; font-family: var(--font-mono); color: var(--color-text-muted); }
-.tcp__status[data-status="A"] { color: var(--color-success, var(--color-text)); }
-.tcp__status[data-status="D"] { color: var(--color-danger, var(--color-text)); }
+.tcp__row:hover { background: var(--ws-hover); }
+/* Badge text colours, no box: the rows are dense. */
+.tcp__status { width: 12px; flex-shrink: 0; font-family: var(--font-mono); color: var(--ws-text-muted); }
+.tcp__status[data-status="M"] { color: var(--ws-badge-m-text); }
+.tcp__status[data-status="A"] { color: var(--ws-badge-a-text); }
+.tcp__status[data-status="D"] { color: var(--ws-badge-d-text); }
+.tcp__status[data-status="R"] { color: var(--ws-badge-r-text); }
 .tcp__name { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tcp__folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); }
+.tcp__folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-text-muted); }
 /* Hidden by opacity, not display: the buttons stay in the tab order. */
 .tcp__row-actions { display: inline-flex; gap: 2px; flex-shrink: 0; opacity: 0; }
 .tcp__row:hover .tcp__row-actions, .tcp__row:focus-within .tcp__row-actions, .tcp__row-actions:has(:focus-visible) { opacity: 1; }
-.tcp__icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); }
-.tcp__icon:hover { background: var(--color-bg-secondary); color: var(--color-text); }
+.tcp__icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: transparent; color: var(--ws-text-muted); }
+.tcp__icon:hover { background: var(--ws-hover); color: var(--ws-text); }
 .tcp__icon:disabled { opacity: 0.4; cursor: default; }
-.tcp__form { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--color-border); }
-.tcp__summary, .tcp__description { width: 100%; box-sizing: border-box; padding: var(--space-1) var(--space-2); font: inherit; color: var(--color-text); background: var(--color-bg-secondary); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+.tcp__form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--ws-inset-border); }
+.tcp__summary, .tcp__description { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; color: var(--ws-text); background: var(--ws-field-bg); border: 1px solid var(--ws-field-border); border-radius: var(--ws-radius-btn); }
+.tcp__summary::placeholder, .tcp__description::placeholder { color: var(--ws-text-muted); opacity: 1; }
 .tcp__description { resize: vertical; min-height: 48px; }
 .tcp__summary[readonly], .tcp__description[readonly] { opacity: 0.6; }
-.tcp__notice { margin: 0; color: var(--color-text-muted); }
-.tcp__notice--error { color: var(--color-danger, var(--color-text)); }
-.tcp__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
-.tcp__btn { padding: 2px var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: transparent; color: var(--color-text); font-size: var(--font-size-xs); white-space: nowrap; }
-.tcp__btn:disabled { opacity: 0.5; cursor: default; }
-.tcp__btn--primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-contrast, #fff); }
-.tcp__btn--danger { color: var(--color-danger, var(--color-text)); }
-.tcp__btn--warn { color: var(--color-warning, var(--color-text)); }
-.tcp__section-head .tcp__btn { border-color: transparent; color: var(--color-text-muted); }
+.tcp__notice { margin: 0; color: var(--ws-text-muted); }
+.tcp__notice--error { color: var(--ws-danger-text); }
+.tcp__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+.tcp__warn { color: var(--ws-waiting-text); }
 </style>

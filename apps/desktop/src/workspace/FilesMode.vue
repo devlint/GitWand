@@ -420,7 +420,7 @@ defineExpose({
   background: var(--ws-seg-count-bg); color: var(--ws-text-secondary);
 }
 .fm__seg-btn[aria-checked="true"] .fm__seg-count { color: var(--ws-text); }
-.fm__commit { display: flex; flex-direction: column; min-height: 0; }
+.fm__commit { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--ws-inset-border); }
 .fm__commit--open { flex: 0 1 50%; }
 .fm__commit > * { flex: 1; min-height: 0; }
 .fm__tree { display: flex; flex-direction: column; flex: 1; min-height: 0; }
