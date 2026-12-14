@@ -81,6 +81,10 @@
   background: var(--ws-hover);
   color: var(--ws-text);
 }
+/* Focused by keyboard: full text colour, so its ✕ (at .7) stays at 3:1. */
+.ws-root .ws-files .fe__tab:focus-visible {
+  color: var(--ws-text);
+}
 .ws-root .ws-files .fe__tab--active,
 .ws-root .ws-files .fe__tab--active:hover {
   background: var(--ws-panel);
@@ -124,6 +128,16 @@
 .ws-root .ws-files .ftp__row:hover {
   background: var(--ws-hover);
 }
+/*
+ * Ignored rows: the shared 0.5 opacity drops their text under 4.5:1 (3.3 dark,
+ * 2.4 light). Dimmed by the muted colour and italics instead. Before the
+ * cursor rule, so an ignored cursor row takes the selected text colour.
+ */
+.ws-root .ws-files .ftp__row--ignored {
+  opacity: 1;
+  color: var(--ws-text-muted);
+  font-style: italic;
+}
 /* The tree's cursor row, as the selected row. */
 .ws-root .ws-files .ftp__row--active,
 .ws-root .ws-files .ftp__row--active:hover {
@@ -132,6 +146,14 @@
   box-shadow: inset 0 0 0 1px var(--ws-sel-ring);
 }
 .ws-root .ws-files .ftp__scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ws-accent);
+}
+/*
+ * The keyboard cursor while the tree has focus: the accent ring, as the
+ * changes list (`ChangesList.vue`, `.cl__row--cursor`). The selection ring
+ * alone is under 3:1. (0,5,0): above the row's hover rules.
+ */
+.ws-root .ws-files .ftp__scroll:focus-visible .ftp__row--active {
   box-shadow: inset 0 0 0 2px var(--ws-accent);
 }
 .ws-root .ws-files .ftp__status--added,

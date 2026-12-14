@@ -147,13 +147,13 @@ const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-accent", "--ws-panel", GRAPHIC], // active tab underline, its dirty dot
   ["--ws-accent", "--ws-hover", GRAPHIC, "--ws-inset"], // dirty dot on a hovered tab
 ];
-// The tree's status letters, bare on a row (A, M, D colours). On a hovered row only
-// M and D are pinned: light A (#15803d) over the hover tint is 4.34:1, an open
-// question for the maintainer (the commit panel's A letter has the same case).
+// The tree's and the commit panel's status letters, bare on a row (A, M, D colours).
 for (const k of ["m", "a", "d"]) {
-  SLICE5.push([`--ws-badge-${k}-text`, "--ws-inset", TEXT], [`--ws-badge-${k}-text`, "--ws-sel-bg", TEXT]);
+  SLICE5.push([`--ws-badge-${k}-text`, "--ws-inset", TEXT], [`--ws-badge-${k}-text`, "--ws-sel-bg", TEXT],
+              [`--ws-badge-${k}-text`, "--ws-hover", TEXT, "--ws-inset"]);
 }
-for (const k of ["m", "d"]) SLICE5.push([`--ws-badge-${k}-text`, "--ws-hover", TEXT, "--ws-inset"]);
+// Ignored tree rows (muted, italic): --ws-text-muted on the inset, a hovered row and
+// the selected row, all pinned above.
 for (const k of ["m", "a", "d", "r"]) {
   SLICE5.push([`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-inset"],
               [`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-sel-bg"]);
@@ -254,6 +254,22 @@ describe("workspaceTheme.css contrast", () => {
   it("every variable of the slice 5 table is declared in the dark block", () => {
     const dark = blockVars(css, ".ws-root");
     expect(SLICE5_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  it("the light added letter is the approved light + green", () => {
+    // #15803d was 4.34:1 on a hovered row; #166534 is light --ws-add.
+    const light = themeVars(css, "light");
+    expect(light["--ws-badge-a-text"]).toBe("#166534");
+    expect(light["--ws-badge-a-text"]).toBe(light["--ws-add"]);
+  });
+
+  it("a .7 mark in the focused tab's text colour is at least 3:1 on the inset, both themes", () => {
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const a = Math.round(0.7 * 255).toString(16).padStart(2, "0");
+      const mark = over(`${v["--ws-text"]}${a}`, v["--ws-inset"]);
+      expect(contrast(mark, v["--ws-inset"]), `${theme}: tab ✕`).toBeGreaterThanOrEqual(GRAPHIC);
+    }
   });
 
   it("every variable of the slice 5 table is declared in the light block", () => {

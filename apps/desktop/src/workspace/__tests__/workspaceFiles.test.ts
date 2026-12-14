@@ -110,6 +110,23 @@ describe("workspaceFiles.css", () => {
     expect(ftp).toMatch(/background:\s*transparent;/);
   });
 
+  it("the tree's keyboard cursor takes the accent ring while the tree has focus", () => {
+    expect(rule(`${F} .ftp__scroll:focus-visible .ftp__row--active`)).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--ws-accent\);/);
+  });
+
+  it("ignored tree rows are dimmed by colour and italics, not opacity", () => {
+    const r = rule(`${F} .ftp__row--ignored`);
+    expect(r).toMatch(/opacity:\s*1;/);
+    expect(r).toMatch(/color:\s*var\(--ws-text-muted\);/);
+    expect(r).toMatch(/font-style:\s*italic;/);
+    // Declared before the cursor rule, so an ignored cursor row takes the selected text colour.
+    expect(css.indexOf(`${F} .ftp__row--ignored`)).toBeLessThan(css.indexOf(`${F} .ftp__row--active`));
+  });
+
+  it("a keyboard-focused tab takes the full text colour", () => {
+    expect(rule(`${F} .fe__tab:focus-visible`)).toMatch(/color:\s*var\(--ws-text\);/);
+  });
+
   it("no --color- token is set, only read through var() fallbacks", () => {
     expect(css).not.toMatch(/(^|[;{\s])--color-[\w-]+\s*:/);
   });
