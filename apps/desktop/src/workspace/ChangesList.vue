@@ -15,6 +15,7 @@ import { useVirtualRows } from "../composables/useVirtualRows";
 import type { TaskChangedFile, TaskChanges } from "../utils/backend-task-changes";
 import { tw, twCount } from "../utils/workspaceStrings";
 import type { WorkspaceKey } from "../locales/workspace/en";
+import { badgeKind, dirOf, nameOf, splitAround } from "./filesChrome";
 
 const props = defineProps<{
   changes: TaskChanges | null;
@@ -28,7 +29,7 @@ const emit = defineEmits<{
   retry: [];
 }>();
 
-const ROW_HEIGHT = 24;
+const ROW_HEIGHT = 30;
 const files = computed(() => props.changes?.files ?? []);
 
 const scrollEl = ref<HTMLElement | null>(null);
@@ -73,11 +74,25 @@ const header = computed(() => {
   if (!c) return null;
   if (c.uncommittedOnly) {
     const key = c.reason ? REASONS[c.reason] : undefined;
-    return { text: tw("filesModeUncommittedOnly", key ? tw(key) : (c.reason ?? "")), title: undefined };
+    return {
+      text: tw("filesModeUncommittedOnly", key ? tw(key) : (c.reason ?? "")),
+      title: undefined,
+      ref: null,
+      before: "",
+      after: "",
+    };
   }
   const targetRef = c.target?.ref ?? "";
   const source = c.target ? SOURCES[c.target.source] : undefined;
-  return { text: tw("filesModeComparedWith", targetRef), title: source ? tw(source) : undefined };
+  // The ref is drawn in mono inside the one translated sentence (word order is the translator's).
+  const [before, after] = splitAround((r) => tw("filesModeComparedWith", r));
+  return {
+    text: tw("filesModeComparedWith", targetRef),
+    title: source ? tw(source) : undefined,
+    ref: c.target ? targetRef : null,
+    before,
+    after,
+  };
 });
 
 const totals = computed(() => {
@@ -96,9 +111,6 @@ const noChanges = computed(() => {
   const c = props.changes;
   return c !== null && !c.uncommittedOnly && c.files.length === 0 && c.target !== null;
 });
-
-const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
 // Keyboard: one tab stop, the cursor is `aria-activedescendant`. It is kept
 // as a path, so a refresh that adds or removes rows above it does not move it
@@ -142,17 +154,20 @@ function onDblClick(i: number) {
 <template>
   <div class="cl">
     <div v-if="header" class="cl__head">
-      <span class="cl__target" :title="header.title">{{ header.text }}</span>
-      <span class="cl__counts">
-        {{ countText }}
-        <span class="cl__add">+{{ totals.additions }}</span>
-        <span class="cl__del">−{{ totals.deletions }}</span>
+      <span class="cl__target" :title="header.title">
+        <template v-if="header.ref !== null">{{ header.before }}<b class="cl__ref">{{ header.ref }}</b>{{ header.after }}</template>
+        <template v-else>{{ header.text }}</template>
+      </span>
+      <!-- The visible count is the Changes segment's; here it is for screen readers. -->
+      <span v-if="files.length > 0" class="cl__counts">
+        <span class="cl__sr">{{ countText }}</span>
+        <span class="cl__add">+{{ totals.additions }}</span> <span class="cl__del">−{{ totals.deletions }}</span>
       </span>
     </div>
     <p v-else-if="!error" class="cl__note" aria-busy="true">{{ tw("filesModeLoading") }}</p>
     <div v-if="error" class="cl__error" role="alert">
       <span>{{ tw("filesModeError", error) }}</span>
-      <button type="button" class="btn btn--ghost btn--sm" @click="emit('retry')">{{ tw("filesModeRetry") }}</button>
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm" @click="emit('retry')">{{ tw("filesModeRetry") }}</button>
     </div>
     <p v-if="noChanges" class="cl__note">{{ tw("filesModeNoChanges", changes!.target!.ref) }}</p>
     <p v-if="changes?.truncated" class="cl__note" role="status">{{ tw("filesModeTruncated") }}</p>
@@ -183,7 +198,7 @@ function onDblClick(i: number) {
         >
           <span
             class="cl__status"
-            :class="`cl__status--${file.status}`"
+            :class="`cl__status--${badgeKind(file.status)}`"
             :title="tw(STATUS_TITLES[file.status])"
             aria-hidden="true"
           >{{ file.status }}</span>
@@ -208,30 +223,50 @@ function onDblClick(i: number) {
 </template>
 
 <style scoped>
-.cl { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: 12px; }
-.cl__head { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--color-border); color: var(--color-text-muted); }
-.cl__target { color: var(--color-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cl__note { margin: 0; padding: 8px 10px; color: var(--color-text-muted); font-style: italic; }
-.cl__error { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--color-danger); }
+.cl { display: flex; flex-direction: column; min-height: 0; flex: 1; font-size: var(--font-size-sm); }
+.cl__head {
+  display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
+  padding: 0 12px 10px; border-bottom: none;
+  color: var(--ws-text-muted); font-size: var(--font-size-sm);
+}
+.cl__target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl__ref { font-family: var(--font-mono); font-weight: 600; color: var(--ws-text); }
+.cl__counts { white-space: nowrap; }
+.cl__counts::before { content: "·" / ""; margin-right: 6px; }
+.cl__note { margin: 0; padding: 8px 12px; color: var(--ws-text-muted); font-style: italic; }
+.cl__error { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--ws-danger-text); }
 .cl__scroll { flex: 1; min-height: 0; overflow: auto; outline: none; }
-.cl__scroll:focus-visible { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.cl__scroll:focus-visible { box-shadow: inset 0 0 0 2px var(--ws-accent); }
 .cl__sizer { position: relative; width: 100%; }
-.cl__row { position: absolute; top: 0; left: 0; width: 100%; height: 24px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px; white-space: nowrap; cursor: default; }
-.cl__row:hover { background: var(--color-bg-hover, rgba(127, 127, 127, 0.08)); }
-.cl__row--active { background: var(--color-bg-selected, rgba(127, 127, 127, 0.16)); }
-.cl__scroll:focus-visible .cl__row--cursor { box-shadow: inset 2px 0 0 var(--color-accent); }
-.cl__status { width: 12px; font-size: 10px; font-weight: 600; text-align: center; flex-shrink: 0; }
-.cl__status--A, .cl__status--R { color: var(--color-status-added); }
-.cl__status--M, .cl__status--T { color: var(--color-status-modified, var(--color-accent)); }
-.cl__status--D { color: var(--color-danger); }
-.cl__name { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 60%; }
+.cl__row {
+  position: absolute; top: 0; left: 6px; width: calc(100% - 12px); height: 30px; box-sizing: border-box;
+  display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px;
+  white-space: nowrap; cursor: default; color: var(--ws-text-secondary);
+}
+.cl__row:hover { background: var(--ws-hover); }
+.cl__row--active, .cl__row--active:hover {
+  background: var(--ws-sel-bg); color: var(--ws-text);
+  box-shadow: inset 0 0 0 1px var(--ws-sel-ring), var(--ws-sel-shadow);
+}
+/* The keyboard cursor: wins over the selected ring on the same row. */
+.cl__scroll:focus-visible .cl__row--cursor { box-shadow: inset 0 0 0 2px var(--ws-accent); }
+.cl__status {
+  width: 18px; height: 18px; border-radius: 5px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 800;
+}
+.cl__status--m { background: var(--ws-badge-m-bg); color: var(--ws-badge-m-text); }
+.cl__status--a { background: var(--ws-badge-a-bg); color: var(--ws-badge-a-text); }
+.cl__status--d { background: var(--ws-badge-d-bg); color: var(--ws-badge-d-text); }
+.cl__status--r { background: var(--ws-badge-r-bg); color: var(--ws-badge-r-text); }
+.cl__name { font-family: var(--font-mono); color: inherit; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 60%; }
 .cl__name--deleted { text-decoration: line-through; }
-.cl__dir, .cl__old { color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cl__dir, .cl__old { color: var(--ws-text-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cl__spacer { flex: 1; }
-.cl__add { color: var(--color-status-added); font-family: var(--font-mono); }
-.cl__del { color: var(--color-danger); font-family: var(--font-mono); }
-.cl__bin { color: var(--color-text-muted); }
-.cl__conflict { color: var(--color-danger); font-weight: 700; }
-.cl__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-status-modified, var(--color-accent)); flex-shrink: 0; }
+.cl__add { color: var(--ws-add); font-family: var(--font-mono); }
+.cl__del { color: var(--ws-del); font-family: var(--font-mono); }
+.cl__bin { color: var(--ws-text-muted); }
+.cl__conflict { color: var(--ws-danger-text); font-weight: 700; }
+.cl__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ws-badge-m-text); flex-shrink: 0; }
 .cl__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

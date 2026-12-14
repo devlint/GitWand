@@ -115,6 +115,70 @@ const SLICE4_NAMES = [
   "agent-antigravity", "agent-shell", "frame-gap",
 ].map((n) => `--ws-${n}`);
 
+const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
+  ["--ws-text", "--ws-seg-on-bg", TEXT, "--ws-track"],
+  ["--ws-text-secondary", "--ws-seg-count-bg", TEXT, "--ws-track"],
+  ["--ws-text-secondary", "--ws-inset", TEXT], // row names
+  ["--ws-text-muted", "--ws-inset", TEXT], // folders, hunk headers
+  ["--ws-text-muted", "--ws-sel-bg", TEXT],
+  ["--ws-text", "--ws-sel-bg", TEXT],
+  ["--ws-add", "--ws-inset", TEXT], ["--ws-del", "--ws-inset", TEXT],
+  ["--ws-add", "--ws-sel-bg", TEXT], ["--ws-del", "--ws-sel-bg", TEXT],
+  ["--ws-accent", "--ws-inset", GRAPHIC], ["--ws-accent", "--ws-sel-bg", GRAPHIC], // the list cursor
+  ["--ws-text", "--ws-diff-add-bg", TEXT, "--ws-inset"], ["--ws-text", "--ws-diff-del-bg", TEXT, "--ws-inset"],
+  ["--ws-diff-lineno", "--ws-inset", TEXT],
+  ["--ws-diff-lineno", "--ws-diff-add-bg", TEXT, "--ws-inset"], ["--ws-diff-lineno", "--ws-diff-del-bg", TEXT, "--ws-inset"],
+  ["--ws-add", "--ws-diff-add-bg", TEXT, "--ws-inset"], ["--ws-del", "--ws-diff-del-bg", TEXT, "--ws-inset"],
+  ["--ws-text-muted", "--ws-field-bg", TEXT], // placeholders
+  ["--ws-text", "--ws-field-bg", TEXT],
+  ["--ws-field-border", "--ws-inset", GRAPHIC], ["--ws-field-border", "--ws-field-bg", GRAPHIC],
+  ["--ws-empty-icon", "--ws-inset", GRAPHIC],
+  ["--ws-link", "--ws-btn-secondary-bg", TEXT, "--ws-inset"], // Edit / Blame when on
+  // The changes list (Task 3): a hovered row, the error line and the conflict mark, the uncommitted dot.
+  ["--ws-text-secondary", "--ws-hover", TEXT, "--ws-inset"],
+  ["--ws-text-muted", "--ws-hover", TEXT, "--ws-inset"], // folder and old path on a hovered row
+  ["--ws-danger-text", "--ws-inset", TEXT],
+  ["--ws-badge-m-text", "--ws-inset", GRAPHIC], ["--ws-badge-m-text", "--ws-sel-bg", GRAPHIC],
+  // workspaceFiles.css (Task 5): toolbar buttons on the header, the file tabs, the tree's status letters.
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-inset"],
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-inset"],
+  ["--ws-link", "--ws-btn-secondary-hover", TEXT, "--ws-inset"], // Edit / Blame on, hovered
+  ["--ws-text", "--ws-hover", TEXT, "--ws-inset"], // hovered tab
+  ["--ws-accent", "--ws-panel", GRAPHIC], // active tab underline, its dirty dot
+  ["--ws-accent", "--ws-hover", GRAPHIC, "--ws-inset"], // dirty dot on a hovered tab
+];
+// Final review: the list resizer's keyboard mark (solid accent) on the inset and the panel.
+SLICE5.push(["--ws-accent", "--ws-inset", GRAPHIC], ["--ws-accent", "--ws-panel", GRAPHIC]);
+// Shipped pairs the review found unpinned: a link on the inset, Commit anyway (waiting
+// text on a secondary button over the inset), a hovered danger action, a danger line on
+// the selected row.
+SLICE5.push(
+  ["--ws-link", "--ws-inset", TEXT],
+  ["--ws-waiting-text", "--ws-btn-secondary-bg", TEXT, "--ws-inset"],
+  ["--ws-waiting-text", "--ws-btn-secondary-hover", TEXT, "--ws-inset"], // Commit anyway, hovered
+  ["--ws-danger-text", "--ws-hover", TEXT, "--ws-inset"],
+  ["--ws-danger-text", "--ws-sel-bg", TEXT],
+);
+// The secondary hover carries the text and the secondary text (pinned above on the inset).
+SLICE5.push(["--ws-text", "--ws-btn-secondary-hover", TEXT, "--ws-inset"],
+            ["--ws-text-secondary", "--ws-btn-secondary-hover", TEXT, "--ws-inset"]);
+// The File view's active line: its gutter number on the hover shade over the inset.
+SLICE5.push(["--ws-diff-lineno", "--ws-hover", TEXT, "--ws-inset"]);
+// The tree's and the commit panel's status letters, bare on a row (A, M, D, R colours).
+for (const k of ["m", "a", "d", "r"]) {
+  SLICE5.push([`--ws-badge-${k}-text`, "--ws-inset", TEXT], [`--ws-badge-${k}-text`, "--ws-sel-bg", TEXT],
+              [`--ws-badge-${k}-text`, "--ws-hover", TEXT, "--ws-inset"]);
+}
+// Ignored tree rows (muted, italic): --ws-text-muted on the inset, a hovered row and
+// the selected row, all pinned above.
+for (const k of ["m", "a", "d", "r"]) {
+  SLICE5.push([`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-inset"],
+              [`--ws-badge-${k}-text`, `--ws-badge-${k}-bg`, TEXT, "--ws-sel-bg"]);
+}
+const SLICE5_NAMES = ["seg-on-bg", "seg-on-shadow", "seg-count-bg", "badge-m-bg", "badge-m-text",
+  "badge-a-bg", "badge-a-text", "badge-d-bg", "badge-d-text", "badge-r-bg", "badge-r-text",
+  "field-bg", "field-border", "diff-add-bg", "diff-del-bg", "diff-lineno", "empty-icon"].map((n) => `--ws-${n}`);
+
 const TABLE_NAMES = [
   "ground", "panel", "panel-border", "panel-shadow", "inset", "inset-border", "raised",
   "tile", "tile-shadow", "line", "line-strong", "hover", "text", "text-secondary", "text-muted",
@@ -179,6 +243,74 @@ describe("workspaceTheme.css contrast", () => {
     check4(themeVars(css, "light"), [fg, bg, min], "light");
   });
 
+  const themes5 = (["dark", "light"] as const).flatMap((t) => SLICE5.map((p) => [t, p] as const));
+  it.each(themes5)("slice 5 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
+    check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("each badge's text over its square on a hovered row is at least 4.5:1, both themes", () => {
+    // Three layers: the badge square over the hover tint, over the inset.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      for (const k of ["m", "a", "d", "r"]) {
+        const ground = over(v[`--ws-badge-${k}-bg`], over(v["--ws-hover"], v["--ws-inset"]));
+        expect(contrast(v[`--ws-badge-${k}-text`], ground), `${theme}: badge ${k} on hover`).toBeGreaterThanOrEqual(TEXT);
+      }
+    }
+  });
+
+  it("the count square on the checked segment keeps its text at 4.5:1, both themes", () => {
+    // Two layers: the count square over the checked segment, over the track.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const ground = over(v["--ws-seg-count-bg"], over(v["--ws-seg-on-bg"], v["--ws-track"]));
+      expect(contrast(v["--ws-text"], ground), `${theme}: text on the checked count`).toBeGreaterThanOrEqual(TEXT);
+    }
+  });
+
+  it("a line number on a selected diff line keeps 4.5:1, both themes", () => {
+    // DiffViewer's `.diff-line--selected` (shared, `!important`) paints
+    // --color-accent-soft over the inset. Its two values are read from main.css,
+    // dark block first, then light.
+    const main = strip(readFileSync(resolve(__dirname, "../../assets/main.css"), "utf8"));
+    const soft = [...main.matchAll(/--color-accent-soft:\s*rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/g)]
+      .map((m) => "#" + [m[1], m[2], m[3]].map((c) => Number(c).toString(16).padStart(2, "0")).join("")
+        + Math.round(Number(m[4]) * 255).toString(16).padStart(2, "0"));
+    expect(soft.length, "dark and light --color-accent-soft").toBe(2);
+    (["dark", "light"] as const).forEach((theme, i) => {
+      const v = themeVars(css, theme);
+      const ground = over(soft[i], v["--ws-inset"]);
+      const ratio = contrast(v["--ws-diff-lineno"], ground);
+      expect(ratio, `${theme}: --ws-diff-lineno on the selected line (${ground}) is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
+    });
+  });
+
+  it("every variable of the slice 5 table is declared in the dark block", () => {
+    const dark = blockVars(css, ".ws-root");
+    expect(SLICE5_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  it("the light added letter is the approved light + green", () => {
+    // #15803d was 4.34:1 on a hovered row; #166534 is light --ws-add.
+    const light = themeVars(css, "light");
+    expect(light["--ws-badge-a-text"]).toBe("#166534");
+    expect(light["--ws-badge-a-text"]).toBe(light["--ws-add"]);
+  });
+
+  it("a .7 mark in the focused tab's text colour is at least 3:1 on the inset, both themes", () => {
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const a = Math.round(0.7 * 255).toString(16).padStart(2, "0");
+      const mark = over(`${v["--ws-text"]}${a}`, v["--ws-inset"]);
+      expect(contrast(mark, v["--ws-inset"]), `${theme}: tab ✕`).toBeGreaterThanOrEqual(GRAPHIC);
+    }
+  });
+
+  it("every variable of the slice 5 table is declared in the light block", () => {
+    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    expect(SLICE5_NAMES.filter((n) => !(n in light))).toEqual([]);
+  });
+
   it("light agent colours are their own darker variants", () => {
     const light = themeVars(css, "light"), dark = themeVars(css, "dark");
     expect([light["--ws-agent-claude"], light["--ws-agent-codex"], light["--ws-agent-antigravity"]]).toEqual(["#c2613f", "#5b7cf0", "#3b78e7"]);
@@ -221,6 +353,16 @@ describe("workspaceTheme.css contrast", () => {
       const ratio = contrast(c, ground);
       expect(ratio, `ANSI ${i} (${c}) on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
     }
+  });
+
+  it("a hovered secondary button shows on the inset and on the panel in light", () => {
+    // #f7f6fb equalled the inset: hovering a small button there showed nothing.
+    const v = themeVars(css, "light");
+    expect(v["--ws-btn-secondary-hover"]).toBe("#eeecf6");
+    expect(v["--ws-btn-secondary-hover"]).not.toBe(v["--ws-inset"]);
+    expect(v["--ws-btn-secondary-hover"]).not.toBe(v["--ws-panel"]);
+    expect(contrast(v["--ws-btn-secondary-hover"], v["--ws-inset"])).toBeGreaterThanOrEqual(1.08);
+    expect(contrast(v["--ws-btn-secondary-hover"], v["--ws-panel"])).toBeGreaterThanOrEqual(1.15);
   });
 
   it("over() throws on a malformed top colour and composites a valid one", () => {

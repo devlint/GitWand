@@ -748,6 +748,7 @@ export const DOMAINS = {
       "workspace/ClaudeHooksBanner.vue",
       // Files mode (v4): lazy, mounted per task; the task's changes list and its live data.
       "workspace/ChangesList.vue",
+      "workspace/filesChrome.ts",
       "workspace/FilesMode.vue",
       "workspace/useFilesModeWidth.ts",
       "workspace/useGatedWatcher.ts",
@@ -839,6 +840,7 @@ export const DOMAINS = {
       "workspace/integrationSteps.css",
       "workspace/workspaceTheme.css",
       "workspace/workspaceTerminal.css",
+      "workspace/workspaceFiles.css",
       "workspace/useMergedPrHints.ts",
       "workspace/usePrStanding.ts",
       "workspace/useTaskArchive.ts",

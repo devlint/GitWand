@@ -33,6 +33,7 @@ import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFileAtRe
 import { taskFileDiff, type TaskChanges } from "../utils/backend-task-changes";
 import type { TaskChangeRef } from "../composables/useFilePreview";
 import { tw } from "../utils/workspaceStrings";
+import { changedCount, dirOf, nameOf } from "./filesChrome";
 
 const props = defineProps<{
   /** The task's worktree (or checkout) path: where git and the disk are read from. */
@@ -146,6 +147,8 @@ const statusPending = computed(
 
 // ── Left pane.
 const leftView = ref<"changes" | "all">("changes");
+/** The Changes segment's count: only once read, not truncated, at least one file. */
+const segCount = computed(() => changedCount(changes.value));
 /** The commit section's fold, kept here so it survives switching views. */
 const commitCollapsed = ref(false);
 
@@ -165,6 +168,8 @@ function onKeyDown(e: KeyboardEvent) {
   editor.value?.onKeyDown(e);
 }
 const activePath = ref<string | null>(null);
+/** The header row the editor teleports its toolbar into (FileEditorArea `toolbarTarget`). */
+const headEl = ref<HTMLElement | null>(null);
 const { width, startDrag, onKeydown: onResizeKey } = useFilesModeWidth();
 
 function onActivePath(path: string | null) {
@@ -274,7 +279,7 @@ defineExpose({
           class="fm__seg-btn"
           :aria-checked="leftView === 'changes'"
           @click="leftView = 'changes'"
-        >{{ tw("filesModeChanges") }}</button>
+        >{{ tw("filesModeChanges") }}<span v-if="segCount !== null" class="fm__seg-count" aria-hidden="true">{{ segCount }}</span></button>
         <button
           type="button"
           role="radio"
@@ -295,7 +300,7 @@ defineExpose({
       <div v-if="leftView === 'all'" class="fm__tree">
         <div v-if="treeRoot" class="fm__scope" role="group" :aria-label="t('scope.picker')">
           <span class="fm__scope-path" :title="treeRoot">{{ t('scope.active', treeRoot) }}</span>
-          <button type="button" class="btn btn--ghost btn--sm" @click="treeRoot = ''">{{ t('scope.wholeRepo') }}</button>
+          <button type="button" class="btn ws-btn--link ws-btn--sm" @click="treeRoot = ''">{{ t('scope.wholeRepo') }}</button>
         </div>
         <!-- Rows are measured: the pane is not mounted while Files mode is hidden. -->
         <FileTreePane
@@ -341,38 +346,87 @@ defineExpose({
       @pointerdown="startDrag"
       @keydown="onResizeKey"
     />
-    <FileEditorArea
-      ref="editor"
-      class="fm__area"
-      :store-key="taskPath"
-      :cwd="taskPath"
-      :status-of="statusOf"
-      :size-of="sizeOf"
-      :status-pending="statusPending"
-      :task-changes="taskChanges"
-      :loaders="editorLoaders"
-      :watcher="gatedWatcher"
-      :handoffs="handoffs"
-      :disk-change="diskChange"
-      :empty-hint="leftView === 'changes' && changes?.files.length ? tw('filesModeEmptyChanges') : undefined"
-      @request-close-tab="(id: number) => emit('request-close-tab', id)"
-      @open-in-editor="(p: string) => emit('open-in-editor', p)"
-      @active-path="onActivePath"
-    >
-      <template #conflicted>
-        <span class="fm__hint">{{ tw("filesModeResolveInClassic") }}</span>
-      </template>
-    </FileEditorArea>
+    <div class="fm__right">
+      <div ref="headEl" class="fm__head">
+        <span v-if="activePath" class="fm__path" :title="activePath"
+          ><span v-if="dirOf(activePath)" class="fm__path-dir">{{ dirOf(activePath) }}/</span
+          ><span class="fm__path-name">{{ nameOf(activePath) }}</span></span>
+        <!-- FileEditorArea teleports its toolbar here (display: contents) -->
+      </div>
+      <FileEditorArea
+        ref="editor"
+        class="fm__area"
+        :toolbar-target="headEl"
+        :store-key="taskPath"
+        :cwd="taskPath"
+        :status-of="statusOf"
+        :size-of="sizeOf"
+        :status-pending="statusPending"
+        :task-changes="taskChanges"
+        :loaders="editorLoaders"
+        :watcher="gatedWatcher"
+        :handoffs="handoffs"
+        :disk-change="diskChange"
+        :empty-hint="leftView === 'changes' && changes?.files.length ? tw('filesModeEmptyChanges') : undefined"
+        @request-close-tab="(id: number) => emit('request-close-tab', id)"
+        @open-in-editor="(p: string) => emit('open-in-editor', p)"
+        @active-path="onActivePath"
+      >
+        <template #conflicted>
+          <span class="fm__hint">{{ tw("filesModeResolveInClassic") }}</span>
+        </template>
+      </FileEditorArea>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.fm { display: flex; flex: 1; min-height: 0; min-width: 0; height: 100%; background: var(--color-bg); }
-.fm__left { display: flex; flex-direction: column; min-height: 0; flex-shrink: 0; border-right: 1px solid var(--color-border); }
-.fm__seg { display: inline-flex; margin: 6px 10px; align-self: flex-start; border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; }
-.fm__seg-btn { padding: var(--space-1) var(--space-3); font-size: var(--font-size-xs); color: var(--color-text-muted); background: transparent; white-space: nowrap; }
-.fm__seg-btn[aria-checked="true"] { color: var(--color-text); background: var(--color-bg-tertiary); }
-.fm__commit { display: flex; flex-direction: column; min-height: 0; }
+.fm { display: flex; flex: 1; min-height: 0; min-width: 0; height: 100%; padding: 4px 20px 20px; background: transparent; }
+.fm__left {
+  display: flex; flex-direction: column; min-height: 0; flex-shrink: 0;
+  background: var(--ws-inset);
+  border: 1px solid var(--ws-inset-border); border-right-color: var(--ws-line);
+  border-radius: var(--ws-radius-frame) 0 0 var(--ws-radius-frame);
+  overflow: hidden;
+}
+.fm__right {
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--ws-inset);
+  border: 1px solid var(--ws-inset-border); border-left: none;
+  border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) 0;
+  overflow: hidden;
+}
+.fm__head {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; flex-wrap: wrap;
+  min-height: 44px; padding: 8px 14px; border-bottom: 1px solid var(--ws-inset-border);
+}
+/*
+ * The path keeps a floor: with no room beside it, the toolbar wraps onto the
+ * next line (`.fm__head` wraps) rather than squeezing the name. The folder
+ * gives way first; the name ellipsizes only past the whole width.
+ */
+.fm__path {
+  display: flex; flex: 1 1 160px; min-width: 120px; overflow: hidden; white-space: nowrap;
+  font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--ws-text);
+}
+.fm__path-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ws-text-muted); }
+.fm__path-name { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fm__seg {
+  display: inline-flex; gap: 2px; margin: 12px 12px 8px; padding: 3px; align-self: flex-start;
+  background: var(--ws-track); border: none; border-radius: 9px; overflow: visible;
+}
+.fm__seg-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; white-space: nowrap;
+  border: none; border-radius: var(--ws-radius-sm);
+  font-size: var(--font-size-sm); color: var(--ws-text-muted); background: transparent;
+}
+.fm__seg-btn[aria-checked="true"] { background: var(--ws-seg-on-bg); color: var(--ws-text); box-shadow: var(--ws-seg-on-shadow); }
+.fm__seg-count {
+  font-size: var(--font-size-xs); font-weight: 700; padding: 1px 6px; border-radius: 5px;
+  background: var(--ws-seg-count-bg); color: var(--ws-text-secondary);
+}
+.fm__seg-btn[aria-checked="true"] .fm__seg-count { color: var(--ws-text); }
+.fm__commit { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--ws-inset-border); }
 .fm__commit--open { flex: 0 1 50%; }
 .fm__commit > * { flex: 1; min-height: 0; }
 .fm__tree { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -380,7 +434,9 @@ defineExpose({
 .fm__scope { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
 .fm__scope-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
 .fm__resize { width: 5px; margin-left: -3px; cursor: col-resize; flex-shrink: 0; z-index: 1; }
-.fm__resize:hover, .fm__resize:focus-visible { background: var(--color-accent); outline: none; opacity: 0.5; }
-.fm__area { flex: 1; min-width: 0; }
+.fm__resize:hover { background: var(--ws-accent-soft); }
+/* The keyboard mark is solid: the soft tint is about 1.1:1 on the inset, the accent 3:1 or more. */
+.fm__resize:focus-visible { background: var(--ws-accent); outline: none; }
+.fm__area { flex: 1; min-height: 0; min-width: 0; }
 .fm__hint { color: var(--color-text-muted); font-size: 12px; }
 </style>

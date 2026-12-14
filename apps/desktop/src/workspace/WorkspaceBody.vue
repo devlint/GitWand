@@ -113,6 +113,7 @@ import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId 
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 import "./workspaceTheme.css";
 import "./workspaceTerminal.css";
+import "./workspaceFiles.css";
 
 const emit = defineEmits<{ ready: [] }>();
 

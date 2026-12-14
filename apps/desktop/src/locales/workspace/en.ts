@@ -244,6 +244,8 @@ const en = {
   filesCommitSummary: "Summary",
   filesCommitDescription: "Description",
   filesCommitButton: "Commit",
+  filesCommitButtonOne: "Commit 1 file",
+  filesCommitButtonOther: "Commit {0} files",
   filesCommitGenerate: "Generate with AI",
   filesCommitGenerating: "Generating the message…",
   filesCommitBlockedNothingStaged: "Stage at least one file to commit",

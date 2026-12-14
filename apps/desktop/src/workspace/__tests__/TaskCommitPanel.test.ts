@@ -71,7 +71,10 @@ import { gitCommit, gitDiscard, gitExec, gitStage, gitUnstage, readGitwandrc, sc
 import { useLogs } from "../../composables/useLogs";
 import { resetTaskCommitDrafts } from "../useTaskCommit";
 import { useSettings } from "../../composables/useSettings";
-import { tw } from "../../utils/workspaceStrings";
+import { tw, twCount } from "../../utils/workspaceStrings";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, strip } from "./cssRules";
 import { AGENT_SEND_KEY, type AgentSend, type SendOutcome } from "../agentSend";
 import { secretsFixText } from "../agentWorkText";
 import { buildReviewFixPrompt } from "../../utils/reviewFixPrompt";
@@ -192,6 +195,8 @@ describe("TaskCommitPanel", () => {
     expect(sections[0].querySelector(".tcp__name")!.textContent).toBe("a.ts");
     expect(sections[0].querySelector(".tcp__folder")!.textContent).toBe("src");
     expect(q(".tcp__count")!.textContent).toBe(tw("filesModeCountOther", 3));
+    // An untracked file reads A, coloured like an added one (as in the list and the tree).
+    expect(sections[1].querySelector<HTMLElement>('[data-path="new.ts"] .tcp__status')!.dataset.status).toBe("A");
   });
 
   it("stage_and_unstage_call_git_then_ask_for_a_refresh", async () => {
@@ -715,6 +720,104 @@ describe("TaskCommitPanel", () => {
       btn("secrets")!.click();
       await lazyEl(".sfm-footer-commit");
       expect(document.querySelector(".sfm-send-error")).toBeNull();
+    });
+  });
+});
+
+describe("TaskCommitPanel look", () => {
+  it("levels: Commit primary, Generate secondary, both small", async () => {
+    await mount([e("a.ts", "staged")]);
+    const c = commitBtn();
+    expect([...c.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--primary", "ws-btn--sm"]));
+    expect(c.className).not.toContain("tcp__btn");
+    expect([...btn("generate")!.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--secondary", "ws-btn--sm"]));
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+  });
+
+  it("Discard all is a plain danger, Stage all a link", async () => {
+    await mount([e("a.ts", "staged"), e("b.ts", "unstaged")]);
+    expect([...btn("discard-all")!.classList]).toEqual(
+      expect.arrayContaining(["btn", "ws-btn--danger", "ws-btn--plain", "ws-btn--sm"]),
+    );
+    expect([...btn("stage-all")!.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--link", "ws-btn--sm"]));
+    expect([...btn("unstage-all")!.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--link", "ws-btn--sm"]));
+  });
+
+  it("the label counts the staged files", async () => {
+    await mount([e("a.ts", "staged"), e("b.ts", "staged"), e("c.ts", "unstaged")]);
+    expect(commitBtn().textContent!.trim()).toBe(twCount(2, "filesCommitButtonOne", "filesCommitButtonOther"));
+    app?.unmount();
+    host.remove();
+    await mount([e("a.ts", "staged")]);
+    expect(commitBtn().textContent!.trim()).toBe(twCount(1, "filesCommitButtonOne", "filesCommitButtonOther"));
+    app?.unmount();
+    host.remove();
+    await mount([e("c.ts", "unstaged")]);
+    expect(commitBtn().textContent!.trim()).toBe(tw("filesCommitButton"));
+    expect(commitBtn().disabled).toBe(true);
+    expect(commitBtn().title).not.toBe("");
+  });
+
+  it("Generate keeps its rule", async () => {
+    await mount([e("c.ts", "unstaged")]);
+    expect(btn("generate")!.disabled).toBe(true);
+    app?.unmount();
+    host.remove();
+    await mount([e("a.ts", "staged")]);
+    expect(btn("generate")!.disabled).toBe(false);
+  });
+
+  it("the agent-working question still says Commit", async () => {
+    await mount([e("a.ts", "staged")], true);
+    await type(summary(), "fix");
+    // askConfirm is provided by mount(); read the label it received.
+    const first = asked.length;
+    commitBtn().click();
+    await settle();
+    expect(asked.length).toBeGreaterThan(first);
+    expect((asked[first] as { confirmLabel?: string }).confirmLabel).toBe(tw("filesCommitButton"));
+  });
+
+  describe("source", () => {
+    const sfc = readFileSync(resolve(__dirname, "../TaskCommitPanel.vue"), "utf8");
+    const css = strip(/<style scoped>([\s\S]*?)<\/style>/.exec(sfc)?.[1] ?? "");
+    const has = (sel: string, decl: string) => ruleBodies(css, sel).replace(/\s+/g, " ").includes(decl);
+    it("fields use the field variables", () => {
+      expect(has(".tcp__summary", "var(--ws-field-bg)")).toBe(true);
+      expect(has(".tcp__summary", "1px solid var(--ws-field-border)")).toBe(true);
+      expect(has(".tcp__summary", "var(--ws-radius-btn)")).toBe(true);
+    });
+    it("the section heads fit the default list width: no wrapped title, no sideways scroll", () => {
+      expect(has(".tcp__section-title", "white-space: nowrap")).toBe(true);
+      expect(has(".tcp__section-head", "flex-wrap: wrap")).toBe(true);
+      expect(has(".tcp__section-head", "gap: 2px var(--space-1)")).toBe(true);
+      // The text actions (link and plain levels) drop the small size's 10 px sides.
+      for (const sel of [".tcp__section-head .btn.ws-btn--link", ".tcp__section-head .btn.ws-btn--plain"]) {
+        expect(has(sel, "padding-inline: 0"), sel).toBe(true);
+      }
+      expect(has('.tcp__section-head [data-action="discard-all"]', "margin-left: auto")).toBe(true);
+      expect(has(".tcp__lists", "overflow-x: hidden")).toBe(true);
+      expect(has(".tcp__name", "text-overflow: ellipsis")).toBe(true);
+      expect(has(".tcp__folder", "text-overflow: ellipsis")).toBe(true);
+    });
+    it("Commit anyway's warning colour wins by specificity, not load order", () => {
+      // `.btn.ws-btn--secondary` is (0,2,0); the scoped `.tcp__actions .tcp__warn[data-v]` is (0,3,0).
+      expect(has(".tcp__actions .tcp__warn", "color: var(--ws-waiting-text)")).toBe(true);
+      expect(ruleBodies(css, ".tcp__warn")).toBe("");
+    });
+    it("every status letter the panel shows has its badge colour, untracked as A", () => {
+      // The panel maps git status to A/M/D/R only: a type change arrives as
+      // "modified" (M) and an untracked file as "added" (A), so no T or ? exists here.
+      for (const k of ["M", "A", "D", "R"]) {
+        expect(has(`.tcp__status[data-status="${k}"]`, `color: var(--ws-badge-${k.toLowerCase()}-text)`), k).toBe(true);
+      }
+    });
+    it("no tcp__btn rule, no --color- token, no pill", () => {
+      expect(css).not.toContain(".tcp__btn");
+      expect(css).not.toContain("--color-");
+      expect(css).not.toContain("9999px");
+      expect(css).not.toContain("--radius-pill");
+      expect(css).not.toMatch(/border-radius:\s*(999|50%)/);
     });
   });
 });

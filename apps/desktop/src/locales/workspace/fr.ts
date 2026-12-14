@@ -237,6 +237,8 @@ const dict: Record<WorkspaceKey, string> = {
   filesCommitSummary: "Résumé",
   filesCommitDescription: "Description",
   filesCommitButton: "Commiter",
+  filesCommitButtonOne: "Commiter 1 fichier",
+  filesCommitButtonOther: "Commiter {0} fichiers",
   filesCommitGenerate: "Générer avec l'IA",
   filesCommitGenerating: "Génération du message…",
   filesCommitBlockedNothingStaged: "Indexez au moins un fichier pour commiter",

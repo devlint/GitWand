@@ -82,8 +82,8 @@ vi.mock("@tanstack/vue-virtual", async () => {
           triggerRef(r);
         },
         getVirtualItems: () =>
-          Array.from({ length: inst.options.count }, (_, i) => ({ index: i, key: i, start: i * 24, size: 24 })),
-        getTotalSize: () => inst.options.count * 24,
+          Array.from({ length: inst.options.count }, (_, i) => ({ index: i, key: i, start: i * 30, size: 30 })),
+        getTotalSize: () => inst.options.count * 30,
         measureElement: () => {},
         scrollToIndex: () => {},
       };
@@ -106,13 +106,19 @@ vi.mock("../../components/DiffViewer.vue", async () => {
 import FilesMode from "../FilesMode.vue";
 import { useFileExplorer } from "../../composables/useFileExplorer";
 import { WATCH_DEBOUNCE_MS } from "../../composables/useLazyRepoTree";
-import { clipboardWriteText, getGitDiff, getGitStatus, readFile, writeFile } from "../../utils/backend";
+import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFile, writeFile } from "../../utils/backend";
+import { changedCount } from "../filesChrome";
+import { modeCount } from "../sessionChrome";
+import { statOf } from "../taskStats";
 import { useLogs } from "../../composables/useLogs";
 import { taskChanges, taskFileDiff } from "../../utils/backend-task-changes";
 import { tw, loadWorkspaceStrings } from "../../utils/workspaceStrings";
 import { useI18n } from "../../composables/useI18n";
 import fr from "../../locales/workspace/fr";
 import { loadCodeMirror } from "../../utils/codemirrorLibs";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, strip } from "./cssRules";
 
 const TASK = "/task";
 const BASE = "b".repeat(40);
@@ -213,7 +219,13 @@ const afterDebounce = async () => {
 };
 
 const rows = () => [...host.querySelectorAll<HTMLElement>("[role=option]")];
-const radio = (label: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => b.textContent?.trim() === label)!;
+/** A radio's own text: an `aria-hidden` part (the Changes segment's count) is not its name. */
+const ownText = (el: HTMLElement) => {
+  const c = el.cloneNode(true) as HTMLElement;
+  c.querySelectorAll("[aria-hidden=true]").forEach((x) => x.remove());
+  return c.textContent?.trim();
+};
+const radio = (label: string) => [...host.querySelectorAll<HTMLElement>("[role=radio]")].find((b) => ownText(b) === label)!;
 const tabs = () => useFileExplorer().tabsFor(TASK);
 const diffPaths = () => [...host.querySelectorAll<HTMLElement>(".stub-diff")].map((d) => d.dataset.path);
 const editButton = () =>
@@ -1273,6 +1285,62 @@ describe("FilesMode", () => {
     expect(after.find((b) => b.title === en.files.toolbarUndo)!.disabled, "locked: no undo").toBe(true);
   });
 
+  it("the_changes_segment_counts_the_changed_files_once_read", async () => {
+    state.changes = list([row("a.ts"), row("b.ts"), row("c.ts")]);
+    await mountMode();
+    const count = radio(tw("filesModeChanges")).querySelector(".fm__seg-count")!;
+    expect(count.textContent).toBe("3");
+    expect(count.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("no_counter_while_unknown_at_0_or_truncated", async () => {
+    vi.mocked(taskChanges).mockRejectedValue(new Error("git failed"));
+    try {
+      await mountMode();
+      expect(host.querySelector(".fm__seg-count")).toBeNull();
+    } finally {
+      vi.mocked(taskChanges).mockImplementation(async () => state.changes);
+      app?.unmount();
+      host.remove();
+    }
+    state.changes = list([]);
+    await mountMode();
+    expect(host.querySelector(".fm__seg-count")).toBeNull();
+    app?.unmount();
+    host.remove();
+    state.changes = list([row("a.ts"), row("b.ts")], { truncated: true });
+    await mountMode();
+    expect(host.querySelector(".fm__seg-count")).toBeNull();
+  });
+
+  it("the_segment_count_equals_the_mode_paths", () => {
+    for (const c of [
+      list([row("a.ts"), row("b.png", { binary: true, additions: 0, deletions: 0 })]),
+      list([]),
+      list([row("a.ts")], { truncated: true }),
+    ]) {
+      expect(changedCount(c)).toBe(modeCount(statOf(c)));
+    }
+  });
+
+  it("whole_repository_is_a_small_link", async () => {
+    vi.mocked(listRepoDir).mockResolvedValueOnce({
+      entries: [{ name: "src", path: "src", kind: "dir", ignored: false, size: 0 }],
+      truncated: false,
+    });
+    await mountMode();
+    radio(tw("filesModeAllFiles")).click();
+    await settle();
+    const folder = [...host.querySelectorAll<HTMLElement>("[role=treeitem]")].find((i) => i.textContent?.includes("src"))!;
+    folder.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    await settle();
+    [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((b) => b.textContent?.trim() === en.filesView.ctxScopeHere)!.click();
+    await settle();
+    const whole = host.querySelector<HTMLButtonElement>(".fm__scope button")!;
+    expect(whole.textContent?.trim()).toBe(en.scope.wholeRepo);
+    expect([...whole.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--link", "ws-btn--sm"]));
+    expect(whole.classList.contains("btn--ghost")).toBe(false);
+  });
 
   describe("commit section", () => {
     const panel = () => host.querySelector<HTMLElement>(".fm__left .tcp");
@@ -1330,5 +1398,117 @@ describe("FilesMode", () => {
       await settle();
       expect(tabs()).toHaveLength(0);
     });
+  });
+});
+
+describe("look", () => {
+  const sfc = readFileSync(resolve(__dirname, "../FilesMode.vue"), "utf8");
+  const css = strip(/<style scoped>([\s\S]*?)<\/style>/.exec(sfc)?.[1] ?? "");
+  afterEach(() => {
+    delete disk["src/a.ts"];
+    delete disk["lib/b.ts"];
+    useFileExplorer().disposeRepo("/task2");
+  });
+  const has = (sel: string, decl: string) => ruleBodies(css, sel).replace(/\s+/g, " ").includes(decl);
+
+  it("the_resizer_keyboard_mark_is_the_solid_accent_and_hover_keeps_the_soft_tint", () => {
+    // The soft tint is about 1.1:1 on the inset; the accent is pinned at 3:1 in the contrast test.
+    expect(has(".fm__resize:focus-visible", "background: var(--ws-accent)")).toBe(true);
+    expect(has(".fm__resize:focus-visible", "outline: none")).toBe(true);
+    expect(has(".fm__resize:hover", "background: var(--ws-accent-soft)")).toBe(true);
+    expect(ruleBodies(css, ".fm__resize:focus-visible")).not.toContain("--ws-accent-soft");
+  });
+
+  it("the_toolbar_sits_in_the_header_row_after_the_path", async () => {
+    disk["src/a.ts"] = "x\n";
+    state.changes = list([row("src/a.ts")]);
+    await mountMode();
+    await openFromList("src/a.ts");
+    const head = host.querySelector(".fm__head")!;
+    const toolbar = head.querySelector(".fea__toolbar")!;
+    const path = head.querySelector<HTMLElement>(".fm__path")!;
+    expect(toolbar).toBeTruthy();
+    expect(path.textContent).toBe("src/a.ts");
+    expect(path.title).toBe("src/a.ts");
+    expect(path.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("with_no_file_open_the_header_holds_the_toolbar_alone", async () => {
+    await mountMode();
+    const head = host.querySelector(".fm__head")!;
+    expect(head.querySelector(".fm__path")).toBeNull();
+    expect(head.querySelector(".fea__toolbar")).toBeTruthy();
+    expect(editButton().disabled).toBe(true);
+  });
+
+  it("each_task_toolbar_stays_in_its_own_header", async () => {
+    disk["src/a.ts"] = "x\n";
+    disk["lib/b.ts"] = "y\n";
+    state.changes = list([row("src/a.ts"), row("lib/b.ts")]);
+    useFileExplorer().disposeRepo("/task2");
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    const w = fakeWatcher();
+    app = createApp(
+      defineComponent({
+        setup: () => () => [
+          h(FilesMode, { taskPath: TASK, shown: true, watcher: w }),
+          h(FilesMode, { taskPath: "/task2", shown: true, watcher: w }),
+        ],
+      }),
+    );
+    app.provide("askConfirm", async () => true);
+    app.provide("askConfirmBusy", () => false);
+    app.mount(host);
+    await settle();
+    const roots = [...host.querySelectorAll<HTMLElement>(".fm")];
+    expect(roots).toHaveLength(2);
+    const open = async (root: HTMLElement, path: string) => {
+      [...root.querySelectorAll<HTMLElement>("[role=option]")].find((r) => r.dataset.path === path)!.click();
+      await settle();
+    };
+    await open(roots[0], "src/a.ts");
+    await open(roots[1], "lib/b.ts");
+    const heads = roots.map((r) => r.querySelector(".fm__head")!);
+    expect(heads.map((x) => x.querySelectorAll(".fea__toolbar").length)).toEqual([1, 1]);
+    expect(heads.map((x) => x.querySelector(".fm__path")?.textContent)).toEqual(["src/a.ts", "lib/b.ts"]);
+  });
+
+  it("the_segmented_control_is_a_track_with_a_counted_segment", () => {
+    expect(has(".fm__seg", "background: var(--ws-track)")).toBe(true);
+    expect(has(".fm__seg", "border-radius: 9px")).toBe(true);
+    expect(has(".fm__seg-btn", "border-radius: var(--ws-radius-sm)")).toBe(true);
+    expect(has('.fm__seg-btn[aria-checked="true"]', "background: var(--ws-seg-on-bg)")).toBe(true);
+    expect(has(".fm__seg-count", "border-radius: 5px")).toBe(true);
+    expect(has(".fm__seg-count", "background: var(--ws-seg-count-bg)")).toBe(true);
+    expect(has('.fm__seg-btn[aria-checked="true"] .fm__seg-count', "color: var(--ws-text)")).toBe(true);
+    expect(ruleBodies(css, ".fm__seg") + ruleBodies(css, ".fm__seg-btn")).not.toMatch(/--color-/);
+  });
+
+  it("no_attribution_strip", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    expect(host.querySelector(".fm__attr")).toBeNull();
+    expect(host.textContent).not.toMatch(/written by|Undo this change/i);
+  });
+
+  it("the_insets_carry_the_workspace_look", () => {
+    expect(has(".fm__left", "background: var(--ws-inset)")).toBe(true);
+    expect(has(".fm__left", "border-radius: var(--ws-radius-frame) 0 0 var(--ws-radius-frame)")).toBe(true);
+    expect(has(".fm__right", "background: var(--ws-inset)")).toBe(true);
+    expect(has(".fm__right", "border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) 0")).toBe(true);
+    expect(has(".fm", "padding: 4px 20px 20px")).toBe(true);
+    expect(has(".fm__head", "justify-content: flex-end")).toBe(true);
+    // The path keeps a floor, so the toolbar wraps before the name is squeezed; the folder gives way first.
+    expect(has(".fm__path", "flex: 1 1 160px")).toBe(true);
+    expect(has(".fm__path", "min-width: 120px")).toBe(true);
+    expect(has(".fm__head", "flex-wrap: wrap")).toBe(true);
+    expect(has(".fm__path-name", "flex-shrink: 0")).toBe(true);
+    expect(has(".fm__path-name", "max-width: 100%")).toBe(true);
+    expect(has(".fm__path-name", "text-overflow: ellipsis")).toBe(true);
+    expect(has(".fm__path-dir", "min-width: 0")).toBe(true);
+    expect(has(".fm__path-dir", "text-overflow: ellipsis")).toBe(true);
+    expect(css).not.toMatch(/margin-left: auto/);
+    expect(css).not.toMatch(/--radius-pill|9999px|transition|animation/);
   });
 });

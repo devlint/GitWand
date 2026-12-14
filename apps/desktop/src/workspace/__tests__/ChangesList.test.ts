@@ -7,13 +7,20 @@
  * what the virtualizer hands it.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, strip } from "./cssRules";
 import { createApp, h, nextTick, type App, reactive } from "vue";
 import type { TaskChangedFile, TaskChanges } from "../../utils/backend-task-changes";
+
+/** The options the list handed the last virtualizer it built. */
+const virtual = vi.hoisted(() => ({ options: null as null | { count: number; estimateSize?: (i: number) => number } }));
 
 vi.mock("@tanstack/vue-virtual", async () => {
   const { shallowRef, triggerRef } = await import("vue");
   return {
     useVirtualizer: (options: { count: number }) => {
+      virtual.options = options;
       const inst = {
         options,
         setOptions(next: { count: number }) {
@@ -21,8 +28,8 @@ vi.mock("@tanstack/vue-virtual", async () => {
           triggerRef(r);
         },
         getVirtualItems: () =>
-          Array.from({ length: Math.min(30, inst.options.count) }, (_, i) => ({ index: i, key: i, start: i * 24, size: 24 })),
-        getTotalSize: () => inst.options.count * 24,
+          Array.from({ length: Math.min(30, inst.options.count) }, (_, i) => ({ index: i, key: i, start: i * 30, size: 30 })),
+        getTotalSize: () => inst.options.count * 30,
         measureElement: () => {},
         scrollToIndex: () => {},
       };
@@ -140,7 +147,7 @@ describe("ChangesList", () => {
     await nextTick();
     expect(rows().length).toBeLessThan(100);
     expect(rows().length).toBeGreaterThan(0);
-    expect(host.querySelector<HTMLElement>(".cl__sizer")!.style.height).toBe(`${5000 * 24}px`);
+    expect(host.querySelector<HTMLElement>(".cl__sizer")!.style.height).toBe(`${5000 * 30}px`);
     expect(text()).toContain(tw("filesModeTruncated"));
   });
 
@@ -208,5 +215,86 @@ describe("ChangesList", () => {
     expect(rows()[0]!.querySelector(".cl__bin")).not.toBeNull();
     expect(rows()[1]!.getAttribute("aria-selected")).toBe("true");
     expect(rows()[1]!.querySelector(".cl__conflict")).not.toBeNull();
+  });
+
+  it("the_ref_is_in_mono_inside_one_sentence", async () => {
+    render({ changes: changes([file("a.ts")]) });
+    await nextTick();
+    expect(host.querySelector(".cl__target .cl__ref")!.textContent).toBe("main");
+    expect(host.querySelector(".cl__target")!.textContent).toBe(tw("filesModeComparedWith", "main"));
+  });
+
+  it("no_totals_on_an_empty_list", async () => {
+    render({ changes: changes([]) });
+    await nextTick();
+    expect(host.querySelector(".cl__counts")).toBeNull();
+    expect(text()).toContain(tw("filesModeNoChanges", "main"));
+  });
+
+  it("uncommitted_only_the_reason_no_ref", async () => {
+    render({ changes: changes([file("a.ts", { uncommitted: true })], { target: null, mergeBase: null, uncommittedOnly: true, reason: "detached" }) });
+    await nextTick();
+    expect(host.querySelector(".cl__ref")).toBeNull();
+    expect(host.querySelector(".cl__target")!.textContent).toBe(tw("filesModeUncommittedOnly", tw("filesModeReasonDetached")));
+  });
+
+  it("each_status_gets_its_badge_kind", async () => {
+    const statuses = ["M", "A", "D", "R", "T"] as const;
+    render({ changes: changes(statuses.map((s) => file(`${s}.ts`, { status: s, oldPath: s === "R" ? "old.ts" : null }))) });
+    await nextTick();
+    const badges = rows().map((r) => r.querySelector<HTMLElement>(".cl__status")!);
+    expect(badges.map((b) => b.textContent)).toEqual(["M", "A", "D", "R", "T"]);
+    const kinds = ["m", "a", "d", "r", "m"];
+    badges.forEach((b, i) => expect(b.classList.contains(`cl__status--${kinds[i]}`)).toBe(true));
+  });
+
+  it("rows_are_30_px_and_the_virtualiser_knows_it", async () => {
+    render({ changes: changes([file("a.ts")]) });
+    await nextTick();
+    expect(virtual.options!.estimateSize!(0)).toBe(30);
+  });
+
+  it("retry_is_a_small_secondary_button", async () => {
+    render({ changes: changes([file("a.ts")]), error: "git failed" });
+    await nextTick();
+    const b = host.querySelector<HTMLButtonElement>(".cl__error button")!;
+    expect([...b.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--secondary", "ws-btn--sm"]));
+  });
+});
+
+describe("ChangesList look", () => {
+  const sfc = readFileSync(resolve(__dirname, "../ChangesList.vue"), "utf8");
+  const css = strip(/<style scoped>([\s\S]*?)<\/style>/.exec(sfc)?.[1] ?? "");
+  const has = (sel: string, decl: string) => ruleBodies(css, sel).replace(/\s+/g, " ").includes(decl);
+
+  it("the_selected_row_is_styled_as_in_the_sidebar", () => {
+    expect(has(".cl__row--active", "background: var(--ws-sel-bg)")).toBe(true);
+    expect(has(".cl__row--active", "var(--ws-sel-ring)")).toBe(true);
+    // Hovering the selected row keeps its look (`.cl__row:hover` would win otherwise).
+    expect(has(".cl__row--active:hover", "background: var(--ws-sel-bg)")).toBe(true);
+    expect(has(".cl__row--active:hover", "var(--ws-sel-ring)")).toBe(true);
+    expect(has(".cl__counts::before", 'content: "·" / ""')).toBe(true);
+    expect(has(".cl__row", "height: 30px")).toBe(true);
+    expect(has(".cl__row", "border-radius: 8px")).toBe(true);
+  });
+
+  it("the_cursor_ring_stays_distinct_from_the_selected_ring", () => {
+    expect(has(".cl__scroll:focus-visible .cl__row--cursor", "box-shadow: inset 0 0 0 2px var(--ws-accent)")).toBe(true);
+    expect(has(".cl__scroll:focus-visible", "var(--ws-accent)")).toBe(true);
+  });
+
+  it("the_status_is_an_18_px_badge", () => {
+    expect(has(".cl__status", "width: 18px")).toBe(true);
+    expect(has(".cl__status", "height: 18px")).toBe(true);
+    expect(has(".cl__status", "border-radius: 5px")).toBe(true);
+    for (const k of ["m", "a", "d", "r"]) {
+      expect(has(`.cl__status--${k}`, `background: var(--ws-badge-${k}-bg)`)).toBe(true);
+      expect(has(`.cl__status--${k}`, `color: var(--ws-badge-${k}-text)`)).toBe(true);
+    }
+  });
+
+  it("no_classic_token_no_pill", () => {
+    expect(css).not.toMatch(/--color-/);
+    expect(css).not.toMatch(/--radius-pill|9999px|transition|animation/);
   });
 });

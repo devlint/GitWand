@@ -237,6 +237,8 @@ const dict: Record<WorkspaceKey, string> = {
   filesCommitSummary: "摘要",
   filesCommitDescription: "描述",
   filesCommitButton: "提交",
+  filesCommitButtonOne: "提交 1 个文件",
+  filesCommitButtonOther: "提交 {0} 个文件",
   filesCommitGenerate: "用 AI 生成",
   filesCommitGenerating: "正在生成提交信息…",
   filesCommitBlockedNothingStaged: "至少暂存一个文件才能提交",
