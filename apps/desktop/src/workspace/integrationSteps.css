@@ -90,6 +90,8 @@
 /* Links (↗). */
 .ws-root .ws-integration .im__link { padding: 0 4px; background: transparent; color: var(--ws-link); border-radius: var(--ws-radius-sm); }
 .ws-root .ws-integration .im__link:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
+/* Inside a chip the ring takes the chip's text colour: the accent is under 3:1 on the dark chip tints. */
+.ws-root .ws-integration .im__chip .im__chip-link:focus-visible { outline-color: currentColor; }
 
 /* The branch's PR as a chip, its ↗ inside (in the chip's colour). Merged is violet, as in the spec. */
 .ws-root .ws-integration .im__chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; font-size: var(--font-size-xs); font-weight: 600; }

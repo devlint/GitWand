@@ -118,5 +118,8 @@ describe("integrationSteps.css", () => {
     expect(has(`${P} .im__chip .im__chip-link`, "color: inherit")).toBe(true);
     // After .im__link, which it overrides at a higher specificity anyway.
     expect(ruleIndex(`${P} .im__chip .im__chip-link`)).toBeGreaterThan(ruleIndex(`${P} .im__link`));
+    // The ring inside a chip is the chip's text colour (pinned at 3:1 on each tint in the contrast test).
+    expect(has(`${P} .im__chip .im__chip-link:focus-visible`, "outline-color: currentColor")).toBe(true);
+    expect(ruleIndex(`${P} .im__chip .im__chip-link:focus-visible`)).toBeGreaterThan(ruleIndex(`${P} .im__link:focus-visible`));
   });
 });

@@ -193,6 +193,14 @@ const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
     ["--ws-pr-text", "--ws-pr-chip-bg", TEXT, g], ["--ws-danger-text", "--ws-danger-bg", TEXT, g],
     ["--ws-badge-r-text", "--ws-badge-r-bg", TEXT, g], ["--ws-text-secondary", "--ws-seg-count-bg", TEXT, g],
   ] as Array<[string, string, number, string]>),
+  // The chip's ↗ focus ring is its text colour (currentColor) on the chip tint: 3:1 over both card grounds.
+  ...(["--ws-inset", "--ws-perm-bg"] as const).flatMap((g) => [
+    ["--ws-pr-text", "--ws-pr-chip-bg", GRAPHIC, g], ["--ws-danger-text", "--ws-danger-bg", GRAPHIC, g],
+    ["--ws-badge-r-text", "--ws-badge-r-bg", GRAPHIC, g], ["--ws-text-secondary", "--ws-seg-count-bg", GRAPHIC, g],
+  ] as Array<[string, string, number, string]>),
+  // Chip text over the panel too, for completeness.
+  ["--ws-pr-text", "--ws-pr-chip-bg", TEXT, "--ws-panel"], ["--ws-danger-text", "--ws-danger-bg", TEXT, "--ws-panel"],
+  ["--ws-badge-r-text", "--ws-badge-r-bg", TEXT, "--ws-panel"], ["--ws-text-secondary", "--ws-seg-count-bg", TEXT, "--ws-panel"],
   // Buttons and fields in the warm card.
   ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-perm-bg"],
   ["--ws-field-border", "--ws-perm-bg", GRAPHIC], ["--ws-accent", "--ws-perm-bg", GRAPHIC],

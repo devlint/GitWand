@@ -1305,6 +1305,7 @@ describe("IntegrationMode — buttons by level", () => {
       app = null;
       host.remove();
       vi.mocked(ghBranchPr).mockReset().mockResolvedValue(null);
+      vi.mocked(ghPrDetail).mockReset().mockResolvedValue({ headSha: "", mergeable: "", mergeStateStatus: "", canMerge: null } as never);
     }
   });
 
