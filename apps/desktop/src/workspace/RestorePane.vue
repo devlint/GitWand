@@ -182,9 +182,6 @@ onBeforeUnmount(() => {
   height: 100%;
   background: var(--ws-panel);
 }
-.ws-restore__state {
-  gap: var(--space-3);
-}
 .ws-restore__body {
   flex: 1;
   min-height: 0;

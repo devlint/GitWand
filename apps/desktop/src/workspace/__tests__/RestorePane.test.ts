@@ -440,3 +440,12 @@ describe("RestorePane styles", () => {
     expect(css).not.toMatch(/transition|animation/);
   });
 });
+
+describe("RestorePane empty-state layout", () => {
+  it(".ws-restore__state declares no gap, padding or align-items: WorkspaceEmpty owns them", () => {
+    const sfc = readFileSync(resolve(__dirname, "../RestorePane.vue"), "utf8");
+    const css = sfc.slice(sfc.indexOf("<style")).replace(/\/\*[\s\S]*?\*\//g, "");
+    const body = css.match(/(?:^|\n)\.ws-restore__state \{([^}]*)\}/)?.[1] ?? "";
+    for (const d of ["gap", "padding", "align-items"]) expect(body).not.toContain(d + ":");
+  });
+});

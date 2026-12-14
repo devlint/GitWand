@@ -123,13 +123,12 @@ watch(
   background: var(--ws-panel);
   container-type: inline-size;
 }
-.ws-pr__state {
+/* The error and loading lines: plain, left-aligned, padded. The empty states'
+   layout (gap, padding, alignment) is WorkspaceEmpty's alone. */
+.ws-pr__state--line {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-/* The error and loading lines: plain, left-aligned, padded; the empty states carry their own. */
-.ws-pr__state--line {
   align-items: flex-start;
   padding: var(--space-5);
 }

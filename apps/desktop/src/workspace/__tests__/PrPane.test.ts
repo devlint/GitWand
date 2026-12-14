@@ -33,6 +33,8 @@ vi.mock("../../components/PrDetailView.vue", async () => {
   };
 });
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import PrPane from "../PrPane.vue";
 import { tw } from "../../utils/workspaceStrings";
 import type { PrStanding } from "../usePrStanding";
@@ -249,5 +251,14 @@ describe("PrPane", () => {
     await settle();
     expect(stubs.injected).toBe(b);
     expect(stubs.mounts).toBe(2);
+  });
+});
+
+describe("PrPane empty-state layout", () => {
+  it(".ws-pr__state declares no gap, padding or align-items: WorkspaceEmpty owns them", () => {
+    const sfc = readFileSync(resolve(__dirname, "../PrPane.vue"), "utf8");
+    const css = sfc.slice(sfc.indexOf("<style")).replace(/\/\*[\s\S]*?\*\//g, "");
+    const body = css.match(/(?:^|\n)\.ws-pr__state \{([^}]*)\}/)?.[1] ?? "";
+    for (const d of ["gap", "padding", "align-items"]) expect(body).not.toContain(d + ":");
   });
 });
