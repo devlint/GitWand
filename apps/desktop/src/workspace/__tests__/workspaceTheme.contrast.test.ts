@@ -179,6 +179,35 @@ const SLICE5_NAMES = ["seg-on-bg", "seg-on-shadow", "seg-count-bg", "badge-m-bg"
   "badge-a-bg", "badge-a-text", "badge-d-bg", "badge-d-text", "badge-r-bg", "badge-r-text",
   "field-bg", "field-border", "diff-add-bg", "diff-del-bg", "diff-lineno", "empty-icon"].map((n) => `--ws-${n}`);
 
+const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
+  // Step dots on the panel (the rail sits on the Integration root, a panel).
+  ["--ws-step-dot-text", "--ws-step-dot-bg", TEXT],
+  ["--ws-step-cur-dot-text", "--ws-step-cur-dot-bg", TEXT],
+  ["--ws-step-done-dot-text", "--ws-step-done-dot-bg", TEXT],
+  ["--ws-step-cur-dot-bg", "--ws-panel", GRAPHIC], ["--ws-step-done-dot-bg", "--ws-panel", GRAPHIC],
+  // Text in a card: the inset (every card) and the warm start of the current card.
+  ...(["--ws-text", "--ws-text-secondary", "--ws-text-muted", "--ws-link", "--ws-danger-text", "--ws-pr-text", "--ws-waiting-text"] as const)
+    .flatMap((fg) => [[fg, "--ws-inset", TEXT], [fg, "--ws-perm-bg", TEXT]] as Array<[string, string, number]>),
+  // PR chips, on both card grounds.
+  ...(["--ws-inset", "--ws-perm-bg"] as const).flatMap((g) => [
+    ["--ws-pr-text", "--ws-pr-chip-bg", TEXT, g], ["--ws-danger-text", "--ws-danger-bg", TEXT, g],
+    ["--ws-badge-r-text", "--ws-badge-r-bg", TEXT, g], ["--ws-text-secondary", "--ws-seg-count-bg", TEXT, g],
+  ] as Array<[string, string, number, string]>),
+  // Buttons and fields in the warm card.
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-perm-bg"],
+  ["--ws-field-border", "--ws-perm-bg", GRAPHIC], ["--ws-accent", "--ws-perm-bg", GRAPHIC],
+  // Lanes on the right column's inset.
+  ["--ws-accent", "--ws-inset", GRAPHIC], ["--ws-text-muted", "--ws-inset", GRAPHIC], ["--ws-idle", "--ws-inset", GRAPHIC],
+  // Restore rail on the pane (a panel), and its rows hovered.
+  ["--ws-accent", "--ws-panel", GRAPHIC], ["--ws-you", "--ws-panel", GRAPHIC], ["--ws-idle", "--ws-panel", GRAPHIC],
+  ["--ws-text", "--ws-hover", TEXT, "--ws-panel"], ["--ws-text-muted", "--ws-hover", TEXT, "--ws-panel"],
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-panel"],
+  // Residual list on the inset: the current file and its focus.
+  ["--ws-text", "--ws-sel-bg", TEXT], ["--ws-accent", "--ws-sel-bg", GRAPHIC],
+];
+const SLICE6_NAMES = ["step-dot-bg", "step-dot-text", "step-cur-dot-bg", "step-cur-dot-text",
+  "step-done-dot-bg", "step-done-dot-text", "step-cur-border"].map((n) => `--ws-${n}`);
+
 const TABLE_NAMES = [
   "ground", "panel", "panel-border", "panel-shadow", "inset", "inset-border", "raised",
   "tile", "tile-shadow", "line", "line-strong", "hover", "text", "text-secondary", "text-muted",
@@ -283,6 +312,30 @@ describe("workspaceTheme.css contrast", () => {
       const ratio = contrast(v["--ws-diff-lineno"], ground);
       expect(ratio, `${theme}: --ws-diff-lineno on the selected line (${ground}) is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
     });
+  });
+
+  const themes6 = (["dark", "light"] as const).flatMap((t) => SLICE6.map((p) => [t, p] as const));
+  it.each(themes6)("slice 6 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
+    check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("every variable of the slice 6 table is declared in the dark block", () => {
+    const dark = blockVars(css, ".ws-root");
+    expect(SLICE6_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  it("every variable of the slice 6 table is declared in the light block", () => {
+    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    expect(SLICE6_NAMES.filter((n) => !(n in light))).toEqual([]);
+  });
+
+  it("slice 6 hovers show on their surface, both themes", () => {
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      expect(over(v["--ws-hover"], v["--ws-panel"]), `${theme}: hover on the panel`).not.toBe(v["--ws-panel"]);
+      expect(over(v["--ws-hover"], v["--ws-inset"]), `${theme}: hover on the inset`).not.toBe(v["--ws-inset"]);
+      expect(over(v["--ws-btn-secondary-hover"], v["--ws-perm-bg"]), `${theme}: secondary hover on the warm card`).not.toBe(v["--ws-perm-bg"]);
+    }
   });
 
   it("every variable of the slice 5 table is declared in the dark block", () => {
