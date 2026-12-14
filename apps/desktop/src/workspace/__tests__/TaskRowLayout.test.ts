@@ -32,8 +32,9 @@ describe("TaskRow line 1", () => {
   });
 
   it("the node's centre sits on line 1's text centre", () => {
-    // margin 2 + padding 8 + half the line = 14 for a 12 px node's top edge.
-    expect(ruleOf(".ws-row__node")).toMatch(/top:\s*14px;/);
+    // margin 2 + padding 8 + the 15 px label's half (7.5, centred in the
+    // 16 px line: +0.5) = 18 for the name's centre; minus the node's 6 = 12.
+    expect(ruleOf(".ws-row__node")).toMatch(/top:\s*12px;/);
   });
 
   it("the pulse runs only without reduced motion", () => {

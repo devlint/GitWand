@@ -386,7 +386,10 @@ function onRenameKey(e: KeyboardEvent) {
   --node-ring: var(--ws-idle);
   position: absolute;
   left: -25px;
-  top: 14px;
+  /* Centre on the name, not on line 1's box: row margin 2 + padding 8 = 10 to
+     line 1; the 15 px label is centred in the 16 px line (top 10.5, centre
+     18); a 12 px node centres at top + 6, so top = 12. */
+  top: 12px;
   width: 12px;
   height: 12px;
   box-sizing: border-box;
