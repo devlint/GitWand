@@ -17,7 +17,7 @@ defineEmits<{ restore: [] }>();
     <span v-if="chips.agent" class="ws-statusbar__chip ws-statusbar__agent">
       <AgentIcon :agent="chips.agent.type" :size="14" />
       <span>{{ chips.agent.name }}</span>
-      <span v-if="chips.agent.status" class="ws-statusbar__status">· {{ chips.agent.status }}</span>
+      <span v-if="chips.agent.status" class="ws-statusbar__status"><span aria-hidden="true">·</span> {{ chips.agent.status }}</span>
     </span>
   </div>
 </template>

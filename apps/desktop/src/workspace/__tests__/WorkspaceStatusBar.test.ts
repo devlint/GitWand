@@ -69,6 +69,26 @@ describe("WorkspaceBody — status bar", () => {
     expect(bar()).not.toBeNull();
   });
 
+  it("two agent tabs: switching swaps name and status", async () => {
+    await selectX();
+    const sessions = useTerminalSessions();
+    await sessions.openTab(X, X, () => {}, { type: "claude" });
+    await sessions.openTab(X, X, () => {}, { type: "codex" });
+    const [claude, codex] = sessions.tabsFor(X);
+    claude.status = "working";
+    codex.alive = false;
+    codex.status = "exited";
+    await settle();
+    expect(sessions.activeTabId(X)).toBe(codex.id);
+    expect(bar()!.textContent).toContain("Codex");
+    expect(bar()!.textContent).toContain("Exited");
+    sessions.setActive(X, claude.id);
+    await settle();
+    expect(bar()!.textContent).toContain("Claude Code");
+    expect(bar()!.textContent).toContain("Working");
+    expect(bar()!.textContent).not.toContain("Codex");
+  });
+
   it("another task's tabs never show in the bar", async () => {
     await selectX();
     const sessions = useTerminalSessions();

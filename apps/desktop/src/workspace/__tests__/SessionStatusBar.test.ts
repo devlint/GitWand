@@ -31,6 +31,16 @@ describe("SessionStatusBar", () => {
     expect(chip.querySelector(".ws-statusbar__status")!.textContent).toBe("· Working");
   });
 
+  it("hides the separator dot and the icon from screen readers", () => {
+    for (const type of ["claude", "codex", "opencode", "antigravity"] as const) {
+      const bar = mount({ agent: { type, name: "N", status: "Working" }, restorePoints: null });
+      expect(bar.querySelector(".ws-statusbar__status > span")!.getAttribute("aria-hidden")).toBe("true");
+      expect(bar.querySelector(".ws-statusbar__agent")!.firstElementChild!.getAttribute("aria-hidden")).toBe("true");
+      app?.unmount();
+      host.innerHTML = "";
+    }
+  });
+
   it("leaves the status out when there is none", () => {
     const bar = mount({ agent: { type: "codex", name: "Codex", status: "" }, restorePoints: null });
     expect(bar.querySelector(".ws-statusbar__status")).toBeNull();
