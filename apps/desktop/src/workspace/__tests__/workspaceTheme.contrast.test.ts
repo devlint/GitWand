@@ -6,6 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { REPO_AVATAR_HUES } from "../repoAvatar";
 
 const css = readFileSync(resolve(__dirname, "../workspaceTheme.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -92,7 +93,10 @@ describe("workspaceTheme.css contrast", () => {
     check(themeVars(css, "light"), [fg, bg, min], "light");
   });
 
-  it.todo("white initials on every avatar hue are at least 4.5:1 (REPO_AVATAR_HUES, Task 3)");
+  it("white initials on every avatar hue are at least 4.5:1", () => {
+    expect(REPO_AVATAR_HUES.length).toBe(8);
+    for (const h of REPO_AVATAR_HUES) expect(contrast("#ffffff", h), `white on ${h}`).toBeGreaterThanOrEqual(4.5);
+  });
 
   it("white on both stops of the New task gradient is at least 4.5:1", () => {
     for (const theme of ["dark", "light"] as const) {

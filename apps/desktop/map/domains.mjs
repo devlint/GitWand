@@ -818,6 +818,8 @@ export const DOMAINS = {
       "workspace/taskLabel.ts",
       "workspace/taskSubtitle.ts",
       "workspace/taskSummary.ts",
+      "workspace/taskNode.ts",
+      "workspace/repoAvatar.ts",
       "workspace/useAgentAttention.ts",
       "workspace/useAgentLock.ts",
       // Whether an AI provider is usable (release notes), live.
