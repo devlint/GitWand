@@ -296,11 +296,15 @@ const BUDGETS = {
   //   2026-12-13 (packaged QA fixes) 5307 KB — the clean-exit close of a
   //   terminal tab, once seen, in the main chunk; measured 5307, raised
   //   without asking by the same authorisation.
+  //   2026-12-14 (v4 visual language, slices 1–3) 5313 KB — the workspace
+  //   theme, Git rails sidebar and per-task git reads, all in the lazy
+  //   workspace chunk (main unchanged at 1024, main CSS unchanged); measured
+  //   5313, raised without asking by the same authorisation.
   //
-  // Kept at 5307. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5313. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_307,
+  total_max_kb: 5_313,
 };
 
 if (!safeStatDir(DIST)) {
