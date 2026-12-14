@@ -179,6 +179,14 @@ const SLICE5_NAMES = ["seg-on-bg", "seg-on-shadow", "seg-count-bg", "badge-m-bg"
   "badge-a-bg", "badge-a-text", "badge-d-bg", "badge-d-text", "badge-r-bg", "badge-r-text",
   "field-bg", "field-border", "diff-add-bg", "diff-del-bg", "diff-lineno", "empty-icon"].map((n) => `--ws-${n}`);
 
+/** The four PR chip tones of Integration: [text, tint]. */
+const CHIP_TONES: ReadonlyArray<[text: string, tint: string]> = [
+  ["--ws-pr-text", "--ws-pr-chip-bg"], ["--ws-danger-text", "--ws-danger-bg"],
+  ["--ws-badge-r-text", "--ws-badge-r-bg"], ["--ws-text-secondary", "--ws-seg-count-bg"],
+];
+/** Where a chip sits: every card (inset), the current card's warm start, and the panel for safety. */
+const CHIP_GROUNDS = ["--ws-inset", "--ws-perm-bg", "--ws-panel"] as const;
+
 const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
   // Step dots on the panel (the rail sits on the Integration root, a panel).
   ["--ws-step-dot-text", "--ws-step-dot-bg", TEXT],
@@ -188,19 +196,14 @@ const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
   // Text in a card: the inset (every card) and the warm start of the current card.
   ...(["--ws-text", "--ws-text-secondary", "--ws-text-muted", "--ws-link", "--ws-danger-text", "--ws-pr-text", "--ws-waiting-text"] as const)
     .flatMap((fg) => [[fg, "--ws-inset", TEXT], [fg, "--ws-perm-bg", TEXT]] as Array<[string, string, number]>),
-  // PR chips, on both card grounds.
-  ...(["--ws-inset", "--ws-perm-bg"] as const).flatMap((g) => [
-    ["--ws-pr-text", "--ws-pr-chip-bg", TEXT, g], ["--ws-danger-text", "--ws-danger-bg", TEXT, g],
-    ["--ws-badge-r-text", "--ws-badge-r-bg", TEXT, g], ["--ws-text-secondary", "--ws-seg-count-bg", TEXT, g],
-  ] as Array<[string, string, number, string]>),
-  // The chip's ↗ focus ring is its text colour (currentColor) on the chip tint: 3:1 over both card grounds.
-  ...(["--ws-inset", "--ws-perm-bg"] as const).flatMap((g) => [
-    ["--ws-pr-text", "--ws-pr-chip-bg", GRAPHIC, g], ["--ws-danger-text", "--ws-danger-bg", GRAPHIC, g],
-    ["--ws-badge-r-text", "--ws-badge-r-bg", GRAPHIC, g], ["--ws-text-secondary", "--ws-seg-count-bg", GRAPHIC, g],
-  ] as Array<[string, string, number, string]>),
-  // Chip text over the panel too, for completeness.
-  ["--ws-pr-text", "--ws-pr-chip-bg", TEXT, "--ws-panel"], ["--ws-danger-text", "--ws-danger-bg", TEXT, "--ws-panel"],
-  ["--ws-badge-r-text", "--ws-badge-r-bg", TEXT, "--ws-panel"], ["--ws-text-secondary", "--ws-seg-count-bg", TEXT, "--ws-panel"],
+  // PR chips: text on the tint, over both card grounds and the panel (TEXT). The ↗ focus ring is the
+  // tone's text colour (currentColor): on the tint (GRAPHIC), and, since it sits 3 px out while the chip
+  // has 2 px of vertical padding, also on the bare card ground and the panel (GRAPHIC).
+  ...CHIP_TONES.flatMap(([fg, tint]) => [
+    ...CHIP_GROUNDS.map((g) => [fg, tint, TEXT, g] as [string, string, number, string]),
+    ...CHIP_GROUNDS.map((g) => [fg, tint, GRAPHIC, g] as [string, string, number, string]),
+    ...CHIP_GROUNDS.map((g) => [fg, g, GRAPHIC] as [string, string, number]),
+  ]),
   // Buttons and fields in the warm card.
   ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-perm-bg"],
   ["--ws-field-border", "--ws-perm-bg", GRAPHIC], ["--ws-accent", "--ws-perm-bg", GRAPHIC],
