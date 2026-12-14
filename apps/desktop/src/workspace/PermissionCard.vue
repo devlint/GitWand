@@ -48,8 +48,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   answer: [decision: "allow" | "deny", reason?: string];
-  /** Its height changed (summary expanded or collapsed, reason field opened or closed). */
-  shape: [shape: { expanded: boolean; denying: boolean }];
+  /**
+   * Its height changed (summary expanded or collapsed, reason field opened or
+   * closed, action row turned into the stale note or back).
+   */
+  shape: [shape: { expanded: boolean; denying: boolean; stale: boolean }];
 }>();
 
 const summary = computed(() => props.request.summary);
@@ -95,7 +98,11 @@ watch(expanded, (open) => {
 // The list it sits in moves the cards under it: the parent hears of it. Also
 // at once: a card mounted again (moved between the frame and `.ws-perms`)
 // starts collapsed, and the parent must not keep its old shape.
-watch([expanded, denying], ([e, d]) => emit("shape", { expanded: e, denying: d }), { immediate: true });
+watch(
+  [expanded, denying, () => props.stale],
+  ([e, d, st]) => emit("shape", { expanded: e, denying: d, stale: st }),
+  { immediate: true },
+);
 onBeforeUnmount(() => {
   if (armTimer !== null) clearTimeout(armTimer);
 });

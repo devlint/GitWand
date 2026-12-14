@@ -626,15 +626,16 @@ const panelRequests = perm.panelRequests;
 const showRequests = perm.open;
 /** Each shown card's height state, by request id (it reports it with `shape`). */
 const cardShapes = reactive(new Map<string, string>());
-function onCardShape(r: PendingRequest, shape: { expanded: boolean; denying: boolean }) {
-  cardShapes.set(r.requestId, `${shape.expanded ? "e" : ""}${shape.denying ? "d" : ""}`);
+function onCardShape(r: PendingRequest, shape: { expanded: boolean; denying: boolean; stale: boolean }) {
+  cardShapes.set(r.requestId, `${shape.expanded ? "e" : ""}${shape.denying ? "d" : ""}${shape.stale ? "s" : ""}`);
 }
 // A card gone takes its entry along.
 watch(tabRequests, (rs) => {
   for (const id of [...cardShapes.keys()]) if (!rs.some((r) => r.requestId === id)) cardShapes.delete(id);
 });
 /**
- * What reflows the cards' list: a card expanding or opening its reason field.
+ * What reflows the cards' list: a card expanding, opening its reason field, or
+ * turning stale (its action row becomes a one-line note).
  * A card coming or going is not in it: `position` re-arms the cards it moves.
  */
 const cardsShapeKey = computed(() =>

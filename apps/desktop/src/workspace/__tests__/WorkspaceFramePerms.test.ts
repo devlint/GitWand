@@ -38,7 +38,7 @@ import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { terminalWrite } from "../../utils/backend";
 import { tw } from "../../utils/workspaceStrings";
 import { strip } from "./cssRules";
-import { agentPermissionAnswer } from "../../utils/backend-agent";
+import { agentPermissionAnswer, agentPermissionsPending } from "../../utils/backend-agent";
 import { ALLOW_ARM_MS } from "../permissionAnswers";
 
 useShellHarness();
@@ -236,6 +236,38 @@ describe("WorkspaceBody — permission cards in the terminal frame", () => {
     expect(agentPermissionAnswer).not.toHaveBeenCalled();
     await sleep(ALLOW_ARM_MS + 20);
     buttonIn(below, tw("perm.allow"))!.click();
+    await settle();
+    expect(agentPermissionAnswer).toHaveBeenCalledWith(second, "allow", undefined);
+  });
+
+  it("the top card turning stale re-arms Allow on the card below", async () => {
+    const second = "a".repeat(32);
+    const { asker } = await claudeAsks({ also: [{ id: second, text: "ls" }] });
+    await sleep(ALLOW_ARM_MS + 20);
+    const frameCards = () => [...container.querySelectorAll(".ws-frame-perms .ws-perm")];
+    // Answered elsewhere first: the top card's action row becomes the one-line note,
+    // and the resync lists only the card below.
+    vi.mocked(agentPermissionAnswer).mockResolvedValueOnce("notPending");
+    vi.mocked(agentPermissionsPending).mockResolvedValueOnce([
+      {
+        requestId: second,
+        sessionId: asker.sessionId,
+        toolName: "Bash",
+        summary: { text: "ls", detail: null, lineCount: null, truncated: false },
+        receivedAt: 2,
+      },
+    ]);
+    buttonIn(frameCards()[0], tw("perm.allow"))!.click();
+    await settle();
+    expect(frameCards()).toHaveLength(2);
+    expect(frameCards()[0].querySelector(".ws-perm__note")?.textContent).toBe(tw("perm.notPending"));
+    vi.mocked(agentPermissionAnswer).mockClear();
+    // The card below moved up: Allow is guarded again.
+    buttonIn(frameCards()[1], tw("perm.allow"))!.click();
+    await settle();
+    expect(agentPermissionAnswer).not.toHaveBeenCalled();
+    await sleep(ALLOW_ARM_MS + 20);
+    buttonIn(frameCards()[1], tw("perm.allow"))!.click();
     await settle();
     expect(agentPermissionAnswer).toHaveBeenCalledWith(second, "allow", undefined);
   });

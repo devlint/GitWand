@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, reactive } from "vue";
+import { createApp, h, nextTick, reactive, ref } from "vue";
 import PermissionCard from "../PermissionCard.vue";
 import { ALLOW_ARM_MS } from "../permissionAnswers";
 import { useI18n } from "../../composables/useI18n";
@@ -323,9 +323,34 @@ describe("PermissionCard", () => {
     button(host, tw("perm.deny"))!.click();
     await nextTick();
     expect(shapes).toEqual([
-      { expanded: false, denying: false },
-      { expanded: true, denying: false },
-      { expanded: true, denying: true },
+      { expanded: false, denying: false, stale: false },
+      { expanded: true, denying: false, stale: false },
+      { expanded: true, denying: true, stale: false },
+    ]);
+  });
+
+  it("reports its shape when it turns stale (its action row becomes a note)", async () => {
+    const shapes: unknown[] = [];
+    const stale = ref(false);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp({
+      render: () =>
+        h(PermissionCard, {
+          agentName: "Claude Code",
+          request: request(),
+          stale: stale.value,
+          onShape: (sh: unknown) => shapes.push(sh),
+        } as never),
+    });
+    app.mount(host);
+    mounted.push({ unmount: () => (app.unmount(), host.remove()), host });
+    stale.value = true;
+    await nextTick();
+    await nextTick();
+    expect(shapes).toEqual([
+      { expanded: false, denying: false, stale: false },
+      { expanded: false, denying: false, stale: true },
     ]);
   });
 
