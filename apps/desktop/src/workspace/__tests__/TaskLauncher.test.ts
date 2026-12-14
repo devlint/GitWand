@@ -84,6 +84,8 @@ describe("WorkspaceBody empty-state rules", () => {
     expect(ruleBodies(css, ".ws-centre__loading")).not.toContain("--color-");
     expect(ruleBodies(css, ".ws-centre__loading")).toContain("var(--ws-text-muted)");
     expect(ruleBodies(css, ".ws-centre__empty")).not.toContain("--color-");
+    const empty = ruleBodies(css, ".ws-centre__empty");
+    for (const d of ["gap", "padding", "flex-direction"]) expect(empty).not.toContain(d + ":");
     expect(css).not.toMatch(/\.ws-centre__norepo\s*\{/);
   });
 });
