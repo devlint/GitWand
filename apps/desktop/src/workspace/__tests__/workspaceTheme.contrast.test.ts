@@ -179,6 +179,52 @@ const SLICE5_NAMES = ["seg-on-bg", "seg-on-shadow", "seg-count-bg", "badge-m-bg"
   "badge-a-bg", "badge-a-text", "badge-d-bg", "badge-d-text", "badge-r-bg", "badge-r-text",
   "field-bg", "field-border", "diff-add-bg", "diff-del-bg", "diff-lineno", "empty-icon"].map((n) => `--ws-${n}`);
 
+/** The four PR chip tones of Integration: [text, tint]. */
+const CHIP_TONES: ReadonlyArray<[text: string, tint: string]> = [
+  ["--ws-pr-text", "--ws-pr-chip-bg"], ["--ws-danger-text", "--ws-danger-bg"],
+  ["--ws-badge-r-text", "--ws-badge-r-bg"], ["--ws-text-secondary", "--ws-seg-count-bg"],
+];
+/** Where a chip sits: every card (inset), the current card's warm start, and the panel for safety. */
+const CHIP_GROUNDS = ["--ws-inset", "--ws-perm-bg", "--ws-panel"] as const;
+
+const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
+  // Step dots on the panel (the rail sits on the Integration root, a panel).
+  ["--ws-step-dot-text", "--ws-step-dot-bg", TEXT],
+  ["--ws-step-cur-dot-text", "--ws-step-cur-dot-bg", TEXT],
+  ["--ws-step-done-dot-text", "--ws-step-done-dot-bg", TEXT],
+  ["--ws-step-cur-dot-bg", "--ws-panel", GRAPHIC], ["--ws-step-done-dot-bg", "--ws-panel", GRAPHIC],
+  // Text in a card: the inset (every card) and the warm start of the current card.
+  ...(["--ws-text", "--ws-text-secondary", "--ws-text-muted", "--ws-link", "--ws-danger-text", "--ws-pr-text", "--ws-waiting-text"] as const)
+    .flatMap((fg) => [[fg, "--ws-inset", TEXT], [fg, "--ws-perm-bg", TEXT]] as Array<[string, string, number]>),
+  // PR chips: text on the tint, over both card grounds and the panel (TEXT). The ↗ focus ring is the
+  // tone's text colour (currentColor): on the tint (GRAPHIC), and, since it sits 3 px out while the chip
+  // has 2 px of vertical padding, also on the bare card ground and the panel (GRAPHIC).
+  ...CHIP_TONES.flatMap(([fg, tint]) => [
+    ...CHIP_GROUNDS.map((g) => [fg, tint, TEXT, g] as [string, string, number, string]),
+    ...CHIP_GROUNDS.map((g) => [fg, tint, GRAPHIC, g] as [string, string, number, string]),
+    ...CHIP_GROUNDS.map((g) => [fg, g, GRAPHIC] as [string, string, number]),
+  ]),
+  // Buttons and fields in the warm card.
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-hover", TEXT, "--ws-perm-bg"],
+  ["--ws-field-border", "--ws-perm-bg", GRAPHIC], ["--ws-accent", "--ws-perm-bg", GRAPHIC],
+  // Lanes on the right column's inset.
+  ["--ws-accent", "--ws-inset", GRAPHIC], ["--ws-text-muted", "--ws-inset", GRAPHIC], ["--ws-idle", "--ws-inset", GRAPHIC],
+  // Restore rail on the pane (a panel), and its rows hovered.
+  ["--ws-accent", "--ws-panel", GRAPHIC], ["--ws-you", "--ws-panel", GRAPHIC], ["--ws-idle", "--ws-panel", GRAPHIC],
+  ["--ws-text", "--ws-hover", TEXT, "--ws-panel"], ["--ws-text-muted", "--ws-hover", TEXT, "--ws-panel"],
+  ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-panel"],
+  // The session head (one string, secondary text) on the pane; a refused Go back's muted label on the
+  // button over the bare panel (focused, not hovered); over the hovered row is pinned below (three layers).
+  ["--ws-text-secondary", "--ws-panel", TEXT], ["--ws-text-muted", "--ws-btn-secondary-bg", TEXT, "--ws-panel"],
+  // Residual list on the inset: the current file and its focus.
+  ["--ws-text", "--ws-sel-bg", TEXT], ["--ws-accent", "--ws-sel-bg", GRAPHIC],
+  // The residual's hint and alert sit below the frame, in the step card: the inset or the warm start
+  // of the current card (pinned above), or the bare panel when the card is "later" (transparent).
+  ["--ws-text-muted", "--ws-panel", TEXT], ["--ws-danger-text", "--ws-panel", TEXT],
+];
+const SLICE6_NAMES = ["step-dot-bg", "step-dot-text", "step-cur-dot-bg", "step-cur-dot-text",
+  "step-done-dot-bg", "step-done-dot-text", "step-cur-border"].map((n) => `--ws-${n}`);
+
 const TABLE_NAMES = [
   "ground", "panel", "panel-border", "panel-shadow", "inset", "inset-border", "raised",
   "tile", "tile-shadow", "line", "line-strong", "hover", "text", "text-secondary", "text-muted",
@@ -285,6 +331,47 @@ describe("workspaceTheme.css contrast", () => {
     });
   });
 
+  const themes6 = (["dark", "light"] as const).flatMap((t) => SLICE6.map((p) => [t, p] as const));
+  it.each(themes6)("slice 6 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
+    check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("a refused Go back's muted label on the button over a hovered restore row keeps 4.5:1, both themes", () => {
+    // Three layers: the secondary button over the hover tint, over the panel.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const ground = over(v["--ws-btn-secondary-bg"], over(v["--ws-hover"], v["--ws-panel"]));
+      const ratio = contrast(v["--ws-text-muted"], ground);
+      expect(ratio, `${theme}: --ws-text-muted on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
+    }
+  });
+
+  it("every variable of the slice 6 table is declared in the dark block", () => {
+    const dark = blockVars(css, ".ws-root");
+    expect(SLICE6_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  it("every variable of the slice 6 table is declared in the light block", () => {
+    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    expect(SLICE6_NAMES.filter((n) => !(n in light))).toEqual([]);
+  });
+
+  it("slice 6 hovers show on their surface, both themes", () => {
+    // A visible step, not one RGB unit: at least 1.05:1 against the surface.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const steps: Array<[string, string, string]> = [
+        ["--ws-hover", "--ws-panel", "hover on the panel"],
+        ["--ws-hover", "--ws-inset", "hover on the inset"],
+        ["--ws-btn-secondary-hover", "--ws-perm-bg", "secondary hover on the warm card"],
+      ];
+      for (const [top, under, what] of steps) {
+        const ratio = contrast(over(v[top], v[under]), v[under]);
+        expect(ratio, `${theme}: ${what} is ${ratio.toFixed(3)}`).toBeGreaterThanOrEqual(1.05);
+      }
+    }
+  });
+
   it("every variable of the slice 5 table is declared in the dark block", () => {
     const dark = blockVars(css, ".ws-root");
     expect(SLICE5_NAMES.filter((n) => !(n in dark))).toEqual([]);
@@ -363,6 +450,27 @@ describe("workspaceTheme.css contrast", () => {
     expect(v["--ws-btn-secondary-hover"]).not.toBe(v["--ws-panel"]);
     expect(contrast(v["--ws-btn-secondary-hover"], v["--ws-inset"])).toBeGreaterThanOrEqual(1.08);
     expect(contrast(v["--ws-btn-secondary-hover"], v["--ws-panel"])).toBeGreaterThanOrEqual(1.15);
+  });
+
+  // The focus ring (every workspace control's :focus-visible, through --color-focus-ring) is a graphic:
+  // opaque, and 3:1 on the panel, the inset and the warm card, both themes. It was the accent at 60 % / 40 %.
+  const FOCUS: Array<[string, string, number]> = [
+    ["--ws-focus", "--ws-panel", GRAPHIC], ["--ws-focus", "--ws-inset", GRAPHIC], ["--ws-focus", "--ws-perm-bg", GRAPHIC],
+  ];
+  const themesFocus = (["dark", "light"] as const).flatMap((t) => FOCUS.map((p) => [t, p] as const));
+  it.each(themesFocus)("the focus ring is opaque and meets 3:1 (%s %j)", (theme, pair) => {
+    const v = themeVars(css, theme);
+    expect(v["--ws-focus"], `${theme}: --ws-focus`).toMatch(/^#[0-9a-f]{6}$/i);
+    check4(v, pair, theme);
+  });
+
+  it("the focus ring is the accent, and --color-focus-ring maps to it inside .ws-root only", () => {
+    expect(blockVars(css, ".ws-root")["--ws-focus"]).toBe("var(--ws-accent)");
+    const light = blockVars(css, '[data-theme="light"] .ws-root')["--ws-focus"];
+    if (light !== undefined) expect(light).toBe("var(--ws-accent)");
+    const remap = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /--color-focus-ring\s*:/.test(m[2]));
+    expect(remap.map((m) => m[1].trim())).toEqual([".ws-root"]);
+    expect(remap[0][2]).toMatch(/--color-focus-ring\s*:\s*var\(--ws-focus\)\s*;/);
   });
 
   it("over() throws on a malformed top colour and composites a valid one", () => {

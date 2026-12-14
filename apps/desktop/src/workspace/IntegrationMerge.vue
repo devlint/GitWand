@@ -12,8 +12,9 @@ import type { MergeMethod } from "./useIntegrationActions";
 import { refusalSentence, type Refusal } from "./integrationRefusal";
 import { tw, twCount } from "../utils/workspaceStrings";
 import "./integrationSteps.css";
+import { step3LaterKey, type StepState } from "./integrationChrome";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   pr: PrStanding;
   /** The first reason the open PR cannot be merged, or null. */
   block: MergeBlock | null;
@@ -28,7 +29,9 @@ const props = defineProps<{
   agent?: { reason: string | null } | null;
   /** The last CI send's failure line ("" when none). */
   agentError?: string;
-}>();
+  /** The step's state on the rail (IntegrationMode's `stepStates`); open when mounted alone. */
+  step?: StepState;
+}>(), { step: "open" });
 
 const emit = defineEmits<{
   merge: [];
@@ -64,6 +67,12 @@ const blockLine = computed(() => (props.block ? mergeBlockSentence(props.block, 
 
 const refusalLine = computed(() => refusalSentence(props.refusal, "integration.mergeAgentWorking"));
 
+/** Merge and Archive are primary only while this is the current step; otherwise secondary (never hidden). */
+const lead = computed(() => (props.step === "current" ? "ws-btn--primary" : "ws-btn--secondary"));
+
+/** Why the step is not available yet: asked only when it is "later" (never while the PR loads). */
+const laterKey = computed(() => (props.step === "later" ? step3LaterKey(props.pr) : null));
+
 function onMethod(e: Event) {
   emit("update:method", (e.target as HTMLSelectElement).value as MergeMethod);
 }
@@ -88,105 +97,116 @@ watch(
 </script>
 
 <template>
-  <section class="im__step" aria-labelledby="im-step3">
-    <div class="im__step-head">
-      <span class="im__num" aria-hidden="true">3</span>
-      <h2 id="im-step3" class="im__title">{{ tw("integration.step3") }}</h2>
-      <span class="im__value">
-        <template v-if="pr.kind === 'pr' && pr.ci">
-          <span :class="{ im__fail: pr.ci.kind === 'failing' }">{{ ciLine(pr.ci) }}</span>
-          <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
-          <button
-            v-if="agent && pr.ci.kind === 'failing'"
-            type="button"
-            class="btn btn--ghost btn--sm"
-            :disabled="agent.reason !== null"
-            :title="agent.reason ?? tw('integration.ciSendTitle')"
-            @click="emit('send-ci')"
-          >{{ tw("integration.ciSend") }}</button>
-        </template>
-        <!-- The checks read failed with no answer for this head: say so, with the link (it needs only the PR). -->
-        <template v-else-if="pr.kind === 'pr' && pr.ciUnreadable">
-          <span>{{ tw("integration.ciUnreadable") }}</span>
-          <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
-        </template>
-        <template v-else-if="pr.kind === 'pr' || pr.kind === 'loading'">{{ tw("integration.loading") }}</template>
-        <!-- No PR (or no PR information): no checks to speak of. -->
-      </span>
+  <section
+    class="im__step"
+    :data-state="step"
+    :aria-current="step === 'current' ? 'step' : undefined"
+    aria-labelledby="im-step3"
+  >
+    <div class="im__rail" aria-hidden="true">
+      <span class="im__dot"><svg v-if="step === 'done'" class="im__dot-check" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5l2.5 2.5L11 4.5" /></svg><template v-else>3</template></span>
     </div>
-    <div class="im__step-body">
-      <div ref="statusEl" class="im__status" tabindex="-1">
-        <p v-if="agentError" class="im__line im__alert" role="alert">{{ agentError }}</p>
-        <p v-if="error" class="im__line im__alert" role="alert">{{ error }}</p>
-        <template v-if="pr.kind === 'pr' && pr.state === 'merged'">
-          <p class="im__line">
-            {{ tw("integration.mergedInto", pr.base) }}
-            <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.url)">↗</button>
-          </p>
-          <div>
-            <button type="button" class="btn btn--primary btn--sm" @click="emit('archive')">{{ tw("integration.archive") }}</button>
-          </div>
-        </template>
-        <p v-else-if="pr.kind === 'pr' && pr.state === 'draft'" class="im__line im__muted">{{ tw("integration.draftNoMerge") }}</p>
-        <template v-else-if="open">
-          <p v-if="refusalLine" class="im__line" role="status">
-            {{ refusalLine }}
+    <div class="im__card">
+      <div class="im__step-head">
+        <h2 id="im-step3" class="im__title">{{ tw("integration.step3") }}<span v-if="step === 'done'" class="im__sr">{{ tw("integration.stepDone") }}</span></h2>
+        <span class="im__value">
+          <template v-if="pr.kind === 'pr' && pr.ci">
+            <span :class="{ im__fail: pr.ci.kind === 'failing' }">{{ ciLine(pr.ci) }}</span>
+            <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
             <button
-              v-if="refusal?.kind === 'agent-unknown'"
+              v-if="agent && pr.ci.kind === 'failing'"
               type="button"
-              class="btn btn--ghost btn--sm"
-              :disabled="busy !== null"
-              @click="(e: MouseEvent) => { noteFocus(e); emit('merge-anyway'); }"
-            >{{ tw("integration.mergeAnyway") }}</button>
-          </p>
-          <p v-if="blockLine" class="im__line im__muted">
-            {{ blockLine }}
-            <button
-              v-if="block?.kind === 'github-blocked'"
-              type="button"
-              class="im__link"
-              :aria-label="tw('integration.openOnForge')"
-              :title="tw('integration.openOnForge')"
-              @click="emit('open', open.url)"
-            >↗</button>
-            <button
-              v-if="block?.kind === 'github-unstable'"
-              type="button"
-              class="im__link"
-              :aria-label="tw('integration.openChecks')"
-              :title="tw('integration.openChecks')"
-              @click="emit('open', `${open.url}/checks`)"
-            >↗</button>
-            <!-- aria-disabled, not disabled, while reading: a disabled button drops the focus to the
-                 page, and a failed retry brings the button back with the focus on it. -->
-            <button
-              v-if="block?.kind === 'ci-unreadable'"
-              type="button"
-              class="btn btn--ghost btn--sm"
-              :class="{ 'btn--disabled': retrying }"
-              :aria-disabled="retrying ? 'true' : undefined"
-              @click="(e: MouseEvent) => { if (retrying) return; noteFocus(e); emit('retry'); }"
-            >{{ retrying ? tw("integration.retrying") : tw("integration.retry") }}</button>
-          </p>
-          <div v-else class="im__line">
-            <select class="im__select" :value="method" :aria-label="tw('integration.mergeMethod')" :disabled="busy !== null" @change="onMethod">
-              <option v-for="m in METHODS" :key="m" :value="m">{{ tw(`integration.method.${m}`) }}</option>
-            </select>
-            <button
-              type="button"
-              class="btn btn--primary btn--sm"
-              :disabled="busy !== null"
-              @click="(e: MouseEvent) => { noteFocus(e); emit('merge'); }"
-            >{{ busy === "merge" ? tw("integration.merging") : tw("integration.merge") }}</button>
-          </div>
-        </template>
+              class="btn ws-btn--secondary ws-btn--sm"
+              :disabled="agent.reason !== null"
+              :title="agent.reason ?? tw('integration.ciSendTitle')"
+              @click="emit('send-ci')"
+            >{{ tw("integration.ciSend") }}</button>
+          </template>
+          <!-- The checks read failed with no answer for this head: say so, with the link (it needs only the PR). -->
+          <template v-else-if="pr.kind === 'pr' && pr.ciUnreadable">
+            <span>{{ tw("integration.ciUnreadable") }}</span>
+            <button type="button" class="im__link" :aria-label="tw('integration.openChecks')" :title="tw('integration.openChecks')" @click="emit('open', `${pr.url}/checks`)">↗</button>
+          </template>
+          <template v-else-if="pr.kind === 'pr' || pr.kind === 'loading'">{{ tw("integration.loading") }}</template>
+          <!-- No PR (or no PR information): no checks to speak of. -->
+        </span>
+      </div>
+      <div class="im__step-body">
+        <p v-if="laterKey" class="im__line im__muted im__later">{{ tw(laterKey) }}</p>
+        <div ref="statusEl" class="im__status" tabindex="-1">
+          <p v-if="agentError" class="im__line im__alert" role="alert">{{ agentError }}</p>
+          <p v-if="error" class="im__line im__alert" role="alert">{{ error }}</p>
+          <template v-if="pr.kind === 'pr' && pr.state === 'merged'">
+            <p class="im__line">
+              {{ tw("integration.mergedInto", pr.base) }}
+              <button type="button" class="im__link" :aria-label="tw('integration.openOnForge')" :title="tw('integration.openOnForge')" @click="emit('open', pr.url)">↗</button>
+            </p>
+            <div>
+              <button type="button" class="btn" :class="[lead, 'ws-btn--sm']" @click="emit('archive')">{{ tw("integration.archive") }}</button>
+            </div>
+          </template>
+          <p v-else-if="pr.kind === 'pr' && pr.state === 'draft'" class="im__line im__muted">{{ tw("integration.draftNoMerge") }}</p>
+          <template v-else-if="open">
+            <p v-if="refusalLine" class="im__line" role="status">
+              {{ refusalLine }}
+              <button
+                v-if="refusal?.kind === 'agent-unknown'"
+                type="button"
+                class="btn ws-btn--secondary ws-btn--sm"
+                :disabled="busy !== null"
+                @click="(e: MouseEvent) => { noteFocus(e); emit('merge-anyway'); }"
+              >{{ tw("integration.mergeAnyway") }}</button>
+            </p>
+            <p v-if="blockLine" class="im__line im__muted">
+              {{ blockLine }}
+              <button
+                v-if="block?.kind === 'github-blocked'"
+                type="button"
+                class="im__link"
+                :aria-label="tw('integration.openOnForge')"
+                :title="tw('integration.openOnForge')"
+                @click="emit('open', open.url)"
+              >↗</button>
+              <button
+                v-if="block?.kind === 'github-unstable'"
+                type="button"
+                class="im__link"
+                :aria-label="tw('integration.openChecks')"
+                :title="tw('integration.openChecks')"
+                @click="emit('open', `${open.url}/checks`)"
+              >↗</button>
+              <!-- aria-disabled, not disabled, while reading: a disabled button drops the focus to the
+                   page, and a failed retry brings the button back with the focus on it. -->
+              <button
+                v-if="block?.kind === 'ci-unreadable'"
+                type="button"
+                class="btn ws-btn--secondary ws-btn--sm"
+                :class="{ 'btn--disabled': retrying }"
+                :aria-disabled="retrying ? 'true' : undefined"
+                @click="(e: MouseEvent) => { if (retrying) return; noteFocus(e); emit('retry'); }"
+              >{{ retrying ? tw("integration.retrying") : tw("integration.retry") }}</button>
+            </p>
+            <div v-else class="im__line">
+              <select class="im__select" :value="method" :aria-label="tw('integration.mergeMethod')" :disabled="busy !== null" @change="onMethod">
+                <option v-for="m in METHODS" :key="m" :value="m">{{ tw(`integration.method.${m}`) }}</option>
+              </select>
+              <button
+                type="button"
+                class="btn"
+                :class="[lead, 'ws-btn--sm']"
+                :disabled="busy !== null"
+                @click="(e: MouseEvent) => { noteFocus(e); emit('merge'); }"
+              >{{ busy === "merge" ? tw("integration.merging") : tw("integration.merge") }}</button>
+            </div>
+          </template>
+        </div>
       </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-/* The step's shared rules (im__step, im__line, im__link…) are in integrationSteps.css. */
-.im__select { font: inherit; font-size: 12px; padding: var(--space-1) var(--space-2); color: var(--color-text); background: var(--color-bg-secondary, var(--color-bg)); border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
-.im__select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 0; }
+/* The step's shared rules (im__step, im__line, im__link, im__fail…) are in integrationSteps.css. */
+.im__select { font: inherit; font-size: var(--font-size-sm); padding: 6px 10px; color: var(--ws-text); background: var(--ws-field-bg); border: 1px solid var(--ws-field-border); border-radius: var(--ws-radius-sm); }
+.im__select:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 0; }
 </style>

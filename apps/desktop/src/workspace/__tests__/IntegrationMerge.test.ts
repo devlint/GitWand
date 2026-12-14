@@ -11,7 +11,10 @@ import type { PrStanding } from "../usePrStanding";
 import type { MergeBlock } from "../mergeBlock";
 import type { MergeMethod } from "../useIntegrationActions";
 import type { Refusal } from "../integrationRefusal";
+import type { StepState } from "../integrationChrome";
 import { tw } from "../../utils/workspaceStrings";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const PR_URL = "https://github.com/o/r/pull/412";
 const OPEN: PrStanding = {
@@ -30,6 +33,7 @@ type Props = {
   retrying: boolean;
   agent?: { reason: string | null } | null;
   agentError?: string;
+  step?: StepState;
 };
 
 let app: App | null = null;
@@ -228,7 +232,7 @@ describe("IntegrationMerge — send a failing CI to the agent", () => {
   it("failing CI with an agent: Send to agent emits send-ci, with its tooltip", async () => {
     await mount({ pr: FAILING, block: { kind: "ci-failing" }, agent: { reason: null } });
     const b = sendButton()!;
-    expect(b.className).toBe("btn btn--ghost btn--sm");
+    expect(b.className).toBe("btn ws-btn--secondary ws-btn--sm");
     expect(b.disabled).toBe(false);
     expect(b.title).toBe(tw("integration.ciSendTitle"));
     b.click();
@@ -267,5 +271,104 @@ describe("IntegrationMerge — send a failing CI to the agent", () => {
     const alert = [...host.querySelectorAll("[role='alert']")].find((e) => e.textContent?.includes(tw("pr.send.failed")));
     expect(alert).toBeDefined();
     expect(host.querySelector(".im__step-head")!.contains(alert!)).toBe(false);
+  });
+});
+
+describe("IntegrationMerge — the step's state", () => {
+  it("standalone: open, a dot 3 with no rail line, a card", async () => {
+    await mount();
+    expect(host.querySelector(".im__step")!.getAttribute("data-state")).toBe("open");
+    expect(host.querySelector(".im__step > .im__rail .im__dot")!.textContent).toBe("3");
+    expect(host.querySelector(".im__rail-line")).toBeNull();
+    expect(host.querySelector(".im__step > .im__card")).not.toBeNull();
+  });
+
+  it("later with no PR or a closed one: the later line first; unavailable (an open step): none", async () => {
+    await mount({ pr: { kind: "none", previous: null }, step: "later" });
+    const body = host.querySelector(".im__step-body")!;
+    expect(body.firstElementChild!.classList.contains("im__later")).toBe(true);
+    expect(body.firstElementChild!.textContent).toBe(tw("integration.step3Later"));
+    app!.unmount();
+    host.remove();
+    await mount({ pr: { ...OPEN, state: "closed" } as PrStanding, step: "later" });
+    expect(host.querySelector(".im__later")?.textContent).toBe(tw("integration.step3Later"));
+    app!.unmount();
+    host.remove();
+    await mount({ pr: { kind: "unavailable" }, step: "open" });
+    expect(host.querySelector(".im__later")).toBeNull();
+  });
+
+  it("not later: no later line, even with no PR", async () => {
+    await mount({ pr: { kind: "none", previous: null } });
+    expect(host.querySelector(".im__later")).toBeNull();
+  });
+
+  it("done: the check in the dot and a hidden (done) in the heading", async () => {
+    await mount({ step: "done" });
+    expect(host.querySelector(".im__dot svg")).not.toBeNull();
+    expect(host.querySelector("h2 .im__sr")!.textContent).toBe(tw("integration.stepDone"));
+  });
+});
+
+describe("IntegrationMerge — buttons and fields", () => {
+  const classes = (b: Element | null | undefined) => [...(b?.classList ?? [])];
+  const MERGED = { ...OPEN, state: "merged" } as PrStanding;
+  const remount = async (over: Partial<Props>) => {
+    app?.unmount();
+    app = null;
+    host?.remove();
+    return mount(over);
+  };
+
+  it("Merge and Archive follow the lead", async () => {
+    await mount({ step: "current" });
+    expect(classes(mergeButton())).toEqual(["btn", "ws-btn--primary", "ws-btn--sm"]);
+    await remount({ step: "open" });
+    expect(classes(mergeButton())).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    await remount({ pr: MERGED, step: "current" });
+    expect(classes(button(tw("integration.archive")))).toEqual(["btn", "ws-btn--primary", "ws-btn--sm"]);
+    await remount({ pr: MERGED });
+    expect(classes(button(tw("integration.archive")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+  });
+
+  it("Merge anyway and Send to agent are secondary", async () => {
+    await mount({ refusal: { kind: "agent-unknown" }, step: "current" });
+    expect(classes(button(tw("integration.mergeAnyway")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    await remount({
+      pr: { ...OPEN, ci: { kind: "failing", failing: 1, passing: 0, failed: [] } } as PrStanding,
+      block: { kind: "ci-failing" },
+      agent: { reason: null },
+    });
+    expect(classes(button(tw("integration.ciSend")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    expect(host.querySelectorAll(".btn--primary, .btn--ghost, .btn--sm")).toHaveLength(0);
+  });
+
+  it("Retry keeps btn--disabled while reading", async () => {
+    await mount({ block: { kind: "ci-unreadable" } });
+    expect(classes(button(tw("integration.retry")))).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    await remount({ block: { kind: "ci-unreadable" }, retrying: true });
+    const r = button(tw("integration.retrying"))!;
+    expect(classes(r)).toEqual(expect.arrayContaining(["btn", "ws-btn--secondary", "ws-btn--sm", "btn--disabled"]));
+    expect(r.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("failing CI keeps its colour class; passing has none", async () => {
+    await mount({ pr: { ...OPEN, ci: { kind: "failing", failing: 1, passing: 0, failed: [] } } as PrStanding, block: { kind: "ci-failing" } });
+    expect(host.querySelector(".im__value .im__fail")).not.toBeNull();
+    await remount({});
+    expect(host.querySelector(".im__value .im__fail")).toBeNull();
+    expect(host.querySelector(".im__value [class*='pass']")).toBeNull();
+  });
+
+  it("the method select takes the field style, at the step lines' size", () => {
+    const src = readFileSync(resolve(__dirname, "../IntegrationMerge.vue"), "utf8");
+    const scoped = (/<style scoped>([\s\S]*?)<\/style>/.exec(src)?.[1] ?? "").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = (sel: string) => new RegExp(`(?:^|\\})\\s*${sel.replace(/[.]/g, "\\.")}\\s*\\{([^}]*)\\}`).exec(scoped)?.[1] ?? "";
+    for (const d of ["padding: 6px 10px", "color: var(--ws-text)", "background: var(--ws-field-bg)", "border: 1px solid var(--ws-field-border)", "border-radius: var(--ws-radius-sm)", "font-size: var(--font-size-sm)"]) {
+      expect(rule(".im__select"), d).toContain(d);
+    }
+    expect(rule(".im__select:focus-visible")).toContain("outline: 2px solid var(--ws-accent)");
+    expect(scoped).not.toMatch(/--color-/);
+    expect(scoped).not.toMatch(/transition\s*:|animation\s*:/);
   });
 });

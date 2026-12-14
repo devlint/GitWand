@@ -125,12 +125,12 @@ const on = {
     <div class="ir__actions">
       <button
         type="button"
-        class="btn btn--primary btn--sm"
+        class="btn ws-btn--primary ws-btn--sm"
         :disabled="!canFinish || busy"
         :aria-describedby="canFinish ? undefined : finishHintId"
         @click="emit('finish')"
       >{{ tw("integration.finish") }}</button>
-      <button type="button" class="btn btn--ghost btn--sm" :disabled="busy" @click="emit('abort')">{{ tw("integration.abort") }}</button>
+      <button type="button" class="btn ws-btn--danger ws-btn--sm" :disabled="busy" @click="emit('abort')">{{ tw("integration.abort") }}</button>
       <span v-if="!canFinish" :id="finishHintId" class="ir__hint">{{ tw("integration.finishBlocked") }}</span>
     </div>
   </div>
@@ -139,20 +139,21 @@ const on = {
 <style scoped>
 .ir { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; flex: 1; }
 /* Bounded: step 1 keeps its own height so steps 2 and 3 follow it; the list and the editor scroll inside. */
-.ir__body { display: flex; flex: none; height: clamp(320px, 60vh, 720px); min-height: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
-.ir__list { display: flex; flex-direction: column; width: 240px; flex-shrink: 0; min-height: 0; border-right: 1px solid var(--color-border); overflow-y: auto; }
-.ir__heading { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--font-size-xs); font-weight: 600; color: var(--color-text-muted); }
-.ir__empty { margin: 0; padding: var(--space-2) var(--space-3); font-size: 12px; color: var(--color-text-muted); }
-.ir__files { list-style: none; margin: 0; padding: 0; }
-.ir__file { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: var(--space-1) var(--space-3); text-align: left; background: transparent; color: var(--color-text); font-size: 12px; border-radius: 0; }
-.ir__file:hover:not(:disabled) { background: var(--color-bg-tertiary); }
-.ir__file[aria-current="true"] { background: var(--color-bg-tertiary); box-shadow: inset 2px 0 0 var(--color-accent); }
-.ir__file:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.ir__body { display: flex; flex: none; height: clamp(320px, 60vh, 720px); min-height: 0; background: var(--ws-panel); border: 1px solid var(--ws-line); border-radius: var(--ws-radius-frame); overflow: hidden; }
+.ir__list { display: flex; flex-direction: column; width: 240px; flex-shrink: 0; min-height: 0; background: var(--ws-inset); border-right: 1px solid var(--ws-line); overflow-y: auto; }
+.ir__heading { margin: 0; padding: 10px 12px 6px; font-size: var(--font-size-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ws-text-muted); }
+.ir__empty { margin: 0; padding: var(--space-2) var(--space-3); font-size: 12px; color: var(--ws-text-muted); }
+.ir__files { list-style: none; margin: 0; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 2px; }
+.ir__file { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 6px 10px; text-align: left; background: transparent; color: var(--ws-text-secondary); font-size: 12px; border-radius: 8px; }
+.ir__file:hover:not(:disabled) { background: var(--ws-hover); }
+.ir__file[aria-current="true"],
+.ir__file[aria-current="true"]:hover:not(:disabled) { background: var(--ws-sel-bg); color: var(--ws-text); box-shadow: inset 0 0 0 1px var(--ws-sel-ring), var(--ws-sel-shadow); }
+.ir__file:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: -2px; }
 .ir__path { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
-.ir__left { color: var(--color-text-muted); font-size: var(--font-size-xs); }
+.ir__left { color: var(--ws-text-muted); font-size: var(--font-size-xs); }
 .ir__editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; }
-.ir__alert { margin: 0; font-size: 12px; color: var(--color-danger); }
+.ir__alert { margin: 0; font-size: 12px; color: var(--ws-danger-text); }
 .ir__actions { display: flex; align-items: center; gap: var(--space-2); }
-.ir__hint { font-size: 12px; color: var(--color-text-muted); }
+.ir__hint { font-size: 12px; color: var(--ws-text-muted); }
 .ir__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupRestorePoints, restoreBusyReason, restoreConfirmMessage, restorePointCount } from "../restorePoints";
+import { groupRestorePoints, restoreBusyReason, restoreConfirmMessage, restorePointCount, undoesSummary } from "../restorePoints";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
 function turn(id: string, ts: number, key: string, n: number, path = "/repo/wt", agent = "claude"): SnapshotMeta {
@@ -67,6 +67,18 @@ describe("restoreConfirmMessage", () => {
   });
   it("no compare: says what it could not read", () => {
     expect(restoreConfirmMessage(null)).toMatch(/could not/i);
+  });
+});
+
+describe("undoesSummary", () => {
+  const base: SnapshotCompare = { files: [], fileCount: 0, commits: [], commitCount: 0, branchChange: null };
+  it("undoesSummary is null when nothing would be undone", () => {
+    expect(undoesSummary(base)).toBeNull();
+  });
+  it("files and commits, either alone or both", () => {
+    expect(undoesSummary({ ...base, fileCount: 2, commitCount: 1 })).toBe("undoes 2 files, 1 commit");
+    expect(undoesSummary({ ...base, fileCount: 1 })).toBe("undoes 1 file");
+    expect(undoesSummary({ ...base, commitCount: 3 })).toBe("undoes 3 commits");
   });
 });
 

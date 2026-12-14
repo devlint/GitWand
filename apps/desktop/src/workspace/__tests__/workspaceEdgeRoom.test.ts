@@ -25,6 +25,8 @@ const body = style("WorkspaceBody.vue");
 const theme = strip(readFileSync(resolve(WS, "workspaceTheme.css"), "utf8"));
 const terminal = strip(readFileSync(resolve(WS, "workspaceTerminal.css"), "utf8"));
 
+const integrationSteps = strip(readFileSync(resolve(WS, "integrationSteps.css"), "utf8"));
+
 const PANE_HEAD = "var(--space-3) var(--space-3) var(--space-3) var(--space-5)";
 /** A token's px value, read where it is defined: main.css for `--space-*`, workspaceTheme.css for `--ws-frame-gap`. */
 const mainCss = strip(readFileSync(resolve(WS, "../assets/main.css"), "utf8"));
@@ -55,6 +57,12 @@ describe("workspace edge room", () => {
     const pad = decl(terminal, ".ws-root .ws-surfaces .ws-frame-perms", "padding");
     expect(pad).toBe("12px 16px var(--ws-frame-gap)");
     // The frame is a scroll container (overflow-y: auto), which clips a ring at its padding edge.
+    for (const side of pad!.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
+  });
+
+  it("Integration's root keeps 4 px or more on every side, inside a scroll container", () => {
+    const pad = decl(integrationSteps, ".ws-root .ws-integration", "padding");
+    expect(pad).toBe("4px 24px 24px");
     for (const side of pad!.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
   });
 

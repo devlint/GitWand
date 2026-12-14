@@ -1168,3 +1168,282 @@ describe("IntegrationMode — send work to the agent", () => {
     expect(text()).not.toContain(tw("pr.send.failed"));
   });
 });
+
+describe("IntegrationMode — the steps as cards on a rail", () => {
+  const PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+  const steps = () => [...host.querySelectorAll<HTMLElement>(".im__step")];
+
+  it("each step has a rail dot and a card", async () => {
+    await mount();
+    await setState(snapshot());
+    expect(host.querySelectorAll(".im__step > .im__rail .im__dot")).toHaveLength(3);
+    expect(host.querySelectorAll(".im__step > .im__card")).toHaveLength(3);
+    expect(host.querySelector(".im__num")).toBeNull();
+    // The steps sit in the body's step column; the rail line joins steps 1–2 and 2–3 only.
+    expect(host.querySelectorAll(".im > .im__body > .im__steps > .im__step")).toHaveLength(3);
+    expect(host.querySelectorAll(".im__rail-line")).toHaveLength(2);
+    expect(steps()[2].querySelector(".im__rail-line")).toBeNull();
+    for (const r of host.querySelectorAll(".im__rail")) expect(r.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("step states follow the snapshot and the PR", async () => {
+    await mount();
+    await setState(snapshot({}, { behind: 3 }));
+    let [s1, s2, s3] = steps();
+    expect(s1.dataset.state).toBe("current");
+    expect(s1.getAttribute("aria-current")).toBe("step");
+    expect(s2.getAttribute("aria-current")).toBeNull();
+    expect(s3.dataset.state).toBe("later");
+    expect(s3.querySelector(".im__later")?.textContent).toBe(tw("integration.step3Later"));
+    expect(s1.querySelector(".im__dot svg")).toBeNull();
+    expect(s1.querySelector(".im__dot")!.textContent).toBe("1");
+    app!.unmount();
+    host.remove();
+
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? (PR as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    [s1, s2, s3] = steps();
+    expect(s1.dataset.state).toBe("done");
+    expect(s1.querySelector(".im__dot svg")).not.toBeNull();
+    expect(s1.querySelector("h2")!.textContent!.endsWith(tw("integration.stepDone"))).toBe(true);
+    expect(s2.dataset.state).toBe("done");
+    expect(s3.dataset.state).toBe("current");
+    expect(s3.getAttribute("aria-current")).toBe("step");
+    expect(host.querySelector(".im__later")).toBeNull();
+  });
+
+  it("a merge outside this task, or a standing not read, never reads as up to date", async () => {
+    await mount();
+    await setState(
+      snapshot({
+        ownTarget: true,
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "main", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    expect(steps()[0].dataset.state).toBe("open");
+    await setState(snapshot({ standing: null }));
+    expect(steps()[0].dataset.state).toBe("open");
+    expect(steps()[0].querySelector(".im__dot svg")).toBeNull();
+  });
+
+  it("no step 3 later line on a draft: the draft line alone", async () => {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...PR, is_draft: true } as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: true, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    const s3 = steps()[2];
+    expect(s3.dataset.state).toBe("later");
+    expect(s3.querySelector(".im__later")).toBeNull();
+    expect(text()).not.toContain(tw("integration.step3Later"));
+    const lines = [...s3.querySelectorAll(".im__step-body p")].map((p) => p.textContent?.trim());
+    expect(lines).toEqual([tw("integration.draftNoMerge")]);
+  });
+});
+
+describe("IntegrationMode — step 1's blocked fact", () => {
+  it("a merge with no target is blocked: step 1 open, never current", async () => {
+    await mount();
+    await setState(
+      snapshot({
+        target: null, plan: null, standing: null,
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "feat", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    const s1 = host.querySelector<HTMLElement>(".im__step")!;
+    expect(s1.dataset.state).toBe("open");
+    expect(s1.getAttribute("aria-current")).toBeNull();
+    expect(s1.querySelector(".im__dot svg")).toBeNull();
+  });
+
+  it("only step 2's status box carries the hide-when-empty modifier", async () => {
+    await mount();
+    await setState(snapshot());
+    const boxes = [...host.querySelectorAll(".im__status")];
+    expect(boxes.filter((b) => b.classList.contains("im__status--publish"))).toHaveLength(1);
+    expect(host.querySelectorAll(".im__step")[1].querySelector(".im__status--publish")).not.toBeNull();
+  });
+});
+
+describe("IntegrationMode — buttons by level", () => {
+  const PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const GIT_STATUS = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+  const DETAIL = { state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true };
+  function prAs(state: "open" | "merged") {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) =>
+      s === state ? ({ ...PR, ...(state === "merged" ? { merged_at: "2026-12-07T10:00:00Z", merge_commit_oid: "m" } : {}) } as never) : null,
+    );
+    vi.mocked(ghPrDetail).mockResolvedValue(DETAIL as never);
+  }
+
+  it("one primary at most, in the current card", async () => {
+    const setups: Array<[string, () => void, IntegrationSnapshot]> = [
+      ["behind, no PR", () => {}, snapshot()],
+      ["up to date, push ahead", () => {}, snapshot({ status: { ...GIT_STATUS, ahead: 2 } as never }, { behind: 0 })],
+      ["PR open", () => prAs("open"), snapshot({ status: GIT_STATUS as never }, { behind: 0 })],
+      ["PR merged", () => prAs("merged"), snapshot({ status: GIT_STATUS as never }, { behind: 0 })],
+      ["draft PR, push ahead", () => {
+        vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? ({ ...PR, is_draft: true } as never) : null));
+        vi.mocked(ghPrDetail).mockResolvedValue({ ...DETAIL, draft: true } as never);
+      }, snapshot({ status: { ...GIT_STATUS, ahead: 1 } as never }, { behind: 0 })],
+    ];
+    for (const [name, arrange, snap] of setups) {
+      arrange();
+      await mount();
+      await setState(snap);
+      const primaries = [...host.querySelectorAll<HTMLElement>(".ws-btn--primary")];
+      expect(primaries.length, name).toBeLessThanOrEqual(1);
+      for (const p of primaries) expect(p.closest<HTMLElement>(".im__step")!.dataset.state, name).toBe("current");
+      // A current step's lead action is the primary one in each of these set-ups.
+      expect(primaries, name).toHaveLength(1);
+      expect(host.querySelectorAll(".btn--primary, .btn--ghost"), name).toHaveLength(0);
+      app!.unmount();
+      app = null;
+      host.remove();
+      vi.mocked(ghBranchPr).mockReset().mockResolvedValue(null);
+      vi.mocked(ghPrDetail).mockReset().mockResolvedValue({ headSha: "", mergeable: "", mergeStateStatus: "", canMerge: null } as never);
+    }
+  });
+
+  it("a merge in progress on a merged-PR task: one primary, Finish, and one current card", async () => {
+    prAs("merged");
+    await mount();
+    await setState(
+      snapshot(
+        {
+          repoState: { state: "merge", hasConflict: false, operationHead: "m" } as never,
+          status: { ...GIT_STATUS, conflicted: [] } as never,
+        },
+        { behind: 0 },
+      ),
+    );
+    await settle();
+    // The PR was read as merged (Archive is shown), yet the merge is what is finished first.
+    expect(button(tw("integration.archive"))).not.toBeNull();
+    const primaries = [...host.querySelectorAll<HTMLElement>(".ws-btn--primary")];
+    expect(primaries).toHaveLength(1);
+    expect(primaries[0].textContent?.trim()).toBe(tw("integration.finish"));
+    expect(host.querySelectorAll('[data-state="current"]')).toHaveLength(1);
+    expect(host.querySelectorAll<HTMLElement>(".im__step")[0].dataset.state).toBe("current");
+  });
+
+  it("forge unreadable, pushed and up to date: step 2 is not checked, step 3 is a plain card", async () => {
+    vi.mocked(gitRemoteInfo).mockResolvedValue({ provider: "gitlab" } as never);
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    const [s1, s2, s3] = [...host.querySelectorAll<HTMLElement>(".im__step")];
+    expect(s1.dataset.state).toBe("done");
+    expect(s2.dataset.state).toBe("current");
+    expect(s2.querySelector(".im__dot svg")).toBeNull();
+    expect(s2.querySelector(".im__dot")!.textContent).toBe("2");
+    expect(s3.dataset.state).toBe("open");
+    expect(s3.querySelector(".im__later")).toBeNull();
+    expect(text()).toContain(tw("integration.noPrInfo"));
+    // A current step with nothing to do here: no primary is invented.
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(0);
+  });
+
+  it("Update is primary when step 1 is current", async () => {
+    await mount();
+    await setState(snapshot());
+    expect([...host.querySelector(".im__update")!.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--primary", "ws-btn--sm", "im__update"]));
+  });
+
+  it("Update is secondary when step 1 is not current", async () => {
+    prAs("open");
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }), { kind: "up-to-date" });
+    const u = host.querySelector<HTMLButtonElement>(".im__update")!;
+    expect(host.querySelectorAll<HTMLElement>(".im__step")[0].dataset.state).not.toBe("current");
+    expect([...u.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--secondary", "ws-btn--sm"]));
+    expect(u.classList.contains("ws-btn--primary")).toBe(false);
+    expect(u.disabled).toBe(false);
+    fakes.updater!.update.mockResolvedValue({ kind: "up-to-date" } satisfies UpdateResult);
+    u.click();
+    await settle();
+    expect(fakes.updater!.update).toHaveBeenCalledWith(expect.objectContaining({ plan: PLAN }));
+  });
+
+  it("step 1's Update anyway and Open Files are secondary and link", async () => {
+    await mount({ agentState: "unknown" });
+    await setState(snapshot());
+    updateButton()!.click();
+    await settle();
+    expect([...button(tw("integration.updateAnyway"))!.classList]).toEqual(["btn", "ws-btn--secondary", "ws-btn--sm"]);
+    app!.unmount();
+    app = null;
+    host.remove();
+    await mount();
+    await setState(snapshot({ status: { branch: "feat", staged: [], unstaged: [{ path: "a", status: "M" }], untracked: [], conflicted: [] } as never }));
+    updateButton()!.click();
+    await settle();
+    expect([...button(tw("integration.openFiles"))!.classList]).toEqual(["btn", "ws-btn--link", "ws-btn--sm"]);
+  });
+
+  it("no guardrails box", async () => {
+    prAs("open");
+    await mount();
+    await setState(snapshot({ status: GIT_STATUS as never }, { behind: 0 }));
+    expect(text()).not.toMatch(/Guardrails|Garde-fous/);
+    expect(host.querySelector(".im__guard")).toBeNull();
+  });
+});
+
+describe("IntegrationMode — where the branch stands", () => {
+  it("shown with a standing, beside the steps", async () => {
+    await mount();
+    await setState(snapshot({}, { behind: 12, ahead: 4 }));
+    const ist = host.querySelector(".im__body > .ist");
+    expect(ist).not.toBeNull();
+    expect(ist!.previousElementSibling?.classList.contains("im__steps")).toBe(true);
+    const rows = [...ist!.querySelectorAll(".ist__rows li")].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+    expect(rows).toEqual([
+      `feat ${twCount(4, "integration.where.aheadOne", "integration.where.aheadOther")}`,
+      `origin/main ${twCount(12, "integration.where.behindOne", "integration.where.behindOther")}`,
+      tw("integration.where.base"),
+    ]);
+    // Step 1 keeps its own "behind · ahead" line (decision 5).
+    expect(host.querySelector(".im__value")!.textContent).toBe(tw("integration.behindAhead", 12, 4));
+  });
+
+  it("not shown without a standing", async () => {
+    await mount();
+    await setState(snapshot({ standing: null }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown during a merge (the residual is)", async () => {
+    await mount();
+    fakes.session!.files.value = [{ path: "a.ts", result: { stats: { totalConflicts: 1 } } }];
+    await setState(
+      snapshot({
+        repoState: { state: "merge", hasConflict: true, operationHead: "m" } as never,
+        status: { branch: "feat", staged: [], unstaged: [], untracked: [], conflicted: ["a.ts"] } as never,
+      }),
+    );
+    expect(host.querySelector(".ir")).not.toBeNull();
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown on its own target", async () => {
+    await mount();
+    await setState(snapshot({ ownTarget: true }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown during another operation", async () => {
+    await mount();
+    await setState(snapshot({ repoState: { state: "rebase_interactive", hasConflict: false, operationHead: null } as never }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+
+  it("not shown without a plan", async () => {
+    await mount();
+    await setState(snapshot({ target: null, plan: null, standing: null }));
+    expect(host.querySelector(".ist")).toBeNull();
+  });
+});

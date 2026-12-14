@@ -29,7 +29,7 @@
   --ws-accent: #7c3aed;
   --ws-accent-hover: #6d28d9;
   --ws-accent-soft: #7c3aed29;
-  --ws-focus: #7c3aed99;
+  --ws-focus: var(--ws-accent); /* opaque: a focus ring is a graphic (3:1) */
   --ws-glow: 0 4px 14px #7c3aed55;
   --ws-on-accent: #ffffff;
   --ws-link: #c4b5fd;
@@ -107,6 +107,14 @@
   --ws-diff-del-bg: #f871711a;
   --ws-diff-lineno: #8a8aa8;
   --ws-empty-icon: #a78bfa;
+  /* Slice 6: Integration mode, restore points. */
+  --ws-step-dot-bg: #22222e;
+  --ws-step-dot-text: #b9b9d0;
+  --ws-step-cur-dot-bg: #f59e0b;
+  --ws-step-cur-dot-text: #1a1000;
+  --ws-step-done-dot-bg: #22c55e;
+  --ws-step-done-dot-text: #0c0c12;
+  --ws-step-cur-border: #f59e0b55;
 }
 
 [data-theme="light"] .ws-root {
@@ -129,7 +137,7 @@
   --ws-trunk: #d9d6e6;
 
   --ws-accent-soft: #7c3aed1f;
-  --ws-focus: #7c3aed66;
+  --ws-focus: var(--ws-accent);
   --ws-link: #6d28d9;
 
   --ws-sel-bg: #ffffff;
@@ -191,6 +199,14 @@
   --ws-diff-del-bg: #ef44441a;
   --ws-diff-lineno: #5f5b80;
   --ws-empty-icon: #7c3aed;
+  /* Slice 6: Integration mode, restore points. */
+  --ws-step-dot-bg: #e4e1ef;
+  --ws-step-dot-text: #4a4766;
+  --ws-step-cur-dot-bg: #b45309;
+  --ws-step-cur-dot-text: #ffffff;
+  --ws-step-done-dot-bg: #15803d;
+  --ws-step-done-dot-text: #ffffff;
+  --ws-step-cur-border: #fcd9a0;
 }
 
 /*

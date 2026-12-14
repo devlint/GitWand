@@ -26,6 +26,7 @@ import { computed, inject, onBeforeUnmount, ref, shallowRef, toRef, watch } from
 import IntegrationResidual from "./IntegrationResidual.vue";
 import IntegrationPublish from "./IntegrationPublish.vue";
 import IntegrationMerge from "./IntegrationMerge.vue";
+import IntegrationStanding from "./IntegrationStanding.vue";
 import type { TreeWatcher } from "../composables/useLazyRepoTree";
 import { useGitWand } from "../composables/useGitWand";
 import { gitRemoteInfo } from "../utils/backend";
@@ -39,6 +40,7 @@ import { readSubjects } from "./prDraft";
 import { backendIntegrationActionDeps, createIntegrationActions } from "./useIntegrationActions";
 import { createIntegrationFlow, type ConfirmOptions } from "./useIntegrationFlow";
 import "./integrationSteps.css";
+import { stepStates, type Step1Fact } from "./integrationChrome";
 import { useGatedWatcher } from "./useGatedWatcher";
 import { useIntegrationState } from "./useIntegrationState";
 import { createPrStanding } from "./usePrStanding";
@@ -150,6 +152,19 @@ watch(snapshot, (s) => {
 const standingLine = computed(() => {
   const st = snapshot.value?.standing;
   return st ? tw("integration.behindAhead", st.behind, st.ahead) : "";
+});
+
+/**
+ * "Where the branch stands" beside the steps: only from a standing actually read against the
+ * plan's target, and not while step 1 says something else (own target, another operation, a merge).
+ */
+/** Step 1 can say where the task stands against the plan's target (no own target, no operation, no merge). */
+const standingShown = computed(() => !!(snapshot.value?.plan && !snapshot.value.ownTarget && !otherOp.value && !merging.value));
+const whereShown = computed(() => standingShown.value && !!snapshot.value?.standing);
+/** Its props, read once whereShown holds (the template needs no narrowing). */
+const where = computed(() => {
+  const s = snapshot.value;
+  return whereShown.value && s?.plan && s.standing ? { target: s.plan.ref, ahead: s.standing.ahead, behind: s.standing.behind } : null;
 });
 
 const predictionLine = computed(() => {
@@ -339,6 +354,20 @@ const flow = createIntegrationFlow({
 });
 const { push, prBase, block, mismatch, form, formOffer, method, generating, pushRefused, mergeRefused, publishError, publishNotice, mergeError } = flow;
 
+// ── The steps' states (done / current / open / later): what the rail and the cards draw.
+/**
+ * What step 1 can say. A merge outside this task (no target, or into the target itself) is
+ * "blocked", never "merging"; "up-to-date" only from a standing actually read.
+ */
+const step1Fact = computed<Step1Fact>(() => {
+  const s = snapshot.value;
+  if (!s) return "unknown";
+  if (merging.value) return !s.target || s.ownTarget ? "blocked" : "merging";
+  if (!s.plan || !s.standing || s.ownTarget || otherOp.value) return "blocked";
+  return s.standing.behind > 0 ? "behind" : "up-to-date";
+});
+const steps = computed(() => stepStates({ step1: step1Fact.value, push: push.value, pr: standing.value }));
+
 // Retry after the checks could not be read: the button says it is reading meanwhile.
 const retrying = ref(false);
 async function onRetry(): Promise<void> {
@@ -428,117 +457,135 @@ defineExpose({
       <span v-if="snapshot?.plan" class="im__target">{{ tw("integration.target", snapshot.plan.ref) }}</span>
     </header>
 
-    <!-- Step 1 -->
-    <section class="im__step" :aria-labelledby="snapshot?.plan ? 'im-step1' : undefined">
-      <div class="im__step-head">
-        <span class="im__num" aria-hidden="true">1</span>
-        <!-- No plan (no target yet, or none): the step's sentence stands alone. -->
-        <h2 v-if="snapshot?.plan" id="im-step1" class="im__title">{{ tw("integration.step1", snapshot.plan.ref) }}</h2>
-        <span v-if="snapshot?.plan && !snapshot.ownTarget && !otherOp && !merging" class="im__value">{{ standingLine }}</span>
-      </div>
-      <div class="im__step-body">
-        <p v-if="state.error.value" class="im__alert" role="alert">{{ state.error.value }}</p>
-        <p v-if="!snapshot" class="im__muted" role="status">{{ tw("integration.loading") }}</p>
-        <!-- A merge with no target, or into the target itself (a conflicted pull): not this mode's to decide. -->
-        <p v-else-if="merging && (!snapshot.target || snapshot.ownTarget)" class="im__muted">{{ tw("integration.mergeElsewhere") }}</p>
-        <p v-else-if="!snapshot.target" class="im__muted">{{ tw("integration.noTarget") }}</p>
-        <p v-else-if="snapshot.ownTarget" class="im__muted">{{ tw("integration.ownTarget") }}</p>
-        <p v-else-if="otherOp" class="im__muted">{{ tw("integration.otherOp", tw(`integration.op.${otherOp}`)) }}</p>
-        <template v-else-if="merging">
-          <h3 ref="mergeHeadingEl" class="im__line im__subhead" tabindex="-1">{{ tw("integration.mergeInProgress") }}</h3>
-          <p v-if="resultFailed" class="im__line im__alert" role="alert">{{ resultLine }}</p>
-          <IntegrationResidual
-            :files="session.files.value"
-            :selected="session.selectedFile.value?.path ?? null"
-            :cwd="taskPath"
-            :can-finish="canFinish"
-            :busy="residual.busy.value"
-            :error="residual.error.value"
-            :unreadable="residual.unreadable.value"
-            @select="(p: string) => session.selectFile(p)"
-            @resolve="residual.acceptProposal"
-            @resolve-hunk="residual.resolveHunk"
-            @resolve-hunk-custom="residual.resolveHunkCustom"
-            @resolve-file-bulk="residual.resolveFileBulk"
-            @apply-file-memory="residual.applyMemory"
-            @resolve-tree-conflict="residual.resolveTree"
-            @keep-working-tree="residual.keepWorkingTree"
-            @reconstruct-conflict="residual.reconstruct"
-            @open-externally="(p: string) => emit('open-in-editor', p)"
-            @finish="residual.finish"
-            @abort="residual.abort"
-          />
-        </template>
-        <template v-else-if="snapshot.plan">
-          <p v-if="predictionLine" class="im__line">{{ predictionLine }}</p>
-          <!-- Where the focus goes when the button that had it leaves (tabindex -1: not a tab stop). -->
-          <div ref="statusEl" class="im__status" tabindex="-1">
-            <p v-if="refusalLine" class="im__line im__refusal" role="status">
-              {{ refusalLine }}
-              <button
-                v-if="refusal?.kind === 'agent-unknown'"
-                type="button"
-                class="btn btn--ghost btn--sm"
-                @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(true); }"
-              >{{ tw("integration.updateAnyway") }}</button>
-              <button v-if="refusal?.kind === 'dirty'" type="button" class="btn btn--ghost btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
-            </p>
-            <p v-if="updater.running.value" class="im__line im__muted" role="status">{{ runningLine }}</p>
-            <p v-else-if="resultLine" class="im__line" :class="{ im__alert: resultFailed }" :role="resultFailed ? 'alert' : 'status'">{{ resultLine }}</p>
+    <div class="im__body">
+      <div class="im__steps">
+        <!-- Step 1 -->
+        <section
+          class="im__step"
+          :data-state="steps[0]"
+          :aria-current="steps[0] === 'current' ? 'step' : undefined"
+          :aria-labelledby="snapshot?.plan ? 'im-step1' : undefined"
+        >
+          <div class="im__rail" aria-hidden="true">
+            <span class="im__dot"><svg v-if="steps[0] === 'done'" class="im__dot-check" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5l2.5 2.5L11 4.5" /></svg><template v-else>1</template></span>
+            <span class="im__rail-line" />
           </div>
-          <div>
-            <button
-              type="button"
-              class="btn btn--primary btn--sm im__update"
-              :disabled="updater.running.value || (upToDate && !snapshot.plan.fetchRemote)"
-              @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(false); }"
-            >{{ tw("integration.update", snapshot.plan.ref) }}</button>
+          <div class="im__card">
+            <div class="im__step-head">
+              <!-- No plan (no target yet, or none): the step's sentence stands alone. -->
+              <h2 v-if="snapshot?.plan" id="im-step1" class="im__title">{{ tw("integration.step1", snapshot.plan.ref) }}<span v-if="steps[0] === 'done'" class="im__sr">{{ tw("integration.stepDone") }}</span></h2>
+              <span v-if="standingShown" class="im__value">{{ standingLine }}</span>
+            </div>
+            <div class="im__step-body">
+              <p v-if="state.error.value" class="im__alert" role="alert">{{ state.error.value }}</p>
+              <p v-if="!snapshot" class="im__muted" role="status">{{ tw("integration.loading") }}</p>
+              <!-- A merge with no target, or into the target itself (a conflicted pull): not this mode's to decide. -->
+              <p v-else-if="merging && (!snapshot.target || snapshot.ownTarget)" class="im__muted">{{ tw("integration.mergeElsewhere") }}</p>
+              <p v-else-if="!snapshot.target" class="im__muted">{{ tw("integration.noTarget") }}</p>
+              <p v-else-if="snapshot.ownTarget" class="im__muted">{{ tw("integration.ownTarget") }}</p>
+              <p v-else-if="otherOp" class="im__muted">{{ tw("integration.otherOp", tw(`integration.op.${otherOp}`)) }}</p>
+              <template v-else-if="merging">
+                <h3 ref="mergeHeadingEl" class="im__line im__subhead" tabindex="-1">{{ tw("integration.mergeInProgress") }}</h3>
+                <p v-if="resultFailed" class="im__line im__alert" role="alert">{{ resultLine }}</p>
+                <IntegrationResidual
+                  :files="session.files.value"
+                  :selected="session.selectedFile.value?.path ?? null"
+                  :cwd="taskPath"
+                  :can-finish="canFinish"
+                  :busy="residual.busy.value"
+                  :error="residual.error.value"
+                  :unreadable="residual.unreadable.value"
+                  @select="(p: string) => session.selectFile(p)"
+                  @resolve="residual.acceptProposal"
+                  @resolve-hunk="residual.resolveHunk"
+                  @resolve-hunk-custom="residual.resolveHunkCustom"
+                  @resolve-file-bulk="residual.resolveFileBulk"
+                  @apply-file-memory="residual.applyMemory"
+                  @resolve-tree-conflict="residual.resolveTree"
+                  @keep-working-tree="residual.keepWorkingTree"
+                  @reconstruct-conflict="residual.reconstruct"
+                  @open-externally="(p: string) => emit('open-in-editor', p)"
+                  @finish="residual.finish"
+                  @abort="residual.abort"
+                />
+              </template>
+              <template v-else-if="snapshot.plan">
+                <p v-if="predictionLine" class="im__line">{{ predictionLine }}</p>
+                <!-- Where the focus goes when the button that had it leaves (tabindex -1: not a tab stop). -->
+                <div ref="statusEl" class="im__status" tabindex="-1">
+                  <p v-if="refusalLine" class="im__line im__refusal" role="status">
+                    {{ refusalLine }}
+                    <button
+                      v-if="refusal?.kind === 'agent-unknown'"
+                      type="button"
+                      class="btn ws-btn--secondary ws-btn--sm"
+                      @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(true); }"
+                    >{{ tw("integration.updateAnyway") }}</button>
+                    <button v-if="refusal?.kind === 'dirty'" type="button" class="btn ws-btn--link ws-btn--sm" @click="emit('show-files')">{{ tw("integration.openFiles") }}</button>
+                  </p>
+                  <p v-if="updater.running.value" class="im__line im__muted" role="status">{{ runningLine }}</p>
+                  <p v-else-if="resultLine" class="im__line" :class="{ im__alert: resultFailed }" :role="resultFailed ? 'alert' : 'status'">{{ resultLine }}</p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    class="btn"
+                    :class="[steps[0] === 'current' ? 'ws-btn--primary' : 'ws-btn--secondary', 'ws-btn--sm', 'im__update']"
+                    :disabled="updater.running.value || (upToDate && !snapshot.plan.fetchRemote)"
+                    @click="(e: MouseEvent) => { noteFocus(e); void onUpdate(false); }"
+                  >{{ tw("integration.update", snapshot.plan.ref) }}</button>
+                </div>
+              </template>
+            </div>
           </div>
-        </template>
-      </div>
-    </section>
+        </section>
 
-    <IntegrationPublish
-      :push="push"
-      :dirty="dirty"
-      :pr="standing"
-      :target="snapshot?.target ?? null"
-      :base="prBase"
-      :form="form"
-      :busy="actions.busy.value"
-      :error="publishError"
-      :notice="publishNotice"
-      :refusal="pushRefused"
-      :ai-available="ai.isAvailable.value"
-      :generating="generating"
-      :mismatch="mismatch"
-      :agent="askAgent"
-      :agent-error="prSendError"
-      @update:form="flow.setForm"
-      @push="(anyway: boolean) => void flow.onPush(anyway)"
-      @create="flow.onCreate"
-      @ready="flow.onReady"
-      @generate="flow.onGenerate"
-      @ask-pr="onAskPr"
-      @show-files="emit('show-files')"
-      @open="openLink"
-    />
-    <IntegrationMerge
-      v-model:method="method"
-      :pr="standing"
-      :block="block"
-      :busy="actions.busy.value"
-      :error="mergeError"
-      :refusal="mergeRefused"
-      :agent="agent"
-      :agent-error="ciSendError"
-      @send-ci="onSendCi"
-      @merge="flow.onMerge(false)"
-      @merge-anyway="flow.onMerge(true)"
-      @archive="emit('archive')"
-      @open="openLink"
-      :retrying="retrying"
-      @retry="onRetry"
-    />
+        <IntegrationPublish
+          :step="steps[1]"
+          :push="push"
+          :dirty="dirty"
+          :pr="standing"
+          :target="snapshot?.target ?? null"
+          :base="prBase"
+          :form="form"
+          :busy="actions.busy.value"
+          :error="publishError"
+          :notice="publishNotice"
+          :refusal="pushRefused"
+          :ai-available="ai.isAvailable.value"
+          :generating="generating"
+          :mismatch="mismatch"
+          :agent="askAgent"
+          :agent-error="prSendError"
+          @update:form="flow.setForm"
+          @push="(anyway: boolean) => void flow.onPush(anyway)"
+          @create="flow.onCreate"
+          @ready="flow.onReady"
+          @generate="flow.onGenerate"
+          @ask-pr="onAskPr"
+          @show-files="emit('show-files')"
+          @open="openLink"
+        />
+        <IntegrationMerge
+          v-model:method="method"
+          :step="steps[2]"
+          :pr="standing"
+          :block="block"
+          :busy="actions.busy.value"
+          :error="mergeError"
+          :refusal="mergeRefused"
+          :agent="agent"
+          :agent-error="ciSendError"
+          @send-ci="onSendCi"
+          @merge="flow.onMerge(false)"
+          @merge-anyway="flow.onMerge(true)"
+          @archive="emit('archive')"
+          @open="openLink"
+          :retrying="retrying"
+          @retry="onRetry"
+        />
+      </div>
+      <IntegrationStanding v-if="where" :branch="branch" v-bind="where" />
+    </div>
   </div>
 </template>

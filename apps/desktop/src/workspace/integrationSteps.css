@@ -1,24 +1,111 @@
 /*
- * The Integration mode's step layout (v4): one column of numbered steps, their
- * lines, alerts and links. Shared by IntegrationMode (step 1) and its step
- * components IntegrationPublish (step 2) and IntegrationMerge (step 3), which
- * import it; the `im__` prefix keeps these unscoped rules to the mode.
+ * The Integration mode's step layout (v4 visual language): numbered steps as
+ * cards on a rail, their lines, alerts and links. Shared by IntegrationMode
+ * (step 1) and its step components IntegrationPublish (step 2) and
+ * IntegrationMerge (step 3), which import it, so it loads with the lazy
+ * IntegrationMode chunk. Every rule sits under `.ws-root .ws-integration` (the
+ * class WorkspaceBody puts on each IntegrationMode root): at (0,3,0) it beats
+ * the shared and scoped rules, so the colour modifiers live here, after the
+ * class they modify. No transition, no animation, no opacity: a step not
+ * available yet is drawn with muted colours and a dashed card.
  */
-.im { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; height: 100%; padding: var(--space-3) var(--space-4); gap: var(--space-3); background: var(--color-bg); overflow-y: auto; }
-.im__head { display: flex; justify-content: flex-end; font-size: 12px; color: var(--color-text-muted); }
-.im__target { font-family: var(--font-mono); }
-.im__step { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
-.im__step-head { display: flex; align-items: baseline; gap: var(--space-2); }
-.im__num { width: 1.5em; flex-shrink: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.im__title { margin: 0; font-size: var(--font-size-sm, 13px); font-weight: 600; color: var(--color-text); }
-.im__value { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--color-text-muted); }
-.im__step-body { display: flex; flex-direction: column; gap: var(--space-2); padding-left: calc(1.5em + var(--space-2)); min-height: 0; flex: 1; }
-.im__line { margin: 0; font-size: 12px; color: var(--color-text); display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.im__subhead { font-weight: 600; }
-.im__subhead:focus-visible, .im__status:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.im__status { display: flex; flex-direction: column; gap: var(--space-2); }
-.im__muted { margin: 0; font-size: 12px; color: var(--color-text-muted); }
-.im__alert { margin: 0; font-size: 12px; color: var(--color-danger); }
-.im__fail { color: var(--color-danger); }
-.im__link { padding: 0 var(--space-1); background: transparent; color: var(--color-accent); border-radius: var(--radius-sm); }
-.im__link:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+/* The root: the centre panel is behind it. */
+.ws-root .ws-integration {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  padding: 4px 24px 24px;
+  gap: 12px;
+  background: transparent;
+  overflow-y: auto;
+}
+.ws-root .ws-integration .im__head { display: flex; justify-content: flex-end; font-size: var(--font-size-xs); color: var(--ws-text-muted); }
+.ws-root .ws-integration .im__target { font-family: var(--font-mono); }
+.ws-root .ws-integration .im__body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; min-width: 0; }
+.ws-root .ws-integration .im__steps { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; }
+
+/* A step: its rail (dot, line to the next step) and its card. */
+.ws-root .ws-integration .im__step { display: flex; gap: 16px; padding: 0; border: none; }
+.ws-root .ws-integration .im__rail { display: flex; flex-direction: column; align-items: center; flex: none; width: 28px; }
+.ws-root .ws-integration .im__dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--ws-step-dot-bg);
+  color: var(--ws-step-dot-text);
+}
+.ws-root .ws-integration .im__rail-line { width: 2px; flex: 1; min-height: 16px; background: var(--ws-trunk); }
+.ws-root .ws-integration .im__step[data-state="current"] .im__dot { background: var(--ws-step-cur-dot-bg); color: var(--ws-step-cur-dot-text); }
+.ws-root .ws-integration .im__step[data-state="done"] .im__dot { background: var(--ws-step-done-dot-bg); color: var(--ws-step-done-dot-text); }
+
+/* The card: warm when current, dashed when not available yet. */
+.ws-root .ws-integration .im__card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  background: var(--ws-inset);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-panel);
+}
+.ws-root .ws-integration .im__step[data-state="current"] .im__card { background: linear-gradient(135deg, var(--ws-perm-bg), var(--ws-inset) 60%); border-color: var(--ws-step-cur-border); }
+.ws-root .ws-integration .im__step[data-state="later"] .im__card { background: transparent; border-style: dashed; }
+
+/* Heads and lines. */
+.ws-root .ws-integration .im__step-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ws-root .ws-integration .im__title { margin: 0; font-size: var(--font-size-md); font-weight: 600; color: var(--ws-text); }
+.ws-root .ws-integration .im__step[data-state="later"] .im__title { color: var(--ws-text-muted); }
+.ws-root .ws-integration .im__value { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--font-size-sm); color: var(--ws-text-muted); }
+.ws-root .ws-integration .im__step-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding-left: 0; }
+.ws-root .ws-integration .im__line { margin: 0; font-size: var(--font-size-sm); line-height: 1.5; color: var(--ws-text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Modifiers: after .im__line, which they combine with. */
+.ws-root .ws-integration .im__muted { margin: 0; font-size: var(--font-size-sm); color: var(--ws-text-muted); }
+/* The PR form's base label (muted): after .im__muted, whose margin: 0 would otherwise cancel the push right. */
+.ws-root .ws-integration .im__base { margin-left: auto; font-family: var(--font-mono); }
+.ws-root .ws-integration .im__alert { margin: 0; font-size: var(--font-size-sm); color: var(--ws-danger-text); }
+.ws-root .ws-integration .im__fail { color: var(--ws-danger-text); }
+.ws-root .ws-integration .im__warn { color: var(--ws-waiting-text); }
+
+/* The status box (a focus target, tabindex -1) and the merge view's heading. */
+.ws-root .ws-integration .im__subhead { font-weight: 600; }
+.ws-root .ws-integration .im__status { display: flex; flex-direction: column; gap: 8px; }
+/* Step 2's box only: the other status boxes are focus fallbacks, and a hidden box cannot take the focus. */
+.ws-root .ws-integration .im__status--publish:empty { display: none; }
+.ws-root .ws-integration .im__subhead:focus-visible,
+.ws-root .ws-integration .im__status:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 2px; }
+
+/* Links (↗). */
+.ws-root .ws-integration .im__link { padding: 0 4px; background: transparent; color: var(--ws-link); border-radius: var(--ws-radius-sm); }
+.ws-root .ws-integration .im__link:focus-visible { outline: 2px solid var(--ws-accent); outline-offset: 1px; }
+/* Inside a chip the ring takes the chip's text colour: the accent is under 3:1 on the dark chip tints. */
+.ws-root .ws-integration .im__chip .im__chip-link:focus-visible { outline-color: currentColor; }
+
+/* The branch's PR as a chip, its ↗ inside (in the chip's colour). Merged is violet, as in the spec. */
+.ws-root .ws-integration .im__chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; font-size: var(--font-size-xs); font-weight: 600; }
+.ws-root .ws-integration .im__chip[data-tone="open"] { background: var(--ws-pr-chip-bg); color: var(--ws-pr-text); }
+.ws-root .ws-integration .im__chip[data-tone="draft"] { background: var(--ws-seg-count-bg); color: var(--ws-text-secondary); }
+.ws-root .ws-integration .im__chip[data-tone="closed"] { background: var(--ws-danger-bg); color: var(--ws-danger-text); }
+.ws-root .ws-integration .im__chip[data-tone="merged"] { background: var(--ws-badge-r-bg); color: var(--ws-badge-r-text); }
+.ws-root .ws-integration .im__chip .im__chip-link { padding: 0 2px; color: inherit; }
+
+/* Visually hidden: a done step's "(done)" in its heading. */
+.ws-root .ws-integration .im__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; margin: -1px; padding: 0; border: 0; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* The Draft checkbox: accent-color only tints the checked state, so the unchecked box takes the theme's colour scheme. */
+.ws-root .ws-integration .im__check input { color-scheme: dark; }
+[data-theme="light"] .ws-root .ws-integration .im__check input { color-scheme: light; }
