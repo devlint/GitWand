@@ -15,8 +15,14 @@ afterEach(() => {
   app = null;
   host.innerHTML = "";
 });
+/** What each element's v-tooltip was given. */
+const tooltips = new Map<Element, unknown>();
 function mount(chips: StatusChips, onRestore?: () => void, restoreOpens?: boolean) {
   app = createApp(SessionStatusBar, { chips, onRestore, ...(restoreOpens === undefined ? {} : { restoreOpens }) });
+  app.directive("tooltip", {
+    mounted: (el, b) => void tooltips.set(el, b.value),
+    updated: (el, b) => void tooltips.set(el, b.value),
+  });
   app.mount(host);
   return host.querySelector<HTMLElement>(".ws-statusbar")!;
 }
@@ -89,6 +95,7 @@ describe("SessionStatusBar", () => {
     const chip = bar.querySelector<HTMLButtonElement>("button.ws-statusbar__restore")!;
     expect(chip).not.toBeNull();
     expect(chip.classList.contains("ws-statusbar__restore--static")).toBe(false);
+    expect(tooltips.get(chip)).toBe("2 restore points, show");
     chip.click();
     expect(opened).toBe(1);
   });
@@ -107,6 +114,8 @@ describe("SessionStatusBar", () => {
     expect(chip.hasAttribute("tabindex")).toBe(false);
     expect(chip.hasAttribute("role")).toBe(false);
     expect(chip.querySelector(".ws-statusbar__sr")!.textContent).toBe("3 restore points");
+    // The same hover hint as the button, without its "show".
+    expect(tooltips.get(chip)).toBe("3 restore points");
     chip.click();
     expect(opened).toBe(0);
     const one = mount({ agent: null, restorePoints: 1 }, undefined, false);
@@ -142,8 +151,10 @@ describe("SessionStatusBar", () => {
     expect(bar.querySelector(".ws-statusbar__restore")).toBeNull();
   });
 
-  it("source: the chip has a focus ring", () => {
+  it("source: the button chip has a focus ring, and only the button", () => {
     const src = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8");
-    expect(src).toMatch(/\.ws-statusbar__restore:focus-visible/);
+    const css = src.slice(src.indexOf("<style"));
+    expect(css).toMatch(/\nbutton\.ws-statusbar__restore:focus-visible \{/);
+    expect(css).not.toMatch(/\n\.ws-statusbar__restore(?:--static)?:focus-visible/);
   });
 });

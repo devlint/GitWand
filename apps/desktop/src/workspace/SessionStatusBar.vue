@@ -40,7 +40,11 @@ defineEmits<{ restore: [] }>();
         </svg>
         <span aria-hidden="true">{{ chips.restorePoints }}</span>
       </button>
-      <span v-else class="ws-statusbar__chip ws-statusbar__restore ws-statusbar__restore--static">
+      <span
+        v-else
+        class="ws-statusbar__chip ws-statusbar__restore ws-statusbar__restore--static"
+        v-tooltip="restoreCount(chips.restorePoints)"
+      >
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.07" />
           <path d="M2.5 2.5v3h3" />
@@ -103,7 +107,7 @@ button.ws-statusbar__restore:hover {
   white-space: nowrap;
   border: 0;
 }
-.ws-statusbar__restore:focus-visible {
+button.ws-statusbar__restore:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
