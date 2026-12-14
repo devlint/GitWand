@@ -98,7 +98,10 @@ export function useTaskStats(opts: {
       scope,
       setTimeout(() => {
         debounces.delete(scope);
-        if (!stopped) core.request([scope], targeted);
+        if (stopped || !statTargets(opts.groups.value).includes(scope)) return;
+        core.request([scope], targeted);
+        // An agent's commit moves no ref the watcher sees: output in the selected task re-reads its ahead.
+        if (scope === opts.selectedPath.value) readSelectedAhead();
       }, TREE_OUTPUT_DEBOUNCE_MS),
     );
   }

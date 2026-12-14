@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { effectScope, nextTick, ref, type EffectScope } from "vue";
+import { effectScope, ref, type EffectScope } from "vue";
 import type { TaskChanges, TaskTarget } from "../../utils/backend-task-changes";
 import type { RefStanding } from "../../utils/backend-integration";
 import type { TaskGroup } from "../useTasks";
@@ -68,7 +68,7 @@ describe("useTaskStats", () => {
     await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS - 100 - 1);
     expect(load).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(load.mock.calls.map((c) => c[0])).toEqual(["/a"]);
+    expect(load.mock.calls.map((c) => c[0])).toEqual(["/a"]); // /b untouched
   });
 
   it("another task's ahead is never shown under the selected one", async () => {
@@ -126,6 +126,56 @@ describe("useTaskStats", () => {
     await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS * 2);
     expect(load).not.toHaveBeenCalled();
     expect(api.ahead.value).toBeNull();
-    await nextTick();
+  });
+
+  it("output in the selected task reads its ahead again, in another task it does not", async () => {
+    let n = 2;
+    const { standing, api } = setup({ standing: async () => standingOf(n) });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(api.ahead.value).toBe(2);
+    n = 3;
+    standing.mockClear();
+    api.onOutput("/b");
+    await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS);
+    expect(standing).not.toHaveBeenCalled();
+    expect(api.ahead.value).toBe(2);
+    api.onOutput("/a");
+    await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS);
+    expect(api.ahead.value).toBe(3);
+  });
+
+  it("output for a scope that is not listed requests nothing", async () => {
+    const { load, standing, api } = setup({ selected: "/x" });
+    await vi.advanceTimersByTimeAsync(6000);
+    load.mockClear();
+    standing.mockClear();
+    api.onOutput("/x");
+    api.onOutput("/bad");
+    await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS * 2);
+    expect(load).not.toHaveBeenCalled();
+    expect(standing).not.toHaveBeenCalled();
+  });
+
+  it("interleaved output in two tasks gives two independent reads", async () => {
+    const { load, api } = setup();
+    await vi.advanceTimersByTimeAsync(6000);
+    load.mockClear();
+    api.onOutput("/a");
+    await vi.advanceTimersByTimeAsync(700);
+    api.onOutput("/b");
+    await vi.advanceTimersByTimeAsync(TREE_OUTPUT_DEBOUNCE_MS - 700);
+    expect(load.mock.calls.map((c) => c[0])).toEqual(["/a"]); // at +1500
+    await vi.advanceTimersByTimeAsync(699);
+    expect(load.mock.calls.map((c) => c[0])).toEqual(["/a"]);
+    await vi.advanceTimersByTimeAsync(1); // /b: 700 + 1500
+    expect(load.mock.calls.map((c) => c[0])).toEqual(["/a", "/b"]);
+  });
+
+  it("a task removed from the listing loses its stat", async () => {
+    const { groups, api } = setup();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.stats.value.has("/b")).toBe(true);
+    groups.value = [group(task("/a"))];
+    expect(api.stats.value.has("/b")).toBe(false);
   });
 });
