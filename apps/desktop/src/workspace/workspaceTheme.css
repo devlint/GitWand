@@ -115,6 +115,13 @@
   --ws-step-done-dot-bg: #22c55e;
   --ws-step-done-dot-text: #0c0c12;
   --ws-step-cur-border: #f59e0b55;
+  /* Slice 7a: tool rail, popovers. */
+  --ws-rail-tile: #14141c;
+  --ws-rail-tile-shadow: none;
+  --ws-rail-icon: #b9b9d0;
+  --ws-rail-icon-hover: #ececf6;
+  --ws-rail-tile-hover: #1c1c27;
+  --ws-popover-shadow: 0 16px 40px #00000080;
 }
 
 [data-theme="light"] .ws-root {
@@ -207,6 +214,13 @@
   --ws-step-done-dot-bg: #15803d;
   --ws-step-done-dot-text: #ffffff;
   --ws-step-cur-border: #fcd9a0;
+  /* Slice 7a: tool rail, popovers. */
+  --ws-rail-tile: #ffffff;
+  --ws-rail-tile-shadow: 0 1px 3px #1d1b2e18, inset 0 0 0 1px #e4e1ef;
+  --ws-rail-icon: #3f3b5c;
+  --ws-rail-icon-hover: #1d1b2e;
+  --ws-rail-tile-hover: #f3f1fa;
+  --ws-popover-shadow: 0 16px 40px #4c1d9524;
 }
 
 /*
