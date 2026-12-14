@@ -335,15 +335,25 @@ describe("RestorePane", () => {
     }
     const go = rule(".ws-restore__go");
     expect(go).toContain("opacity: 0");
-    const reveal = css.indexOf(".ws-restore__point:hover .ws-restore__go,\n.ws-restore__point:focus-within .ws-restore__go {");
+    const at = (re: RegExp) => css.search(re);
+    const reveal = at(/\.ws-restore__point:hover\s+\.ws-restore__go\s*,\s*\.ws-restore__point:focus-within\s+\.ws-restore__go\s*\{/);
     expect(reveal).toBeGreaterThan(-1);
-    expect(css.slice(reveal).match(/\{[^}]*\}/)![0]).toContain("opacity: 1");
-    expect(css).toMatch(/@media \(hover: none\) \{\s*\.ws-restore__go \{\s*opacity: 1;?\s*\}/);
-    const refused = css.indexOf('.ws-restore__point:hover .ws-restore__go[aria-disabled="true"],\n.ws-restore__point:focus-within .ws-restore__go[aria-disabled="true"] {');
+    expect(css.slice(reveal).match(/\{[^}]*\}/)![0]).toMatch(/opacity:\s*1/);
+    expect(css).toMatch(/@media \(hover: none\)\s*\{\s*\.ws-restore__go\s*\{\s*opacity:\s*1;?\s*\}/);
+    const refused = at(/\.ws-restore__point:hover\s+\.ws-restore__go\[aria-disabled="true"\]\s*,\s*\.ws-restore__point:focus-within\s+\.ws-restore__go\[aria-disabled="true"\]\s*\{/);
     expect(refused).toBeGreaterThan(reveal);
     const body = css.slice(refused).match(/\{[^}]*\}/)![0];
-    expect(body).toContain("opacity: 0.5");
-    expect(body).toContain("cursor: not-allowed");
+    // Muted by colour, not opacity (0.5 took the label under 4.5:1); no hover tint.
+    expect(body).not.toMatch(/opacity/);
+    expect(body).toMatch(/color:\s*var\(--ws-text-muted\)/);
+    expect(body).toMatch(/cursor:\s*not-allowed/);
+    expect(body).toMatch(/background:\s*var\(--ws-btn-secondary-bg\)/);
+    // No hover device: a refused Go back is muted the same way.
+    const media = css.slice(css.search(/@media \(hover: none\)/));
+    const touch = media.match(/\.ws-restore__go\[aria-disabled="true"\]\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(touch).toMatch(/color:\s*var\(--ws-text-muted\)/);
+    expect(touch).toMatch(/cursor:\s*not-allowed/);
+    expect(css).not.toMatch(/opacity:\s*0\.5/);
   });
 
   it("levels: Undo secondary, Undo the last restore a link", async () => {

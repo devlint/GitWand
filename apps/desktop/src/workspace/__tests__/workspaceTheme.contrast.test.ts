@@ -213,6 +213,9 @@ const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-accent", "--ws-panel", GRAPHIC], ["--ws-you", "--ws-panel", GRAPHIC], ["--ws-idle", "--ws-panel", GRAPHIC],
   ["--ws-text", "--ws-hover", TEXT, "--ws-panel"], ["--ws-text-muted", "--ws-hover", TEXT, "--ws-panel"],
   ["--ws-btn-secondary-text", "--ws-btn-secondary-bg", TEXT, "--ws-panel"],
+  // The session head (one string, secondary text) on the pane; a refused Go back's muted label on the
+  // button over the bare panel (focused, not hovered); over the hovered row is pinned below (three layers).
+  ["--ws-text-secondary", "--ws-panel", TEXT], ["--ws-text-muted", "--ws-btn-secondary-bg", TEXT, "--ws-panel"],
   // Residual list on the inset: the current file and its focus.
   ["--ws-text", "--ws-sel-bg", TEXT], ["--ws-accent", "--ws-sel-bg", GRAPHIC],
   // The residual's hint and alert sit below the frame, in the step card: the inset or the warm start
@@ -331,6 +334,16 @@ describe("workspaceTheme.css contrast", () => {
   const themes6 = (["dark", "light"] as const).flatMap((t) => SLICE6.map((p) => [t, p] as const));
   it.each(themes6)("slice 6 pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
     check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("a refused Go back's muted label on the button over a hovered restore row keeps 4.5:1, both themes", () => {
+    // Three layers: the secondary button over the hover tint, over the panel.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const ground = over(v["--ws-btn-secondary-bg"], over(v["--ws-hover"], v["--ws-panel"]));
+      const ratio = contrast(v["--ws-text-muted"], ground);
+      expect(ratio, `${theme}: --ws-text-muted on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
+    }
   });
 
   it("every variable of the slice 6 table is declared in the dark block", () => {

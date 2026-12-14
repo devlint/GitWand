@@ -14,7 +14,7 @@
  * stop being busy (their turn's changes make the cached compares stale). With Time Machine off it
  * shows only that, and the way to the setting. State in `useRestorePoints`.
  */
-import { onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { tw } from "../utils/workspaceStrings";
 import type { SnapshotMeta } from "../utils/backend";
@@ -63,6 +63,9 @@ function summary(p: SnapshotMeta): string | null {
   if (c) return undoesSummary(c);
   return rp.compareFailed(p.id) ? tw("restore.compareFailed") : tw("restore.comparing");
 }
+
+/** Each listed point's summary, computed once per change rather than twice per row per render. */
+const summaries = computed(() => new Map(sessions.value.flatMap((s) => s.points).map((p) => [p.id, summary(p)] as const)));
 
 function refreshIfOn(): void {
   if (props.enabled) void rp.refresh();
@@ -142,7 +145,7 @@ onBeforeUnmount(() => {
             <span class="ws-restore__node" :data-kind="(p.session?.turn ?? 0) === 0 ? 'session' : 'turn'" aria-hidden="true" />
             <div class="ws-restore__text">
               <span class="ws-restore__name">{{ pointName(p) }} · {{ when(p.timestampMs) }}</span>
-              <span v-if="summary(p)" class="ws-restore__summary">{{ summary(p) }}</span>
+              <span v-if="summaries.get(p.id)" class="ws-restore__summary">{{ summaries.get(p.id) }}</span>
             </div>
             <button
               type="button"
@@ -326,16 +329,22 @@ onBeforeUnmount(() => {
 .ws-restore__point:focus-within .ws-restore__go {
   opacity: 1;
 }
+/* A refused Go back (its reason as the tooltip) is muted by colour, not opacity, and takes no
+   hover tint: (0,5,0) beats the shared .btn.ws-btn--secondary:hover:not(:disabled) (0,4,0). */
+.ws-restore__point:hover .ws-restore__go[aria-disabled="true"],
+.ws-restore__point:focus-within .ws-restore__go[aria-disabled="true"] {
+  color: var(--ws-text-muted);
+  background: var(--ws-btn-secondary-bg);
+  cursor: not-allowed;
+}
 @media (hover: none) {
   .ws-restore__go {
     opacity: 1;
   }
-}
-/* A refused Go back shows faded, with its reason as the tooltip. */
-.ws-restore__point:hover .ws-restore__go[aria-disabled="true"],
-.ws-restore__point:focus-within .ws-restore__go[aria-disabled="true"] {
-  opacity: 0.5;
-  cursor: not-allowed;
+  .ws-restore__go[aria-disabled="true"] {
+    color: var(--ws-text-muted);
+    cursor: not-allowed;
+  }
 }
 .ws-restore__undo-last {
   align-self: flex-start;
