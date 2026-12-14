@@ -208,3 +208,6 @@
   font-size: var(--font-size-base);
   border-radius: var(--ws-radius-sm);
 }
+.btn.ws-btn--link.ws-btn--sm {
+  padding-inline: 0;
+}

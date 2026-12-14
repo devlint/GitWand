@@ -72,6 +72,13 @@ describe("workspace buttons", () => {
     expect(r).toMatch(/border-radius:\s*var\(--ws-radius-sm\);/);
   });
 
+  it("a small link keeps no side padding", () => {
+    const sm = css.indexOf(".btn.ws-btn--sm {");
+    const link = css.indexOf(".btn.ws-btn--link.ws-btn--sm {");
+    expect(link).toBeGreaterThan(sm);
+    expect(ruleOf(".btn.ws-btn--link.ws-btn--sm")).toMatch(/padding-inline:\s*0;/);
+  });
+
   it("no level sets opacity or outline (shared disabled and focus)", () => {
     const start = css.indexOf(LEVELS[0] + " {");
     const block = css.slice(start);
