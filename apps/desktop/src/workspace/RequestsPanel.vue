@@ -137,10 +137,14 @@ onBeforeUnmount(() => {
   height: 22px;
   border-radius: var(--radius-sm);
 }
+/* The cards are bordered, rounded boxes: apart from each other and from the panel's edges. */
 .ws-requests__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: var(--space-4);
   overflow-y: auto;
 }
 .ws-requests__meta {
