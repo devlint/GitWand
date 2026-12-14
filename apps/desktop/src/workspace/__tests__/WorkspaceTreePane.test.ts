@@ -124,13 +124,13 @@ describe("WorkspaceShell — Git Tree pane", () => {
     // The open error reaches the pane.
     expect(fakePane.props!.openError).toBe("cannot read");
     // Its separator, sized from what the task and the pane share: the 1200 px
-    // centre less the pane's 4 px resizer, 45 % of 1196.
+    // centre less the pane's 10 px gap, 45 % of 1190.
     const sep = container.querySelector<HTMLElement>(".ws-tree-resizer")!;
     expect(sep.getAttribute("role")).toBe("separator");
     expect(sep.getAttribute("aria-orientation")).toBe("vertical");
-    expect(sep.getAttribute("aria-valuenow")).toBe("538");
+    expect(sep.getAttribute("aria-valuenow")).toBe("536");
     expect(sep.getAttribute("aria-valuemin")).toBe(String(TREE_PANE_MIN));
-    expect(sep.getAttribute("aria-valuemax")).toBe(String(1196 - TREE_TASK_MIN));
+    expect(sep.getAttribute("aria-valuemax")).toBe(String(1190 - TREE_TASK_MIN));
     // Its ✕ closes it and disposes the instance; the focus it held goes back to the rail's toggle.
     const close = container.querySelector<HTMLElement>(".tp-stub__close")!;
     close.focus();
@@ -197,7 +197,7 @@ describe("WorkspaceShell — Git Tree pane", () => {
     expect(body().classList.contains("ws-body--tree")).toBe(false);
     await openPane();
     expect(body().classList.contains("ws-body--tree")).toBe(true);
-    expect(body().style.getPropertyValue("--ws-tree-width")).toBe("538px");
+    expect(body().style.getPropertyValue("--ws-tree-width")).toBe("536px");
     // The pane is a column of the grid, between the centre and the rail.
     const kids = [...body().children];
     const centre = kids.findIndex((el) => el.classList.contains("ws-centre"));
@@ -240,10 +240,10 @@ describe("WorkspaceShell — Git Tree pane", () => {
     useTasks().select(X);
     await settle();
     await openPane();
-    // 600 px of centre: the resizer takes 4, the task keeps its minimum, the pane the rest.
-    const width = 600 - 4 - TREE_TASK_MIN;
+    // 600 px of centre: the gap resizer takes 10, the task keeps its minimum, the pane the rest.
+    const width = 600 - 10 - TREE_TASK_MIN;
     expect(body().style.getPropertyValue("--ws-tree-width")).toBe(`${width}px`);
-    expect(600 - 4 - width).toBe(TREE_TASK_MIN);
+    expect(600 - 10 - width).toBe(TREE_TASK_MIN);
     // Narrower than the pane's own minimum: the range's low end follows, never above the value.
     const sep = container.querySelector<HTMLElement>(".ws-tree-resizer")!;
     const [now, min, max] = ["aria-valuenow", "aria-valuemin", "aria-valuemax"].map((a) => Number(sep.getAttribute(a)));

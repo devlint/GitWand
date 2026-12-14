@@ -616,11 +616,13 @@ const treeWidth = useTreePaneWidth();
 const centreEl = ref<HTMLElement | null>(null);
 /**
  * The width the task and the pane share: the centre and the pane, not the
- * pane's 4 px resizer (so a clamped pane leaves the task exactly its minimum).
- * While no pane shows, the centre less the resizer the pane would bring.
+ * pane's resizer (so a clamped pane leaves the task exactly its minimum).
+ * While no pane shows, the centre less what the pane would bring: the 10 px gap
+ * column that is its resizer, and the centre's own 1 px borders (clientWidth
+ * excludes them, the pane's arrival does not give them back).
  */
 const splitWidth = ref(0);
-const PANE_RESIZER_PX = 4;
+const PANE_RESIZER_PX = 10;
 /** The pane's width; 0 (not rendered) when the window leaves no room beside the task's minimum. */
 const paneWidth = computed(() => (panePath.value === null ? 0 : treeWidth.widthFor(splitWidth.value)));
 const paneShown = computed(() => paneWidth.value > 0);

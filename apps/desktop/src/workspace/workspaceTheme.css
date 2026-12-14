@@ -177,13 +177,12 @@
   background: var(--ws-btn-secondary-hover);
 }
 .btn.ws-btn--link {
-  padding: 7px 14px;
+  padding: 7px 0;
   font-weight: var(--font-weight-semibold);
   border: 1px solid transparent;
   border-radius: var(--ws-radius-btn);
   background: transparent;
   border-color: transparent;
-  padding-inline: 0;
   color: var(--ws-link);
 }
 .btn.ws-btn--link:hover:not(:disabled) {

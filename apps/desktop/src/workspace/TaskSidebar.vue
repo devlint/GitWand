@@ -213,7 +213,6 @@ function ordered(tasks: TaskGroup["tasks"]) {
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  background: var(--color-bg-secondary);
 }
 /* GitWand's mark and name, as in the classic header. */
 .ws-sidebar__brand {

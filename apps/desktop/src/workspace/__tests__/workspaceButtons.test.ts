@@ -49,7 +49,7 @@ describe("workspace buttons", () => {
     const r = ruleOf(".btn.ws-btn--link");
     expect(r).toMatch(/background:\s*transparent;/);
     expect(r).toMatch(/border-color:\s*transparent;/);
-    expect(r).toMatch(/padding-inline:\s*0;/);
+    expect(r).toMatch(/padding:\s*7px 0;/);
     expect(r).toMatch(/color:\s*var\(--ws-link\);/);
     expect(ruleOf(".btn.ws-btn--link:hover:not(:disabled)")).toMatch(/text-decoration:\s*underline;/);
   });
