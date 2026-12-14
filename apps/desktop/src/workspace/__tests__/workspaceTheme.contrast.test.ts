@@ -147,8 +147,10 @@ const SLICE5: Array<[fg: string, bg: string, min: number, under?: string]> = [
   ["--ws-accent", "--ws-panel", GRAPHIC], // active tab underline, its dirty dot
   ["--ws-accent", "--ws-hover", GRAPHIC, "--ws-inset"], // dirty dot on a hovered tab
 ];
-// The tree's and the commit panel's status letters, bare on a row (A, M, D colours).
-for (const k of ["m", "a", "d"]) {
+// The File view's active line: its gutter number on the hover shade over the inset.
+SLICE5.push(["--ws-diff-lineno", "--ws-hover", TEXT, "--ws-inset"]);
+// The tree's and the commit panel's status letters, bare on a row (A, M, D, R colours).
+for (const k of ["m", "a", "d", "r"]) {
   SLICE5.push([`--ws-badge-${k}-text`, "--ws-inset", TEXT], [`--ws-badge-${k}-text`, "--ws-sel-bg", TEXT],
               [`--ws-badge-${k}-text`, "--ws-hover", TEXT, "--ws-inset"]);
 }

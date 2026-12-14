@@ -93,7 +93,10 @@ describe("workspaceFiles.css", () => {
       expect(r, sel).toMatch(/box-shadow:\s*inset 0 0 0 1px var\(--ws-sel-ring\);/);
     }
     expect(rule(`${F} .ftp__scroll:focus-visible`)).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--ws-accent\);/);
-    for (const k of ["added", "untracked", "renamed"]) expect(rule(`${F} .ftp__status--${k}`)).toMatch(/color:\s*var\(--ws-badge-a-text\);/);
+    for (const k of ["added", "untracked"]) expect(rule(`${F} .ftp__status--${k}`)).toMatch(/color:\s*var\(--ws-badge-a-text\);/);
+    // Renamed is violet, as the list's R badge, not green.
+    expect(rule(`${F} .ftp__status--renamed`)).toMatch(/color:\s*var\(--ws-badge-r-text\);/);
+    expect(rule(`${F} .ftp__status--renamed`)).not.toMatch(/--ws-badge-a-text/);
     expect(rule(`${F} .ftp__status--modified`)).toMatch(/color:\s*var\(--ws-badge-m-text\);/);
     for (const k of ["deleted", "conflicted"]) expect(rule(`${F} .ftp__status--${k}`)).toMatch(/color:\s*var\(--ws-badge-d-text\);/);
     const badge = rule(`${F} .ftp__badge`);
@@ -252,6 +255,28 @@ describe("workspaceFiles.css", () => {
     expect(off).toMatch(/opacity:\s*1;/);
     expect(off).toMatch(/color:\s*var\(--ws-text-muted\);/);
     expect(rule(`${F} .diff-nav-count`)).toMatch(/color:\s*var\(--ws-text-muted\);/);
+  });
+
+  it("scroll containers have a transparent scrollbar corner", () => {
+    for (const sel of [`${F} ::-webkit-scrollbar-corner`, `${F}::-webkit-scrollbar-corner`]) {
+      expect(rule(sel), sel).toMatch(/background:\s*transparent;/);
+    }
+  });
+
+  it("the File view's editor sits on the inset, its gutter numbers in --ws-diff-lineno", () => {
+    for (const sel of [`${F} .cm-editor`, `${F} .cm-scroller`, `${F} .cm-gutters`]) {
+      expect(rule(sel), sel).toMatch(/background:\s*var\(--ws-inset\);/);
+    }
+    const g = rule(`${F} .cm-gutters`);
+    expect(g).toMatch(/color:\s*var\(--ws-diff-lineno\);/);
+    expect(g).toMatch(/border:\s*0 solid var\(--ws-inset-border\);/);
+    expect(rule(`${F} .cm-gutters.cm-gutters-before`)).toMatch(/border-right-width:\s*1px;/);
+    expect(rule(`${F} .cm-gutters.cm-gutters-after`)).toMatch(/border-left-width:\s*1px;/);
+    for (const sel of [`${F} .cm-activeLine`, `${F} .cm-activeLineGutter`]) {
+      expect(rule(sel), sel).toMatch(/background:\s*var\(--ws-hover\);/);
+    }
+    // Syntax colours stay One Dark's / the default highlight style's.
+    expect(selectors(css).filter((s) => /\.(tok-|ͼ)/.test(s))).toEqual([]);
   });
 
   it("no --color- token is set, only read through var() fallbacks", () => {

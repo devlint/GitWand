@@ -785,6 +785,19 @@ describe("TaskCommitPanel look", () => {
       expect(has(".tcp__summary", "1px solid var(--ws-field-border)")).toBe(true);
       expect(has(".tcp__summary", "var(--ws-radius-btn)")).toBe(true);
     });
+    it("the section heads fit the default list width: no wrapped title, no sideways scroll", () => {
+      expect(has(".tcp__section-title", "white-space: nowrap")).toBe(true);
+      expect(has(".tcp__section-head", "flex-wrap: wrap")).toBe(true);
+      expect(has(".tcp__section-head", "gap: 2px var(--space-1)")).toBe(true);
+      // The text actions (link and plain levels) drop the small size's 10 px sides.
+      for (const sel of [".tcp__section-head .btn.ws-btn--link", ".tcp__section-head .btn.ws-btn--plain"]) {
+        expect(has(sel, "padding-inline: 0"), sel).toBe(true);
+      }
+      expect(has('.tcp__section-head [data-action="discard-all"]', "margin-left: auto")).toBe(true);
+      expect(has(".tcp__lists", "overflow-x: hidden")).toBe(true);
+      expect(has(".tcp__name", "text-overflow: ellipsis")).toBe(true);
+      expect(has(".tcp__folder", "text-overflow: ellipsis")).toBe(true);
+    });
     it("no tcp__btn rule, no --color- token, no pill", () => {
       expect(css).not.toContain(".tcp__btn");
       expect(css).not.toContain("--color-");

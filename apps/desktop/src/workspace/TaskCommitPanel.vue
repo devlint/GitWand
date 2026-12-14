@@ -576,10 +576,15 @@ const reviewBadgeTooltip = computed(() => {
 .tcp__title { font-weight: 600; }
 .tcp__count { color: var(--ws-text-muted); }
 .tcp__body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.tcp__lists { flex: 1; min-height: 0; overflow-y: auto; }
+.tcp__lists { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .tcp__empty { margin: var(--space-2) var(--space-3); color: var(--ws-text-muted); }
-.tcp__section-head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-3); }
-.tcp__section-title { flex: 1; color: var(--ws-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+/* At the default 280 px in French the title and both actions barely fit: the title never wraps, the text actions drop their side padding, and the head wraps as a last resort. */
+.tcp__section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-1); padding: var(--space-1) var(--space-3); }
+.tcp__section-title { flex: 1; white-space: nowrap; color: var(--ws-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+/* (0,4,0) with the scope attribute: above `.btn.ws-btn--sm`'s 10 px sides. */
+.tcp__section-head .btn.ws-btn--link, .tcp__section-head .btn.ws-btn--plain { padding-inline: 0; }
+/* Wrapped alone onto the second line, Discard all stays on the right. */
+.tcp__section-head [data-action="discard-all"] { margin-left: auto; }
 .tcp__section-count { margin-left: var(--space-1); }
 .tcp__rows { list-style: none; margin: 0; padding: 0; }
 .tcp__row { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-3) 0 0; min-width: 0; }

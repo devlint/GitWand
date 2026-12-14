@@ -400,11 +400,17 @@ defineExpose({
   display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; flex-wrap: wrap;
   min-height: 44px; padding: 8px 14px; border-bottom: 1px solid var(--ws-inset-border);
 }
+/*
+ * The path keeps a floor: with no room beside it, the toolbar wraps onto the
+ * next line (`.fm__head` wraps) rather than squeezing the name. The folder
+ * gives way first; the name ellipsizes only past the whole width.
+ */
 .fm__path {
-  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: flex; flex: 1 1 160px; min-width: 120px; overflow: hidden; white-space: nowrap;
   font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--ws-text);
 }
-.fm__path-dir { color: var(--ws-text-muted); }
+.fm__path-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ws-text-muted); }
+.fm__path-name { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .fm__seg {
   display: inline-flex; gap: 2px; margin: 12px 12px 8px; padding: 3px; align-self: flex-start;
   background: var(--ws-track); border: none; border-radius: 9px; overflow: visible;

@@ -158,9 +158,12 @@
   box-shadow: inset 0 0 0 2px var(--ws-accent);
 }
 .ws-root .ws-files .ftp__status--added,
-.ws-root .ws-files .ftp__status--untracked,
-.ws-root .ws-files .ftp__status--renamed {
+.ws-root .ws-files .ftp__status--untracked {
   color: var(--ws-badge-a-text);
+}
+/* Renamed: violet, as the list's R badge. */
+.ws-root .ws-files .ftp__status--renamed {
+  color: var(--ws-badge-r-text);
 }
 .ws-root .ws-files .ftp__status--modified {
   color: var(--ws-badge-m-text);
@@ -323,4 +326,39 @@
   background: var(--ws-empty-icon);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/*
+ * Scrolling containers (the lists, the tree, the diff, the editor): where both
+ * scrollbars meet, the corner square takes the inset, not the UA's white.
+ */
+.ws-root .ws-files ::-webkit-scrollbar-corner,
+.ws-root .ws-files::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/*
+ * The File view's editor on the inset, in both themes: One Dark keeps its own
+ * #282c34 (`.ͼo .cm-gutters` and the like, (0,2,0)); these are (0,3,0) and up.
+ * Syntax colours are left alone.
+ */
+.ws-root .ws-files .cm-editor,
+.ws-root .ws-files .cm-scroller {
+  background: var(--ws-inset);
+}
+.ws-root .ws-files .cm-gutters {
+  background: var(--ws-inset);
+  color: var(--ws-diff-lineno);
+  border: 0 solid var(--ws-inset-border);
+}
+/* The line numbers' side faces the code; so does the blame gutter's, after it. */
+.ws-root .ws-files .cm-gutters.cm-gutters-before {
+  border-right-width: 1px;
+}
+.ws-root .ws-files .cm-gutters.cm-gutters-after {
+  border-left-width: 1px;
+}
+.ws-root .ws-files .cm-activeLine,
+.ws-root .ws-files .cm-activeLineGutter {
+  background: var(--ws-hover);
 }

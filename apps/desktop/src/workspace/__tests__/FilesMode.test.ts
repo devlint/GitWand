@@ -1491,7 +1491,15 @@ describe("look", () => {
     expect(has(".fm__right", "border-radius: 0 var(--ws-radius-frame) var(--ws-radius-frame) 0")).toBe(true);
     expect(has(".fm", "padding: 4px 20px 20px")).toBe(true);
     expect(has(".fm__head", "justify-content: flex-end")).toBe(true);
-    expect(has(".fm__path", "flex: 1 1 0")).toBe(true);
+    // The path keeps a floor, so the toolbar wraps before the name is squeezed; the folder gives way first.
+    expect(has(".fm__path", "flex: 1 1 160px")).toBe(true);
+    expect(has(".fm__path", "min-width: 120px")).toBe(true);
+    expect(has(".fm__head", "flex-wrap: wrap")).toBe(true);
+    expect(has(".fm__path-name", "flex-shrink: 0")).toBe(true);
+    expect(has(".fm__path-name", "max-width: 100%")).toBe(true);
+    expect(has(".fm__path-name", "text-overflow: ellipsis")).toBe(true);
+    expect(has(".fm__path-dir", "min-width: 0")).toBe(true);
+    expect(has(".fm__path-dir", "text-overflow: ellipsis")).toBe(true);
     expect(css).not.toMatch(/margin-left: auto/);
     expect(css).not.toMatch(/--radius-pill|9999px|transition|animation/);
   });
