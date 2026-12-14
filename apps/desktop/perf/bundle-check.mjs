@@ -300,11 +300,14 @@ const BUDGETS = {
   //   theme, Git rails sidebar and per-task git reads, all in the lazy
   //   workspace chunk (main unchanged at 1024, main CSS unchanged); measured
   //   5313, raised without asking by the same authorisation.
+  //   2026-12-14 (v4 visual language, final review fixes) 5315 KB — throttled
+  //   ahead re-read, per-repository sweeps, plural spoken counts; lazy
+  //   workspace chunk only; measured 5315, raised by the same authorisation.
   //
-  // Kept at 5313. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5315. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_313,
+  total_max_kb: 5_315,
 };
 
 if (!safeStatDir(DIST)) {
