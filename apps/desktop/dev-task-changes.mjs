@@ -478,8 +478,7 @@ async function workingObjectId(root, path) {
   }
   const r = await spawnGit(root, ["hash-object", "--stdin"], "git hash-object", target);
   // Like Rust: a write error (EPIPE: git exited early) is not the answer, git's
-  // own message is. Only a git that never ran reports its spawn error first.
-  if (r.error && r.status === null) throw new Error(`git hash-object: ${r.error.message}`);
+  // own message is. A git that never ran has already rejected in `spawnGit`.
   if (r.status !== 0) throw new Error(`git hash-object failed: ${text(r.stderr).trim()}`);
   if (r.error) throw new Error(`git hash-object: ${r.error.message}`);
   return r.stdout;
