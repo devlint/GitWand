@@ -22,6 +22,8 @@ export interface OpenWindow {
   cwd: string;
   /** The task's repository. */
   repoPath: string;
+  /** In the split pane beside its task (embedded), or the modal fallback when the pane had no room. */
+  where: "pane" | "modal";
 }
 
 export interface ToolWindowDeps {
@@ -47,6 +49,8 @@ export interface ToolWindowDeps {
   archiveRefusal(task: Task): string | null;
   /** An error line of the workspace. */
   report(message: string): void;
+  /** A window closed itself or was closed by a handler (not hidden by a task switch): the pane's view goes with it. */
+  closed(w: OpenWindow): void;
 }
 
 /** The setup tab "Open the log" shows: `tabId` when the task has it, else its newest setup tab. */
@@ -71,14 +75,22 @@ export function createToolWindows(deps: ToolWindowDeps) {
   /** The submodule panel's update counts, loaded when it opens and when it asks. */
   const updates = ref<Record<string, number>>({});
 
-  function show(action: WindowAction, task: Task): void {
-    open.value = { action, cwd: task.path, repoPath: task.repoPath };
+  function show(action: WindowAction, task: Task, where: OpenWindow["where"] = "modal"): void {
+    open.value = { action, cwd: task.path, repoPath: task.repoPath, where };
     branches.value = [];
     updates.value = {};
     if (action === "submodules") void refreshUpdates();
   }
 
+  /** Closed by the user or a handler: `deps.closed` is told. */
   function close(): void {
+    const w = open.value;
+    open.value = null;
+    if (w) deps.closed(w);
+  }
+
+  /** Taken off screen without closing (the pane switched task or view, or lost its room): nothing is told. */
+  function hide(): void {
     open.value = null;
   }
 
@@ -173,6 +185,7 @@ export function createToolWindows(deps: ToolWindowDeps) {
     updates: readonly(updates) as Readonly<Ref<Record<string, number>>>,
     show,
     close,
+    hide,
     handlers,
   };
 }

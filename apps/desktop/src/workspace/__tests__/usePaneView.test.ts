@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { __resetPaneViewsForTests, forgetPaneViewsExcept, paneView, setPaneView, togglePaneView } from "../usePaneView";
+import { RAIL_ACTIONS } from "../toolRail";
+import { __resetPaneViewsForTests, forgetPaneViewsExcept, isWindowView, paneView, setPaneView, togglePaneView } from "../usePaneView";
 
 beforeEach(() => __resetPaneViewsForTests());
 
@@ -27,5 +28,22 @@ describe("usePaneView", () => {
     forgetPaneViewsExcept(["/a"]);
     expect(paneView("/a")).toBe("tree");
     expect(paneView("/b")).toBeNull();
+  });
+  it("a window view replaces a view, and a view replaces a window", () => {
+    togglePaneView("/a", "tree");
+    expect(togglePaneView("/a", "stash")).toBe("stash");
+    expect(paneView("/a")).toBe("stash");
+    expect(togglePaneView("/a", "pr")).toBe("pr");
+    expect(paneView("/a")).toBe("pr");
+  });
+  it("the shown window's toggle closes it", () => {
+    expect(togglePaneView("/a", "tags")).toBe("tags");
+    expect(togglePaneView("/a", "tags")).toBeNull();
+    expect(paneView("/a")).toBeNull();
+  });
+  it("isWindowView: the six rail actions only", () => {
+    for (const a of RAIL_ACTIONS) expect(isWindowView(a)).toBe(true);
+    expect(RAIL_ACTIONS).toHaveLength(6);
+    for (const v of ["tree", "pr", "restore", null] as const) expect(isWindowView(v)).toBe(false);
   });
 });

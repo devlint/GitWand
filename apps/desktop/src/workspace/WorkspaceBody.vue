@@ -91,7 +91,7 @@ import { useWorkspaceMenu } from "./workspaceMenu";
 import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
 import { RAIL_VIEWS, type RailAction, type RailState, type RailView } from "./toolRail";
-import { forgetPaneViewsExcept, paneView, setPaneView, togglePaneView } from "./usePaneView";
+import { forgetPaneViewsExcept, isWindowView, paneView, setPaneView, togglePaneView } from "./usePaneView";
 import { TREE_PANE_MIN, TREE_TASK_MIN, treePaneWidth, useTreePaneWidth } from "./useTreePaneWidth";
 import { useTreePaneRepo } from "./useTreePaneRepo";
 import { paneRefreshes, TREE_OUTPUT_DEBOUNCE_MS, type TreePaneTrigger } from "./treePaneRefresh";
@@ -941,7 +941,8 @@ async function closePane(): Promise<void> {
   setPaneView(path, null);
   if (!hadFocus) return;
   await nextTick();
-  // The rail's view buttons come first, in RAIL_VIEWS order.
+  // The rail's view buttons come first, in RAIL_VIEWS order. (A window's focus return is Task 10's.)
+  if (isWindowView(view)) return;
   document.querySelectorAll<HTMLElement>(".ws-body__rail button[aria-pressed]")[RAIL_VIEWS.indexOf(view)]?.focus();
 }
 
@@ -1488,6 +1489,7 @@ const toolWindows = createToolWindows({
   archive: (task) => void archiver.archive(task).catch((err) => reportError(errorText(err))),
   archiveRefusal: (task) => archiver.refusal(task),
   report: reportError,
+  closed: () => {}, // Task 10 wires the pane's view to it.
 });
 function onRail(action: RailAction): void {
   const task = selected.value;

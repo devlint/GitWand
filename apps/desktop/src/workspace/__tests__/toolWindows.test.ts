@@ -34,6 +34,7 @@ function fakeDeps(): ToolWindowDeps & { [K in keyof ToolWindowDeps]: ReturnType<
     archive: vi.fn(),
     archiveRefusal: vi.fn(() => null),
     report: vi.fn(),
+    closed: vi.fn(),
   } as never;
 }
 
@@ -70,7 +71,59 @@ describe("createToolWindows", () => {
   it("show captures task.path as cwd", () => {
     const w = createToolWindows(fakeDeps());
     w.show("stash", A);
-    expect(w.open.value).toEqual({ action: "stash", cwd: A.path, repoPath: "/repo" });
+    expect(w.open.value).toEqual({ action: "stash", cwd: A.path, repoPath: "/repo", where: "modal" });
+  });
+
+  it("show defaults to modal, and keeps where", () => {
+    const w = createToolWindows(fakeDeps());
+    w.show("stash", A);
+    expect(w.open.value?.where).toBe("modal");
+    w.show("tags", A, "pane");
+    expect(w.open.value?.where).toBe("pane");
+  });
+
+  it("close tells closed with the window; hide does not", () => {
+    const deps = fakeDeps();
+    const w = createToolWindows(deps);
+    w.show("tags", A, "pane");
+    const opened = w.open.value;
+    w.close();
+    expect(w.open.value).toBeNull();
+    expect(deps.closed).toHaveBeenCalledTimes(1);
+    expect(deps.closed).toHaveBeenCalledWith(opened);
+    w.show("tags", A, "pane");
+    w.hide();
+    expect(w.open.value).toBeNull();
+    expect(deps.closed).toHaveBeenCalledTimes(1);
+  });
+
+  it("close with nothing open tells nothing", () => {
+    const deps = fakeDeps();
+    const w = createToolWindows(deps);
+    w.close();
+    expect(deps.closed).not.toHaveBeenCalled();
+  });
+
+  it("a handler that leaves to a task tells closed, before selecting", () => {
+    const deps = fakeDeps();
+    const w = createToolWindows(deps);
+    w.show("worktrees", A, "pane");
+    const opened = w.open.value;
+    w.handlers.worktreeOpenTab(B.path);
+    expect(deps.closed).toHaveBeenCalledTimes(1);
+    expect(deps.closed).toHaveBeenCalledWith(opened);
+    expect(deps.closed.mock.invocationCallOrder[0]).toBeLessThan(deps.selectTask.mock.invocationCallOrder[0]);
+  });
+
+  it("worktreeRemove and worktreeCreated (open) tell closed", () => {
+    const deps = fakeDeps();
+    const w = createToolWindows(deps);
+    w.show("worktrees", A, "pane");
+    w.handlers.worktreeRemove(B.path);
+    expect(deps.closed).toHaveBeenCalledTimes(1);
+    w.show("worktrees", A, "pane");
+    w.handlers.worktreeCreated({ open: true, cwd: B.path } as unknown as WorktreeCreatedEvent);
+    expect(deps.closed).toHaveBeenCalledTimes(2);
   });
 
   it("the window keeps the cwd it opened with when the selection changes", async () => {
