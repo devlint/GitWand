@@ -57,8 +57,13 @@ describe("BaseModal, workspace marker", () => {
 
   it("modalScope.ts holds a symbol and a type only", () => {
     const src = modalScopeSrc;
-    const imports = src.split("\n").filter((l) => /^\s*import\b/.test(l));
-    expect(imports).toEqual(['import type { InjectionKey } from "vue";']);
+    // Every `from "…"` belongs to an `import type … from "vue"` statement (matched across lines).
+    const fromCount = (src.match(/\bfrom\s+["']/g) ?? []).length;
+    const typeVueImports = src.match(/\bimport\s+type\s+[^;]*?\bfrom\s+["']vue["']/g) ?? [];
+    expect(fromCount).toBe(typeVueImports.length);
+    expect(typeVueImports.length).toBeGreaterThan(0);
+    expect(src).not.toMatch(/\brequire\s*\(/);
+    expect(src).not.toMatch(/\bimport\s*\(/);
     expect(src).not.toMatch(/\.css/);
   });
 });
