@@ -4,10 +4,14 @@
  * rule is scoped to `.ws-root` (or a `.btn.ws-btn--*` modifier). The classic
  * interface never carries `ws-root`. Dark values on `.ws-root`, light
  * overrides under `[data-theme="light"]` (set on <html> by useTheme).
+ * A teleported dialog of the workspace (class ws-modal, set by BaseModal and
+ * FolderPicker through utils/modalScope.ts) is outside .ws-root, so the
+ * variables and the remap are declared for it too.
  * Values marked "plan" are contrast corrections of the spec, approved 2026-12-14.
  */
 
-.ws-root {
+.ws-root,
+.ws-modal {
   --ws-ground: #0c0c12;
   --ws-panel: #14141c;
   --ws-panel-border: #ffffff0d;
@@ -125,7 +129,8 @@
   --ws-popover-shadow: 0 16px 40px #00000080;
 }
 
-[data-theme="light"] .ws-root {
+[data-theme="light"] .ws-root,
+[data-theme="light"] .ws-modal {
   --ws-ground: #eeedf5;
   --ws-panel: #ffffff;
   --ws-panel-border: #e4e1ef;
@@ -230,7 +235,8 @@
  * from them are redeclared here: a custom property resolves its var() where it
  * is declared (<html>), not where it is used. Status hues are not remapped.
  */
-.ws-root {
+.ws-root,
+.ws-modal {
   --color-bg: var(--ws-panel);
   --color-bg-secondary: var(--ws-inset);
   --color-bg-tertiary: var(--ws-raised);

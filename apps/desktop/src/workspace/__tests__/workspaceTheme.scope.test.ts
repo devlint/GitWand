@@ -28,7 +28,7 @@ const underFiles = /^(\[data-theme="light"\] )?\.ws-root \.ws-files(?![\w-])/;
 /** An integrationSteps.css selector: under `.ws-root .ws-integration`, Integration mode's root. */
 const underIntegration = /^(\[data-theme="light"\] )?\.ws-root \.ws-integration(?![\w-])/;
 
-const inScope = (s: string) => /^(\[data-theme="light"\] )?\.ws-root(?![\w-])/.test(s) || /^\.btn\.ws-btn--/.test(s);
+const inScope = (s: string) => /^(\[data-theme="light"\] )?\.ws-(root|modal)(?![\w-])/.test(s) || /^\.btn\.ws-btn--/.test(s);
 
 describe("workspaceTheme.css scope", () => {
   it.each(SHEETS)("every rule is scoped to the workspace (%s)", (name) => {
@@ -79,7 +79,8 @@ describe("workspaceTheme.css scope", () => {
   it("the scope check rejects look-alike class names", () => {
     expect(inScope(".ws-root .x")).toBe(true);
     expect(inScope('[data-theme="light"] .ws-root')).toBe(true);
-    for (const s of [".ws-root-foo .x", ".ws-rootx", ".btn.other", ".x .ws-root"]) expect(inScope(s), s).toBe(false);
+    expect(inScope(".ws-modal.base-modal-overlay .base-modal")).toBe(true);
+    for (const s of [".ws-root-foo .x", ".ws-rootx", ".btn.other", ".x .ws-root", ".ws-modalx", ".ws-modal-foo .x", ".x .ws-modal"]) expect(inScope(s), s).toBe(false);
   });
 
   it("the remap covers every alias main.css derives from a remapped token", () => {
@@ -96,9 +97,11 @@ describe("workspaceTheme.css scope", () => {
       if (refs.some((r) => remapped.includes(r)) && !remapped.includes(d[1])) derived.push(d[1]);
     }
     expect(derived.length).toBeGreaterThan(0);
-    const declared = ruleBodies(css, ".ws-root");
-    const missing = derived.filter((x) => !new RegExp(`${x}\\s*:`).test(declared));
-    expect(missing).toEqual([]);
+    for (const root of [".ws-root", ".ws-modal"]) {
+      const declared = ruleBodies(css, root);
+      const missing = derived.filter((x) => !new RegExp(`${x}\\s*:`).test(declared));
+      expect(missing, root).toEqual([]);
+    }
   });
 
   it.each(SHEETS)("only WorkspaceBody.vue imports %s", (sheet) => {
