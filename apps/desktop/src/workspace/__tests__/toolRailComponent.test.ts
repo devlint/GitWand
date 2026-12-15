@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, h, nextTick, ref, type App } from "vue";
 import ToolRail from "../ToolRail.vue";
-import type { RailAction, RailState, RailView } from "../toolRail";
+import { RAIL_ACTIONS, type RailAction, type RailState, type RailView } from "../toolRail";
 import { IS_MAC } from "../../utils/platform";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -18,14 +18,14 @@ let app: App | null = null;
 let tooltips: Map<Element, unknown>;
 
 const stateRef = ref<RailState>({ disabledReason: null, issueAvailable: true, releaseNotesAvailable: true });
-const pressedRef = ref<Partial<Record<RailView, boolean>>>({});
+const pressedRef = ref<Partial<Record<RailView | RailAction, boolean>>>({});
 
 /** The buttons after the three views (the six actions, then search), as slice 12's tests index them. */
 function mount(state: RailState, events: Array<[string, ...unknown[]]> = []) {
   return mountAll(state, events).slice(3);
 }
 
-function mountAll(state: RailState, events: Array<[string, ...unknown[]]> = [], pressed: Partial<Record<RailView, boolean>> = {}) {
+function mountAll(state: RailState, events: Array<[string, ...unknown[]]> = [], pressed: Partial<Record<RailView | RailAction, boolean>> = {}) {
   stateRef.value = state;
   pressedRef.value = pressed;
   const host = document.createElement("div");
@@ -324,5 +324,38 @@ describe("ToolRail", () => {
       expect(railCss).not.toMatch(/999|50%/);
       expect(railCss).not.toMatch(/transition|animation/);
     });
+  });
+});
+
+describe("ToolRail window tiles", () => {
+  it("each action tile follows pressed[action]", () => {
+    const events: Array<[string, ...unknown[]]> = [];
+    const all = mountAll(open, events, { tags: true });
+    const actions = all.slice(3, -1);
+    const pressed = actions.map((b) => [b.getAttribute("data-rail"), b.getAttribute("aria-pressed")]);
+    expect(pressed.find(([a]) => a === "tags")?.[1]).toBe("true");
+    expect(pressed.filter(([a]) => a !== "tags").every(([, v]) => v === "false")).toBe(true);
+    actions.find((b) => b.getAttribute("data-rail") === "tags")!.click();
+    expect(events).toEqual([["run", "tags"]]);
+  });
+
+  it("every tile names its view or action", () => {
+    const all = mountAll(open);
+    expect(all.slice(0, -1).map((b) => b.getAttribute("data-rail"))).toEqual(["tree", "pr", "restore", ...RAIL_ACTIONS]);
+    expect(all[all.length - 1].hasAttribute("data-rail")).toBe(false);
+    expect(all[all.length - 1].hasAttribute("aria-pressed")).toBe(false);
+  });
+
+  it("the views come first among the pressed buttons", () => {
+    mountAll(open, [], { tags: true });
+    const first = document.querySelectorAll("button[aria-pressed]")[0];
+    expect(first.getAttribute("data-rail")).toBe("tree");
+  });
+
+  it("a disabled rail's aria-pressed still follows the prop", () => {
+    const all = mountAll({ disabledReason: "no", issueAvailable: true, releaseNotesAvailable: true }, [], { stash: true });
+    const stash = all.find((b) => b.getAttribute("data-rail") === "stash")!;
+    expect(stash.classList.contains("btn--disabled")).toBe(true);
+    expect(stash.getAttribute("aria-pressed")).toBe("true");
   });
 });

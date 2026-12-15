@@ -2,7 +2,8 @@
 /**
  * The tool rail: a 44 px icon toolbar on the window's right edge. Its upper
  * group holds the views (the Git Tree, a toggle with `aria-pressed`), a rule
- * below them, then the actions. One tab stop; the arrow keys move across
+ * below them, then the actions, which toggle their window in the pane
+ * (`aria-pressed` too). One tab stop; the arrow keys move across
  * every button. Presentational: every action goes up as an event.
  *
  * Actions that cannot run are `aria-disabled`, not `disabled`: they keep
@@ -26,8 +27,8 @@ const props = withDefaults(
     state: RailState;
     /** The name of an action (v3's own labels). */
     labelOf: (a: RailAction) => string;
-    /** The views shown beside the task (their toggle is pressed). */
-    pressed?: Partial<Record<RailView, boolean>>;
+    /** The views and the windows shown beside the task (their toggle is pressed). */
+    pressed?: Partial<Record<RailView | RailAction, boolean>>;
   }>(),
   { pressed: () => ({}) },
 );
@@ -123,6 +124,7 @@ function onKey(e: KeyboardEvent) {
       v-tooltip="viewName(v)"
       :aria-label="viewName(v)"
       :aria-pressed="pressed[v] === true ? 'true' : 'false'"
+      :data-rail="v"
       :aria-disabled="disabled ? 'true' : undefined"
       :tabindex="viewKey(v) === stop ? 0 : -1"
       @focus="stopKey = viewKey(v)"
@@ -139,6 +141,8 @@ function onKey(e: KeyboardEvent) {
       :class="{ 'btn--disabled': disabled }"
       v-tooltip="tip(a)"
       :aria-label="nameOf(a)"
+      :aria-pressed="pressed[a] === true ? 'true' : 'false'"
+      :data-rail="a"
       :aria-disabled="disabled ? 'true' : undefined"
       :tabindex="a === stop ? 0 : -1"
       @focus="stopKey = a"
