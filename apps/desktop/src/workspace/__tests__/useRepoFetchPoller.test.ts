@@ -154,6 +154,107 @@ describe("useRepoFetchPoller", () => {
     expect(repoFetchMeta("/a").value).toMatchObject({ lastOk: 1000, lastError: "offline" });
   });
 
+  it("classifies by the error text: network causes are offline, a 403 is failed", async () => {
+    const msg = (m: string, thrown: boolean) => async (): Promise<GitPushPullResult> => {
+      if (thrown) throw new Error(m);
+      return { success: false, message: m };
+    };
+    const deps = { readRemotes, online };
+    const kind = async (repo: string, fn: () => Promise<GitPushPullResult>) => {
+      await repoFetch(repo, fn, deps);
+      return repoFetchMeta(repo).value.lastError;
+    };
+    const dns = "fatal: unable to access 'https://x/': Could not resolve host: x";
+    expect(await kind("/r1", msg(dns, false))).toBe("offline");
+    expect(await kind("/r2", msg(dns, true))).toBe("offline");
+    expect(await kind("/r3", msg("fatal: unable to access 'https://x/': The requested URL returned error: 403", false))).toBe("failed");
+  });
+
+  it("does not probe the network on success", async () => {
+    const f = fakeFetch();
+    const probe = vi.fn(async () => true);
+    await repoFetch("/a", f.fn, { readRemotes, online: probe });
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it("a re-show while the remote read is pending re-reads the remotes", async () => {
+    const f = fakeFetch();
+    const repo = ref<string | null>("/a");
+    let release!: (v: string) => void;
+    const reads: string[] = [];
+    const p = mount({
+      repo,
+      fetch: f.fn,
+      readRemotes: (r) => {
+        reads.push(r);
+        return reads.length === 1 ? new Promise<string>((res) => (release = res)) : Promise.resolve("origin");
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    repo.value = null;
+    await nextTick();
+    repo.value = "/a";
+    await nextTick();
+    release("");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toHaveLength(2);
+    expect(p.meta.value.hasRemote).toBe(true);
+    p.stop();
+  });
+
+  it("fetchNow pushes the next tick 30 s past itself", async () => {
+    const f = fakeFetch();
+    const p = mount({ repo: ref("/a"), fetch: f.fn });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await p.fetchNow();
+    expect(f.calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(f.calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.calls).toHaveLength(3);
+    p.stop();
+  });
+
+  it("disposing the scope stops the timer", async () => {
+    const f = fakeFetch();
+    const p = mount({ repo: ref("/a"), fetch: f.fn });
+    await vi.advanceTimersByTimeAsync(0);
+    p.stop();
+    await vi.advanceTimersByTimeAsync(FETCH_INTERVAL_MS * 3);
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("a direct A to B switch while A's timer is pending fetches only B afterwards", async () => {
+    const f = fakeFetch();
+    const repo = ref<string | null>("/a");
+    const p = mount({ repo, fetch: f.fn });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    repo.value = "/b";
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(FETCH_INTERVAL_MS * 2);
+    expect(f.calls).toEqual(["/a", "/b", "/b", "/b"]);
+    p.stop();
+  });
+
+  it("a repo change while a fetch is in flight: the late result writes only the first repo's meta", async () => {
+    const f = fakeFetch();
+    const release = f.holdOn();
+    const repo = ref<string | null>("/a");
+    let t = 5000;
+    const p = mount({ repo, fetch: f.fn, now: () => t });
+    await vi.advanceTimersByTimeAsync(0);
+    repo.value = "/b";
+    await nextTick();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(repoFetchMeta("/a").value.lastOk).toBe(5000);
+    expect(repoFetchMeta("/b").value.lastOk).toBe(5000); // B's own fetch, started after the release
+    expect(f.calls).toEqual(["/a", "/b"]);
+    p.stop();
+  });
+
   it("a repository without a remote is checked once and never fetched", async () => {
     const f = fakeFetch();
     const p = mount({ repo: ref("/a"), fetch: f.fn, readRemotes: async () => "" });
@@ -173,11 +274,10 @@ describe("repoFetch with real repositories", () => {
   };
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", args, { cwd, env: ENV, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "gw-fetch-")));
-  afterEach(() => undefined);
 
   it("a fetch brings the remote commit so HEAD..@{u} counts 1", async () => {
     vi.useRealTimers();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "gw-fetch-")));
     try {
       const bare = join(root, "bare.git");
       git(root, "init", "-q", "--bare", "-b", "main", bare);

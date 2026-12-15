@@ -4,7 +4,6 @@
 
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { gitExec, gitFetch, type GitPushPullResult } from "../utils/backend";
-import { confirmOnline } from "../composables/useConnectivity";
 import type { FetchMeta } from "./branchFreshness";
 
 export const FETCH_INTERVAL_MS = 30_000;
@@ -23,6 +22,8 @@ interface RepoEntry {
   inflight: Promise<void> | null;
   lastAttempt: number | null;
   remoteChecked: boolean;
+  /** Bumped when the repo is shown again, so a run in flight re-reads the remotes. */
+  gen: number;
 }
 
 const entries = new Map<string, RepoEntry>();
@@ -35,13 +36,18 @@ function entry(repo: string): RepoEntry {
       inflight: null,
       lastAttempt: null,
       remoteChecked: false,
+      gen: 0,
     };
     entries.set(repo, e);
   }
   return e;
 }
 
-const OFFLINE_RE = /could not resolve host|network is unreachable|offline|unable to access|timed out/i;
+// Network causes only: an HTTP 401/403 or an SSL failure also says "unable to access".
+const OFFLINE_RE =
+  /could not resolve host|temporary failure in name resolution|connection (timed out|refused)|operation timed out|network is unreachable|no route to host|ssh: connect to host/i;
+
+const browserOnline = async (): Promise<boolean> => typeof navigator === "undefined" || navigator.onLine !== false;
 
 async function defaultReadRemotes(repo: string): Promise<string> {
   const r = await gitExec(repo, ["remote"]);
@@ -60,34 +66,35 @@ export function repoFetch(
   const run = async () => {
     e.lastAttempt = now();
     if (!e.remoteChecked) {
-      try {
-        e.meta.value = { ...e.meta.value, hasRemote: (await (deps.readRemotes ?? defaultReadRemotes)(repo)).trim() !== "" };
-      } catch {
-        e.meta.value = { ...e.meta.value, hasRemote: true };
-      }
+      let g: number;
+      do {
+        g = e.gen;
+        let has = true;
+        try {
+          has = (await (deps.readRemotes ?? defaultReadRemotes)(repo)).trim() !== "";
+        } catch {
+          has = true;
+        }
+        e.meta.value = { ...e.meta.value, hasRemote: has };
+      } while (g !== e.gen);
       e.remoteChecked = true;
     }
     if (!e.meta.value.hasRemote) return;
-    let online = true;
-    try {
-      online = await (deps.online ?? confirmOnline)();
-    } catch {
-      online = true;
-    }
-    if (!online) {
-      e.meta.value = { ...e.meta.value, lastError: "offline" };
-      return;
-    }
+    const fail = async (msg: string) => {
+      let online = true;
+      try {
+        online = await (deps.online ?? browserOnline)();
+      } catch {
+        online = true;
+      }
+      e.meta.value = { ...e.meta.value, lastError: !online || OFFLINE_RE.test(msg) ? "offline" : "failed" };
+    };
     try {
       const res = await fetch(repo);
-      if (res.success) {
-        e.meta.value = { ...e.meta.value, lastOk: now(), lastError: null };
-      } else {
-        e.meta.value = { ...e.meta.value, lastError: OFFLINE_RE.test(res.message ?? "") ? "offline" : "failed" };
-      }
+      if (res.success) e.meta.value = { ...e.meta.value, lastOk: now(), lastError: null };
+      else await fail(res.message ?? "");
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      e.meta.value = { ...e.meta.value, lastError: OFFLINE_RE.test(msg) ? "offline" : "failed" };
+      await fail(err instanceof Error ? err.message : String(err));
     }
   };
   const p = run().finally(() => {
@@ -131,6 +138,7 @@ export function useRepoFetchPoller(opts: {
   repo: Readonly<Ref<string | null>>;
   visible?: Readonly<Ref<boolean>>;
   fetch?: FetchFn;
+  /** Classifies a failure: false means offline. Default: `navigator.onLine`, no network call. */
   online?: () => Promise<boolean>;
   now?: () => number;
   readRemotes?: (repo: string) => Promise<string>;
@@ -145,14 +153,19 @@ export function useRepoFetchPoller(opts: {
     if (timer !== null) clearTimeout(timer);
     timer = null;
   };
-  const fetchNow = (): Promise<void> => {
+  const fetchOnce = (): Promise<void> => {
     const repo = opts.repo.value;
     return repo ? repoFetch(repo, opts.fetch, deps) : Promise.resolve();
+  };
+  // A manual fetch pushes the next tick 30 s past itself.
+  const fetchNow = (): Promise<void> => {
+    if (timer !== null) schedule(FETCH_INTERVAL_MS);
+    return fetchOnce();
   };
   const schedule = (delay: number) => {
     stop();
     timer = setTimeout(() => {
-      void fetchNow();
+      void fetchOnce();
       schedule(FETCH_INTERVAL_MS);
     }, delay);
   };
@@ -165,6 +178,7 @@ export function useRepoFetchPoller(opts: {
       if (!repo) return;
       const e = entry(repo);
       e.remoteChecked = false;
+      e.gen++;
       if (visible.value) schedule(0);
     },
     { immediate: true },
