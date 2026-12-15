@@ -109,7 +109,7 @@ describe("workspaceTheme.css scope", () => {
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
-        if (statSync(p).isDirectory()) { walk(p); continue; }
+        if (statSync(p).isDirectory()) { if (name !== "__tests__") walk(p); continue; }
         if (!/\.(vue|ts|css|mjs)$/.test(name) || /\.test\.ts$/.test(name)) continue;
         if (readFileSync(p, "utf8").includes(sheet)) hits.push(relative(SRC, p));
       }
@@ -147,7 +147,7 @@ describe("workspaceTheme.css scope", () => {
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
-        if (statSync(p).isDirectory()) { walk(p); continue; }
+        if (statSync(p).isDirectory()) { if (name !== "__tests__") walk(p); continue; }
         if (!/\.(vue|ts|css|mjs)$/.test(name) || /\.test\.ts$/.test(name)) continue;
         if (readFileSync(p, "utf8").includes("integrationSteps.css")) hits.push(relative(SRC, p));
       }

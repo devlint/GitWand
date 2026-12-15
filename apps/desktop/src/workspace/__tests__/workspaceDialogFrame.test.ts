@@ -2,8 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { selectors, ruleBodies, splitSelectorList } from "./cssRules";
-import { PANE_HEAD, px } from "./workspaceEdgeRoom.test";
+import { PANE_HEAD, px, selectors, ruleBodies, splitSelectorList } from "./cssRules";
 
 const raw = readFileSync(resolve(__dirname, "../workspaceTheme.css"), "utf8");
 const START = "/*\n * Dialogs the workspace opens:";

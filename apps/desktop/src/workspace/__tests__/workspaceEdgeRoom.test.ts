@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { balancedParens, ruleBodies, splitSelectorList, strip } from "./cssRules";
+import { PANE_HEAD, balancedParens, px, ruleBodies, splitSelectorList, strip } from "./cssRules";
 
 const WS = resolve(__dirname, "..");
 const style = (file: string) => {
@@ -27,18 +27,6 @@ const terminal = strip(readFileSync(resolve(WS, "workspaceTerminal.css"), "utf8"
 
 const integrationSteps = strip(readFileSync(resolve(WS, "integrationSteps.css"), "utf8"));
 
-export const PANE_HEAD = "var(--space-3) var(--space-3) var(--space-3) var(--space-5)";
-/** A token's px value, read where it is defined: main.css for `--space-*`, workspaceTheme.css for `--ws-frame-gap`. */
-const mainCss = strip(readFileSync(resolve(WS, "../assets/main.css"), "utf8"));
-const token = (name: string) => {
-  const m = new RegExp(`${name}:\\s*(\\d+)px`).exec(name.startsWith("--ws-") ? theme : mainCss);
-  if (!m) throw new Error(`${name} not found`);
-  return Number(m[1]);
-};
-export const px = (v: string) => {
-  const m = /^var\((--[\w-]+)\)$/.exec(v);
-  return m ? token(m[1]) : parseFloat(v);
-};
 
 describe("workspace edge room", () => {
   it("this slice's controls keep 4 px from the panel edge; each pane head carries ws-pane-head and no scoped head rule", () => {

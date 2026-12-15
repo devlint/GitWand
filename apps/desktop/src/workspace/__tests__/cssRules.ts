@@ -1,4 +1,6 @@
 /** CSS-source helpers shared by the workspace stylesheet tests (jsdom resolves no cascade). */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 /** The source without its comments. */
 export const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -68,3 +70,21 @@ export function ruleBodies(source: string, selector: string): string {
 export function styleOf(sfc: string): string {
   return /<style scoped[^>]*>([\s\S]*?)<\/style>/.exec(sfc)?.[1] ?? "";
 }
+
+/** A pane head's padding (and, in the dialogs, a dialog header's): 6 px on three sides, 12 px on the left. */
+export const PANE_HEAD = "var(--space-3) var(--space-3) var(--space-3) var(--space-5)";
+
+const WS_DIR = resolve(__dirname, "..");
+const themeCss = strip(readFileSync(resolve(WS_DIR, "workspaceTheme.css"), "utf8"));
+const mainCss = strip(readFileSync(resolve(WS_DIR, "../assets/main.css"), "utf8"));
+/** A token's px value, read where it is defined: main.css for `--space-*`, workspaceTheme.css for `--ws-*`. */
+const token = (name: string) => {
+  const m = new RegExp(`${name}:\\s*(\\d+)px`).exec(name.startsWith("--ws-") ? themeCss : mainCss);
+  if (!m) throw new Error(`${name} not found`);
+  return Number(m[1]);
+};
+/** The px of a `var(--token)` or a plain `12px` value. */
+export const px = (v: string) => {
+  const m = /^var\((--[\w-]+)\)$/.exec(v);
+  return m ? token(m[1]) : parseFloat(v);
+};
