@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { RAIL_ACTIONS } from "../toolRail";
-import { __resetPaneViewsForTests, forgetPaneViewsExcept, isWindowView, paneView, setPaneView, togglePaneView } from "../usePaneView";
+import { __resetPaneViewsForTests, forgetPaneViewsExcept, isWindowView, paneView, setPaneView } from "../usePaneView";
 
 beforeEach(() => __resetPaneViewsForTests());
 
@@ -15,13 +15,6 @@ describe("usePaneView", () => {
     setPaneView("/a", null);
     expect(paneView("/a")).toBeNull();
   });
-  it("toggle: the shown view's button closes, another view's replaces", () => {
-    expect(togglePaneView("/a", "tree")).toBe("tree");
-    expect(togglePaneView("/a", "pr")).toBe("pr");
-    expect(paneView("/a")).toBe("pr");
-    expect(togglePaneView("/a", "pr")).toBeNull();
-    expect(paneView("/a")).toBeNull();
-  });
   it("forget drops tasks not listed", () => {
     setPaneView("/a", "tree");
     setPaneView("/b", "pr");
@@ -30,16 +23,11 @@ describe("usePaneView", () => {
     expect(paneView("/b")).toBeNull();
   });
   it("a window view replaces a view, and a view replaces a window", () => {
-    togglePaneView("/a", "tree");
-    expect(togglePaneView("/a", "stash")).toBe("stash");
+    setPaneView("/a", "tree");
+    setPaneView("/a", "stash");
     expect(paneView("/a")).toBe("stash");
-    expect(togglePaneView("/a", "pr")).toBe("pr");
+    setPaneView("/a", "pr");
     expect(paneView("/a")).toBe("pr");
-  });
-  it("the shown window's toggle closes it", () => {
-    expect(togglePaneView("/a", "tags")).toBe("tags");
-    expect(togglePaneView("/a", "tags")).toBeNull();
-    expect(paneView("/a")).toBeNull();
   });
   it("isWindowView: the six rail actions only", () => {
     for (const a of RAIL_ACTIONS) expect(isWindowView(a)).toBe(true);

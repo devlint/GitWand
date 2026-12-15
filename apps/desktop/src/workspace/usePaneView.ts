@@ -26,13 +26,6 @@ export function setPaneView(path: string, view: PaneView | null): void {
   else views.set(path, view);
 }
 
-/** The shown view's button closes the pane; another view's replaces it. Returns the new view. */
-export function togglePaneView(path: string, view: PaneView): PaneView | null {
-  const next = paneView(path) === view ? null : view;
-  setPaneView(path, next);
-  return next;
-}
-
 /** A path that left the task list takes its pane state with it. */
 export function forgetPaneViewsExcept(paths: readonly string[]): void {
   const keep = new Set(paths);

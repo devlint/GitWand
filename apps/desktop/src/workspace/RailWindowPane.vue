@@ -2,9 +2,9 @@
 /**
  * RailWindowPane — the split pane's frame for a rail window (v4, slice 7b):
  * the shared pane head (the rail's icon, the window's v3 title, ✕) and the
- * v3 window inline below it. The window is a `BaseModal` (or `FolderPicker`
- * through `CreateIssueModal`) that sees "embedded" and draws inline, with no
- * dialog semantics; a dialog it opens itself is a real modal again.
+ * v3 window inline below it. The window is a `BaseModal` that sees
+ * "embedded" and draws inline, with no dialog semantics; a dialog it opens
+ * itself is a real modal again.
  * The section is not focusable and has no key handler: Esc does nothing here.
  */
 import { provide } from "vue";
