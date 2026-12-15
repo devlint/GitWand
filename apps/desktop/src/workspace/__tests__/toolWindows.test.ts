@@ -126,6 +126,17 @@ describe("createToolWindows", () => {
     expect(deps.closed).toHaveBeenCalledTimes(2);
   });
 
+  it("worktreeCreated without open keeps the window", () => {
+    const deps = fakeDeps();
+    const w = createToolWindows(deps);
+    w.show("worktrees", A, "pane");
+    const opened = w.open.value;
+    w.handlers.worktreeCreated({ open: false, cwd: B.path } as unknown as WorktreeCreatedEvent);
+    expect(w.open.value).toEqual(opened);
+    expect(deps.closed).not.toHaveBeenCalled();
+    expect(deps.afterCreated).toHaveBeenCalledTimes(1);
+  });
+
   it("the window keeps the cwd it opened with when the selection changes", async () => {
     const w = createToolWindows(fakeDeps());
     const selection = ref<Task>(A);
