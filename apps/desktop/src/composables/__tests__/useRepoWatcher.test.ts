@@ -7,6 +7,7 @@ vi.mock("../../utils/backend", () => ({
   watchRepoStop: (...args: unknown[]) => stopMock(...args),
 }));
 
+import { watch } from "vue";
 import { useRepoWatcher } from "../useRepoWatcher";
 
 /** Capture the onChange callback handed to watchRepoStart so tests can fire events. */
@@ -29,6 +30,37 @@ describe("useRepoWatcher", () => {
     await vi.waitFor(() => expect(startMock).toHaveBeenCalledTimes(1));
     expect(startMock.mock.calls[0][0]).toBe("/tmp/repo");
     await vi.waitFor(() => expect(w.healthy.value).toBe(true));
+  });
+
+  it("restarting is true from setFolderPath until the start settles", async () => {
+    const w = useRepoWatcher();
+    expect(w.restarting.value).toBe(false);
+    const seen: boolean[] = [];
+    watch(w.restarting, (now) => { if (!now) seen.push(w.healthy.value); }, { flush: "sync" });
+    w.setFolderPath("/a");
+    expect(w.restarting.value).toBe(true);
+    await vi.waitFor(() => expect(w.restarting.value).toBe(false));
+    expect(w.healthy.value).toBe(true);
+    expect(seen).toEqual([true]);
+  });
+
+  it("restarting ends when the start fails", async () => {
+    startMock.mockRejectedValueOnce(new Error("no watcher"));
+    const w = useRepoWatcher();
+    w.setFolderPath("/a");
+    expect(w.restarting.value).toBe(true);
+    await vi.waitFor(() => expect(w.restarting.value).toBe(false));
+    expect(w.healthy.value).toBe(false);
+  });
+
+  it("restarting stays false for the same folder and for null", async () => {
+    const w = useRepoWatcher();
+    w.setFolderPath("/a");
+    await vi.waitFor(() => expect(w.restarting.value).toBe(false));
+    w.setFolderPath("/a");
+    expect(w.restarting.value).toBe(false);
+    w.setFolderPath(null);
+    expect(w.restarting.value).toBe(false);
   });
 
   it("routes an event only to handlers whose kinds intersect", async () => {

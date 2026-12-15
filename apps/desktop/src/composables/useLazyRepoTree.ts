@@ -31,6 +31,8 @@ export type ListDirFn = (dir: string, includeIgnored: boolean) => Promise<RepoDi
 /** The slice of `useRepoWatcher()` this model needs. */
 export interface TreeWatcher {
   on: (kinds: RepoChangeKind[], handler: (ev: RepoChangeEvent) => void) => () => void;
+  /** True while the watch restarts: whoever ends the restart owes the catch-up read. */
+  restarting?: Readonly<Ref<boolean>>;
 }
 
 export interface FileStatusInfo {

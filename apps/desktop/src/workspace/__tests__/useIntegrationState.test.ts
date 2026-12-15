@@ -22,8 +22,10 @@ function standing(over: Partial<RefStanding> = {}): RefStanding {
 }
 
 function fakeWatcher() {
+  const restarting = ref(false);
   const regs: Array<{ kinds: RepoChangeKind[]; handler: () => void }> = [];
   const watcher: TreeWatcher = {
+    restarting,
     on(kinds, handler) {
       const reg = { kinds, handler: () => handler({ kinds, paths: [], truncated: false }) };
       regs.push(reg);
@@ -32,6 +34,7 @@ function fakeWatcher() {
   };
   return {
     watcher,
+    restarting,
     emit(kind: RepoChangeKind) {
       for (const r of [...regs]) if (r.kinds.includes(kind)) r.handler();
     },
@@ -272,6 +275,34 @@ describe("useIntegrationState", () => {
     await settle();
     expect(t.readers.status.mock.calls.length).toBeGreaterThan(reads);
     expect(t.loadChanges.mock.calls.length).toBeGreaterThan(changes);
+  });
+
+  it("showing again while the watch restarts reads once", async () => {
+    const t = setup();
+    await settle();
+    const round = t.readers.standing.mock.calls.length; // standings of one snapshot
+    t.active.value = false;
+    await nextTick();
+    t.w.restarting.value = true;
+    const before = {
+      changes: t.loadChanges.mock.calls.length,
+      status: t.readers.status.mock.calls.length,
+      repoState: t.readers.repoState.mock.calls.length,
+      standing: t.readers.standing.mock.calls.length,
+    };
+    t.active.value = true;
+    await settle();
+    expect(t.loadChanges.mock.calls.length).toBe(before.changes);
+    expect(t.readers.status.mock.calls.length).toBe(before.status);
+    expect(t.readers.repoState.mock.calls.length).toBe(before.repoState);
+    expect(t.readers.standing.mock.calls.length).toBe(before.standing);
+    t.w.restarting.value = false;
+    t.state.catchUp();
+    await settle();
+    expect(t.loadChanges.mock.calls.length).toBe(before.changes + 1);
+    expect(t.readers.status.mock.calls.length).toBe(before.status + 1);
+    expect(t.readers.repoState.mock.calls.length).toBe(before.repoState + 1);
+    expect(t.readers.standing.mock.calls.length).toBe(before.standing + round);
   });
 });
 

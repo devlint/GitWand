@@ -1037,13 +1037,14 @@ watch(
 );
 
 // A restarted watch (mode or task changed) misses what happened before it was
-// up: once it is, the Files or Integration mode on screen reads everything again.
-// Always, even right after the Files mode was entered: a write between the
-// git snapshot of that load and the watch going healthy is seen by neither.
+// up: once the restart has settled, success or failure, the Files or
+// Integration mode on screen reads everything again, once. Not on activation
+// (useGatedWatcher defers to this) and not on `healthy`: a write between the
+// first snapshot and the watch going up is still seen by this read.
 // A load already in flight absorbs the request (useWatchedLoad runs exactly
 // one more after it), so this never runs two at once.
-watch(repoWatcher.healthy, (up) => {
-  if (!up || selectedPath.value === null) return;
+watch(repoWatcher.restarting, (now, before) => {
+  if (!before || now || selectedPath.value === null) return;
   if (selectedMode.value === "files") filesModes.get(selectedPath.value)?.catchUp();
   else if (selectedMode.value === "integration") integrationModes.get(selectedPath.value)?.catchUp();
 });

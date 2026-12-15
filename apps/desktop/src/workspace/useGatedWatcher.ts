@@ -11,7 +11,8 @@
  * change): handlers are moved to the new one. When `active` turns true again,
  * every handler gets one `truncated` event for its kinds, so whatever it
  * keeps (list, status, tree, open tabs) is read again — events from this
- * task's folder were never seen while it was hidden.
+ * task's folder were never seen while it was hidden. Unless the source is
+ * restarting its watch: then the end of the restart owes that one read.
  */
 import { onScopeDispose, getCurrentScope, watch, type Ref } from "vue";
 import type { TreeWatcher } from "../composables/useLazyRepoTree";
@@ -50,7 +51,8 @@ export function useGatedWatcher(
     }
   }
   const stopActive = watch(active, (now, before) => {
-    if (now && !before) catchUp();
+    // While the source restarts, the catch-up is owed to whoever ends the restart.
+    if (now && !before && !source.value?.restarting?.value) catchUp();
   });
 
   if (getCurrentScope()) {

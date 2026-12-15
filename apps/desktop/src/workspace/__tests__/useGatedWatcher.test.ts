@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { effectScope, nextTick, ref } from "vue";
+import { effectScope, nextTick, ref, shallowRef } from "vue";
 import { useGatedWatcher } from "../useGatedWatcher";
 import type { RepoChangeEvent } from "../../utils/backend";
 import type { RepoChangeKind } from "../../composables/useRepoWatcher";
@@ -104,5 +104,36 @@ describe("useGatedWatcher", () => {
     expect(err).toHaveBeenCalled();
     err.mockRestore();
     scope.stop();
+  });
+
+  it("no catch-up on activation while the source is restarting", async () => {
+    const src = fakeWatcher();
+    const restarting = ref(true);
+    const active = ref(false);
+    const scope = effectScope();
+    const gated = scope.run(() => useGatedWatcher(shallowRef({ ...src.watcher, restarting }), active))!;
+    const handler = vi.fn();
+    gated.on(["head"], handler);
+    active.value = true;
+    await nextTick();
+    expect(handler).not.toHaveBeenCalled();
+    gated.catchUp();
+    expect(handler).toHaveBeenCalledTimes(1);
+    scope.stop();
+  });
+
+  it("catch-up on activation when the source is not restarting", async () => {
+    for (const restarting of [undefined, ref(false)]) {
+      const src = fakeWatcher();
+      const active = ref(false);
+      const scope = effectScope();
+      const gated = scope.run(() => useGatedWatcher(shallowRef({ ...src.watcher, restarting }), active))!;
+      const handler = vi.fn();
+      gated.on(["head"], handler);
+      active.value = true;
+      await nextTick();
+      expect(handler).toHaveBeenCalledTimes(1);
+      scope.stop();
+    }
   });
 });
