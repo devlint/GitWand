@@ -246,7 +246,8 @@ function shellDialogOpen(): boolean {
     showPalette.value ||
     // A window in the pane is not a dialog: the palette and the new issue open beside it.
     toolWindows.open.value?.where === "modal" ||
-    createIssue.isOpen.value
+    // The issue form in a task's pane is not a dialog either.
+    (createIssue.isOpen.value && issueHost.value === null)
   );
 }
 /**
@@ -333,6 +334,8 @@ watch(titlesByPath, (_titles, beforeTitles) => {
   const paths = taskPaths.value;
   forgetTaskModesExcept(paths);
   forgetPaneViewsExcept(paths);
+  // The task holding the issue form is gone: its draft shows as a modal.
+  if (issueHost.value !== null && !paths.includes(issueHost.value)) issueHost.value = null;
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
   for (const [path, title] of beforeTitles ?? []) {
@@ -1400,6 +1403,48 @@ const createIssue = useCreateIssue({
     pushNotice({ text: tw("notice.issueCreated", issue.number), link: { label: tw("notice.open"), url: issue.url } }),
 });
 provide(CREATE_ISSUE_KEY, createIssue);
+/** The task whose pane holds the issue form opened from the rail; null: the form, when open, is a modal. */
+const issueHost = ref<string | null>(null);
+/** The selected task's pane shows the issue form. */
+const issueInPane = computed(
+  () => paneViewShown.value === "issue" && createIssue.isOpen.value && issueHost.value !== null && issueHost.value === panePath.value,
+);
+const paneIssue = ref<{ cancel(): Promise<void> } | null>(null);
+
+function openIssueFromRail(path: string): void {
+  const room = treeWidth.widthFor(splitWidth.value) > 0;
+  if (paneView(path) === "issue") return closeIssueView(path); // the tile again: as ✕
+  if (createIssue.isOpen.value) {
+    // One form at a time. This task's draft, hidden by another view, comes back;
+    // a form open elsewhere (another task's pane, a modal) is left as it is.
+    if (issueHost.value !== path) return;
+    if (room) setPaneView(path, "issue");
+    else issueHost.value = null; // no room: the draft as a modal
+    return;
+  }
+  if (!createIssue.available.value) return;
+  if (!room) return void createIssue.open(); // no room: the modal, as before
+  issueHost.value = path;
+  setPaneView(path, "issue");
+  void createIssue.open();
+}
+/** ✕ or the tile: the form's own Cancel (asks before dropping a draft); its close clears the view. */
+function closeIssueView(path: string): void {
+  if (issueInPane.value && paneIssue.value) return void paneIssue.value.cancel();
+  // Open for the task but not on screen (no room): the draft moves to the modal, nothing is lost.
+  if (issueHost.value === path) issueHost.value = null;
+  void closeView(path, "issue");
+}
+// The form closed (Cancel, created): its view goes, and the focus goes back to the tile if it was in the pane.
+watch(
+  () => createIssue.isOpen.value,
+  (open) => {
+    if (open || issueHost.value === null) return;
+    const path = issueHost.value;
+    issueHost.value = null;
+    void closeView(path, "issue");
+  },
+);
 // Asked again only when the repository or the worktree's readability changes:
 // switching between two tasks of one repository keeps the answer (no flicker).
 watch(
@@ -1507,13 +1552,7 @@ const toolWindows = createToolWindows({
     if (w.where === "pane") void closeView(w.cwd, w.action);
   },
 });
-/** The issue form, from the rail (Task 11 moves it into the pane): the modal, as before. */
-function openIssueFromRail(_path: string): void {
-  if (createIssue.available.value) void createIssue.open();
-}
-/** The issue form shown in the pane (Task 11). */
-const issueInPane = computed(() => false);
-/** The rail window the selected task's pane shows, once its instance is up (the issue form: Task 11). */
+/** The rail window the selected task's pane shows, once its instance is up (the issue form: `issueInPane`). */
 const railWindowView = computed<RailAction | null>(() => {
   const path = panePath.value;
   const v = paneViewShown.value;
@@ -1549,7 +1588,7 @@ function onRail(action: RailAction): void {
   const task = selected.value;
   if (!task || task.error !== null) return;
   if (action === "release-notes" && !aiAvailable.value) return;
-  if (action === "issue") return void openIssueFromRail(task.path); // Task 11
+  if (action === "issue") return openIssueFromRail(task.path);
   // The shown window's tile closes it, as ✕ does.
   if (paneView(task.path) === action) return closeRailWindow(task.path, action);
   // No room beside the task's minimum: the modal, with the workspace frame (spec: never nothing).
@@ -1559,7 +1598,7 @@ function onRail(action: RailAction): void {
 }
 /** ✕ in the pane, or the tile again. */
 function closeRailWindow(path: string, action: RailAction): void {
-  if (action === "issue") return void closeView(path, action); // Task 11: the form's own Cancel
+  if (action === "issue") return closeIssueView(path);
   const w = toolWindows.open.value;
   if (w?.where === "pane" && w.cwd === path && w.action === action) toolWindows.close(); // `closed` clears the view
   else void closeView(path, action); // open for the task but not on screen (no room)
@@ -2122,7 +2161,8 @@ async function backToClassic() {
         :title="railLabel(paneViewShown as RailAction)"
         @close="closeRailWindow(panePath, paneViewShown as RailAction)"
       >
-        <ToolWindows where="pane" :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
+        <CreateIssueModal v-if="issueInPane" ref="paneIssue" />
+        <ToolWindows v-else where="pane" :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
       </RailWindowPane>
     </template>
     <ToolRail
@@ -2136,7 +2176,7 @@ async function backToClassic() {
     />
 
     <ToolWindows where="modal" :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
-    <CreateIssueModal v-if="createIssue.isOpen.value" />
+    <CreateIssueModal v-if="createIssue.isOpen.value && issueHost === null" />
     <SearchPalette
       v-if="showPalette"
       :branches="[]"

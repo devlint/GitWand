@@ -67,6 +67,8 @@ async function onCancel() {
   }
   form.close();
 }
+/** The same Cancel as the form's own (asks before dropping a draft): a host that draws its own ✕ (the workspace's pane) calls it. */
+defineExpose({ cancel: onCancel });
 
 function onKeydown(e: KeyboardEvent) {
   if (!(e.metaKey || e.ctrlKey)) return;

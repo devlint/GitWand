@@ -14,11 +14,43 @@ const fake = vi.hoisted(() => ({
   /** Every window stand-in mounted, with the folder it was given. */
   mounts: [] as { action: string; cwd: string }[],
   treeMounts: [] as string[],
+  /** The shell's issue form (the real `useCreateIssue`, recorded as the shell makes it). */
+  form: null as null | import("../../composables/useCreateIssue").CreateIssueApi,
+  /** Every `cancel` the issue form's stand-in exposed. */
+  cancels: [] as import("vitest").Mock[],
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) =>
-  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>()),
+  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
+    // New issue is offered: `gh` answers that issues are on, with no target to load pickers for.
+    ghIssueAvailable: vi.fn(async () => true),
+    ghIssueTargets: vi.fn(async () => ({ targets: [], defaultRepo: null })),
+  }),
 );
+// The real composable, its instance recorded.
+vi.mock("../../composables/useCreateIssue", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../composables/useCreateIssue")>();
+  return { ...real, useCreateIssue: (deps: Parameters<typeof real.useCreateIssue>[0]) => (fake.form = real.useCreateIssue(deps)) };
+});
+// The issue form's stand-in: a real BaseModal titled "New issue", the shell's form, and a `cancel` that closes it.
+vi.mock("../../components/CreateIssueModal.vue", async () => {
+  const { defineComponent, h, inject } = await import("vue");
+  const BaseModal = (await import("../../components/BaseModal.vue")).default;
+  const { CREATE_ISSUE_KEY } = await import("../../composables/useCreateIssue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      setup(_, { expose }) {
+        const form = inject(CREATE_ISSUE_KEY)!;
+        const cancel = vi.fn(async () => form.close());
+        fake.cancels.push(cancel);
+        expose({ cancel });
+        return () =>
+          h(BaseModal, { title: "New issue", onClose: () => void cancel() }, { default: () => h("input", { class: "issue-title" }) });
+      },
+    }),
+  };
+});
 vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
 vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
 vi.mock("../workspaceMenu", async (importOriginal) =>
@@ -106,15 +138,20 @@ import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { __resetPaneViewsForTests, paneView, setPaneView } from "../usePaneView";
 import { resetTreePaneWidthForTests, TREE_TASK_MIN } from "../useTreePaneWidth";
 import { IS_MAC } from "../../utils/platform";
+import { ghIssueAvailable, ghIssueTargets } from "../../utils/backend";
 
 useShellHarness();
 let centre = 1200;
 beforeEach(() => {
   fake.mounts = [];
   fake.treeMounts = [];
+  fake.form = null;
+  fake.cancels = [];
   __resetPaneViewsForTests();
   resetTreePaneWidthForTests();
   centre = 1200;
+  vi.mocked(ghIssueAvailable).mockImplementation(async () => true);
+  vi.mocked(ghIssueTargets).mockImplementation(async () => ({ targets: [], defaultRepo: null }));
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
     return this.classList.contains("ws-centre") ? centre : 320;
   });
@@ -403,5 +440,130 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
     await runFromPalette();
     expect(paneView(X)).toBeNull();
     expect(win()).toBeNull();
+  });
+
+  describe("New issue in the pane", () => {
+    const cancelCalls = () => fake.cancels.reduce((n, c) => n + c.mock.calls.length, 0);
+    const issueOverlay = () => document.querySelector<HTMLElement>(".base-modal-overlay.ws-modal");
+    async function openIssue() {
+      tile("issue").click();
+      await settle();
+      await vi.waitFor(() => expect(win("issue")?.querySelector(".base-modal-inline") ?? null).not.toBeNull(), { timeout: 3000 });
+    }
+    async function selectXWithIssues() {
+      await selectX();
+      await vi.waitFor(() => expect(tile("issue")).not.toBeNull(), { timeout: 3000 });
+    }
+
+    it("the issue tile opens the form in the pane", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      expect(paneView(X)).toBe("issue");
+      expect(win("issue")!.querySelector(".base-modal-inline .issue-title")).not.toBeNull();
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(tile("issue").getAttribute("aria-pressed")).toBe("true");
+      expect(fake.form!.isOpen.value).toBe(true);
+    });
+
+    it("✕ and the tile run the form's own cancel", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      win("issue")!.querySelector<HTMLInputElement>(".issue-title")!.focus();
+      win("issue")!.querySelector<HTMLButtonElement>(".ws-rail-window__close")!.click();
+      await settle();
+      expect(cancelCalls()).toBe(1);
+      expect(fake.form!.isOpen.value).toBe(false);
+      expect(paneView(X)).toBeNull();
+      expect(win()).toBeNull();
+      expect(document.activeElement).toBe(tile("issue"));
+
+      await openIssue();
+      tile("issue").focus();
+      tile("issue").click();
+      await settle();
+      expect(cancelCalls()).toBe(2);
+      expect(fake.form!.isOpen.value).toBe(false);
+      expect(paneView(X)).toBeNull();
+      expect(win()).toBeNull();
+      expect(document.activeElement).toBe(tile("issue"));
+    });
+
+    it("a form created (closed by the composable) closes its view", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      win("issue")!.querySelector<HTMLInputElement>(".issue-title")!.focus();
+      fake.form!.close();
+      await settle();
+      expect(paneView(X)).toBeNull();
+      expect(win()).toBeNull();
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(document.activeElement).toBe(tile("issue"));
+    });
+
+    it("the tree over the form hides it; the tile brings the draft back", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      tile("tree").click();
+      await settle();
+      await vi.waitFor(() => expect(container.querySelector(".tp-stub")).not.toBeNull(), { timeout: 5000 });
+      expect(win()).toBeNull();
+      expect(fake.form!.isOpen.value).toBe(true);
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(tile("issue").getAttribute("aria-pressed")).toBe("false");
+      const open = vi.spyOn(fake.form!, "open");
+      await openIssue();
+      expect(paneView(X)).toBe("issue");
+      expect(fake.form!.isOpen.value).toBe(true);
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(open).not.toHaveBeenCalled();
+    });
+
+    it("no room: the form opens as a modal", async () => {
+      centre = TREE_TASK_MIN + 4;
+      await selectXWithIssues();
+      tile("issue").click();
+      await settle();
+      await vi.waitFor(() => expect(issueOverlay()).not.toBeNull(), { timeout: 5000 });
+      const overlay = issueOverlay()!;
+      expect(overlay.parentElement).toBe(document.body);
+      expect(overlay.querySelector('[aria-modal="true"]')).not.toBeNull();
+      expect(overlay.textContent).toContain("New issue");
+      expect(win()).toBeNull();
+      expect(paneView(X)).toBeNull();
+    });
+
+    it("a form from another surface stays a modal", async () => {
+      await selectXWithIssues();
+      void fake.form!.open(); // as a PR review or a diff selection does
+      await settle();
+      await vi.waitFor(() => expect(issueOverlay()).not.toBeNull(), { timeout: 5000 });
+      expect(issueOverlay()!.parentElement).toBe(document.body);
+      expect(issueOverlay()!.textContent).toContain("New issue");
+      expect(paneView(X)).toBeNull();
+      expect(win()).toBeNull();
+    });
+
+    it("the host task gone: the draft becomes a modal", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      // The worktree is removed from outside: the task leaves the list.
+      world.listings["/r1"] = [world.listings["/r1"][0]];
+      world.registry = world.registry.filter((t) => t.path !== X);
+      await useTasks().refreshAll();
+      await settle();
+      expect(useTasks().selected.value?.path).not.toBe(X);
+      await vi.waitFor(() => expect(issueOverlay()).not.toBeNull(), { timeout: 5000 });
+      expect(issueOverlay()!.textContent).toContain("New issue");
+      expect(fake.form!.isOpen.value).toBe(true);
+      expect(win()).toBeNull();
+    });
+
+    it("the issue form in the pane does not block the palette", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      key(paletteKey());
+      await settle();
+      await vi.waitFor(() => expect(document.querySelector(".palette-input")).not.toBeNull(), { timeout: 3000 });
+    });
   });
 });
