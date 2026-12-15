@@ -160,3 +160,40 @@ describe("FolderPicker is modal", () => {
     expect(document.querySelector('[aria-modal="true"], dialog[open]')).toBe(dialog);
   });
 });
+
+describe("FolderPicker, classic DOM", () => {
+  it("overlay and panel classes are exactly today's", async () => {
+    mount();
+    await flush();
+    const overlay = container.querySelector<HTMLElement>(".folder-picker-overlay")!;
+    expect(overlay.className).toBe("folder-picker-overlay");
+    const panel = container.querySelector<HTMLElement>(".folder-picker")!;
+    expect(panel.className).toBe("folder-picker");
+    expect(panel.getAttribute("role")).toBe("dialog");
+    expect(panel.getAttribute("aria-modal")).toBe("true");
+  });
+
+  it("Esc on window emits cancel", async () => {
+    const onCancel = vi.fn();
+    mount({ onCancel });
+    await flush();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("a backdrop click emits cancel", async () => {
+    const onCancel = vi.fn();
+    mount({ onCancel });
+    await flush();
+    container.querySelector<HTMLElement>(".folder-picker")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onCancel).not.toHaveBeenCalled();
+    container.querySelector<HTMLElement>(".folder-picker-overlay")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("no ws-modal", async () => {
+    mount();
+    await flush();
+    expect(document.body.querySelector(".ws-modal")).toBeNull();
+  });
+});
