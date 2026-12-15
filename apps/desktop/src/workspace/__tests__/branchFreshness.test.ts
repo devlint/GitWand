@@ -62,6 +62,13 @@ describe("remoteChip", () => {
     });
     expect(remoteChip(status({ behind: 1 }), OK)).toMatchObject({ kind: "counts", ahead: 0, behind: 1 });
   });
+  it("is up-to-date for an untracked branch at 0/0", () => {
+    const s = status({ remote: null, remoteBranchExists: true });
+    expect(remoteChip(s, OK)).toEqual({ kind: "up-to-date", stale: false, lastOk: 1000 });
+  });
+  it("counts both sides when diverged", () => {
+    expect(remoteChip(status({ ahead: 1, behind: 2 }), OK)).toMatchObject({ kind: "counts", ahead: 1, behind: 2 });
+  });
   it("triangular counts use aheadPush with behind 0", () => {
     const s = status({ pushRemote: "fork", aheadPush: 2, ahead: 9, behind: 7 });
     expect(remoteChip(s, OK)).toEqual({ kind: "counts", ahead: 2, behind: 0, stale: false, lastOk: 1000 });
@@ -87,6 +94,15 @@ describe("targetChip", () => {
     expect(targetChip({ ref: "task", ahead: 0, behind: 2 }, "task")).toBeNull();
     expect(targetChip({ ref: "origin/task", ahead: 0, behind: 2 }, "task")).toBeNull();
   });
+  it("is null for any single-segment remote's copy of the branch", () => {
+    expect(targetChip({ ref: "upstream/feat", ahead: 0, behind: 2 }, "feat")).toBeNull();
+  });
+  it("keeps a local branch that only looks like a remote copy, when the remotes are known", () => {
+    const t = { ref: "foo/feat", ahead: 0, behind: 2 };
+    expect(targetChip(t, "feat", ["origin", "upstream"])).toEqual({ ref: "foo/feat", behind: 2 });
+    expect(targetChip(t, "feat", ["foo"])).toBeNull();
+    expect(targetChip({ ref: "a/b/feat", ahead: 0, behind: 2 }, "feat")).toEqual({ ref: "a/b/feat", behind: 2 });
+  });
   it("gives ref and behind otherwise", () => {
     expect(targetChip({ ref: "origin/main", ahead: 1, behind: 4 }, "task")).toEqual({ ref: "origin/main", behind: 4 });
     expect(targetChip({ ref: "main", ahead: 0, behind: 1 }, null)).toEqual({ ref: "main", behind: 1 });
@@ -98,6 +114,10 @@ describe("pullOffer", () => {
     expect(pullOffer(null)).toBeNull();
     expect(pullOffer(status())).toBeNull();
     expect(pullOffer(unpublished())).toBeNull();
+  });
+  it("is null for an untracked branch and for a triangular one", () => {
+    expect(pullOffer(status({ remote: null, remoteBranchExists: true, behind: 2 }))).toBeNull();
+    expect(pullOffer(status({ pushRemote: "fork", behind: 3 }))).toBeNull();
   });
   it("is ff when behind only, rebase when diverged", () => {
     expect(pullOffer(status({ behind: 2 }))).toEqual({ kind: "ff" });
@@ -126,6 +146,9 @@ describe("pullRefusal", () => {
   });
   it("ff with an unknown agent is allowed", () => {
     expect(pullRefusal({ ...base, offer: { kind: "ff" }, agent: "unknown" })).toBeNull();
+  });
+  it("no offer refuses nothing", () => {
+    expect(pullRefusal({ ...base, offer: null, agent: "working", dirty: true })).toBeNull();
   });
   it("rebase is exactly updateRefusal", () => {
     for (const agent of ["working", "unknown", null] as const) {

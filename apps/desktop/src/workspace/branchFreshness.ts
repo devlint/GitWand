@@ -57,10 +57,27 @@ export function remoteChip(status: GitStatus | null, meta: FetchMeta): RemoteChi
   }
 }
 
-/** The target chip: only when the target moved on. Not for the branch's own ref (its upstream). */
-export function targetChip(t: TargetStanding | null, branch: string | null): { ref: string; behind: number } | null {
+/**
+ * The target chip: only when the target moved on, and not for the branch's own ref (its
+ * upstream, `<remote>/<branch>`). A ref ending in `/<branch>` is the branch's own when its
+ * prefix is a single path segment. A local branch `foo/feat` looks the same as remote `foo`
+ * and would be hidden by mistake: a caller that knows the remote names passes `remotes`, and
+ * then only those prefixes count.
+ */
+export function targetChip(
+  t: TargetStanding | null,
+  branch: string | null,
+  remotes?: readonly string[],
+): { ref: string; behind: number } | null {
   if (!t || t.behind <= 0) return null;
-  if (branch !== null && (t.ref === branch || t.ref === `origin/${branch}`)) return null;
+  if (branch !== null) {
+    if (t.ref === branch) return null;
+    const suffix = `/${branch}`;
+    if (t.ref.endsWith(suffix)) {
+      const remote = t.ref.slice(0, -suffix.length);
+      if (remote !== "" && !remote.includes("/") && (!remotes || remotes.includes(remote))) return null;
+    }
+  }
   return { ref: t.ref, behind: t.behind };
 }
 
@@ -92,6 +109,8 @@ export function pullRefusal(i: {
   dirty: boolean;
   anyway: boolean;
 }): Refusal | null {
-  if (i.offer?.kind === "ff") return i.agent === "working" ? { kind: "agent-working" } : null;
+  // Nothing to pull: nothing to refuse.
+  if (i.offer === null) return null;
+  if (i.offer.kind === "ff") return i.agent === "working" ? { kind: "agent-working" } : null;
   return updateRefusal({ state: i.state, detached: i.detached, agent: i.agent, dirty: i.dirty, anyway: i.anyway });
 }
