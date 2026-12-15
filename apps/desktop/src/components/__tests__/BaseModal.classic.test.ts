@@ -8,15 +8,23 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { createApp, h, type App } from "vue";
 import BaseModal from "../BaseModal.vue";
 
-let app: App | null = null;
+const apps: App[] = [];
+const extras: HTMLElement[] = [];
 let container: HTMLElement;
+
+/** Unmount every app mounted so far and remove every element a case added. */
+function cleanup() {
+  while (apps.length) apps.pop()!.unmount();
+  while (extras.length) extras.pop()!.remove();
+}
 
 type Slots = Partial<Record<"default" | "footer" | "title-icon" | "header-actions" | "toolbar", boolean>>;
 
 function mount(props: Record<string, unknown> = {}, slots: Slots = { default: true }) {
   container = document.createElement("div");
   document.body.appendChild(container);
-  app = createApp({
+  extras.push(container);
+  const app = createApp({
     render() {
       const s: Record<string, () => unknown> = {};
       if (slots.default) s.default = () => [h("button", { class: "first-btn" }, "First"), h("button", { class: "last-btn" }, "Last")];
@@ -27,6 +35,7 @@ function mount(props: Record<string, unknown> = {}, slots: Slots = { default: tr
       return h(BaseModal, props, s);
     },
   });
+  apps.push(app);
   app.mount(container);
 }
 
@@ -34,11 +43,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const overlay = () => document.body.querySelector<HTMLElement>(".base-modal-overlay")!;
 const panel = () => document.body.querySelector<HTMLElement>(".base-modal")!;
 
-afterEach(() => {
-  app?.unmount();
-  app = null;
-  container?.remove();
-});
+afterEach(cleanup);
 
 describe("BaseModal, classic DOM", () => {
   it("teleports to body, outside the mount point", () => {
@@ -51,14 +56,12 @@ describe("BaseModal, classic DOM", () => {
     mount({ title: "T" });
     expect(overlay().className).toBe("base-modal-overlay base-modal-overlay--center");
     expect(panel().className).toBe("base-modal base-modal--md");
-    app?.unmount();
-    container.remove();
+    cleanup();
 
     mount({ title: "T", position: "top", size: "lg" });
     expect(overlay().className).toBe("base-modal-overlay base-modal-overlay--top");
     expect(panel().className).toBe("base-modal base-modal--lg");
-    app?.unmount();
-    container.remove();
+    cleanup();
 
     mount({ title: "T", size: "screen" });
     expect(panel().className).toBe("base-modal base-modal--screen");
@@ -72,8 +75,7 @@ describe("BaseModal, classic DOM", () => {
     expect(panel().getAttribute("aria-modal")).toBe("true");
     expect(panel().getAttribute("aria-label")).toBe("T");
     expect(panel().getAttribute("tabindex")).toBe("-1");
-    app?.unmount();
-    container.remove();
+    cleanup();
 
     mount({ title: "T", ariaLabel: "Other", role: "alertdialog" });
     expect(panel().getAttribute("role")).toBe("alertdialog");
@@ -102,8 +104,7 @@ describe("BaseModal, classic DOM", () => {
   it("hideHeader removes the header; hideClose removes only the close", () => {
     mount({ title: "T", hideHeader: true });
     expect(document.body.querySelector(".base-modal__header")).toBeNull();
-    app?.unmount();
-    container.remove();
+    cleanup();
 
     mount({ title: "T", hideClose: true });
     expect(document.body.querySelector(".base-modal__header")).not.toBeNull();
@@ -117,8 +118,7 @@ describe("BaseModal, classic DOM", () => {
     expect(document.body.querySelector("footer.base-modal__footer")).toBeNull();
     const body = document.body.querySelector(".base-modal__body")!;
     expect(body.className).toBe("base-modal__body");
-    app?.unmount();
-    container.remove();
+    cleanup();
 
     mount({ title: "T", bodyFlush: true, scrollOwn: true }, { default: true, toolbar: true, footer: true });
     expect(document.body.querySelector(".base-modal__toolbar")).not.toBeNull();
@@ -134,8 +134,7 @@ describe("BaseModal, classic DOM", () => {
     await tick();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(onClose).toHaveBeenCalledTimes(1);
-    app?.unmount();
-    container.remove();
+    cleanup();
 
     const onClose2 = vi.fn();
     mount({ title: "T", closable: false, onClose: onClose2 });
@@ -157,6 +156,7 @@ describe("BaseModal, classic DOM", () => {
   it("focus: panel on mount, restored on unmount; Tab wraps", async () => {
     const outside = document.createElement("button");
     document.body.appendChild(outside);
+    extras.push(outside);
     outside.focus();
     mount({ title: "T", hideHeader: true });
     await tick();
@@ -168,10 +168,8 @@ describe("BaseModal, classic DOM", () => {
     panel().dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(first);
 
-    app?.unmount();
-    app = null;
+    while (apps.length) apps.pop()!.unmount();
     expect(document.activeElement).toBe(outside);
-    outside.remove();
   });
 
   it("no workspace class anywhere", () => {
