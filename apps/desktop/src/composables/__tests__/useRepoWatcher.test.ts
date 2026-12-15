@@ -8,7 +8,7 @@ vi.mock("../../utils/backend", () => ({
 }));
 
 import { watch } from "vue";
-import { useRepoWatcher } from "../useRepoWatcher";
+import { RESTART_DEADLINE_MS, useRepoWatcher } from "../useRepoWatcher";
 
 /** Capture the onChange callback handed to watchRepoStart so tests can fire events. */
 let emit: (ev: { kinds: string[]; paths: string[]; truncated: boolean }) => void;
@@ -45,12 +45,32 @@ describe("useRepoWatcher", () => {
   });
 
   it("restarting ends when the start fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     startMock.mockRejectedValueOnce(new Error("no watcher"));
     const w = useRepoWatcher();
     w.setFolderPath("/a");
     expect(w.restarting.value).toBe(true);
     await vi.waitFor(() => expect(w.restarting.value).toBe(false));
     expect(w.healthy.value).toBe(false);
+    warn.mockRestore();
+  });
+
+  it("restarting ends after the deadline when the start never settles, for the current folder only", async () => {
+    vi.useFakeTimers();
+    try {
+      startMock.mockImplementation(() => new Promise(() => {}));
+      const w = useRepoWatcher();
+      w.setFolderPath("/a");
+      await vi.advanceTimersByTimeAsync(RESTART_DEADLINE_MS - 100);
+      w.setFolderPath("/b"); // a newer generation: /a's deadline must not clear it
+      await vi.advanceTimersByTimeAsync(200);
+      expect(w.restarting.value).toBe(true);
+      await vi.advanceTimersByTimeAsync(RESTART_DEADLINE_MS);
+      expect(w.restarting.value).toBe(false);
+      expect(w.healthy.value).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("restarting stays false for the same folder and for null", async () => {

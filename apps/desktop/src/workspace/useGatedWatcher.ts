@@ -14,7 +14,7 @@
  * task's folder were never seen while it was hidden. Unless the source is
  * restarting its watch: then the end of the restart owes that one read.
  */
-import { onScopeDispose, getCurrentScope, watch, type Ref } from "vue";
+import { computed, onScopeDispose, getCurrentScope, unref, watch, type Ref } from "vue";
 import type { TreeWatcher } from "../composables/useLazyRepoTree";
 import type { RepoChangeKind } from "../composables/useRepoWatcher";
 import type { RepoChangeEvent } from "../utils/backend";
@@ -30,6 +30,9 @@ export function useGatedWatcher(
   active: Readonly<Ref<boolean>>,
 ): TreeWatcher & { catchUp(): void } {
   const regs = new Set<Reg>();
+  // The source's flag, passed on: a gate built on this one defers to the same restart.
+  // `unref`: a deep ref around the source has already unwrapped it to a boolean.
+  const restarting = computed(() => unref(source.value?.restarting) ?? false);
 
   function subscribe(reg: Reg, w: TreeWatcher | null) {
     reg.off?.();
@@ -52,7 +55,7 @@ export function useGatedWatcher(
   }
   const stopActive = watch(active, (now, before) => {
     // While the source restarts, the catch-up is owed to whoever ends the restart.
-    if (now && !before && !source.value?.restarting?.value) catchUp();
+    if (now && !before && !restarting.value) catchUp();
   });
 
   if (getCurrentScope()) {
@@ -65,6 +68,7 @@ export function useGatedWatcher(
   }
 
   return {
+    restarting,
     /** Read everything again now (a new watch is up: events in between were missed). Only while active. */
     catchUp() {
       if (active.value) catchUp();

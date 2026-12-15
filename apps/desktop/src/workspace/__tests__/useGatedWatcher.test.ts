@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { effectScope, nextTick, ref, shallowRef } from "vue";
+import { effectScope, nextTick, ref, shallowRef, type Ref } from "vue";
 import { useGatedWatcher } from "../useGatedWatcher";
 import type { RepoChangeEvent } from "../../utils/backend";
 import type { RepoChangeKind } from "../../composables/useRepoWatcher";
@@ -31,7 +31,7 @@ describe("useGatedWatcher", () => {
     const src = fakeWatcher();
     const active = ref(true);
     const scope = effectScope();
-    const gated = scope.run(() => useGatedWatcher(ref(src.watcher), active))!;
+    const gated = scope.run(() => useGatedWatcher(shallowRef(src.watcher), active))!;
     const seen: RepoChangeEvent[] = [];
     gated.on(["worktree", "refs"], (ev) => seen.push(ev));
     src.emit("worktree", ["a.ts"]);
@@ -52,7 +52,7 @@ describe("useGatedWatcher", () => {
     const src = fakeWatcher();
     const active = ref(true);
     const scope = effectScope();
-    const gated = scope.run(() => useGatedWatcher(ref(src.watcher), active))!;
+    const gated = scope.run(() => useGatedWatcher(shallowRef(src.watcher), active))!;
     const seen: RepoChangeEvent[] = [];
     gated.on(["worktree", "refs"], (ev) => seen.push(ev));
     gated.catchUp();
@@ -65,7 +65,7 @@ describe("useGatedWatcher", () => {
   it("follows_the_source_and_lets_everything_go_on_dispose", async () => {
     const first = fakeWatcher();
     const second = fakeWatcher();
-    const source = ref<TreeWatcher | null>(null);
+    const source = shallowRef<TreeWatcher | null>(null);
     const scope = effectScope();
     const gated = scope.run(() => useGatedWatcher(source, ref(true)))!;
     const handler = vi.fn();
@@ -91,7 +91,7 @@ describe("useGatedWatcher", () => {
     const src = fakeWatcher();
     const active = ref(false);
     const scope = effectScope();
-    const gated = scope.run(() => useGatedWatcher(ref(src.watcher), active))!;
+    const gated = scope.run(() => useGatedWatcher(shallowRef(src.watcher), active))!;
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     gated.on(["worktree"], () => {
       throw new Error("boom");
@@ -135,5 +135,39 @@ describe("useGatedWatcher", () => {
       expect(handler).toHaveBeenCalledTimes(1);
       scope.stop();
     }
+  });
+
+  it("exposes the source's restarting, and an outer gate on it defers its activation catch-up", async () => {
+    const src = fakeWatcher();
+    const restarting = ref(true);
+    const scope = effectScope();
+    const inner = scope.run(() => useGatedWatcher(shallowRef({ ...src.watcher, restarting }), ref(true)))!;
+    expect(inner.restarting?.value).toBe(true);
+    const active = ref(false);
+    const outer = scope.run(() => useGatedWatcher(shallowRef(inner), active))!;
+    const handler = vi.fn();
+    outer.on(["head"], handler);
+    active.value = true;
+    await nextTick();
+    expect(handler).not.toHaveBeenCalled();
+    restarting.value = false;
+    expect(inner.restarting?.value).toBe(false);
+    outer.catchUp();
+    expect(handler).toHaveBeenCalledTimes(1);
+    scope.stop();
+  });
+
+  it("reads restarting through a deep ref that unwrapped it", async () => {
+    const src = fakeWatcher();
+    const active = ref(false);
+    const scope = effectScope();
+    // A deep ref unwraps the nested ref to a plain boolean.
+    const gated = scope.run(() => useGatedWatcher(ref({ ...src.watcher, restarting: ref(true) }) as unknown as Ref<TreeWatcher>, active))!;
+    const handler = vi.fn();
+    gated.on(["head"], handler);
+    active.value = true;
+    await nextTick();
+    expect(handler).not.toHaveBeenCalled();
+    scope.stop();
   });
 });

@@ -9,6 +9,13 @@
 import { getCurrentInstance, onUnmounted, ref, type Ref } from "vue";
 import { watchRepoStart, watchRepoStop, type RepoChangeEvent } from "../utils/backend";
 
+/**
+ * A start that neither resolves nor fails must not hold `restarting` (and the
+ * catch-up read owed to its end) for ever: a few seconds is longer than a
+ * healthy start, shorter than a user notices a stale view.
+ */
+export const RESTART_DEADLINE_MS = 5000;
+
 export type RepoChangeKind =
   | "head" | "index" | "refs" | "config" | "mergeState" | "stash" | "worktree";
 
@@ -41,6 +48,12 @@ export function useRepoWatcher(opts?: { onHealthChange?: (healthy: boolean) => v
   let _subscriptionId: number | null = null;
   /** Guards against a slow start() resolving after the folder already changed. */
   let _generation = 0;
+  let _deadline: ReturnType<typeof setTimeout> | null = null;
+
+  function clearDeadline() {
+    if (_deadline !== null) clearTimeout(_deadline);
+    _deadline = null;
+  }
 
   function setHealthy(value: boolean) {
     if (healthy.value === value) return;
@@ -74,12 +87,22 @@ export function useRepoWatcher(opts?: { onHealthChange?: (healthy: boolean) => v
     _folderPath = path;
     const generation = ++_generation;
     restarting.value = path !== null;
+    clearDeadline();
+    if (path !== null) {
+      _deadline = setTimeout(() => {
+        _deadline = null;
+        if (generation === _generation) restarting.value = false;
+      }, RESTART_DEADLINE_MS);
+    }
     void stop().then(async () => {
       try {
         await startWatch(path, generation);
       } finally {
         // A superseded generation leaves the flag to the newer one.
-        if (generation === _generation) restarting.value = false;
+        if (generation === _generation) {
+          clearDeadline();
+          restarting.value = false;
+        }
       }
     });
   }
@@ -149,7 +172,7 @@ export function useRepoWatcher(opts?: { onHealthChange?: (healthy: boolean) => v
   }
 
   if (getCurrentInstance()) {
-    onUnmounted(() => { void stop(); });
+    onUnmounted(() => { clearDeadline(); void stop(); });
   }
 
   return { healthy, restarting, setFolderPath, on };

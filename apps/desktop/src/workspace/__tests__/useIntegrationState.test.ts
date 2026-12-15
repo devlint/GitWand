@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ref, nextTick } from "vue";
+import { ref, nextTick, shallowRef } from "vue";
+import { useGatedWatcher } from "../useGatedWatcher";
 import { FAILED_RETRY_MS, predictionKey, useIntegrationState, type IntegrationReaders, type IntegrationSnapshot } from "../useIntegrationState";
 import { WATCH_DEBOUNCE_MS, type TreeWatcher } from "../../composables/useLazyRepoTree";
 import type { RepoChangeKind } from "../../composables/useRepoWatcher";
@@ -54,6 +55,8 @@ function setup(
     status?: () => Promise<GitStatus>;
     changes?: () => Promise<TaskChanges>;
     now?: () => number;
+    /** Hand the state the always-open pass-through IntegrationMode puts in front of the watcher. */
+    passThrough?: boolean;
   } = {},
 ) {
   const w = fakeWatcher();
@@ -66,7 +69,8 @@ function setup(
   const preview = vi.fn(async (_cwd: string, _oid: string) => ({ ok: true as const, files: 0, auto: 0, manual: 0, estimate: 0 }));
   const active = ref(true);
   const suspended = ref(false);
-  const state = useIntegrationState(ref("/repo/task"), w.watcher, { active, suspended }, { readers, loadChanges, preview, now: over.now });
+  const watcher = over.passThrough ? useGatedWatcher(shallowRef(w.watcher), ref(true)) : w.watcher;
+  const state = useIntegrationState(ref("/repo/task"), watcher, { active, suspended }, { readers, loadChanges, preview, now: over.now });
   return { w, readers, loadChanges, preview, active, suspended, state };
 }
 
@@ -277,8 +281,8 @@ describe("useIntegrationState", () => {
     expect(t.loadChanges.mock.calls.length).toBeGreaterThan(changes);
   });
 
-  it("showing again while the watch restarts reads once", async () => {
-    const t = setup();
+  it.each([false, true])("showing again while the watch restarts reads once (pass-through %s)", async (passThrough) => {
+    const t = setup({ passThrough });
     await settle();
     const round = t.readers.standing.mock.calls.length; // standings of one snapshot
     t.active.value = false;

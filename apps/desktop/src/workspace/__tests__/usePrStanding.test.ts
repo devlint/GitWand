@@ -98,6 +98,14 @@ describe("ciRollup", () => {
 });
 
 describe("usePrStanding", () => {
+  it("shown with the head already known: one lookup, one open-PR call", async () => {
+    const s = setup({ shown: false });
+    s.shown.value = true; // the show-time read; the caller's localHead watch does not add one
+    await flush();
+    expect(s.branchPr).toHaveBeenCalledTimes(1);
+    expect(s.branchPr.mock.calls[0][2]).toBe("open");
+  });
+
   it("not github: unavailable, no gh call", async () => {
     const s = setup({ github: false });
     await flush();
