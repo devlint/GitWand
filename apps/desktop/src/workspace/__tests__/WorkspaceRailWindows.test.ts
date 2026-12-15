@@ -87,9 +87,12 @@ vi.mock("../GitTreePane.vue", async () => {
     default: defineComponent({
       props: { repo: { type: Object, required: true }, cwd: { type: String, required: true }, openError: { type: String, default: null } },
       emits: ["close", "open-files"],
-      setup(props) {
+      setup(props, { emit }) {
         fake.treeMounts.push(props.cwd);
-        return () => h("section", { class: "tp-stub", "data-cwd": props.cwd });
+        return () =>
+          h("section", { class: "tp-stub", "data-cwd": props.cwd }, [
+            h("button", { class: "tp-close", onClick: () => emit("close") }, "✕"),
+          ]);
       },
     }),
   };
@@ -536,6 +539,29 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       expect(fake.form!.isOpen.value).toBe(true);
       expect(document.querySelector(".base-modal-overlay")).toBeNull();
       expect(open).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["its tile", () => tile("tree").click()],
+      ["its ✕", () => container.querySelector<HTMLButtonElement>(".tp-stub .tp-close")!.click()],
+    ])("closing the tree over the form (%s) shows the form again", async (_how, closeTree) => {
+      await selectXWithIssues();
+      await openIssue();
+      tile("tree").click();
+      await settle();
+      await vi.waitFor(() => expect(container.querySelector(".tp-stub")).not.toBeNull(), { timeout: 5000 });
+      expect(win()).toBeNull();
+      const open = vi.spyOn(fake.form!, "open");
+      closeTree();
+      await settle();
+      await vi.waitFor(() => expect(win("issue")?.querySelector(".issue-title") ?? null).not.toBeNull(), { timeout: 3000 });
+      expect(paneView(X)).toBe("issue");
+      expect(container.querySelector(".tp-stub")).toBeNull();
+      expect(tile("issue").getAttribute("aria-pressed")).toBe("true");
+      expect(tile("tree").getAttribute("aria-pressed")).toBe("false");
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(open).not.toHaveBeenCalled();
+      expect(cancelCalls()).toBe(0);
     });
 
     it("no room: the form opens as a modal", async () => {

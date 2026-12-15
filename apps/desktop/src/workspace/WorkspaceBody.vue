@@ -92,7 +92,7 @@ import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
 import RailWindowPane from "./RailWindowPane.vue";
 import { RAIL_ACTIONS, RAIL_VIEWS, type RailAction, type RailState, type RailView } from "./toolRail";
-import { forgetPaneViewsExcept, isWindowView, paneView, setPaneView, togglePaneView, type PaneView } from "./usePaneView";
+import { forgetPaneViewsExcept, isWindowView, paneView, setPaneView, type PaneView } from "./usePaneView";
 import { TREE_PANE_MIN, TREE_TASK_MIN, treePaneWidth, useTreePaneWidth } from "./useTreePaneWidth";
 import { useTreePaneRepo } from "./useTreePaneRepo";
 import { paneRefreshes, TREE_OUTPUT_DEBOUNCE_MS, type TreePaneTrigger } from "./treePaneRefresh";
@@ -324,6 +324,12 @@ function taskRepoOf(path: string): string {
 function taskBranchOf(path: string): string {
   return taskAt(path)?.branch ?? "";
 }
+/**
+ * The issue form opened from the rail: the task whose pane holds it and the
+ * open it made (`createIssue.openId`). Read through `issueHost`, which drops it
+ * once that form is closed or another took its place; null: a form is a modal.
+ */
+const issueHostOf = ref<{ path: string; openId: number } | null>(null);
 // A task that leaves the list lets go of its mode and of its Files mode: a new
 // task at the same path (or a restored one) opens in Session, nothing mounted.
 // The titles come along so the warning names a gone task as the sidebar did.
@@ -685,12 +691,6 @@ const paneRepo = useTreePaneRepo();
 const prRepo = usePrPaneRepo();
 /** The task whose pane is open (any view), or null. */
 const panePath = computed(() => (selectedPath.value !== null && paneView(selectedPath.value) !== null ? selectedPath.value : null));
-/**
- * The issue form opened from the rail: the task whose pane holds it and the
- * open it made (`createIssue.openId`). Read through `issueHost`, which drops it
- * once that form is closed or another took its place; null: a form is a modal.
- */
-const issueHostOf = ref<{ path: string; openId: number } | null>(null);
 /** The open pane's view. */
 const paneViewShown = computed(() => (panePath.value === null ? null : paneView(panePath.value)));
 /** The task whose pane shows the Git Tree, or null. */
@@ -906,19 +906,25 @@ function startPaneDrag(e: PointerEvent): void {
 onBeforeUnmount(() => stopPaneDrag?.());
 /** Rail and palette: the selected task's pane, when the rail can act. */
 function togglePane(): void {
-  const path = selectedPath.value;
-  if (path === null || railState.value.disabledReason !== null) return;
-  togglePaneView(path, "tree");
+  toggleSelectedView("tree");
 }
 function togglePrView(): void {
-  const path = selectedPath.value;
-  if (path === null || railState.value.disabledReason !== null) return;
-  togglePaneView(path, "pr");
+  toggleSelectedView("pr");
 }
 function toggleRestoreView(): void {
+  toggleSelectedView("restore");
+}
+function toggleSelectedView(view: "tree" | "pr" | "restore"): void {
   const path = selectedPath.value;
   if (path === null || railState.value.disabledReason !== null) return;
-  togglePaneView(path, "restore");
+  setPaneView(path, paneView(path) === view ? viewAfterClosing(path, view) : view);
+}
+/**
+ * What a task's pane shows once `view` closes: the issue form it still holds
+ * (hidden by that view, its draft kept), or nothing.
+ */
+function viewAfterClosing(path: string, view: PaneView): PaneView | null {
+  return view !== "issue" && issueHost.value === path ? "issue" : null;
 }
 /** The status bar chip: show the restore view, never toggle it away. */
 function showRestoreView(): void {
@@ -943,14 +949,18 @@ function openTimeMachineSetting(): void {
   settingsInitialTab.value = "git";
   showSettings.value = true;
 }
-/** A view closed, by ✕, its tile or the window itself; focus held in the pane goes back to its rail tile. */
+/**
+ * A view closed, by ✕, its tile or the window itself; focus held in the pane
+ * goes back to its rail tile (the issue tile when the form it hid comes back).
+ */
 async function closeView(path: string, view: PaneView): Promise<void> {
   if (paneView(path) !== view) return;
   const hadFocus =
     shownPanePath.value === path &&
     document.activeElement instanceof Node &&
     !!document.querySelector(".ws-tree-pane")?.contains(document.activeElement);
-  setPaneView(path, null);
+  const next = viewAfterClosing(path, view);
+  setPaneView(path, next);
   if (!hadFocus) return;
   await nextTick();
   // A handler that closed the window may have moved on (another task selected,
@@ -958,7 +968,7 @@ async function closeView(path: string, view: PaneView): Promise<void> {
   if (selectedPath.value !== path || shellDialogOpen() || dialogOpen()) return;
   const active = document.activeElement;
   if (active && active !== document.body) return;
-  document.querySelector<HTMLElement>(`.ws-body__rail [data-rail="${view}"]`)?.focus();
+  document.querySelector<HTMLElement>(`.ws-body__rail [data-rail="${next ?? view}"]`)?.focus();
 }
 /** The pane's ✕ (the tree, PR and restore views). */
 async function closePane(): Promise<void> {
