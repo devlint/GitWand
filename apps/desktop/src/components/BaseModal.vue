@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, provide, ref } from "vue";
+import { Comment, computed, Fragment, inject, onMounted, onUnmounted, provide, ref, useSlots, type VNode } from "vue";
 import { useI18n } from "../composables/useI18n";
 import ModalCloseButton from "./ModalCloseButton.vue";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
@@ -79,6 +79,13 @@ const scope = inject(MODAL_SCOPE_KEY, null);
 const embedded = scope === "embedded";
 // A dialog opened from inside an embedded window is a real modal again (with the workspace frame).
 if (embedded) provide(MODAL_SCOPE_KEY, "modal");
+
+const slots = useSlots();
+/** Anything but comments (each `v-if` false leaves one), inside fragments too. */
+const drawsSomething = (nodes: VNode[]): boolean =>
+  nodes.some((n) => n.type !== Comment && (n.type !== Fragment || drawsSomething(n.children as VNode[])));
+/** Embedded: the header actions draw something, so the strip is worth showing. */
+const hasHeaderActions = () => drawsSomething(slots["header-actions"]?.() ?? []);
 
 const sizeClass = computed(() => `base-modal--${props.size}`);
 const positionClass = computed(() => `base-modal-overlay--${props.position}`);
@@ -180,7 +187,7 @@ onUnmounted(() => {
         @keydown="onPanelKeyDown"
       >
         <!-- Embedded: the pane draws the title, the icon and ✕; a subtitle or header actions stay. A caller's #header slot is not supported here (the pane draws the head). -->
-        <header v-if="!hideHeader && (!embedded || subtitle || $slots['header-actions'])" class="base-modal__header">
+        <header v-if="!hideHeader && (!embedded || subtitle || hasHeaderActions())" class="base-modal__header">
           <slot name="header">
             <div class="base-modal__titleblock">
               <slot v-if="!embedded" name="title-icon" />

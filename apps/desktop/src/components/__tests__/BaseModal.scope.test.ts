@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Slice 7b, Task 2: the workspace marker key and the `ws-modal` class. */
 import { describe, it, expect, afterEach } from "vitest";
-import { createApp, h, type App } from "vue";
+import { createApp, createCommentVNode, Fragment, h, type App } from "vue";
 import modalScopeSrc from "../../utils/modalScope.ts?raw";
 import BaseModal from "../BaseModal.vue";
 import { MODAL_SCOPE_KEY, type ModalScope } from "../../utils/modalScope";
@@ -154,6 +154,31 @@ describe("BaseModal, embedded", () => {
   it("embedded: no header at all when only a title is left", () => {
     mount("embedded", () => h(BaseModal, { title: "Title" }, { default: () => h("span") }));
     expect(inline().querySelector(".base-modal__header")).toBeNull();
+  });
+
+  it("embedded: header actions that render nothing (every v-if false) draw no header strip", () => {
+    mount("embedded", () =>
+      h(
+        BaseModal,
+        { title: "Title" },
+        {
+          default: () => h("span"),
+          "header-actions": () => [createCommentVNode("v-if", true), h(Fragment, [createCommentVNode("v-if", true)])],
+        },
+      ),
+    );
+    expect(inline().querySelector(".base-modal__header")).toBeNull();
+  });
+
+  it("embedded: header actions alone (no subtitle) still draw the strip", () => {
+    mount("embedded", () =>
+      h(
+        BaseModal,
+        { title: "Title" },
+        { default: () => h("span"), "header-actions": () => [createCommentVNode("v-if", true), h("button", { class: "act" }, "go")] },
+      ),
+    );
+    expect(inline().querySelector(".base-modal__header button.act")).not.toBeNull();
   });
 
   it("embedded: toolbar, body and footer render as usual", () => {
