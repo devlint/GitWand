@@ -207,6 +207,61 @@ describe("WorkspaceShell — Integration mode", () => {
     }
   }, 15000);
 
+  it("a restart that ends while Files is shown catches Files up, not Integration", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    // Integration was visited, so its (hidden) stub is mounted and could be wrongly caught up.
+    await choose("integration");
+    await settle();
+    expect(fakeIntegration.mounts).toContain(X);
+    await choose("session");
+    await settle();
+    fakeIntegration.catchUps.length = 0;
+    fakeFiles.catchUps.length = 0;
+    const last = <T,>(a: T[]) => a[a.length - 1];
+    await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe("/r1"), { timeout: 5000 });
+    let release!: () => void;
+    const held = new Promise<number>((res) => { release = () => res(1); });
+    vi.mocked(watchRepoStart).mockImplementation(() => held);
+    try {
+      await choose("files");
+      await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe(X), { timeout: 5000 });
+      release();
+      await vi.waitFor(() => expect(fakeFiles.catchUps).toEqual([X]), { timeout: 3500 });
+      await settle();
+      expect(fakeIntegration.catchUps).toEqual([]);
+    } finally {
+      release();
+      vi.mocked(watchRepoStart).mockImplementation(async () => 1);
+    }
+  }, 15000);
+
+  it("a restart that ends while Session is shown catches neither mode up", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const last = <T,>(a: T[]) => a[a.length - 1];
+    await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe("/r1"), { timeout: 5000 });
+    let release!: () => void;
+    const held = new Promise<number>((res) => { release = () => res(1); });
+    vi.mocked(watchRepoStart).mockImplementation(() => held);
+    try {
+      await choose("integration");
+      await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe(X), { timeout: 5000 });
+      await choose("session");
+      await settle();
+      release();
+      await settle();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(fakeIntegration.catchUps).toEqual([]);
+      expect(fakeFiles.catchUps).toEqual([]);
+    } finally {
+      release();
+      vi.mocked(watchRepoStart).mockImplementation(async () => 1);
+    }
+  }, 15000);
+
   it("a watch going healthy catches the Integration mode on screen up", async () => {
     await mountShell();
     useTasks().select(X);

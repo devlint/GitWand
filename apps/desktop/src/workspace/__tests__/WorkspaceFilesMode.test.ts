@@ -429,6 +429,30 @@ describe("WorkspaceShell — Session | Files modes", () => {
     }
   }, 15000);
 
+  it("a restart that ends while Session is shown catches no mode up", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const last = <T,>(a: T[]) => a[a.length - 1];
+    await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe("/r1"), { timeout: 5000 });
+    let release!: () => void;
+    const held = new Promise<number>((res) => { release = () => res(1); });
+    vi.mocked(watchRepoStart).mockImplementation(() => held);
+    try {
+      await choose("files");
+      await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe(X), { timeout: 5000 });
+      await choose("session");
+      await settle();
+      release();
+      await settle();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(fakeFiles.catchUps).toEqual([]);
+    } finally {
+      release();
+      vi.mocked(watchRepoStart).mockImplementation(async () => 1);
+    }
+  }, 15000);
+
   it("with the live watcher setting off, Files mode watches nothing", async () => {
     await mountShell();
     await choose("files");
