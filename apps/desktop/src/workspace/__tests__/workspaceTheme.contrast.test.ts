@@ -225,6 +225,26 @@ const SLICE6: Array<[fg: string, bg: string, min: number, under?: string]> = [
 const SLICE6_NAMES = ["step-dot-bg", "step-dot-text", "step-cur-dot-bg", "step-cur-dot-text",
   "step-done-dot-bg", "step-done-dot-text", "step-cur-border"].map((n) => `--ws-${n}`);
 
+const SLICE7: Array<[fg: string, bg: string, min: number, under?: string]> = [
+  // Rail tiles on the ground.
+  ["--ws-rail-icon", "--ws-rail-tile", GRAPHIC], ["--ws-rail-icon-hover", "--ws-rail-tile-hover", GRAPHIC],
+  ["--ws-text-muted", "--ws-rail-tile", GRAPHIC],                // a disabled rail
+  ["--ws-on-accent", "--ws-accent", GRAPHIC], ["--ws-accent", "--ws-ground", GRAPHIC], // the shown view
+  // Accent icon tiles (pane heads, empty states) on the panel.
+  ["--ws-empty-icon", "--ws-accent-soft", GRAPHIC, "--ws-panel"],
+  ["--ws-text-secondary", "--ws-panel", TEXT],                   // the empty state's sentence
+  // Activity markers on the panel, and over a hovered row.
+  ...(["--ws-waiting-ring", "--ws-you", "--ws-pr-ring", "--ws-danger-text", "--ws-idle"] as const).flatMap((fg) => [
+    [fg, "--ws-panel", GRAPHIC], [fg, "--ws-hover", GRAPHIC, "--ws-panel"],
+  ] as Array<[string, string, number, string?]>),
+  ["--ws-text", "--ws-hover", TEXT, "--ws-panel"], ["--ws-text-muted", "--ws-hover", TEXT, "--ws-panel"],
+  // Strips: the error line, the notice line; the hooks card.
+  ["--ws-text", "--ws-danger-bg", TEXT, "--ws-panel"], ["--ws-text", "--ws-accent-soft", TEXT, "--ws-panel"],
+  ["--ws-text-muted", "--ws-inset", TEXT], ["--ws-danger-text", "--ws-inset", TEXT],
+];
+const SLICE7_NAMES = ["rail-tile", "rail-tile-shadow", "rail-icon", "rail-icon-hover", "rail-tile-hover",
+  "popover-shadow"].map((n) => `--ws-${n}`);
+
 const TABLE_NAMES = [
   "ground", "panel", "panel-border", "panel-shadow", "inset", "inset-border", "raised",
   "tile", "tile-shadow", "line", "line-strong", "hover", "text", "text-secondary", "text-muted",
@@ -336,6 +356,36 @@ describe("workspaceTheme.css contrast", () => {
     check4(themeVars(css, theme), pair, theme);
   });
 
+  const themes7 = (["dark", "light"] as const).flatMap((t) => SLICE7.map((p) => [t, p] as const));
+  it.each(themes7)("slice 7a pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
+    check4(themeVars(css, theme), pair, theme);
+  });
+
+  it("every variable of the slice 7a table is declared in the dark block", () => {
+    const dark = blockVars(css, ".ws-root");
+    expect(SLICE7_NAMES.filter((n) => !(n in dark))).toEqual([]);
+  });
+
+  it("every variable of the slice 7a table is declared in the light block", () => {
+    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    expect(SLICE7_NAMES.filter((n) => !(n in light))).toEqual([]);
+  });
+
+  it("slice 7a hovers show on their surface, both themes", () => {
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      expect(v["--ws-rail-tile-hover"], `${theme}: rail tile hover`).toBeTruthy();
+      expect(v["--ws-rail-tile-hover"], `${theme}: rail tile hover equals the tile`).not.toBe(v["--ws-rail-tile"]);
+      expect(over(v["--ws-hover"], v["--ws-panel"]), `${theme}: row hover equals the panel`).not.toBe(v["--ws-panel"]);
+    }
+  });
+
+  it("light rail values are the mockup's", () => {
+    const light = themeVars(css, "light");
+    expect(light["--ws-rail-icon"]).toBe("#3f3b5c");
+    expect(light["--ws-rail-tile-shadow"]).toContain("inset 0 0 0 1px #e4e1ef");
+  });
+
   it("a refused Go back's muted label on the button over a hovered restore row keeps 4.5:1, both themes", () => {
     // Three layers: the secondary button over the hover tint, over the panel.
     for (const theme of ["dark", "light"] as const) {
@@ -343,6 +393,16 @@ describe("workspaceTheme.css contrast", () => {
       const ground = over(v["--ws-btn-secondary-bg"], over(v["--ws-hover"], v["--ws-panel"]));
       const ratio = contrast(v["--ws-text-muted"], ground);
       expect(ratio, `${theme}: --ws-text-muted on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
+    }
+  });
+
+  it("the notice strip's link button label keeps 4.5:1, both themes", () => {
+    // Three layers: the secondary button over the notice's accent tint, over the panel.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const ground = over(v["--ws-btn-secondary-bg"], over(v["--ws-accent-soft"], v["--ws-panel"]));
+      const ratio = contrast(v["--ws-btn-secondary-text"], ground);
+      expect(ratio, `${theme}: --ws-btn-secondary-text on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
     }
   });
 

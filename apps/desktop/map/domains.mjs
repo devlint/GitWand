@@ -739,6 +739,7 @@ export const DOMAINS = {
       "workspace/ArchivedSection.vue",
       // The activity feed store: persisted notification log (7 days / 500 entries).
       "workspace/activityFeed.ts",
+      "workspace/activityChrome.ts",
       "workspace/prFeedSink.ts",
       // The bell's panel listing the feed, and where a click on an entry goes.
       "workspace/ActivityPanel.vue",
@@ -792,6 +793,7 @@ export const DOMAINS = {
       "workspace/RequestsPanel.vue",
       "workspace/SessionStatusBar.vue",
       "workspace/TaskLauncher.vue",
+      "workspace/WorkspaceEmpty.vue",
       "workspace/TaskRow.vue",
       "workspace/TaskSidebar.vue",
       // The right-edge tool rail: the v3 tools, the search.
@@ -866,7 +868,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount, TaskLauncher, WorkspaceEmpty.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater.",
@@ -1199,6 +1201,7 @@ export const FATES = {
   "workspace/NewTaskDialog.vue": { fate: "keep", reviewed: false },
   "workspace/SessionStatusBar.vue": { fate: "keep", note: "Session mode: chips under the terminal, what the workspace knows about the active tab.", reviewed: false },
   "workspace/TaskLauncher.vue": { fate: "keep", reviewed: false },
+  "workspace/WorkspaceEmpty.vue": { fate: "keep", note: "The workspace's empty state: an accent icon, one sentence, at most one main action.", reviewed: false },
   "workspace/TaskRow.vue": { fate: "keep", reviewed: false },
   "workspace/ActivityPanel.vue": { fate: "keep", note: "The activity feed, newest first by day, from the sidebar's bell.", reviewed: false },
   "workspace/ArchivedSection.vue": { fate: "keep", note: "Archived tasks, restorable, under the task list.", reviewed: false },

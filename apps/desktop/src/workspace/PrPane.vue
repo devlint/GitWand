@@ -24,6 +24,9 @@
 import { defineAsyncComponent, defineComponent, provide, watch, type PropType } from "vue";
 import { PR_PANEL_KEY, type PrPanelState } from "../composables/usePrPanel";
 import { tw } from "../utils/workspaceStrings";
+import ToolIcon from "../components/icons/ToolIcon.vue";
+import WorkspaceEmpty from "./WorkspaceEmpty.vue";
+import { RAIL_VIEW_ICON } from "./toolRail";
 import type { PrStanding } from "./usePrStanding";
 
 const PrDetailView = defineAsyncComponent(() => import("../components/PrDetailView.vue"));
@@ -81,33 +84,31 @@ watch(
 
 <template>
   <section class="ws-pr" :aria-label="tw('pr.title')">
-    <header class="ws-pr__head">
-      <h2 class="ws-pr__title">{{ tw("pr.title") }}</h2>
-      <button type="button" class="btn btn--icon ws-pr__close" :aria-label="tw('pr.close')" :title="tw('pr.close')" @click="emit('close')">
+    <header class="ws-pr__head ws-pane-head">
+      <span class="ws-pane-head__icon" aria-hidden="true"><ToolIcon :name="RAIL_VIEW_ICON.pr" :size="14" /></span>
+      <h2 class="ws-pr__title ws-pane-head__title">{{ tw("pr.title") }}</h2>
+      <button type="button" class="btn btn--icon ws-pr__close ws-pane-head__close" :aria-label="tw('pr.close')" :title="tw('pr.close')" @click="emit('close')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
         </svg>
       </button>
     </header>
-    <div v-if="error && standing.kind === 'pr'" class="ws-pr__state" role="alert">
-      <p class="ws-pr__line ws-pr__line--error">{{ tw("pr.loadError", error) }}</p>
-      <button type="button" class="btn btn--ghost btn--sm ws-pr__retry" @click="emit('retry')">{{ tw("pr.retry") }}</button>
+    <div v-if="error && standing.kind === 'pr'" class="ws-pr__state ws-pr__state--line">
+      <p class="ws-pr__line ws-pr__line--error" role="alert">{{ tw("pr.loadError", error) }}</p>
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm ws-pr__retry" @click="emit('retry')">{{ tw("pr.retry") }}</button>
     </div>
-    <div v-else-if="standing.kind === 'none'" class="ws-pr__state">
-      <p class="ws-pr__line">{{ tw("pr.none") }}</p>
-      <button type="button" class="btn btn--ghost btn--sm ws-pr__integration" @click="emit('open-integration')">{{ tw("pr.openIntegration") }}</button>
-    </div>
-    <div v-else-if="standing.kind === 'unavailable'" class="ws-pr__state">
-      <p class="ws-pr__line">{{ tw("pr.githubOnly") }}</p>
-    </div>
+    <WorkspaceEmpty v-else-if="standing.kind === 'none'" class="ws-pr__state" icon="pr" :line="tw('pr.none')">
+      <button type="button" class="btn ws-btn--primary ws-btn--sm ws-pr__integration" @click="emit('open-integration')">{{ tw("pr.openIntegration") }}</button>
+    </WorkspaceEmpty>
+    <WorkspaceEmpty v-else-if="standing.kind === 'unavailable'" class="ws-pr__state" icon="pr" :line="tw('pr.githubOnly')" />
     <div v-else-if="standing.kind === 'pr' && panel" class="ws-pr__body">
       <p v-if="sendError" class="ws-pr__line ws-pr__line--error ws-pr__send-error" role="alert">{{ sendError }}</p>
       <PanelProvider :key="panelKey(panel)" :panel="panel">
         <PrDetailView pane @refresh="emit('retry')" @open-help="() => {}" />
       </PanelProvider>
     </div>
-    <div v-else class="ws-pr__state">
-      <p class="ws-pr__line">{{ tw("pr.loading") }}</p>
+    <div v-else class="ws-pr__state ws-pr__state--line">
+      <p class="ws-pr__line" role="status">{{ tw("pr.loading") }}</p>
     </div>
   </section>
 </template>
@@ -119,42 +120,26 @@ watch(
   min-width: 0;
   min-height: 0;
   height: 100%;
-  background: var(--color-bg);
+  background: var(--ws-panel);
   container-type: inline-size;
 }
-.ws-pr__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-}
-.ws-pr__title {
-  flex: 1;
-  margin: 0;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-pr__close {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-}
-.ws-pr__state {
+/* The error and loading lines: plain, left-aligned, padded. The empty states'
+   layout (gap, padding, alignment) is WorkspaceEmpty's alone. */
+.ws-pr__state--line {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: var(--space-3);
+  align-items: flex-start;
   padding: var(--space-5);
 }
 .ws-pr__line {
   margin: 0;
-  color: var(--color-text-secondary);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
 }
 .ws-pr__line--error {
-  color: var(--color-danger);
+  color: var(--ws-danger-text);
 }
 .ws-pr__body {
   flex: 1;
@@ -193,7 +178,7 @@ watch(
     max-height: 30%;
     min-height: 96px;
     border-right: none;
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: 1px solid var(--ws-line);
   }
   .ws-pr :deep(.pdv-diff-viewer) {
     flex: 1 0 auto;

@@ -17,6 +17,9 @@
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { tw } from "../utils/workspaceStrings";
+import ToolIcon from "../components/icons/ToolIcon.vue";
+import WorkspaceEmpty from "./WorkspaceEmpty.vue";
+import { RAIL_VIEW_ICON } from "./toolRail";
 import type { SnapshotMeta } from "../utils/backend";
 import { AGENT_KINDS } from "../utils/terminalTabRecord";
 import type { AgentType } from "../composables/useTerminalSessions";
@@ -92,18 +95,18 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="ws-restore" :aria-label="tw('restore.title')">
-    <header class="ws-restore__head">
-      <h2 class="ws-restore__title">{{ tw("restore.title") }}</h2>
-      <button type="button" class="btn btn--icon ws-restore__close" :aria-label="tw('restore.close')" :title="tw('restore.close')" @click="emit('close')">
+    <header class="ws-restore__head ws-pane-head">
+      <span class="ws-pane-head__icon" aria-hidden="true"><ToolIcon :name="RAIL_VIEW_ICON.restore" :size="14" /></span>
+      <h2 class="ws-restore__title ws-pane-head__title">{{ tw("restore.title") }}</h2>
+      <button type="button" class="btn btn--icon ws-restore__close ws-pane-head__close" :aria-label="tw('restore.close')" :title="tw('restore.close')" @click="emit('close')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
         </svg>
       </button>
     </header>
-    <div v-if="!enabled" class="ws-restore__state">
-      <p class="ws-restore__line">{{ tw("restore.disabled") }}</p>
-      <button type="button" class="btn ws-btn--secondary ws-btn--sm ws-restore__settings" @click="emit('open-settings')">{{ tw("restore.openSettings") }}</button>
-    </div>
+    <WorkspaceEmpty v-if="!enabled" class="ws-restore__state" icon="restore" :line="tw('restore.disabled')">
+      <button type="button" class="btn ws-btn--primary ws-btn--sm ws-restore__settings" @click="emit('open-settings')">{{ tw("restore.openSettings") }}</button>
+    </WorkspaceEmpty>
     <div v-else class="ws-restore__body">
       <div v-if="error" class="ws-restore__error" role="alert">
         <div class="ws-restore__error-row">
@@ -125,8 +128,8 @@ onBeforeUnmount(() => {
           </svg>
         </button>
       </p>
-      <p v-if="loading && sessions.length === 0" class="ws-restore__line">{{ tw("restore.loading") }}</p>
-      <p v-else-if="sessions.length === 0 && !error" class="ws-restore__line">{{ tw("restore.empty") }}</p>
+      <p v-if="loading && sessions.length === 0" class="ws-restore__line" role="status">{{ tw("restore.loading") }}</p>
+      <WorkspaceEmpty v-else-if="sessions.length === 0 && !error" class="ws-restore__empty" icon="restore" :line="tw('restore.empty')" />
       <section v-for="(s, i) in sessions" :key="s.key" class="ws-restore__session">
         <h3 class="ws-restore__session-head">
           <AgentIcon v-if="iconAgent(s.agent)" :agent="iconAgent(s.agent)!" :size="12" />
@@ -179,32 +182,6 @@ onBeforeUnmount(() => {
   height: 100%;
   background: var(--ws-panel);
 }
-.ws-restore__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--ws-line);
-}
-.ws-restore__title {
-  flex: 1;
-  margin: 0;
-  color: var(--ws-text);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-restore__close {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-}
-.ws-restore__state {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-5);
-}
 .ws-restore__body {
   flex: 1;
   min-height: 0;
@@ -243,7 +220,12 @@ onBeforeUnmount(() => {
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-restore__dismiss:hover:not(:disabled) {
+  background: var(--ws-hover);
+  color: var(--ws-text);
 }
 .ws-restore__done {
   display: flex;

@@ -8,7 +8,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../composables/useI18n";
 import { tw } from "../utils/workspaceStrings";
+import WorkspaceEmpty from "./WorkspaceEmpty.vue";
+import { activityTone } from "./activityChrome";
 import type { FeedEntry, FeedKind } from "./activityFeed";
+
+/** The bell's path data, drawn in the head (14 px) and the empty state (20 px). */
+const BELL_PATHS = ["M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9", "M13.7 21a2 2 0 0 1-3.4 0"];
 
 const props = defineProps<{
   /** Newest first (the store's order). */
@@ -88,7 +93,6 @@ const FAMILY: Record<FeedKind, IconFamily> = {
   "review-decided": "review",
   "pr-comment": "comment",
 };
-const ALERT: ReadonlySet<FeedKind> = new Set<FeedKind>(["blocked", "agent-failed", "ci-failed"]);
 
 const root = ref<HTMLElement | null>(null);
 /** A modal dialog (BaseModal, which teleports to body with aria-modal, or a native <dialog>) open on top. */
@@ -135,22 +139,25 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section id="ws-activity-panel" ref="root" class="ws-activity" :aria-label="tw('feed.title')">
-    <header class="ws-activity__head">
-      <h2 class="ws-activity__heading">{{ tw("feed.title") }}</h2>
-      <button type="button" class="btn btn--ghost btn--sm" :disabled="!anyUnread" @click="emit('markAllRead')">
+  <section id="ws-activity-panel" ref="root" class="ws-activity ws-popover" :aria-label="tw('feed.title')">
+    <header class="ws-activity__head ws-pane-head">
+      <span class="ws-pane-head__icon" aria-hidden="true"><svg :width="14" :height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="d in BELL_PATHS" :key="d" :d="d" /></svg></span>
+      <h2 class="ws-activity__heading ws-pane-head__title">{{ tw("feed.title") }}</h2>
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm" :disabled="!anyUnread" @click="emit('markAllRead')">
         {{ tw("feed.markAllRead") }}
       </button>
-      <button type="button" class="btn btn--ghost btn--sm" :disabled="entries.length === 0" @click="emit('clear')">
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm" :disabled="entries.length === 0" @click="emit('clear')">
         {{ tw("feed.clear") }}
       </button>
-      <button type="button" class="btn btn--icon ws-activity__close" :aria-label="t('common.close')" @click="closeToBell">
+      <button type="button" class="btn btn--icon ws-activity__close ws-pane-head__close" :aria-label="t('common.close')" @click="closeToBell">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
         </svg>
       </button>
     </header>
-    <p v-if="entries.length === 0" class="ws-activity__empty">{{ tw("feed.empty") }}</p>
+    <WorkspaceEmpty v-if="entries.length === 0" class="ws-activity__empty" :line="tw('feed.empty')">
+      <template #icon><svg :width="20" :height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path v-for="d in BELL_PATHS" :key="d" :d="d" /></svg></template>
+    </WorkspaceEmpty>
     <div v-else class="ws-activity__list">
       <section v-for="day in days" :key="day.key" class="ws-activity__group">
         <h3 class="ws-activity__day">{{ day.label }}</h3>
@@ -163,29 +170,29 @@ onBeforeUnmount(() => {
               :class="{
                 'ws-activity__row--unread': !e.read,
                 'ws-activity__row--gone': label.gone,
-                'ws-activity__row--alert': ALERT.has(e.kind),
               }"
+              :data-tone="activityTone(e.kind)"
               :data-entry="e.id"
               @click="!label.gone && emit('go', e)"
             >
               <span v-if="!e.read" class="ws-activity__sr">{{ tw("feed.unreadRow") }}</span>
               <span class="ws-activity__icon" aria-hidden="true">
-                <svg v-if="FAMILY[e.kind] === 'waiting'" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-if="FAMILY[e.kind] === 'waiting'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 15 14" />
                 </svg>
-                <svg v-else-if="FAMILY[e.kind] === 'ended'" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-else-if="FAMILY[e.kind] === 'ended'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
                 </svg>
-                <svg v-else-if="FAMILY[e.kind] === 'pr'" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-else-if="FAMILY[e.kind] === 'pr'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="18" r="2.5" /><line x1="6" y1="8.5" x2="6" y2="15.5" /><path d="M18 15.5V9a3 3 0 0 0-3-3h-4" /><polyline points="13 3 10 6 13 9" />
                 </svg>
-                <svg v-else-if="FAMILY[e.kind] === 'ci'" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-else-if="FAMILY[e.kind] === 'ci'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" /><polyline points="9 12 11 14 15 10" />
                 </svg>
-                <svg v-else-if="FAMILY[e.kind] === 'review'" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-else-if="FAMILY[e.kind] === 'review'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" /><circle cx="12" cy="12" r="3" />
                 </svg>
-                <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                 </svg>
               </span>
@@ -216,64 +223,42 @@ onBeforeUnmount(() => {
   flex-direction: column;
   width: min(480px, calc(100% - 2 * var(--space-5)));
   max-height: calc(100% - 2 * var(--space-3));
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-popover);
   overflow: hidden;
-}
-.ws-activity__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-}
-.ws-activity__heading {
-  flex: 1;
-  margin: 0;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-activity__close {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-}
-.ws-activity__empty {
-  margin: 0;
-  padding: var(--space-6) var(--space-5);
-  text-align: center;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
 }
 .ws-activity__list {
   overflow-y: auto;
-  padding-bottom: var(--space-2);
+  padding: 4px 0 8px;
 }
 .ws-activity__day {
   margin: 0;
-  padding: var(--space-3) var(--space-5) var(--space-1);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-muted);
+  padding: 12px 16px 6px;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ws-text-muted);
 }
+/* The trunk: events hang off it, each with a node marker on the line. */
 .ws-activity__entries {
   list-style: none;
-  margin: 0;
-  padding: 0 var(--space-2);
+  margin: 0 10px 0 26px;
+  padding: 0 0 0 16px;
+  border-left: 2px solid var(--ws-trunk);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .ws-activity__row {
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
+  gap: 10px;
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: 7px 8px;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   background: none;
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font: inherit;
   text-align: left;
 }
@@ -281,21 +266,21 @@ button.ws-activity__row {
   cursor: pointer;
 }
 button.ws-activity__row:hover {
-  background: var(--color-bg-hover);
+  background: var(--ws-hover);
 }
 button.ws-activity__row:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--ws-focus);
   outline-offset: -2px;
 }
 .ws-activity__row--unread {
-  color: var(--color-text);
+  color: var(--ws-text);
 }
 .ws-activity__row--unread .ws-activity__title {
   font-weight: var(--font-weight-semibold);
 }
-/* A gone task: its label dimmed, the rest at full contrast ("no longer open" readable). */
+/* A gone task: its label muted by colour ("no longer open" readable). */
 .ws-activity__row--gone .ws-activity__task {
-  opacity: 0.7;
+  color: var(--ws-text-muted);
 }
 .ws-activity__sr {
   position: absolute;
@@ -305,12 +290,33 @@ button.ws-activity__row:focus-visible {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-.ws-activity__row--alert .ws-activity__icon {
-  color: var(--color-warning);
-}
+/* left: -(16 padding + 1 half trunk + 10 half node) puts the node's centre on the trunk. */
 .ws-activity__icon {
+  position: absolute;
+  left: -27px;
+  top: 7px;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
   display: flex;
-  padding-top: 2px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  background: var(--ws-panel);
+  color: var(--ws-idle);
+}
+.ws-activity__row[data-tone="waiting"] .ws-activity__icon {
+  color: var(--ws-waiting-ring);
+}
+.ws-activity__row[data-tone="you"] .ws-activity__icon {
+  color: var(--ws-you);
+}
+.ws-activity__row[data-tone="pr"] .ws-activity__icon {
+  color: var(--ws-pr-ring);
+}
+.ws-activity__row[data-tone="danger"] .ws-activity__icon {
+  color: var(--ws-danger-text);
 }
 .ws-activity__text {
   display: flex;
@@ -323,7 +329,7 @@ button.ws-activity__row:focus-visible {
   gap: var(--space-2);
   min-width: 0;
   font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
 }
 .ws-activity__time {
   flex-shrink: 0;
@@ -347,6 +353,6 @@ button.ws-activity__row:focus-visible {
 }
 .ws-activity__body {
   font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
 }
 </style>

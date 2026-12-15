@@ -41,13 +41,16 @@ const px = (v: string) => {
 };
 
 describe("workspace edge room", () => {
-  it("this slice's controls keep 4 px from the panel edge", () => {
+  it("this slice's controls keep 4 px from the panel edge; each pane head carries ws-pane-head and no scoped head rule", () => {
     expect(decl(body, ".ws-centre__head", "padding")).toBe("20px 24px 16px");
     expect(decl(body, ".ws-modes", "padding")).toBe("4px");
     expect(decl(body, ".ws-surfaces", "padding")).toBe("4px 20px 20px");
     expect(decl(body, ".ws-perms", "padding")).toBe("12px 20px 0");
-    for (const [file, cls] of [["GitTreePane.vue", ".ws-tree__head"], ["PrPane.vue", ".ws-pr__head"], ["RestorePane.vue", ".ws-restore__head"]]) {
-      expect(decl(style(file), cls, "padding"), file).toBe(PANE_HEAD);
+    expect(decl(theme, ".ws-root .ws-pane-head", "padding")).toBe(PANE_HEAD);
+    for (const [file, prefix] of [["GitTreePane.vue", ".ws-tree"], ["PrPane.vue", ".ws-pr"], ["RestorePane.vue", ".ws-restore"]]) {
+      const src = readFileSync(resolve(WS, file), "utf8");
+      expect(/<header[^>]*class="[^"]*\bws-pane-head\b/.test(src), `${file} head carries ws-pane-head`).toBe(true);
+      expect(ruleBodies(style(file), `${prefix}__head`), file).toBe("");
     }
     // Every side of a pane head clears 4 px, by the tokens' real values.
     for (const side of PANE_HEAD.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
@@ -89,5 +92,42 @@ describe("workspace edge room", () => {
       expect(s).not.toMatch(/^\.btn(?![\w-])/);
       expect(s).not.toMatch(/ws-mode/);
     }
+  });
+
+  it("the rail keeps 4 px around its tiles", () => {
+    const rail = style("ToolRail.vue");
+    expect(decl(rail, ".ws-rail", "padding")).toBe("8px 0");
+    expect(decl(rail, ".ws-rail", "gap")).toBe("8px");
+    const w = parseFloat(decl(rail, ".ws-rail", "width")!);
+    const tile = parseFloat(decl(rail, ".ws-rail__tile", "width")!);
+    expect((w - tile) / 2).toBeGreaterThanOrEqual(4);
+  });
+
+  it("the activity trunk keeps 4 px or more on each horizontal side; its markers sit in the left margin and padding", () => {
+    const activity = style("ActivityPanel.vue");
+    const margin = decl(activity, ".ws-activity__entries", "margin");
+    const padding = decl(activity, ".ws-activity__entries", "padding");
+    expect(margin).toBe("0 10px 0 26px");
+    expect(padding).toBe("0 0 0 16px");
+    // [top, right, bottom, left]; the horizontal sides are indices 1 and 3. A side is either 0 or clears 4 px.
+    const box = (v: string) => {
+      const p = v.split(" ").map(px);
+      return p.length === 2 ? [p[0], p[1], p[0], p[1]] : p.length === 3 ? [p[0], p[1], p[2], p[1]] : p;
+    };
+    for (const v of [margin!, padding!]) {
+      for (const i of [1, 3]) {
+        const side = box(v)[i];
+        expect(side === 0 || side >= 4, `${v}: side ${i}`).toBe(true);
+      }
+    }
+    // The markers' room: the trunk's left margin plus its padding.
+    expect(box(margin!)[3] + box(padding!)[3]).toBeGreaterThanOrEqual(4);
+  });
+
+  it("the hooks card keeps 4 px or more on every side", () => {
+    const hooks = style("ClaudeHooksBanner.vue");
+    const pad = decl(hooks, ".ws-hooks", "padding");
+    expect(pad).toBe("12px 16px");
+    for (const side of pad!.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
   });
 });

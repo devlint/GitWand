@@ -106,6 +106,7 @@
   --ws-diff-add-bg: #22c55e14;
   --ws-diff-del-bg: #f871711a;
   --ws-diff-lineno: #8a8aa8;
+  /* Also the accent icon colour of the pane heads, not only the empty states. */
   --ws-empty-icon: #a78bfa;
   /* Slice 6: Integration mode, restore points. */
   --ws-step-dot-bg: #22222e;
@@ -115,6 +116,13 @@
   --ws-step-done-dot-bg: #22c55e;
   --ws-step-done-dot-text: #0c0c12;
   --ws-step-cur-border: #f59e0b55;
+  /* Slice 7a: tool rail, popovers. */
+  --ws-rail-tile: #14141c;
+  --ws-rail-tile-shadow: none;
+  --ws-rail-icon: #b9b9d0;
+  --ws-rail-icon-hover: #ececf6;
+  --ws-rail-tile-hover: #1c1c27;
+  --ws-popover-shadow: 0 16px 40px #00000080;
 }
 
 [data-theme="light"] .ws-root {
@@ -198,6 +206,7 @@
   --ws-diff-add-bg: #22c55e1f;
   --ws-diff-del-bg: #ef44441a;
   --ws-diff-lineno: #5f5b80;
+  /* Also the accent icon colour of the pane heads. */
   --ws-empty-icon: #7c3aed;
   /* Slice 6: Integration mode, restore points. */
   --ws-step-dot-bg: #e4e1ef;
@@ -207,6 +216,13 @@
   --ws-step-done-dot-bg: #15803d;
   --ws-step-done-dot-text: #ffffff;
   --ws-step-cur-border: #fcd9a0;
+  /* Slice 7a: tool rail, popovers. */
+  --ws-rail-tile: #ffffff;
+  --ws-rail-tile-shadow: 0 1px 3px #1d1b2e18, inset 0 0 0 1px #e4e1ef;
+  --ws-rail-icon: #3f3b5c;
+  --ws-rail-icon-hover: #1d1b2e;
+  --ws-rail-tile-hover: #f3f1fa;
+  --ws-popover-shadow: 0 16px 40px #4c1d9524;
 }
 
 /*
@@ -237,6 +253,8 @@
 /*
  * Button levels. Always used with .btn: focus ring (button:focus-visible) and
  * disabled (.btn:disabled) stay the global ones, so no level sets opacity or outline.
+ * Deliberate: the levels keep the shared .btn:disabled look (opacity), so earlier slices
+ * are not restyled; only the rail and the refused restore actions are muted by colour.
  */
 .btn.ws-btn--primary {
   padding: 7px 14px;
@@ -304,6 +322,61 @@
 }
 .btn.ws-btn--link.ws-btn--sm {
   padding-inline: 0;
+}
+
+/*
+ * The shared head of the Git Tree, PR and restore panes: the view's rail icon in
+ * an accent tile, the title, the close. The padding keeps 4 px of room for the
+ * close button's focus ring (the panes clip). Order: base, close, close hover.
+ */
+.ws-root .ws-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-root .ws-pane-head__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-accent-soft);
+  color: var(--ws-empty-icon);
+}
+.ws-root .ws-pane-head__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--ws-text);
+}
+.ws-root .ws-pane-head__close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-root .ws-pane-head__close:hover:not(:disabled) {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+
+/* The frame of a popover over the centre (activity, requests); positioning stays scoped. */
+.ws-root .ws-popover {
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-popover-shadow);
+  color: var(--ws-text);
 }
 
 /*

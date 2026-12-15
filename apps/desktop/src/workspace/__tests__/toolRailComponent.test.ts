@@ -4,6 +4,15 @@ import { createApp, h, nextTick, ref, type App } from "vue";
 import ToolRail from "../ToolRail.vue";
 import type { RailAction, RailState, RailView } from "../toolRail";
 import { IS_MAC } from "../../utils/platform";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, selectors, strip } from "./cssRules";
+
+const railCss = strip(/<style[^>]*>([\s\S]*?)<\/style>/.exec(readFileSync(resolve(__dirname, "../ToolRail.vue"), "utf8"))?.[1] ?? "");
+const decl = (selector: string, prop: string) => {
+  const found = [...ruleBodies(railCss, selector).matchAll(new RegExp(`(?:^|[;\\s])${prop}\\s*:\\s*([^;]+)`, "g"))];
+  return found[found.length - 1]?.[1].trim().replace(/\s+/g, " ");
+};
 
 let app: App | null = null;
 let tooltips: Map<Element, unknown>;
@@ -248,6 +257,72 @@ describe("ToolRail", () => {
       expect(document.activeElement).toBe(tree);
       await nextTick();
       expect(stops(all)).toEqual([tree]);
+    });
+  });
+  describe("tiles on the ground", () => {
+    it("every button is a tile, the icons are 17 px", () => {
+      const all = mountAll(open);
+      expect(all).toHaveLength(10);
+      for (const b of all) {
+        expect(b.classList.contains("btn")).toBe(true);
+        expect(b.classList.contains("btn--icon")).toBe(true);
+        expect(b.classList.contains("ws-rail__tile")).toBe(true);
+        expect(b.querySelector("svg.tool-icon")?.getAttribute("width")).toBe("17");
+      }
+    });
+
+    it("no badge or count on a tile", () => {
+      for (const b of mountAll(open)) {
+        expect(b.children).toHaveLength(1);
+        expect(b.children[0].tagName.toLowerCase()).toBe("svg");
+        expect(b.textContent?.trim()).toBe("");
+      }
+    });
+
+    it("the rail sits on the ground", () => {
+      expect(decl(".ws-rail", "width")).toBe("46px");
+      expect(decl(".ws-rail", "background")).toBe("transparent");
+      expect(ruleBodies(railCss, ".ws-rail")).not.toMatch(/border-left/);
+    });
+
+    it("tiles: 34 px, the rail's tile variables", () => {
+      expect(decl(".ws-rail__tile", "width")).toBe("34px");
+      expect(decl(".ws-rail__tile", "height")).toBe("34px");
+      expect(decl(".ws-rail__tile", "background")).toBe("var(--ws-rail-tile)");
+      expect(decl(".ws-rail__tile", "box-shadow")).toBe("var(--ws-rail-tile-shadow)");
+      expect(decl(".ws-rail__tile", "color")).toBe("var(--ws-rail-icon)");
+      expect(decl(".ws-rail__tile", "border-radius")).toBe("var(--ws-radius-btn)");
+      const hover = ".ws-rail__tile:hover:not(.btn--disabled)";
+      expect(decl(hover, "background")).toBe("var(--ws-rail-tile-hover)");
+      expect(decl(hover, "color")).toBe("var(--ws-rail-icon-hover)");
+    });
+
+    it("the shown view is filled, listed with its hover, after the hover", () => {
+      const on = '.ws-rail__tile[aria-pressed="true"]:not(.btn--disabled)';
+      const list = selectors(railCss);
+      expect(list).toContain(on);
+      expect(list).toContain(on + ":hover");
+      expect(list.indexOf(on)).toBeGreaterThan(list.indexOf(".ws-rail__tile:hover:not(.btn--disabled)"));
+      expect(decl(on, "background")).toBe("var(--ws-accent)");
+      expect(decl(on, "color")).toBe("var(--ws-on-accent)");
+      expect(decl(on, "box-shadow")).toBe("var(--ws-glow)");
+    });
+
+    it("disabled is muted by colour, never opacity", () => {
+      const d = ".ws-rail__tile.btn--disabled";
+      const list = selectors(railCss);
+      expect(list).toContain(d + ":hover");
+      expect(list.indexOf(d)).toBeGreaterThan(list.indexOf('.ws-rail__tile[aria-pressed="true"]:not(.btn--disabled):hover'));
+      expect(decl(d, "opacity")).toBe("1");
+      expect(decl(d, "color")).toBe("var(--ws-text-muted)");
+      expect(decl(d, "background")).toBe("var(--ws-rail-tile)");
+      expect(decl(d, "cursor")).toBe("not-allowed");
+    });
+
+    it("no --color- token, no pill, no transition or animation", () => {
+      expect(railCss).not.toMatch(/--color-/);
+      expect(railCss).not.toMatch(/999|50%/);
+      expect(railCss).not.toMatch(/transition|animation/);
     });
   });
 });

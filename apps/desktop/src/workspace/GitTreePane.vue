@@ -27,6 +27,8 @@ import { clearCombinedCache } from "../utils/combinedCache";
 import { getPersistedDiffMode, type DiffMode } from "../utils/diffMode";
 import { isEditableTarget } from "../utils/editableTarget";
 import { tw } from "../utils/workspaceStrings";
+import ToolIcon from "../components/icons/ToolIcon.vue";
+import { RAIL_VIEW_ICON } from "./toolRail";
 
 const CommitGraph = defineAsyncComponent(() => import("../components/CommitGraph.vue"));
 const CommitDiffViewer = defineAsyncComponent(() => import("../components/CommitDiffViewer.vue"));
@@ -150,9 +152,10 @@ onBeforeUnmount(closeCombined);
 
 <template>
   <section ref="rootEl" class="ws-tree" tabindex="-1" :aria-label="tw('tree.title')" @keydown="onKeydown">
-    <header class="ws-tree__head">
-      <h2 class="ws-tree__title">{{ tw("tree.title") }}</h2>
-      <button type="button" class="btn btn--icon ws-tree__close" :aria-label="tw('tree.close')" :title="tw('tree.close')" @click="emit('close')">
+    <header class="ws-tree__head ws-pane-head">
+      <span class="ws-pane-head__icon" aria-hidden="true"><ToolIcon :name="RAIL_VIEW_ICON.tree" :size="14" /></span>
+      <h2 class="ws-tree__title ws-pane-head__title">{{ tw("tree.title") }}</h2>
+      <button type="button" class="btn btn--icon ws-tree__close ws-pane-head__close" :aria-label="tw('tree.close')" :title="tw('tree.close')" @click="emit('close')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
         </svg>
@@ -223,31 +226,13 @@ onBeforeUnmount(closeCombined);
   min-width: 0;
   min-height: 0;
   height: 100%;
-  background: var(--color-bg);
-}
-.ws-tree__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-}
-.ws-tree__title {
-  flex: 1;
-  margin: 0;
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-semibold);
-}
-.ws-tree__close {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
+  background: var(--ws-panel);
 }
 .ws-tree__error {
   margin: 0;
   padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-danger);
+  border-bottom: 1px solid var(--ws-line);
+  color: var(--ws-danger-text);
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
 }
@@ -274,7 +259,7 @@ onBeforeUnmount(closeCombined);
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--color-bg);
+  background: var(--ws-panel);
 }
 /* The back ✕ (28 px, --space-3 from the edge) sits over the top right of the
    layer: its error line, the commit card, or without one (no log entry for
@@ -296,8 +281,13 @@ onBeforeUnmount(closeCombined);
   z-index: 2;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-secondary);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-inset);
+  color: var(--ws-text-muted);
+}
+.ws-tree__back:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
 }
 </style>

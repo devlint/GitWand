@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ruleBodies, selectors, strip, styleOf } from "./cssRules";
 import { createApp, h, nextTick, reactive, type App } from "vue";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
@@ -25,6 +26,7 @@ vi.mock("../../utils/backend", async (orig) => ({
   snapshotRestore: fakes.restore,
 }));
 
+import { tw } from "../../utils/workspaceStrings";
 import RestorePane from "../RestorePane.vue";
 import { __resetRestoreMemoryForTests } from "../useRestorePoints";
 
@@ -66,6 +68,7 @@ async function settle() {
 
 const live = reactive({ busyReason: null as string | null });
 
+let closed = 0;
 async function mount(p: { enabled?: boolean; busyReason?: string | null } = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -82,6 +85,7 @@ async function mount(p: { enabled?: boolean; busyReason?: string | null } = {}) 
           return () => (captured = null);
         },
         "onOpen-settings": onOpenSettings,
+        onClose: () => closed++,
       }),
   });
   app.provide("askConfirm", askConfirm);
@@ -111,6 +115,17 @@ afterEach(() => {
 });
 
 describe("RestorePane", () => {
+  it("the head shows the view's icon, the title and the close button", async () => {
+    closed = 0;
+    await mount();
+    const icon = host.querySelector(".ws-pane-head__icon")!;
+    expect(icon.getAttribute("aria-hidden")).toBe("true");
+    expect(icon.querySelector("svg.tool-icon")).not.toBeNull();
+    expect(host.querySelector(".ws-pane-head__title")!.textContent).toBe(tw("restore.title"));
+    host.querySelector<HTMLButtonElement>(".ws-pane-head__close")!.click();
+    expect(closed).toBe(1);
+  });
+
   it("rows 'Before turn N' and 'Before the session', under the agent's session", async () => {
     await mount();
     expect(host.textContent).toContain("Claude Code");
@@ -175,8 +190,12 @@ describe("RestorePane", () => {
     expect(host.querySelector("[role=alert]")!.textContent).toContain("An agent of this task is working");
   });
 
-  it("Time Machine off: the disabled state with the way to the setting, no listing", async () => {
+  it("Time Machine off: an empty state, Open the setting is the one primary", async () => {
     await mount({ enabled: false });
+    const empty = host.querySelector(".ws-empty.ws-restore__state")!;
+    expect(empty).not.toBeNull();
+    expect(empty.querySelector("svg.tool-icon")).not.toBeNull();
+    expect(empty.querySelectorAll("button")).toHaveLength(1);
     expect(host.textContent).toMatch(/Time Machine is off/);
     expect(rows()).toHaveLength(0);
     expect(fakes.list).not.toHaveBeenCalled();
@@ -184,10 +203,27 @@ describe("RestorePane", () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it("no restore point yet: the empty state", async () => {
+  it("no point yet: an empty state with no action", async () => {
     fakes.list.mockResolvedValue([]);
     await mount();
-    expect(host.textContent).toContain("taken when an agent starts working");
+    const empty = host.querySelector(".ws-restore__body .ws-empty.ws-restore__empty")!;
+    expect(empty).not.toBeNull();
+    expect(empty.textContent).toContain(tw("restore.empty"));
+    expect(empty.querySelector("button")).toBeNull();
+  });
+
+  it("no empty state while loading or with an error", async () => {
+    fakes.list.mockRejectedValue(new Error("boom"));
+    await mount();
+    expect(host.querySelector(".ws-restore__error")).not.toBeNull();
+    expect(host.querySelector(".ws-empty")).toBeNull();
+    app!.unmount();
+    host.remove();
+    fakes.list.mockReturnValue(new Promise(() => {}));
+    await mount();
+    expect(host.querySelector(".ws-empty")).toBeNull();
+    expect(host.textContent).toContain(tw("restore.loading"));
+    expect(host.querySelector(".ws-restore__line")!.getAttribute("role")).toBe("status");
   });
 
   it("the confirmation lists files, commit subjects (at most 20, 'and N more') and the branch", async () => {
@@ -368,7 +404,7 @@ describe("RestorePane", () => {
     app!.unmount();
     host.remove();
     await mount({ enabled: false });
-    expect(host.querySelector(".ws-restore__settings")!.className).toBe("btn ws-btn--secondary ws-btn--sm ws-restore__settings");
+    expect(host.querySelector(".ws-restore__settings")!.className).toBe("btn ws-btn--primary ws-btn--sm ws-restore__settings");
     app!.unmount();
     host.remove();
     fakes.list.mockRejectedValueOnce(new Error("boom"));
@@ -404,5 +440,28 @@ describe("RestorePane styles", () => {
       for (const [, px] of v.matchAll(/(\d+(?:\.\d+)?)px/g)) expect(Number(px)).toBeLessThan(20);
     }
     expect(css).not.toMatch(/transition|animation/);
+  });
+});
+
+describe("RestorePane dismiss button", () => {
+  it("wears the pane-close look and beats the global .btn--icon hover", () => {
+    const css = strip(styleOf(readFileSync(resolve(__dirname, "../RestorePane.vue"), "utf8")));
+    const base = ruleBodies(css, ".ws-restore__dismiss");
+    expect(base).toContain("border-radius: var(--ws-radius-sm)");
+    expect(base).toContain("color: var(--ws-text-muted)");
+    expect(base).not.toMatch(/var\(--radius-sm\)/);
+    const hover = ruleBodies(css, ".ws-restore__dismiss:hover:not(:disabled)");
+    expect(hover).toContain("background: var(--ws-hover)");
+    expect(hover).toContain("color: var(--ws-text)");
+  });
+});
+
+describe("RestorePane empty-state layout", () => {
+  it(".ws-restore__state declares no gap, padding or align-items, alone or in a selector list: WorkspaceEmpty owns them", () => {
+    const css = strip(styleOf(readFileSync(resolve(__dirname, "../RestorePane.vue"), "utf8")));
+    // The scan reads the stylesheet at all (a regex on a missing rule would pass vacuously).
+    expect(selectors(css).length).toBeGreaterThan(5);
+    const body = ruleBodies(css, ".ws-restore__state");
+    for (const d of ["gap", "padding", "align-items"]) expect(body).not.toContain(d + ":");
   });
 });

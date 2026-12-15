@@ -300,6 +300,16 @@ describe("WorkspaceShell", () => {
     expect(selectedPath()).toBe("/r1");
   });
 
+  it("no repository: an empty state with Open repository as its one primary", async () => {
+    openRepos([]);
+    await mountShell();
+    const empty = centre().querySelector(".ws-empty.ws-centre__norepo")!;
+    expect(empty).not.toBeNull();
+    expect(empty.querySelector(".ws-empty__line")!.textContent).toBe(tw("noRepoLine"));
+    expect(empty.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+    expect(empty.querySelector("svg.gw-illustration, .gw-illustration")).toBeNull();
+  });
+
   it("with no repository open, the centre holds only the open-repository action and no sidebar row", async () => {
     openRepos([]);
     await mountShell();

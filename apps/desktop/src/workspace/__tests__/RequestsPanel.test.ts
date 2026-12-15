@@ -7,7 +7,7 @@ import { tw } from "../../utils/workspaceStrings";
 import type { PendingRequest } from "../usePermissionRequests";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { strip } from "./cssRules";
+import { ruleBodies, strip, styleOf } from "./cssRules";
 
 const req = (id: string, receivedAt: number, tool: string, scope: string | null = "/wt"): PendingRequest => ({
   requestId: id.repeat(32).slice(0, 32),
@@ -182,7 +182,7 @@ describe("RequestsPanel", () => {
 
 describe("RequestsPanel — the list's spacing (source rule)", () => {
   const sfc = readFileSync(resolve(__dirname, "../RequestsPanel.vue"), "utf-8");
-  const style = strip(sfc.slice(sfc.indexOf("<style")));
+  const style = strip(styleOf(sfc));
   const list = style.match(/\n\.ws-requests__list \{([^}]*)\}/)?.[1] ?? "";
 
   it("stacks the cards apart from each other and from the panel's edges", () => {
@@ -192,5 +192,39 @@ describe("RequestsPanel — the list's spacing (source rule)", () => {
     expect(list).toMatch(/\bgap:\s*var\(--space-4\);/);
     expect(list).toMatch(/\bpadding:\s*var\(--space-4\);/);
     expect(list).not.toMatch(/\bpadding:\s*0;/);
+  });
+});
+
+describe("RequestsPanel — the new language", () => {
+  it("the panel is a popover with the shared head", () => {
+    const { host } = render([req("a", 1_000, "Bash")]);
+    const root = host.querySelector("#ws-requests-panel")!;
+    expect(root.classList.contains("ws-popover")).toBe(true);
+    const head = root.querySelector(".ws-requests__head")!;
+    expect(head.classList.contains("ws-pane-head")).toBe(true);
+    expect(head.querySelector("h2")!.classList.contains("ws-pane-head__title")).toBe(true);
+    expect(head.querySelector("button")!.classList.contains("ws-pane-head__close")).toBe(true);
+    expect(head.querySelector(".ws-pane-head__icon")).toBeNull();
+  });
+
+  it("Go to tab is a small secondary, disabled without a tab", () => {
+    const { host } = render([req("a", 1_000, "Bash"), req("b", 2_000, "Write", null)]);
+    const [on, off] = [...host.querySelectorAll<HTMLButtonElement>(".ws-requests__go")];
+    for (const b of [on, off]) {
+      expect(b.classList.contains("ws-btn--secondary")).toBe(true);
+      expect(b.classList.contains("ws-btn--sm")).toBe(true);
+      expect(b.classList.contains("btn--ghost")).toBe(false);
+      expect(b.classList.contains("btn--sm")).toBe(false);
+    }
+    expect(on.disabled).toBe(false);
+    expect(off.disabled).toBe(true);
+  });
+
+  it("no scoped frame property is left on .ws-requests", () => {
+    const sfc = readFileSync(resolve(__dirname, "../RequestsPanel.vue"), "utf-8");
+    const body = ruleBodies(strip(styleOf(sfc)), ".ws-requests");
+    for (const prop of ["background", "border", "border-radius", "box-shadow"]) expect(body, prop).not.toMatch(new RegExp(`(^|[;\\s])${prop}:`));
+    expect(body).toContain("width: min(560px");
+    expect(strip(styleOf(sfc))).not.toContain("--color-");
   });
 });

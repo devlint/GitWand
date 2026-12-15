@@ -118,7 +118,7 @@ function onKey(e: KeyboardEvent) {
       v-for="v in RAIL_VIEWS"
       :key="viewKey(v)"
       type="button"
-      class="btn btn--icon"
+      class="btn btn--icon ws-rail__tile"
       :class="{ 'btn--disabled': disabled }"
       v-tooltip="viewName(v)"
       :aria-label="viewName(v)"
@@ -128,14 +128,14 @@ function onKey(e: KeyboardEvent) {
       @focus="stopKey = viewKey(v)"
       @click="onView(v)"
     >
-      <ToolIcon :name="RAIL_VIEW_ICON[v]" />
+      <ToolIcon :name="RAIL_VIEW_ICON[v]" :size="17" />
     </button>
     <div class="ws-rail__sep" role="separator" />
     <button
       v-for="a in actions"
       :key="a"
       type="button"
-      class="btn btn--icon"
+      class="btn btn--icon ws-rail__tile"
       :class="{ 'btn--disabled': disabled }"
       v-tooltip="tip(a)"
       :aria-label="nameOf(a)"
@@ -144,11 +144,11 @@ function onKey(e: KeyboardEvent) {
       @focus="stopKey = a"
       @click="onAction(a)"
     >
-      <ToolIcon :name="RAIL_ICON[a]" />
+      <ToolIcon :name="RAIL_ICON[a]" :size="17" />
     </button>
     <button
       type="button"
-      class="btn btn--icon ws-rail__search"
+      class="btn btn--icon ws-rail__tile ws-rail__search"
       v-tooltip="tw('rail.paletteTip', paletteShortcutLabel(IS_MAC))"
       :aria-label="tw('rail.palette')"
       :aria-keyshortcuts="paletteAriaShortcut(IS_MAC)"
@@ -156,42 +156,61 @@ function onKey(e: KeyboardEvent) {
       @focus="stopKey = SEARCH"
       @click="emit('palette')"
     >
-      <ToolIcon name="search" />
+      <ToolIcon name="search" :size="17" />
     </button>
   </div>
 </template>
 
 <style scoped>
+/* Tiles on the ground: the rail has no panel of its own. */
 .ws-rail {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
-  width: 44px;
+  gap: 8px;
+  width: 46px;
   flex: none;
   box-sizing: border-box;
-  padding: var(--space-3) 0;
-  background: var(--color-bg-secondary);
-  border-left: 1px solid var(--color-border);
+  padding: 8px 0;
+  background: transparent;
+  border: none;
 }
-/* `.btn--disabled` dims it as `:disabled` would; no hover feedback either. */
-.ws-rail .btn--disabled:hover {
-  background: none;
-  color: var(--color-text-muted);
+.ws-rail__tile {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: var(--ws-radius-btn);
+  background: var(--ws-rail-tile);
+  box-shadow: var(--ws-rail-tile-shadow);
+  color: var(--ws-rail-icon);
 }
-/* A view shown beside the task: its toggle stays lit, hovered or not. */
-.ws-rail .btn--icon[aria-pressed="true"]:not(.btn--disabled),
-.ws-rail .btn--icon[aria-pressed="true"]:not(.btn--disabled):hover {
-  color: var(--color-accent);
-  background: var(--color-accent-soft);
+.ws-rail__tile:hover:not(.btn--disabled) {
+  background: var(--ws-rail-tile-hover);
+  color: var(--ws-rail-icon-hover);
 }
-/* The rule between the views and the actions. */
+/* The view shown beside the task: filled, hovered or not. */
+.ws-rail__tile[aria-pressed="true"]:not(.btn--disabled),
+.ws-rail__tile[aria-pressed="true"]:not(.btn--disabled):hover {
+  background: var(--ws-accent);
+  color: var(--ws-on-accent);
+  box-shadow: var(--ws-glow);
+}
+/* Disabled: muted by colour, no hover feedback, never by opacity. */
+.ws-rail__tile.btn--disabled,
+.ws-rail__tile.btn--disabled:hover {
+  opacity: 1;
+  cursor: not-allowed;
+  background: var(--ws-rail-tile);
+  color: var(--ws-text-muted);
+}
+/* The line is drawn by CSS; its role="separator" groups the views and the actions. */
 .ws-rail__sep {
   width: 20px;
   height: 1px;
   flex: none;
-  margin: var(--space-1) 0;
-  background: var(--color-border);
+  margin: 4px 0;
+  background: var(--ws-trunk);
 }
 .ws-rail__search {
   margin-top: auto;

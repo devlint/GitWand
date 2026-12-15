@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp, h, nextTick, type App } from "vue";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import TaskLauncher from "../TaskLauncher.vue";
+import { tw } from "../../utils/workspaceStrings";
+import { ruleBodies, styleOf } from "./cssRules";
+import type { Task } from "../useTasks";
+
+let app: App | null = null;
+let host: HTMLElement;
+const launches: unknown[][] = [];
+
+async function mountLauncher() {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  launches.length = 0;
+  const task = { path: "/repo/wt", repoPath: "/repo", branch: "feat" } as unknown as Task;
+  app = createApp({
+    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a) }),
+  });
+  app.mount(host);
+  await nextTick();
+}
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  host?.remove();
+});
+
+describe("TaskLauncher", () => {
+  it("an empty state with the session icon, the sentence and the path", async () => {
+    await mountLauncher();
+    const root = host.querySelector(".ws-empty.ws-launcher")!;
+    expect(root).not.toBeNull();
+    expect(root.querySelector(".ws-empty__icon svg")).not.toBeNull();
+    expect(root.querySelector(".ws-empty__line")!.textContent).toBe(tw("launcherTitle"));
+    const hint = root.querySelector<HTMLElement>(".ws-launcher__hint")!;
+    expect(hint.textContent).toBe(tw("launcherHint", "/repo/wt"));
+    expect(hint.getAttribute("title")).toBe("/repo/wt");
+  });
+
+  it("exactly one primary, Start a shell; the agents are secondary with their icons", async () => {
+    await mountLauncher();
+    const shell = host.querySelector('[data-launch="shell"]')!;
+    expect(shell.classList.contains("ws-btn--primary")).toBe(true);
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+    for (const a of ["claude", "codex", "opencode", "antigravity"]) {
+      const b = host.querySelector(`[data-launch="${a}"]`)!;
+      expect(b.classList.contains("ws-btn--secondary")).toBe(true);
+      expect(b.querySelector("svg, img")).not.toBeNull(); // antigravity is an <img>
+    }
+    expect(host.querySelectorAll(".btn--primary, .btn--secondary")).toHaveLength(0);
+  });
+
+  it("no illustration", async () => {
+    await mountLauncher();
+    expect(host.querySelector(".ws-launcher__art")).toBeNull();
+    expect(host.querySelector(".gw-illustration")).toBeNull();
+  });
+
+  it("launch emits", async () => {
+    await mountLauncher();
+    host.querySelector<HTMLElement>('[data-launch="shell"]')!.click();
+    host.querySelector<HTMLElement>('[data-launch="claude"]')!.click();
+    expect(launches).toEqual([[], ["claude"]]);
+  });
+});
+
+describe("TaskLauncher source rules", () => {
+  const css = styleOf(readFileSync(resolve(__dirname, "../TaskLauncher.vue"), "utf8"));
+  it("uses no --color- token and keeps only the height on .ws-launcher", () => {
+    expect(css).not.toContain("--color-");
+    const body = ruleBodies(css, ".ws-launcher");
+    expect(body).toContain("height: 100%");
+    for (const d of ["gap", "padding", "align-items", "display"]) expect(body).not.toContain(d + ":");
+  });
+});
+
+describe("WorkspaceBody empty-state rules", () => {
+  const css = styleOf(readFileSync(resolve(__dirname, "../WorkspaceBody.vue"), "utf8"));
+  it("the no-repo and loading rules use no --color- token and no gap", () => {
+    expect(ruleBodies(css, ".ws-centre__loading")).not.toContain("--color-");
+    expect(ruleBodies(css, ".ws-centre__loading")).toContain("var(--ws-text-muted)");
+    expect(ruleBodies(css, ".ws-centre__empty")).not.toContain("--color-");
+    const empty = ruleBodies(css, ".ws-centre__empty");
+    for (const d of ["gap", "padding", "flex-direction"]) expect(empty).not.toContain(d + ":");
+    expect(css).not.toMatch(/\.ws-centre__norepo\s*\{/);
+  });
+});

@@ -33,6 +33,9 @@ vi.mock("../../components/PrDetailView.vue", async () => {
   };
 });
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, selectors, strip, styleOf } from "./cssRules";
 import PrPane from "../PrPane.vue";
 import { tw } from "../../utils/workspaceStrings";
 import type { PrStanding } from "../usePrStanding";
@@ -93,6 +96,15 @@ afterEach(() => {
 });
 
 describe("PrPane", () => {
+  it("the head shows the view's icon, the title and the close button", async () => {
+    await mount({ standing: { kind: "loading" }, panel: null, error: null });
+    const icon = host.querySelector(".ws-pane-head__icon")!;
+    expect(icon.getAttribute("aria-hidden")).toBe("true");
+    expect(icon.querySelector("svg.tool-icon")).not.toBeNull();
+    expect(host.querySelector(".ws-pane-head__title")!.textContent).toBe(tw("pr.title"));
+    expect(host.querySelector(".ws-pane-head__close")).toBe(host.querySelector(".ws-pr__close"));
+  });
+
   it("loading standing: only the loading line", async () => {
     await mount({ standing: { kind: "loading" }, panel: null, error: null });
     expect(host.textContent).toContain(tw("pr.loading"));
@@ -106,31 +118,42 @@ describe("PrPane", () => {
     expect(host.querySelector(".stub-detail")).toBeNull();
   });
 
-  it("none: the line and Open Integration", async () => {
+  it("none: an empty state with Open Integration as its one primary", async () => {
     await mount({ standing: { kind: "none", previous: null }, panel: null, error: null });
-    expect(host.textContent).toContain(tw("pr.none"));
+    const empty = host.querySelector(".ws-empty.ws-pr__state")!;
+    expect(empty).not.toBeNull();
+    expect(empty.textContent).toContain(tw("pr.none"));
+    expect(empty.querySelector("svg.tool-icon")).not.toBeNull();
     expect(host.textContent).not.toContain(tw("pr.loading"));
-    (host.querySelector(".ws-pr__integration") as HTMLButtonElement).click();
+    const go = host.querySelector(".ws-pr__integration") as HTMLButtonElement;
+    expect(go.className).toBe("btn ws-btn--primary ws-btn--sm ws-pr__integration");
+    go.click();
     expect(onOpenIntegration).toHaveBeenCalledTimes(1);
-  });
-
-  it("action buttons use the workspace's ghost small style", async () => {
-    await mount({ standing: { kind: "none", previous: null }, panel: null, error: null });
-    expect(host.querySelector(".ws-pr__integration")?.className).toContain("btn btn--ghost btn--sm");
-    app?.unmount();
-    host.remove();
-    await mount({ standing: PR_STANDING, panel: null, error: "boom" });
-    expect(host.querySelector(".ws-pr__retry")?.className).toContain("btn btn--ghost btn--sm");
   });
 
   it("unavailable: the GitHub-only line", async () => {
     await mount({ standing: { kind: "unavailable" }, panel: null, error: null });
     expect(host.textContent).toContain(tw("pr.githubOnly"));
     expect(host.querySelector("button.ws-pr__integration")).toBeNull();
+    const empty = host.querySelector(".ws-empty.ws-pr__state")!;
+    expect(empty.textContent).toContain(tw("pr.githubOnly"));
+    expect(empty.querySelector("button")).toBeNull();
+    expect(host.querySelectorAll("button")).toHaveLength(1); // the head's close
   });
 
-  it("error: the message and a Retry that emits retry", async () => {
+  it("loading is a status line, not an empty state", async () => {
+    await mount({ standing: { kind: "loading" }, panel: null, error: null });
+    expect(host.querySelector(".ws-empty")).toBeNull();
+    const line = host.querySelector(".ws-pr__state p.ws-pr__line")!;
+    expect(line.getAttribute("role")).toBe("status");
+    expect(line.textContent).toBe(tw("pr.loading"));
+  });
+
+  it("error: the line and a small secondary Retry", async () => {
     await mount({ standing: PR_STANDING, panel: null, error: "boom" });
+    expect(host.querySelector(".ws-empty")).toBeNull();
+    expect(host.querySelector("p.ws-pr__line--error")!.getAttribute("role")).toBe("alert");
+    expect(host.querySelector(".ws-pr__retry")!.className).toBe("btn ws-btn--secondary ws-btn--sm ws-pr__retry");
     expect(host.textContent).toContain(tw("pr.loadError", "boom"));
     expect(host.textContent).not.toContain(tw("pr.loading"));
     (host.querySelector(".ws-pr__retry") as HTMLButtonElement).click();
@@ -228,5 +251,15 @@ describe("PrPane", () => {
     await settle();
     expect(stubs.injected).toBe(b);
     expect(stubs.mounts).toBe(2);
+  });
+});
+
+describe("PrPane empty-state layout", () => {
+  it(".ws-pr__state declares no gap, padding or align-items, alone or in a selector list: WorkspaceEmpty owns them", () => {
+    const css = strip(styleOf(readFileSync(resolve(__dirname, "../PrPane.vue"), "utf8")));
+    // The scan reads the stylesheet at all (a regex on a missing rule would pass vacuously).
+    expect(selectors(css).length).toBeGreaterThan(5);
+    const body = ruleBodies(css, ".ws-pr__state");
+    for (const d of ["gap", "padding", "align-items"]) expect(body).not.toContain(d + ":");
   });
 });

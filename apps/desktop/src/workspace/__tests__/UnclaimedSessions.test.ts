@@ -4,6 +4,9 @@ import { createApp, h, nextTick } from "vue";
 import UnclaimedSessions from "../UnclaimedSessions.vue";
 import type { UnclaimedRow } from "../useUnclaimedSessions";
 import type { TerminalSessionInfo } from "../../utils/backend";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, strip, styleOf } from "./cssRules";
 import { tw } from "../../utils/workspaceStrings";
 
 function info(id: number, cwd: string, kind: string, alive = true, exitCode: number | null = null): TerminalSessionInfo {
@@ -108,5 +111,22 @@ describe("UnclaimedSessions", () => {
     const ids = [...host.querySelectorAll(".ws-unclaimed__cwd")].map((e) => e.id);
     expect(new Set(ids).size).toBe(3);
     unmount();
+  });
+
+  it("button levels", () => {
+    const { host, unmount } = render(ROWS);
+    const cls = (sel: string) => [...host.querySelector(sel)!.classList];
+    for (const sel of [".ws-unclaimed__open", ".ws-unclaimed__close"]) {
+      expect(cls(sel)).toEqual(expect.arrayContaining(["ws-btn--secondary", "ws-btn--sm"]));
+      expect(cls(sel)).not.toContain("btn--ghost");
+    }
+    expect(cls(".ws-unclaimed__close-all")).toEqual(expect.arrayContaining(["ws-btn--danger", "ws-btn--sm"]));
+    expect(cls(".ws-unclaimed__toggle")).toEqual(expect.arrayContaining(["btn--ghost", "btn--sm"]));
+    unmount();
+  });
+
+  it("leaves the radius to the button level", () => {
+    const src = readFileSync(resolve(__dirname, "../UnclaimedSessions.vue"), "utf-8");
+    expect(ruleBodies(strip(styleOf(src)), ".ws-unclaimed__btn")).not.toContain("border-radius");
   });
 });

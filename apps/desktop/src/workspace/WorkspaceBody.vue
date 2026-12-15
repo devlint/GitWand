@@ -6,7 +6,6 @@
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
-import GitWandIllustration from "../components/GitWandIllustration.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
@@ -51,6 +50,7 @@ import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../u
 import TaskLauncher from "./TaskLauncher.vue";
 import TaskSidebar from "./TaskSidebar.vue";
 import UnclaimedSessions from "./UnclaimedSessions.vue";
+import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { useUnclaimedSessions } from "./useUnclaimedSessions";
 import { taskTitle, uniqueTabTitle } from "./taskLabel";
 import { createTaskArchive } from "./useTaskArchive";
@@ -1819,7 +1819,7 @@ async function backToClassic() {
           @focusout="(e: FocusEvent) => onNoticeFocus(e, n.id, false)"
         >
           <span class="ws-error__text">{{ n.text }}</span>
-          <button v-if="n.link" type="button" class="btn btn--secondary btn--sm" @click="openNoticeLink(n.id, n.link.url)">{{ n.link.label }}</button>
+          <button v-if="n.link" type="button" class="btn ws-btn--secondary ws-btn--sm" @click="openNoticeLink(n.id, n.link.url)">{{ n.link.label }}</button>
           <button type="button" class="btn btn--icon ws-error__close" v-tooltip="t('common.close')" @click="dismissNotice(n.id)">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
@@ -1828,10 +1828,9 @@ async function backToClassic() {
         </div>
       </div>
 
-      <div v-if="noRepo" class="ws-centre__empty ws-centre__norepo">
-        <GitWandIllustration :width="240" />
-        <button type="button" class="btn btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
-      </div>
+      <WorkspaceEmpty v-if="noRepo" class="ws-centre__empty ws-centre__norepo" icon="folder" :line="tw('noRepoLine')">
+        <button type="button" class="btn ws-btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
+      </WorkspaceEmpty>
       <div v-else-if="!selected" class="ws-centre__empty ws-centre__loading" role="status">
         {{ tw("loadingTasks") }}
       </div>
@@ -2203,10 +2202,10 @@ async function backToClassic() {
   align-items: center;
   gap: var(--space-4);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  background: var(--color-danger-soft);
-  color: var(--color-text);
+  background: var(--ws-danger-bg);
+  color: var(--ws-text);
   font-size: var(--font-size-base);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--ws-line);
 }
 .ws-error__text {
   flex: 1;
@@ -2219,7 +2218,7 @@ async function backToClassic() {
   white-space: pre-line;
 }
 .ws-error__text:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--ws-focus);
   outline-offset: 2px;
 }
 /* The notices' live region: a column of lines, nothing when empty. */
@@ -2230,22 +2229,20 @@ async function backToClassic() {
 }
 /* The informational variant: same line, the accent's soft tint instead of the danger's. */
 .ws-notice {
-  background: var(--color-accent-soft);
+  background: var(--ws-accent-soft);
 }
 .ws-error__close {
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--ws-radius-sm);
 }
+/* Shared with a WorkspaceEmpty root (no repository): same specificity as .ws-empty, so
+   nothing here beyond the identical centring (no gap, padding, flex-direction). */
 .ws-centre__empty {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.ws-centre__norepo {
-  flex-direction: column;
-  gap: var(--space-8);
 }
 .ws-centre__head {
   display: flex;
@@ -2357,7 +2354,7 @@ async function backToClassic() {
   border: 0;
 }
 .ws-centre__loading {
-  color: var(--color-text-muted);
+  color: var(--ws-text-muted);
   font-size: var(--font-size-md);
 }
 .ws-centre__main {

@@ -4,6 +4,9 @@ import { createApp, h, nextTick, shallowRef } from "vue";
 import ActivityPanel from "../ActivityPanel.vue";
 import { tw } from "../../utils/workspaceStrings";
 import type { FeedEntry, FeedKind } from "../activityFeed";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { ruleBodies, strip } from "./cssRules";
 
 // Noon local time, so "yesterday" and "three days ago" stay on their own local days.
 const NOW = new Date(2026, 11, 7, 12, 0, 0).getTime();
@@ -294,5 +297,79 @@ describe("ActivityPanel", () => {
     const [a, b] = rows(host);
     expect(a.querySelector(".ws-activity__sr")?.textContent).toBe(tw("feed.unreadRow"));
     expect(b.querySelector(".ws-activity__sr")).toBeNull();
+  });
+
+  it("the panel is a popover with the shared head", () => {
+    const { host } = render([entry("a", NOW - HOUR)]);
+    expect(host.querySelector("#ws-activity-panel")?.classList.contains("ws-popover")).toBe(true);
+    const head = host.querySelector(".ws-activity__head");
+    expect(head?.classList.contains("ws-pane-head")).toBe(true);
+    expect(head?.querySelector(".ws-pane-head__icon")?.getAttribute("aria-hidden")).toBe("true");
+    expect(head?.querySelector(".ws-activity__heading")?.classList.contains("ws-pane-head__title")).toBe(true);
+    expect(head?.querySelector(".ws-activity__close")?.classList.contains("ws-pane-head__close")).toBe(true);
+  });
+
+  it("Mark all read and Clear are small secondary buttons", () => {
+    const { host } = render([entry("a", NOW - HOUR)]);
+    for (const text of [tw("feed.markAllRead"), tw("feed.clear")]) {
+      const b = buttonNamed(host, text)!;
+      expect(b.classList.contains("ws-btn--secondary"), text).toBe(true);
+      expect(b.classList.contains("ws-btn--sm"), text).toBe(true);
+      expect(b.classList.contains("btn--ghost"), text).toBe(false);
+    }
+  });
+
+  it("empty: the empty state with the bell", () => {
+    const { host } = render([]);
+    const empty = host.querySelector(".ws-empty.ws-activity__empty")!;
+    expect(empty.textContent).toContain(tw("feed.empty"));
+    expect(empty.querySelector("button")).toBeNull();
+    expect(empty.querySelector(".ws-empty__icon svg")).not.toBeNull();
+  });
+
+  it("each row carries its tone", () => {
+    const { host } = render([
+      entry("a", NOW - HOUR, "blocked"),
+      entry("b", NOW - 2 * HOUR, "ci-failed"),
+      entry("c", NOW - 3 * HOUR, "pr-closed"),
+    ]);
+    expect(rows(host).map((r) => r.getAttribute("data-tone"))).toEqual(["waiting", "danger", "idle"]);
+  });
+
+  it("no --alert class is left", () => {
+    const { host } = render([entry("a", NOW - HOUR, "blocked"), entry("b", NOW - 2 * HOUR, "ci-failed")]);
+    expect(host.querySelector(".ws-activity__row--alert")).toBeNull();
+  });
+});
+
+describe("ActivityPanel source", () => {
+  const src = readFileSync(resolve(__dirname, "../ActivityPanel.vue"), "utf8");
+  const style = strip(/<style scoped[^>]*>([\s\S]*?)<\/style>/.exec(src)![1]);
+
+  it("no scoped frame property is left on .ws-activity", () => {
+    const body = ruleBodies(style, ".ws-activity");
+    for (const p of ["background", "border", "border-radius", "box-shadow"]) {
+      expect(body, p).not.toMatch(new RegExp(`(^|[;\\s])${p}\\s*:`));
+    }
+  });
+
+  it("a gone task is muted by colour, never opacity", () => {
+    expect(ruleBodies(style, ".ws-activity__row--gone .ws-activity__task")).toContain("color: var(--ws-text-muted)");
+    expect(style).not.toContain("opacity");
+  });
+
+  it("the tone rules use the status-ring variables", () => {
+    const tone = (t: string) => ruleBodies(style, `.ws-activity__row[data-tone="${t}"] .ws-activity__icon`);
+    expect(tone("waiting")).toContain("var(--ws-waiting-ring)");
+    expect(tone("you")).toContain("var(--ws-you)");
+    expect(tone("pr")).toContain("var(--ws-pr-ring)");
+    expect(tone("danger")).toContain("var(--ws-danger-text)");
+  });
+
+  it("no --color- token, no pill, no transition or animation", () => {
+    expect(style).not.toContain("--color-");
+    expect(style).not.toContain("--radius-pill");
+    expect(style).not.toContain("9999px");
+    expect(style).not.toMatch(/transition|animation/);
   });
 });

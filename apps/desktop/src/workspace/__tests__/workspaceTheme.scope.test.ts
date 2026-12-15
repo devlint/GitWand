@@ -162,4 +162,48 @@ describe("workspaceTheme.css scope", () => {
       if (!/\.im__dot\s*$/.test(m[1].trim())) expect(m[2], m[1].trim()).not.toMatch(/border-radius\s*:\s*50%/);
     }
   });
+  it("pane-head rules follow the order: base, then close, then close:hover", () => {
+    const heads = selectors(css);
+    const at = (sel: string) => heads.indexOf(sel);
+    const base = at(".ws-root .ws-pane-head");
+    const close = at(".ws-root .ws-pane-head__close");
+    const hover = at(".ws-root .ws-pane-head__close:hover:not(:disabled)");
+    expect(base).toBeGreaterThanOrEqual(0);
+    expect(close).toBeGreaterThan(base);
+    expect(hover).toBeGreaterThan(close);
+  });
+
+  // Each entry: the component, its class prefix, and the head selectors it must not style itself.
+  // Tasks 5 and 6 append ActivityPanel.vue and RequestsPanel.vue.
+  const HEAD_OWNERS: [string, string, string[]][] = [
+    ["GitTreePane.vue", ".ws-tree", ["__head", "__title", "__close"]],
+    ["PrPane.vue", ".ws-pr", ["__head", "__title", "__close"]],
+    ["RestorePane.vue", ".ws-restore", ["__head", "__title", "__close"]],
+    ["ActivityPanel.vue", ".ws-activity", ["__head", "__heading", "__close"]],
+    ["RequestsPanel.vue", ".ws-requests", ["__head", "__title", "__close"]],
+  ];
+  it.each(HEAD_OWNERS)("no scoped head rule is left in %s", (file, prefix, heads) => {
+    const src = readFileSync(resolve(__dirname, "..", file), "utf8");
+    const scoped = strip(/<style scoped[^>]*>([\s\S]*?)<\/style>/.exec(src)?.[1] ?? "");
+    for (const h of heads) expect(selectors(scoped).filter((s) => s.startsWith(prefix + h)), prefix + h).toEqual([]);
+  });
+
+  it("the popover frame is in workspaceTheme.css under .ws-root", () => {
+    const body = ruleBodies(css, ".ws-root .ws-popover");
+    for (const d of ["var(--ws-panel)", "var(--ws-line-strong)", "var(--ws-radius-panel)", "var(--ws-popover-shadow)", "var(--ws-text)"]) {
+      expect(body, d).toContain(d);
+    }
+  });
+
+  it("the three pane bodies use workspace variables, the error line the danger text", () => {
+    for (const [file] of HEAD_OWNERS.slice(0, 3)) {
+      const src = readFileSync(resolve(__dirname, "..", file), "utf8");
+      const scoped = strip(/<style scoped[^>]*>([\s\S]*?)<\/style>/.exec(src)?.[1] ?? "");
+      // `:deep()` rules target the embedded views' own classes and may use their tokens.
+      const own = scoped.replace(/[^{}]*:deep\([^{}]*\{[^{}]*\}/g, "");
+      expect(own, file).not.toContain("--color-");
+    }
+    const tree = strip(/<style scoped[^>]*>([\s\S]*?)<\/style>/.exec(readFileSync(resolve(__dirname, "../GitTreePane.vue"), "utf8"))?.[1] ?? "");
+    expect(ruleBodies(tree, ".ws-tree__error")).toContain("color: var(--ws-danger-text)");
+  });
 });
