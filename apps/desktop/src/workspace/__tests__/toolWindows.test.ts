@@ -146,7 +146,7 @@ describe("createToolWindows", () => {
     app = createApp({
       render: () =>
         h("div", { "data-selected": selection.value.path }, [
-          h(ToolWindows, { windows: w, branches: [], updates: {} }),
+          h(ToolWindows, { windows: w, branches: [], updates: {}, where: "modal" }),
         ]),
     });
     app.mount(host);
@@ -160,6 +160,32 @@ describe("createToolWindows", () => {
     expect(host.querySelector(".tags-stub")?.getAttribute("data-cwd")).toBe(A.path);
     expect(tagsCwds.length).toBeGreaterThan(0);
     expect(tagsCwds.every((c) => c === A.path)).toBe(true);
+  });
+
+  it("ToolWindows renders only the windows of its where", async () => {
+    const w = createToolWindows(fakeDeps());
+    const paneHost = document.createElement("div");
+    const modalHost = document.createElement("div");
+    document.body.append(paneHost, modalHost);
+    const a1 = createApp({ render: () => h(ToolWindows, { windows: w, branches: [], updates: {}, where: "pane" }) });
+    const a2 = createApp({ render: () => h(ToolWindows, { windows: w, branches: [], updates: {}, where: "modal" }) });
+    a1.mount(paneHost);
+    a2.mount(modalHost);
+    try {
+      w.show("tags", A, "pane");
+      await vi.dynamicImportSettled();
+      await nextTick();
+      expect(paneHost.querySelector(".tags-stub")).not.toBeNull();
+      expect(modalHost.querySelector(".tags-stub")).toBeNull();
+      w.show("tags", A);
+      await vi.dynamicImportSettled();
+      await nextTick();
+      expect(paneHost.querySelector(".tags-stub")).toBeNull();
+      expect(modalHost.querySelector(".tags-stub")).not.toBeNull();
+    } finally {
+      a1.unmount();
+      a2.unmount();
+    }
   });
 
   it("stashRefresh refreshes the window's task", () => {

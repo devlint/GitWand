@@ -802,6 +802,7 @@ export const DOMAINS = {
       // The v3 windows the rail opens, on the selected task's worktree.
       "workspace/ToolWindows.vue",
       "workspace/toolWindows.ts",
+      "workspace/RailWindowPane.vue",
       // The command palette in the workspace: its actions, their routing, Cmd/Ctrl+K.
       "workspace/workspacePalette.ts",
       // Terminal sessions from before a reload that no tab took: the sidebar notice.
@@ -1222,7 +1223,8 @@ export const FATES = {
   "workspace/PermissionCard.vue": { fate: "keep", note: "Allow / Deny a held permission request, above the tab that asked.", reviewed: false },
   "workspace/RequestsPanel.vue": { fate: "keep", note: "Every pending permission request, from the sidebar's Requests button.", reviewed: false },
   "workspace/ToolRail.vue": { fate: "keep", note: "The tool rail: stash, tags, worktrees, submodules, issue, release notes, search.", reviewed: false },
-  "workspace/ToolWindows.vue": { fate: "keep", note: "Hosts the v3 windows the tool rail opens (stash, tags, worktrees, submodules, release notes).", reviewed: false },
+  "workspace/ToolWindows.vue": { fate: "keep", note: "Chooses the v3 window the tool rail opened (stash, tags, worktrees, submodules, release notes), in the pane or as the fallback modal.", reviewed: false },
+  "workspace/RailWindowPane.vue": { fate: "keep", note: "The split pane's frame for a rail window: the rail icon, the title, ✕, and the v3 window inline below.", reviewed: false },
   "workspace/TaskSidebar.vue": { fate: "keep", note: "The task sidebar's first slice.", reviewed: false },
   "workspace/UnclaimedSessions.vue": { fate: "keep", note: "Terminal sessions from before a reload that no tab took, at the top of the task sidebar.", reviewed: false },
   "workspace/WorkspaceBody.vue": { fate: "keep", reviewed: false },

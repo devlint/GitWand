@@ -6,6 +6,8 @@
  * `hide-create` removes its entries. WorktreeManager hands a removal to the
  * workspace's archive (`remove-externally`) and lists a retried setup under
  * the worktree's own task (`setup-scope`).
+ * `where` says which open window this instance draws: the split pane's
+ * (inside RailWindowPane, embedded) or the fallback modal's.
  */
 import { computed, defineAsyncComponent } from "vue";
 import type { GitBranch } from "../utils/backend";
@@ -21,9 +23,11 @@ const props = defineProps<{
   windows: ToolWindows;
   branches: GitBranch[];
   updates: Record<string, number>;
+  /** Which open window this instance renders: the pane's (embedded) or the fallback modal. */
+  where: "pane" | "modal";
 }>();
 
-const open = computed(() => props.windows.open.value);
+const open = computed(() => (props.windows.open.value?.where === props.where ? props.windows.open.value : null));
 const on = props.windows.handlers;
 const close = () => props.windows.close();
 </script>

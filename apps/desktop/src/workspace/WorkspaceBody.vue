@@ -2062,7 +2062,7 @@ async function backToClassic() {
       @palette="showPalette = true"
     />
 
-    <ToolWindows :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
+    <ToolWindows :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" where="modal" />
     <CreateIssueModal v-if="createIssue.isOpen.value" />
     <SearchPalette
       v-if="showPalette"

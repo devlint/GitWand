@@ -118,4 +118,9 @@ describe("workspace edge room", () => {
     expect(pad).toBe("12px 16px");
     for (const side of pad!.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
   });
+
+  it("the embedded window's header keeps 4 px for its actions' rings", () => {
+    const rail = style("RailWindowPane.vue");
+    expect(decl(rail, ".ws-rail-window :deep(.base-modal__header)", "padding")).toBe(PANE_HEAD);
+  });
 });

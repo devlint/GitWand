@@ -437,6 +437,7 @@ const en = {
   "tree.close": "Close the Git Tree",
   "pr.title": "Pull request",
   "pr.close": "Close the pull request",
+  "railWindow.close": "Close {0}",
   "pr.loading": "Looking for the task's pull request…",
   "pr.none": "No pull request for this task yet.",
   "pr.openIntegration": "Open Integration",

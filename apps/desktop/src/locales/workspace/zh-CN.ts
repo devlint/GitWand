@@ -430,6 +430,7 @@ const dict: Record<WorkspaceKey, string> = {
   "tree.close": "关闭 Git 树图",
   "pr.title": "拉取请求",
   "pr.close": "关闭拉取请求",
+  "railWindow.close": "关闭{0}",
   "pr.loading": "正在查找任务的拉取请求…",
   "pr.none": "此任务还没有拉取请求。",
   "pr.openIntegration": "打开集成",
