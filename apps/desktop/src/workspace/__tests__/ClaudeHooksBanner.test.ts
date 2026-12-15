@@ -58,7 +58,7 @@ describe("ClaudeHooksBanner — levels and card", () => {
     const card = ruleBodies(style, ".ws-hooks");
     expect(card).toContain("var(--ws-inset)");
     expect(card).toContain("var(--ws-radius-frame)");
-    expect(card).toContain("margin: 0 24px 12px");
+    expect(card).toContain("margin: 0 20px 12px");
     expect(style).not.toContain("--color-");
   });
 });

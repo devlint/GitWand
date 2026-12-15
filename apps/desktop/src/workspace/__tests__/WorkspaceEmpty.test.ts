@@ -67,12 +67,6 @@ describe("WorkspaceEmpty", () => {
     expect(kids.map((k) => k.className)).toEqual(["ws-empty__icon", "ws-empty__line", "d", "ws-empty__actions"]);
   });
 
-  it("role status only when asked", () => {
-    expect(empty({ icon: "pr", line: "x" }).firstElementChild!.hasAttribute("role")).toBe(false);
-    app?.unmount(); host?.remove();
-    expect(empty({ icon: "pr", line: "x", role: "status" }).firstElementChild!.getAttribute("role")).toBe("status");
-  });
-
   it("a caller's class lands on the root", () => {
     const el = mount(() => h(WorkspaceEmpty as Component, { class: "ws-pr__state", line: "x" }));
     const root = el.firstElementChild as HTMLElement;

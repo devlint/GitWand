@@ -2234,7 +2234,7 @@ async function backToClassic() {
 .ws-error__close {
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--ws-radius-sm);
 }
 /* Shared with a WorkspaceEmpty root (no repository): same specificity as .ws-empty, so
    nothing here beyond the identical centring (no gap, padding, flex-direction). */

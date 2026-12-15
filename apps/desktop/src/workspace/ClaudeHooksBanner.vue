@@ -40,7 +40,7 @@ const planned = computed(() => JSON.stringify(props.status.planned, null, 2));
 
 <style scoped>
 .ws-hooks {
-  margin: 0 24px 12px;
+  margin: 0 20px 12px;
   padding: 12px 16px;
   display: flex;
   flex-direction: column;

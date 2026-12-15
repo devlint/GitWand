@@ -58,6 +58,7 @@ describe("TaskLauncher", () => {
   it("no illustration", async () => {
     await mountLauncher();
     expect(host.querySelector(".ws-launcher__art")).toBeNull();
+    expect(host.querySelector(".gw-illustration")).toBeNull();
   });
 
   it("launch emits", async () => {

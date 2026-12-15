@@ -104,7 +104,7 @@ function statusText(row: UnclaimedRow): string {
   width: 100%;
   justify-content: flex-start;
   color: var(--ws-text);
-  border-radius: var(--radius-sm);
+  border-radius: var(--ws-radius-sm);
   text-align: left;
 }
 .ws-unclaimed__chevron {

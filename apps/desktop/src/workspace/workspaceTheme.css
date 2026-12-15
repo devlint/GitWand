@@ -106,6 +106,7 @@
   --ws-diff-add-bg: #22c55e14;
   --ws-diff-del-bg: #f871711a;
   --ws-diff-lineno: #8a8aa8;
+  /* Also the accent icon colour of the pane heads, not only the empty states. */
   --ws-empty-icon: #a78bfa;
   /* Slice 6: Integration mode, restore points. */
   --ws-step-dot-bg: #22222e;
@@ -205,6 +206,7 @@
   --ws-diff-add-bg: #22c55e1f;
   --ws-diff-del-bg: #ef44441a;
   --ws-diff-lineno: #5f5b80;
+  /* Also the accent icon colour of the pane heads. */
   --ws-empty-icon: #7c3aed;
   /* Slice 6: Integration mode, restore points. */
   --ws-step-dot-bg: #e4e1ef;
@@ -251,6 +253,8 @@
 /*
  * Button levels. Always used with .btn: focus ring (button:focus-visible) and
  * disabled (.btn:disabled) stay the global ones, so no level sets opacity or outline.
+ * Deliberate: the levels keep the shared .btn:disabled look (opacity), so earlier slices
+ * are not restyled; only the rail and the refused restore actions are muted by colour.
  */
 .btn.ws-btn--primary {
   padding: 7px 14px;

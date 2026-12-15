@@ -396,6 +396,16 @@ describe("workspaceTheme.css contrast", () => {
     }
   });
 
+  it("the notice strip's link button label keeps 4.5:1, both themes", () => {
+    // Three layers: the secondary button over the notice's accent tint, over the panel.
+    for (const theme of ["dark", "light"] as const) {
+      const v = themeVars(css, theme);
+      const ground = over(v["--ws-btn-secondary-bg"], over(v["--ws-accent-soft"], v["--ws-panel"]));
+      const ratio = contrast(v["--ws-btn-secondary-text"], ground);
+      expect(ratio, `${theme}: --ws-btn-secondary-text on ${ground} is ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(TEXT);
+    }
+  });
+
   it("every variable of the slice 6 table is declared in the dark block", () => {
     const dark = blockVars(css, ".ws-root");
     expect(SLICE6_NAMES.filter((n) => !(n in dark))).toEqual([]);

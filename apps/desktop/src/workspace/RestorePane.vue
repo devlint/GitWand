@@ -128,7 +128,7 @@ onBeforeUnmount(() => {
           </svg>
         </button>
       </p>
-      <p v-if="loading && sessions.length === 0" class="ws-restore__line">{{ tw("restore.loading") }}</p>
+      <p v-if="loading && sessions.length === 0" class="ws-restore__line" role="status">{{ tw("restore.loading") }}</p>
       <WorkspaceEmpty v-else-if="sessions.length === 0 && !error" class="ws-restore__empty" icon="restore" :line="tw('restore.empty')" />
       <section v-for="(s, i) in sessions" :key="s.key" class="ws-restore__session">
         <h3 class="ws-restore__session-head">
@@ -220,7 +220,12 @@ onBeforeUnmount(() => {
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--ws-radius-sm);
+  color: var(--ws-text-muted);
+}
+.ws-restore__dismiss:hover:not(:disabled) {
+  background: var(--ws-hover);
+  color: var(--ws-text);
 }
 .ws-restore__done {
   display: flex;

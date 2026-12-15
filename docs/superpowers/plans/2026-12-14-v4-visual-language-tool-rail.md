@@ -192,7 +192,7 @@ Measured while writing this plan (dark / light), and pinned by Task 0:
 4. **One primary per surface, and empty states true.**
    - Each empty state has at most one `.ws-btn--primary`. The launcher has exactly one, Start a shell.
    - No empty state is shown with an invented action: Time Machine "no point yet" has none, and neither does "PR read on GitHub only".
-   - Tests: Task 1 `at most one primary in the actions`; Task 4; Task 7.
+   - Tests: the per-caller tests cover the rule (Tasks 4 and 7).
 5. **Activity markers say only what the kind says.**
    - `activityTone` is pure and covered by a table test of the 11 kinds.
    - Tests: Task 5 `activityTone table`, `ambiguous kinds are idle`.

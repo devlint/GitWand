@@ -35,6 +35,7 @@ vi.mock("../../components/PrDetailView.vue", async () => {
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ruleBodies, selectors, strip, styleOf } from "./cssRules";
 import PrPane from "../PrPane.vue";
 import { tw } from "../../utils/workspaceStrings";
 import type { PrStanding } from "../usePrStanding";
@@ -101,8 +102,7 @@ describe("PrPane", () => {
     expect(icon.getAttribute("aria-hidden")).toBe("true");
     expect(icon.querySelector("svg.tool-icon")).not.toBeNull();
     expect(host.querySelector(".ws-pane-head__title")!.textContent).toBe(tw("pr.title"));
-    (host.querySelector(".ws-pane-head__close") as HTMLButtonElement).click();
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".ws-pane-head__close")).toBe(host.querySelector(".ws-pr__close"));
   });
 
   it("loading standing: only the loading line", async () => {
@@ -255,10 +255,11 @@ describe("PrPane", () => {
 });
 
 describe("PrPane empty-state layout", () => {
-  it(".ws-pr__state declares no gap, padding or align-items: WorkspaceEmpty owns them", () => {
-    const sfc = readFileSync(resolve(__dirname, "../PrPane.vue"), "utf8");
-    const css = sfc.slice(sfc.indexOf("<style")).replace(/\/\*[\s\S]*?\*\//g, "");
-    const body = css.match(/(?:^|\n)\.ws-pr__state \{([^}]*)\}/)?.[1] ?? "";
+  it(".ws-pr__state declares no gap, padding or align-items, alone or in a selector list: WorkspaceEmpty owns them", () => {
+    const css = strip(styleOf(readFileSync(resolve(__dirname, "../PrPane.vue"), "utf8")));
+    // The scan reads the stylesheet at all (a regex on a missing rule would pass vacuously).
+    expect(selectors(css).length).toBeGreaterThan(5);
+    const body = ruleBodies(css, ".ws-pr__state");
     for (const d of ["gap", "padding", "align-items"]) expect(body).not.toContain(d + ":");
   });
 });

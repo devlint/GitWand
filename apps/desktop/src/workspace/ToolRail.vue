@@ -204,7 +204,7 @@ function onKey(e: KeyboardEvent) {
   background: var(--ws-rail-tile);
   color: var(--ws-text-muted);
 }
-/* Decorative: the toolbar's role="separator" carries the grouping. */
+/* The line is drawn by CSS; its role="separator" groups the views and the actions. */
 .ws-rail__sep {
   width: 20px;
   height: 1px;

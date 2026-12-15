@@ -164,15 +164,9 @@ describe("GitTreePane", () => {
     expect(icon.getAttribute("aria-hidden")).toBe("true");
     expect(icon.querySelector("svg.tool-icon")).not.toBeNull();
     expect(q(".ws-pane-head__title")!.textContent).toBe(tw("tree.title"));
-    q(".ws-pane-head__close")!.click();
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("renders the title and a close button that emits close", async () => {
-    await mount();
-    expect(q(".ws-tree__title")!.textContent).toBe(tw("tree.title"));
+    expect(q(".ws-tree__title")).toBe(q(".ws-pane-head__title"));
     const close = q(`button[aria-label="${tw("tree.close")}"]`)!;
-    expect(close).not.toBeNull();
+    expect(close).toBe(q(".ws-pane-head__close"));
     close.click();
     expect(onClose).toHaveBeenCalledTimes(1);
   });

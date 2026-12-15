@@ -12,13 +12,11 @@ defineProps<{
   icon?: ToolIconName;
   /** The one sentence. */
   line: string;
-  /** "status" for a line that changes while shown; none by default. */
-  role?: "status";
 }>();
 </script>
 
 <template>
-  <div class="ws-empty" :role="role">
+  <div class="ws-empty">
     <span class="ws-empty__icon" aria-hidden="true"><slot name="icon"><ToolIcon v-if="icon" :name="icon" :size="20" /></slot></span>
     <p class="ws-empty__line">{{ line }}</p>
     <slot name="detail" />

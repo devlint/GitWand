@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ruleBodies, selectors, strip, styleOf } from "./cssRules";
 import { createApp, h, nextTick, reactive, type App } from "vue";
 import type { SnapshotCompare, SnapshotMeta } from "../../utils/backend";
 
@@ -222,6 +223,7 @@ describe("RestorePane", () => {
     await mount();
     expect(host.querySelector(".ws-empty")).toBeNull();
     expect(host.textContent).toContain(tw("restore.loading"));
+    expect(host.querySelector(".ws-restore__line")!.getAttribute("role")).toBe("status");
   });
 
   it("the confirmation lists files, commit subjects (at most 20, 'and N more') and the branch", async () => {
@@ -441,11 +443,25 @@ describe("RestorePane styles", () => {
   });
 });
 
+describe("RestorePane dismiss button", () => {
+  it("wears the pane-close look and beats the global .btn--icon hover", () => {
+    const css = strip(styleOf(readFileSync(resolve(__dirname, "../RestorePane.vue"), "utf8")));
+    const base = ruleBodies(css, ".ws-restore__dismiss");
+    expect(base).toContain("border-radius: var(--ws-radius-sm)");
+    expect(base).toContain("color: var(--ws-text-muted)");
+    expect(base).not.toMatch(/var\(--radius-sm\)/);
+    const hover = ruleBodies(css, ".ws-restore__dismiss:hover:not(:disabled)");
+    expect(hover).toContain("background: var(--ws-hover)");
+    expect(hover).toContain("color: var(--ws-text)");
+  });
+});
+
 describe("RestorePane empty-state layout", () => {
-  it(".ws-restore__state declares no gap, padding or align-items: WorkspaceEmpty owns them", () => {
-    const sfc = readFileSync(resolve(__dirname, "../RestorePane.vue"), "utf8");
-    const css = sfc.slice(sfc.indexOf("<style")).replace(/\/\*[\s\S]*?\*\//g, "");
-    const body = css.match(/(?:^|\n)\.ws-restore__state \{([^}]*)\}/)?.[1] ?? "";
+  it(".ws-restore__state declares no gap, padding or align-items, alone or in a selector list: WorkspaceEmpty owns them", () => {
+    const css = strip(styleOf(readFileSync(resolve(__dirname, "../RestorePane.vue"), "utf8")));
+    // The scan reads the stylesheet at all (a regex on a missing rule would pass vacuously).
+    expect(selectors(css).length).toBeGreaterThan(5);
+    const body = ruleBodies(css, ".ws-restore__state");
     for (const d of ["gap", "padding", "align-items"]) expect(body).not.toContain(d + ":");
   });
 });
