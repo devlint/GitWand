@@ -48,4 +48,30 @@ describe("dev-server parallelism", () => {
     // Recorded from the synchronous implementation (1572ae61).
     expect(r.body.error).toBe("git status failed: fatal: not a git repository (or any of the parent directories): .git");
   });
+
+  it("two git-status requests on a slow repository overlap", async () => {
+    const repo = slowStatusRepo(1000);
+    const url = `/api/git-status?cwd=${encodeURIComponent(repo)}`;
+    await get(url); // warm-up, discarded
+    let t = Date.now();
+    const alone = await get(url);
+    const single = Date.now() - t;
+    t = Date.now();
+    const [a, b] = await Promise.all([get(url), get(url)]);
+    const pair = Date.now() - t;
+    expect(alone.status).toBe(200);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(a.body).toEqual(b.body);
+    expect(single).toBeGreaterThan(900);
+    expect(pair).toBeLessThan(single * 1.5);
+  }, 30000);
+
+  it("git-status on a folder that is not a repository keeps its status and message", async () => {
+    const dir = tmpDir("gitwand-notrepo-");
+    const r = await get(`/api/git-status?cwd=${encodeURIComponent(dir)}`);
+    expect(r.status).toBe(500);
+    // Recorded from the synchronous implementation (1074cd39).
+    expect(r.body.error).toBe("fatal: not a git repository (or any of the parent directories): .git\n");
+  });
 });

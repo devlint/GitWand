@@ -507,7 +507,7 @@ function cmpCodePoints(a, b) {
  * holding a tracked file and a force-added `*.log` are not reported). Slow on
  * a huge directory, but dev-only. Pinned by tests/parity/list-repo-dir.test.mjs.
  */
-function devListRepoDir(cwd, rawDir, includeIgnored) {
+async function devListRepoDir(cwd, rawDir, includeIgnored) {
   if (!cwd || !cwd.trim()) throw new Error("cwd must not be empty");
   const dir = String(rawDir ?? "").replace(/^\/+|\/+$/g, "");
   if (dir.split("/").includes(".git")) throw new Error(`Refusing to list inside .git: ${dir}`);
@@ -552,17 +552,20 @@ function devListRepoDir(cwd, rawDir, includeIgnored) {
   const rels = raw.map((e) => prefix + e.name);
   let ignoredSet = new Set();
   if (rels.length > 0) {
-    const r = spawnSync(GIT, ["check-ignore", "-z", "--stdin"], {
-      cwd,
-      input: rels.join("\0") + "\0",
-      maxBuffer: 64 * 1024 * 1024,
-    });
+    // Awaited: on a big tree this call is slow, and the server must keep
+    // answering meanwhile.
+    let r;
+    try {
+      r = await gitSpawnInput(["check-ignore", "-z", "--stdin"], cwd, { input: rels.join("\0") + "\0" });
+    } catch (e) {
+      r = { code: null, stdout: "", stderr: undefined, error: e };
+    }
     // 0 = some ignored, 1 = none ignored; anything else is a git failure,
     // reported but not fatal (the listing is still right about what exists).
-    if (r.status === 0) {
-      ignoredSet = new Set(r.stdout.toString("utf8").split("\0").filter(Boolean));
-    } else if (r.status !== 1) {
-      console.warn(`[dev] list-repo-dir: git check-ignore failed: ${r.stderr?.toString() ?? r.error}`);
+    if (r.code === 0) {
+      ignoredSet = new Set(r.stdout.split("\0").filter(Boolean));
+    } else if (r.code !== 1) {
+      console.warn(`[dev] list-repo-dir: git check-ignore failed: ${r.stderr ?? r.error}`);
     }
   }
 
@@ -586,13 +589,9 @@ function devListRepoDir(cwd, rawDir, includeIgnored) {
  * `parse_clone_progress` helper in `commands/ops.rs` — keep the two in sync.
  */
 /** Every ref and its target, sorted; `null` when git cannot list them. */
-function devRefFingerprint(cwd) {
+async function devRefFingerprint(cwd) {
   try {
-    return execFileSync(GIT, ["for-each-ref", "--format=%(refname) %(objectname) %(symref)"], {
-      cwd,
-      encoding: "utf-8",
-      maxBuffer: Infinity,
-    })
+    return (await gitSpawn(["for-each-ref", "--format=%(refname) %(objectname) %(symref)"], cwd))
       .split("\n")
       .sort()
       .join("\n");
@@ -1372,6 +1371,40 @@ function gitSpawnInput(args, cwd, { input, env } = {}) {
       child.stdin.on("error", () => {});
       child.stdin.end(input);
     }
+  });
+}
+
+/**
+ * `git-exec`'s runner: never rejects. Resolves `{ stdout, stderr, exitCode }`
+ * with `exitCode` -1 when git could not be spawned, died on a signal, or wrote
+ * more than `maxBytes` on one stream (the child is then killed and that stream
+ * cut at the cap) — what `spawnSync` with a `maxBuffer` reported.
+ */
+function gitSpawnCapped(args, cwd, maxBytes) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(GIT, args, { cwd });
+    const out = { stdout: [], stderr: [] };
+    const size = { stdout: 0, stderr: 0 };
+    let overflow = false;
+    let settled = false;
+    const finish = (exitCode) => {
+      if (settled) return;
+      settled = true;
+      const text = (k) => Buffer.concat(out[k]).subarray(0, maxBytes).toString("utf-8");
+      resolvePromise({ stdout: text("stdout"), stderr: text("stderr"), exitCode });
+    };
+    for (const k of ["stdout", "stderr"]) {
+      child[k].on("data", (chunk) => {
+        out[k].push(chunk);
+        size[k] += chunk.length;
+        if (size[k] > maxBytes && !overflow) {
+          overflow = true;
+          child.kill();
+        }
+      });
+    }
+    child.on("error", () => finish(-1));
+    child.on("close", (code) => finish(overflow ? -1 : (code ?? -1)));
   });
 }
 
@@ -4990,8 +5023,8 @@ async function handleRequest(req, res) {
       const { cwd, sourceBranch } = await readBody(req);
       if (!cwd || !sourceBranch) return jsonResponse(req, res, { error: "Missing cwd or sourceBranch" }, 400);
       const resolvedCwd = resolve(cwd);
-      const mb = spawnSync(GIT, ["merge-base", "HEAD", sourceBranch], { cwd: resolvedCwd, encoding: "utf-8" });
-      if (mb.status !== 0) {
+      const mb = await gitSpawnInput(["merge-base", "HEAD", sourceBranch], resolvedCwd);
+      if (mb.code !== 0) {
         return jsonResponse(req, res, { error: `Cannot find merge-base: ${mb.stderr || ""}` }, 400);
       }
       const base = (mb.stdout || "").trim();
@@ -5399,7 +5432,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/list-repo-dir" && req.method === "POST") {
       const { cwd, dir = "", includeIgnored = false } = await readBody(req);
       try {
-        return jsonResponse(req, res, devListRepoDir(cwd, dir, includeIgnored === true));
+        return jsonResponse(req, res, await devListRepoDir(cwd, dir, includeIgnored === true));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -5493,10 +5526,13 @@ async function handleRequest(req, res) {
           "--untracked-files=all",
         ];
         if (pathspec) statusArgs.push("--", pathspec);
-        const stdout = execFileSync(GIT, statusArgs, {
-          cwd: resolvedCwd,
-          encoding: "utf-8",
-        });
+        const statusRun = await gitSpawnInput(statusArgs, resolvedCwd);
+        // execFileSync used to throw here: the message is git's stderr, else
+        // the exit description.
+        if (statusRun.code !== 0) {
+          return jsonResponse(req, res, { error: statusRun.stderr || `git status exited with ${statusRun.code}` }, 500);
+        }
+        const stdout = statusRun.stdout;
 
         let branch = "unknown";
         let remote = null;
@@ -5585,10 +5621,7 @@ async function handleRequest(req, res) {
         // If upstream exists but ahead/behind are 0, try rev-list as fallback
         if (remote && ahead === 0 && behind === 0) {
           try {
-            const abOut = execSync("git rev-list --left-right --count HEAD...@{upstream}", {
-              cwd: resolvedCwd,
-              encoding: "utf-8",
-            }).trim();
+            const abOut = (await gitSpawn(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], resolvedCwd)).trim();
             const [a, b] = abOut.split(/\s+/).map(Number);
             if (!isNaN(a)) ahead = a;
             if (!isNaN(b)) behind = b;
@@ -5606,9 +5639,7 @@ async function handleRequest(req, res) {
         let remoteBranchExists = remote != null;
         if (remote == null && branch && branch !== "unknown") {
           try {
-            const remotesOut = spawnSync(GIT, ["remote"], {
-              cwd: resolvedCwd, encoding: "utf-8",
-            });
+            const remotesOut = await gitSpawnInput(["remote"], resolvedCwd);
             const names = (remotesOut.stdout || "")
               .split("\n").map((s) => s.trim()).filter(Boolean);
             const ordered = [
@@ -5617,15 +5648,15 @@ async function handleRequest(req, res) {
             ];
             for (const remoteName of ordered) {
               const candidate = `${remoteName}/${branch}`;
-              const rp = spawnSync(GIT, [
+              const rp = await gitSpawnInput([
                 "rev-parse", "--verify", "--quiet", `refs/remotes/${candidate}`,
-              ], { cwd: resolvedCwd, encoding: "utf-8" });
-              if (rp.status === 0) {
+              ], resolvedCwd);
+              if (rp.code === 0) {
                 remoteBranchExists = true;
-                const rl = spawnSync(GIT, [
+                const rl = await gitSpawnInput([
                   "rev-list", "--left-right", "--count", `${candidate}...HEAD`,
-                ], { cwd: resolvedCwd, encoding: "utf-8" });
-                if (rl.status === 0) {
+                ], resolvedCwd);
+                if (rl.code === 0) {
                   const [b, a] = (rl.stdout || "").trim().split(/\s+/).map(Number);
                   if (!isNaN(b)) behind = b;
                   if (!isNaN(a)) ahead = a;
@@ -5644,17 +5675,13 @@ async function handleRequest(req, res) {
         let pushRemote = null;
         let aheadPush = 0;
         try {
-          const pr = spawnSync(GIT, ["rev-parse", "--abbrev-ref", "@{push}"], {
-            cwd: resolvedCwd, encoding: "utf-8",
-          });
-          if (pr.status === 0) {
+          const pr = await gitSpawnInput(["rev-parse", "--abbrev-ref", "@{push}"], resolvedCwd);
+          if (pr.code === 0) {
             const pushRef = (pr.stdout || "").trim();
             const upstreamRef = remote || "";
             if (pushRef && pushRef !== upstreamRef) {
-              const rl = spawnSync(GIT, ["rev-list", "--count", `${pushRef}..HEAD`], {
-                cwd: resolvedCwd, encoding: "utf-8",
-              });
-              if (rl.status === 0) aheadPush = parseInt((rl.stdout || "").trim(), 10) || 0;
+              const rl = await gitSpawnInput(["rev-list", "--count", `${pushRef}..HEAD`], resolvedCwd);
+              if (rl.code === 0) aheadPush = parseInt((rl.stdout || "").trim(), 10) || 0;
               pushRemote = pushRef;
             }
           }
@@ -5666,10 +5693,7 @@ async function handleRequest(req, res) {
         const remoteRef = `origin/${branch}`;
         for (const base of ["main", "master", "origin/main", "origin/master"]) {
           try {
-            const countOut = execSync(`git rev-list --count ${base}..${remoteRef}`, {
-              cwd: resolvedCwd,
-              encoding: "utf-8",
-            }).trim();
+            const countOut = (await gitSpawn(["rev-list", "--count", `${base}..${remoteRef}`], resolvedCwd)).trim();
             const count = parseInt(countOut, 10);
             if (!isNaN(count)) {
               mainCommitCount = count;
@@ -6519,7 +6543,7 @@ async function handleRequest(req, res) {
       });
       // Mirrors git_fetch's `refs_changed` (#287): compare every ref before
       // and after, so the frontend only forces a log reload when one moved.
-      const refsBefore = devRefFingerprint(resolvedCwd);
+      const refsBefore = await devRefFingerprint(resolvedCwd);
       const proc = spawn(GIT, ["fetch", "--prune", "--progress", ...(remote !== null ? [remote] : [])], {
         cwd: resolvedCwd,
         stdio: ["ignore", "ignore", "pipe"],
@@ -6545,14 +6569,14 @@ async function handleRequest(req, res) {
           if (prog && !res.writableEnded) res.write(`data: ${JSON.stringify(prog)}\n\n`);
         }
       });
-      proc.on("close", (code) => {
+      proc.on("close", async (code) => {
         allStderr += decoder.end();
         if (res.writableEnded) return;
         const prog = devParseCloneProgress(carry);
         if (prog) res.write(`data: ${JSON.stringify(prog)}\n\n`);
         const success = code === 0;
         if (success) res.write(`data: ${JSON.stringify({ stage: "done", percent: 100, message: "Fetch complete" })}\n\n`);
-        const refsAfter = devRefFingerprint(resolvedCwd);
+        const refsAfter = await devRefFingerprint(resolvedCwd);
         const result = { success, message: success ? "" : allStderr.trim() };
         if (refsBefore !== null && refsAfter !== null) result.refsChanged = refsBefore !== refsAfter;
         res.write(`data: ${JSON.stringify({ result })}\n\n`);
@@ -6763,11 +6787,12 @@ async function handleRequest(req, res) {
 
         const readTrimmed = (p) => { try { return fs.readFileSync(p, "utf-8").trim(); } catch { return null; } };
         const readU32 = (p) => { const s = readTrimmed(p); return s ? (parseInt(s, 10) || 0) : 0; };
-        const hasConflict = () => {
-          try {
-            const out = es("git status --porcelain", { cwd: resolvedCwd, encoding: "utf-8" });
-            return out.split("\n").some(l => ["DD","AU","UD","UA","DU","AA","UU"].includes(l.slice(0,2)));
-          } catch { return false; }
+        // `git status` is the one long child here: it is awaited so a slow
+        // repository does not hold the server (the short rev-parse stays sync).
+        const hasConflict = async () => {
+          const r = await gitSpawnInput(["status", "--porcelain"], resolvedCwd);
+          if (r.code !== 0) return false;
+          return r.stdout.split("\n").some(l => ["DD","AU","UD","UA","DU","AA","UU"].includes(l.slice(0,2)));
         };
 
         const rebaseMerge = path.join(gitDir, "rebase-merge");
@@ -6775,7 +6800,7 @@ async function handleRequest(req, res) {
           const isInteractive = fs.existsSync(path.join(rebaseMerge, "interactive"));
           return jsonResponse(req, res, {
             state: isInteractive ? "rebase_interactive" : "rebase",
-            hasConflict: hasConflict(),
+            hasConflict: await hasConflict(),
             operationHead: readTrimmed(path.join(gitDir, "REBASE_HEAD")),
             targetBranch: (readTrimmed(path.join(rebaseMerge, "head-name")) || "").replace("refs/heads/", "") || null,
             step: readU32(path.join(rebaseMerge, "msgnum")),
@@ -6786,7 +6811,7 @@ async function handleRequest(req, res) {
         if (fs.existsSync(rebaseApply)) {
           return jsonResponse(req, res, {
             state: "rebase",
-            hasConflict: hasConflict(),
+            hasConflict: await hasConflict(),
             operationHead: readTrimmed(path.join(gitDir, "REBASE_HEAD")),
             targetBranch: (readTrimmed(path.join(rebaseApply, "head-name")) || "").replace("refs/heads/", "") || null,
             step: readU32(path.join(rebaseApply, "next")),
@@ -6796,7 +6821,7 @@ async function handleRequest(req, res) {
         for (const [head, state] of [["MERGE_HEAD","merge"],["CHERRY_PICK_HEAD","cherry_pick"],["REVERT_HEAD","revert"]]) {
           const headFile = path.join(gitDir, head);
           if (fs.existsSync(headFile)) {
-            return jsonResponse(req, res, { state, hasConflict: hasConflict(), operationHead: readTrimmed(headFile), targetBranch: null, step: 0, total: 0 });
+            return jsonResponse(req, res, { state, hasConflict: await hasConflict(), operationHead: readTrimmed(headFile), targetBranch: null, step: 0, total: 0 });
           }
         }
         const bisect = devBisectRepoState(resolvedCwd, gitDir);
@@ -10685,16 +10710,8 @@ async function handleRequest(req, res) {
         if (!args || !Array.isArray(args) || args.length === 0) {
           return jsonResponse(req, res, { error: "No arguments provided" }, 400);
         }
-        const r = spawnSync(GIT, args, {
-          cwd: resolve(execCwd),
-          encoding: "utf-8",
-          maxBuffer: 20 * 1024 * 1024,
-        });
-        return jsonResponse(req, res, {
-          stdout: r.stdout ?? "",
-          stderr: r.stderr ?? "",
-          exitCode: r.status ?? -1,
-        });
+        // 20 MiB per stream, as before: past it the answer is exitCode -1.
+        return jsonResponse(req, res, await gitSpawnCapped(args, resolve(execCwd), 20 * 1024 * 1024));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
@@ -11451,7 +11468,11 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/git-worktree-list" && req.method === "GET") {
       try {
         const cwd = resolve(url.searchParams.get("cwd") || "");
-        const raw = execSync("git worktree list --porcelain", { cwd, encoding: "utf-8" });
+        const listRun = await gitSpawnInput(["worktree", "list", "--porcelain"], cwd);
+        if (listRun.code !== 0) {
+          return jsonResponse(req, res, { error: listRun.stderr || `git worktree list exited with ${listRun.code}` }, 500);
+        }
+        const raw = listRun.stdout;
         const entries = [];
         let current = null;
         for (const line of raw.split("\n")) {
@@ -11878,8 +11899,10 @@ async function handleRequest(req, res) {
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd param" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        const r = spawnSync(GIT, ["remote", "-v"], { cwd: resolvedCwd, encoding: "utf-8" });
-        if (r.status !== 0) {
+        // A git that cannot even start is the same "git remote failed" as a
+        // non-zero exit (spawnSync reported both through `status`).
+        const r = await gitSpawnInput(["remote", "-v"], resolvedCwd).catch(() => ({ code: null, stderr: "", stdout: "" }));
+        if (r.code !== 0) {
           return jsonResponse(req, res, { error: r.stderr || "git remote failed" }, 500);
         }
         const lines = (r.stdout || "").split("\n");
