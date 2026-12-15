@@ -13,6 +13,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createApp, type App } from "vue";
 import FolderPicker from "../FolderPicker.vue";
+import { MODAL_SCOPE_KEY, type ModalScope } from "../../utils/modalScope";
 
 const listDirMock = vi.fn();
 
@@ -195,5 +196,18 @@ describe("FolderPicker, classic DOM", () => {
     mount();
     await flush();
     expect(document.body.querySelector(".ws-modal")).toBeNull();
+  });
+});
+
+describe("FolderPicker, workspace frame", () => {
+  it.each<ModalScope>(["modal", "embedded"])("inside the workspace (%s): overlay and panel carry ws-modal", async (scope) => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    app = createApp(FolderPicker);
+    app.provide(MODAL_SCOPE_KEY, scope);
+    app.mount(container);
+    await flush();
+    expect(container.querySelector(".folder-picker-overlay")!.className).toBe("folder-picker-overlay ws-modal");
+    expect(container.querySelector(".folder-picker")!.className).toBe("folder-picker ws-modal");
   });
 });

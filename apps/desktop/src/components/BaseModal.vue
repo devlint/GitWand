@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, inject, onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "../composables/useI18n";
 import ModalCloseButton from "./ModalCloseButton.vue";
+import { MODAL_SCOPE_KEY } from "../utils/modalScope";
 import { focusableWithin, nextTrapTarget } from "../utils/focusTrap";
 
 type ModalSize = "sm" | "md" | "lg" | "xl" | "full" | "2x" | "screen";
@@ -71,6 +72,9 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+/** The workspace's marker: null in the classic interface, which provides nothing. */
+const scope = inject(MODAL_SCOPE_KEY, null);
 
 const sizeClass = computed(() => `base-modal--${props.size}`);
 const positionClass = computed(() => `base-modal-overlay--${props.position}`);
@@ -156,13 +160,13 @@ onUnmounted(() => {
   <Teleport to="body">
     <div
       class="base-modal-overlay"
-      :class="positionClass"
+      :class="[positionClass, { 'ws-modal': scope === 'modal' }]"
       @click.self="onBackdropClick"
     >
       <div
         ref="panelRef"
         class="base-modal"
-        :class="sizeClass"
+        :class="[sizeClass, { 'ws-modal': scope === 'modal' }]"
         :role="role"
         aria-modal="true"
         :aria-label="ariaLabel || title || undefined"

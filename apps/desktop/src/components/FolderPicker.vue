@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from "vue";
+import { ref, computed, inject, onMounted, nextTick } from "vue";
 import { listDir as backendListDir, type DirEntry } from "../utils/backend";
 import { useFolderHistory } from "../composables/useFolderHistory";
 import { useI18n } from "../composables/useI18n";
+import { MODAL_SCOPE_KEY } from "../utils/modalScope";
 
 const { history, togglePin, removeFromHistory } = useFolderHistory();
 const { t } = useI18n();
+
+/** Opened inside the workspace (any scope): the workspace frame. Never embedded. */
+const inWorkspace = inject(MODAL_SCOPE_KEY, null) !== null;
 
 const emit = defineEmits<{
   (e: "select", path: string): void;
@@ -94,8 +98,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="folder-picker-overlay" @click.self="$emit('cancel')">
-    <div class="folder-picker" role="dialog" aria-modal="true" :aria-label="t('folderPicker.title')">
+  <div class="folder-picker-overlay" :class="{ 'ws-modal': inWorkspace }" @click.self="$emit('cancel')">
+    <div class="folder-picker" :class="{ 'ws-modal': inWorkspace }" role="dialog" aria-modal="true" :aria-label="t('folderPicker.title')">
       <!-- Header -->
       <div class="fp-header">
         <h2 class="fp-title">{{ t('folderPicker.title') }}</h2>

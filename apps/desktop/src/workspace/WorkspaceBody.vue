@@ -45,6 +45,7 @@ import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
+import { MODAL_SCOPE_KEY } from "../utils/modalScope";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
 import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
@@ -142,6 +143,8 @@ const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSideb
 const { pending: pendingConfirm, confirm, settle: settleConfirm } = useConfirmDialog();
 provide("askConfirm", confirm);
 provide("askConfirmBusy", () => pendingConfirm.value !== null);
+// Every dialog opened below the workspace takes its frame (BaseModal, FolderPicker).
+provide(MODAL_SCOPE_KEY, "modal");
 
 function sessionsWarning(n: number): string {
   return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);

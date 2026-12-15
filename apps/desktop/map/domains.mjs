@@ -911,6 +911,8 @@ export const DOMAINS = {
       "utils/escapeRegExp.ts",
       // Part of BaseModal.
       "utils/focusTrap.ts",
+      // Part of BaseModal and FolderPicker: the workspace provides where they open.
+      "utils/modalScope.ts",
       "utils/idleSchedule.ts",
       // Rewrites remote image URLs for the gwimg: proxy; used by Avatar, useSafeHtml, PrDetailView and usePrAttachments.
       "utils/imageProxy.ts",
