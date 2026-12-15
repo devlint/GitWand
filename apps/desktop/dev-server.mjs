@@ -1315,7 +1315,7 @@ function gitSpawn(args, cwd) {
 /** `gitSpawn`, resolving the raw stdout bytes. */
 function gitSpawnBytes(args, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(GIT, args, { cwd });
+    const child = spawn(GIT, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const stdoutChunks = [];
     const stderrChunks = [];
 
@@ -2985,25 +2985,25 @@ function isValidCloneUrl(u) {
 // on failures as well as on successes.
 
 /** Resolve a ref to a commit sha, or throw the same message Rust throws. */
-function devRevParseVerify(cwd, rev) {
-  const r = spawnSync(GIT, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], {
-    cwd, encoding: "utf-8",
-  });
+async function devRevParseVerify(cwd, rev) {
+  // A git that cannot start (missing cwd) is an unknown ref, as spawnSync's null status was.
+  const r = await gitSpawnInput(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], cwd)
+    .catch(() => ({ code: null, stdout: "" }));
   const sha = (r.stdout || "").trim();
-  if (r.status !== 0 || !sha) throw new Error(`Unknown or invalid ref: ${rev}`);
+  if (r.code !== 0 || !sha) throw new Error(`Unknown or invalid ref: ${rev}`);
   return sha;
 }
 
 /** `git diff --name-only <base> <rev>`, dropping blank lines. */
-function devChangedFiles(cwd, base, rev) {
-  const r = spawnSync(GIT, ["diff", "--name-only", base, rev], { cwd, encoding: "utf-8" });
+async function devChangedFiles(cwd, base, rev) {
+  const r = await gitSpawnInput(["diff", "--name-only", base, rev], cwd).catch(() => ({ stdout: "" }));
   return (r.stdout || "").split("\n").map((l) => l).filter((l) => l.trim() !== "");
 }
 
 /** Contents of `path` at `rev`, or null when the file does not exist there. */
-function devShowFile(cwd, rev, path) {
-  const r = spawnSync(GIT, ["show", `${rev}:${path}`], { cwd, encoding: "buffer" });
-  return r.status === 0 ? r.stdout : null;
+async function devShowFile(cwd, rev, path) {
+  const r = await gitSpawnInput(["show", `${rev}:${path}`], cwd).catch(() => null);
+  return r && r.code === 0 ? r.stdoutBytes : null;
 }
 
 /**
@@ -3011,10 +3011,10 @@ function devShowFile(cwd, rev, path) {
  * the caller; `seq` keeps the three scratch names unique within it, since a
  * path-derived name collapsed `a/b.ts` and `a.b.ts` onto the same prefix.
  */
-function devMergeFilePreview(cwd, baseRef, oursRef, theirsRef, filePath, dir, seq) {
-  const baseBytes = devShowFile(cwd, baseRef, filePath);
-  const oursBytes = devShowFile(cwd, oursRef, filePath);
-  const theirsBytes = devShowFile(cwd, theirsRef, filePath);
+async function devMergeFilePreview(cwd, baseRef, oursRef, theirsRef, filePath, dir, seq) {
+  const baseBytes = await devShowFile(cwd, baseRef, filePath);
+  const oursBytes = await devShowFile(cwd, oursRef, filePath);
+  const theirsBytes = await devShowFile(cwd, theirsRef, filePath);
 
   // One side lacks the file entirely → add/delete conflict.
   if (oursBytes === null || theirsBytes === null) {
@@ -3034,26 +3034,29 @@ function devMergeFilePreview(cwd, baseRef, oursRef, theirsRef, filePath, dir, se
 
   // `-L` is mandatory: without it git labels each side with the scratch file's
   // absolute path, which then leaks into the markers the user reads.
-  const r = spawnSync(
-    GIT,
-    ["merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", oursP, baseP, theirsP],
-    { cwd, encoding: "utf-8" },
-  );
+  // merge-file reads the three files, never stdin: gitSpawnInput closes it.
+  let r = null;
+  try {
+    r = await gitSpawnInput(
+      ["merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", oursP, baseP, theirsP],
+      cwd,
+    );
+  } catch { /* git could not start: r stays null */ }
   for (const f of [baseP, oursP, theirsP]) { try { unlinkSync(f); } catch { /* best effort */ } }
 
-  if (r.error) {
+  if (r === null) {
     return { file_path: filePath, conflict_content: "", has_conflicts: true, is_add_delete: false };
   }
   const content = r.stdout || "";
   // git merge-file exits 1 on conflict, 0 on a clean merge.
-  const hasConflicts = r.status !== 0 || content.includes("<<<<<<<");
+  const hasConflicts = r.code !== 0 || content.includes("<<<<<<<");
   return { file_path: filePath, conflict_content: content, has_conflicts: hasConflicts, is_add_delete: false };
 }
 
 /** Per-file 3-way preview over the intersection, then the unilateral changes. */
-function devBuild3WayPreview(cwd, ancestor, oursRef, theirsRef) {
-  const oursFiles = devChangedFiles(cwd, ancestor, oursRef);
-  const theirsFiles = devChangedFiles(cwd, ancestor, theirsRef);
+async function devBuild3WayPreview(cwd, ancestor, oursRef, theirsRef) {
+  const oursFiles = await devChangedFiles(cwd, ancestor, oursRef);
+  const theirsFiles = await devChangedFiles(cwd, ancestor, theirsRef);
   const oursSet = new Set(oursFiles);
   const theirsSet = new Set(theirsFiles);
 
@@ -3066,7 +3069,7 @@ function devBuild3WayPreview(cwd, ancestor, oursRef, theirsRef) {
   try {
     let seq = 0;
     for (const filePath of bothModified) {
-      results.push(devMergeFilePreview(cwd, ancestor, oursRef, theirsRef, filePath, dir, seq++));
+      results.push(await devMergeFilePreview(cwd, ancestor, oursRef, theirsRef, filePath, dir, seq++));
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -3216,17 +3219,21 @@ function devGhApiFailure(what, stderr, stdout) {
  * conflict signal (add/delete > conflicted > clean), conflicts first, then
  * by path. Throws the Rust error text.
  */
-function devReplayPreview(cwd, ontoSha, upstreamSha, tipSha) {
-  const rl = spawnSync(GIT, ["rev-list", "--reverse", `${upstreamSha}..${tipSha}`], { cwd, encoding: "utf-8" });
-  if (rl.error) throw new Error(`rev-list failed: ${rl.error.message}`);
-  if (rl.status !== 0) throw new Error(`rev-list failed: ${(rl.stderr || "").trim()}`);
+async function devReplayPreview(cwd, ontoSha, upstreamSha, tipSha) {
+  let rl;
+  try {
+    rl = await gitSpawnInput(["rev-list", "--reverse", `${upstreamSha}..${tipSha}`], cwd);
+  } catch (e) {
+    throw new Error(`rev-list failed: ${e.message}`);
+  }
+  if (rl.code !== 0) throw new Error(`rev-list failed: ${(rl.stderr || "").trim()}`);
   const commits = (rl.stdout || "").split("\n").map((l) => l.trim()).filter(Boolean);
 
   const all = [];
   for (const commit of commits) {
     let parent;
-    try { parent = devRevParseVerify(cwd, `${commit}^`); } catch { continue; }
-    all.push(...devBuild3WayPreview(cwd, parent, ontoSha, commit));
+    try { parent = await devRevParseVerify(cwd, `${commit}^`); } catch { continue; }
+    all.push(...await devBuild3WayPreview(cwd, parent, ontoSha, commit));
   }
 
   const score = (p) => (p.is_add_delete ? 2 : p.has_conflicts ? 1 : 0);
@@ -5041,7 +5048,7 @@ async function handleRequest(req, res) {
       }
       const base = (mb.stdout || "").trim();
       try {
-        return jsonResponse(req, res, devBuild3WayPreview(resolvedCwd, base, "HEAD", sourceBranch));
+        return jsonResponse(req, res, await devBuild3WayPreview(resolvedCwd, base, "HEAD", sourceBranch));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -5053,11 +5060,11 @@ async function handleRequest(req, res) {
       if (!cwd || !onto) return jsonResponse(req, res, { error: "Missing cwd or onto" }, 400);
       const resolvedCwd = resolve(cwd);
       try {
-        const ontoSha = devRevParseVerify(resolvedCwd, onto);
-        const headSha = devRevParseVerify(resolvedCwd, "HEAD");
+        const ontoSha = await devRevParseVerify(resolvedCwd, onto);
+        const headSha = await devRevParseVerify(resolvedCwd, "HEAD");
 
-        const mb = spawnSync(GIT, ["merge-base", headSha, ontoSha], { cwd: resolvedCwd, encoding: "utf-8" });
-        if (mb.status !== 0) {
+        const mb = await gitSpawnInput(["merge-base", headSha, ontoSha], resolvedCwd).catch(() => ({ code: null, stdout: "", stderr: "" }));
+        if (mb.code !== 0) {
           return jsonResponse(req, res, {
             error: `Cannot find merge-base between HEAD and ${onto}: ${(mb.stderr || "").trim()}`,
           }, 400);
@@ -5066,7 +5073,7 @@ async function handleRequest(req, res) {
         if (!mergeBase) {
           return jsonResponse(req, res, { error: `No common ancestor between HEAD and ${onto}` }, 400);
         }
-        return jsonResponse(req, res, devReplayPreview(resolvedCwd, ontoSha, mergeBase, headSha));
+        return jsonResponse(req, res, await devReplayPreview(resolvedCwd, ontoSha, mergeBase, headSha));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -5084,10 +5091,10 @@ async function handleRequest(req, res) {
           if (typeof r !== "string") throw new Error("Missing onto, upstream or branch");
           if (r.startsWith("-")) throw new Error(`invalid ref: ${r}`);
         }
-        const ontoSha = devRevParseVerify(resolvedCwd, onto);
-        const upstreamSha = devRevParseVerify(resolvedCwd, upstream);
-        const tipSha = devRevParseVerify(resolvedCwd, branch);
-        return jsonResponse(req, res, devReplayPreview(resolvedCwd, ontoSha, upstreamSha, tipSha));
+        const ontoSha = await devRevParseVerify(resolvedCwd, onto);
+        const upstreamSha = await devRevParseVerify(resolvedCwd, upstream);
+        const tipSha = await devRevParseVerify(resolvedCwd, branch);
+        return jsonResponse(req, res, await devReplayPreview(resolvedCwd, ontoSha, upstreamSha, tipSha));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -5099,17 +5106,17 @@ async function handleRequest(req, res) {
       if (!cwd || !commit) return jsonResponse(req, res, { error: "Missing cwd or commit" }, 400);
       const resolvedCwd = resolve(cwd);
       try {
-        const commitSha = devRevParseVerify(resolvedCwd, commit);
-        devRevParseVerify(resolvedCwd, "HEAD");
+        const commitSha = await devRevParseVerify(resolvedCwd, commit);
+        await devRevParseVerify(resolvedCwd, "HEAD");
         let parent;
         try {
-          parent = devRevParseVerify(resolvedCwd, `${commitSha}^`);
+          parent = await devRevParseVerify(resolvedCwd, `${commitSha}^`);
         } catch {
           return jsonResponse(req, res, {
             error: `Cannot preview cherry-pick of root commit ${commit} (no parent to diff against)`,
           }, 400);
         }
-        return jsonResponse(req, res, devBuild3WayPreview(resolvedCwd, parent, "HEAD", commitSha));
+        return jsonResponse(req, res, await devBuild3WayPreview(resolvedCwd, parent, "HEAD", commitSha));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -6555,8 +6562,14 @@ async function handleRequest(req, res) {
       });
       // Mirrors git_fetch's `refs_changed` (#287): compare every ref before
       // and after, so the frontend only forces a log reload when one moved.
+      // The client may leave while the fingerprint is read: remember it, and
+      // kill git (once spawned) from the same handler.
+      let clientGone = false;
+      let proc = null;
+      req.on("close", () => { clientGone = true; try { proc?.kill(); } catch (_) {} });
       const refsBefore = await devRefFingerprint(resolvedCwd);
-      const proc = spawn(GIT, ["fetch", "--prune", "--progress", ...(remote !== null ? [remote] : [])], {
+      if (clientGone) return;
+      proc = spawn(GIT, ["fetch", "--prune", "--progress", ...(remote !== null ? [remote] : [])], {
         cwd: resolvedCwd,
         stdio: ["ignore", "ignore", "pipe"],
       });
@@ -6595,7 +6608,6 @@ async function handleRequest(req, res) {
         res.write(`data: ${JSON.stringify({ result })}\n\n`);
         res.end();
       });
-      req.on("close", () => { try { proc.kill(); } catch (_) {} });
       return;
     }
 

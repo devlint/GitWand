@@ -8,6 +8,9 @@ import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
 import { startDevServer } from "../../tests/parity/dev-server-runner.mjs";
 // @ts-expect-error — plain .mjs module, no type declarations
 import { spawnCapture } from "../../dev-spawn.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanSlowRepos, slowStatusRepo, tmpDir } from "./helpers/slowStatusRepo";
 
 let server: Awaited<ReturnType<typeof startDevServer>>;
@@ -87,6 +90,48 @@ describe("dev-server parallelism", () => {
     // Recorded from the synchronous implementation (1074cd39).
     expect((await r.json()).error).toBe("Cannot find merge-base: ");
   });
+
+  // The preview routes cannot be slowed by the fsmonitor trick (they compare
+  // commits, which never reads the index), so the load is volume instead: a
+  // merge where both sides touch many files costs ~3 git children per file. A
+  // blocking server answers the ping only after the preview; an async one
+  // answers it while the preview is still running.
+  it("preview-merge on a many-file merge does not block another request", async () => {
+    const repo = tmpDir("gitwand-preview-load-");
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, stdio: "ignore" });
+    git("init", "-q", "-b", "main");
+    mkdirSync(join(repo, "d"));
+    const files = Array.from({ length: 150 }, (_, i) => `d/f${i}.txt`);
+    for (const f of files) writeFileSync(join(repo, f), "a\nb\nc\nd\ne\nf\ng\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    git("checkout", "-q", "-b", "feat");
+    for (const f of files) writeFileSync(join(repo, f), "a\nb\nc\nd\ne\nf\ng-feat\n");
+    git("commit", "-q", "-am", "feat");
+    git("checkout", "-q", "main");
+    for (const f of files) writeFileSync(join(repo, f), "a-main\nb\nc\nd\ne\nf\ng\n");
+    git("commit", "-q", "-am", "main");
+
+    const ping = tmpDir("gitwand-ping-");
+    execFileSync("git", ["init", "-q"], { cwd: ping, stdio: "ignore" });
+    await get(`/api/git-status?cwd=${encodeURIComponent(ping)}`); // warm-up
+
+    const order: string[] = [];
+    const preview = server.fetch("/api/preview-merge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: repo, sourceBranch: "feat" }),
+    }).then(async (r: Response) => { const body = await r.json(); order.push("preview"); return { status: r.status, body }; });
+    await new Promise((res) => setTimeout(res, 50)); // let the preview get going
+    const pinged = get(`/api/git-status?cwd=${encodeURIComponent(ping)}`).then((r) => { order.push("ping"); return r; });
+    const [p, g] = await Promise.all([preview, pinged]);
+    expect(p.status).toBe(200);
+    expect(p.body).toHaveLength(150);
+    expect(p.body.every((e: { has_conflicts: boolean }) => !e.has_conflicts)).toBe(true); // disjoint hunks merge cleanly
+    expect(g.status).toBe(200);
+    expect(order).toEqual(["ping", "preview"]);
+  }, 60000);
 
   it("git-exec gives a command that reads stdin an end of file instead of hanging", async () => {
     const repo = tmpDir("gitwand-exec-");
