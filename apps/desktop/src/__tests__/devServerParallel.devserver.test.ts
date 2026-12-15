@@ -93,7 +93,8 @@ describe("dev-server parallelism", () => {
 
   // The preview routes cannot be slowed by the fsmonitor trick (they compare
   // commits, which never reads the index), so the load is volume instead: a
-  // merge where both sides touch many files costs ~3 git children per file. A
+  // merge where both sides touch many files costs 4 git children per file
+  // (three `show` and one `merge-file`). A
   // blocking server answers the ping only after the preview; an async one
   // answers it while the preview is still running.
   it("preview-merge on a many-file merge does not block another request", async () => {

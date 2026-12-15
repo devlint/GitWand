@@ -1175,13 +1175,14 @@ describe("WorkspaceShell — review follow-ups", () => {
     await settle();
     claude().click();
     await settle();
+    // Under full-suite load a fixed number of turns is not enough: wait for the
+    // line (frames are fake here, so each poll paints them).
+    await vi.waitFor(() => { paint(); expect(centre().querySelectorAll(".ws-error")).toHaveLength(1); }, { timeout: 5000 });
     const lines = centre().querySelectorAll(".ws-error");
-    expect(lines).toHaveLength(1);
     expect(lines[0].textContent).toContain(t("terminal.agentOpenFailed", t("terminal.menuClaude")));
     lines[0].querySelector<HTMLElement>("button")!.click();
-    await settle();
-    expect(centre().querySelector(".ws-error")).toBeNull();
-  });
+    await vi.waitFor(() => { paint(); expect(centre().querySelector(".ws-error")).toBeNull(); }, { timeout: 5000 });
+  }, 15000);
 
   it("cancelling the close-repository confirmation keeps the repository and its sessions", async () => {
     await mountShell();

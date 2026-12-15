@@ -341,7 +341,7 @@ _A new working environment, not a rearranged one: GitWand supervises and control
     - Task click: about 0.35 s before; after, the mode bar answers in 20 ms and the background reads (`task-changes`, `gh-branch-pr`, `tasks-sync`) overlap.
     - Files, first opening: about 1.5 s before, about 1.0 s after (0.93-0.98 s).
     - Integration, first opening: about 4.1 s before, about 2.9 s after (2.72-3.16 s). `preview-merge` still takes 1.64-1.70 s itself but no longer blocks the dev-server; the first `gh-branch-pr` now runs beside it at about 0.45 s a call (the earlier 1.6-1.7 s was queueing behind `preview-merge`, not the network). What is left: `preview-merge`'s own cost (about 18 files modified on both sides, 4 sequential git children each) and the first-show double `task-changes` read.
-    - Back to Integration: about 3.6 s before (everything read twice), about 1.0 s after (0.99-1.18 s), one `task-changes`, `git-status`, `git-repo-state`.
+    - Back to Integration: about 3.6 s before (everything read twice), about 1.0 s after (0.96-1.18 s), one `task-changes`, `git-status`, `git-repo-state`.
     - Back to Files: not measured before, about 0.9 s after (0.87-0.98 s).
     - Not measured in the packaged app: the Rust backend has none of the serialization, so its numbers were never the ones above.
   - **Follow-ups of the QA speed slice**:

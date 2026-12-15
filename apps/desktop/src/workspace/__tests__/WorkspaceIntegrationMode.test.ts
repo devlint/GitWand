@@ -182,6 +182,31 @@ describe("WorkspaceShell — Integration mode", () => {
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
+  it("integration: the catch-up is owed to the end of a watch restart: none while it is held, exactly one when it settles", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const last = <T,>(a: T[]) => a[a.length - 1];
+    await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe("/r1"), { timeout: 5000 });
+    // The restart for the task's folder is held: `restarting` stays true.
+    let release!: () => void;
+    const held = new Promise<number>((res) => { release = () => res(1); });
+    vi.mocked(watchRepoStart).mockImplementation(() => held);
+    try {
+      await choose("integration");
+      await vi.waitFor(() => expect(last(vi.mocked(watchRepoStart).mock.calls.map((c) => c[0]))).toBe(X), { timeout: 5000 });
+      await settle();
+      expect(fakeIntegration.catchUps).toEqual([]);
+      release();
+      await vi.waitFor(() => expect(fakeIntegration.catchUps).toEqual([X]), { timeout: 3500 });
+      await settle();
+      expect(fakeIntegration.catchUps).toEqual([X]); // once, not twice
+    } finally {
+      release();
+      vi.mocked(watchRepoStart).mockImplementation(async () => 1);
+    }
+  }, 15000);
+
   it("a watch going healthy catches the Integration mode on screen up", async () => {
     await mountShell();
     useTasks().select(X);
