@@ -386,6 +386,98 @@
 }
 
 /*
+ * Dialogs the workspace opens: BaseModal and FolderPicker carry ws-modal (utils/modalScope.ts). Each rule is one class above the scoped rule it beats (a tie would depend on load order). The frame of a popover, the head of a pane; the dialogs' buttons keep their levels. A whole-window dialog (size screen) keeps no frame.
+ */
+.ws-modal.base-modal-overlay .base-modal {
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-popover-shadow);
+  color: var(--ws-text);
+}
+.ws-modal.base-modal-overlay .base-modal--screen {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__header {
+  gap: 8px;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-modal.base-modal-overlay .base-modal:not(.base-modal--screen) .base-modal__title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: normal;
+  color: var(--ws-text);
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__subtitle {
+  color: var(--ws-text-muted);
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__toolbar {
+  background: var(--ws-inset);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__footer {
+  background: var(--ws-panel);
+  border-top: 1px solid var(--ws-line);
+}
+.ws-modal.base-modal-overlay .base-modal :is(.bm-title-icon, .wt-modal-icon, .sm-modal-icon) {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-accent-soft);
+  color: var(--ws-empty-icon);
+}
+.ws-modal.base-modal-overlay .base-modal :is(.bm-title-icon, .wt-modal-icon, .sm-modal-icon) svg {
+  width: 14px;
+  height: 14px;
+}
+.ws-modal.base-modal-overlay .base-modal .modal-close-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: transparent;
+  color: var(--ws-text-muted);
+}
+.ws-modal.base-modal-overlay .base-modal .modal-close-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.ws-modal.base-modal-overlay .base-modal .modal-close-btn:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+.ws-modal.folder-picker-overlay .folder-picker {
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-popover-shadow);
+  color: var(--ws-text);
+}
+.ws-modal.folder-picker-overlay .fp-header {
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-modal.folder-picker-overlay .fp-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: normal;
+  color: var(--ws-text);
+}
+.ws-modal.folder-picker-overlay .fp-close {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: transparent;
+  color: var(--ws-text-muted);
+}
+.ws-modal.folder-picker-overlay .fp-close:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+
+/*
  * Focus rings at the panel edges. The panels clip (`overflow: hidden`) and the
  * global ring is 2 px wide with a 2 px offset, so it needs 4 px of room: this
  * slice's controls have it. These do not: the pane's own focus targets (the Git
