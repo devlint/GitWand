@@ -101,6 +101,9 @@ describe("targetChip", () => {
     const t = { ref: "foo/feat", ahead: 0, behind: 2 };
     expect(targetChip(t, "feat", ["origin", "upstream"])).toEqual({ ref: "foo/feat", behind: 2 });
     expect(targetChip(t, "feat", ["foo"])).toBeNull();
+    expect(targetChip({ ref: "origin/feat", ahead: 0, behind: 2 }, "feat", ["origin"])).toBeNull();
+    expect(targetChip({ ref: "team/eu/feat", ahead: 0, behind: 2 }, "feat", ["team/eu"])).toBeNull();
+    expect(targetChip({ ref: "team/eu/feat", ahead: 0, behind: 2 }, "feat", ["origin"])).toEqual({ ref: "team/eu/feat", behind: 2 });
     expect(targetChip({ ref: "a/b/feat", ahead: 0, behind: 2 }, "feat")).toEqual({ ref: "a/b/feat", behind: 2 });
   });
   it("gives ref and behind otherwise", () => {

@@ -62,7 +62,7 @@ export function remoteChip(status: GitStatus | null, meta: FetchMeta): RemoteChi
  * upstream, `<remote>/<branch>`). A ref ending in `/<branch>` is the branch's own when its
  * prefix is a single path segment. A local branch `foo/feat` looks the same as remote `foo`
  * and would be hidden by mistake: a caller that knows the remote names passes `remotes`, and
- * then only those prefixes count.
+ * then only those exact remote names count (even one holding a slash).
  */
 export function targetChip(
   t: TargetStanding | null,
@@ -72,10 +72,15 @@ export function targetChip(
   if (!t || t.behind <= 0) return null;
   if (branch !== null) {
     if (t.ref === branch) return null;
-    const suffix = `/${branch}`;
-    if (t.ref.endsWith(suffix)) {
-      const remote = t.ref.slice(0, -suffix.length);
-      if (remote !== "" && !remote.includes("/") && (!remotes || remotes.includes(remote))) return null;
+    if (remotes) {
+      // Known remotes: exactly `<remote>/<branch>`, whatever the remote's name holds (`team/eu`).
+      if (remotes.some((r) => t.ref === `${r}/${branch}`)) return null;
+    } else {
+      const suffix = `/${branch}`;
+      if (t.ref.endsWith(suffix)) {
+        const remote = t.ref.slice(0, -suffix.length);
+        if (remote !== "" && !remote.includes("/")) return null;
+      }
     }
   }
   return { ref: t.ref, behind: t.behind };
