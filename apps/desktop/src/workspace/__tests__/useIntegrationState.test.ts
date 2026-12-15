@@ -328,7 +328,7 @@ describe("predictionKey", () => {
 });
 
 describe("readIntegration ordering", () => {
-  const target = { ref: "main", source: "default" } as const;
+  const target = { ref: "main", source: "default-branch" } as const;
   function gated(over: Record<string, RefStanding> = {}) {
     const log: string[] = [];
     const pending = new Map<string, ReturnType<typeof deferred<RefStanding>>>();
@@ -364,7 +364,7 @@ describe("readIntegration ordering", () => {
     ["rejects", (): Promise<RefStanding> => Promise.reject(new Error("unborn"))],
     ["throws synchronously", (): Promise<RefStanding> => { throw new Error("unborn"); }],
   ])("a branch read that %s", (_n, fail) => {
-    const own = { ref: "origin/feature", source: "default" } as const;
+    const own = { ref: "origin/feature", source: "default-branch" } as const;
     const mk = (branchRead: () => Promise<RefStanding>): IntegrationReaders => ({
       standing: (_cwd, ref) => (ref === "feature" ? branchRead() : Promise.resolve(standing({ oid: "M1" }))),
       repoState: async () => CLEAN,
