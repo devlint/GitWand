@@ -84,16 +84,20 @@ export async function readIntegration(
   }
   const branch = status.branch;
   const decided = target.source === "upstream" || target.ref === branch;
-  // The branch's standing does not depend on the target's: start both together.
+  // The branch's standing does not depend on the target's: start both together, the target's first.
+  const targetRead = r.standing(path, target.ref);
+  // `upstreamRead` never rejects (a synchronous throw included), so a failing target read
+  // leaves nothing unhandled.
   const upstreamRead: Promise<string | null> =
     !decided && branch && !isDetached(branch)
-      ? r.standing(path, branch).then(
-          (b) => b.upstream,
-          () => null, // an unborn or unreadable branch: it has no upstream to match
-        )
+      ? Promise.resolve()
+          .then(() => r.standing(path, branch))
+          .then(
+            (b) => b.upstream,
+            () => null, // an unborn or unreadable branch: it has no upstream to match
+          )
       : Promise.resolve(null);
-  // `upstreamRead` never rejects, so a failing target read leaves nothing unhandled.
-  let standing = await r.standing(path, target.ref);
+  let standing = await targetRead;
   const plan = mergePlanFor(target, standing);
   if (plan.ref !== target.ref) standing = await r.standing(path, plan.ref);
   const upstream = await upstreamRead;

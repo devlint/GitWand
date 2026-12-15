@@ -351,7 +351,7 @@ describe("readIntegration ordering", () => {
     const p = readIntegration("/repo", target, readers);
     await vi.waitFor(() => expect(log).toContain("main"));
     await Promise.resolve();
-    expect(log).toEqual(expect.arrayContaining(["main", "feature"]));
+    expect(log).toEqual(["main", "feature"]);
     pending.get("main")!.resolve(standing({ oid: "M1" }));
     pending.get("feature")!.resolve(standing({ upstream: "origin/feature" }));
     const s = await p;
@@ -360,17 +360,22 @@ describe("readIntegration ordering", () => {
     expect(s.target).toEqual(target);
   });
 
-  it("a failing branch read leaves no upstream", async () => {
-    const readers: IntegrationReaders = {
-      standing: async (_cwd, ref) => {
-        if (ref === "feature") throw new Error("unborn");
-        return standing({ oid: "M1" });
-      },
+  describe.each([
+    ["rejects", (): Promise<RefStanding> => Promise.reject(new Error("unborn"))],
+    ["throws synchronously", (): Promise<RefStanding> => { throw new Error("unborn"); }],
+  ])("a branch read that %s", (_n, fail) => {
+    const own = { ref: "origin/feature", source: "default" } as const;
+    const mk = (branchRead: () => Promise<RefStanding>): IntegrationReaders => ({
+      standing: (_cwd, ref) => (ref === "feature" ? branchRead() : Promise.resolve(standing({ oid: "M1" }))),
       repoState: async () => CLEAN,
       status: async () => ({ ...STATUS, branch: "feature" }),
-    };
-    const s = await readIntegration("/repo", target, readers);
-    expect(s.ownTarget).toBe(false);
-    expect(s.standing?.oid).toBe("M1");
+    });
+    it("resolves with the upstream taken as null", async () => {
+      // With a readable upstream the target is the task's own; without one it is not.
+      expect((await readIntegration("/repo", own, mk(async () => standing({ upstream: "origin/feature" })))).ownTarget).toBe(true);
+      const s = await readIntegration("/repo", own, mk(fail));
+      expect(s.ownTarget).toBe(false);
+      expect(s.standing?.oid).toBe("M1");
+    });
   });
 });
