@@ -167,6 +167,7 @@ describe("useRepoFetchPoller", () => {
     const dns = "fatal: unable to access 'https://x/': Could not resolve host: x";
     expect(await kind("/r1", msg(dns, false))).toBe("offline");
     expect(await kind("/r2", msg(dns, true))).toBe("offline");
+    expect(await kind("/r4", msg("fatal: unable to access 'https://x/': Failed to connect to x port 443 after 10 ms: Couldn't connect to server", false))).toBe("offline");
     expect(await kind("/r3", msg("fatal: unable to access 'https://x/': The requested URL returned error: 403", false))).toBe("failed");
   });
 

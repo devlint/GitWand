@@ -13,6 +13,7 @@ type FetchFn = (repo: string) => Promise<GitPushPullResult>;
 export interface RepoFetchDeps {
   /** Names of the repository's remotes; empty means no remote. Default: `git remote`. */
   readRemotes?: (repo: string) => Promise<string>;
+  /** Classifies a failure: false means offline. Default: `navigator.onLine`, no network call. */
   online?: () => Promise<boolean>;
   now?: () => number;
 }
@@ -45,7 +46,7 @@ function entry(repo: string): RepoEntry {
 
 // Network causes only: an HTTP 401/403 or an SSL failure also says "unable to access".
 const OFFLINE_RE =
-  /could not resolve host|temporary failure in name resolution|connection (timed out|refused)|operation timed out|network is unreachable|no route to host|ssh: connect to host/i;
+  /could not resolve host|temporary failure in name resolution|connection (timed out|refused)|operation timed out|network is unreachable|no route to host|ssh: connect to host|resolving timed out|failed to connect to .*couldn't connect to server/i;
 
 const browserOnline = async (): Promise<boolean> => typeof navigator === "undefined" || navigator.onLine !== false;
 
