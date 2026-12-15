@@ -79,6 +79,17 @@ describe.each(WINDOWS)("rail window %s", (_name, comp, props) => {
     expect(panel.getAttribute("aria-modal")).toBe("true");
     esc();
     expect(closed).toHaveLength(1);
+    // trapped: Tab from the last focusable wraps to the first
+    const focusables = [...panel.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")].filter(
+      (el) => !(el as HTMLButtonElement).disabled,
+    );
+    expect(focusables.length).toBeGreaterThan(1);
+    const last = focusables[focusables.length - 1];
+    last.focus();
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    last.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(focusables[0]);
     expect(panel.querySelector(".base-modal__header h2")).not.toBeNull();
     expect(panel.querySelector(".base-modal__header .modal-close-btn")).not.toBeNull();
   });
@@ -94,9 +105,14 @@ describe.each(WINDOWS)("rail window %s", (_name, comp, props) => {
 });
 
 describe("rail window header actions, embedded", () => {
-  it.each([WINDOWS[0], WINDOWS[2], WINDOWS[3]])("%s keeps its header-actions", async (_n, comp, props) => {
+  const ACTION: Array<[Win, string]> = [
+    [WINDOWS[0], ".base-modal__header .sm-header-actions button.sm-btn-sm"],
+    [WINDOWS[2], ".base-modal__header > button.bm-btn--ghost"],
+    [WINDOWS[3], ".base-modal__header > button.bm-btn--ghost"],
+  ];
+  it.each(ACTION)("%s keeps its own action button", async ([_n, comp, props], selector) => {
     const { host } = await mountWindow(comp, props, true);
-    expect(host.querySelector(".base-modal__header button")).not.toBeNull();
+    expect(host.querySelector(selector)).not.toBeNull();
   });
 });
 

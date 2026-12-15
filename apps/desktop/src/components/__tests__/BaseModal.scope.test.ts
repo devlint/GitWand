@@ -108,14 +108,27 @@ describe("BaseModal, embedded", () => {
     expect(press("Tab", last).defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(last);
     apps.pop()!.unmount();
-    // focused before unmount keeps the focus after it
+  });
+
+  it("embedded: unmount does not restore the focus", () => {
+    const outside = document.createElement("button");
     const keep = document.createElement("button");
-    document.body.appendChild(keep);
-    extras.push(keep);
+    document.body.append(outside, keep);
+    extras.push(outside, keep);
+    outside.focus();
     mount("embedded", () => h(BaseModal, { title: "T" }, { default: () => h("span") }));
     keep.focus();
     apps.pop()!.unmount();
+    // a classic modal would send the focus back to `outside`
     expect(document.activeElement).toBe(keep);
+  });
+
+  it("embedded: a #header slot is not supported, no header renders", () => {
+    mount("embedded", () =>
+      h(BaseModal, { title: "T" }, { header: () => h("b", { class: "custom" }), default: () => h("span") }),
+    );
+    expect(inline().querySelector(".base-modal__header")).toBeNull();
+    expect(inline().querySelector(".custom")).toBeNull();
   });
 
   it("embedded: the header keeps the subtitle and the actions only", () => {
