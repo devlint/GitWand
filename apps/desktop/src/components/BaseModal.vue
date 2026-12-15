@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref } from "vue";
+import { computed, inject, onMounted, provide, onUnmounted, ref } from "vue";
 import { useI18n } from "../composables/useI18n";
 import ModalCloseButton from "./ModalCloseButton.vue";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
@@ -75,6 +75,10 @@ const { t } = useI18n();
 
 /** The workspace's marker: null in the classic interface, which provides nothing. */
 const scope = inject(MODAL_SCOPE_KEY, null);
+/** A rail window shown in a workspace pane: inline, with no dialog semantics. */
+const embedded = scope === "embedded";
+// A dialog opened from inside an embedded window is a real modal again (with the workspace frame).
+if (embedded) provide(MODAL_SCOPE_KEY, "modal");
 
 const sizeClass = computed(() => `base-modal--${props.size}`);
 const positionClass = computed(() => `base-modal-overlay--${props.position}`);
@@ -85,7 +89,7 @@ function requestClose() {
 }
 
 function onBackdropClick() {
-  requestClose();
+  if (!embedded) requestClose();
 }
 
 function onKeyDown(e: KeyboardEvent) {
@@ -110,7 +114,7 @@ let previouslyFocused: HTMLElement | null = null;
  * this bails on `e.defaultPrevented`.
  */
 function onPanelKeyDown(e: KeyboardEvent) {
-  if (e.key !== "Tab" || !props.trapFocus || e.defaultPrevented) return;
+  if (e.key !== "Tab" || !props.trapFocus || embedded || e.defaultPrevented) return;
   const panel = panelRef.value;
   if (!panel) return;
 
@@ -132,6 +136,8 @@ function onPanelKeyDown(e: KeyboardEvent) {
 }
 
 onMounted(() => {
+  // No window Esc, no focus steal or restore inside a pane.
+  if (embedded) return;
   window.addEventListener("keydown", onKeyDown);
 
   // Synchronous, NOT wrapped in `nextTick`: Vue fires a child's `mounted`
@@ -149,6 +155,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (embedded) return;
   window.removeEventListener("keydown", onKeyDown);
   if (previouslyFocused && document.contains(previouslyFocused)) {
     previouslyFocused.focus();
@@ -157,35 +164,34 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport to="body" :disabled="embedded">
     <div
-      class="base-modal-overlay"
-      :class="[positionClass, { 'ws-modal': scope === 'modal' }]"
+      :class="embedded ? 'base-modal-inline' : ['base-modal-overlay', positionClass, { 'ws-modal': scope === 'modal' }]"
       @click.self="onBackdropClick"
     >
       <div
         ref="panelRef"
         class="base-modal"
         :class="[sizeClass, { 'ws-modal': scope === 'modal' }]"
-        :role="role"
-        aria-modal="true"
-        :aria-label="ariaLabel || title || undefined"
+        :role="embedded ? undefined : role"
+        :aria-modal="embedded ? undefined : 'true'"
+        :aria-label="embedded ? undefined : ariaLabel || title || undefined"
         tabindex="-1"
         @keydown="onPanelKeyDown"
       >
-        <!-- Header -->
-        <header v-if="!hideHeader" class="base-modal__header">
+        <!-- Embedded: the pane draws the title, the icon and ✕; a subtitle or header actions stay. -->
+        <header v-if="!hideHeader && (!embedded || subtitle || $slots['header-actions'])" class="base-modal__header">
           <slot name="header">
             <div class="base-modal__titleblock">
-              <slot name="title-icon" />
+              <slot v-if="!embedded" name="title-icon" />
               <div class="base-modal__titles">
-                <h2 v-if="title" class="base-modal__title">{{ title }}</h2>
+                <h2 v-if="title && !embedded" class="base-modal__title">{{ title }}</h2>
                 <p v-if="subtitle" class="base-modal__subtitle">{{ subtitle }}</p>
               </div>
             </div>
           </slot>
           <slot name="header-actions" />
-          <ModalCloseButton v-if="!hideClose" @click="requestClose" />
+          <ModalCloseButton v-if="!hideClose && !embedded" @click="requestClose" />
         </header>
 
         <!-- Optional toolbar slot between header and body -->
