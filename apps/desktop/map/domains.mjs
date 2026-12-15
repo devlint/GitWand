@@ -813,6 +813,7 @@ export const DOMAINS = {
       // What follows a worktree's creation (a new task, the worktree manager): one sequence.
       "workspace/afterCreation.ts",
       "workspace/agentAttention.ts",
+      "workspace/branchFreshness.ts",
       "workspace/integrationRefusal.ts",
       "workspace/integrationTarget.ts",
       "workspace/mergeBlock.ts",

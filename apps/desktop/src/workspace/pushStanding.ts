@@ -31,6 +31,11 @@ export function pushStanding(s: GitStatus): PushStanding {
   return { kind: "up-to-date" };
 }
 
+/** Push is offered: nothing published yet, a remote branch to adopt, or commits to send. Behind / diverged / up to date: no button. */
+export function canPush(p: PushStanding | null): boolean {
+  return p?.kind === "unpublished" || p?.kind === "untracked" || p?.kind === "ahead";
+}
+
 /** A push has to set the upstream. */
 export function needsUpstream(p: PushStanding): boolean {
   return p.kind === "unpublished" || p.kind === "untracked";

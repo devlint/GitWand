@@ -1,0 +1,97 @@
+// branchFreshness.ts — Session's status bar: is the task's branch up to date, and which of
+// Pull / Push is offered. Pure: derived from a GitStatus and the fetch bookkeeping the caller holds.
+
+import type { GitStatus, RepoOperationState } from "../utils/backend";
+import { canPush, pushStanding } from "./pushStanding";
+import { updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
+import type { TargetStanding } from "./taskAhead";
+
+export type RemoteChip =
+  | { kind: "unknown"; reason: "no-fetch-yet" | "offline" | "no-remote" | "failed"; lastOk: number | null }
+  | { kind: "unpublished" }
+  | { kind: "up-to-date"; stale: boolean; lastOk: number }
+  | { kind: "counts"; ahead: number; behind: number; stale: boolean; lastOk: number };
+
+export interface FetchMeta {
+  /** When the last fetch succeeded (ms), null if none has. */
+  lastOk: number | null;
+  /** Why the last fetch failed, null when it did not. */
+  lastError: "offline" | "failed" | null;
+  hasRemote: boolean;
+}
+
+/**
+ * The remote chip. Without a remote and a branch published nowhere it is unknown (nowhere to
+ * push), never "unpublished". Before a first successful fetch the counts are not trusted. After
+ * one, a later failed fetch keeps the counts and marks them stale.
+ */
+export function remoteChip(status: GitStatus | null, meta: FetchMeta): RemoteChip {
+  if (
+    status &&
+    !meta.hasRemote &&
+    status.remote === null &&
+    !status.remoteBranchExists &&
+    status.pushRemote === null
+  ) {
+    return { kind: "unknown", reason: "no-remote", lastOk: meta.lastOk };
+  }
+  if (meta.lastOk === null) {
+    return { kind: "unknown", reason: meta.lastError ?? "no-fetch-yet", lastOk: null };
+  }
+  if (!status) return { kind: "unknown", reason: "failed", lastOk: meta.lastOk };
+  const stale = meta.lastError !== null;
+  const p = pushStanding(status);
+  switch (p.kind) {
+    case "unpublished":
+      return { kind: "unpublished" };
+    case "up-to-date":
+      return { kind: "up-to-date", stale, lastOk: meta.lastOk };
+    case "ahead":
+      return { kind: "counts", ahead: p.ahead, behind: 0, stale, lastOk: meta.lastOk };
+    case "behind":
+      return { kind: "counts", ahead: 0, behind: p.behind, stale, lastOk: meta.lastOk };
+    case "untracked":
+    case "diverged":
+      if (p.ahead === 0 && p.behind === 0) return { kind: "up-to-date", stale, lastOk: meta.lastOk };
+      return { kind: "counts", ahead: p.ahead, behind: p.behind, stale, lastOk: meta.lastOk };
+  }
+}
+
+/** The target chip: only when the target moved on. Not for the branch's own ref (its upstream). */
+export function targetChip(t: TargetStanding | null, branch: string | null): { ref: string; behind: number } | null {
+  if (!t || t.behind <= 0) return null;
+  if (branch !== null && (t.ref === branch || t.ref === `origin/${branch}`)) return null;
+  return { ref: t.ref, behind: t.behind };
+}
+
+export type PullOffer = { kind: "ff" } | { kind: "rebase" } | null;
+
+/** Pull is offered against the upstream only: fast-forward when behind, rebase when diverged. */
+export function pullOffer(status: GitStatus | null): PullOffer {
+  if (!status) return null;
+  const p = pushStanding(status);
+  if (p.kind === "behind") return { kind: "ff" };
+  if (p.kind === "diverged") return { kind: "rebase" };
+  return null;
+}
+
+/** The rule `IntegrationPublish` uses for its Push button. */
+export function pushOffered(status: GitStatus | null): boolean {
+  return status ? canPush(pushStanding(status)) : false;
+}
+
+/**
+ * A fast-forward leaves local work alone: only an agent working refuses it. A rebase
+ * rewrites the working tree and the branch: the rule of "Update from target".
+ */
+export function pullRefusal(i: {
+  offer: PullOffer;
+  agent: AgentState;
+  state: RepoOperationState["state"];
+  detached: boolean;
+  dirty: boolean;
+  anyway: boolean;
+}): Refusal | null {
+  if (i.offer?.kind === "ff") return i.agent === "working" ? { kind: "agent-working" } : null;
+  return updateRefusal({ state: i.state, detached: i.detached, agent: i.agent, dirty: i.dirty, anyway: i.anyway });
+}

@@ -7,7 +7,7 @@
  * whoever acted.
  */
 import { computed, h, ref, watch } from "vue";
-import type { PushStanding } from "./pushStanding";
+import { canPush as pushCanPush, type PushStanding } from "./pushStanding";
 import type { PrStanding } from "./usePrStanding";
 import { formAvailability, type PrFormState } from "./prDraft";
 import { refusalSentence, type Refusal } from "./integrationRefusal";
@@ -82,7 +82,7 @@ const pushLine = computed(() => {
   return "";
 });
 /** Behind / diverged: a sentence, no button. Up to date: nothing to push. */
-const canPush = computed(() => props.push?.kind === "unpublished" || props.push?.kind === "untracked" || props.push?.kind === "ahead");
+const canPush = computed(() => pushCanPush(props.push));
 /** A draft with commits to push shows both Push and Ready for review: Push leads (one primary per surface). */
 const readyLead = computed(() => (canPush.value ? "ws-btn--secondary" : lead.value));
 const pushWarns = computed(() => props.push?.kind === "behind" || props.push?.kind === "diverged");
