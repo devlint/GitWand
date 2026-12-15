@@ -331,11 +331,10 @@ describe("ToolRail window tiles", () => {
   it("each action tile follows pressed[action]", () => {
     const events: Array<[string, ...unknown[]]> = [];
     const all = mountAll(open, events, { tags: true });
-    const actions = all.slice(3, -1);
-    const pressed = actions.map((b) => [b.getAttribute("data-rail"), b.getAttribute("aria-pressed")]);
-    expect(pressed.find(([a]) => a === "tags")?.[1]).toBe("true");
-    expect(pressed.filter(([a]) => a !== "tags").every(([, v]) => v === "false")).toBe(true);
-    actions.find((b) => b.getAttribute("data-rail") === "tags")!.click();
+    const tile = (a: string) => all.find((b) => b.getAttribute("data-rail") === a)!;
+    expect(tile("tags").getAttribute("aria-pressed")).toBe("true");
+    for (const a of RAIL_ACTIONS.filter((x) => x !== "tags")) expect(tile(a).getAttribute("aria-pressed")).toBe("false");
+    tile("tags").click();
     expect(events).toEqual([["run", "tags"]]);
   });
 
