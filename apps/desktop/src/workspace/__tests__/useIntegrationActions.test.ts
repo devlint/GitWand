@@ -178,7 +178,7 @@ function deps(forge: Partial<IntegrationActionDeps> = {}) {
       return all.ok && all.out ? all.out : null;
     },
     upstreamRemote: async (cwd, branch) =>
-      devGitAheadBehind(cwd, branch, { safeRepoPath: (c: string) => realpathSync(c) }).remote,
+      (await devGitAheadBehind(cwd, branch, { safeRepoPath: (c: string) => realpathSync(c) })).remote,
     fetch: async (cwd, remote) => {
       calls.push(["fetch", remote]);
       const r = runGit(cwd, "fetch", "-q", remote);

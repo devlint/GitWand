@@ -5706,8 +5706,8 @@ async function handleRequest(req, res) {
           parseDiffHunks: (text) => devParseDiffHunks(core, text),
         };
         const value = wantsDiff
-          ? devTaskFileDiff(q("cwd"), q("path"), q("mergeBase"), q("oldPath") ?? undefined, deps)
-          : devTaskChanges(q("cwd"), deps);
+          ? await devTaskFileDiff(q("cwd"), q("path"), q("mergeBase"), q("oldPath") ?? undefined, deps)
+          : await devTaskChanges(q("cwd"), deps);
         return jsonResponse(req, res, value);
       } catch (err) {
         // A request refused before running (invalid cwd, merge base or path) is a 400.
@@ -5721,7 +5721,7 @@ async function handleRequest(req, res) {
       const ref = url.searchParams.get("ref");
       if (cwd === null || ref === null) return jsonResponse(req, res, { error: "Missing cwd or ref param" }, 400);
       try {
-        return jsonResponse(req, res, devGitAheadBehind(cwd, ref, { safeRepoPath }));
+        return jsonResponse(req, res, await devGitAheadBehind(cwd, ref, { safeRepoPath }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, err.status === 400 ? 400 : 500);
       }

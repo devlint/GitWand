@@ -49,27 +49,27 @@ function repoWithTask(): { repo: string; wt: string } {
 }
 
 describe("task changes on real git", () => {
-  it("a task branch: committed, uncommitted and untracked lines since main", () => {
+  it("a task branch: committed, uncommitted and untracked lines since main", async () => {
     const { wt } = repoWithTask();
     writeFileSync(join(wt, "a.txt"), "one\ntwo\nthree\nfour\nfive\n");
     git(wt, "commit", "-q", "-am", "more");
     writeFileSync(join(wt, "a.txt"), "ONE\ntwo\nthree\nfour\nfive\n");
     writeFileSync(join(wt, "new.txt"), "x\ny\n");
-    const c = devTaskChanges(wt, deps) as TaskChanges;
+    const c = (await devTaskChanges(wt, deps)) as TaskChanges;
     expect(statOf(c)).toEqual({
       additions: 5, deletions: 1, files: 2, truncated: false,
       target: { ref: "main", source: "default-branch" },
     });
   }, GIT_TEST_TIMEOUT_MS);
 
-  it("no target: uncommitted changes only", () => {
+  it("no target: uncommitted changes only", async () => {
     const repo = tmp();
     git(repo, "init", "-q", "-b", "trunk");
     writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
     git(repo, "add", "a.txt");
     git(repo, "commit", "-q", "-m", "init");
     writeFileSync(join(repo, "a.txt"), "ONE\ntwo\n");
-    const s = statOf(devTaskChanges(repo, deps) as TaskChanges);
+    const s = statOf((await devTaskChanges(repo, deps)) as TaskChanges);
     expect(s.target).toBeNull();
     expect(s.additions).toBe(1);
     expect(s.deletions).toBe(1);
@@ -83,7 +83,7 @@ describe("task changes on real git", () => {
     const onUnhandled = (e: unknown) => unhandled.push(e);
     process.on("unhandledRejection", onUnhandled);
     const stats = createTaskStats({
-      load: (p) => Promise.resolve().then(() => devTaskChanges(p, deps) as TaskChanges),
+      load: (p) => devTaskChanges(p, deps) as Promise<TaskChanges>,
       now: () => t,
     });
     try {

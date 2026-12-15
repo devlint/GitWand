@@ -9,7 +9,7 @@
 // the diff truncation) are handed in as `deps`: that file runs a server on
 // import, so this module cannot import it.
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,16 +31,51 @@ const text = (buf) => buf.toString("utf-8");
 /** The git the rest of the dev-server runs (`dev-bin.mjs`). */
 const GIT = resolveBin("git");
 
-/** No output cap, like the Rust side: a status over a big repo passes 1 MB. */
-function spawnGit(root, args, label = `git ${args[0] ?? ""}`) {
-  const r = spawnSync(GIT, args, { cwd: root, maxBuffer: Infinity });
-  if (r.error) throw new Error(`${label}: ${r.error.message}`);
-  return r;
+/**
+ * No output cap, like the Rust side: a status over a big repo passes 1 MB. Async,
+ * so a slow git does not hold up the other requests of the dev-server. `input`
+ * is written to stdin (none: stdin is closed at once).
+ */
+function spawnGit(root, args, label = `git ${args[0] ?? ""}`, input = undefined) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(GIT, args, { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
+    const out = [];
+    const err = [];
+    let spawned = false;
+    let spawnError = null;
+    let writeError = null;
+    child.on("spawn", () => {
+      spawned = true;
+    });
+    child.stdout.on("data", (d) => out.push(d));
+    child.stderr.on("data", (d) => err.push(d));
+    // EPIPE: git exited before reading its input; git's own message is the answer.
+    child.stdin.on("error", (e) => {
+      writeError = e;
+    });
+    child.on("error", (e) => {
+      spawnError = e;
+    });
+    child.on("close", (status) => {
+      if (spawnError !== null && !spawned) {
+        reject(new Error(`${label}: ${spawnError.message}`));
+        return;
+      }
+      resolve({
+        status,
+        stdout: Buffer.concat(out),
+        stderr: Buffer.concat(err),
+        error: spawnError ?? writeError ?? undefined,
+      });
+    });
+    if (input === undefined) child.stdin.end();
+    else child.stdin.end(input);
+  });
 }
 
 /** Rust `git_try`: `null` when git exits non-zero (an absent ref or config key: a normal answer). */
-function gitTry(root, args) {
-  const r = spawnGit(root, args);
+async function gitTry(root, args) {
+  const r = await spawnGit(root, args);
   return r.status === 0 ? r.stdout : null;
 }
 
@@ -58,15 +93,15 @@ function gitSubcommand(args) {
 }
 
 /** Rust `git_run`: stdout, or an error carrying git's trimmed stderr. */
-function gitRun(root, args) {
-  const r = spawnGit(root, args);
+async function gitRun(root, args) {
+  const r = await spawnGit(root, args);
   if (r.status === 0) return r.stdout;
   throw new Error(`git ${gitSubcommand(args)} failed: ${text(r.stderr).trim()}`);
 }
 
 /** Rust `git_ok`: trimmed stdout, `null` on a failure or an empty answer. */
-function gitOk(root, args) {
-  const out = gitTry(root, args);
+async function gitOk(root, args) {
+  const out = await gitTry(root, args);
   if (out === null) return null;
   const t = text(out).trim();
   return t === "" ? null : t;
@@ -74,33 +109,33 @@ function gitOk(root, args) {
 
 const currentBranch = (root) => gitOk(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
 
-function commitOf(root, rev) {
+async function commitOf(root, rev) {
   if (rev === "" || rev.startsWith("-")) return null;
-  return gitOk(root, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);
+  return await gitOk(root, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);
 }
 
-const refExists = (root, full) => gitTry(root, ["show-ref", "--verify", "--quiet", full]) !== null;
+const refExists = async (root, full) => (await gitTry(root, ["show-ref", "--verify", "--quiet", full])) !== null;
 
 /**
  * The repository's default branch as a ref usable here: the local branch when
  * there is one, else its remote-tracking ref. `origin/HEAD`'s target, else
  * `main`, else `master`.
  */
-function defaultBranchRef(root) {
-  const head = gitOk(root, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
+async function defaultBranchRef(root) {
+  const head = await gitOk(root, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]);
   const prefix = "refs/remotes/origin/";
   const fromHead = head !== null && head.startsWith(prefix) && head.length > prefix.length ? head.slice(prefix.length) : null;
   for (const name of [...(fromHead === null ? [] : [fromHead]), "main", "master"]) {
-    if (refExists(root, `refs/heads/${name}`)) return name;
-    if (refExists(root, `refs/remotes/origin/${name}`)) return `origin/${name}`;
+    if (await refExists(root, `refs/heads/${name}`)) return name;
+    if (await refExists(root, `refs/remotes/origin/${name}`)) return `origin/${name}`;
   }
   return null;
 }
 
-function upstreamOf(root) {
-  const up = gitOk(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
+async function upstreamOf(root) {
+  const up = await gitOk(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
   if (up === null) return null;
-  return commitOf(root, up) === null ? null : up;
+  return await commitOf(root, up) === null ? null : up;
 }
 
 /**
@@ -108,20 +143,20 @@ function upstreamOf(root) {
  * rule that chose it. The upstream is only the target of a task that sits on
  * its own target (the main checkout on `main`).
  */
-export function resolveTarget(root) {
-  const branch = currentBranch(root);
-  const config = (key) => (branch === null ? null : gitOk(root, ["config", "--get", `branch.${branch}.${key}`]));
+export async function resolveTarget(root) {
+  const branch = await currentBranch(root);
+  const config = async (key) => (branch === null ? null : await gitOk(root, ["config", "--get", `branch.${branch}.${key}`]));
   const candidates = [
-    ["stack-parent", config("gitwandParent")],
-    ["created-from", config("gitwandSource")],
-    ["default-branch", defaultBranchRef(root)],
+    ["stack-parent", await config("gitwandParent")],
+    ["created-from", await config("gitwandSource")],
+    ["default-branch", await defaultBranchRef(root)],
   ];
   for (const [source, name] of candidates) {
     if (name === null) continue;
-    if (commitOf(root, name) === null) continue;
+    if (await commitOf(root, name) === null) continue;
     if (branch === name) {
       // What is not pushed yet is what the task changed.
-      const up = upstreamOf(root);
+      const up = await upstreamOf(root);
       return up === null ? null : { ref: up, source: "upstream" };
     }
     return { ref: name, source };
@@ -336,12 +371,12 @@ const untrackedPaths = (entries) => new Set(entries.filter((e) => e.x === "?").m
  * against `HEAD` (`diff -M HEAD` pairs HEAD -> working tree, whatever
  * `status.renameLimit` says); without a commit the status is the whole answer.
  */
-function uncommittedOnly(target, mergeBase, reason, root) {
+async function uncommittedOnly(target, mergeBase, reason, root) {
   // Resolved once: a commit landing between the git calls cannot make them
   // read different trees, nor `HEAD:<path>` of a newer commit.
-  const head = commitOf(root, "HEAD");
-  if (head !== null) return changesSince(root, head, target, mergeBase, reason, true);
-  const entries = parseStatus(gitRun(root, STATUS_ARGS));
+  const head = await commitOf(root, "HEAD");
+  if (head !== null) return await changesSince(root, head, target, mergeBase, reason, true);
+  const entries = parseStatus(await gitRun(root, STATUS_ARGS));
   const files = entries.map((e) => changedFile(e.path, e.oldPath, statusLetter(e), counts(), true, e.conflicted));
   return finish(root, target, mergeBase, null, files, untrackedPaths(entries), reason);
 }
@@ -352,12 +387,12 @@ function uncommittedOnly(target, mergeBase, reason, root) {
  * which rows are uncommitted (`allUncommitted`: all, when `base` is `HEAD`).
  * `target`, `mergeBase` and `reason` are reported as given.
  */
-function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
+async function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
   // `--`: `base` is a revision, never a path, even with a file named like the
   // id on disk (`git diff <id>` would call it ambiguous).
-  const nameStatus = gitRun(root, ["diff", "-M", "-z", "--name-status", base, "--"]);
-  const numstat = gitRun(root, ["diff", "-M", "-z", "--numstat", base, "--"]);
-  const entries = parseStatus(gitRun(root, STATUS_ARGS));
+  const nameStatus = await gitRun(root, ["diff", "-M", "-z", "--name-status", base, "--"]);
+  const numstat = await gitRun(root, ["diff", "-M", "-z", "--numstat", base, "--"]);
+  const entries = parseStatus(await gitRun(root, STATUS_ARGS));
 
   const byPath = parseNumstat(numstat);
   // A path or the old path of a rename git status pairs is uncommitted, even
@@ -406,7 +441,7 @@ function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
   const kept = [];
   for (const f of changes.files) {
     if (restored.has(f.path)) {
-      const r = restoredCounts(root, base, f.path);
+      const r = await restoredCounts(root, base, f.path);
       if (r === null) continue;
       f.additions = r.counts.additions;
       f.deletions = r.counts.deletions;
@@ -426,7 +461,7 @@ function changesSince(root, base, target, mergeBase, reason, allUncommitted) {
  * it — a symlink is its link text (`hash-object -- <path>` follows it, and
  * fails on a dangling link or a link to a directory).
  */
-function workingObjectId(root, path) {
+async function workingObjectId(root, path) {
   const abs = join(root, path);
   let isLink = false;
   try {
@@ -434,14 +469,14 @@ function workingObjectId(root, path) {
   } catch {
     /* absent: hash-object reports it */
   }
-  if (!isLink) return gitRun(root, ["hash-object", "--", path]);
+  if (!isLink) return await gitRun(root, ["hash-object", "--", path]);
   let target;
   try {
     target = linkText(abs);
   } catch (e) {
     throw new Error(`read link ${path}: ${e.message}`);
   }
-  const r = spawnSync(GIT, ["hash-object", "--stdin"], { cwd: root, input: target, maxBuffer: Infinity });
+  const r = await spawnGit(root, ["hash-object", "--stdin"], "git hash-object", target);
   // Like Rust: a write error (EPIPE: git exited early) is not the answer, git's
   // own message is. Only a git that never ran reports its spawn error first.
   if (r.error && r.status === null) throw new Error(`git hash-object: ${r.error.message}`);
@@ -469,14 +504,14 @@ export function windowsLinkText(target) {
 }
 
 /** Mirror of `symlinks_enabled`: `core.symlinks`, true when unset. */
-function symlinksEnabled(root) {
-  const out = gitTry(root, ["config", "--bool", "core.symlinks"]);
+async function symlinksEnabled(root) {
+  const out = await gitTry(root, ["config", "--bool", "core.symlinks"]);
   return out === null ? true : text(out).trim() !== "false";
 }
 
 /** Mirror of `base_mode`: the mode of the entry of `path` at `base`, empty when `ls-tree` lists nothing. */
-function baseMode(root, base, path) {
-  const out = gitRun(root, ["--literal-pathspecs", "ls-tree", "-z", base, "--", path]);
+async function baseMode(root, base, path) {
+  const out = await gitRun(root, ["--literal-pathspecs", "ls-tree", "-z", base, "--", path]);
   const end = out.indexOf(0x20);
   return text(end < 0 ? Buffer.alloc(0) : out.subarray(0, end));
 }
@@ -508,15 +543,15 @@ function writePrivate(file, bytes, path, what) {
  * `use` gets `{ old, newSide, typechange, opaque }`; the directory is removed
  * after.
  */
-function withRestoredBase(root, base, path, use) {
-  const mode = baseMode(root, base, path);
+async function withRestoredBase(root, base, path, use) {
+  const mode = await baseMode(root, base, path);
   if (!["", "100644", "100755", "120000"].includes(mode)) {
     return use({ old: "", newSide: path, typechange: true, opaque: true });
   }
   const spec = `${base}:${path}`;
-  const want = text(gitRun(root, ["rev-parse", "--verify", spec])).trim();
-  const have = text(workingObjectId(root, path)).trim();
-  const enabled = symlinksEnabled(root);
+  const want = text(await gitRun(root, ["rev-parse", "--verify", spec])).trim();
+  const have = text(await workingObjectId(root, path)).trim();
+  const enabled = await symlinksEnabled(root);
   const baseLink = mode === "120000";
   const abs = join(root, path);
   let diskLink = false;
@@ -527,7 +562,7 @@ function withRestoredBase(root, base, path, use) {
   }
   const typechange = baseLink !== diskLink && !(baseLink && !diskLink && !enabled);
   if (!typechange && want === have) return null;
-  const blob = gitRun(root, ["cat-file", "blob", spec]);
+  const blob = await gitRun(root, ["cat-file", "blob", spec]);
   let dir;
   try {
     // 0700, created fresh: never a pre-existing path.
@@ -551,7 +586,7 @@ function withRestoredBase(root, base, path, use) {
       newSide = join(dir, "work");
       writePrivate(newSide, bytes, path, "working copy");
     }
-    return use({ old, newSide, typechange, opaque: false });
+    return await use({ old, newSide, typechange, opaque: false });
   } finally {
     // Like Rust's `PrivateTempDir::drop`: a cleanup failure (a Windows
     // scanner holding the file) never replaces the answer.
@@ -569,12 +604,12 @@ function withRestoredBase(root, base, path, use) {
  * on stdout, a message on stderr) is not "same content": the row stays, with
  * no numbers.
  */
-function restoredCounts(root, base, path) {
+async function restoredCounts(root, base, path) {
   // Like Rust: an error of the restored-base step (a file the process cannot
   // read) keeps the row with no numbers instead of failing the list.
   let step;
   try {
-    step = restoredCountsStep(root, base, path);
+    step = await restoredCountsStep(root, base, path);
   } catch (e) {
     if (e instanceof DiffFailed) throw e;
     return { counts: counts(), typechange: false };
@@ -584,12 +619,12 @@ function restoredCounts(root, base, path) {
 
 class DiffFailed extends Error {}
 
-function restoredCountsStep(root, base, path) {
-  const run = ({ old, newSide, typechange, opaque }) => {
+async function restoredCountsStep(root, base, path) {
+  const run = async ({ old, newSide, typechange, opaque }) => {
     if (opaque) return { counts: counts(), typechange };
     let r;
     try {
-      r = spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", old, newSide]);
+      r = await spawnGit(root, ["diff", "--no-index", "--numstat", "-z", "--", old, newSide]);
     } catch (e) {
       // Rust fails the list here (`git diff: <io error>`): not a 0/0 row.
       throw new DiffFailed(e.message);
@@ -608,7 +643,7 @@ function restoredCountsStep(root, base, path) {
     }
     throw new DiffFailed(`git diff failed: ${text(r.stderr).trim()}`);
   };
-  return withRestoredBase(root, base, path, run);
+  return await withRestoredBase(root, base, path, run);
 }
 
 // ── task_changes ────────────────────────────────────────────────────────────
@@ -627,16 +662,16 @@ function canonicalCwd(cwd, deps) {
  * with its target, the uncommitted ones marked; the uncommitted changes alone,
  * with the reason, when no target or merge-base can be found.
  */
-export function devTaskChanges(cwd, deps) {
+export async function devTaskChanges(cwd, deps) {
   const root = canonicalCwd(cwd, deps);
-  if (commitOf(root, "HEAD") === null) return uncommittedOnly(null, null, "no-target", root);
-  if (currentBranch(root) === null) return uncommittedOnly(null, null, "detached", root);
-  const target = resolveTarget(root);
-  if (target === null) return uncommittedOnly(null, null, "no-target", root);
-  const base = commitOf(root, target.ref) !== null ? gitOk(root, ["merge-base", "HEAD", target.ref]) : null;
-  if (base === null) return uncommittedOnly(target, null, "no-merge-base", root);
+  if (await commitOf(root, "HEAD") === null) return await uncommittedOnly(null, null, "no-target", root);
+  if (await currentBranch(root) === null) return await uncommittedOnly(null, null, "detached", root);
+  const target = await resolveTarget(root);
+  if (target === null) return await uncommittedOnly(null, null, "no-target", root);
+  const base = await commitOf(root, target.ref) !== null ? await gitOk(root, ["merge-base", "HEAD", target.ref]) : null;
+  if (base === null) return await uncommittedOnly(target, null, "no-merge-base", root);
 
-  return changesSince(root, base, target, base, null, false);
+  return await changesSince(root, base, target, base, null, false);
 }
 
 // ── task_file_diff ──────────────────────────────────────────────────────────
@@ -681,8 +716,8 @@ function scanHeader(patch) {
  * directory) is exit 128, or exit 1 with nothing on stdout and a message on
  * stderr.
  */
-function noIndexDiff(root, oldSide, newSide, deps) {
-  const r = spawnGit(root, [
+async function noIndexDiff(root, oldSide, newSide, deps) {
+  const r = await spawnGit(root, [
     "--literal-pathspecs",
     ...deps.patchConfig,
     "diff",
@@ -709,7 +744,7 @@ function noIndexDiff(root, oldSide, newSide, deps) {
  * `patchConfig` and `patchFlags` (the `PATCH_CONFIG` / `PATCH_FLAGS` of
  * `dev-server.mjs`).
  */
-export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
+export async function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
   const cwdPath = canonicalCwd(cwd, deps);
   if (typeof mergeBase !== "string" || !isObjectId(mergeBase)) {
     throw invalid("invalid merge base: expected a full object id");
@@ -734,22 +769,22 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
   // Untracked: on disk and listed by git status, so not ignored (an ignored
   // file the task untracked is a deletion in the list).
   const untracked =
-    onDisk && gitRun(root, ["--literal-pathspecs", "ls-files", "-o", "--exclude-standard", "-z", "--", gitPath]).length > 0;
+    onDisk && (await gitRun(root, ["--literal-pathspecs", "ls-files", "-o", "--exclude-standard", "-z", "--", gitPath])).length > 0;
   // Deleted by a task commit, then recreated: the list shows it against its
   // blob at the merge-base, so the diff does too. The temp file only names the
   // old side; hunks carry no paths.
   // A tree at the base (a directory the task removed, a file now at its path)
   // is not restored: the list is name-status, which lists blobs only, and
   // calls it an addition.
-  const restored = untracked && ["100644", "100755", "120000", "160000"].includes(baseMode(root, mergeBase, gitPath));
+  const restored = untracked && ["100644", "100755", "120000", "160000"].includes(await baseMode(root, mergeBase, gitPath));
 
   let raw;
   // The restored path's type change, known from the types (null: same as the base).
   let restoredType = null;
   if (restored) {
-    const r = withRestoredBase(root, mergeBase, gitPath, ({ old, newSide, typechange, opaque }) => ({
+    const r = await withRestoredBase(root, mergeBase, gitPath, async ({ old, newSide, typechange, opaque }) => ({
       // A gitlink at the base: nothing to compare, only a type change.
-      raw: opaque ? Buffer.alloc(0) : noIndexDiff(root, old, newSide, deps),
+      raw: opaque ? Buffer.alloc(0) : await noIndexDiff(root, old, newSide, deps),
       typechange,
     }));
     // Same content as at the merge-base: nothing changed.
@@ -780,7 +815,7 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
       try {
         const work = join(dir, "work");
         writePrivate(work, bytes, gitPath, "working copy");
-        raw = noIndexDiff(root, "/dev/null", work, deps);
+        raw = await noIndexDiff(root, "/dev/null", work, deps);
       } finally {
         try {
           rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -789,7 +824,7 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
         }
       }
     } else {
-      raw = noIndexDiff(root, "/dev/null", gitPath, deps);
+      raw = await noIndexDiff(root, "/dev/null", gitPath, deps);
     }
   } else {
     // Both paths when the list reported a rename. If git does not pair them the
@@ -807,10 +842,10 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
         ...specs,
       ]);
     if (gitOld !== null) {
-      const paired = trackedDiff([gitOld, gitPath]);
-      raw = scanHeader(text(paired)).renamed ? paired : trackedDiff([gitPath]);
+      const paired = await trackedDiff([gitOld, gitPath]);
+      raw = scanHeader(text(paired)).renamed ? paired : await trackedDiff([gitPath]);
     } else {
-      raw = trackedDiff([gitPath]);
+      raw = await trackedDiff([gitPath]);
     }
   }
 
@@ -851,26 +886,26 @@ export function devTaskFileDiff(cwd, path, mergeBase, oldPath, deps) {
 const validRef = (r) => r !== "" && !r.startsWith("-") && !/[\u0000-\u001f\u007f-\u009f]/.test(r);
 
 /** Rust `counts`: `[behind, ahead]` of the ref against `HEAD`. */
-function standingCounts(root, oid, headOid) {
+async function standingCounts(root, oid, headOid) {
   const num = (t) => {
     if (!/^\d+$/.test(t ?? "")) throw new Error(`unexpected rev-list output: ${JSON.stringify(t ?? "")}`);
     return Number(t);
   };
   if (headOid === null) {
-    const out = gitOk(root, ["rev-list", "--count", oid]);
+    const out = await gitOk(root, ["rev-list", "--count", oid]);
     if (out === null) throw new Error("git rev-list failed");
     return [num(out.trim()), 0];
   }
-  const out = gitOk(root, ["rev-list", "--left-right", "--count", `${oid}...${headOid}`]);
+  const out = await gitOk(root, ["rev-list", "--left-right", "--count", `${oid}...${headOid}`]);
   if (out === null) throw new Error("git rev-list failed");
   const [behind, ahead] = out.split(/\s+/);
   return [num(behind), num(ahead)];
 }
 
 /** Rust `remote_of_tracking`: the configured remote whose `<name>/` prefixes the ref, longest first. */
-function remoteOfTracking(root, ref) {
-  if (!refExists(root, `refs/remotes/${ref}`)) return null;
-  const names = (gitOk(root, ["remote"]) ?? "")
+async function remoteOfTracking(root, ref) {
+  if (!await refExists(root, `refs/remotes/${ref}`)) return null;
+  const names = (await gitOk(root, ["remote"]) ?? "")
     .split("\n")
     .map((n) => n.trim())
     .filter((n) => n !== "")
@@ -882,25 +917,25 @@ function remoteOfTracking(root, ref) {
  * Mirror of `git_ahead_behind`: a ref's standing against the task's `HEAD`.
  * A branch wins over a same-named tag; an unborn `HEAD` counts behind only.
  */
-export function devGitAheadBehind(cwd, ref, deps) {
+export async function devGitAheadBehind(cwd, ref, deps) {
   const root = canonicalCwd(cwd, deps);
   ref = String(ref ?? "");
   if (!validRef(ref)) throw invalid("invalid ref");
   const full = `refs/heads/${ref}`;
-  const localBranch = refExists(root, full);
-  const oid = commitOf(root, localBranch ? full : ref);
+  const localBranch = await refExists(root, full);
+  const oid = await commitOf(root, localBranch ? full : ref);
   if (oid === null) throw new Error(`unknown ref: ${ref}`);
-  const headOid = commitOf(root, "HEAD");
-  const [behind, ahead] = standingCounts(root, oid, headOid);
+  const headOid = await commitOf(root, "HEAD");
+  const [behind, ahead] = await standingCounts(root, oid, headOid);
   let upstream = null;
   let remote;
   if (localBranch) {
-    const configured = gitOk(root, ["config", "--get", `branch.${ref}.remote`]);
+    const configured = await gitOk(root, ["config", "--get", `branch.${ref}.remote`]);
     remote = configured === null || configured === "." ? null : configured;
     const spec = `${ref}@{upstream}`;
-    if (commitOf(root, spec) !== null) upstream = gitOk(root, ["rev-parse", "--abbrev-ref", spec]);
+    if (await commitOf(root, spec) !== null) upstream = await gitOk(root, ["rev-parse", "--abbrev-ref", spec]);
   } else {
-    remote = remoteOfTracking(root, ref);
+    remote = await remoteOfTracking(root, ref);
   }
   return { oid, headOid, ahead, behind, localBranch, upstream, remote };
 }
