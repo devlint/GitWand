@@ -111,8 +111,10 @@ describe("dev-server parallelism", () => {
     expect(r.code).toBe(null);
     const pid = Number.parseInt(r.stderr.trim(), 10);
     expect(pid).toBeGreaterThan(0);
-    await new Promise((res) => setTimeout(res, 100));
-    expect(() => process.kill(pid, 0)).toThrow();
+    // A SIGKILLed child can linger as a zombie until it is reaped: poll up to ~1 s.
+    const gone = () => { try { process.kill(pid, 0); return false; } catch { return true; } };
+    for (let i = 0; i < 20 && !gone(); i++) await new Promise((res) => setTimeout(res, 50));
+    expect(gone()).toBe(true);
   });
 
   it("ghSpawn resolves a spawn error instead of rejecting, and gives stdin an end of file", async () => {
@@ -126,6 +128,10 @@ describe("dev-server parallelism", () => {
     expect(echoed.stdout).toBe("hi");
   });
 
+  // Not a true RED: the repo has no origin, so the route fails before any slow
+  // gh call (and a fake slow gh cannot be put first on PATH, resolveBin prefers
+  // /opt/homebrew/bin, /usr/local/bin and /usr/bin). It pins the status and the
+  // overlap; the `spawnCapture` timeout test above covers the mechanism.
   it("gh-branch-pr does not block git-status", async () => {
     const repo = slowStatusRepo(1500);
     const status = `/api/git-status?cwd=${encodeURIComponent(repo)}`;

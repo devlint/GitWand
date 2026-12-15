@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
  *  - a failure to start resolves with `error` set, as `spawnSync`'s `r.error`;
  *  - past `timeoutMs` (default 20 s; `Infinity` for none) the child gets SIGKILL and `error.code`
  *    is "ETIMEDOUT";
+ *  - NB: `env` replaces the environment, whereas `gitSpawnInput`'s merges into it.
  *  - `input`, when given, is written to stdin; otherwise stdin is closed
  *    (Rust's `output()` does the same);
  *  - `env` REPLACES the environment, as `spawnSync`'s does (callers pass a

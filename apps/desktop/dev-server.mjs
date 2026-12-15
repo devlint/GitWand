@@ -226,7 +226,9 @@ const GIT = resolveBin("git");
  * `GH`. Resolves `{ code, stdout, stderr, error? }` (`error` for a failure to
  * start, `error.code === "ETIMEDOUT"` after `timeoutMs`, default 20 s, with the
  * child killed) — `spawnSync`'s `status` / `stdout` / `stderr` / `error`, so a
- * route keeps its `if (r.error)` branches. Never rejects.
+ * route keeps its `if (r.error)` branches. Never rejects. `opts.env` REPLACES
+ * the environment (as `spawnSync`'s did; callers pass a full one), unlike
+ * `gitSpawnInput`'s `env`, which adds to the inherited one.
  */
 const ghSpawn = (args, opts) => spawnCapture(GH, args, opts);
 
@@ -2743,7 +2745,7 @@ function getRepoNwo(cwd) {
  *  failed lookup throws. null without a github.com origin: `gh` chooses. */
 async function ghPrNwo(cwd, number) {
   const token = await getGithubToken();
-  return token ? resolvePrNwo(cwd, number, token) : devGhBaseNwo(cwd);
+  return token ? resolvePrNwo(cwd, number, token) : await devGhBaseNwo(cwd);
 }
 
 /** `GH_REPO` (and `GH_HOST`, so a user's `GH_HOST` cannot redirect it) for a
@@ -3174,16 +3176,16 @@ const devForkParentCache = new Map();
  *  origin's fork parent when origin is a fork, else origin; null without a
  *  github.com origin (gh chooses). A failed fork lookup is an error, never a
  *  guess: a PR number sent to the wrong repo names another pull request. */
-function devGhBaseNwo(cwd) {
+async function devGhBaseNwo(cwd) {
   const origin = getRepoNwo(cwd);
   if (!origin) return null;
   const hit = devForkParentCache.get(origin);
   if (hit && Date.now() - hit.at < 600_000) return hit.parent ?? origin;
-  const r = spawnSync(GH, ["repo", "view", origin, "--json", "isFork,parent"], {
-    cwd, encoding: "utf-8", env: { ...process.env, GH_HOST: "github.com" }, timeout: 20_000,
+  const r = await ghSpawn(["repo", "view", origin, "--json", "isFork,parent"], {
+    cwd, env: { ...process.env, GH_HOST: "github.com" },
   });
   if (r.error) throw new Error(`Failed to run gh repo view (is GitHub CLI installed?): ${r.error.message}`);
-  if (r.status !== 0) throw new Error(`gh repo view ${origin} failed: ${(r.stderr || "").trim()}`);
+  if (r.code !== 0) throw new Error(`gh repo view ${origin} failed: ${(r.stderr || "").trim()}`);
   let v;
   try { v = JSON.parse(r.stdout || ""); }
   catch (e) { throw new Error(`Failed to parse gh repo view output: ${e.message}`); }
@@ -10521,7 +10523,7 @@ async function handleRequest(req, res) {
         if (typeof branch !== "string" || branch.startsWith("-")) throw new Error(`invalid branch name: ${branch}`);
         if (state !== "open" && state !== "merged" && state !== "closed") throw new Error(`invalid PR state: ${state}`);
         const nwo = getRepoNwo(resolvedCwd);
-        const baseNwo = devGhBaseNwo(resolvedCwd);
+        const baseNwo = await devGhBaseNwo(resolvedCwd);
         const r = await ghSpawn([
           "pr", "list", "--state", state, "--head", branch,
           "--json", "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit,isDraft",
@@ -10550,7 +10552,7 @@ async function handleRequest(req, res) {
         if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`invalid PR number: ${number}`);
         if (typeof base !== "string" || base === "") throw new Error("base must not be empty");
         if (base.startsWith("-")) throw new Error(`invalid branch name: ${base}`);
-        let nwo = devGhBaseNwo(resolvedCwd);
+        let nwo = await devGhBaseNwo(resolvedCwd);
         const env = nwo ? { ...process.env, GH_HOST: "github.com" } : process.env;
         if (!nwo) {
           const v = spawnSync(GH, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], {
@@ -11277,7 +11279,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/workspace-prs-all" && req.method === "POST") {
       try {
         const { repos } = await readBody(req);
-        const results = repos.map(repo => {
+        const results = await Promise.all(repos.map(async (repo) => {
           try {
             // v2.16: re-enriched with CI / review / comment fields so the
             // Launchpad notification diff (useLaunchpadNotifications) can detect
@@ -11293,7 +11295,7 @@ async function handleRequest(req, res) {
                 "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,reviewRequests,reviewDecision,mergeStateStatus,statusCheckRollup,comments",
                 "--limit", "10",
               ],
-              { cwd: repo.path, encoding: "utf-8", env: ghRepoEnv(devGhBaseNwo(repo.path)) },
+              { cwd: repo.path, encoding: "utf-8", env: ghRepoEnv(await devGhBaseNwo(repo.path)) },
             );
             if (r.error) throw r.error;
             if (r.status !== 0) throw new Error((r.stderr || "gh pr list failed").trim());
@@ -11332,7 +11334,7 @@ async function handleRequest(req, res) {
               error: e.message,
             };
           }
-        });
+        }));
         return jsonResponse(req, res, results);
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
