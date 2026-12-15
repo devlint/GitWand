@@ -508,6 +508,14 @@ const en = {
   "restore.undoFailed": "Undo failed: {0}",
   "restore.dismiss": "Dismiss",
   "restore.gone": "This restore point is no longer there.",
+  "freshness.pullAgentWorking": "An agent is working in this task. Pull when it's waiting or done.",
+  "freshness.pullFailed": "The pull failed: {0}",
+  "freshness.rebaseStopped": "The rebase stopped on a conflict. Resolve it in Integration or Files, or abort it there.",
+  "freshness.ff.operation": "Another git operation is in progress in this task. Finish it in a terminal or the classic interface.",
+  "freshness.ff.noUpstream": "This branch has no upstream: there is nothing to pull from.",
+  "freshness.ff.localCommits": "This branch now has commits of its own: pull with rebase.",
+  "freshness.fetchOffline": "Offline: the remote could not be checked.",
+  "freshness.fetchFailed": "The remote could not be fetched.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

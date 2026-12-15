@@ -754,6 +754,7 @@ export const DOMAINS = {
       "workspace/useFilesModeWidth.ts",
       "workspace/useGatedWatcher.ts",
       "workspace/useRepoFetchPoller.ts",
+      "workspace/useBranchFreshness.ts",
       "workspace/useTaskChanges.ts",
       "workspace/useTaskCommit.ts",
       "workspace/TaskCommitPanel.vue",

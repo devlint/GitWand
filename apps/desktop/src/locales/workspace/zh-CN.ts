@@ -499,6 +499,14 @@ const dict: Record<WorkspaceKey, string> = {
   "restore.undoFailed": "撤销失败：{0}",
   "restore.dismiss": "关闭",
   "restore.gone": "此还原点已不存在。",
+  "freshness.pullAgentWorking": "有代理正在此任务中工作。请在它等待或完成后再拉取。",
+  "freshness.pullFailed": "拉取失败：{0}",
+  "freshness.rebaseStopped": "变基因冲突而停止。请在“集成”或“文件”中解决它，或在那里中止。",
+  "freshness.ff.operation": "此任务中有另一个 git 操作正在进行。请在终端或经典界面中完成它。",
+  "freshness.ff.noUpstream": "此分支没有上游：没有可拉取的来源。",
+  "freshness.ff.localCommits": "此分支现在有自己的提交：请使用变基拉取。",
+  "freshness.fetchOffline": "离线：无法检查远程仓库。",
+  "freshness.fetchFailed": "无法获取远程仓库。",
 };
 
 export default dict;

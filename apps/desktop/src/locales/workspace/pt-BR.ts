@@ -499,6 +499,14 @@ const dict: Record<WorkspaceKey, string> = {
   "restore.undoFailed": "Falha ao desfazer: {0}",
   "restore.dismiss": "Ocultar",
   "restore.gone": "Este ponto de restauração não existe mais.",
+  "freshness.pullAgentWorking": "Um agente está trabalhando nesta tarefa. Faça pull quando ele estiver esperando ou tiver terminado.",
+  "freshness.pullFailed": "O pull falhou: {0}",
+  "freshness.rebaseStopped": "O rebase parou em um conflito. Resolva-o em Integração ou Arquivos, ou cancele-o por lá.",
+  "freshness.ff.operation": "Outra operação do git está em andamento nesta tarefa. Termine-a em um terminal ou na interface clássica.",
+  "freshness.ff.noUpstream": "Esta branch não tem upstream: não há de onde fazer pull.",
+  "freshness.ff.localCommits": "Esta branch agora tem commits próprios: faça pull com rebase.",
+  "freshness.fetchOffline": "Offline: não foi possível verificar o remoto.",
+  "freshness.fetchFailed": "Não foi possível fazer fetch do remoto.",
 };
 
 export default dict;

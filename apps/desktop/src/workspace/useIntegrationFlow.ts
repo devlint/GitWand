@@ -62,7 +62,8 @@ export type FormPatch = Partial<Pick<PrFormState, "title" | "body" | "draft">>;
 /** `standing`: said about that read only; the next read clears it. */
 type Said = { text: string; key: string; standing?: PrStanding } | null;
 
-const STOPPED: Record<Extract<ActionOutcome, { kind: "stopped" }>["reason"], WorkspaceKey> = {
+/** The sentence of each `stopped` outcome (Session's push says the same). */
+export const STOPPED_KEYS: Record<Extract<ActionOutcome, { kind: "stopped" }>["reason"], WorkspaceKey> = {
   diverged: "integration.stopped.diverged",
   "up-to-date": "integration.stopped.upToDate",
   "push-remote": "integration.stopped.pushRemote",
@@ -176,7 +177,7 @@ export function createIntegrationFlow(d: IntegrationFlowDeps) {
     if (out.kind === "done") d.prChanged?.();
     await nextTick();
     if (out.kind === "failed") say("error", tw(failKey, out.message));
-    else if (out.kind === "stopped") say(out.reason === "up-to-date" ? "notice" : "error", tw(STOPPED[out.reason]));
+    else if (out.kind === "stopped") say(out.reason === "up-to-date" ? "notice" : "error", tw(STOPPED_KEYS[out.reason]));
     else if (out.kind === "blocked" && block.value?.kind !== out.block.kind) {
       // The merge's own read saw a block the standing, read again, does not show (yet).
       const p = d.standing.value;

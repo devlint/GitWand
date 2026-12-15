@@ -499,6 +499,14 @@ const dict: Record<WorkspaceKey, string> = {
   "restore.undoFailed": "Échec de l'annulation : {0}",
   "restore.dismiss": "Masquer",
   "restore.gone": "Ce point de restauration n'existe plus.",
+  "freshness.pullAgentWorking": "Un agent travaille dans cette tâche. Faites le pull quand il attend ou a terminé.",
+  "freshness.pullFailed": "Le pull a échoué : {0}",
+  "freshness.rebaseStopped": "Le rebase s'est arrêté sur un conflit. Résolvez-le dans Intégration ou Fichiers, ou annulez-le depuis là.",
+  "freshness.ff.operation": "Une autre opération git est en cours dans cette tâche. Terminez-la dans un terminal ou dans l'interface classique.",
+  "freshness.ff.noUpstream": "Cette branche n'a pas d'upstream : il n'y a rien à récupérer.",
+  "freshness.ff.localCommits": "Cette branche a maintenant ses propres commits : faites un pull avec rebase.",
+  "freshness.fetchOffline": "Hors ligne : impossible de vérifier le remote.",
+  "freshness.fetchFailed": "Impossible de faire le fetch du remote.",
 };
 
 export default dict;
