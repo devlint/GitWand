@@ -6,10 +6,13 @@
  * `hide-create` removes its entries. WorktreeManager hands a removal to the
  * workspace's archive (`remove-externally`) and lists a retried setup under
  * the worktree's own task (`setup-scope`).
+ * `where` says which open window this instance draws: the split pane's
+ * (inside RailWindowPane, embedded) or the fallback modal's. A pane window
+ * kept alive while hidden is given as `window`: it draws that one, and its
+ * events act on it, whatever is on screen meanwhile.
  */
 import { computed, defineAsyncComponent } from "vue";
-import type { GitBranch } from "../utils/backend";
-import type { ToolWindows } from "./toolWindows";
+import type { OpenWindow, ToolWindows } from "./toolWindows";
 
 const StashManager = defineAsyncComponent(() => import("../components/StashManager.vue"));
 const TagsPanel = defineAsyncComponent(() => import("../components/TagsPanel.vue"));
@@ -19,13 +22,19 @@ const ReleaseNotesModal = defineAsyncComponent(() => import("../components/Relea
 
 const props = defineProps<{
   windows: ToolWindows;
-  branches: GitBranch[];
-  updates: Record<string, number>;
+  /** Which open window this instance renders: the pane's (embedded) or the fallback modal. */
+  where: "pane" | "modal";
+  /** This window, on screen or not (a pane window kept alive); else the one on screen at `where`. */
+  window?: OpenWindow | null;
 }>();
 
-const open = computed(() => props.windows.open.value);
-const on = props.windows.handlers;
-const close = () => props.windows.close();
+const open = computed(
+  () => props.window ?? (props.windows.open.value?.where === props.where ? props.windows.open.value : null),
+);
+const on = computed(() => (open.value ? props.windows.handlersFor(open.value) : props.windows.handlers));
+const branches = computed(() => (open.value ? props.windows.branchesOf(open.value) : []));
+const updates = computed(() => (open.value ? props.windows.updatesOf(open.value) : {}));
+const close = () => props.windows.close(open.value);
 </script>
 
 <template>

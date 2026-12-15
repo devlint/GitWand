@@ -565,6 +565,13 @@ describe("WorkspaceShell — new task", () => {
     expect(errorLines()).toEqual([t("worktree.setupStartFailed", "spawn failed")]);
   });
 
+  it("the new-task dialog opens with the workspace frame", async () => {
+    await mountShell();
+    await openDialog();
+    expect(dialog()!.classList.contains("ws-modal")).toBe(true);
+    expect(dialog()!.closest(".base-modal-overlay")!.classList.contains("ws-modal")).toBe(true);
+  });
+
   it("Escape closes the dialog and creates nothing", async () => {
     await mountShell();
     await openDialog();

@@ -4,10 +4,14 @@
  * rule is scoped to `.ws-root` (or a `.btn.ws-btn--*` modifier). The classic
  * interface never carries `ws-root`. Dark values on `.ws-root`, light
  * overrides under `[data-theme="light"]` (set on <html> by useTheme).
+ * A teleported dialog of the workspace (class ws-modal, set by BaseModal and
+ * FolderPicker through utils/modalScope.ts) is outside .ws-root, so the
+ * variables and the remap are declared for it too.
  * Values marked "plan" are contrast corrections of the spec, approved 2026-12-14.
  */
 
-.ws-root {
+.ws-root,
+.ws-modal {
   --ws-ground: #0c0c12;
   --ws-panel: #14141c;
   --ws-panel-border: #ffffff0d;
@@ -125,7 +129,8 @@
   --ws-popover-shadow: 0 16px 40px #00000080;
 }
 
-[data-theme="light"] .ws-root {
+[data-theme="light"] .ws-root,
+[data-theme="light"] .ws-modal {
   --ws-ground: #eeedf5;
   --ws-panel: #ffffff;
   --ws-panel-border: #e4e1ef;
@@ -230,7 +235,8 @@
  * from them are redeclared here: a custom property resolves its var() where it
  * is declared (<html>), not where it is used. Status hues are not remapped.
  */
-.ws-root {
+.ws-root,
+.ws-modal {
   --color-bg: var(--ws-panel);
   --color-bg-secondary: var(--ws-inset);
   --color-bg-tertiary: var(--ws-raised);
@@ -376,6 +382,98 @@
   border: 1px solid var(--ws-line-strong);
   border-radius: var(--ws-radius-panel);
   box-shadow: var(--ws-popover-shadow);
+  color: var(--ws-text);
+}
+
+/*
+ * Dialogs the workspace opens: BaseModal and FolderPicker carry ws-modal (utils/modalScope.ts). Each rule is one class above the scoped rule it beats (a tie would depend on load order). The frame of a popover, the head of a pane; the dialogs' buttons keep their levels. A whole-window dialog (size screen) keeps no frame.
+ */
+.ws-modal.base-modal-overlay .base-modal {
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-popover-shadow);
+  color: var(--ws-text);
+}
+.ws-modal.base-modal-overlay .base-modal--screen {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__header {
+  gap: 8px;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-modal.base-modal-overlay .base-modal:not(.base-modal--screen) .base-modal__title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: normal;
+  color: var(--ws-text);
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__subtitle {
+  color: var(--ws-text-muted);
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__toolbar {
+  background: var(--ws-inset);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-modal.base-modal-overlay .base-modal .base-modal__footer {
+  background: var(--ws-panel);
+  border-top: 1px solid var(--ws-line);
+}
+.ws-modal.base-modal-overlay .base-modal :is(.bm-title-icon, .wt-modal-icon, .sm-modal-icon) {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-accent-soft);
+  color: var(--ws-empty-icon);
+}
+.ws-modal.base-modal-overlay .base-modal :is(.bm-title-icon, .wt-modal-icon, .sm-modal-icon) svg {
+  width: 14px;
+  height: 14px;
+}
+.ws-modal.base-modal-overlay .base-modal .modal-close-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: transparent;
+  color: var(--ws-text-muted);
+}
+.ws-modal.base-modal-overlay .base-modal .modal-close-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.ws-modal.base-modal-overlay .base-modal .modal-close-btn:hover {
+  background: var(--ws-hover);
+  color: var(--ws-text);
+}
+.ws-modal.folder-picker-overlay .folder-picker {
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-panel);
+  box-shadow: var(--ws-popover-shadow);
+  color: var(--ws-text);
+}
+.ws-modal.folder-picker-overlay .fp-header {
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--ws-line);
+}
+.ws-modal.folder-picker-overlay .fp-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: normal;
+  color: var(--ws-text);
+}
+.ws-modal.folder-picker-overlay .fp-close {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ws-radius-sm);
+  background: transparent;
+  color: var(--ws-text-muted);
+}
+.ws-modal.folder-picker-overlay .fp-close:hover {
+  background: var(--ws-hover);
   color: var(--ws-text);
 }
 

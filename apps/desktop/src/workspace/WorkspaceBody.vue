@@ -4,7 +4,23 @@
  * selected task's Session mode in the centre, and the dialogs around them.
  * Mounted by `WorkspaceShell.vue`, which only guards its start.
  */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  KeepAlive,
+  markRaw,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+  type Component,
+} from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
@@ -45,6 +61,7 @@ import { worktreeAgentLock } from "../utils/backend-tasks";
 import { ghBranchPr } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
+import { MODAL_SCOPE_KEY } from "../utils/modalScope";
 import { onBeforeInterfaceSwitch, switchInterface } from "../utils/interfaceSwitchAction";
 import { tw, twCount, twJoin, leaveWarning, leaveLabel, unsavedLine } from "../utils/workspaceStrings";
 import TaskLauncher from "./TaskLauncher.vue";
@@ -89,8 +106,9 @@ import { agentStateOf } from "./integrationRefusal";
 import { useWorkspaceMenu } from "./workspaceMenu";
 import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
-import { RAIL_VIEWS, type RailAction, type RailState, type RailView } from "./toolRail";
-import { forgetPaneViewsExcept, paneView, setPaneView, togglePaneView } from "./usePaneView";
+import RailWindowPane from "./RailWindowPane.vue";
+import { RAIL_ACTIONS, RAIL_VIEWS, type RailAction, type RailState, type RailView } from "./toolRail";
+import { forgetPaneViewsExcept, isWindowView, paneView, setPaneView, type PaneView } from "./usePaneView";
 import { TREE_PANE_MIN, TREE_TASK_MIN, treePaneWidth, useTreePaneWidth } from "./useTreePaneWidth";
 import { useTreePaneRepo } from "./useTreePaneRepo";
 import { paneRefreshes, TREE_OUTPUT_DEBOUNCE_MS, type TreePaneTrigger } from "./treePaneRefresh";
@@ -103,7 +121,15 @@ import { createTurnCapture } from "./turnCapture";
 import { restoreBusyReason } from "./restorePoints";
 import { useRestoreCount } from "./useRestoreCount";
 import { useResizeObserver } from "../composables/useResizeObserver";
-import { createToolWindows, RAIL_LABEL_KEY, setupTabOf } from "./toolWindows";
+import {
+  createToolWindows,
+  KEPT_PANE_WINDOWS,
+  paneWindowName,
+  RAIL_LABEL_KEY,
+  setupTabOf,
+  type OpenWindow,
+  type WindowAction,
+} from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
 import { CREATE_ISSUE_KEY, newIssueShortcutLabel, useCreateIssue } from "../composables/useCreateIssue";
 import { githubProvider } from "../composables/forge/useForge";
@@ -142,6 +168,8 @@ const { width: sidebarWidth, startDrag, onKeydown: onResizerKeydown } = useSideb
 const { pending: pendingConfirm, confirm, settle: settleConfirm } = useConfirmDialog();
 provide("askConfirm", confirm);
 provide("askConfirmBusy", () => pendingConfirm.value !== null);
+// Every dialog opened below the workspace takes its frame (BaseModal, FolderPicker).
+provide(MODAL_SCOPE_KEY, "modal");
 
 function sessionsWarning(n: number): string {
   return n === 1 ? tw("preview.sessionsWarningOne") : tw("preview.sessionsWarningOther", n);
@@ -240,8 +268,10 @@ function shellDialogOpen(): boolean {
     pendingUpdate.value !== null ||
     showFolderPicker.value ||
     showPalette.value ||
-    toolWindows.open.value !== null ||
-    createIssue.isOpen.value
+    // A window in the pane is not a dialog: the palette and the new issue open beside it.
+    toolWindows.open.value?.where === "modal" ||
+    // The issue form in a task's pane is not a dialog either.
+    (createIssue.isOpen.value && issueHost.value === null)
   );
 }
 /**
@@ -318,6 +348,12 @@ function taskRepoOf(path: string): string {
 function taskBranchOf(path: string): string {
   return taskAt(path)?.branch ?? "";
 }
+/**
+ * The issue form opened from the rail: the task whose pane holds it and the
+ * open it made (`createIssue.openId`). Read through `issueHost`, which drops it
+ * once that form is closed or another took its place; null: a form is a modal.
+ */
+const issueHostOf = ref<{ path: string; openId: number } | null>(null);
 // A task that leaves the list lets go of its mode and of its Files mode: a new
 // task at the same path (or a restored one) opens in Session, nothing mounted.
 // The titles come along so the warning names a gone task as the sidebar did.
@@ -328,6 +364,10 @@ watch(titlesByPath, (_titles, beforeTitles) => {
   const paths = taskPaths.value;
   forgetTaskModesExcept(paths);
   forgetPaneViewsExcept(paths);
+  // Its rail windows kept alive in the pane go too.
+  toolWindows.forgetExcept(paths);
+  // The task holding the issue form is gone: its draft shows as a modal.
+  if (issueHostOf.value !== null && !paths.includes(issueHostOf.value.path)) issueHostOf.value = null;
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
   for (const [path, title] of beforeTitles ?? []) {
@@ -892,19 +932,25 @@ function startPaneDrag(e: PointerEvent): void {
 onBeforeUnmount(() => stopPaneDrag?.());
 /** Rail and palette: the selected task's pane, when the rail can act. */
 function togglePane(): void {
-  const path = selectedPath.value;
-  if (path === null || railState.value.disabledReason !== null) return;
-  togglePaneView(path, "tree");
+  toggleSelectedView("tree");
 }
 function togglePrView(): void {
-  const path = selectedPath.value;
-  if (path === null || railState.value.disabledReason !== null) return;
-  togglePaneView(path, "pr");
+  toggleSelectedView("pr");
 }
 function toggleRestoreView(): void {
+  toggleSelectedView("restore");
+}
+function toggleSelectedView(view: "tree" | "pr" | "restore"): void {
   const path = selectedPath.value;
   if (path === null || railState.value.disabledReason !== null) return;
-  togglePaneView(path, "restore");
+  setPaneView(path, paneView(path) === view ? viewAfterClosing(path, view) : view);
+}
+/**
+ * What a task's pane shows once `view` closes: the issue form it still holds
+ * (hidden by that view, its draft kept), or nothing.
+ */
+function viewAfterClosing(path: string, view: PaneView): PaneView | null {
+  return view !== "issue" && issueHost.value === path ? "issue" : null;
 }
 /** The status bar chip: show the restore view, never toggle it away. */
 function showRestoreView(): void {
@@ -929,17 +975,32 @@ function openTimeMachineSetting(): void {
   settingsInitialTab.value = "git";
   showSettings.value = true;
 }
-/** The pane's ✕: closed; focus held in it goes back to the rail's button of the view it showed. */
+/**
+ * A view closed, by ✕, its tile or the window itself; focus held in the pane
+ * goes back to its rail tile (the issue tile when the form it hid comes back).
+ */
+async function closeView(path: string, view: PaneView): Promise<void> {
+  if (paneView(path) !== view) return;
+  const hadFocus =
+    shownPanePath.value === path &&
+    document.activeElement instanceof Node &&
+    !!document.querySelector(".ws-tree-pane")?.contains(document.activeElement);
+  const next = viewAfterClosing(path, view);
+  setPaneView(path, next);
+  if (!hadFocus) return;
+  await nextTick();
+  // A handler that closed the window may have moved on (another task selected,
+  // a confirmation up, focus taken elsewhere): the focus stays where it put it.
+  if (selectedPath.value !== path || shellDialogOpen() || dialogOpen()) return;
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
+  document.querySelector<HTMLElement>(`.ws-body__rail [data-rail="${next ?? view}"]`)?.focus();
+}
+/** The pane's ✕ (the tree, PR and restore views). */
 async function closePane(): Promise<void> {
   const path = panePath.value;
   const view = paneViewShown.value;
-  if (path === null || view === null) return;
-  const hadFocus = document.activeElement instanceof Node && document.querySelector(".ws-tree-pane")?.contains(document.activeElement);
-  setPaneView(path, null);
-  if (!hadFocus) return;
-  await nextTick();
-  // The rail's view buttons come first, in RAIL_VIEWS order.
-  document.querySelectorAll<HTMLElement>(".ws-body__rail button[aria-pressed]")[RAIL_VIEWS.indexOf(view)]?.focus();
+  if (path !== null && view !== null) await closeView(path, view);
 }
 
 // ─── Selection: what is on screen, what is watched ───────────────────
@@ -1384,6 +1445,58 @@ const createIssue = useCreateIssue({
     pushNotice({ text: tw("notice.issueCreated", issue.number), link: { label: tw("notice.open"), url: issue.url } }),
 });
 provide(CREATE_ISSUE_KEY, createIssue);
+/**
+ * The task whose pane holds the issue form opened from the rail; null: the
+ * form, when open, is a modal. Valid only for the open the rail made: a surface
+ * that closes and reopens the form in one tick (`makeRoom`) gets a modal.
+ */
+const issueHost = computed(() => {
+  const h = issueHostOf.value;
+  return h !== null && createIssue.isOpen.value && h.openId === createIssue.openId.value ? h.path : null;
+});
+/** The selected task's pane shows the issue form, on screen (with room). */
+const issueInPane = computed(
+  () => paneViewShown.value === "issue" && issueHost.value !== null && issueHost.value === shownPanePath.value,
+);
+const paneIssue = ref<{ cancel(): Promise<void> } | null>(null);
+
+function openIssueFromRail(path: string): void {
+  const room = treeWidth.widthFor(splitWidth.value) > 0;
+  if (paneView(path) === "issue") return closeIssueView(path); // the tile again: as ✕
+  if (createIssue.isOpen.value) {
+    // One form at a time. This task's draft, hidden by another view, comes back;
+    // a form open elsewhere (another task's pane, a modal) is left as it is.
+    if (issueHost.value !== path) return;
+    if (room) setPaneView(path, "issue");
+    else issueHostOf.value = null; // no room: the draft as a modal
+    return;
+  }
+  if (!createIssue.available.value) return;
+  if (!room) return void createIssue.open(); // no room: the modal, as before
+  setPaneView(path, "issue");
+  void createIssue.open();
+  // `open()` set its id before its first await: the host is tied to this open.
+  issueHostOf.value = { path, openId: createIssue.openId.value };
+}
+/** ✕ or the tile: the form's own Cancel (asks before dropping a draft); its close clears the view. */
+function closeIssueView(path: string): void {
+  if (issueInPane.value) {
+    if (paneIssue.value) return void paneIssue.value.cancel();
+    // Its chunk is still loading: nothing can have been typed, the form just closes.
+    return createIssue.close();
+  }
+  // Open for the task but not on screen (no room): the draft moves to the modal, nothing is lost.
+  if (issueHost.value === path) issueHostOf.value = null;
+  void closeView(path, "issue");
+}
+// The rail's form closed (Cancel, created) or another took its place: its view
+// goes, and the focus goes back to the tile if it was in the pane.
+watch(issueHost, (path) => {
+  const h = issueHostOf.value;
+  if (path !== null || h === null) return;
+  issueHostOf.value = null;
+  void closeView(h.path, "issue");
+});
 // Asked again only when the repository or the worktree's readability changes:
 // switching between two tasks of one repository keeps the answer (no flicker).
 watch(
@@ -1415,12 +1528,14 @@ const railState = computed<RailState>(() => ({
   releaseNotesAvailable: aiAvailable.value,
 }));
 const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
-/** The rail's views shown beside the task: never pressed while the rail cannot act.
+/** The rail's views and windows shown beside the task: never pressed while the rail cannot act.
  *  Pressed means open for the task, even when the pane has no room to show. */
 const railPressed = computed(() => {
   const path = selectedPath.value;
   const view = path !== null && railState.value.disabledReason === null ? paneView(path) : null;
-  return { tree: view === "tree", pr: view === "pr", restore: view === "restore" };
+  const pressed: Partial<Record<PaneView, boolean>> = {};
+  for (const k of [...RAIL_VIEWS, ...RAIL_ACTIONS]) pressed[k] = view === k;
+  return pressed;
 });
 /** The task at `path`, under any spelling of it. */
 function findTask(path: string): Task | undefined {
@@ -1485,17 +1600,98 @@ const toolWindows = createToolWindows({
   archive: (task) => void archiver.archive(task).catch((err) => reportError(errorText(err))),
   archiveRefusal: (task) => archiver.refusal(task),
   report: reportError,
+  closed: (w) => {
+    if (w.where === "pane") void closeView(w.cwd, w.action);
+  },
 });
+/** The rail window the selected task's pane shows, once its instance is up (the issue form: `issueInPane`). */
+const railWindowView = computed<RailAction | null>(() => {
+  const path = panePath.value;
+  const v = paneViewShown.value;
+  if (path === null || !isWindowView(v) || v === "issue") return null;
+  const w = toolWindows.open.value;
+  return w?.where === "pane" && w.action === v && w.cwd === path ? v : null;
+});
+/** The pane on screen wants a window: show it for that task; it left the screen: hide it (not closed). */
+const paneWindowWanted = computed(() => {
+  const path = shownPanePath.value;
+  const v = paneViewShown.value;
+  return path !== null && isWindowView(v) && v !== "issue" ? `${v}\n${path}` : null;
+});
+watch(
+  [paneWindowWanted, () => toolWindows.open.value?.where ?? null],
+  ([want]) => {
+    const cur = toolWindows.open.value;
+    // A fallback modal stays up as the room comes back; once it closes, the pane's window shows again.
+    if (cur?.where === "modal") return;
+    if (want === null) {
+      if (cur?.where === "pane") toolWindows.hide();
+      return;
+    }
+    const [action, path] = want.split("\n") as [WindowAction, string];
+    if (cur?.where === "pane" && cur.action === action && cur.cwd === path) return;
+    const task = findTask(path);
+    if (!task) return; // cannot happen: `shownPanePath` is the selected task's
+    toolWindows.show(action, task, "pane");
+  },
+  { immediate: true },
+);
 function onRail(action: RailAction): void {
   const task = selected.value;
   if (!task || task.error !== null) return;
-  if (action === "issue") {
-    if (createIssue.available.value) void createIssue.open();
+  if (action === "release-notes" && !aiAvailable.value) return;
+  if (action === "issue") return openIssueFromRail(task.path);
+  const room = treeWidth.widthFor(splitWidth.value) > 0;
+  if (paneView(task.path) === action) {
+    // The shown window's tile closes it, as ✕ does.
+    closeRailWindow(task.path, action);
+    // Open but hidden for lack of room: the same press opens it as the modal, as New issue does.
+    if (!room) toolWindows.show(action, task, "modal");
     return;
   }
-  if (action === "release-notes" && !aiAvailable.value) return;
-  toolWindows.show(action, task);
+  // No room beside the task's minimum: the modal, with the workspace frame (spec: never nothing).
+  if (!room) return toolWindows.show(action, task, "modal");
+  setPaneView(task.path, action);
+  toolWindows.show(action, task, "pane");
 }
+/** ✕ in the pane, or the tile again: the task's window goes, on screen or kept hidden. */
+function closeRailWindow(path: string, action: RailAction): void {
+  if (action === "issue") return closeIssueView(path);
+  const w = toolWindows.paneWindowAt(path, action);
+  if (w) toolWindows.close(w); // `closed` clears the view
+  else void closeView(path, action); // no instance (never shown)
+}
+/**
+ * The pane's rail windows, each kept alive while hidden (another task, another
+ * view, no room) so that work in flight and typed text survive; one component
+ * per open, named after it, so that a closed window leaves the KeepAlive's
+ * `include` and its instance is unmounted (a fresh one next time).
+ */
+const paneWindowShims = new Map<number, Component>();
+function paneWindowShim(w: OpenWindow): Component {
+  let shim = paneWindowShims.get(w.id);
+  if (!shim) {
+    shim = markRaw(
+      defineComponent({
+        name: paneWindowName(w),
+        setup: () => () =>
+          h(
+            RailWindowPane,
+            { class: "ws-tree-pane", action: w.action, title: railLabel(w.action), onClose: () => closeRailWindow(w.cwd, w.action) },
+            { default: () => h(ToolWindows, { windows: toolWindows, where: "pane", window: w }) },
+          ),
+      }),
+    );
+    paneWindowShims.set(w.id, shim);
+  }
+  return shim;
+}
+const keptWindowNames = computed(() => toolWindows.kept.value.map(paneWindowName));
+watch(toolWindows.kept, (kept) => {
+  for (const id of [...paneWindowShims.keys()]) if (!kept.some((w) => w.id === id)) paneWindowShims.delete(id);
+});
+/** The pane window on screen, if any. */
+const shownPaneWindow = computed(() => (paneShown.value && railWindowView.value !== null ? toolWindows.open.value : null));
 
 // ─── The command palette (v3's, actions only) ─────────────────────────
 // No branch or commit rows: a branch row would switch the branch of a
@@ -1997,9 +2193,9 @@ async function backToClassic() {
         @close="showActivity = false"
       />
     </main>
-    <!-- The selected task's Git Tree, pull request or restore points, between the centre and the rail (lazy: mounted while open). -->
+    <!-- The selected task's Git Tree, pull request, restore points or rail window, between the centre and the rail (lazy: mounted while open). -->
     <!-- One view's instance at a time: the tree's repository only on the tree view, the PR standing only on the PR view. -->
-    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding || paneViewShown === 'restore')">
+    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding || paneViewShown === 'restore' || railWindowView !== null || issueInPane)">
       <div
         class="ws-resizer ws-tree-resizer"
         role="separator"
@@ -2046,7 +2242,21 @@ async function backToClassic() {
         @close="closePane"
         @open-settings="openTimeMachineSetting"
       />
+      <RailWindowPane
+        v-else-if="issueInPane"
+        :key="`win:issue:${panePath}`"
+        class="ws-tree-pane"
+        action="issue"
+        :title="railLabel('issue')"
+        @close="closeRailWindow(panePath, 'issue')"
+      >
+        <CreateIssueModal ref="paneIssue" />
+      </RailWindowPane>
     </template>
+    <!-- The other rail windows, after the resizer above: kept alive while hidden, dropped once closed. -->
+    <KeepAlive :include="keptWindowNames" :max="KEPT_PANE_WINDOWS">
+      <component :is="paneWindowShim(shownPaneWindow)" v-if="shownPaneWindow" :key="shownPaneWindow.id" />
+    </KeepAlive>
     <ToolRail
       class="ws-body__rail"
       :state="railState"
@@ -2057,8 +2267,8 @@ async function backToClassic() {
       @palette="showPalette = true"
     />
 
-    <ToolWindows :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
-    <CreateIssueModal v-if="createIssue.isOpen.value" />
+    <ToolWindows where="modal" :windows="toolWindows" />
+    <CreateIssueModal v-if="createIssue.isOpen.value && issueHost === null" />
     <SearchPalette
       v-if="showPalette"
       :branches="[]"

@@ -7,25 +7,34 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { REPO_AVATAR_HUES } from "../repoAvatar";
-import { strip } from "./cssRules";
+import { splitSelectorList, strip } from "./cssRules";
 
 const css = strip(readFileSync(resolve(__dirname, "../workspaceTheme.css"), "utf8"));
 
-/** The `--ws-*: value;` declarations of the rule whose selector list is exactly `selector`. */
-function blockVars(source: string, selector: string): Record<string, string> {
+const DARK = [".ws-root", ".ws-modal"];
+const LIGHT = ['[data-theme="light"] .ws-root', '[data-theme="light"] .ws-modal'];
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Every rule of `source` as [selector list, body]. */
+const rules = (source: string): Array<[string[], string]> =>
+  [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [splitSelectorList(m[1].trim().replace(/\s+/g, " ")), m[2]]);
+
+/** The bodies of the rules whose selector list is exactly `list`, in order. */
+const rulesWithList = (source: string, list: string[]) => rules(source).filter(([l]) => sameList(l, list)).map(([, body]) => body);
+
+/** The `--ws-*: value;` declarations of the rule whose selector list is exactly `selector` (in order). */
+function blockVars(source: string, selector: string[]): Record<string, string> {
   const out: Record<string, string> = {};
-  const rule = /([^{}]+)\{([^{}]*)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = rule.exec(source))) {
-    if (m[1].trim().replace(/\s+/g, " ") !== selector) continue;
-    for (const d of m[2].matchAll(/(--ws-[\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim();
+  for (const body of rulesWithList(source, selector)) {
+    for (const d of body.matchAll(/(--ws-[\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim();
   }
   return out;
 }
 
 function themeVars(source: string, theme: "dark" | "light"): Record<string, string> {
-  const dark = blockVars(source, ".ws-root");
-  const vars = theme === "dark" ? dark : { ...dark, ...blockVars(source, '[data-theme="light"] .ws-root') };
+  const dark = blockVars(source, DARK);
+  const vars = theme === "dark" ? dark : { ...dark, ...blockVars(source, LIGHT) };
   // A `var(--ws-x)` value resolves through the same theme's map.
   for (const k of Object.keys(vars)) {
     const ref = /^var\((--ws-[\w-]+)\)$/.exec(vars[k]);
@@ -296,7 +305,7 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("every variable of the table is declared in the dark block", () => {
-    const dark = blockVars(css, ".ws-root");
+    const dark = blockVars(css, DARK);
     expect(TABLE_NAMES.filter((n) => !(n in dark))).toEqual([]);
   });
 
@@ -362,12 +371,12 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("every variable of the slice 7a table is declared in the dark block", () => {
-    const dark = blockVars(css, ".ws-root");
+    const dark = blockVars(css, DARK);
     expect(SLICE7_NAMES.filter((n) => !(n in dark))).toEqual([]);
   });
 
   it("every variable of the slice 7a table is declared in the light block", () => {
-    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    const light = blockVars(css, LIGHT);
     expect(SLICE7_NAMES.filter((n) => !(n in light))).toEqual([]);
   });
 
@@ -407,12 +416,12 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("every variable of the slice 6 table is declared in the dark block", () => {
-    const dark = blockVars(css, ".ws-root");
+    const dark = blockVars(css, DARK);
     expect(SLICE6_NAMES.filter((n) => !(n in dark))).toEqual([]);
   });
 
   it("every variable of the slice 6 table is declared in the light block", () => {
-    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    const light = blockVars(css, LIGHT);
     expect(SLICE6_NAMES.filter((n) => !(n in light))).toEqual([]);
   });
 
@@ -433,7 +442,7 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("every variable of the slice 5 table is declared in the dark block", () => {
-    const dark = blockVars(css, ".ws-root");
+    const dark = blockVars(css, DARK);
     expect(SLICE5_NAMES.filter((n) => !(n in dark))).toEqual([]);
   });
 
@@ -454,7 +463,7 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("every variable of the slice 5 table is declared in the light block", () => {
-    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    const light = blockVars(css, LIGHT);
     expect(SLICE5_NAMES.filter((n) => !(n in light))).toEqual([]);
   });
 
@@ -465,12 +474,12 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("every variable of the slice 4 table is declared in the dark block", () => {
-    const dark = blockVars(css, ".ws-root");
+    const dark = blockVars(css, DARK);
     expect(SLICE4_NAMES.filter((n) => !(n in dark))).toEqual([]);
   });
 
   it("the light terminal thumb is declared in the light block", () => {
-    const light = blockVars(css, '[data-theme="light"] .ws-root');
+    const light = blockVars(css, LIGHT);
     expect(light["--ws-term-thumb"]).toBe("#86829f");
     expect(light["--ws-term-thumb-hover"]).toBe("#6b6790");
   });
@@ -524,13 +533,35 @@ describe("workspaceTheme.css contrast", () => {
     check4(v, pair, theme);
   });
 
-  it("the focus ring is the accent, and --color-focus-ring maps to it inside .ws-root only", () => {
-    expect(blockVars(css, ".ws-root")["--ws-focus"]).toBe("var(--ws-accent)");
-    const light = blockVars(css, '[data-theme="light"] .ws-root')["--ws-focus"];
+  it("the focus ring is the accent, and --color-focus-ring maps to it inside .ws-root and .ws-modal only", () => {
+    expect(blockVars(css, DARK)["--ws-focus"]).toBe("var(--ws-accent)");
+    const light = blockVars(css, LIGHT)["--ws-focus"];
     if (light !== undefined) expect(light).toBe("var(--ws-accent)");
     const remap = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /--color-focus-ring\s*:/.test(m[2]));
-    expect(remap.map((m) => m[1].trim())).toEqual([".ws-root"]);
+    expect(remap.map((m) => splitSelectorList(m[1].trim()))).toEqual([[".ws-root", ".ws-modal"]]);
     expect(remap[0][2]).toMatch(/--color-focus-ring\s*:\s*var\(--ws-focus\)\s*;/);
+  });
+
+  it("the variables reach a teleported dialog", () => {
+    const declaring = (list: string[]) => rulesWithList(css, list).filter((body) => /--ws-panel\s*:/.test(body));
+    expect(declaring(DARK)).toHaveLength(1);
+    expect(declaring(LIGHT)).toHaveLength(1);
+    const others = rules(css)
+      .filter(([l, body]) => !sameList(l, DARK) && !sameList(l, LIGHT) && /(^|[;\s])--ws-[\w-]+\s*:/.test(body))
+      .map(([l]) => l.join(", "));
+    expect(others).toEqual([]);
+  });
+
+  // Slice 7b: the frame of a dialog (title, subtitle, close, title icon tile, toolbar strip).
+  const SLICE7B: Array<[fg: string, bg: string, min: number, under?: string]> = [
+    ["--ws-text", "--ws-panel", TEXT], ["--ws-text-muted", "--ws-panel", TEXT],     // title, subtitle (the muted row also covers the close icon, >= 3:1)
+    ["--ws-text", "--ws-hover", GRAPHIC, "--ws-panel"], // close, close hover
+    ["--ws-empty-icon", "--ws-accent-soft", GRAPHIC, "--ws-panel"],                // title icon tile
+    ["--ws-text", "--ws-inset", TEXT], ["--ws-text-muted", "--ws-inset", TEXT],     // toolbar strip
+  ];
+  const themes7b = (["dark", "light"] as const).flatMap((t) => SLICE7B.map((p) => [t, p] as const));
+  it.each(themes7b)("slice 7b frame pairs meet their minimum, both themes (%s %j)", (theme, pair) => {
+    check4(themeVars(css, theme), pair, theme);
   });
 
   it("over() throws on a malformed top colour and composites a valid one", () => {

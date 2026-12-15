@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, defineAsyncComponent } from "vue";
+import { ref, computed, onActivated, onDeactivated, onMounted, defineAsyncComponent } from "vue";
 import { gitListTags, gitDeleteTag, gitPushTags, gitDeleteRemoteTag, gitRemoteInfo, gitRetagTo, gitForcePushTag, gitUnpushedTags, type GitTag } from "../utils/backend";
 import { useI18n } from "../composables/useI18n";
 import BaseModal from "./BaseModal.vue";
@@ -69,6 +69,13 @@ async function load() {
   }
 }
 
+// Kept alive in the workspace's pane (v4): shown again after being hidden, read the list again
+// (an agent may have changed it). Not on the first show: the mount reads it.
+let wasHidden = false;
+onDeactivated(() => (wasHidden = true));
+onActivated(() => {
+  if (wasHidden) void load();
+});
 onMounted(load);
 
 // ─── Computed ────────────────────────────────────────────

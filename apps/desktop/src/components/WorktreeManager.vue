@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from "vue";
+import { ref, onActivated, onDeactivated, onMounted, computed, watch } from "vue";
 import {
   gitWorktreeList,
   gitWorktreePrune,
@@ -309,6 +309,13 @@ watch([showQuickCreate, showForm], ([quick, form]) => {
 // Reload statuses whenever worktrees change
 watch(worktrees, () => { loadStatuses(); }, { immediate: false });
 
+// Kept alive in the workspace's pane (v4): shown again after being hidden, read the list again
+// (an agent may have changed it). Not on the first show: the mount reads it.
+let wasHidden = false;
+onDeactivated(() => (wasHidden = true));
+onActivated(() => {
+  if (wasHidden) void loadWorktrees();
+});
 onMounted(async () => {
   // Répare silencieusement les liens administratifs cassés (idempotent,
   // < 5 ms si tout va bien). Couvre le cas "repo déplacé manuellement".

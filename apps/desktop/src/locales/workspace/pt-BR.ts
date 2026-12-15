@@ -430,6 +430,7 @@ const dict: Record<WorkspaceKey, string> = {
   "tree.close": "Fechar a árvore Git",
   "pr.title": "Pull request",
   "pr.close": "Fechar a pull request",
+  "railWindow.close": "Fechar {0}",
   "pr.loading": "Procurando a pull request da tarefa…",
   "pr.none": "Ainda não há pull request para esta tarefa.",
   "pr.openIntegration": "Abrir Integração",

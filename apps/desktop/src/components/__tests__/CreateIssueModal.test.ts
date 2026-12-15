@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createApp, nextTick, ref, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
 import CreateIssueModal from "../CreateIssueModal.vue";
 import { CREATE_ISSUE_KEY, useCreateIssue } from "../../composables/useCreateIssue";
 import type { ForgeProvider } from "../../composables/forge/types";
@@ -202,6 +202,50 @@ describe("CreateIssueModal", () => {
     body.dispatchEvent(new KeyboardEvent("keydown", { key: "I", metaKey: true, shiftKey: true, bubbles: true }));
     window.removeEventListener("keydown", appKeys);
     expect(appKeys).not.toHaveBeenCalled();
+  });
+
+  it("cancel() is the form's own Cancel", async () => {
+    const ask = vi.fn(async () => false);
+    const provider = {
+      name: "github",
+      issueTargets: vi.fn(async () => ({ targets: [ORIGIN], defaultRepo: "me/app" })),
+      listLabels: vi.fn(async () => []),
+      listMilestones: vi.fn(async () => []),
+      listAssignees: vi.fn(async () => []),
+    } as unknown as ForgeProvider;
+    const form = useCreateIssue({ cwd: ref("/repo"), provider: ref(provider), onCreated: vi.fn() });
+    // A host holding the form through a template ref, as the workspace's pane does.
+    const formRef = ref<{ cancel(): Promise<void> } | null>(null);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    app = createApp(defineComponent({ setup: () => () => h(CreateIssueModal, { ref: formRef }) }));
+    app.provide(CREATE_ISSUE_KEY, form);
+    app.provide("askConfirm", ask);
+    app.mount(host);
+    await form.open();
+    await flush();
+    expect(typeof formRef.value?.cancel).toBe("function");
+    form.title.value = "typed";
+    await nextTick();
+    await formRef.value!.cancel();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(form.isOpen.value).toBe(true);
+    form.title.value = "";
+    await nextTick();
+    await formRef.value!.cancel();
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(form.isOpen.value).toBe(false);
+  });
+
+  it("no provide: a teleported modal, Esc cancels", async () => {
+    const { form } = await mount();
+    const overlays = [...document.body.children].filter((el) => el.classList.contains("base-modal-overlay"));
+    expect(overlays).toHaveLength(1);
+    expect(overlays[0].querySelector('[aria-modal="true"]')).not.toBeNull();
+    expect(document.querySelector(".base-modal-inline")).toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await flush();
+    expect(form.isOpen.value).toBe(false);
   });
 
   it("explains that issues are off and shows no form when no target has them", async () => {

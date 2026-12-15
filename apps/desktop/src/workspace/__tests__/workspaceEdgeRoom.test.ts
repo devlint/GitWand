@@ -9,7 +9,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { balancedParens, ruleBodies, splitSelectorList, strip } from "./cssRules";
+import { PANE_HEAD, balancedParens, px, ruleBodies, splitSelectorList, strip } from "./cssRules";
 
 const WS = resolve(__dirname, "..");
 const style = (file: string) => {
@@ -27,18 +27,6 @@ const terminal = strip(readFileSync(resolve(WS, "workspaceTerminal.css"), "utf8"
 
 const integrationSteps = strip(readFileSync(resolve(WS, "integrationSteps.css"), "utf8"));
 
-const PANE_HEAD = "var(--space-3) var(--space-3) var(--space-3) var(--space-5)";
-/** A token's px value, read where it is defined: main.css for `--space-*`, workspaceTheme.css for `--ws-frame-gap`. */
-const mainCss = strip(readFileSync(resolve(WS, "../assets/main.css"), "utf8"));
-const token = (name: string) => {
-  const m = new RegExp(`${name}:\\s*(\\d+)px`).exec(name.startsWith("--ws-") ? theme : mainCss);
-  if (!m) throw new Error(`${name} not found`);
-  return Number(m[1]);
-};
-const px = (v: string) => {
-  const m = /^var\((--[\w-]+)\)$/.exec(v);
-  return m ? token(m[1]) : parseFloat(v);
-};
 
 describe("workspace edge room", () => {
   it("this slice's controls keep 4 px from the panel edge; each pane head carries ws-pane-head and no scoped head rule", () => {
@@ -129,5 +117,10 @@ describe("workspace edge room", () => {
     const pad = decl(hooks, ".ws-hooks", "padding");
     expect(pad).toBe("12px 16px");
     for (const side of pad!.split(" ")) expect(px(side), side).toBeGreaterThanOrEqual(4);
+  });
+
+  it("the embedded window's header keeps 4 px for its actions' rings", () => {
+    const rail = style("RailWindowPane.vue");
+    expect(decl(rail, ".ws-rail-window :deep(.base-modal__header)", "padding")).toBe(PANE_HEAD);
   });
 });
