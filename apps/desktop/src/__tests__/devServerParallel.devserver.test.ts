@@ -74,4 +74,28 @@ describe("dev-server parallelism", () => {
     // Recorded from the synchronous implementation (1074cd39).
     expect(r.body.error).toBe("fatal: not a git repository (or any of the parent directories): .git\n");
   });
+
+  it("preview-merge on a folder that does not exist answers 400 with the merge-base message", async () => {
+    const r = await server.fetch("/api/preview-merge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: "/nonexistent-gitwand-cwd", sourceBranch: "main" }),
+    });
+    expect(r.status).toBe(400);
+    // Recorded from the synchronous implementation (1074cd39).
+    expect((await r.json()).error).toBe("Cannot find merge-base: ");
+  });
+
+  it("git-exec gives a command that reads stdin an end of file instead of hanging", async () => {
+    const repo = tmpDir("gitwand-exec-");
+    const r = await server.fetch("/api/git-exec", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd: repo, args: ["hash-object", "--stdin"] }),
+    });
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(body.exitCode).toBe(0);
+    expect(body.stdout.trim()).toBe("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"); // the empty blob
+  }, 20000);
 });

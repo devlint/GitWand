@@ -1382,7 +1382,7 @@ function gitSpawnInput(args, cwd, { input, env } = {}) {
  */
 function gitSpawnCapped(args, cwd, maxBytes) {
   return new Promise((resolvePromise) => {
-    const child = spawn(GIT, args, { cwd });
+    const child = spawn(GIT, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const out = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let overflow = false;
@@ -5023,7 +5023,9 @@ async function handleRequest(req, res) {
       const { cwd, sourceBranch } = await readBody(req);
       if (!cwd || !sourceBranch) return jsonResponse(req, res, { error: "Missing cwd or sourceBranch" }, 400);
       const resolvedCwd = resolve(cwd);
-      const mb = await gitSpawnInput(["merge-base", "HEAD", sourceBranch], resolvedCwd);
+      // A git that cannot start (missing cwd) is a refused merge-base (400), as
+      // spawnSync's null status was.
+      const mb = await gitSpawnInput(["merge-base", "HEAD", sourceBranch], resolvedCwd).catch(() => ({ code: null, stdout: "", stderr: "" }));
       if (mb.code !== 0) {
         return jsonResponse(req, res, { error: `Cannot find merge-base: ${mb.stderr || ""}` }, 400);
       }
@@ -6577,6 +6579,7 @@ async function handleRequest(req, res) {
         const success = code === 0;
         if (success) res.write(`data: ${JSON.stringify({ stage: "done", percent: 100, message: "Fetch complete" })}\n\n`);
         const refsAfter = await devRefFingerprint(resolvedCwd);
+        if (res.writableEnded) return;
         const result = { success, message: success ? "" : allStderr.trim() };
         if (refsBefore !== null && refsAfter !== null) result.refsChanged = refsBefore !== refsAfter;
         res.write(`data: ${JSON.stringify({ result })}\n\n`);
@@ -6790,8 +6793,8 @@ async function handleRequest(req, res) {
         // `git status` is the one long child here: it is awaited so a slow
         // repository does not hold the server (the short rev-parse stays sync).
         const hasConflict = async () => {
-          const r = await gitSpawnInput(["status", "--porcelain"], resolvedCwd);
-          if (r.code !== 0) return false;
+          const r = await gitSpawnInput(["status", "--porcelain"], resolvedCwd).catch(() => null);
+          if (!r || r.code !== 0) return false;
           return r.stdout.split("\n").some(l => ["DD","AU","UD","UA","DU","AA","UU"].includes(l.slice(0,2)));
         };
 
