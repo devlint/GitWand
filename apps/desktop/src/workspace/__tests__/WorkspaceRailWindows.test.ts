@@ -63,8 +63,8 @@ vi.mock("../GitTreePane.vue", async () => {
   };
 });
 
-/** A v3 window's stand-in: a real BaseModal titled after it, Done (`close`), a leave button, and an inner dialog. */
-async function windowStub(action: string, leave?: { event: string; arg: string }) {
+/** A v3 window's stand-in: a real BaseModal titled after it, Done (`close`), a leave button, a removal, and an inner dialog. */
+async function windowStub(action: string, leave?: { event: string; arg: string }, remove?: string) {
   const { defineComponent, h, ref } = await import("vue");
   const BaseModal = (await import("../../components/BaseModal.vue")).default;
   return {
@@ -84,6 +84,7 @@ async function windowStub(action: string, leave?: { event: string; arg: string }
               default: () => [
                 h("button", { class: "win-done", onClick: () => emit("close") }, "Done"),
                 leave ? h("button", { class: "win-leave", onClick: () => emit(leave.event as "open-tab", leave.arg) }, "Leave") : null,
+                remove ? h("button", { class: "win-remove", onClick: () => emit("request-remove", remove) }, "Remove") : null,
                 h("button", { class: "win-dialog", onClick: () => (inner.value = true) }, "Dialog"),
                 inner.value ? h(BaseModal, { title: "inner", onClose: () => (inner.value = false) }, { default: () => h("p", "inner") }) : null,
               ],
@@ -95,12 +96,13 @@ async function windowStub(action: string, leave?: { event: string; arg: string }
 }
 vi.mock("../../components/StashManager.vue", () => windowStub("stash"));
 vi.mock("../../components/TagsPanel.vue", () => windowStub("tags"));
-vi.mock("../../components/WorktreeManager.vue", async () => windowStub("worktrees", { event: "open-tab", arg: "/r1.worktrees/fix" }));
+vi.mock("../../components/WorktreeManager.vue", async () => windowStub("worktrees", { event: "open-tab", arg: "/r1" }, "/r1.worktrees/fix"));
 vi.mock("../../components/SubmodulePanel.vue", () => windowStub("submodules"));
 vi.mock("../../components/ReleaseNotesModal.vue", () => windowStub("release-notes"));
 
 import { X, container, key, mountShell, settle, useShellHarness, world } from "./workspaceShellHarness";
 import { useTasks } from "../useTasks";
+import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { __resetPaneViewsForTests, paneView, setPaneView } from "../usePaneView";
 import { resetTreePaneWidthForTests, TREE_TASK_MIN } from "../useTreePaneWidth";
 import { IS_MAC } from "../../utils/platform";
@@ -231,10 +233,94 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
   it("a window that leaves to a task closes its view", async () => {
     await selectX();
     await openWindow("worktrees");
-    win("worktrees")!.querySelector<HTMLButtonElement>(".win-leave")!.click();
+    const leave = win("worktrees")!.querySelector<HTMLButtonElement>(".win-leave")!;
+    leave.focus();
+    leave.click();
     await settle();
     expect(paneView(X)).toBeNull();
     expect(win()).toBeNull();
+    // It went to another task: the focus is not pulled to the rail.
+    expect(useTasks().selected.value?.path).toBe("/r1");
+    expect(document.activeElement).not.toBe(tile("worktrees"));
+  });
+
+  it("a removal from the window leaves the focus in the archive's confirmation, not on the tile", async () => {
+    world.owned = []; // a linked worktree with a live session: the archive asks first
+    await selectX();
+    await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+    await settle();
+    await openWindow("worktrees");
+    const remove = win("worktrees")!.querySelector<HTMLButtonElement>(".win-remove")!;
+    remove.focus();
+    remove.click();
+    await settle();
+    const confirm = document.querySelector<HTMLElement>("[role=alertdialog]");
+    expect(confirm).not.toBeNull();
+    expect(paneView(X)).toBeNull();
+    expect(document.activeElement).not.toBe(tile("worktrees"));
+    expect(confirm!.contains(document.activeElement)).toBe(true);
+  });
+
+  describe("the room comes and goes", () => {
+    let resized: (() => void)[] = [];
+    beforeEach(() => {
+      resized = [];
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(cb: () => void) {
+            resized.push(cb);
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+    });
+    /** The centre at `w`: the observer fires until the pane settles (a shown pane counts in the split, as the shell measures it). */
+    async function resize(w: number) {
+      centre = w;
+      for (let i = 0; i < 4; i++) {
+        for (const cb of resized) cb();
+        await settle();
+      }
+    }
+
+    it("losing the room hides the window (still open, tile pressed); the room back shows it again", async () => {
+      await selectX();
+      await openWindow("stash");
+      const before = fake.mounts.length;
+      await resize(0);
+      expect(container.querySelector(".ws-tree-resizer")).toBeNull();
+      expect(win()).toBeNull();
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(paneView(X)).toBe("stash");
+      expect(tile("stash").getAttribute("aria-pressed")).toBe("true");
+      await resize(1200);
+      await vi.waitFor(() => expect(win("stash")?.querySelector(".win-done") ?? null).not.toBeNull(), { timeout: 3000 });
+      expect(fake.mounts.length).toBe(before + 1);
+      expect(lastMount()).toEqual({ action: "stash", cwd: X });
+    });
+
+    it("the room back leaves a fallback modal alone; once it closes, the pane's window comes back", async () => {
+      await selectX();
+      await openWindow("stash");
+      await resize(0);
+      expect(win()).toBeNull();
+      tile("tags").click();
+      await settle();
+      await vi.waitFor(() => expect(document.querySelector(".base-modal-overlay.ws-modal")).not.toBeNull(), { timeout: 3000 });
+      await resize(1200);
+      const overlay = document.querySelector<HTMLElement>(".base-modal-overlay.ws-modal");
+      expect(overlay).not.toBeNull();
+      expect(overlay!.textContent).toContain("Done");
+      expect(win()).toBeNull();
+      expect(paneView(X)).toBe("stash");
+      overlay!.querySelector<HTMLButtonElement>(".win-done")!.click();
+      await settle();
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      await vi.waitFor(() => expect(win("stash")?.querySelector(".win-done") ?? null).not.toBeNull(), { timeout: 3000 });
+    });
   });
 
   it("no room: a window opens as a modal, with the workspace frame", async () => {
@@ -273,9 +359,9 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       const inner = document.querySelector<HTMLElement>(".base-modal-overlay.ws-modal")!;
       expect(inner.parentElement).toBe(document.body);
       expect(inner.querySelector('[role="dialog"]')).not.toBeNull();
-      key(paletteKey());
+      // The keymap leaves the key alone when a dialog is up (no preventDefault): deterministic, unlike the lazy palette.
+      expect(key(paletteKey()).defaultPrevented).toBe(false);
       await settle();
-      await new Promise((r) => setTimeout(r, 50));
       expect(document.querySelector(".palette-input")).toBeNull();
     });
   });

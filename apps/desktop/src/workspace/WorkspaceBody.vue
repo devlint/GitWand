@@ -944,6 +944,11 @@ async function closeView(path: string, view: PaneView): Promise<void> {
   setPaneView(path, null);
   if (!hadFocus) return;
   await nextTick();
+  // A handler that closed the window may have moved on (another task selected,
+  // a confirmation up, focus taken elsewhere): the focus stays where it put it.
+  if (selectedPath.value !== path || shellDialogOpen() || dialogOpen()) return;
+  const active = document.activeElement;
+  if (active && active !== document.body) return;
   document.querySelector<HTMLElement>(`.ws-body__rail [data-rail="${view}"]`)?.focus();
 }
 /** The pane's ✕ (the tree, PR and restore views). */
@@ -1523,9 +1528,11 @@ const paneWindowWanted = computed(() => {
   return path !== null && isWindowView(v) && v !== "issue" ? `${v}\n${path}` : null;
 });
 watch(
-  paneWindowWanted,
-  (want) => {
+  [paneWindowWanted, () => toolWindows.open.value?.where ?? null],
+  ([want]) => {
     const cur = toolWindows.open.value;
+    // A fallback modal stays up as the room comes back; once it closes, the pane's window shows again.
+    if (cur?.where === "modal") return;
     if (want === null) {
       if (cur?.where === "pane") toolWindows.hide();
       return;
@@ -1533,8 +1540,8 @@ watch(
     const [action, path] = want.split("\n") as [WindowAction, string];
     if (cur?.where === "pane" && cur.action === action && cur.cwd === path) return;
     const task = findTask(path);
-    if (task) toolWindows.show(action, task, "pane");
-    else setPaneView(path, null); // a task gone meanwhile: nothing to show
+    if (!task) return; // cannot happen: `shownPanePath` is the selected task's
+    toolWindows.show(action, task, "pane");
   },
   { immediate: true },
 );
