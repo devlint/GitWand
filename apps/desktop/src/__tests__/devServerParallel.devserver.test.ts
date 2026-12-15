@@ -6,6 +6,8 @@
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
 // @ts-expect-error — plain .mjs module, no type declarations
 import { startDevServer } from "../../tests/parity/dev-server-runner.mjs";
+// @ts-expect-error — plain .mjs module, no type declarations
+import { spawnCapture } from "../../dev-spawn.mjs";
 import { cleanSlowRepos, slowStatusRepo, tmpDir } from "./helpers/slowStatusRepo";
 
 let server: Awaited<ReturnType<typeof startDevServer>>;
@@ -98,4 +100,51 @@ describe("dev-server parallelism", () => {
     expect(body.exitCode).toBe(0);
     expect(body.stdout.trim()).toBe("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"); // the empty blob
   }, 20000);
+
+  it("ghSpawn kills a child past its timeout", async () => {
+    // `sleep` stands in for a hung gh; ghSpawn is spawnCapture on the resolved gh.
+    const marker = `gitwand-hang-${process.pid}-${Date.now()}`;
+    const t = Date.now();
+    const r = await spawnCapture("/bin/sh", ["-c", `echo $$ >&2; exec sleep 5 # ${marker}`], { timeoutMs: 300 });
+    expect(Date.now() - t).toBeLessThan(1000);
+    expect(r.error?.code).toBe("ETIMEDOUT");
+    expect(r.code).toBe(null);
+    const pid = Number.parseInt(r.stderr.trim(), 10);
+    expect(pid).toBeGreaterThan(0);
+    await new Promise((res) => setTimeout(res, 100));
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it("ghSpawn resolves a spawn error instead of rejecting, and gives stdin an end of file", async () => {
+    const missing = await spawnCapture("/nonexistent/gh-gitwand", ["x"]);
+    expect(missing.error?.code).toBe("ENOENT");
+    expect(missing.code).toBe(null);
+    const cat = await spawnCapture("/bin/cat", [], { timeoutMs: 2000 });
+    expect(cat.code).toBe(0);
+    expect(cat.error).toBeUndefined();
+    const echoed = await spawnCapture("/bin/cat", [], { input: "hi" });
+    expect(echoed.stdout).toBe("hi");
+  });
+
+  it("gh-branch-pr does not block git-status", async () => {
+    const repo = slowStatusRepo(1500);
+    const status = `/api/git-status?cwd=${encodeURIComponent(repo)}`;
+    await get(status); // warm-up
+    let t = Date.now();
+    await get(status);
+    const single = Date.now() - t;
+    t = Date.now();
+    let statusMs = 0;
+    const [, pr] = await Promise.all([
+      get(status).then((r) => { statusMs = Date.now() - t; return r; }),
+      server.fetch("/api/gh-branch-pr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: repo, branch: "main", state: "open" }),
+      }),
+    ]);
+    expect(pr.status).toBe(400); // no GitHub remote: an error, whichever step refuses
+    expect(single).toBeGreaterThan(1400);
+    expect(statusMs).toBeLessThan(single * 1.5);
+  }, 30000);
 });

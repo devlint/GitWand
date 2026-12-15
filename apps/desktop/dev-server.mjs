@@ -24,6 +24,7 @@ import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
+import { spawnCapture } from "./dev-spawn.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
 import { devPrNumber } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
@@ -219,6 +220,15 @@ function repoRelativePath(cwd, root, path, guarded) {
 const GH = resolveBin("gh");
 const GLAB = resolveBin("glab");
 const GIT = resolveBin("git");
+
+/**
+ * Runs `gh` without blocking the event loop: `spawnCapture` on the resolved
+ * `GH`. Resolves `{ code, stdout, stderr, error? }` (`error` for a failure to
+ * start, `error.code === "ETIMEDOUT"` after `timeoutMs`, default 20 s, with the
+ * child killed) — `spawnSync`'s `status` / `stdout` / `stderr` / `error`, so a
+ * route keeps its `if (r.error)` branches. Never rejects.
+ */
+const ghSpawn = (args, opts) => spawnCapture(GH, args, opts);
 
 /**
  * Lexical check of a pathspec handed to `git rm --cached` (and of the
@@ -2641,19 +2651,17 @@ function devCoalesceRepoPaths(batch) {
 let devGitwandWritable = null;
 
 /**
- * Get a GitHub OAuth token — tries in order:
+ * Get a GitHub OAuth token (async: `gh auth token` is a child) — tries in order:
  *  1. GH_TOKEN / GITHUB_TOKEN env vars
  *  2. `gh auth token` CLI
  *  3. Parse ~/.config/gh/hosts.yml directly
  */
-function getGithubToken() {
+async function getGithubToken() {
   if (process.env.GH_TOKEN) return process.env.GH_TOKEN;
   if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN;
-  // Try gh CLI
-  try {
-    const r = spawnSync(GH, ["auth", "token"], { encoding: "utf-8" });
-    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
-  } catch { /* ignore */ }
+  // Try gh CLI (a failure to start, or a timeout, falls through as before)
+  const r = await ghSpawn(["auth", "token"]);
+  if (!r.error && r.code === 0 && r.stdout.trim()) return r.stdout.trim();
   // Fallback: parse hosts.yml
   try {
     const hostsFile = join(homedir(), ".config", "gh", "hosts.yml");
@@ -2734,7 +2742,7 @@ function getRepoNwo(cwd) {
  *  commands/gh.rs) — through REST with a token, through `gh` without. A
  *  failed lookup throws. null without a github.com origin: `gh` chooses. */
 async function ghPrNwo(cwd, number) {
-  const token = getGithubToken();
+  const token = await getGithubToken();
   return token ? resolvePrNwo(cwd, number, token) : devGhBaseNwo(cwd);
 }
 
@@ -8008,7 +8016,7 @@ async function handleRequest(req, res) {
     // GET /api/gh-current-user — returns the authenticated GitHub login
     if (url.pathname === "/api/gh-current-user" && req.method === "GET") {
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token found. Run: gh auth login" }, 401);
         const resp = await githubFetch("/user", token);
         if (!resp.ok) {
@@ -8037,7 +8045,7 @@ async function handleRequest(req, res) {
       const perPage = Math.min(100, Math.max(1, limit + offset));
       const apiState = state === "closed" || state === "merged" ? "closed" : state === "all" ? "all" : "open";
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token found. Run: gh auth login" }, 401);
         // `rest_list_prs`: the base repo (the fork parent for a fork), or the
         // fork lookup's error — a list built from origin would show numbers
@@ -8187,7 +8195,7 @@ async function handleRequest(req, res) {
         stateRaw === "all" ? "all" :
         stateRaw === "closed" ? "closed" : "open";
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, 0);
         // `rest_pr_count`: the base repo, like the list — and its error when
         // the fork lookup fails, as Rust returns it (`ghPrCount` shows 0 for
@@ -8223,7 +8231,7 @@ async function handleRequest(req, res) {
       const cwd = url.searchParams.get("cwd");
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, null);
         // `rest_pr_freshness_signal`: the base repo, like the list — and its
         // error when the fork lookup fails, as Rust returns it
@@ -8264,7 +8272,7 @@ async function handleRequest(req, res) {
       const { cwd, title, body: prBody, base, head, draft, reviewers } = payload;
       if (!cwd || !title) return jsonResponse(req, res, { error: "Missing cwd or title" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token found. Run: gh auth login" }, 401);
         const repoCwd = resolve(cwd);
         const nwo = getRepoNwo(repoCwd);
@@ -8386,7 +8394,7 @@ async function handleRequest(req, res) {
       const cwd = url.searchParams.get("cwd");
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         return jsonResponse(req, res, await devIssueTargets(resolve(cwd), token, true));
       } catch (err) {
@@ -8402,7 +8410,7 @@ async function handleRequest(req, res) {
       const built = devIssuePayload(input);
       if (built.error) return jsonResponse(req, res, { error: built.error }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const target = devResolveIssueTarget(await devIssueTargets(resolve(cwd), token), input.repo);
         if (target.error) return jsonResponse(req, res, { error: target.error }, 400);
@@ -8427,11 +8435,11 @@ async function handleRequest(req, res) {
     // GET /api/gh-gitwand-writable — mirrors `gh_gitwand_writable`: the
     // dev-server writes with the `gh` token, so a token is enough.
     if (url.pathname === "/api/gh-gitwand-writable" && req.method === "GET") {
-      // getGithubToken() spawns `gh auth token` synchronously: reused for
+      // getGithubToken() spawns `gh auth token`: reused for
       // 30 s, as the Rust side does, so tab switches don't block the server.
       const now = Date.now();
       if (!devGitwandWritable || now - devGitwandWritable.at > 30_000) {
-        devGitwandWritable = { ok: !!getGithubToken(), at: now };
+        devGitwandWritable = { ok: !!(await getGithubToken()), at: now };
       }
       return jsonResponse(req, res, devGitwandWritable.ok);
     }
@@ -8443,7 +8451,7 @@ async function handleRequest(req, res) {
       const built = devGitwandReport(input, process.env);
       if (built.error) return jsonResponse(req, res, { error: built.error }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         let resp;
         try {
@@ -8481,7 +8489,7 @@ async function handleRequest(req, res) {
       const repo = url.searchParams.get("repo");
       if (!cwd || !repo) return jsonResponse(req, res, { error: "Missing cwd or repo" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const target = devResolveIssueTarget(await devIssueTargets(resolve(cwd), token), repo);
         if (target.error) return jsonResponse(req, res, { error: target.error }, 400);
@@ -8500,7 +8508,7 @@ async function handleRequest(req, res) {
       const repo = url.searchParams.get("repo");
       if (!cwd || !repo) return jsonResponse(req, res, { error: "Missing cwd or repo" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const target = devResolveIssueTarget(await devIssueTargets(resolve(cwd), token), repo);
         if (target.error) return jsonResponse(req, res, { error: target.error }, 400);
@@ -8530,7 +8538,7 @@ async function handleRequest(req, res) {
       const cwd = url.searchParams.get("cwd");
       if (!cwd) return jsonResponse(req, res, { error: "Missing cwd" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // `gh_list_reviewer_candidates` / `reviewer_candidates_repo`: the
         // target named by the create form (origin or the base repo), else
@@ -8561,7 +8569,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
@@ -8607,7 +8615,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
@@ -8629,7 +8637,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
@@ -8678,7 +8686,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
@@ -8730,7 +8738,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const prNumber = devPrNumber(number);
         if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
@@ -8768,7 +8776,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const prNumber = devPrNumber(number);
         if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
@@ -8808,7 +8816,7 @@ async function handleRequest(req, res) {
       // The Rust command takes an i64: refuse here what it cannot receive.
       if (!/^\d+$/.test(number)) return jsonResponse(req, res, { error: "Invalid number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const prNumber = devPrNumber(number);
         if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
@@ -8874,7 +8882,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const nwo = getRepoNwo(resolve(cwd));
         if (!nwo) return jsonResponse(req, res, { error: "Could not determine GitHub repo" }, 400);
@@ -8906,7 +8914,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const nwo = getRepoNwo(resolve(cwd));
         if (!nwo) return jsonResponse(req, res, { error: "Could not determine GitHub repo" }, 400);
@@ -8932,7 +8940,7 @@ async function handleRequest(req, res) {
       const { cwd, number, body: commentBody, pr } = body;
       if (!cwd || !number || !commentBody) return jsonResponse(req, res, { error: "Missing required fields" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // `gh_issue_add_comment` with `pr`: the PR's repo (the base repo),
         // after reading the PR there, as `rest_pr_add_conversation_comment`.
@@ -8979,7 +8987,7 @@ async function handleRequest(req, res) {
       const { cwd, number, state } = body;
       if (!cwd || !number || !state) return jsonResponse(req, res, { error: "Missing required fields" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const nwo = getRepoNwo(resolve(cwd));
         if (!nwo) return jsonResponse(req, res, { error: "Could not determine GitHub repo" }, 400);
@@ -9010,7 +9018,7 @@ async function handleRequest(req, res) {
       const { cwd, number, body: commentBody, path: filePath, line, side, start_line, start_side, in_reply_to_id } = body;
       if (!cwd || !number || !commentBody) return jsonResponse(req, res, { error: "Missing required fields" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // `gh_pr_create_comment`: the repo the PR lives in (`get_pr_json`).
         const prNumber = devPrNumber(number);
@@ -9061,7 +9069,7 @@ async function handleRequest(req, res) {
       const { cwd, body: newBody, number } = body;
       if (!id || !cwd || !newBody) return jsonResponse(req, res, { error: "Missing id, cwd or body" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // `gh_pr_update_comment`: the repo the PR lives in (`get_pr_json`).
         // `gh_pr_update_comment` takes the PR number (the wrapper requires it).
@@ -9094,7 +9102,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !id) return jsonResponse(req, res, { error: "Missing cwd or id" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // `gh_pr_delete_comment`: the repo the PR lives in (`get_pr_json`).
         // `gh_pr_delete_comment` takes the PR number (the wrapper requires it).
@@ -9125,7 +9133,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const prNumber = devPrNumber(number);
         if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
@@ -9158,7 +9166,7 @@ async function handleRequest(req, res) {
       const { cwd, number, event: reviewEvent, body: reviewBody, comments = [] } = body;
       if (!cwd || !number || !reviewEvent) return jsonResponse(req, res, { error: "Missing cwd, number, or event" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
@@ -9219,7 +9227,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
@@ -9425,7 +9433,7 @@ async function handleRequest(req, res) {
       const pathsParam = url.searchParams.get("paths");
       if (!cwd || !pathsParam) return jsonResponse(req, res, { error: "Missing cwd or paths" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const nwo = getRepoNwo(resolve(cwd));
         if (!nwo) return jsonResponse(req, res, { error: "Could not determine GitHub repo" }, 400);
@@ -9694,8 +9702,8 @@ async function handleRequest(req, res) {
         let resolved = exists ? CLAUDE : "";
         if (!resolved) {
           try {
-            const r = spawnSync(process.platform === "win32" ? "where" : "which", ["claude"], { encoding: "utf-8" });
-            if (r.status === 0 && r.stdout.trim()) {
+            const r = await spawnCapture(process.platform === "win32" ? "where" : "which", ["claude"], { timeoutMs: Infinity });
+            if (r.code === 0 && r.stdout.trim()) {
               resolved = r.stdout.split(/\r?\n/)[0].trim();
             }
           } catch { /* ignore */ }
@@ -9714,8 +9722,8 @@ async function handleRequest(req, res) {
 
         let version = "";
         try {
-          const r = spawnSync(resolved, ["--version"], { encoding: "utf-8" });
-          if (r.status === 0) version = r.stdout.trim();
+          const r = await spawnCapture(resolved, ["--version"], { timeoutMs: Infinity });
+          if (r.code === 0) version = r.stdout.trim();
         } catch { /* ignore */ }
 
         // Ping to check auth.
@@ -9723,8 +9731,8 @@ async function handleRequest(req, res) {
         let status = "error";
         let detail = "";
         try {
-          const r = spawnSync(resolved, ["-p", "ping", "--output-format", "text"], { encoding: "utf-8", env: claudeSpawnEnv });
-          if (r.status === 0) {
+          const r = await spawnCapture(resolved, ["-p", "ping", "--output-format", "text"], { env: claudeSpawnEnv, timeoutMs: Infinity });
+          if (r.code === 0) {
             loggedIn = true;
             status = "ok";
           } else {
@@ -10452,7 +10460,7 @@ async function handleRequest(req, res) {
       const number = url.searchParams.get("number");
       if (!cwd || !number) return jsonResponse(req, res, { error: "Missing cwd or number" }, 400);
       try {
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const prNumber = devPrNumber(number);
         if (prNumber === null) return jsonResponse(req, res, { error: "Missing or invalid PR number" }, 400);
@@ -10484,7 +10492,7 @@ async function handleRequest(req, res) {
       try {
         const { threadId, resolved } = await readBody(req);
         if (!threadId) return jsonResponse(req, res, { error: "Missing threadId" }, 400);
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         const mutation = resolved
           ? "mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { id } } }"
@@ -10514,13 +10522,13 @@ async function handleRequest(req, res) {
         if (state !== "open" && state !== "merged" && state !== "closed") throw new Error(`invalid PR state: ${state}`);
         const nwo = getRepoNwo(resolvedCwd);
         const baseNwo = devGhBaseNwo(resolvedCwd);
-        const r = spawnSync(GH, [
+        const r = await ghSpawn([
           "pr", "list", "--state", state, "--head", branch,
           "--json", "number,baseRefName,headRefOid,mergedAt,url,headRepositoryOwner,mergeCommit,isDraft",
           "--limit", "100",
-        ], { cwd: resolvedCwd, encoding: "utf-8", env: ghRepoEnv(baseNwo), timeout: 20_000 });
+        ], { cwd: resolvedCwd, env: ghRepoEnv(baseNwo) });
         if (r.error) throw new Error(`Failed to run gh pr list (is GitHub CLI installed?): ${r.error.message}`);
-        if (r.status !== 0) throw new Error(`gh pr list failed: ${r.stderr || ""}`);
+        if (r.code !== 0) throw new Error(`gh pr list failed: ${r.stderr || ""}`);
         const owner = nwo ? nwo.split("/")[0] : "";
         if (!owner) throw new Error("Could not resolve the owner of this repository's origin");
         return jsonResponse(req, res, devParseGhBranchPr(r.stdout || "", state, owner));
@@ -10567,7 +10575,7 @@ async function handleRequest(req, res) {
       try {
         const { cwd, number, reviewId, message } = await readBody(req);
         if (!cwd || !number || !reviewId) return jsonResponse(req, res, { error: "Missing cwd, number, or reviewId" }, 400);
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
@@ -10599,7 +10607,7 @@ async function handleRequest(req, res) {
       try {
         const { cwd, number, logins } = await readBody(req);
         if (!cwd || !number || !Array.isArray(logins)) return jsonResponse(req, res, { error: "Missing cwd, number, or logins" }, 400);
-        const token = getGithubToken();
+        const token = await getGithubToken();
         if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
         // The repo PR `number` lives in (`get_pr_json`: the base repo).
         const prNumber = devPrNumber(number);
