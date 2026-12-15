@@ -185,6 +185,8 @@ const BUDGETS = {
   // and its embedded mode (no Teleport, no trap, the header as a strip),
   // FolderPicker's frame class. BaseModal is always mounted, so it cannot be
   // lazy; the rail windows' pane host itself is in the workspace chunk.
+  // Its review fixes add 201 B (1,049,366: the embedded header strip only
+  // when the header actions render something), still within 1,025.
   main_max_kb: 1025,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
@@ -320,11 +322,12 @@ const BUDGETS = {
   //   2026-12-14 (v4 visual language slice 6, "Where the branch stands") 5333 KB — IntegrationStanding.vue, the task and target lanes beside the steps with their counts, and its strings; all in the lazy IntegrationMode chunk, main JS 1 048 830 B and main CSS 138 017 B unchanged.
   //   2026-12-15 (v4 visual language, slice 7a) 5339 KB — the tool rail, pane heads and popover frames, activity trunk and markers, WorkspaceEmpty and the launcher / no-repository empty states; all in the lazy workspace chunk, main JS 1 048 821 B (9 B smaller than the baseline) and main CSS 138 017 B unchanged.
   //   2026-12-15 (v4 visual language, slice 7b) 5343 KB — the dialogs' workspace frame (workspaceTheme.css) and the rail windows in the split pane (RailWindowPane.vue, the shell wiring, the issue form in the pane); in the lazy workspace chunk, except BaseModal's scope and embedded mode (main JS 1 049 165 B, +344 B), main CSS 138 017 B unchanged.
+  //   2026-12-15 (v4 visual language, slice 7b, review fixes) 5345 KB — the pane's rail windows kept alive while hidden (KeepAlive, one named component per open, toolWindows per-window state and handlers), the fallback modal from a hidden window's tile; main JS 1 049 366 B (+201 B: BaseModal draws its embedded header strip only when the header actions render something), still 1 025 KB; main CSS 138 017 B unchanged.
   //
-  // Kept at 5343. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5345. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_343,
+  total_max_kb: 5_345,
 };
 
 if (!safeStatDir(DIST)) {

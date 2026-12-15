@@ -2,9 +2,11 @@
  * The v3 windows the tool rail opens (stash, tags, worktrees, submodules,
  * release notes): which one is open, on which folder, and what the workspace
  * does with their events. The folder is captured at open: selecting another
- * task meanwhile does not move a window that is already up.
+ * task meanwhile does not move a window that is already up. A pane window
+ * that leaves the screen without closing is kept (its instance kept alive),
+ * and its events still act on its own folder and window.
  */
-import { readonly, ref, type Ref } from "vue";
+import { computed, reactive, shallowRef, type Ref } from "vue";
 import type { LocaleKey } from "../locales/en";
 import type { GitBranch } from "../utils/backend";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
@@ -17,6 +19,8 @@ import type { Task } from "./useTasks";
 export type WindowAction = Exclude<RailAction, "issue">;
 
 export interface OpenWindow {
+  /** This open's own number: a window closed and opened again is a new one. */
+  id: number;
   action: WindowAction;
   /** The task's worktree: the window's `cwd`. */
   cwd: string;
@@ -68,124 +72,217 @@ export const RAIL_LABEL_KEY: Record<RailAction, LocaleKey> = {
   "release-notes": "dashboard.releaseNotes",
 };
 
+/** The KeepAlive name of a pane window's instance: one per open, so a closed window's name leaves the cache. */
+export function paneWindowName(w: OpenWindow): string {
+  return `RailWindow${w.id}`;
+}
+
+/** How many hidden pane windows stay alive (the least recently shown goes first). */
+export const KEPT_PANE_WINDOWS = 6;
+
 export function createToolWindows(deps: ToolWindowDeps) {
-  const open = ref<OpenWindow | null>(null);
-  /** The worktree manager's branches, loaded when it asks. */
-  const branches = ref<GitBranch[]>([]);
-  /** The submodule panel's update counts, loaded when it opens and when it asks. */
-  const updates = ref<Record<string, number>>({});
+  let seq = 0;
+  /** The window on screen: in the pane, or the fallback modal. */
+  const open = shallowRef<OpenWindow | null>(null);
+  /**
+   * The pane's windows still open, on screen or hidden (another task, another
+   * view, no room): their instances are kept alive, so work in flight and
+   * typed text survive. Closed ones leave the list (and the cache).
+   */
+  const kept = shallowRef<OpenWindow[]>([]);
+  /** Each live window's branches (the worktree manager asks) and update counts (the submodule panel). */
+  const extras = reactive(new Map<number, { branches: GitBranch[]; updates: Record<string, number> }>());
+  const bound = new Map<number, Handlers>();
+
+  const isLive = (w: OpenWindow) => open.value?.id === w.id || kept.value.some((k) => k.id === w.id);
+
+  function drop(w: OpenWindow): void {
+    kept.value = kept.value.filter((k) => k.id !== w.id);
+    extras.delete(w.id);
+    bound.delete(w.id);
+  }
 
   function show(action: WindowAction, task: Task, where: OpenWindow["where"] = "modal"): void {
-    open.value = { action, cwd: task.path, repoPath: task.repoPath, where };
-    branches.value = [];
-    updates.value = {};
-    if (action === "submodules") void refreshUpdates();
+    const prev = open.value;
+    if (where === "pane") {
+      const again = kept.value.find((k) => k.action === action && k.cwd === task.path);
+      if (again) {
+        if (prev?.where === "modal") drop(prev);
+        open.value = again;
+        return;
+      }
+    }
+    const w: OpenWindow = { id: ++seq, action, cwd: task.path, repoPath: task.repoPath, where };
+    extras.set(w.id, { branches: [], updates: {} });
+    if (where === "pane") kept.value = [...kept.value, w];
+    // A modal replaced is gone for good; a pane window replaced stays kept.
+    if (prev?.where === "modal") drop(prev);
+    open.value = w;
+    if (action === "submodules") void refreshUpdates(w);
   }
 
-  /** Closed by the user or a handler: `deps.closed` is told. */
-  function close(): void {
-    const w = open.value;
-    open.value = null;
-    if (w) deps.closed(w);
+  /** Closed by the user or a handler (the window on screen by default): `deps.closed` is told, and its instance goes. */
+  function close(w: OpenWindow | null = open.value): void {
+    if (!w || !isLive(w)) return;
+    if (open.value?.id === w.id) open.value = null;
+    drop(w);
+    deps.closed(w);
   }
 
-  /** Taken off screen without closing (the pane switched task or view, or lost its room): nothing is told. */
+  /** Taken off screen without closing (the pane switched task or view, or lost its room): nothing is told, a pane window is kept. */
   function hide(): void {
-    open.value = null;
-  }
-
-  /** The current window's folder, for a call made on its behalf. */
-  function cwd(): string | null {
-    return open.value?.cwd ?? null;
-  }
-
-  async function loadBranches(): Promise<void> {
     const w = open.value;
-    if (!w) return;
+    open.value = null;
+    if (w?.where === "modal") drop(w);
+  }
+
+  /** The tasks still listed: the kept windows of the others go, untold (their views go with the task). */
+  function forgetExcept(paths: readonly string[]): void {
+    for (const w of kept.value) if (!paths.includes(w.cwd)) drop(w);
+    const w = open.value;
+    if (w?.where === "pane" && !paths.includes(w.cwd)) open.value = null;
+  }
+
+  /** The task's pane window for `action`, open (on screen or hidden), or null. */
+  function paneWindowAt(path: string, action: WindowAction): OpenWindow | null {
+    return kept.value.find((k) => k.action === action && k.cwd === path) ?? null;
+  }
+
+  async function loadBranches(w: OpenWindow): Promise<void> {
     let list: GitBranch[] = [];
     try {
       list = await deps.loadBranches(w.repoPath);
     } catch {
       // The manager keeps working without branches (its free-text field).
     }
-    // A window closed or opened elsewhere meanwhile: not its branches.
-    if (open.value === w) branches.value = list;
+    // A window closed meanwhile: not its branches.
+    const x = extras.get(w.id);
+    if (x) x.branches = list;
   }
 
-  async function refreshUpdates(): Promise<void> {
-    const w = open.value;
-    if (!w) return;
+  async function refreshUpdates(w: OpenWindow): Promise<void> {
     let found: Record<string, number> = {};
     try {
       found = await deps.submoduleUpdates(w.cwd);
     } catch {
       // Offline or no remote: no counts, as v3.
     }
-    if (open.value === w) updates.value = found;
+    const x = extras.get(w.id);
+    if (x) x.updates = found;
   }
 
-  /** A window that sends the user to a task closes: the task is behind it. */
-  function leaveTo(go: () => void): void {
-    close();
-    go();
+  /**
+   * The handlers of one window: they act on that window's folder and close
+   * that window, whether it is on screen or kept hidden (an event that lands
+   * after a task switch).
+   */
+  function bind(w: OpenWindow) {
+    /** A window that sends the user to a task closes: the task is behind it. */
+    const leaveTo = (go: () => void) => {
+      close(w);
+      go();
+    };
+    return {
+      stashRefresh(): void {
+        deps.refreshTask(w.cwd);
+      },
+      tagsRefresh(): void {
+        deps.refreshTask(w.cwd);
+      },
+      worktreeLoadBranches: () => loadBranches(w),
+      worktreeOpenTab(path: string): void {
+        leaveTo(() => deps.selectTask(path));
+      },
+      worktreeMergeBack(path: string): void {
+        leaveTo(() => deps.selectTask(path, "integration"));
+      },
+      worktreeOpenSetupLog(path: string, tabId?: number): void {
+        leaveTo(() => deps.selectTask(path, "session", "setup", tabId));
+      },
+      /**
+       * The manager's removal, through the task's archive. The manager closes
+       * first: the archive's own confirmation must not stack under it, and a
+       * refusal goes to the workspace's error lines, which the window would hide.
+       * Every refusal is said: the user asked for a removal and the window is gone.
+       */
+      worktreeRemove(path: string): void {
+        const task = deps.taskAt(path);
+        close(w);
+        if (!task) return deps.report(tw("worktreeRemove.noTask", path));
+        if (task.isMain) return deps.report(tw("worktreeRemove.main"));
+        const why = deps.archiveRefusal(task);
+        if (why !== null) deps.report(why);
+        else deps.archive(task);
+      },
+      /** The task a setup retried from the manager runs under: its tab shows in that task. */
+      worktreeSetupScope(path: string): string {
+        return deps.taskAt(path)?.path ?? path;
+      },
+      worktreeCreated(e: WorktreeCreatedEvent): void {
+        // Asked to open it (quick create): the new task is selected behind the window.
+        if (e.open) close(w);
+        deps.afterCreated(e);
+      },
+      submoduleOpenTab(path: string): void {
+        leaveTo(() => deps.openRepository(path));
+      },
+      submoduleRefreshUpdates: () => refreshUpdates(w),
+    };
+  }
+  type Handlers = ReturnType<typeof bind>;
+
+  /** One window's handlers, the same object for as long as it lives. */
+  function handlersFor(w: OpenWindow): Handlers {
+    let h = bound.get(w.id);
+    if (!h) {
+      h = bind(w);
+      if (isLive(w)) bound.set(w.id, h);
+    }
+    return h;
   }
 
-  const handlers = {
-    stashRefresh(): void {
-      const at = cwd();
-      if (at !== null) deps.refreshTask(at);
+  /** A handler of the window on screen (nothing happens with none). */
+  function onOpen<K extends keyof Handlers>(k: K): Handlers[K] {
+    return ((...args: unknown[]) => {
+      const w = open.value;
+      if (w) return (handlersFor(w)[k] as (...a: unknown[]) => unknown)(...args);
+    }) as Handlers[K];
+  }
+  /** The window on screen's handlers. */
+  const handlers: Handlers = {
+    stashRefresh: onOpen("stashRefresh"),
+    tagsRefresh: onOpen("tagsRefresh"),
+    worktreeLoadBranches: async () => {
+      const w = open.value;
+      if (w) await loadBranches(w);
     },
-    tagsRefresh(): void {
-      const at = cwd();
-      if (at !== null) deps.refreshTask(at);
+    worktreeOpenTab: onOpen("worktreeOpenTab"),
+    worktreeMergeBack: onOpen("worktreeMergeBack"),
+    worktreeOpenSetupLog: onOpen("worktreeOpenSetupLog"),
+    worktreeRemove: onOpen("worktreeRemove"),
+    worktreeSetupScope: (path) => deps.taskAt(path)?.path ?? path,
+    worktreeCreated: onOpen("worktreeCreated"),
+    submoduleOpenTab: onOpen("submoduleOpenTab"),
+    submoduleRefreshUpdates: async () => {
+      const w = open.value;
+      if (w) await refreshUpdates(w);
     },
-    worktreeLoadBranches: loadBranches,
-    worktreeOpenTab(path: string): void {
-      leaveTo(() => deps.selectTask(path));
-    },
-    worktreeMergeBack(path: string): void {
-      leaveTo(() => deps.selectTask(path, "integration"));
-    },
-    worktreeOpenSetupLog(path: string, tabId?: number): void {
-      leaveTo(() => deps.selectTask(path, "session", "setup", tabId));
-    },
-    /**
-     * The manager's removal, through the task's archive. The manager closes
-     * first: the archive's own confirmation must not stack under it, and a
-     * refusal goes to the workspace's error lines, which the window would hide.
-     * Every refusal is said: the user asked for a removal and the window is gone.
-     */
-    worktreeRemove(path: string): void {
-      const task = deps.taskAt(path);
-      close();
-      if (!task) return deps.report(tw("worktreeRemove.noTask", path));
-      if (task.isMain) return deps.report(tw("worktreeRemove.main"));
-      const why = deps.archiveRefusal(task);
-      if (why !== null) deps.report(why);
-      else deps.archive(task);
-    },
-    /** The task a setup retried from the manager runs under: its tab shows in that task. */
-    worktreeSetupScope(path: string): string {
-      return deps.taskAt(path)?.path ?? path;
-    },
-    worktreeCreated(e: WorktreeCreatedEvent): void {
-      // Asked to open it (quick create): the new task is selected behind the window.
-      if (e.open) close();
-      deps.afterCreated(e);
-    },
-    submoduleOpenTab(path: string): void {
-      leaveTo(() => deps.openRepository(path));
-    },
-    submoduleRefreshUpdates: refreshUpdates,
   };
 
   return {
-    open: readonly(open) as Readonly<Ref<OpenWindow | null>>,
-    branches: readonly(branches) as Readonly<Ref<GitBranch[]>>,
-    updates: readonly(updates) as Readonly<Ref<Record<string, number>>>,
+    open: computed(() => open.value) as Readonly<Ref<OpenWindow | null>>,
+    /** The pane windows open, shown or kept hidden. */
+    kept: computed(() => kept.value) as Readonly<Ref<readonly OpenWindow[]>>,
+    branches: computed(() => (open.value ? (extras.get(open.value.id)?.branches ?? []) : [])) as Readonly<Ref<GitBranch[]>>,
+    updates: computed(() => (open.value ? (extras.get(open.value.id)?.updates ?? {}) : {})) as Readonly<Ref<Record<string, number>>>,
+    branchesOf: (w: OpenWindow): GitBranch[] => extras.get(w.id)?.branches ?? [],
+    updatesOf: (w: OpenWindow): Record<string, number> => extras.get(w.id)?.updates ?? {},
     show,
     close,
     hide,
+    forgetExcept,
+    paneWindowAt,
+    handlersFor,
     handlers,
   };
 }

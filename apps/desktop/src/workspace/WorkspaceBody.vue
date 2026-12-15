@@ -4,7 +4,23 @@
  * selected task's Session mode in the centre, and the dialogs around them.
  * Mounted by `WorkspaceShell.vue`, which only guards its start.
  */
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  h,
+  KeepAlive,
+  markRaw,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+  type Component,
+} from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import TerminalSurface from "../components/terminal/TerminalSurface.vue";
 import { useI18n } from "../composables/useI18n";
@@ -105,7 +121,15 @@ import { createTurnCapture } from "./turnCapture";
 import { restoreBusyReason } from "./restorePoints";
 import { useRestoreCount } from "./useRestoreCount";
 import { useResizeObserver } from "../composables/useResizeObserver";
-import { createToolWindows, RAIL_LABEL_KEY, setupTabOf, type WindowAction } from "./toolWindows";
+import {
+  createToolWindows,
+  KEPT_PANE_WINDOWS,
+  paneWindowName,
+  RAIL_LABEL_KEY,
+  setupTabOf,
+  type OpenWindow,
+  type WindowAction,
+} from "./toolWindows";
 import { useWorkspaceNotices } from "./useWorkspaceNotices";
 import { CREATE_ISSUE_KEY, newIssueShortcutLabel, useCreateIssue } from "../composables/useCreateIssue";
 import { githubProvider } from "../composables/forge/useForge";
@@ -340,6 +364,8 @@ watch(titlesByPath, (_titles, beforeTitles) => {
   const paths = taskPaths.value;
   forgetTaskModesExcept(paths);
   forgetPaneViewsExcept(paths);
+  // Its rail windows kept alive in the pane go too.
+  toolWindows.forgetExcept(paths);
   // The task holding the issue form is gone: its draft shows as a modal.
   if (issueHostOf.value !== null && !paths.includes(issueHostOf.value.path)) issueHostOf.value = null;
   // Read before the render that unmounts FilesMode, which disposes the task's
@@ -1615,20 +1641,57 @@ function onRail(action: RailAction): void {
   if (!task || task.error !== null) return;
   if (action === "release-notes" && !aiAvailable.value) return;
   if (action === "issue") return openIssueFromRail(task.path);
-  // The shown window's tile closes it, as ✕ does.
-  if (paneView(task.path) === action) return closeRailWindow(task.path, action);
+  const room = treeWidth.widthFor(splitWidth.value) > 0;
+  if (paneView(task.path) === action) {
+    // The shown window's tile closes it, as ✕ does.
+    closeRailWindow(task.path, action);
+    // Open but hidden for lack of room: the same press opens it as the modal, as New issue does.
+    if (!room) toolWindows.show(action, task, "modal");
+    return;
+  }
   // No room beside the task's minimum: the modal, with the workspace frame (spec: never nothing).
-  if (treeWidth.widthFor(splitWidth.value) === 0) return toolWindows.show(action, task, "modal");
+  if (!room) return toolWindows.show(action, task, "modal");
   setPaneView(task.path, action);
   toolWindows.show(action, task, "pane");
 }
-/** ✕ in the pane, or the tile again. */
+/** ✕ in the pane, or the tile again: the task's window goes, on screen or kept hidden. */
 function closeRailWindow(path: string, action: RailAction): void {
   if (action === "issue") return closeIssueView(path);
-  const w = toolWindows.open.value;
-  if (w?.where === "pane" && w.cwd === path && w.action === action) toolWindows.close(); // `closed` clears the view
-  else void closeView(path, action); // open for the task but not on screen (no room)
+  const w = toolWindows.paneWindowAt(path, action);
+  if (w) toolWindows.close(w); // `closed` clears the view
+  else void closeView(path, action); // no instance (never shown)
 }
+/**
+ * The pane's rail windows, each kept alive while hidden (another task, another
+ * view, no room) so that work in flight and typed text survive; one component
+ * per open, named after it, so that a closed window leaves the KeepAlive's
+ * `include` and its instance is unmounted (a fresh one next time).
+ */
+const paneWindowShims = new Map<number, Component>();
+function paneWindowShim(w: OpenWindow): Component {
+  let shim = paneWindowShims.get(w.id);
+  if (!shim) {
+    shim = markRaw(
+      defineComponent({
+        name: paneWindowName(w),
+        setup: () => () =>
+          h(
+            RailWindowPane,
+            { class: "ws-tree-pane", action: w.action, title: railLabel(w.action), onClose: () => closeRailWindow(w.cwd, w.action) },
+            { default: () => h(ToolWindows, { windows: toolWindows, where: "pane", window: w }) },
+          ),
+      }),
+    );
+    paneWindowShims.set(w.id, shim);
+  }
+  return shim;
+}
+const keptWindowNames = computed(() => toolWindows.kept.value.map(paneWindowName));
+watch(toolWindows.kept, (kept) => {
+  for (const id of [...paneWindowShims.keys()]) if (!kept.some((w) => w.id === id)) paneWindowShims.delete(id);
+});
+/** The pane window on screen, if any. */
+const shownPaneWindow = computed(() => (paneShown.value && railWindowView.value !== null ? toolWindows.open.value : null));
 
 // ─── The command palette (v3's, actions only) ─────────────────────────
 // No branch or commit rows: a branch row would switch the branch of a
@@ -2180,17 +2243,20 @@ async function backToClassic() {
         @open-settings="openTimeMachineSetting"
       />
       <RailWindowPane
-        v-else-if="railWindowView !== null || issueInPane"
-        :key="`win:${paneViewShown}:${panePath}`"
+        v-else-if="issueInPane"
+        :key="`win:issue:${panePath}`"
         class="ws-tree-pane"
-        :action="(paneViewShown as RailAction)"
-        :title="railLabel(paneViewShown as RailAction)"
-        @close="closeRailWindow(panePath, paneViewShown as RailAction)"
+        action="issue"
+        :title="railLabel('issue')"
+        @close="closeRailWindow(panePath, 'issue')"
       >
-        <CreateIssueModal v-if="issueInPane" ref="paneIssue" />
-        <ToolWindows v-else where="pane" :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
+        <CreateIssueModal ref="paneIssue" />
       </RailWindowPane>
     </template>
+    <!-- The other rail windows, after the resizer above: kept alive while hidden, dropped once closed. -->
+    <KeepAlive :include="keptWindowNames" :max="KEPT_PANE_WINDOWS">
+      <component :is="paneWindowShim(shownPaneWindow)" v-if="shownPaneWindow" :key="shownPaneWindow.id" />
+    </KeepAlive>
     <ToolRail
       class="ws-body__rail"
       :state="railState"
@@ -2201,7 +2267,7 @@ async function backToClassic() {
       @palette="showPalette = true"
     />
 
-    <ToolWindows where="modal" :windows="toolWindows" :branches="toolWindows.branches.value" :updates="toolWindows.updates.value" />
+    <ToolWindows where="modal" :windows="toolWindows" />
     <CreateIssueModal v-if="createIssue.isOpen.value && issueHost === null" />
     <SearchPalette
       v-if="showPalette"

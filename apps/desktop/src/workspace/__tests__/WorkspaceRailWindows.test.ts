@@ -18,6 +18,13 @@ const fake = vi.hoisted(() => ({
   form: null as null | import("../../composables/useCreateIssue").CreateIssueApi,
   /** Every `cancel` the issue form's stand-in exposed. */
   cancels: [] as import("vitest").Mock[],
+  /** Every window stand-in unmounted. */
+  unmounts: [] as { action: string; cwd: string }[],
+  /** The issue draft counts as typed: the stand-in's cancel asks before dropping it, as the real form does. */
+  issueDirty: false,
+  /** What the worktree stand-in's Create waits for, then the event it emits for its folder. */
+  createGate: Promise.resolve(),
+  created: null as null | ((cwd: string) => unknown),
 }));
 
 vi.mock("../../utils/backend", async (importOriginal) =>
@@ -42,7 +49,11 @@ vi.mock("../../components/CreateIssueModal.vue", async () => {
     default: defineComponent({
       setup(_, { expose }) {
         const form = inject(CREATE_ISSUE_KEY)!;
-        const cancel = vi.fn(async () => form.close());
+        const askConfirm = inject<(o: { title: string; message: string; danger?: boolean }) => Promise<boolean>>("askConfirm")!;
+        const cancel = vi.fn(async () => {
+          if (fake.issueDirty && !(await askConfirm({ title: "Discard draft?", message: "The draft is lost.", danger: true }))) return;
+          form.close();
+        });
         fake.cancels.push(cancel);
         expose({ cancel });
         return () =>
@@ -100,7 +111,7 @@ vi.mock("../GitTreePane.vue", async () => {
 
 /** A v3 window's stand-in: a real BaseModal titled after it, Done (`close`), a leave button, a removal, and an inner dialog. */
 async function windowStub(action: string, leave?: { event: string; arg: string }, remove?: string) {
-  const { defineComponent, h, ref } = await import("vue");
+  const { defineComponent, h, onUnmounted, ref } = await import("vue");
   const BaseModal = (await import("../../components/BaseModal.vue")).default;
   return {
     __esModule: true,
@@ -110,7 +121,13 @@ async function windowStub(action: string, leave?: { event: string; arg: string }
       emits: ["close", "refresh", "open-tab", "created", "load-branches", "open-setup-log", "merge-back", "request-remove", "refresh-updates"],
       setup(props, { emit }) {
         fake.mounts.push({ action, cwd: props.cwd });
+        onUnmounted(() => fake.unmounts.push({ action, cwd: props.cwd }));
         const inner = ref(false);
+        // As WorktreeManager: the event goes out after the creation's await.
+        async function create() {
+          await fake.createGate;
+          emit("created", fake.created!(props.cwd));
+        }
         return () =>
           h(
             BaseModal,
@@ -118,6 +135,8 @@ async function windowStub(action: string, leave?: { event: string; arg: string }
             {
               default: () => [
                 h("button", { class: "win-done", onClick: () => emit("close") }, "Done"),
+                h("input", { class: "win-text" }),
+                action === "worktrees" ? h("button", { class: "win-create", onClick: () => void create() }, "Create") : null,
                 leave ? h("button", { class: "win-leave", onClick: () => emit(leave.event as "open-tab", leave.arg) }, "Leave") : null,
                 remove ? h("button", { class: "win-remove", onClick: () => emit("request-remove", remove) }, "Remove") : null,
                 h("button", { class: "win-dialog", onClick: () => (inner.value = true) }, "Dialog"),
@@ -150,6 +169,10 @@ beforeEach(() => {
   fake.treeMounts = [];
   fake.form = null;
   fake.cancels = [];
+  fake.unmounts = [];
+  fake.issueDirty = false;
+  fake.createGate = Promise.resolve();
+  fake.created = null;
   __resetPaneViewsForTests();
   resetTreePaneWidthForTests();
   centre = 1200;
@@ -265,7 +288,7 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
     expect(tile("stash").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("per task: switching task hides the window, coming back shows it again", async () => {
+  it("per task: switching task hides the window (kept alive), coming back shows the same instance again", async () => {
     await selectX();
     await openWindow("stash");
     const before = fake.mounts.length;
@@ -278,8 +301,9 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
     await settle();
     await vi.waitFor(() => expect(win("stash")?.querySelector(".win-done") ?? null).not.toBeNull(), { timeout: 3000 });
     expect(tile("stash").getAttribute("aria-pressed")).toBe("true");
-    expect(fake.mounts.length).toBe(before + 1);
-    expect(lastMount()).toEqual({ action: "stash", cwd: X });
+    // Kept alive while hidden: no new mount, nothing unmounted.
+    expect(fake.mounts.length).toBe(before);
+    expect(fake.unmounts).toEqual([]);
   });
 
   it("a window that leaves to a task closes its view", async () => {
@@ -350,8 +374,9 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       expect(tile("stash").getAttribute("aria-pressed")).toBe("true");
       await resize(1200);
       await vi.waitFor(() => expect(win("stash")?.querySelector(".win-done") ?? null).not.toBeNull(), { timeout: 3000 });
-      expect(fake.mounts.length).toBe(before + 1);
-      expect(lastMount()).toEqual({ action: "stash", cwd: X });
+      // The same instance, kept alive while the room was gone.
+      expect(fake.mounts.length).toBe(before);
+      expect(fake.unmounts).toEqual([]);
     });
 
     it("the issue form: losing the room hides it (tile pressed); the tile then hands the draft to a modal", async () => {
@@ -371,6 +396,23 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       expect(fake.form!.isOpen.value).toBe(true);
       expect(paneView(X)).toBeNull();
       expect(tile("issue").getAttribute("aria-pressed")).toBe("false");
+    });
+
+    it("a window hidden for lack of room: its tile opens it as the fallback modal in the same press", async () => {
+      await selectX();
+      await openWindow("tags");
+      await resize(0);
+      expect(win()).toBeNull();
+      expect(tile("tags").getAttribute("aria-pressed")).toBe("true");
+      tile("tags").click();
+      await settle();
+      await vi.waitFor(() => expect(document.querySelector(".base-modal-overlay.ws-modal")).not.toBeNull(), { timeout: 3000 });
+      expect(document.querySelector(".base-modal-overlay.ws-modal")!.textContent).toContain("Done");
+      expect(lastMount()).toEqual({ action: "tags", cwd: X });
+      expect(paneView(X)).toBeNull();
+      expect(tile("tags").getAttribute("aria-pressed")).toBe("false");
+      // The pane's instance was closed, not kept.
+      expect(fake.unmounts).toContainEqual({ action: "tags", cwd: X });
     });
 
     it("the room back leaves a fallback modal alone; once it closes, the pane's window comes back", async () => {
@@ -542,9 +584,9 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
     });
 
     it.each([
-      ["its tile", () => tile("tree").click()],
-      ["its ✕", () => container.querySelector<HTMLButtonElement>(".tp-stub .tp-close")!.click()],
-    ])("closing the tree over the form (%s) shows the form again", async (_how, closeTree) => {
+      ["its tile", () => tile("tree"), () => tile("tree")],
+      ["its ✕", () => container.querySelector<HTMLButtonElement>(".tp-stub .tp-close")!, () => tile("issue")],
+    ])("closing the tree over the form (%s) shows the form again", async (_how, control, focusAfter) => {
       await selectXWithIssues();
       await openIssue();
       tile("tree").click();
@@ -552,7 +594,8 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       await vi.waitFor(() => expect(container.querySelector(".tp-stub")).not.toBeNull(), { timeout: 5000 });
       expect(win()).toBeNull();
       const open = vi.spyOn(fake.form!, "open");
-      closeTree();
+      control().focus();
+      control().click();
       await settle();
       await vi.waitFor(() => expect(win("issue")?.querySelector(".issue-title") ?? null).not.toBeNull(), { timeout: 3000 });
       expect(paneView(X)).toBe("issue");
@@ -562,6 +605,59 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       expect(document.querySelector(".base-modal-overlay")).toBeNull();
       expect(open).not.toHaveBeenCalled();
       expect(cancelCalls()).toBe(0);
+      // The tile keeps the focus it had; from the pane's ✕ it goes to the issue tile (the form does not take it).
+      expect(document.activeElement).toBe(focusAfter());
+    });
+
+    it.each([
+      ["its tile", () => tile("stash"), () => tile("stash")],
+      ["its ✕", () => win("stash")!.querySelector<HTMLButtonElement>(".ws-rail-window__close")!, () => tile("issue")],
+      ["its own close (Done)", () => win("stash")!.querySelector<HTMLButtonElement>(".win-done")!, () => tile("issue")],
+    ])("closing a rail window over the form (%s) shows the form again", async (_how, control, focusAfter) => {
+      await selectXWithIssues();
+      await openIssue();
+      await openWindow("stash");
+      expect(paneView(X)).toBe("stash");
+      expect(win("issue")).toBeNull();
+      const open = vi.spyOn(fake.form!, "open");
+      control().focus();
+      control().click();
+      await settle();
+      await vi.waitFor(() => expect(win("issue")?.querySelector(".issue-title") ?? null).not.toBeNull(), { timeout: 3000 });
+      expect(paneView(X)).toBe("issue");
+      expect(win("stash")).toBeNull();
+      expect(tile("issue").getAttribute("aria-pressed")).toBe("true");
+      expect(tile("stash").getAttribute("aria-pressed")).toBe("false");
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(open).not.toHaveBeenCalled();
+      expect(cancelCalls()).toBe(0);
+      expect(document.activeElement).toBe(focusAfter());
+    });
+
+    it("✕ on a typed draft asks first; discarding it closes the form and the focus goes to the issue tile", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      fake.issueDirty = true;
+      const close = win("issue")!.querySelector<HTMLButtonElement>(".ws-rail-window__close")!;
+      close.focus();
+      close.click();
+      await settle();
+      const confirm = await vi.waitFor(
+        () => {
+          const el = document.querySelector<HTMLElement>("[role=alertdialog]");
+          expect(el).not.toBeNull();
+          return el!;
+        },
+        { timeout: 3000 },
+      );
+      expect(fake.form!.isOpen.value).toBe(true);
+      confirm.querySelector<HTMLButtonElement>(".bm-btn--danger")!.click();
+      await settle();
+      expect(fake.form!.isOpen.value).toBe(false);
+      expect(paneView(X)).toBeNull();
+      expect(win()).toBeNull();
+      expect(document.querySelector("[role=alertdialog]")).toBeNull();
+      expect(document.activeElement).toBe(tile("issue"));
     });
 
     it("no room: the form opens as a modal", async () => {
@@ -645,6 +741,105 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       key(paletteKey());
       await settle();
       await vi.waitFor(() => expect(document.querySelector(".palette-input")).not.toBeNull(), { timeout: 3000 });
+    });
+  });
+
+  describe("a hidden window is kept alive, a closed one is not", () => {
+    const createdFor = (cwd: string, open: boolean) => ({
+      cwd,
+      created: { path: X, branch: "task/fix", name: "fix", kind: "linked", base: {}, warnings: [{ path: "big.bin", reason: "too large" }], created_at: 0 },
+      decision: { choice: "skip" },
+      open,
+    });
+
+    it("a creation in flight finishes after a task switch: its event acts for its own task and window", async () => {
+      let release!: () => void;
+      fake.createGate = new Promise<void>((r) => (release = r));
+      fake.created = (cwd) => createdFor(cwd, false);
+      await selectX();
+      await openWindow("worktrees");
+      win("worktrees")!.querySelector<HTMLButtonElement>(".win-create")!.click();
+      useTasks().select("/r1");
+      await settle();
+      await openWindow("stash");
+      release();
+      await settle();
+      // What the shell does with a creation ran: the include warning is said.
+      await vi.waitFor(() => expect(container.querySelector(".ws-error")?.textContent ?? "").toContain("big.bin"), { timeout: 3000 });
+      expect(paneView(X)).toBe("worktrees");
+      expect(paneView("/r1")).toBe("stash");
+      expect(win("stash")).not.toBeNull();
+    });
+
+    it("a quick create in flight closes its own window, not the one on screen", async () => {
+      let release!: () => void;
+      fake.createGate = new Promise<void>((r) => (release = r));
+      fake.created = (cwd) => createdFor(cwd, true);
+      await selectX();
+      await openWindow("worktrees");
+      win("worktrees")!.querySelector<HTMLButtonElement>(".win-create")!.click();
+      useTasks().select("/r1");
+      await settle();
+      await openWindow("stash");
+      release();
+      await settle();
+      // The new task (X here) is selected, its manager closed; /r1's stash is still open.
+      await vi.waitFor(() => expect(useTasks().selected.value?.path).toBe(X), { timeout: 3000 });
+      expect(paneView(X)).toBeNull();
+      expect(paneView("/r1")).toBe("stash");
+      expect(fake.unmounts).toContainEqual({ action: "worktrees", cwd: X });
+      expect(fake.unmounts).not.toContainEqual({ action: "stash", cwd: "/r1" });
+    });
+
+    it("typed text survives a task switch and back", async () => {
+      await selectX();
+      await openWindow("stash");
+      win("stash")!.querySelector<HTMLInputElement>(".win-text")!.value = "wip: half done";
+      useTasks().select("/r1");
+      await settle();
+      expect(win()).toBeNull();
+      useTasks().select(X);
+      await settle();
+      await vi.waitFor(() => expect(win("stash")?.querySelector(".win-done") ?? null).not.toBeNull(), { timeout: 3000 });
+      expect(win("stash")!.querySelector<HTMLInputElement>(".win-text")!.value).toBe("wip: half done");
+    });
+
+    it.each([
+      ["its tile", () => tile("stash").click()],
+      ["its ✕", () => win("stash")!.querySelector<HTMLButtonElement>(".ws-rail-window__close")!.click()],
+      ["its own close", () => win("stash")!.querySelector<HTMLButtonElement>(".win-done")!.click()],
+    ])("closed (%s), then reopened: a fresh instance", async (_how, closeIt) => {
+      await selectX();
+      await openWindow("stash");
+      win("stash")!.querySelector<HTMLInputElement>(".win-text")!.value = "typed";
+      closeIt();
+      await settle();
+      expect(fake.unmounts).toEqual([{ action: "stash", cwd: X }]);
+      const before = fake.mounts.length;
+      await openWindow("stash");
+      expect(fake.mounts.length).toBe(before + 1);
+      expect(win("stash")!.querySelector<HTMLInputElement>(".win-text")!.value).toBe("");
+    });
+
+    it("a window that leaves to a task is dropped too", async () => {
+      await selectX();
+      await openWindow("worktrees");
+      win("worktrees")!.querySelector<HTMLButtonElement>(".win-leave")!.click();
+      await settle();
+      expect(fake.unmounts).toContainEqual({ action: "worktrees", cwd: X });
+    });
+
+    it("a removed task drops its kept windows", async () => {
+      await selectX();
+      await openWindow("stash");
+      useTasks().select("/r1");
+      await settle();
+      expect(fake.unmounts).toEqual([]);
+      world.listings["/r1"] = [world.listings["/r1"][0]];
+      world.registry = world.registry.filter((t) => t.path !== X);
+      await useTasks().refreshAll();
+      await settle();
+      await vi.waitFor(() => expect(fake.unmounts).toContainEqual({ action: "stash", cwd: X }), { timeout: 3000 });
     });
   });
 });
