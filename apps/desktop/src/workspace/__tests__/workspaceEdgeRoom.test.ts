@@ -27,7 +27,7 @@ const terminal = strip(readFileSync(resolve(WS, "workspaceTerminal.css"), "utf8"
 
 const integrationSteps = strip(readFileSync(resolve(WS, "integrationSteps.css"), "utf8"));
 
-const PANE_HEAD = "var(--space-3) var(--space-3) var(--space-3) var(--space-5)";
+export const PANE_HEAD = "var(--space-3) var(--space-3) var(--space-3) var(--space-5)";
 /** A token's px value, read where it is defined: main.css for `--space-*`, workspaceTheme.css for `--ws-frame-gap`. */
 const mainCss = strip(readFileSync(resolve(WS, "../assets/main.css"), "utf8"));
 const token = (name: string) => {
@@ -35,7 +35,7 @@ const token = (name: string) => {
   if (!m) throw new Error(`${name} not found`);
   return Number(m[1]);
 };
-const px = (v: string) => {
+export const px = (v: string) => {
   const m = /^var\((--[\w-]+)\)$/.exec(v);
   return m ? token(m[1]) : parseFloat(v);
 };
