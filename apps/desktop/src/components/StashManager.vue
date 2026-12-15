@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, inject } from "vue";
+import { ref, onActivated, onDeactivated, onMounted, watch, inject } from "vue";
 import {
   gitStashList,
   gitStash,
@@ -174,6 +174,13 @@ function formatDate(dateStr: string): string {
   });
 }
 
+// Kept alive in the workspace's pane (v4): shown again after being hidden, read the list again
+// (an agent may have changed it). Not on the first show: the mount reads it.
+let wasHidden = false;
+onDeactivated(() => (wasHidden = true));
+onActivated(() => {
+  if (wasHidden) void loadStashes();
+});
 onMounted(loadStashes);
 watch(() => props.cwd, loadStashes);
 </script>
