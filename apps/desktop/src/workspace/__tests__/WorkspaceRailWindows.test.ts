@@ -173,6 +173,18 @@ async function openWindow(k: string) {
   await vi.waitFor(() => expect(win(k)?.querySelector(".win-done") ?? null).not.toBeNull(), { timeout: 3000 });
 }
 
+const cancelCalls = () => fake.cancels.reduce((n, c) => n + c.mock.calls.length, 0);
+const issueOverlay = () => document.querySelector<HTMLElement>(".base-modal-overlay.ws-modal");
+async function openIssue() {
+  tile("issue").click();
+  await settle();
+  await vi.waitFor(() => expect(win("issue")?.querySelector(".base-modal-inline") ?? null).not.toBeNull(), { timeout: 3000 });
+}
+async function selectXWithIssues() {
+  await selectX();
+  await vi.waitFor(() => expect(tile("issue")).not.toBeNull(), { timeout: 3000 });
+}
+
 describe("WorkspaceShell — the rail's windows in the split pane", () => {
   it("a window tile opens the window in the pane, embedded, and presses the tile", async () => {
     await selectX();
@@ -339,6 +351,25 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       expect(lastMount()).toEqual({ action: "stash", cwd: X });
     });
 
+    it("the issue form: losing the room hides it (tile pressed); the tile then hands the draft to a modal", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      await resize(0);
+      expect(win()).toBeNull();
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(fake.form!.isOpen.value).toBe(true);
+      expect(paneView(X)).toBe("issue");
+      expect(tile("issue").getAttribute("aria-pressed")).toBe("true");
+      tile("issue").click();
+      await settle();
+      await vi.waitFor(() => expect(issueOverlay()).not.toBeNull(), { timeout: 3000 });
+      expect(issueOverlay()!.textContent).toContain("New issue");
+      expect(cancelCalls()).toBe(0);
+      expect(fake.form!.isOpen.value).toBe(true);
+      expect(paneView(X)).toBeNull();
+      expect(tile("issue").getAttribute("aria-pressed")).toBe("false");
+    });
+
     it("the room back leaves a fallback modal alone; once it closes, the pane's window comes back", async () => {
       await selectX();
       await openWindow("stash");
@@ -443,17 +474,6 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
   });
 
   describe("New issue in the pane", () => {
-    const cancelCalls = () => fake.cancels.reduce((n, c) => n + c.mock.calls.length, 0);
-    const issueOverlay = () => document.querySelector<HTMLElement>(".base-modal-overlay.ws-modal");
-    async function openIssue() {
-      tile("issue").click();
-      await settle();
-      await vi.waitFor(() => expect(win("issue")?.querySelector(".base-modal-inline") ?? null).not.toBeNull(), { timeout: 3000 });
-    }
-    async function selectXWithIssues() {
-      await selectX();
-      await vi.waitFor(() => expect(tile("issue")).not.toBeNull(), { timeout: 3000 });
-    }
 
     it("the issue tile opens the form in the pane", async () => {
       await selectXWithIssues();
@@ -556,6 +576,41 @@ describe("WorkspaceShell — the rail's windows in the split pane", () => {
       expect(issueOverlay()!.textContent).toContain("New issue");
       expect(fake.form!.isOpen.value).toBe(true);
       expect(win()).toBeNull();
+    });
+
+    it("another surface closing and reopening the form in one tick gets a modal, not the rail's pane", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      // What `makeRoom()` does for a commit, a diff selection or a report on a clean form.
+      fake.form!.close();
+      void fake.form!.open();
+      await settle();
+      await vi.waitFor(() => expect(issueOverlay()).not.toBeNull(), { timeout: 3000 });
+      expect(issueOverlay()!.parentElement).toBe(document.body);
+      expect(fake.form!.isOpen.value).toBe(true);
+      expect(paneView(X)).toBeNull();
+      expect(container.querySelector(".ws-rail-window")).toBeNull();
+    });
+
+    it("one form at a time: the form in one task's pane, the issue tile on another task does nothing", async () => {
+      await selectXWithIssues();
+      await openIssue();
+      useTasks().select("/r1");
+      await settle();
+      expect(win()).toBeNull();
+      const open = vi.spyOn(fake.form!, "open");
+      tile("issue").click();
+      await settle();
+      expect(open).not.toHaveBeenCalled();
+      expect(paneView("/r1")).toBeNull();
+      expect(win()).toBeNull();
+      expect(document.querySelector(".base-modal-overlay")).toBeNull();
+      expect(fake.form!.isOpen.value).toBe(true);
+      // Back on the first task: its pane still holds the form.
+      useTasks().select(X);
+      await settle();
+      await vi.waitFor(() => expect(win("issue")?.querySelector(".issue-title") ?? null).not.toBeNull(), { timeout: 3000 });
+      expect(tile("issue").getAttribute("aria-pressed")).toBe("true");
     });
 
     it("the issue form in the pane does not block the palette", async () => {

@@ -335,7 +335,7 @@ watch(titlesByPath, (_titles, beforeTitles) => {
   forgetTaskModesExcept(paths);
   forgetPaneViewsExcept(paths);
   // The task holding the issue form is gone: its draft shows as a modal.
-  if (issueHost.value !== null && !paths.includes(issueHost.value)) issueHost.value = null;
+  if (issueHostOf.value !== null && !paths.includes(issueHostOf.value.path)) issueHostOf.value = null;
   // Read before the render that unmounts FilesMode, which disposes the task's
   // file tabs (this watcher is "pre": it runs ahead of that render).
   for (const [path, title] of beforeTitles ?? []) {
@@ -685,6 +685,12 @@ const paneRepo = useTreePaneRepo();
 const prRepo = usePrPaneRepo();
 /** The task whose pane is open (any view), or null. */
 const panePath = computed(() => (selectedPath.value !== null && paneView(selectedPath.value) !== null ? selectedPath.value : null));
+/**
+ * The issue form opened from the rail: the task whose pane holds it and the
+ * open it made (`createIssue.openId`). Read through `issueHost`, which drops it
+ * once that form is closed or another took its place; null: a form is a modal.
+ */
+const issueHostOf = ref<{ path: string; openId: number } | null>(null);
 /** The open pane's view. */
 const paneViewShown = computed(() => (panePath.value === null ? null : paneView(panePath.value)));
 /** The task whose pane shows the Git Tree, or null. */
@@ -1403,11 +1409,18 @@ const createIssue = useCreateIssue({
     pushNotice({ text: tw("notice.issueCreated", issue.number), link: { label: tw("notice.open"), url: issue.url } }),
 });
 provide(CREATE_ISSUE_KEY, createIssue);
-/** The task whose pane holds the issue form opened from the rail; null: the form, when open, is a modal. */
-const issueHost = ref<string | null>(null);
-/** The selected task's pane shows the issue form. */
+/**
+ * The task whose pane holds the issue form opened from the rail; null: the
+ * form, when open, is a modal. Valid only for the open the rail made: a surface
+ * that closes and reopens the form in one tick (`makeRoom`) gets a modal.
+ */
+const issueHost = computed(() => {
+  const h = issueHostOf.value;
+  return h !== null && createIssue.isOpen.value && h.openId === createIssue.openId.value ? h.path : null;
+});
+/** The selected task's pane shows the issue form, on screen (with room). */
 const issueInPane = computed(
-  () => paneViewShown.value === "issue" && createIssue.isOpen.value && issueHost.value !== null && issueHost.value === panePath.value,
+  () => paneViewShown.value === "issue" && issueHost.value !== null && issueHost.value === shownPanePath.value,
 );
 const paneIssue = ref<{ cancel(): Promise<void> } | null>(null);
 
@@ -1419,32 +1432,35 @@ function openIssueFromRail(path: string): void {
     // a form open elsewhere (another task's pane, a modal) is left as it is.
     if (issueHost.value !== path) return;
     if (room) setPaneView(path, "issue");
-    else issueHost.value = null; // no room: the draft as a modal
+    else issueHostOf.value = null; // no room: the draft as a modal
     return;
   }
   if (!createIssue.available.value) return;
   if (!room) return void createIssue.open(); // no room: the modal, as before
-  issueHost.value = path;
   setPaneView(path, "issue");
   void createIssue.open();
+  // `open()` set its id before its first await: the host is tied to this open.
+  issueHostOf.value = { path, openId: createIssue.openId.value };
 }
 /** ✕ or the tile: the form's own Cancel (asks before dropping a draft); its close clears the view. */
 function closeIssueView(path: string): void {
-  if (issueInPane.value && paneIssue.value) return void paneIssue.value.cancel();
+  if (issueInPane.value) {
+    if (paneIssue.value) return void paneIssue.value.cancel();
+    // Its chunk is still loading: nothing can have been typed, the form just closes.
+    return createIssue.close();
+  }
   // Open for the task but not on screen (no room): the draft moves to the modal, nothing is lost.
-  if (issueHost.value === path) issueHost.value = null;
+  if (issueHost.value === path) issueHostOf.value = null;
   void closeView(path, "issue");
 }
-// The form closed (Cancel, created): its view goes, and the focus goes back to the tile if it was in the pane.
-watch(
-  () => createIssue.isOpen.value,
-  (open) => {
-    if (open || issueHost.value === null) return;
-    const path = issueHost.value;
-    issueHost.value = null;
-    void closeView(path, "issue");
-  },
-);
+// The rail's form closed (Cancel, created) or another took its place: its view
+// goes, and the focus goes back to the tile if it was in the pane.
+watch(issueHost, (path) => {
+  const h = issueHostOf.value;
+  if (path !== null || h === null) return;
+  issueHostOf.value = null;
+  void closeView(h.path, "issue");
+});
 // Asked again only when the repository or the worktree's readability changes:
 // switching between two tasks of one repository keeps the answer (no flicker).
 watch(
