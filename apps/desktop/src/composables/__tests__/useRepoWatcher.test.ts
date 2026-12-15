@@ -46,13 +46,16 @@ describe("useRepoWatcher", () => {
 
   it("restarting ends when the start fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    startMock.mockRejectedValueOnce(new Error("no watcher"));
-    const w = useRepoWatcher();
-    w.setFolderPath("/a");
-    expect(w.restarting.value).toBe(true);
-    await vi.waitFor(() => expect(w.restarting.value).toBe(false));
-    expect(w.healthy.value).toBe(false);
-    warn.mockRestore();
+    try {
+      startMock.mockRejectedValueOnce(new Error("no watcher"));
+      const w = useRepoWatcher();
+      w.setFolderPath("/a");
+      expect(w.restarting.value).toBe(true);
+      await vi.waitFor(() => expect(w.restarting.value).toBe(false));
+      expect(w.healthy.value).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("restarting ends after the deadline when the start never settles, for the current folder only", async () => {

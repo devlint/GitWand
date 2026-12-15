@@ -12,7 +12,9 @@ import { watchRepoStart, watchRepoStop, type RepoChangeEvent } from "../utils/ba
 /**
  * A start that neither resolves nor fails must not hold `restarting` (and the
  * catch-up read owed to its end) for ever: a few seconds is longer than a
- * healthy start, shorter than a user notices a stale view.
+ * healthy start, shorter than a user notices a stale view. If the deadline has
+ * already cleared `restarting` and the hung start later succeeds, no catch-up
+ * runs then: writes in between are seen on the next event or window focus.
  */
 export const RESTART_DEADLINE_MS = 5000;
 
