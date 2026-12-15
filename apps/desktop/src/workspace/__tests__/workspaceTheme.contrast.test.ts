@@ -14,15 +14,20 @@ const css = strip(readFileSync(resolve(__dirname, "../workspaceTheme.css"), "utf
 const DARK = [".ws-root", ".ws-modal"];
 const LIGHT = ['[data-theme="light"] .ws-root', '[data-theme="light"] .ws-modal'];
 
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Every rule of `source` as [selector list, body]. */
+const rules = (source: string): Array<[string[], string]> =>
+  [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [splitSelectorList(m[1].trim().replace(/\s+/g, " ")), m[2]]);
+
+/** The bodies of the rules whose selector list is exactly `list`, in order. */
+const rulesWithList = (source: string, list: string[]) => rules(source).filter(([l]) => sameList(l, list)).map(([, body]) => body);
+
 /** The `--ws-*: value;` declarations of the rule whose selector list is exactly `selector` (in order). */
 function blockVars(source: string, selector: string[]): Record<string, string> {
   const out: Record<string, string> = {};
-  const rule = /([^{}]+)\{([^{}]*)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = rule.exec(source))) {
-    const list = splitSelectorList(m[1].trim().replace(/\s+/g, " "));
-    if (list.length !== selector.length || list.some((x, i) => x !== selector[i])) continue;
-    for (const d of m[2].matchAll(/(--ws-[\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim();
+  for (const body of rulesWithList(source, selector)) {
+    for (const d of body.matchAll(/(--ws-[\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim();
   }
   return out;
 }
@@ -538,25 +543,19 @@ describe("workspaceTheme.css contrast", () => {
   });
 
   it("the variables reach a teleported dialog", () => {
-    const declaring = (list: string[]) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => {
-      if (!/--ws-panel\s*:/.test(m[2])) return false;
-      const l = splitSelectorList(m[1].trim().replace(/\s+/g, " "));
-      return l.length === list.length && l.every((x, i) => x === list[i]);
-    });
+    const declaring = (list: string[]) => rulesWithList(css, list).filter((body) => /--ws-panel\s*:/.test(body));
     expect(declaring(DARK)).toHaveLength(1);
     expect(declaring(LIGHT)).toHaveLength(1);
-    const others = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => {
-      const l = splitSelectorList(m[1].trim().replace(/\s+/g, " "));
-      const isBlock = [DARK, LIGHT].some((b) => l.length === b.length && l.every((x, i) => x === b[i]));
-      return !isBlock && /(^|[;\s])--ws-[\w-]+\s*:/.test(m[2]);
-    }).map((m) => m[1].trim());
+    const others = rules(css)
+      .filter(([l, body]) => !sameList(l, DARK) && !sameList(l, LIGHT) && /(^|[;\s])--ws-[\w-]+\s*:/.test(body))
+      .map(([l]) => l.join(", "));
     expect(others).toEqual([]);
   });
 
   // Slice 7b: the frame of a dialog (title, subtitle, close, title icon tile, toolbar strip).
   const SLICE7B: Array<[fg: string, bg: string, min: number, under?: string]> = [
-    ["--ws-text", "--ws-panel", TEXT], ["--ws-text-muted", "--ws-panel", TEXT],     // title, subtitle
-    ["--ws-text-muted", "--ws-panel", GRAPHIC], ["--ws-text", "--ws-hover", GRAPHIC, "--ws-panel"], // close, close hover
+    ["--ws-text", "--ws-panel", TEXT], ["--ws-text-muted", "--ws-panel", TEXT],     // title, subtitle (the muted row also covers the close icon, >= 3:1)
+    ["--ws-text", "--ws-hover", GRAPHIC, "--ws-panel"], // close, close hover
     ["--ws-empty-icon", "--ws-accent-soft", GRAPHIC, "--ws-panel"],                // title icon tile
     ["--ws-text", "--ws-inset", TEXT], ["--ws-text-muted", "--ws-inset", TEXT],     // toolbar strip
   ];
