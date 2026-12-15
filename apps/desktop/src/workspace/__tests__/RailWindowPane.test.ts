@@ -140,8 +140,8 @@ describe("RailWindowPane source", () => {
       '.ws-rail-window[data-window="worktrees"] :deep(.wt-item-actions)',
       '.ws-rail-window[data-window="release-notes"] :deep(.rn-refs)',
     ]);
-    for (const s of ["sm-composer)", "wt-quick-form-inner)", "wt-item)", "rn-refs)"]) {
-      expect(ruleBodies(css, scoped.find((x) => x.endsWith(s))!)).toMatch(/flex-wrap:\s*wrap/);
+    for (const [w, c] of [["stash", "sm-composer"], ["worktrees", "wt-quick-form-inner"], ["worktrees", "wt-item"], ["release-notes", "rn-refs"]]) {
+      expect(ruleBodies(css, `.ws-rail-window[data-window="${w}"] :deep(.${c})`)).toMatch(/flex-wrap:\s*wrap/);
     }
   });
 });

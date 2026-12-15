@@ -110,7 +110,8 @@ provide(MODAL_SCOPE_KEY, "embedded");
   flex-wrap: wrap;
 }
 .ws-rail-window[data-window="stash"] :deep(.sm-composer-input) {
-  flex: 1 1 100%;
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 .ws-rail-window[data-window="worktrees"] :deep(.wt-quick-form-inner) {
   flex-wrap: wrap;
