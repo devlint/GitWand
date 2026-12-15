@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ref, nextTick, shallowRef } from "vue";
 import { useGatedWatcher } from "../useGatedWatcher";
-import { FAILED_RETRY_MS, predictionKey, useIntegrationState, type IntegrationReaders, type IntegrationSnapshot } from "../useIntegrationState";
+import { FAILED_RETRY_MS, predictionKey, readIntegration, useIntegrationState, type IntegrationReaders, type IntegrationSnapshot } from "../useIntegrationState";
 import { WATCH_DEBOUNCE_MS, type TreeWatcher } from "../../composables/useLazyRepoTree";
 import type { RepoChangeKind } from "../../composables/useRepoWatcher";
 import type { GitStatus, RepoOperationState } from "../../utils/backend";
@@ -325,4 +325,52 @@ describe("predictionKey", () => {
     ["own target", snap({ ownTarget: true })],
     ["merge", snap({ repoState: { ...CLEAN, state: "merge" } })],
   ])("is null for %s", (_n, s) => expect(predictionKey(s)).toBeNull());
+});
+
+describe("readIntegration ordering", () => {
+  const target = { ref: "main", source: "default" } as const;
+  function gated(over: Record<string, RefStanding> = {}) {
+    const log: string[] = [];
+    const pending = new Map<string, ReturnType<typeof deferred<RefStanding>>>();
+    const readers: IntegrationReaders = {
+      standing: vi.fn((_cwd: string, ref: string) => {
+        log.push(ref);
+        const d = deferred<RefStanding>();
+        pending.set(ref, d);
+        if (over[ref]) d.resolve(over[ref]);
+        return d.promise;
+      }),
+      repoState: async () => CLEAN,
+      status: async () => ({ ...STATUS, branch: "feature" }),
+    };
+    return { log, pending, readers };
+  }
+
+  it("the branch's standing starts with the target's", async () => {
+    const { log, pending, readers } = gated();
+    const p = readIntegration("/repo", target, readers);
+    await vi.waitFor(() => expect(log).toContain("main"));
+    await Promise.resolve();
+    expect(log).toEqual(expect.arrayContaining(["main", "feature"]));
+    pending.get("main")!.resolve(standing({ oid: "M1" }));
+    pending.get("feature")!.resolve(standing({ upstream: "origin/feature" }));
+    const s = await p;
+    expect(s.standing?.oid).toBe("M1");
+    expect(s.ownTarget).toBe(false);
+    expect(s.target).toEqual(target);
+  });
+
+  it("a failing branch read leaves no upstream", async () => {
+    const readers: IntegrationReaders = {
+      standing: async (_cwd, ref) => {
+        if (ref === "feature") throw new Error("unborn");
+        return standing({ oid: "M1" });
+      },
+      repoState: async () => CLEAN,
+      status: async () => ({ ...STATUS, branch: "feature" }),
+    };
+    const s = await readIntegration("/repo", target, readers);
+    expect(s.ownTarget).toBe(false);
+    expect(s.standing?.oid).toBe("M1");
+  });
 });
