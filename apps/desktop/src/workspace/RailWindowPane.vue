@@ -104,4 +104,33 @@ provide(MODAL_SCOPE_KEY, "embedded");
   background: var(--ws-panel);
   border-top: 1px solid var(--ws-line);
 }
+/* Measured at a 360 px pane (slice 7b, Task 12): four windows had rows
+   built for their fixed v3 width. They wrap here rather than scroll sideways. */
+.ws-rail-window[data-window="stash"] :deep(.sm-composer) {
+  flex-wrap: wrap;
+}
+.ws-rail-window[data-window="stash"] :deep(.sm-composer-input) {
+  flex: 1 1 100%;
+}
+.ws-rail-window[data-window="worktrees"] :deep(.wt-quick-form-inner) {
+  flex-wrap: wrap;
+}
+.ws-rail-window[data-window="worktrees"] :deep(.wt-quick-input) {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.ws-rail-window[data-window="worktrees"] :deep(.wt-item) {
+  flex-wrap: wrap;
+}
+.ws-rail-window[data-window="worktrees"] :deep(.wt-item-info) {
+  flex: 1 1 12rem;
+}
+.ws-rail-window[data-window="worktrees"] :deep(.wt-item-actions) {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.ws-rail-window[data-window="release-notes"] :deep(.rn-refs) {
+  flex-wrap: wrap;
+}
 </style>

@@ -125,4 +125,23 @@ describe("RailWindowPane source", () => {
     expect(css).not.toMatch(/--color-/);
     expect(css).not.toMatch(/pill|999/);
   });
+  it("min-widths are exactly the measured ones: none; the narrow rows wrap instead", () => {
+    // Measured live at a 360 px pane (Task 12). No window needed a min-width:
+    // the crushed rows wrap, so nothing scrolls sideways.
+    for (const m of css.matchAll(/min-width\s*:\s*([^;]+)/g)) expect(m[1].trim()).toBe("0");
+    const scoped = sels.filter((s) => s.includes("[data-window="));
+    expect(scoped).toEqual([
+      '.ws-rail-window[data-window="stash"] :deep(.sm-composer)',
+      '.ws-rail-window[data-window="stash"] :deep(.sm-composer-input)',
+      '.ws-rail-window[data-window="worktrees"] :deep(.wt-quick-form-inner)',
+      '.ws-rail-window[data-window="worktrees"] :deep(.wt-quick-input)',
+      '.ws-rail-window[data-window="worktrees"] :deep(.wt-item)',
+      '.ws-rail-window[data-window="worktrees"] :deep(.wt-item-info)',
+      '.ws-rail-window[data-window="worktrees"] :deep(.wt-item-actions)',
+      '.ws-rail-window[data-window="release-notes"] :deep(.rn-refs)',
+    ]);
+    for (const s of ["sm-composer)", "wt-quick-form-inner)", "wt-item)", "rn-refs)"]) {
+      expect(ruleBodies(css, scoped.find((x) => x.endsWith(s))!)).toMatch(/flex-wrap:\s*wrap/);
+    }
+  });
 });
