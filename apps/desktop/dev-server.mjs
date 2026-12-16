@@ -5562,11 +5562,16 @@ async function handleRequest(req, res) {
         const untracked = [];
         const conflicted = [];
 
+        // `# branch.ab` comes only with an upstream that resolves: without it, the
+        // configured upstream is gone (deleted on the remote, pruned) and counts as
+        // none, as in Rust's git_status (libgit2 `upstream()` fails).
+        let sawAb = false;
         const lines = stdout.split("\n");
         for (const line of lines) {
           if (line.startsWith("# branch.head ")) {
             branch = line.substring("# branch.head ".length).trim();
           } else if (line.startsWith("# branch.ab ")) {
+            sawAb = true;
             const parts = line.split(/\s+/);
             if (parts.length >= 4) {
               ahead = parseInt(parts[2].substring(1)) || 0;
@@ -5636,6 +5641,8 @@ async function handleRequest(req, res) {
             if (path) untracked.push(path);
           }
         }
+
+        if (!sawAb) remote = null;
 
         // If upstream exists but ahead/behind are 0, try rev-list as fallback
         if (remote && ahead === 0 && behind === 0) {

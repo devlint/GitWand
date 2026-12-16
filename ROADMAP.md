@@ -358,6 +358,7 @@ _A new working environment, not a rearranged one: GitWand supervises and control
     - A hovered chip and a focused button can show their two tooltips on top of each other (the app-wide tooltip directive).
     - Screen readers: the refusal reason is attached as a description at focus time; check its announcement once in the packaged app.
     - Nothing confirms a successful Pull or Push besides the counts changing.
+    - Fixed 2026-12-16 (branch `v4-gone-upstream`, found in QA): an upstream deleted on the remote read "up to date" in `dev:web` and on Rust's CLI status path, because both kept the configured upstream and read 0/0; libgit2 (the shipped path) already reported no upstream. Both now drop an upstream with no `# branch.ab` line; Rust test and parity case added. The chip then reads "Not pushed" with Push, as in the packaged app; a distinct "deleted on the remote" state (Integration already knows it through `branchPublished`) would be more exact, and Push recreates the branch.
     - An untracked branch (a same-named remote branch, no upstream) that is behind shows ↓n with no Pull from Session (ruled: no Pull without an upstream); offer to set the upstream, or point to where to pull.
 
 **The environment**

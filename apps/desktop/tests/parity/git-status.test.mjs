@@ -10,6 +10,7 @@
  * Portée :
  *  - fixture clean  → section `branch` + arbre vide partout
  *  - fixture dirty  → staged + unstaged + untracked non-triviaux
+ *  - upstream supprimé sur le remote → pas d'upstream, pas de branche distante
  *
  * Les deux backends sont interrogés sur le *même* repo temporaire déterministe.
  * On s'attend à une égalité structurelle après normalisation (camelCase).
@@ -18,7 +19,7 @@
 import { describe, it, beforeAll, afterAll, expect } from "vitest";
 import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
-import { fixtureClean, fixtureDirty } from "./fixtures.mjs";
+import { fixtureClean, fixtureDirty, fixtureGoneUpstream } from "./fixtures.mjs";
 
 describe("parity: git-status", () => {
   /** @type {Awaited<ReturnType<typeof startDevServer>>} */
@@ -56,6 +57,20 @@ describe("parity: git-status", () => {
       expect(side.untracked).toContain("newdir/e.txt");
       expect(side.untracked).toContain("newdir/sub/f.txt");
       expect(side.untracked).not.toContain("newdir/");
+    }
+  });
+
+  it("upstream supprimé → pas d'upstream, pas de branche distante", async () => {
+    const cwd = fixtureGoneUpstream();
+    const { rust, node } = await assertParity(dev, {
+      command: "git-status",
+      args: { cwd },
+      httpPath: `/api/git-status?cwd=${encodeURIComponent(cwd)}`,
+    });
+    // Sinon la puce remote du workspace lit 0/0 comme « à jour ».
+    for (const side of [rust, node]) {
+      expect(side.remote).toBeNull();
+      expect(side.remoteBranchExists).toBe(false);
     }
   });
 });

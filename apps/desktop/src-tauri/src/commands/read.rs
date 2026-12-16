@@ -416,6 +416,10 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
     let mut untracked: Vec<String> = Vec::new();
     let mut conflicted: Vec<String> = Vec::new();
 
+    // `# branch.ab` comes only with an upstream that resolves: without it, the
+    // configured upstream is gone (deleted on the remote, pruned) and counts as
+    // none, as libgit2's `upstream()` does in `git_status_libgit2`.
+    let mut saw_ab = false;
     for line in stdout.lines() {
         if line.starts_with("# branch.head ") {
             branch = line
@@ -423,6 +427,7 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
                 .unwrap_or("unknown")
                 .to_string();
         } else if line.starts_with("# branch.ab ") {
+            saw_ab = true;
             let parts: Vec<&str> = line.split_whitespace().collect();
             if parts.len() >= 4 {
                 ahead = parts[2]
@@ -564,6 +569,10 @@ pub(crate) fn git_status_cli(cwd: String, pathspec: Option<String>) -> Result<Gi
                 untracked.push(path);
             }
         }
+    }
+
+    if !saw_ab {
+        remote = None;
     }
 
     // If upstream exists but ahead/behind are 0, try rev-list as fallback
@@ -4140,6 +4149,39 @@ mod pathspec_tests {
             "unscoped status should show all changes: {:?}",
             all_paths
         );
+    }
+
+    // ── Upstream deleted on the remote ─────────────────────────
+    //
+    // `branch.<b>.remote/merge` still set, `refs/remotes/<remote>/<b>` gone
+    // (the remote branch was deleted, then fetched with prune). Porcelain v2
+    // prints `# branch.upstream` but no `# branch.ab`; libgit2's `upstream()`
+    // fails. Both paths must say "no upstream, no remote branch", or the CLI
+    // path reads 0/0 as "up to date with the remote".
+
+    #[test]
+    fn git_status_treats_a_gone_upstream_as_none() {
+        let repo = TempRepo::new();
+        repo.write("root.txt", "root");
+        repo.commit_all("root");
+        repo.git(&["remote", "add", "origin", "https://example.invalid/r.git"]);
+        repo.git(&["config", "branch.main.remote", "origin"]);
+        repo.git(&["config", "branch.main.merge", "refs/heads/main"]);
+
+        for (name, s) in [
+            (
+                "CLI",
+                git_status_cli(repo.cwd(), None).expect("git_status_cli failed"),
+            ),
+            (
+                "libgit2",
+                git_status_libgit2(&repo.cwd()).expect("git_status_libgit2 failed"),
+            ),
+        ] {
+            assert_eq!(s.remote, None, "{name}: a gone upstream is no upstream");
+            assert!(!s.remote_branch_exists, "{name}: no remote branch");
+            assert_eq!((s.ahead, s.behind), (0, 0), "{name}: no counts");
+        }
     }
 
     // ── Untracked directories (issue #181) ────────────────────

@@ -93,6 +93,20 @@ export function fixtureClean() {
 }
 
 /**
+ * Fixture « upstream supprimé » : `main` suit `origin/main` (config), mais la
+ * ref distante n'existe pas (branche supprimée sur le remote puis prunée).
+ * Aucun accès réseau : rien n'est fetché.
+ */
+export function fixtureGoneUpstream() {
+  const cwd = mkTempRepo("gw-gone-upstream-");
+  commitFile(cwd, "README.md", "# Parity Fixture\n", "initial commit", 0);
+  execFileSync("git", ["-C", cwd, "remote", "add", "origin", "https://example.invalid/r.git"]);
+  execFileSync("git", ["-C", cwd, "config", "branch.main.remote", "origin"]);
+  execFileSync("git", ["-C", cwd, "config", "branch.main.merge", "refs/heads/main"]);
+  return cwd;
+}
+
+/**
  * Fixture « remote Cursor Origin » : un commit, plus un remote `origin`
  * pointant sur le host git d'Origin (`origin.cursor.com`).
  *
