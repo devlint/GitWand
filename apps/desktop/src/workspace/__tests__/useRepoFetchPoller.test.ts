@@ -406,4 +406,50 @@ describe("repoFetch with real repositories", () => {
     expect(f.calls).toHaveLength(3);
     p.stop();
   });
+
+  it("a queued call: whenRepoIdle waits for it too; held when its turn comes, it is skipped", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let releaseUp!: () => void;
+    const gateUp = new Promise<void>((r) => (releaseUp = r));
+    const log: string[] = [];
+    const fn = async (_repo: string, remote?: string): Promise<GitPushPullResult> => {
+      log.push(`fetch ${remote}`);
+      await (remote === "origin" ? gate : gateUp);
+      return OK;
+    };
+    void repoFetch("/a", fn, { readRemotes, online }, ["origin"]);
+    const queued = repoFetch("/a", fn, { readRemotes, online }, ["upstream"]);
+    let idle = false;
+    void whenRepoIdle("/a").then(() => (idle = true));
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    // The first fetch is over, the queued one runs: not idle yet.
+    expect(log).toEqual(["fetch origin", "fetch upstream"]);
+    expect(idle).toBe(false);
+    releaseUp();
+    await queued;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual(["fetch origin", "fetch upstream"]);
+    expect(idle).toBe(true);
+
+    // Same again, but a pull holds the repository before the queued call's turn: skipped.
+    let release2!: () => void;
+    const gate2 = new Promise<void>((r) => (release2 = r));
+    log.length = 0;
+    void repoFetch("/a", async (_r, remote) => {
+      log.push(`fetch ${remote}`);
+      await gate2;
+      return OK;
+    }, { readRemotes, online }, ["origin"]);
+    const skipped = repoFetch("/a", async (_r, remote) => {
+      log.push(`fetch ${remote}`);
+      return OK;
+    }, { readRemotes, online }, ["upstream"]);
+    const hold = holdRepoTicks("/a");
+    release2();
+    await skipped;
+    expect(log).toEqual(["fetch origin"]);
+    hold();
+  });
 });

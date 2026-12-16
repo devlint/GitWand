@@ -26,6 +26,8 @@ interface RepoEntry {
   inflightRemotes: readonly string[] | null;
   /** Pull / push actions running in one of the repository's worktrees: the ticks skip meanwhile. */
   holds: number;
+  /** Calls waiting for the fetch in flight to end before they run theirs: `whenRepoIdle` waits for them too. */
+  queued: Set<Promise<void>>;
   lastAttempt: number | null;
   remoteChecked: boolean;
   /** Bumped when the repo is shown again, so a run in flight re-reads the remotes. */
@@ -42,6 +44,7 @@ function entry(repo: string): RepoEntry {
       inflight: null,
       inflightRemotes: null,
       holds: 0,
+      queued: new Set(),
       lastAttempt: null,
       remoteChecked: false,
       gen: 0,
@@ -85,7 +88,14 @@ export function repoFetch(
   const e = entry(repo);
   if (e.inflight) {
     if (covers(e.inflightRemotes, remotes)) return e.inflight;
-    return e.inflight.then(() => repoFetch(repo, fetch, deps, remotes));
+    // Queued, and published (`queued`) so `whenRepoIdle` also waits for it. When its turn
+    // comes with a pull or push holding the repository, it is skipped: the next tick, or the
+    // re-read after the action, catches up. Never a fetch beside the action's own.
+    const queued: Promise<void> = e.inflight
+      .then(() => (e.holds > 0 ? undefined : repoFetch(repo, fetch, deps, remotes)))
+      .finally(() => e.queued.delete(queued));
+    e.queued.add(queued);
+    return queued;
   }
   const now = deps.now ?? Date.now;
   const run = async () => {
@@ -138,10 +148,14 @@ export function repoFetch(
 
 /** Resolves once no fetch runs for `repo`. */
 export async function whenRepoIdle(repo: string): Promise<void> {
-  let p = entries.get(repo)?.inflight;
+  const next = () => {
+    const e = entries.get(repo);
+    return e?.inflight ?? e?.queued.values().next().value ?? null;
+  };
+  let p = next();
   while (p) {
     await p;
-    p = entries.get(repo)?.inflight;
+    p = next();
   }
 }
 
@@ -253,8 +267,10 @@ export function useRepoFetchPoller(opts: {
     schedule(last === null ? 0 : Math.max(0, FETCH_INTERVAL_MS - (now() - last)));
   });
 
-  // The remotes to fetch became known, or changed (another task of the same repository, a
-  // target on another remote): fetch now. Same repository, same set: nothing.
+  // The remotes to fetch became known, or changed (a target on another remote): fetch now.
+  // A switch to another task always goes through null (its facts are not read yet), so it
+  // fetches again even within the same repository and with the same set: on purpose, the
+  // other task may track another remote. Only an unchanged set for the same task does nothing.
   watch(
     () => {
       const r = remotesNow();
