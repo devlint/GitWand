@@ -3,11 +3,11 @@
 
 import type { GitStatus, RepoOperationState } from "../utils/backend";
 import { canPush, pushStanding } from "./pushStanding";
-import { updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
+import { isDetached, updateRefusal, type AgentState, type Refusal } from "./integrationRefusal";
 import type { TargetStanding } from "./taskAhead";
 
 export type RemoteChip =
-  | { kind: "unknown"; reason: "no-fetch-yet" | "offline" | "no-remote" | "failed"; lastOk: number | null }
+  | { kind: "unknown"; reason: "no-fetch-yet" | "offline" | "no-remote" | "failed" | "no-branch"; lastOk: number | null }
   | { kind: "unpublished" }
   | { kind: "up-to-date"; stale: boolean; lastOk: number }
   | { kind: "counts"; ahead: number; behind: number; stale: boolean; lastOk: number };
@@ -21,11 +21,22 @@ export interface FetchMeta {
 }
 
 /**
- * The remote chip. Without a remote and a branch published nowhere it is unknown (nowhere to
- * push), never "unpublished". Before a first successful fetch the counts are not trusted. After
- * one, a later failed fetch keeps the counts and marks them stale.
+ * No branch to compare: a detached HEAD (a rebase in progress detaches it), or a git operation
+ * in progress (`state` other than clean). The status then carries no upstream, which would
+ * read as "unpublished": the chip is unknown instead, and neither Pull nor Push is offered.
  */
-export function remoteChip(status: GitStatus | null, meta: FetchMeta): RemoteChip {
+export function noBranch(status: GitStatus, state?: RepoOperationState["state"] | null): boolean {
+  return isDetached(status.branch) || (state != null && state !== "clean");
+}
+
+/**
+ * The remote chip. Without a remote and a branch published nowhere it is unknown (nowhere to
+ * push), never "unpublished"; with no branch to compare (`noBranch`), unknown too. Before a
+ * first successful fetch the counts are not trusted. After one, a later failed fetch keeps the
+ * counts and marks them stale.
+ */
+export function remoteChip(status: GitStatus | null, meta: FetchMeta, state?: RepoOperationState["state"] | null): RemoteChip {
+  if (status && noBranch(status, state)) return { kind: "unknown", reason: "no-branch", lastOk: meta.lastOk };
   if (
     status &&
     !meta.hasRemote &&
@@ -88,18 +99,18 @@ export function targetChip(
 
 export type PullOffer = { kind: "ff" } | { kind: "rebase" } | null;
 
-/** Pull is offered against the upstream only: fast-forward when behind, rebase when diverged. */
-export function pullOffer(status: GitStatus | null): PullOffer {
-  if (!status) return null;
+/** Pull is offered against the upstream only: fast-forward when behind, rebase when diverged. None without a branch (`noBranch`). */
+export function pullOffer(status: GitStatus | null, state?: RepoOperationState["state"] | null): PullOffer {
+  if (!status || noBranch(status, state)) return null;
   const p = pushStanding(status);
   if (p.kind === "behind") return { kind: "ff" };
   if (p.kind === "diverged") return { kind: "rebase" };
   return null;
 }
 
-/** The rule `IntegrationPublish` uses for its Push button. */
-export function pushOffered(status: GitStatus | null): boolean {
-  return status ? canPush(pushStanding(status)) : false;
+/** The rule `IntegrationPublish` uses for its Push button; none without a branch (`noBranch`). */
+export function pushOffered(status: GitStatus | null, state?: RepoOperationState["state"] | null): boolean {
+  return status && !noBranch(status, state) ? canPush(pushStanding(status)) : false;
 }
 
 /**

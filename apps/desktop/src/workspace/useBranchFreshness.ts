@@ -20,7 +20,7 @@ import { gitAheadBehind, type RefStanding } from "../utils/backend-integration";
 import type { TaskTarget } from "../utils/backend-task-changes";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
-import { pullOffer, pullRefusal, pushOffered, remoteChip, targetChip, type PullOffer, type RemoteChip } from "./branchFreshness";
+import { pullOffer, pullRefusal, pushOffered, remoteChip, targetChip, type FetchMeta, type PullOffer, type RemoteChip } from "./branchFreshness";
 import {
   isDetached,
   isDirty,
@@ -33,7 +33,7 @@ import {
 import { readTargetStanding, type TargetStanding } from "./taskAhead";
 import { backendIntegrationActionDeps, createIntegrationActions, type ActionOutcome } from "./useIntegrationActions";
 import { STOPPED_KEYS } from "./useIntegrationFlow";
-import { useRepoFetchPoller, whenRepoIdle } from "./useRepoFetchPoller";
+import { holdRepoTicks, useRepoFetchPoller, whenRepoIdle } from "./useRepoFetchPoller";
 
 export interface FreshnessReaders {
   status(cwd: string): Promise<GitStatus>;
@@ -124,11 +124,13 @@ const NO_FACTS: Facts = { status: null, repoState: null, standing: null };
 
 /**
  * Pull's offer and refusal from one task's facts. Fails closed: without a status or a
- * repository state (a read failed), nothing is offered.
+ * repository state (a read failed), nothing is offered; nor while the remote chip is unknown
+ * (before the first fetch, offline, no branch): a Pull beside "…" would claim a known count.
  */
-function pullFor(f: Facts, agent: AgentState, anyway: boolean): { offer: PullOffer; refusal: Refusal | null } {
+function pullFor(f: Facts, meta: FetchMeta, agent: AgentState, anyway: boolean): { offer: PullOffer; refusal: Refusal | null } {
   if (!f.status || !f.repoState) return { offer: null, refusal: null };
-  const offer = pullOffer(f.status);
+  if (remoteChip(f.status, meta, f.repoState.state).kind === "unknown") return { offer: null, refusal: null };
+  const offer = pullOffer(f.status, f.repoState.state);
   const refusal = pullRefusal({
     offer,
     agent,
@@ -143,7 +145,7 @@ function pullFor(f: Facts, agent: AgentState, anyway: boolean): { offer: PullOff
 /** Push's offer and refusal (Integration's `pushRefusal`); fails closed as `pullFor`. */
 function pushFor(f: Facts, agent: AgentState, anyway: boolean): { offered: boolean; refusal: Refusal | null } {
   if (!f.status || !f.repoState) return { offered: false, refusal: null };
-  const offered = pushOffered(f.status);
+  const offered = pushOffered(f.status, f.repoState.state);
   const refusal = offered
     ? pushRefusal({ state: f.repoState.state, detached: isDetached(f.status.branch), agent, anyway })
     : null;
@@ -171,9 +173,10 @@ export function useBranchFreshness(opts: {
 }) {
   const readers = opts.readers ?? backendFreshnessReaders();
   const repo = computed(() => opts.task.value?.repo ?? null);
-  const { fetchNow, meta } = useRepoFetchPoller({ ...opts.poller, repo });
 
   const facts = shallowRef<Facts>(NO_FACTS);
+  /** A read of the shown task's facts has landed (even a failed one): the remotes to fetch are known. */
+  const factsRead = shallowRef(false);
   const remotes = shallowRef<string[] | undefined>(undefined);
   /** Remote names per repository, read once per shown task. */
   const remoteCache = new Map<string, Promise<string[] | undefined>>();
@@ -181,6 +184,31 @@ export function useBranchFreshness(opts: {
    *  at once: a ref-lock race between them shows as an ordinary failure line. */
   const running = shallowRef<ReadonlyMap<string, Exclude<Busy, null>>>(new Map());
   const line = ref<FreshnessLine>(null);
+
+  /**
+   * The remotes the poller fetches for the shown task: its upstream's remote and the target's
+   * (the plan ref and the configured ref, each `<remote>/…` for a known remote), so a fork
+   * setup (the task on `upstream`, the main checkout on `origin`) sees its own refs move. Empty:
+   * git's default remote (no upstream, a local target, or the remote names unread). Null until
+   * the task's first read lands: the poller waits for it.
+   */
+  const fetchRemotes = computed<readonly string[] | null>(() => {
+    if (!factsRead.value) return null;
+    const names = remotes.value ?? [];
+    const remoteOf = (ref: string | null | undefined) =>
+      ref
+        ? names
+            .filter((r) => ref.startsWith(`${r}/`) && ref.length > r.length + 1)
+            .reduce<string | null>((best, r) => (best === null || r.length > best.length ? r : best), null)
+        : null;
+    const out: string[] = [];
+    for (const ref of [facts.value.status?.remote, facts.value.standing?.ref, opts.target.value?.ref]) {
+      const r = remoteOf(ref);
+      if (r !== null && !out.includes(r)) out.push(r);
+    }
+    return out;
+  });
+  const { fetchNow, meta } = useRepoFetchPoller({ ...opts.poller, repo, remotes: () => fetchRemotes.value });
 
   /** Bumped when the task or its target changes: reads started before are dropped. */
   let epoch = 0;
@@ -220,6 +248,7 @@ export function useBranchFreshness(opts: {
       applied = id;
       facts.value = f;
       remotes.value = rm;
+      factsRead.value = true;
     }
     return f;
   }
@@ -235,6 +264,7 @@ export function useBranchFreshness(opts: {
       epoch++;
       taskEpoch++;
       facts.value = NO_FACTS;
+      factsRead.value = false;
       remotes.value = undefined;
       remoteCache.clear();
       line.value = null;
@@ -258,7 +288,7 @@ export function useBranchFreshness(opts: {
     rereadShown();
   });
 
-  const remote = computed<RemoteChip>(() => remoteChip(facts.value.status, meta.value));
+  const remote = computed<RemoteChip>(() => remoteChip(facts.value.status, meta.value, facts.value.repoState?.state ?? null));
   const target = computed(() => {
     const chip = targetChip(facts.value.standing, facts.value.status?.branch ?? null, remotes.value);
     if (!chip) return null;
@@ -272,7 +302,7 @@ export function useBranchFreshness(opts: {
     const label = remote === null ? chip.ref : chip.ref.slice(remote.length + 1);
     return { ...chip, label, stale: remote !== null && (m.lastError !== null || (m.lastOk === null && m.hasRemote)) };
   });
-  const pull = computed(() => pullFor(facts.value, opts.agent.value, false));
+  const pull = computed(() => pullFor(facts.value, meta.value, opts.agent.value, false));
   const push = computed(() => pushFor(facts.value, opts.agent.value, false));
   const busy = computed<Busy>(() => {
     const t = opts.task.value;
@@ -315,6 +345,11 @@ export function useBranchFreshness(opts: {
 
   function refresh(): Promise<void> {
     return act("fetch", async (t, still, say) => {
+      // The remotes to fetch come from the task's facts: read them first if none landed yet.
+      if (!factsRead.value) {
+        await reread(t);
+        if (!still()) return;
+      }
       await fetchNow();
       if (!still()) return;
       await reread(t);
@@ -325,13 +360,16 @@ export function useBranchFreshness(opts: {
 
   function doPull(anyway = false): Promise<void> {
     return act("pull", async (t, still, say) => {
+      let release = () => {};
       try {
         await whenRepoIdle(t.repo);
+        // Synchronously after the wait: no tick can start a fetch beside the pull's own.
+        release = holdRepoTicks(t.repo);
         if (!still()) return;
         const f = await reread(t);
         if (!still()) return;
         // `t` is still shown, so the agent read now is `t`'s, as it is after the wait.
-        const { offer, refusal } = pullFor(f, opts.agent.value, anyway);
+        const { offer, refusal } = pullFor(f, meta.value, opts.agent.value, anyway);
         if (!offer) return;
         if (refusal) return say(refusalSentence(refusal, "freshness.pullAgentWorking"));
         if (offer.kind === "ff") {
@@ -351,6 +389,8 @@ export function useBranchFreshness(opts: {
         }
       } catch (e) {
         say(tw("freshness.pullFailed", message(e)));
+      } finally {
+        release();
       }
       await reread(t);
     });
@@ -359,8 +399,11 @@ export function useBranchFreshness(opts: {
   function doPush(anyway = false): Promise<void> {
     return act("push", async (t, still, say) => {
       const failKey: WorkspaceKey = "integration.pushFailed";
+      let release = () => {};
       try {
         await whenRepoIdle(t.repo);
+        // Synchronously after the wait: no tick can start a fetch beside the push's own.
+        release = holdRepoTicks(t.repo);
         if (!still()) return;
         const f = await reread(t);
         if (!still()) return;
@@ -373,6 +416,8 @@ export function useBranchFreshness(opts: {
         else if (out.kind === "failed") say(tw(failKey, out.message));
       } catch (e) {
         say(tw(failKey, message(e)));
+      } finally {
+        release();
       }
       await reread(t);
     });

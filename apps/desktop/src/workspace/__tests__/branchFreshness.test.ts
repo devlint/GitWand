@@ -167,3 +167,25 @@ describe("pullRefusal", () => {
     }
   });
 });
+
+describe("no branch to compare (detached HEAD, operation in progress)", () => {
+  const detached = (branch: string) => status({ branch, remote: null, remoteBranchExists: false });
+  it("a detached HEAD is unknown/no-branch, never unpublished, in both spellings", () => {
+    for (const b of ["HEAD", "(detached)"]) {
+      expect(remoteChip(detached(b), OK)).toEqual({ kind: "unknown", reason: "no-branch", lastOk: 1000 });
+      expect(pullOffer(detached(b))).toBeNull();
+      expect(pushOffered(detached(b))).toBe(false);
+    }
+  });
+  it("an operation in progress is unknown/no-branch even on a branch; clean or omitted is not", () => {
+    const behind = status({ behind: 2 });
+    for (const state of ["rebase", "rebase_interactive", "merge", "cherry_pick", "revert", "bisect"] as const) {
+      expect(remoteChip(behind, OK, state)).toMatchObject({ kind: "unknown", reason: "no-branch" });
+      expect(pullOffer(behind, state)).toBeNull();
+      expect(pushOffered(status({ ahead: 1 }), state)).toBe(false);
+    }
+    expect(remoteChip(behind, OK, "clean")).toMatchObject({ kind: "counts", behind: 2 });
+    expect(pullOffer(behind, "clean")).toEqual({ kind: "ff" });
+    expect(pushOffered(status({ ahead: 1 }))).toBe(true);
+  });
+});

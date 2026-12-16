@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { effectScope, ref } from "vue";
 import type { FastForwardResult, GitPushPullResult, GitStatus, RepoOperationState } from "../../utils/backend";
 import type { RefStanding } from "../../utils/backend-integration";
@@ -6,7 +6,7 @@ import type { TaskTarget } from "../../utils/backend-task-changes";
 import { tw } from "../../utils/workspaceStrings";
 import type { AgentState } from "../integrationRefusal";
 import type { ActionOutcome } from "../useIntegrationActions";
-import { _resetRepoFetch, repoFetch } from "../useRepoFetchPoller";
+import { FETCH_INTERVAL_MS, _resetRepoFetch, repoFetch } from "../useRepoFetchPoller";
 import { useBranchFreshness, type FreshnessReaders } from "../useBranchFreshness";
 
 const OK: GitPushPullResult = { success: true, message: "" };
@@ -493,7 +493,8 @@ describe("useBranchFreshness", () => {
     noFetch.mockClear();
     noFetch.mockResolvedValueOnce({ success: false, message: "could not resolve host" });
     await m.f.refresh();
-    expect(noFetch).toHaveBeenCalledWith("/repo");
+    // The task's upstream is `origin/feat`: its remote is fetched by name.
+    expect(noFetch).toHaveBeenCalledWith("/repo", "origin");
     expect(m.f.line.value).toEqual({ text: tw("freshness.fetchOffline"), kind: "error" });
     await m.f.refresh();
     expect(m.f.line.value).toBeNull();
@@ -556,10 +557,15 @@ describe("useBranchFreshness", () => {
     await settle();
     const calls = r.remotes.mock.calls.length;
     r.remotes.mockResolvedValue(["origin", "upstream"]);
-    noFetch.mockResolvedValueOnce({ success: false, message: "boom" });
+    // This fetch fails, and so does the one the new remote set starts.
+    noFetch.mockResolvedValueOnce({ success: false, message: "boom" }).mockResolvedValueOnce({ success: false, message: "boom" });
     await repoFetch("/repo", noFetch, { online: async () => true });
     await settle();
-    expect(r.remotes.mock.calls.length).toBe(calls + 1);
+    // Read again after the settled fetch; `upstream` now known, the target's remote joins the
+    // fetched set, which fetches at once (and reads the names once more when it settles).
+    expect(r.remotes.mock.calls.length).toBeGreaterThanOrEqual(calls + 1);
+    expect(noFetch).toHaveBeenLastCalledWith("/repo", "origin");
+    expect(noFetch.mock.calls.length).toBeGreaterThanOrEqual(2);
     // `upstream` is now known: its ref goes stale with the failed fetch.
     expect(m.f.target.value).toEqual({ ref: "upstream/main", label: "main", behind: 2, stale: true });
     m.stop();
@@ -579,6 +585,11 @@ describe("useBranchFreshness", () => {
 
   it("reads the remote names once per shown task", async () => {
     const r = fakeReaders({ "/a": st({ behind: 1 }), "/b": st() });
+    // Hidden window: no fetch settles (each would read the names again), only the reads count.
+    poller.visible.value = false;
+    onTestFinished(() => {
+      poller.visible.value = true;
+    });
     const m = mount(r);
     await settle();
     // The re-reads of an action (no fetch settles) do not read them again.
@@ -605,5 +616,91 @@ describe("useBranchFreshness", () => {
     expect(r.fastForward).not.toHaveBeenCalled();
     expect(r.push).not.toHaveBeenCalled();
     m.stop();
+  });
+
+  describe("final-review fixes", () => {
+    it("the poller fetches the task's upstream remote and the target's, by name", async () => {
+      const r = fakeReaders({ "/a": st({ remote: "upstream/feat" }) });
+      r.remotes.mockResolvedValue(["origin", "upstream", "team/eu"]);
+      const m = mount(r);
+      m.target.value = { ref: "team/eu/main", source: "created-from" };
+      await settle();
+      const names = noFetch.mock.calls.map((c) => (c as unknown[])[1]);
+      expect(names).toContain("upstream");
+      expect(names).toContain("team/eu");
+      expect(names).not.toContain("origin");
+      expect(names).not.toContain(undefined);
+      m.stop();
+    });
+
+    it("no Pull while the remote chip is unknown; Push stays for an unpublished branch", async () => {
+      const release = holdFetch();
+      const r = fakeReaders({ "/a": st({ behind: 2 }) });
+      const m = mount(r);
+      await settle();
+      // Before the first fetch: "…", and no Pull beside it.
+      expect(m.f.remote.value.kind).toBe("unknown");
+      expect(m.f.pull.value).toEqual({ offer: null, refusal: null });
+      release();
+      await settle();
+      expect(m.f.pull.value.offer).toEqual({ kind: "ff" });
+      m.stop();
+      // Offline from the start (never a successful fetch): unknown, and a pull does nothing.
+      _resetRepoFetch();
+      noFetch.mockResolvedValue({ success: false, message: "could not resolve host" });
+      onTestFinished(() => {
+        noFetch.mockImplementation(async () => OK);
+      });
+      const o = fakeReaders({ "/a": st({ behind: 2 }) });
+      const k = mount(o);
+      await settle();
+      expect(k.f.remote.value).toMatchObject({ kind: "unknown", reason: "offline" });
+      expect(k.f.pull.value.offer).toBeNull();
+      await k.f.doPull();
+      expect(o.fastForward).not.toHaveBeenCalled();
+      k.stop();
+      _resetRepoFetch();
+      noFetch.mockImplementation(async () => OK);
+      const u = fakeReaders({ "/a": st({ branch: "feat", remote: null, remoteBranchExists: false }) });
+      const n = mount(u);
+      await settle();
+      expect(n.f.remote.value.kind).toBe("unpublished");
+      expect(n.f.push.value.offered).toBe(true);
+      n.stop();
+    });
+
+    it("a rebase in progress (detached HEAD): the chip is unknown, never Not pushed; no Pull, no Push", async () => {
+      const r = fakeReaders({ "/a": st({ branch: "(detached)", remote: null, remoteBranchExists: false }) });
+      r.states["/a"] = rs("rebase");
+      const m = mount(r);
+      await settle();
+      expect(m.f.remote.value).toMatchObject({ kind: "unknown", reason: "no-branch" });
+      expect(m.f.pull.value.offer).toBeNull();
+      expect(m.f.push.value.offered).toBe(false);
+      m.stop();
+    });
+
+    it("while a pull runs, the poller's ticks start no fetch in that repository", async () => {
+      vi.useFakeTimers();
+      const r = fakeReaders({ "/a": st({ behind: 1 }) });
+      const m = mount(r);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(m.f.pull.value.offer).toEqual({ kind: "ff" });
+      let finish!: () => void;
+      r.fastForward.mockImplementationOnce(
+        () => new Promise<FastForwardResult>((res) => (finish = () => res({ fastForwarded: true, behind: 1 }))),
+      );
+      const pulling = m.f.doPull();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(r.fastForward).toHaveBeenCalled();
+      noFetch.mockClear();
+      await vi.advanceTimersByTimeAsync(FETCH_INTERVAL_MS * 2);
+      expect(noFetch).not.toHaveBeenCalled();
+      finish();
+      await pulling;
+      await vi.advanceTimersByTimeAsync(FETCH_INTERVAL_MS);
+      expect(noFetch).toHaveBeenCalled();
+      m.stop();
+    });
   });
 });

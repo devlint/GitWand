@@ -8,7 +8,8 @@ import type { FetchMeta } from "./branchFreshness";
 
 export const FETCH_INTERVAL_MS = 30_000;
 
-type FetchFn = (repo: string) => Promise<GitPushPullResult>;
+/** Fetch `repo`: one remote when `remote` is given, else git's default (`git fetch --prune`). */
+type FetchFn = (repo: string, remote?: string) => Promise<GitPushPullResult>;
 
 export interface RepoFetchDeps {
   /** Names of the repository's remotes; empty means no remote. Default: `git remote`. */
@@ -21,6 +22,10 @@ export interface RepoFetchDeps {
 interface RepoEntry {
   meta: Ref<FetchMeta>;
   inflight: Promise<void> | null;
+  /** The remotes the fetch in flight covers; null: git's default remote. */
+  inflightRemotes: readonly string[] | null;
+  /** Pull / push actions running in one of the repository's worktrees: the ticks skip meanwhile. */
+  holds: number;
   lastAttempt: number | null;
   remoteChecked: boolean;
   /** Bumped when the repo is shown again, so a run in flight re-reads the remotes. */
@@ -35,6 +40,8 @@ function entry(repo: string): RepoEntry {
     e = {
       meta: ref<FetchMeta>({ lastOk: null, lastError: null, hasRemote: true }),
       inflight: null,
+      inflightRemotes: null,
+      holds: 0,
       lastAttempt: null,
       remoteChecked: false,
       gen: 0,
@@ -55,14 +62,31 @@ async function defaultReadRemotes(repo: string): Promise<string> {
   return r.exitCode === 0 ? r.stdout : "origin"; // can't tell: assume a remote exists
 }
 
-/** Fetch `repo`, joining the fetch already running for it, if any. Never rejects. */
+const defaultFetch: FetchFn = (r, remote) => (remote === undefined ? gitFetch(r) : gitFetch(r, undefined, remote));
+
+/** Whether a fetch of `have` (null: the default remote) also covers `want`. */
+function covers(have: readonly string[] | null, want: readonly string[]): boolean {
+  if (want.length === 0) return have === null;
+  return have !== null && want.every((r) => have.includes(r));
+}
+
+/**
+ * Fetch `repo`: each of `remotes` in turn (the task's upstream remote, the target's), or git's
+ * default remote when the list is empty. One fetch in flight per repository: a call joins the
+ * one running when it covers the same remotes, else runs after it. A run succeeds only when
+ * every remote it fetches does; the first failure classifies it. Never rejects.
+ */
 export function repoFetch(
   repo: string,
-  fetch: FetchFn = (r) => gitFetch(r),
+  fetch: FetchFn = defaultFetch,
   deps: RepoFetchDeps = {},
+  remotes: readonly string[] = [],
 ): Promise<void> {
   const e = entry(repo);
-  if (e.inflight) return e.inflight;
+  if (e.inflight) {
+    if (covers(e.inflightRemotes, remotes)) return e.inflight;
+    return e.inflight.then(() => repoFetch(repo, fetch, deps, remotes));
+  }
   const now = deps.now ?? Date.now;
   const run = async () => {
     e.lastAttempt = now();
@@ -90,18 +114,25 @@ export function repoFetch(
       }
       e.meta.value = { ...e.meta.value, lastError: !online || OFFLINE_RE.test(msg) ? "offline" : "failed" };
     };
-    try {
-      const res = await fetch(repo);
-      if (res.success) e.meta.value = { ...e.meta.value, lastOk: now(), lastError: null };
-      else await fail(res.message ?? "");
-    } catch (err) {
-      await fail(err instanceof Error ? err.message : String(err));
+    // Arguments only: each name goes to `gitFetch` as its own `remote` argument (an array
+    // down to git, never a command string).
+    const targets: Array<string | undefined> = remotes.length > 0 ? [...remotes] : [undefined];
+    for (const remote of targets) {
+      try {
+        const res = await fetch(repo, remote);
+        if (!res.success) return fail(res.message ?? "");
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err));
+      }
     }
+    e.meta.value = { ...e.meta.value, lastOk: now(), lastError: null };
   };
   const p = run().finally(() => {
     e.inflight = null;
+    e.inflightRemotes = null;
   });
   e.inflight = p;
+  e.inflightRemotes = remotes.length > 0 ? [...remotes] : null;
   return p;
 }
 
@@ -116,6 +147,23 @@ export async function whenRepoIdle(repo: string): Promise<void> {
 
 export function repoFetchMeta(repo: string): Readonly<Ref<FetchMeta>> {
   return entry(repo).meta;
+}
+
+/**
+ * A pull or push is running in one of `repo`'s worktrees: the poller's ticks skip their fetch
+ * until the returned release is called (a tick's fetch beside the action's own network step
+ * could fail on a ref lock). A click's fetch is not held back. Call once the repository is
+ * idle (`whenRepoIdle`), synchronously, so no tick slips in between.
+ */
+export function holdRepoTicks(repo: string): () => void {
+  const e = entry(repo);
+  e.holds++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    e.holds = Math.max(0, e.holds - 1);
+  };
 }
 
 /** Test-only: forget every repository's bookkeeping. */
@@ -143,6 +191,12 @@ export function useRepoFetchPoller(opts: {
   online?: () => Promise<boolean>;
   now?: () => number;
   readRemotes?: (repo: string) => Promise<string>;
+  /**
+   * The remotes to fetch for the shown task (its upstream's remote, the target's); empty for
+   * git's default remote. Null while not known yet (the task's status not read): the fetch
+   * waits, and runs as soon as they are known. A change of the set fetches at once.
+   */
+  remotes?: () => readonly string[] | null;
 }): { fetchNow(): Promise<void>; meta: Readonly<Ref<FetchMeta>> } {
   const now = opts.now ?? Date.now;
   const visible = opts.visible ?? trackVisibility();
@@ -154,9 +208,16 @@ export function useRepoFetchPoller(opts: {
     if (timer !== null) clearTimeout(timer);
     timer = null;
   };
+  const remotesNow = () => (opts.remotes ? opts.remotes() : []);
   const fetchOnce = (): Promise<void> => {
     const repo = opts.repo.value;
-    return repo ? repoFetch(repo, opts.fetch, deps) : Promise.resolve();
+    const remotes = remotesNow();
+    return repo && remotes !== null ? repoFetch(repo, opts.fetch, deps, remotes) : Promise.resolve();
+  };
+  /** A tick's fetch: skipped while a pull or push holds the repository (`holdRepoTicks`). */
+  const tick = (): Promise<void> => {
+    const repo = opts.repo.value;
+    return repo && entry(repo).holds > 0 ? Promise.resolve() : fetchOnce();
   };
   // A manual fetch pushes the next tick 30 s past itself.
   const fetchNow = (): Promise<void> => {
@@ -166,7 +227,7 @@ export function useRepoFetchPoller(opts: {
   const schedule = (delay: number) => {
     stop();
     timer = setTimeout(() => {
-      void fetchOnce();
+      void tick();
       schedule(FETCH_INTERVAL_MS);
     }, delay);
   };
@@ -191,6 +252,19 @@ export function useRepoFetchPoller(opts: {
     const last = entry(repo).lastAttempt;
     schedule(last === null ? 0 : Math.max(0, FETCH_INTERVAL_MS - (now() - last)));
   });
+
+  // The remotes to fetch became known, or changed (another task of the same repository, a
+  // target on another remote): fetch now. Same repository, same set: nothing.
+  watch(
+    () => {
+      const r = remotesNow();
+      return r === null ? null : [...r].sort().join("\u0000");
+    },
+    (key, old) => {
+      if (key === null || key === old || !opts.repo.value || !visible.value) return;
+      schedule(0);
+    },
+  );
 
   // The shared per-repo meta, followed as the shown repository changes.
   const shared = computed<FetchMeta>(() => {

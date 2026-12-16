@@ -323,12 +323,13 @@ const BUDGETS = {
   //   2026-12-15 (v4 visual language, slice 7a) 5339 KB — the tool rail, pane heads and popover frames, activity trunk and markers, WorkspaceEmpty and the launcher / no-repository empty states; all in the lazy workspace chunk, main JS 1 048 821 B (9 B smaller than the baseline) and main CSS 138 017 B unchanged.
   //   2026-12-15 (v4 visual language, slice 7b) 5343 KB — the dialogs' workspace frame (workspaceTheme.css) and the rail windows in the split pane (RailWindowPane.vue, the shell wiring, the issue form in the pane); in the lazy workspace chunk, except BaseModal's scope and embedded mode (main JS 1 049 165 B, +344 B), main CSS 138 017 B unchanged.
   //   2026-12-15 (v4 visual language, slice 7b, review fixes) 5345 KB — the pane's rail windows kept alive while hidden (KeepAlive, one named component per open, toolWindows per-window state and handlers), the fallback modal from a hidden window's tile; main JS 1 049 366 B (+201 B: BaseModal draws its embedded header strip only when the header actions render something), still 1 025 KB; main CSS 138 017 B unchanged.
-  //   2026-12-16 (v4 Session pull / push, tasks 1–4) 5371 KB — branch freshness (branchFreshness.ts, useRepoFetchPoller.ts, useBranchFreshness.ts), Session's status bar chips, Pull / Push and their line, the freshness strings in the 5 workspace dictionaries; all lazy (WorkspaceBody chunk and the locale chunks), nothing of it in main; main JS 1 049 647 B (+281 B over the last note, not from these files), still 1 025 KB; main CSS 138 017 B unchanged.
+  //   2026-12-16 (v4 Session pull / push, tasks 1–4) 5371 KB — branch freshness (branchFreshness.ts, useRepoFetchPoller.ts, useBranchFreshness.ts), Session's status bar chips, Pull / Push and their line, the freshness strings in the 5 workspace dictionaries; all lazy (WorkspaceBody chunk and the locale chunks), nothing of it in main; main JS 1 049 647 B (+18 B against the v4 base 184a4397, from re-mangled export names, not from these files; the +281 B over the slice 7b note above predates this branch), still 1 025 KB; main CSS 138 017 B unchanged.
+  //   2026-12-16 (v4 Session pull / push, final-review fixes) 5372 KB — the fetch names the task's upstream and target remotes, ticks held during a pull or push, no branch while detached or mid-operation, the reworded rebase sentence and the no-branch reason in the 5 workspace dictionaries; all lazy, main JS 1 049 647 B unchanged, main CSS 138 017 B unchanged.
   //
-  // Kept at 5371. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5372. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_371,
+  total_max_kb: 5_372,
 };
 
 if (!safeStatDir(DIST)) {

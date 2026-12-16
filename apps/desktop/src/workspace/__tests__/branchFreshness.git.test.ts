@@ -160,8 +160,8 @@ const readers: FreshnessReaders = {
 };
 
 const poller = {
-  fetch: async (repo: string): Promise<GitPushPullResult> => {
-    const r = run(repo, "fetch", "-q");
+  fetch: async (repo: string, remote?: string): Promise<GitPushPullResult> => {
+    const r = run(repo, "fetch", "-q", "--prune", ...(remote === undefined ? [] : [remote]));
     return { success: r.ok, message: r.out };
   },
   readRemotes: async (repo: string) => git(repo, "remote"),
@@ -184,11 +184,11 @@ function fixture() {
   return { root, origin, a, b };
 }
 
-function mount(path: string, target: TaskTarget | null = { ref: "main", source: "default-branch" }) {
+function mount(path: string, target: TaskTarget | null = { ref: "main", source: "default-branch" }, repo = path) {
   const scope = effectScope();
   const f = scope.run(() =>
     useBranchFreshness({
-      task: ref({ path, repo: path }),
+      task: ref({ path, repo }),
       target: ref(target),
       agent: ref<AgentState>(null),
       readers,
@@ -274,6 +274,48 @@ describe("useBranchFreshness on real repositories", () => {
     await m.f.refresh();
     expect(m.f.target.value).toEqual({ ref: "origin/main", label: "main", behind: 1, stale: false });
     expect(m.f.remote.value.kind).toBe("up-to-date");
+    m.stop();
+  });
+
+  it("a fork setup: the task tracks upstream/feat, the main checkout origin; a push to upstream shows as behind", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const { root, a } = fixture();
+    const up = join(root, "upstream.git");
+    git(root, "init", "-q", "--bare", "-b", "main", up);
+    git(a, "remote", "add", "upstream", up);
+    git(a, "push", "-q", "upstream", "main:feat");
+    git(a, "fetch", "-q", "upstream");
+    const wt = join(root, "wt");
+    git(a, "worktree", "add", "-q", "-b", "feat", wt, "upstream/feat");
+    git(wt, "branch", "-q", "--set-upstream-to", "upstream/feat");
+    // The main checkout tracks origin: a plain `git fetch` there never touches upstream.
+    expect(git(a, "rev-parse", "--abbrev-ref", "main@{u}")).toBe("origin/main");
+    // A colleague pushes to upstream/feat.
+    const c = join(root, "c");
+    git(root, "clone", "-q", "-b", "feat", up, c);
+    commit(c, "c.txt", "c\n", "from a colleague");
+    git(c, "push", "-q", "origin", "feat");
+    const m = mount(wt, null, a);
+    await m.f.refresh();
+    expect(m.f.remote.value).toMatchObject({ kind: "counts", behind: 1, ahead: 0 });
+    expect(m.f.pull.value.offer).toEqual({ kind: "ff" });
+    m.stop();
+  });
+
+  it("a rebase pull stopped on a conflict: the line says where to finish it, the chip is not Not pushed", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const { a, b } = fixture();
+    commit(b, "base.txt", "from B\n", "B edits base");
+    git(b, "push", "-q", "origin", "main");
+    commit(a, "base.txt", "from A\n", "A edits base");
+    const m = mount(a);
+    await m.f.refresh();
+    expect(m.f.pull.value).toEqual({ offer: { kind: "rebase" }, refusal: null });
+    await m.f.doPull();
+    expect(readRepoState(a).state).toBe("rebase");
+    expect(m.f.line.value).toEqual({ text: tw("freshness.rebaseStopped"), kind: "error" });
+    expect(m.f.remote.value.kind).not.toBe("unpublished");
+    expect(m.f.remote.value).toMatchObject({ kind: "unknown", reason: "no-branch" });
+    expect(m.f.pull.value.offer).toBeNull();
+    expect(m.f.push.value.offered).toBe(false);
     m.stop();
   });
 });

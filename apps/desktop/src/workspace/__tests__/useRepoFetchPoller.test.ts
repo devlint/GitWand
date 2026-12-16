@@ -8,6 +8,7 @@ import type { GitPushPullResult } from "../../utils/backend";
 import {
   FETCH_INTERVAL_MS,
   _resetRepoFetch,
+  holdRepoTicks,
   repoFetch,
   repoFetchMeta,
   useRepoFetchPoller,
@@ -310,4 +311,99 @@ describe("repoFetch with real repositories", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
+
+  describe("the remotes to fetch (the task's upstream, the target's)", () => {
+    function remoteFetch(fail: string | null = null) {
+      const calls: Array<[string, string | undefined]> = [];
+      const fn = async (repo: string, remote?: string): Promise<GitPushPullResult> => {
+        calls.push([repo, remote]);
+        return remote === fail ? { success: false, message: "boom" } : OK;
+      };
+      return { fn, calls };
+    }
+
+    it("each remote is fetched by name, in one run; an empty list is git's default", async () => {
+      const f = remoteFetch();
+      const remotes = ref<string[] | null>(["upstream", "origin"]);
+      const p = mount({ repo: ref("/a"), fetch: f.fn, remotes: () => remotes.value });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.calls).toEqual([["/a", "upstream"], ["/a", "origin"]]);
+      expect(p.meta.value.lastOk).not.toBeNull();
+      remotes.value = [];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.calls[f.calls.length - 1]).toEqual(["/a", undefined]);
+      p.stop();
+    });
+
+    it("unknown remotes (null): the fetch waits, then runs once they are known", async () => {
+      const f = remoteFetch();
+      const remotes = ref<string[] | null>(null);
+      const p = mount({ repo: ref("/a"), fetch: f.fn, remotes: () => remotes.value });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.calls).toEqual([]);
+      remotes.value = ["upstream"];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.calls).toEqual([["/a", "upstream"]]);
+      p.stop();
+    });
+
+    it("a change of the set fetches at once; the same set does not", async () => {
+      const f = remoteFetch();
+      const remotes = ref<string[] | null>(["origin"]);
+      const p = mount({ repo: ref("/a"), fetch: f.fn, remotes: () => remotes.value });
+      await vi.advanceTimersByTimeAsync(0);
+      remotes.value = ["origin"];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.calls).toHaveLength(1);
+      remotes.value = ["origin", "upstream"];
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.calls.slice(1)).toEqual([["/a", "origin"], ["/a", "upstream"]]);
+      p.stop();
+    });
+
+    it("one remote failing fails the run: lastOk stays, the error is classified", async () => {
+      const f = remoteFetch("upstream");
+      const p = mount({ repo: ref("/a"), fetch: f.fn, remotes: () => ["origin", "upstream"] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(p.meta.value).toMatchObject({ lastOk: null, lastError: "failed" });
+      p.stop();
+    });
+
+    it("a call for remotes the running fetch does not cover runs after it, never beside it", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const log: string[] = [];
+      const fn = async (_repo: string, remote?: string): Promise<GitPushPullResult> => {
+        log.push(`start ${remote}`);
+        if (remote === "origin") await gate;
+        log.push(`end ${remote}`);
+        return OK;
+      };
+      const first = repoFetch("/a", fn, { readRemotes, online }, ["origin"]);
+      const joined = repoFetch("/a", fn, { readRemotes, online }, ["origin"]);
+      const after = repoFetch("/a", fn, { readRemotes, online }, ["upstream"]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(log).toEqual(["start origin"]);
+      release();
+      await Promise.all([first, joined, after]);
+      expect(log).toEqual(["start origin", "end origin", "start upstream", "end upstream"]);
+    });
+  });
+
+  it("a pull or push holding the repository: ticks skip their fetch until released, a click still fetches", async () => {
+    const f = fakeFetch();
+    const p = mount({ repo: ref("/a"), fetch: f.fn });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.calls).toHaveLength(1);
+    const release = holdRepoTicks("/a");
+    await vi.advanceTimersByTimeAsync(FETCH_INTERVAL_MS * 2);
+    expect(f.calls).toHaveLength(1);
+    await p.fetchNow();
+    expect(f.calls).toHaveLength(2);
+    release();
+    release(); // twice: still one hold released
+    await vi.advanceTimersByTimeAsync(FETCH_INTERVAL_MS);
+    expect(f.calls).toHaveLength(3);
+    p.stop();
+  });
 });

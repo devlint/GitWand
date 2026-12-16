@@ -79,7 +79,7 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
     expect(bar()!.querySelector(".ws-statusbar__agent")).toBeNull();
     expect(container.querySelector(".ws-surfaces")!.classList.contains("ws-surfaces--bar")).toBe(true);
     expect(bar()!.querySelector(".ws-statusbar__pull")).not.toBeNull();
-    expect(vi.mocked(gitFetch)).toHaveBeenCalledWith("/r1");
+    expect(vi.mocked(gitFetch)).toHaveBeenCalledWith("/r1", undefined, "origin");
   });
 
   it("in Files mode the poller does not fetch; back in Session it does", async () => {
@@ -95,7 +95,7 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
     await settle();
     expect(vi.mocked(gitFetch)).not.toHaveBeenCalled();
     await choose("session");
-    await vi.waitFor(() => expect(vi.mocked(gitFetch)).toHaveBeenCalledWith("/r1"));
+    await vi.waitFor(() => expect(vi.mocked(gitFetch)).toHaveBeenCalledWith("/r1", undefined, "origin"));
   });
 
   it("a click on the target chip switches the task to Integration", async () => {

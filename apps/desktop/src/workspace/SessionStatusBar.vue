@@ -49,6 +49,7 @@ const UNKNOWN_KEY: Record<Extract<RemoteChip, { kind: "unknown" }>["reason"], Wo
   offline: "freshness.state.offline",
   "no-remote": "freshness.state.noRemote",
   failed: "freshness.state.failed",
+  "no-branch": "freshness.state.noBranch",
 };
 
 /** The remote chip's visible text: counts (non-zero parts only), "Not pushed", "…"; "" for the check. */

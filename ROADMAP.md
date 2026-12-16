@@ -358,6 +358,7 @@ _A new working environment, not a rearranged one: GitWand supervises and control
     - A hovered chip and a focused button can show their two tooltips on top of each other (the app-wide tooltip directive).
     - Screen readers: the refusal reason is attached as a description at focus time; check its announcement once in the packaged app.
     - Nothing confirms a successful Pull or Push besides the counts changing.
+    - An untracked branch (a same-named remote branch, no upstream) that is behind shows ↓n with no Pull from Session (ruled: no Pull without an upstream); offer to set the upstream, or point to where to pull.
 
 **The environment**
 
