@@ -150,6 +150,11 @@ describe("pullRefusal", () => {
   it("ff with an unknown agent is allowed", () => {
     expect(pullRefusal({ ...base, offer: { kind: "ff" }, agent: "unknown" })).toBeNull();
   });
+  it("ff on edited tracked files is refused as dirty, after an agent working", () => {
+    expect(pullRefusal({ ...base, offer: { kind: "ff" }, agent: null, dirty: true })).toEqual({ kind: "dirty" });
+    expect(pullRefusal({ ...base, offer: { kind: "ff" }, agent: "unknown", dirty: true })).toEqual({ kind: "dirty" });
+    expect(pullRefusal({ ...base, offer: { kind: "ff" }, agent: "working", dirty: true })).toEqual({ kind: "agent-working" });
+  });
   it("no offer refuses nothing", () => {
     expect(pullRefusal({ ...base, offer: null, agent: "working", dirty: true })).toBeNull();
   });

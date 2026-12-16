@@ -15,6 +15,7 @@ import { devGitAheadBehind } from "../../../dev-task-changes.mjs";
 import type { FileChange, GitPushPullResult, GitStatus, RepoOperationState } from "../../utils/backend";
 import type { RefStanding } from "../../utils/backend-integration";
 import type { TaskTarget } from "../../utils/backend-task-changes";
+import { tw } from "../../utils/workspaceStrings";
 import type { AgentState } from "../integrationRefusal";
 import { createIntegrationActions, type IntegrationActionDeps } from "../useIntegrationActions";
 import { _resetRepoFetch } from "../useRepoFetchPoller";
@@ -57,7 +58,10 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-/** A GitStatus read from `git status --porcelain=v2 --branch`. */
+/**
+ * A GitStatus read from `git status --porcelain=v2 --branch`. The dev-server's status is
+ * inline in its route (`dev-server.mjs` exports no status implementation to import).
+ */
 function readStatus(cwd: string): GitStatus {
   const staged: FileChange[] = [];
   const unstaged: FileChange[] = [];
@@ -205,7 +209,7 @@ describe("useBranchFreshness on real repositories", () => {
     expect(m.f.remote.value).toMatchObject({ kind: "counts", behind: 2, ahead: 0 });
     expect(m.f.pull.value).toEqual({ offer: { kind: "ff" }, refusal: null });
     await m.f.doPull();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
     expect(git(a, "rev-parse", "HEAD")).toBe(git(a, "rev-parse", "@{u}"));
     expect(m.f.remote.value.kind).toBe("up-to-date");
     m.stop();
@@ -221,7 +225,7 @@ describe("useBranchFreshness on real repositories", () => {
     expect(m.f.remote.value).toMatchObject({ kind: "counts", behind: 1, ahead: 1 });
     expect(m.f.pull.value).toEqual({ offer: { kind: "rebase" }, refusal: null });
     await m.f.doPull();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
     expect(git(a, "log", "--format=%s", "-2").split("\n")).toEqual(["from A", "from B"]);
     expect(git(a, "rev-parse", "HEAD~1")).toBe(git(a, "rev-parse", "@{u}"));
     expect(m.f.remote.value).toMatchObject({ kind: "counts", ahead: 1, behind: 0 });
@@ -239,7 +243,7 @@ describe("useBranchFreshness on real repositories", () => {
     await m.f.refresh();
     expect(m.f.pull.value).toEqual({ offer: { kind: "rebase" }, refusal: { kind: "dirty" } });
     await m.f.doPull();
-    expect(m.f.line.value).not.toBe("");
+    expect(m.f.line.value).toEqual({ text: tw("integration.dirty"), kind: "error" });
     expect(git(a, "rev-parse", "HEAD")).toBe(head);
     m.stop();
   });
@@ -253,7 +257,7 @@ describe("useBranchFreshness on real repositories", () => {
     expect(m.f.remote.value.kind).toBe("unpublished");
     expect(m.f.push.value).toEqual({ offered: true, refusal: null });
     await m.f.doPush();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
     expect(git(a, "rev-parse", "--abbrev-ref", "feat@{u}")).toBe("origin/feat");
     expect(m.f.remote.value.kind).toBe("up-to-date");
     m.stop();
@@ -268,7 +272,7 @@ describe("useBranchFreshness on real repositories", () => {
     git(b, "push", "-q", "origin", "main");
     const m = mount(a);
     await m.f.refresh();
-    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 1 });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 1, stale: false });
     expect(m.f.remote.value.kind).toBe("up-to-date");
     m.stop();
   });

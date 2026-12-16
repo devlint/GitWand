@@ -93,15 +93,67 @@ function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+
+/**
+ * The status bar's sentence: the last clicked action's refusal, stop or failure. `notice`
+ * for what is no error (a push stopped because the remote already has the commits, as
+ * Integration shows it), `error` for everything else. Null when there is nothing to say.
+ */
+export type FreshnessLine = { text: string; kind: "notice" | "error" } | null;
+
+type Task = { path: string; repo: string };
+
+/** What one read of a task's worktree found; null where a read failed. */
+interface Facts {
+  status: GitStatus | null;
+  repoState: RepoOperationState | null;
+  standing: TargetStanding | null;
+}
+
+const NO_FACTS: Facts = { status: null, repoState: null, standing: null };
+
+/**
+ * Pull's offer and refusal from one task's facts. Fails closed: without a status or a
+ * repository state (a read failed), nothing is offered.
+ */
+function pullFor(f: Facts, agent: AgentState, anyway: boolean): { offer: PullOffer; refusal: Refusal | null } {
+  if (!f.status || !f.repoState) return { offer: null, refusal: null };
+  const offer = pullOffer(f.status);
+  const refusal = pullRefusal({
+    offer,
+    agent,
+    state: f.repoState.state,
+    detached: isDetached(f.status.branch),
+    dirty: isDirty(f.status),
+    anyway,
+  });
+  return { offer, refusal };
+}
+
+/** Push's offer and refusal (Integration's `pushRefusal`); fails closed as `pullFor`. */
+function pushFor(f: Facts, agent: AgentState, anyway: boolean): { offered: boolean; refusal: Refusal | null } {
+  if (!f.status || !f.repoState) return { offered: false, refusal: null };
+  const offered = pushOffered(f.status);
+  const refusal = offered
+    ? pushRefusal({ state: f.repoState.state, detached: isDetached(f.status.branch), agent, anyway })
+    : null;
+  return { offered, refusal };
+}
+
 /**
  * `task` is null when Session shows no task. The poller fetches `task.repo` (shared by all
- * the repository's worktrees); everything else reads `task.path`. A read started before the
- * task (or its target) changed is dropped. `line` is set only by a clicked action (pull,
- * push, a chip click), never by a background fetch; it clears on task change and on the
- * next action. One action at a time.
+ * the repository's worktrees); everything else reads `task.path`. A read is applied only
+ * while the task it was made for is still shown and no newer read landed.
+ *
+ * An action acts only on the task it was clicked for, and decides from facts read for that
+ * task after the wait for an in-flight fetch: after each wait it gives up, without acting,
+ * when another task is shown. `line` is set only by a clicked action (pull, push, a chip
+ * click), never by a background fetch; it clears on task change and on the next action.
+ * One action at a time per task: `busy` is the shown task's, so a switch never blocks the
+ * new task's buttons.
  */
 export function useBranchFreshness(opts: {
-  task: Readonly<Ref<{ path: string; repo: string } | null>>;
+  task: Readonly<Ref<Task | null>>;
   target: Readonly<Ref<TaskTarget | null>>;
   agent: Readonly<Ref<AgentState>>;
   readers?: FreshnessReaders;
@@ -111,125 +163,148 @@ export function useBranchFreshness(opts: {
   const repo = computed(() => opts.task.value?.repo ?? null);
   const { fetchNow, meta } = useRepoFetchPoller({ ...opts.poller, repo });
 
-  const status = shallowRef<GitStatus | null>(null);
-  const repoState = shallowRef<RepoOperationState | null>(null);
-  const standing = shallowRef<TargetStanding | null>(null);
+  const facts = shallowRef<Facts>(NO_FACTS);
   const remotes = shallowRef<string[] | undefined>(undefined);
-  const busy = ref<Busy>(null);
-  const line = ref("");
+  /** Remote names per repository, read once per shown task. */
+  const remoteCache = new Map<string, Promise<string[] | undefined>>();
+  /** The action running in each task's worktree. */
+  const running = shallowRef<ReadonlyMap<string, Exclude<Busy, null>>>(new Map());
+  const line = ref<FreshnessLine>(null);
 
   /** Bumped when the task or its target changes: reads started before are dropped. */
   let epoch = 0;
-  /** Bumped when the task changes: an action's sentence about the previous task is dropped. */
+  /** Bumped when the task changes: an action clicked for the previous task stops. */
   let taskEpoch = 0;
   let started = 0;
   let applied = 0;
 
-  async function reread(): Promise<void> {
-    const t = opts.task.value;
-    if (!t) return;
+  const shown = (t: Task) => opts.task.value?.path === t.path;
+
+  function remotesOf(t: Task): Promise<string[] | undefined> {
+    let p = remoteCache.get(t.repo);
+    if (!p) {
+      p = readers.remotes(t.path).catch(() => {
+        remoteCache.delete(t.repo); // not known: try again on the next read
+        return undefined;
+      });
+      remoteCache.set(t.repo, p);
+    }
+    return p;
+  }
+
+  /** Read `t`'s facts; shown only while `t` is the shown task and no newer read landed. */
+  async function reread(t: Task): Promise<Facts> {
     const e = epoch;
     const id = ++started;
-    const [s, rs, ts, rm] = await Promise.all([
+    const [status, repoState, standing, rm] = await Promise.all([
       readers.status(t.path).catch(() => null),
       readers.repoState(t.path).catch(() => null),
       readTargetStanding(t.path, opts.target.value, readers.standing),
-      readers.remotes(t.path).catch(() => undefined),
+      remotesOf(t),
     ]);
-    // A newer read already landed, or the task changed meanwhile.
-    if (e !== epoch || id < applied) return;
-    applied = id;
-    status.value = s;
-    repoState.value = rs;
-    standing.value = ts;
-    remotes.value = rm;
+    const f: Facts = { status, repoState, standing };
+    if (e === epoch && shown(t) && id > applied) {
+      applied = id;
+      facts.value = f;
+      remotes.value = rm;
+    }
+    return f;
   }
+  const rereadShown = () => {
+    const t = opts.task.value;
+    if (t) void reread(t);
+  };
 
+  // Sync: the epoch moves with the task, before any action can look at it.
   watch(
     () => opts.task.value?.path ?? null,
     () => {
       epoch++;
       taskEpoch++;
-      status.value = null;
-      repoState.value = null;
-      standing.value = null;
+      facts.value = NO_FACTS;
       remotes.value = undefined;
-      line.value = "";
-      void reread();
+      remoteCache.clear();
+      line.value = null;
+      rereadShown();
     },
-    { immediate: true },
+    { immediate: true, flush: "sync" },
   );
   watch(
     () => opts.target.value?.ref ?? null,
     () => {
       epoch++;
-      standing.value = null;
-      void reread();
+      facts.value = { ...facts.value, standing: null };
+      rereadShown();
     },
   );
   // Each settled fetch (a tick's or a click's) brings new remote refs: read again.
-  watch([() => meta.value.lastOk, () => meta.value.lastError], () => void reread());
+  watch([() => meta.value.lastOk, () => meta.value.lastError], rereadShown);
 
-  const remote = computed<RemoteChip>(() => remoteChip(status.value, meta.value));
-  const target = computed(() => targetChip(standing.value, status.value?.branch ?? null, remotes.value));
+  const remote = computed<RemoteChip>(() => remoteChip(facts.value.status, meta.value));
+  const target = computed(() => {
+    const chip = targetChip(facts.value.standing, facts.value.status?.branch ?? null, remotes.value);
+    if (!chip) return null;
+    const m = meta.value;
+    return { ...chip, stale: m.lastError !== null || (m.lastOk === null && m.hasRemote) };
+  });
+  const pull = computed(() => pullFor(facts.value, opts.agent.value, false));
+  const push = computed(() => pushFor(facts.value, opts.agent.value, false));
+  const busy = computed<Busy>(() => {
+    const t = opts.task.value;
+    return t ? (running.value.get(t.path) ?? null) : null;
+  });
 
-  function facts(anyway: boolean) {
-    const s = status.value;
-    return {
-      state: repoState.value?.state ?? "clean",
-      detached: s ? isDetached(s.branch) : false,
-      agent: opts.agent.value,
-      dirty: s ? isDirty(s) : false,
-      anyway,
-    } as const;
+  function setRunning(path: string, kind: Exclude<Busy, null> | null) {
+    const next = new Map(running.value);
+    if (kind) next.set(path, kind);
+    else next.delete(path);
+    running.value = next;
   }
-  const pullFor = (anyway: boolean): { offer: PullOffer; refusal: Refusal | null } => {
-    const offer = pullOffer(status.value);
-    return { offer, refusal: pullRefusal({ offer, ...facts(anyway) }) };
-  };
-  const pushFor = (anyway: boolean): { offered: boolean; refusal: Refusal | null } => {
-    const offered = pushOffered(status.value);
-    const { state, detached, agent } = facts(anyway);
-    return { offered, refusal: offered ? pushRefusal({ state, detached, agent, anyway }) : null };
-  };
-  const pull = computed(() => pullFor(false));
-  const push = computed(() => pushFor(false));
 
   /**
-   * Run a clicked action on the shown task: clear the line, mark busy, and `say` a sentence
-   * only while the same task is shown. Does nothing while another action runs or with no task.
+   * Run a clicked action for the shown task `t`. `still()` is false once another task is
+   * shown: the body gives up after each wait when it is. `say` only speaks while `t` is shown.
+   * Does nothing while an action runs in `t`'s worktree, or with no task.
    */
-  async function act(kind: Exclude<Busy, null>, body: (t: { path: string; repo: string }, say: (text: string) => void) => Promise<void>) {
+  async function act(
+    kind: Exclude<Busy, null>,
+    body: (t: Task, still: () => boolean, say: (text: string, k?: "notice" | "error") => void) => Promise<void>,
+  ) {
     const t = opts.task.value;
-    if (!t || busy.value !== null) return;
+    if (!t || running.value.has(t.path)) return;
     const e = taskEpoch;
-    const say = (text: string) => {
-      if (e === taskEpoch) line.value = text;
+    const still = () => e === taskEpoch && shown(t);
+    const say = (text: string, k: "notice" | "error" = "error") => {
+      if (still()) line.value = { text, kind: k };
     };
-    line.value = "";
-    busy.value = kind;
+    line.value = null;
+    setRunning(t.path, kind);
     try {
-      await body(t, say);
+      await body(t, still, say);
     } finally {
-      busy.value = null;
+      setRunning(t.path, null);
     }
   }
 
   function refresh(): Promise<void> {
-    return act("fetch", async (_t, say) => {
+    return act("fetch", async (t, still, say) => {
       await fetchNow();
-      await reread();
+      if (!still()) return;
+      await reread(t);
       const err = meta.value.lastError;
       if (err) say(tw(err === "offline" ? "freshness.fetchOffline" : "freshness.fetchFailed"));
     });
   }
 
   function doPull(anyway = false): Promise<void> {
-    return act("pull", async (t, say) => {
+    return act("pull", async (t, still, say) => {
       try {
         await whenRepoIdle(t.repo);
-        await reread();
-        const { offer, refusal } = pullFor(anyway);
+        if (!still()) return;
+        const f = await reread(t);
+        if (!still()) return;
+        // `t` is still shown, so the agent read now is `t`'s, as it is after the wait.
+        const { offer, refusal } = pullFor(f, opts.agent.value, anyway);
         if (!offer) return;
         if (refusal) return say(refusalSentence(refusal, "freshness.pullAgentWorking"));
         if (offer.kind === "ff") {
@@ -250,26 +325,29 @@ export function useBranchFreshness(opts: {
       } catch (e) {
         say(tw("freshness.pullFailed", message(e)));
       }
-      await reread();
+      await reread(t);
     });
   }
 
   function doPush(anyway = false): Promise<void> {
-    return act("push", async (t, say) => {
+    return act("push", async (t, still, say) => {
       const failKey: WorkspaceKey = "integration.pushFailed";
       try {
         await whenRepoIdle(t.repo);
-        await reread();
-        const { offered, refusal } = pushFor(anyway);
+        if (!still()) return;
+        const f = await reread(t);
+        if (!still()) return;
+        const { offered, refusal } = pushFor(f, opts.agent.value, anyway);
         if (!offered) return;
         if (refusal) return say(refusalSentence(refusal, "integration.pushAgentWorking"));
         const out = await readers.push(t.path, t.repo);
-        if (out.kind === "stopped") say(tw(STOPPED_KEYS[out.reason]));
+        // Integration's classification: "nothing to push" is a notice, other stops are errors.
+        if (out.kind === "stopped") say(tw(STOPPED_KEYS[out.reason]), out.reason === "up-to-date" ? "notice" : "error");
         else if (out.kind === "failed") say(tw(failKey, out.message));
       } catch (e) {
         say(tw(failKey, message(e)));
       }
-      await reread();
+      await reread(t);
     });
   }
 
@@ -278,7 +356,7 @@ export function useBranchFreshness(opts: {
     target,
     pull,
     push,
-    busy: readonly(busy),
+    busy,
     line: readonly(line),
     refresh,
     doPull,

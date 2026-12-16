@@ -103,8 +103,10 @@ export function pushOffered(status: GitStatus | null): boolean {
 }
 
 /**
- * A fast-forward leaves local work alone: only an agent working refuses it. A rebase
- * rewrites the working tree and the branch: the rule of "Update from target".
+ * A fast-forward is refused while an agent works, then when tracked files are edited,
+ * staged or conflicted (the backend's fast-forward refuses them: better a disabled Pull
+ * with its reason than one refused after the click; untracked files do not count). A
+ * rebase rewrites the working tree and the branch: the rule of "Update from target".
  */
 export function pullRefusal(i: {
   offer: PullOffer;
@@ -116,6 +118,9 @@ export function pullRefusal(i: {
 }): Refusal | null {
   // Nothing to pull: nothing to refuse.
   if (i.offer === null) return null;
-  if (i.offer.kind === "ff") return i.agent === "working" ? { kind: "agent-working" } : null;
+  if (i.offer.kind === "ff") {
+    if (i.agent === "working") return { kind: "agent-working" };
+    return i.dirty ? { kind: "dirty" } : null;
+  }
   return updateRefusal({ state: i.state, detached: i.detached, agent: i.agent, dirty: i.dirty, anyway: i.anyway });
 }

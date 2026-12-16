@@ -42,15 +42,23 @@ function fakeReaders(init: Record<string, GitStatus> = {}) {
   const statuses: Record<string, GitStatus> = { ...init };
   const states: Record<string, RepoOperationState> = {};
   const holds: Record<string, Promise<void> | undefined> = {};
+  const failStates = new Set<string>();
   const r = {
     statuses,
     states,
     holds,
+    failStates,
+    /** The status as it is when the read starts, returned once its hold (if any) is released. */
     status: vi.fn(async (cwd: string) => {
-      if (holds[cwd]) await holds[cwd];
-      return statuses[cwd] ?? st();
+      const s = statuses[cwd] ?? st();
+      const h = holds[cwd];
+      if (h) await h;
+      return s;
     }),
-    repoState: vi.fn(async (cwd: string) => states[cwd] ?? rs()),
+    repoState: vi.fn(async (cwd: string) => {
+      if (failStates.has(cwd)) throw new Error("unreadable");
+      return states[cwd] ?? rs();
+    }),
     standing: vi.fn(async (_cwd: string, _ref: string) => standing(0)),
     remotes: vi.fn(async (_cwd: string) => ["origin"]),
     fastForward: vi.fn(async (_cwd: string): Promise<FastForwardResult> => ({ fastForwarded: true, behind: 1 })),
@@ -83,6 +91,28 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+const text = (m: { f: { line: { value: { text: string } | null } } }) => m.f.line.value?.text ?? "";
+
+/** A held `/repo` fetch: actions wait for it. */
+function holdFetch(repo = "/repo") {
+  let release!: () => void;
+  const held = new Promise<void>((res) => (release = res));
+  void repoFetch(repo, async () => {
+    await held;
+    return OK;
+  });
+  return release;
+}
+
+function hold(r: ReturnType<typeof fakeReaders>, path: string) {
+  let release!: () => void;
+  r.holds[path] = new Promise<void>((res) => (release = res));
+  return () => {
+    r.holds[path] = undefined;
+    release();
+  };
+}
+
 describe("useBranchFreshness", () => {
   it("reads the shown task: chips and offers", async () => {
     const r = fakeReaders({ "/a": st({ behind: 2 }) });
@@ -92,24 +122,48 @@ describe("useBranchFreshness", () => {
     expect(m.f.remote.value).toMatchObject({ kind: "counts", behind: 2, ahead: 0 });
     expect(m.f.pull.value).toEqual({ offer: { kind: "ff" }, refusal: null });
     expect(m.f.push.value.offered).toBe(false);
-    expect(m.f.target.value).toEqual({ ref: "main", behind: 3 });
+    expect(m.f.target.value).toEqual({ ref: "main", behind: 3, stale: false });
     m.stop();
   });
 
   it("a read that lands after the task changed is dropped", async () => {
     const r = fakeReaders({ "/a": st({ behind: 5 }), "/b": st({ ahead: 1 }) });
-    let release!: () => void;
-    r.holds["/a"] = new Promise<void>((res) => (release = res));
+    const releaseA = hold(r, "/a");
     const m = mount(r);
     await settle();
+    const releaseB = hold(r, "/b");
     m.task.value = { path: "/b", repo: "/repo" };
     await settle();
-    expect(m.f.remote.value).toMatchObject({ kind: "counts", ahead: 1, behind: 0 });
-    release();
+    releaseA();
     await settle();
-    // /a's late read does not overwrite /b's.
+    // /a's late read is not shown for /b: still unknown, not /a's counts.
+    expect(m.f.remote.value.kind).toBe("unknown");
+    releaseB();
+    await settle();
     expect(m.f.remote.value).toMatchObject({ kind: "counts", ahead: 1, behind: 0 });
-    expect(m.f.pull.value.offer).toBeNull();
+    m.stop();
+  });
+
+  it("a read from a previous showing of the same task is dropped", async () => {
+    const r = fakeReaders({ "/a": st({ behind: 5 }), "/b": st() });
+    const releaseOld = hold(r, "/a");
+    const m = mount(r);
+    await settle();
+    // /b's read never lands: no newer read is applied that would hide the old one.
+    hold(r, "/b");
+    m.task.value = { path: "/b", repo: "/repo" };
+    await settle();
+    r.statuses["/a"] = st({ ahead: 1 });
+    const releaseNew = hold(r, "/a");
+    m.task.value = { path: "/a", repo: "/repo" };
+    await settle();
+    releaseOld();
+    await settle();
+    // The first showing's read (behind 5) belongs to an older epoch.
+    expect(m.f.remote.value.kind).toBe("unknown");
+    releaseNew();
+    await settle();
+    expect(m.f.remote.value).toMatchObject({ kind: "counts", ahead: 1, behind: 0 });
     m.stop();
   });
 
@@ -117,12 +171,7 @@ describe("useBranchFreshness", () => {
     const r = fakeReaders({ "/a": st({ behind: 1 }) });
     const m = mount(r);
     await settle();
-    let release!: () => void;
-    const held = new Promise<void>((res) => (release = res));
-    void repoFetch("/repo", async () => {
-      await held;
-      return OK;
-    });
+    const release = holdFetch();
     const pulling = m.f.doPull();
     await settle();
     expect(m.f.busy.value).toBe("pull");
@@ -134,6 +183,73 @@ describe("useBranchFreshness", () => {
     m.stop();
   });
 
+  it("push waits for the in-flight fetch", async () => {
+    const r = fakeReaders({ "/a": st({ ahead: 1 }) });
+    const m = mount(r);
+    await settle();
+    const release = holdFetch();
+    const pushing = m.f.doPush();
+    await settle();
+    expect(m.f.busy.value).toBe("push");
+    expect(r.push).not.toHaveBeenCalled();
+    release();
+    await pushing;
+    expect(r.push).toHaveBeenCalledWith("/a", "/repo");
+    m.stop();
+  });
+
+  it("a pull clicked for a task that is no longer shown does nothing", async () => {
+    const r = fakeReaders({ "/a": st({ behind: 1 }), "/b": st({ behind: 1 }) });
+    const m = mount(r);
+    m.agent.value = "working";
+    await settle();
+    const release = holdFetch();
+    const pulling = m.f.doPull();
+    await settle();
+    m.task.value = { path: "/b", repo: "/repo" };
+    m.agent.value = null;
+    release();
+    await pulling;
+    expect(r.fastForward).not.toHaveBeenCalled();
+    expect(m.f.line.value).toBeNull();
+    m.stop();
+  });
+
+  it("a push clicked for a task that is no longer shown does nothing", async () => {
+    const r = fakeReaders({ "/a": st({ ahead: 1 }), "/b": st({ ahead: 1 }) });
+    const m = mount(r);
+    m.agent.value = "working";
+    await settle();
+    const release = holdFetch();
+    const pushing = m.f.doPush();
+    await settle();
+    m.task.value = { path: "/b", repo: "/repo" };
+    m.agent.value = null;
+    release();
+    await pushing;
+    expect(r.push).not.toHaveBeenCalled();
+    expect(m.f.line.value).toBeNull();
+    m.stop();
+  });
+
+  it("an action running in one task does not block the next task's buttons", async () => {
+    const r = fakeReaders({ "/a": st({ behind: 1 }), "/b": st({ ahead: 1 }) });
+    const m = mount(r);
+    await settle();
+    const release = holdFetch("/repo");
+    const pulling = m.f.doPull();
+    await settle();
+    expect(m.f.busy.value).toBe("pull");
+    m.task.value = { path: "/b", repo: "/repo2" };
+    await settle();
+    expect(m.f.busy.value).toBeNull();
+    await m.f.doPush();
+    expect(r.push).toHaveBeenCalledWith("/b", "/repo2");
+    release();
+    await pulling;
+    m.stop();
+  });
+
   it("pull refused while an agent works", async () => {
     const r = fakeReaders({ "/a": st({ behind: 1 }) });
     const m = mount(r);
@@ -141,7 +257,7 @@ describe("useBranchFreshness", () => {
     await settle();
     expect(m.f.pull.value.refusal).toEqual({ kind: "agent-working" });
     await m.f.doPull();
-    expect(m.f.line.value).toBe(tw("freshness.pullAgentWorking"));
+    expect(m.f.line.value).toEqual({ text: tw("freshness.pullAgentWorking"), kind: "error" });
     expect(r.fastForward).not.toHaveBeenCalled();
     m.stop();
   });
@@ -153,7 +269,21 @@ describe("useBranchFreshness", () => {
     await settle();
     await m.f.doPull();
     expect(r.fastForward).toHaveBeenCalled();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
+    m.stop();
+  });
+
+  it("the fast-forward is refused up front on edited tracked files, not on untracked ones", async () => {
+    const r = fakeReaders({ "/a": st({ behind: 1, unstaged: [{ path: "x", status: "modified" }] }) });
+    const m = mount(r);
+    await settle();
+    expect(m.f.pull.value).toEqual({ offer: { kind: "ff" }, refusal: { kind: "dirty" } });
+    await m.f.doPull();
+    expect(r.fastForward).not.toHaveBeenCalled();
+    expect(text(m)).toBe(tw("integration.dirty"));
+    r.statuses["/a"] = st({ behind: 1, untracked: ["new.txt"] });
+    await m.f.doPull();
+    expect(r.fastForward).toHaveBeenCalledWith("/a");
     m.stop();
   });
 
@@ -164,7 +294,7 @@ describe("useBranchFreshness", () => {
     expect(m.f.pull.value).toEqual({ offer: { kind: "rebase" }, refusal: { kind: "dirty" } });
     await m.f.doPull();
     expect(r.pullRebase).not.toHaveBeenCalled();
-    expect(m.f.line.value).toBe(tw("integration.dirty"));
+    expect(text(m)).toBe(tw("integration.dirty"));
     m.stop();
   });
 
@@ -175,10 +305,26 @@ describe("useBranchFreshness", () => {
     await settle();
     await m.f.doPull();
     expect(r.pullRebase).not.toHaveBeenCalled();
-    expect(m.f.line.value).toBe(tw("integration.agentUnknown"));
+    expect(text(m)).toBe(tw("integration.agentUnknown"));
     await m.f.doPull(true);
     expect(r.pullRebase).toHaveBeenCalledWith("/a");
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
+    m.stop();
+  });
+
+  it("fails closed while the repository state cannot be read", async () => {
+    const r = fakeReaders({ "/a": st({ behind: 1, ahead: 0 }) });
+    r.failStates.add("/a");
+    const m = mount(r);
+    await settle();
+    expect(m.f.pull.value).toEqual({ offer: null, refusal: null });
+    await m.f.doPull();
+    expect(r.fastForward).not.toHaveBeenCalled();
+    r.statuses["/a"] = st({ ahead: 1 });
+    await settle();
+    await m.f.doPush();
+    expect(m.f.push.value.offered).toBe(false);
+    expect(r.push).not.toHaveBeenCalled();
     m.stop();
   });
 
@@ -190,29 +336,32 @@ describe("useBranchFreshness", () => {
     expect(m.f.push.value).toEqual({ offered: true, refusal: { kind: "agent-working" } });
     await m.f.doPush();
     expect(r.push).not.toHaveBeenCalled();
-    expect(m.f.line.value).toBe(tw("integration.pushAgentWorking"));
+    expect(text(m)).toBe(tw("integration.pushAgentWorking"));
     // Integration's rule: "working" refuses even anyway; "unknown" lets anyway through.
     m.agent.value = "unknown";
     await settle();
     await m.f.doPush();
     expect(r.push).not.toHaveBeenCalled();
-    expect(m.f.line.value).toBe(tw("integration.agentUnknown"));
+    expect(text(m)).toBe(tw("integration.agentUnknown"));
     await m.f.doPush(true);
     expect(r.push).toHaveBeenCalledWith("/a", "/repo");
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
     m.stop();
   });
 
-  it("a stopped or failed push says what Integration says", async () => {
+  it("a stopped or failed push says what Integration says, nothing to push as a notice", async () => {
     const r = fakeReaders({ "/a": st({ ahead: 1 }) });
     const m = mount(r);
     await settle();
     r.push.mockResolvedValueOnce({ kind: "stopped", reason: "diverged" });
     await m.f.doPush();
-    expect(m.f.line.value).toBe(tw("integration.stopped.diverged"));
+    expect(m.f.line.value).toEqual({ text: tw("integration.stopped.diverged"), kind: "error" });
+    r.push.mockResolvedValueOnce({ kind: "stopped", reason: "up-to-date" });
+    await m.f.doPush();
+    expect(m.f.line.value).toEqual({ text: tw("integration.stopped.upToDate"), kind: "notice" });
     r.push.mockResolvedValueOnce({ kind: "failed", message: "rejected" });
     await m.f.doPush();
-    expect(m.f.line.value).toBe(tw("integration.pushFailed", "rejected"));
+    expect(m.f.line.value).toEqual({ text: tw("integration.pushFailed", "rejected"), kind: "error" });
     m.stop();
   });
 
@@ -220,18 +369,18 @@ describe("useBranchFreshness", () => {
     const r = fakeReaders({ "/a": st({ behind: 1 }) });
     const m = mount(r);
     await settle();
-    r.fastForward.mockResolvedValueOnce({ fastForwarded: false, reason: "trackedEdits", behind: 1 });
-    await m.f.doPull();
-    expect(m.f.line.value).toBe(tw("integration.dirty"));
     r.fastForward.mockResolvedValueOnce({ fastForwarded: false, reason: "localCommits", behind: 1 });
     await m.f.doPull();
-    expect(m.f.line.value).toBe(tw("freshness.ff.localCommits"));
+    expect(m.f.line.value).toEqual({ text: tw("freshness.ff.localCommits"), kind: "error" });
+    r.fastForward.mockResolvedValueOnce({ fastForwarded: false, reason: "noUpstream", behind: 0 });
+    await m.f.doPull();
+    expect(text(m)).toBe(tw("freshness.ff.noUpstream"));
     r.fastForward.mockResolvedValueOnce({ fastForwarded: false, reason: "gitRefused", stderr: "nope\n", behind: 1 });
     await m.f.doPull();
-    expect(m.f.line.value).toBe(tw("freshness.pullFailed", "nope"));
+    expect(text(m)).toBe(tw("freshness.pullFailed", "nope"));
     r.fastForward.mockResolvedValueOnce({ fastForwarded: false, reason: "upToDate", behind: 0 });
     await m.f.doPull();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
     m.stop();
   });
 
@@ -244,7 +393,7 @@ describe("useBranchFreshness", () => {
       return { success: false, message: "CONFLICT", conflicts: true };
     });
     await m.f.doPull();
-    expect(m.f.line.value).toBe(tw("freshness.rebaseStopped"));
+    expect(text(m)).toBe(tw("freshness.rebaseStopped"));
     m.stop();
   });
 
@@ -254,7 +403,7 @@ describe("useBranchFreshness", () => {
     await settle();
     r.pullRebase.mockResolvedValueOnce({ success: false, message: "fatal: no network\n" });
     await m.f.doPull();
-    expect(m.f.line.value).toBe(tw("freshness.pullFailed", "fatal: no network"));
+    expect(text(m)).toBe(tw("freshness.pullFailed", "fatal: no network"));
     m.stop();
   });
 
@@ -264,10 +413,10 @@ describe("useBranchFreshness", () => {
     m.agent.value = "working";
     await settle();
     await m.f.doPull();
-    expect(m.f.line.value).not.toBe("");
+    expect(m.f.line.value).not.toBeNull();
     m.task.value = { path: "/b", repo: "/repo" };
     await settle();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
     m.stop();
   });
 
@@ -277,37 +426,71 @@ describe("useBranchFreshness", () => {
     m.agent.value = "working";
     await settle();
     await m.f.doPull();
-    expect(m.f.line.value).not.toBe("");
+    expect(m.f.line.value).not.toBeNull();
     m.agent.value = null;
     await m.f.doPull();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
     m.stop();
   });
 
-  it("re-reads after each fetch settles, and a tick's failure never reaches the line", async () => {
+  it("a settled fetch re-reads; a failed one is reported only when clicked", async () => {
     const r = fakeReaders({ "/a": st() });
     const m = mount(r);
     await settle();
+    // A tick: the background fetch fails. The task is read again, the line says nothing.
     const before = r.status.mock.calls.length;
     noFetch.mockResolvedValueOnce({ success: false, message: "could not resolve host" });
     await repoFetch("/repo", noFetch, { online: async () => true });
     await settle();
     expect(r.status.mock.calls.length).toBeGreaterThan(before);
-    expect(m.f.line.value).toBe("");
-    m.stop();
-  });
-
-  it("a chip click fetches, re-reads and reports its own failure", async () => {
-    const r = fakeReaders({ "/a": st() });
-    const m = mount(r);
-    await settle();
+    expect(m.f.line.value).toBeNull();
+    // The same failure from a chip click is reported.
     noFetch.mockClear();
     noFetch.mockResolvedValueOnce({ success: false, message: "could not resolve host" });
     await m.f.refresh();
     expect(noFetch).toHaveBeenCalledWith("/repo");
-    expect(m.f.line.value).toBe(tw("freshness.fetchOffline"));
+    expect(m.f.line.value).toEqual({ text: tw("freshness.fetchOffline"), kind: "error" });
     await m.f.refresh();
-    expect(m.f.line.value).toBe("");
+    expect(m.f.line.value).toBeNull();
+    m.stop();
+  });
+
+  it("the target chip is stale after a failed fetch", async () => {
+    const r = fakeReaders({ "/a": st() });
+    r.standing.mockImplementation(async () => standing(2));
+    const m = mount(r);
+    await settle();
+    expect(m.f.target.value).toEqual({ ref: "main", behind: 2, stale: false });
+    noFetch.mockResolvedValueOnce({ success: false, message: "boom" });
+    await repoFetch("/repo", noFetch, { online: async () => true });
+    await settle();
+    expect(m.f.target.value).toEqual({ ref: "main", behind: 2, stale: true });
+    m.stop();
+  });
+
+  it("the target chip is stale before the first fetch", async () => {
+    const r = fakeReaders({ "/a": st() });
+    r.standing.mockImplementation(async () => standing(2));
+    const release = holdFetch();
+    const m = mount(r);
+    await settle();
+    expect(m.f.target.value).toEqual({ ref: "main", behind: 2, stale: true });
+    release();
+    m.stop();
+  });
+
+  it("reads the remote names once per shown task", async () => {
+    const r = fakeReaders({ "/a": st({ behind: 1 }), "/b": st() });
+    const m = mount(r);
+    await settle();
+    await m.f.doPull();
+    await m.f.refresh();
+    expect(r.remotes).toHaveBeenCalledTimes(1);
+    m.task.value = { path: "/b", repo: "/repo" };
+    await settle();
+    m.task.value = { path: "/a", repo: "/repo" };
+    await settle();
+    expect(r.remotes).toHaveBeenCalledTimes(3);
     m.stop();
   });
 
