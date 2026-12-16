@@ -4184,6 +4184,31 @@ mod pathspec_tests {
         }
     }
 
+    // A local upstream (`branch.<b>.remote = .`) resolves: porcelain prints
+    // `# branch.ab`, so the CLI path keeps it, as libgit2 does.
+    #[test]
+    fn git_status_keeps_a_local_upstream() {
+        let repo = TempRepo::new();
+        repo.write("root.txt", "root");
+        repo.commit_all("root");
+        repo.git(&["branch", "base"]);
+        repo.git(&["config", "branch.main.remote", "."]);
+        repo.git(&["config", "branch.main.merge", "refs/heads/base"]);
+        repo.write("more.txt", "more");
+        repo.commit_all("more");
+
+        let cli = git_status_cli(repo.cwd(), None).expect("git_status_cli failed");
+        let lg2 = git_status_libgit2(&repo.cwd()).expect("git_status_libgit2 failed");
+        assert_eq!(
+            cli.remote.as_deref(),
+            Some("base"),
+            "CLI keeps a local upstream"
+        );
+        assert_eq!((cli.ahead, cli.behind), (1, 0));
+        assert_eq!(lg2.remote, cli.remote, "libgit2 agrees");
+        assert_eq!((lg2.ahead, lg2.behind), (1, 0));
+    }
+
     // ── Untracked directories (issue #181) ────────────────────
     //
     // git's default `--untracked-files=normal` collapses a brand-new
