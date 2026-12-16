@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+/**
+ * Session's status bar and branch freshness in the shell: the bar shows with only
+ * freshness to say, the poller fetches only while Session shows the task, and the
+ * target chip opens Integration. The git readers are mocked backend wrappers.
+ */
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("../../utils/backend", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
+    getGitStatus: vi.fn(async () => ({
+      branch: "task/fix",
+      remote: "origin/task/fix",
+      remoteBranchExists: true,
+      ahead: 0,
+      behind: 2,
+      mainCommitCount: 0,
+      pushRemote: null,
+      aheadPush: 0,
+      staged: [],
+      unstaged: [],
+      untracked: [],
+      conflicted: [],
+    })),
+    gitRepoState: vi.fn(async () => ({ state: "clean", hasConflict: false, operationHead: null, targetBranch: null, step: 0, total: 0 })),
+    gitFetch: vi.fn(async () => ({ success: true, message: "" })),
+    gitExec: vi.fn(async (_cwd: string, args: string[]) =>
+      args[0] === "remote" ? { stdout: "origin\n", stderr: "", exitCode: 0 } : { stdout: "", stderr: "", exitCode: 0 },
+    ),
+  }),
+);
+vi.mock("../../utils/backend-integration", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backend-integration")>()),
+  gitAheadBehind: vi.fn(async () => ({ oid: "t", headOid: "h", ahead: 0, behind: 5, localBranch: false, upstream: null, remote: "origin" })),
+}));
+vi.mock("../../utils/backend-task-changes", async (importOriginal) => {
+  const m = await import("./workspaceShellMocks");
+  return m.backendTaskChangesMock(await importOriginal<typeof import("../../utils/backend-task-changes")>(), () => ({
+    ...m.emptyTaskChanges(),
+    target: { ref: "origin/main", source: "upstream" },
+  }));
+});
+vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
+vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
+vi.mock("../IntegrationMode.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return { __esModule: true, default: defineComponent({ props: { taskPath: String }, setup: () => () => h("div", { class: "im-stub" }) }) };
+});
+vi.mock("../workspaceMenu", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
+);
+vi.mock("../../utils/backend-agent", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+);
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
+
+import { X, choose, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
+import { useTasks } from "../useTasks";
+import { useTerminalSessions } from "../../composables/useTerminalSessions";
+import { gitFetch } from "../../utils/backend";
+import { setMode } from "../useTaskMode";
+import { _resetRepoFetch } from "../useRepoFetchPoller";
+
+useShellHarness();
+beforeEach(() => {
+  _resetRepoFetch();
+});
+
+const bar = () => container.querySelector<HTMLElement>(".ws-statusbar");
+
+describe("WorkspaceBody — branch freshness in Session's status bar", () => {
+  it("with Session shown, the bar appears with a shell tab alone (no agent chip)", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__remote")?.textContent).toContain("↓2"));
+    expect(bar()!.querySelector(".ws-statusbar__agent")).toBeNull();
+    expect(container.querySelector(".ws-surfaces")!.classList.contains("ws-surfaces--bar")).toBe(true);
+    expect(bar()!.querySelector(".ws-statusbar__pull")).not.toBeNull();
+    expect(vi.mocked(gitFetch)).toHaveBeenCalledWith("/r1");
+  });
+
+  it("in Files mode the poller does not fetch; back in Session it does", async () => {
+    await mountShell();
+    // The repository's main task, selected at open in Session, was fetched: start from there.
+    setMode(X, "files");
+    vi.mocked(gitFetch).mockClear();
+    useTasks().select(X);
+    await settle();
+    await settle();
+    expect(vi.mocked(gitFetch)).not.toHaveBeenCalled();
+    await choose("session");
+    await vi.waitFor(() => expect(vi.mocked(gitFetch)).toHaveBeenCalledWith("/r1"));
+  });
+
+  it("a click on the target chip switches the task to Integration", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+    const chip = await vi.waitFor(() => {
+      const c = bar()?.querySelector<HTMLButtonElement>(".ws-statusbar__target");
+      expect(c).toBeTruthy();
+      return c!;
+    });
+    expect(chip.textContent!.trim()).toBe("origin/main +5");
+    chip.click();
+    await settle();
+    expect(radio("integration").getAttribute("aria-checked")).toBe("true");
+  });
+});

@@ -31,6 +31,8 @@ useShellHarness();
 
 const bar = () => container.querySelector(".ws-statusbar");
 const surfaces = () => container.querySelector<HTMLElement>(".ws-surfaces")!;
+/** The agent chip: the bar itself now also carries the branch's freshness, even under a shell tab. */
+const agentChip = () => container.querySelector(".ws-statusbar__agent");
 
 async function selectX() {
   await mountShell();
@@ -39,12 +41,13 @@ async function selectX() {
 }
 
 describe("WorkspaceBody — status bar", () => {
-  it("a shell tab alone has no status bar", async () => {
+  it("a shell tab alone has no agent chip; the bar stays for the branch's freshness", async () => {
     await selectX();
     await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
     await settle();
-    expect(bar()).toBeNull();
-    expect(surfaces().classList.contains("ws-surfaces--bar")).toBe(false);
+    expect(agentChip()).toBeNull();
+    expect(bar()!.querySelector(".ws-statusbar__remote")).not.toBeNull();
+    expect(surfaces().classList.contains("ws-surfaces--bar")).toBe(true);
   });
 
   it("a claude tab gets one, under the terminal", async () => {
@@ -63,10 +66,10 @@ describe("WorkspaceBody — status bar", () => {
     await sessions.openTab(X, X, () => {}, { type: "claude" });
     await sessions.openTab(X, X, () => {}, { type: "shell" });
     await settle();
-    expect(bar()).toBeNull();
+    expect(agentChip()).toBeNull();
     sessions.setActive(X, sessions.tabsFor(X)[0].id);
     await settle();
-    expect(bar()).not.toBeNull();
+    expect(agentChip()).not.toBeNull();
   });
 
   it("two agent tabs: switching swaps name and status", async () => {
@@ -95,6 +98,6 @@ describe("WorkspaceBody — status bar", () => {
     await sessions.openTab("/r1", "/r1", () => {}, { type: "claude" });
     await sessions.openTab(X, X, () => {}, { type: "shell" });
     await settle();
-    expect(bar()).toBeNull();
+    expect(agentChip()).toBeNull();
   });
 });

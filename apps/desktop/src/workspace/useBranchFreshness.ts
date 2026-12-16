@@ -102,6 +102,16 @@ export type FreshnessLine = { text: string; kind: "notice" | "error" } | null;
 
 type Task = { path: string; repo: string };
 
+/** What Session's status bar draws: the unwrapped state of `useBranchFreshness`. */
+export interface FreshnessView {
+  remote: RemoteChip;
+  target: { ref: string; behind: number; stale: boolean } | null;
+  pull: { offer: PullOffer; refusal: Refusal | null };
+  push: { offered: boolean; refusal: Refusal | null };
+  busy: Busy;
+  line: FreshnessLine;
+}
+
 /** What one read of a task's worktree found; null where a read failed. */
 interface Facts {
   status: GitStatus | null;

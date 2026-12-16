@@ -6,25 +6,135 @@
  * opens the restore view; it exists only for a count the workspace has read.
  * When the view cannot open (`restoreOpens` false: the tool rail is disabled),
  * the count stays, as plain text with the same look, never a dead button.
+ *
+ * With `freshness` (the shown task's branch, `useBranchFreshness`), the git group
+ * follows, at the right: the remote chip (a click checks the remote now), Pull and
+ * Push when offered, the target chip (a click opens Integration), and one line under
+ * the chips for the last clicked action's refusal or failure. A refused or busy
+ * button stays focusable (`aria-disabled`), its reason in its tooltip and description.
  */
+import { computed, useId } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
+import { useI18n } from "../composables/useI18n";
 import { tw, twCount } from "../utils/workspaceStrings";
+import type { WorkspaceKey } from "../locales/workspace/en";
+import { refusalSentence } from "./integrationRefusal";
+import type { RemoteChip } from "./branchFreshness";
 import type { StatusChips } from "./sessionChrome";
+import type { FreshnessView } from "./useBranchFreshness";
 
-withDefaults(defineProps<{ chips: StatusChips; restoreOpens?: boolean }>(), { restoreOpens: true });
+const props = withDefaults(defineProps<{ chips: StatusChips | null; restoreOpens?: boolean; freshness?: FreshnessView | null }>(), {
+  restoreOpens: true,
+  freshness: null,
+});
 const restoreLabel = (n: number) => twCount(n, "statusBar.restoreOne", "statusBar.restoreOther");
 const restoreCount = (n: number) => twCount(n, "statusBar.restoreCountOne", "statusBar.restoreCountOther");
-defineEmits<{ restore: [] }>();
+const emit = defineEmits<{ restore: []; refresh: []; pull: [anyway: boolean]; push: [anyway: boolean]; openIntegration: [] }>();
+
+const { locale } = useI18n();
+function timeOf(at: number): string {
+  const opts: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+  try {
+    return new Date(at).toLocaleTimeString(locale.value, opts);
+  } catch {
+    return new Date(at).toLocaleTimeString(undefined, opts);
+  }
+}
+
+const UNKNOWN_KEY: Record<Extract<RemoteChip, { kind: "unknown" }>["reason"], WorkspaceKey> = {
+  "no-fetch-yet": "freshness.state.noFetchYet",
+  offline: "freshness.state.offline",
+  "no-remote": "freshness.state.noRemote",
+  failed: "freshness.state.failed",
+};
+
+/** The remote chip's visible text: counts (non-zero parts only), "Not pushed", "…"; "" for the check. */
+const remoteText = computed(() => {
+  const r = props.freshness?.remote;
+  if (!r) return "";
+  switch (r.kind) {
+    case "counts":
+      return [r.behind > 0 ? `↓${r.behind}` : "", r.ahead > 0 ? `↑${r.ahead}` : ""].filter(Boolean).join(" ");
+    case "unpublished":
+      return tw("freshness.notPushed");
+    case "unknown":
+      return "…";
+    case "up-to-date":
+      return "";
+  }
+});
+const remoteStale = computed(() => {
+  const r = props.freshness?.remote;
+  return !!r && (r.kind === "counts" || r.kind === "up-to-date") && r.stale;
+});
+/** What the remote chip says in words: its state, then when it was last checked. */
+const remoteWords = computed(() => {
+  const r = props.freshness?.remote;
+  if (!r) return "";
+  const parts: string[] = [];
+  switch (r.kind) {
+    case "counts":
+      if (r.behind > 0) parts.push(twCount(r.behind, "freshness.state.behindOne", "freshness.state.behindOther"));
+      if (r.ahead > 0) parts.push(twCount(r.ahead, "freshness.state.aheadOne", "freshness.state.aheadOther"));
+      break;
+    case "up-to-date":
+      parts.push(tw("freshness.state.upToDate"));
+      break;
+    case "unpublished":
+      parts.push(tw("freshness.state.notPushed"));
+      break;
+    case "unknown":
+      parts.push(tw(UNKNOWN_KEY[r.reason]));
+      break;
+  }
+  if (r.kind !== "unpublished" && r.lastOk !== null) {
+    parts.push(tw(remoteStale.value ? "freshness.lastCheckedFailed" : "freshness.lastChecked", timeOf(r.lastOk)));
+  }
+  return parts.join(" ");
+});
+const remoteTooltip = computed(() => `${remoteWords.value} ${tw("freshness.checkNow")}`);
+const remoteLabel = computed(() => tw("freshness.remoteLabel", remoteWords.value));
+
+const busy = computed(() => props.freshness?.busy ?? null);
+const pullWhy = computed(() => refusalSentence(props.freshness?.pull.refusal ?? null, "freshness.pullAgentWorking"));
+const pushWhy = computed(() => refusalSentence(props.freshness?.push.refusal ?? null, "integration.pushAgentWorking"));
+const pullLabel = computed(() =>
+  busy.value === "pull" ? tw("freshness.pulling") : props.freshness?.pull.offer?.kind === "rebase" ? tw("freshness.pullRebase") : tw("freshness.pull"),
+);
+const pullAnyway = computed(() => props.freshness?.pull.offer?.kind === "rebase" && props.freshness.pull.refusal?.kind === "agent-unknown");
+const pushAnyway = computed(() => props.freshness?.push.refusal?.kind === "agent-unknown");
+
+const targetWords = computed(() => {
+  const t = props.freshness?.target;
+  return t ? tw("freshness.targetLabel", t.ref, twCount(t.behind, "freshness.targetOne", "freshness.targetOther")) : "";
+});
+const targetTooltip = computed(() =>
+  props.freshness?.target?.stale ? `${targetWords.value} ${tw("freshness.targetStale")}` : targetWords.value,
+);
+
+const pullWhyId = useId();
+const pushWhyId = useId();
+
+/** Clicks: nothing while an action runs; a refused button only says why (its tooltip). */
+function onRefresh() {
+  if (busy.value === null) emit("refresh");
+}
+function onPull(anyway: boolean) {
+  if (busy.value === null && (anyway || !pullWhy.value)) emit("pull", anyway);
+}
+function onPush(anyway: boolean) {
+  if (busy.value === null && (anyway || !pushWhy.value)) emit("push", anyway);
+}
 </script>
 
 <template>
   <div class="ws-statusbar" role="group" :aria-label="tw('statusBar.label')">
-    <span v-if="chips.agent" class="ws-statusbar__chip ws-statusbar__agent">
+    <span v-if="chips?.agent" class="ws-statusbar__chip ws-statusbar__agent">
       <AgentIcon :agent="chips.agent.type" :size="14" />
       <span>{{ chips.agent.name }}</span>
       <span v-if="chips.agent.status" class="ws-statusbar__status"><span aria-hidden="true">·</span> {{ chips.agent.status }}</span>
     </span>
-    <template v-if="chips.restorePoints !== null">
+    <template v-if="chips && chips.restorePoints !== null">
       <button
         v-if="restoreOpens"
         type="button"
@@ -54,12 +164,83 @@ defineEmits<{ restore: [] }>();
         <span class="ws-statusbar__sr">{{ restoreCount(chips.restorePoints) }}</span>
       </span>
     </template>
+    <template v-if="freshness">
+      <span class="ws-statusbar__git">
+        <button
+          type="button"
+          class="ws-statusbar__chip ws-statusbar__action ws-statusbar__remote"
+          :class="{ 'ws-statusbar__chip--stale': remoteStale }"
+          :aria-label="remoteLabel"
+          :aria-disabled="busy !== null ? 'true' : undefined"
+          :aria-busy="busy === 'fetch' ? 'true' : undefined"
+          v-tooltip="remoteTooltip"
+          @click="onRefresh"
+        >
+          <svg v-if="freshness.remote.kind === 'up-to-date'" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3.5 8.5l3 3 6-7" />
+          </svg>
+          <span v-else aria-hidden="true">{{ remoteText }}</span>
+        </button>
+        <button
+          v-if="freshness.pull.offer"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm ws-statusbar__action ws-statusbar__pull"
+          :aria-disabled="busy !== null || pullWhy ? 'true' : undefined"
+          :aria-describedby="pullWhy ? pullWhyId : undefined"
+          v-tooltip="pullWhy || undefined"
+          @click="onPull(false)"
+        >{{ pullLabel }}</button>
+        <span v-if="freshness.pull.offer && pullWhy" :id="pullWhyId" class="ws-statusbar__sr">{{ pullWhy }}</span>
+        <button
+          v-if="pullAnyway"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm ws-statusbar__action ws-statusbar__anyway"
+          :aria-disabled="busy !== null ? 'true' : undefined"
+          @click="onPull(true)"
+        >{{ tw("freshness.pullAnyway") }}</button>
+        <button
+          v-if="freshness.push.offered"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm ws-statusbar__action ws-statusbar__push"
+          :aria-disabled="busy !== null || pushWhy ? 'true' : undefined"
+          :aria-describedby="pushWhy ? pushWhyId : undefined"
+          v-tooltip="pushWhy || undefined"
+          @click="onPush(false)"
+        >{{ busy === "push" ? tw("integration.pushing") : tw("integration.push") }}</button>
+        <span v-if="freshness.push.offered && pushWhy" :id="pushWhyId" class="ws-statusbar__sr">{{ pushWhy }}</span>
+        <button
+          v-if="pushAnyway"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm ws-statusbar__action ws-statusbar__anyway"
+          :aria-disabled="busy !== null ? 'true' : undefined"
+          @click="onPush(true)"
+        >{{ tw("integration.pushAnyway") }}</button>
+        <button
+          v-if="freshness.target"
+          type="button"
+          class="ws-statusbar__chip ws-statusbar__action ws-statusbar__target"
+          :class="{ 'ws-statusbar__chip--stale': freshness.target.stale }"
+          :aria-label="targetWords"
+          v-tooltip="targetTooltip"
+          @click="emit('openIntegration')"
+        >
+          <span aria-hidden="true">{{ freshness.target.ref }} +{{ freshness.target.behind }}</span>
+        </button>
+      </span>
+      <p
+        v-if="freshness.line"
+        class="ws-statusbar__line"
+        :class="{ 'ws-statusbar__line--error': freshness.line.kind === 'error' }"
+        :role="freshness.line.kind === 'error' ? 'alert' : 'status'"
+      >{{ freshness.line.text }}</p>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .ws-statusbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   flex: none;
@@ -110,5 +291,60 @@ button.ws-statusbar__restore:hover {
 button.ws-statusbar__restore:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
+}
+
+/* ─── Branch freshness: at the right of the agent and restore chips ─── */
+.ws-statusbar__git {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+button.ws-statusbar__remote,
+button.ws-statusbar__target {
+  border: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--ws-text-secondary);
+  cursor: pointer;
+}
+button.ws-statusbar__remote:hover,
+button.ws-statusbar__target:hover {
+  color: var(--ws-text);
+}
+button.ws-statusbar__target {
+  font-family: var(--font-mono);
+}
+/* A count kept from before a failed fetch: muted by colour (the same on hover). */
+.ws-statusbar__chip--stale {
+  color: var(--ws-text-muted);
+}
+button.ws-statusbar__chip--stale:hover {
+  color: var(--ws-text-muted);
+}
+/* Refused or busy: muted by colour, never opacity, and no hover tint. Scoped, (0,5,0) beats
+   the shared .btn.ws-btn--secondary:hover:not(:disabled) (0,4,0). */
+.ws-statusbar__action[aria-disabled="true"] {
+  cursor: default;
+}
+.btn.ws-btn--secondary.ws-statusbar__action[aria-disabled="true"] {
+  color: var(--ws-text-muted);
+  background: var(--ws-btn-secondary-bg);
+  cursor: not-allowed;
+}
+.ws-statusbar__action:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+/* The last clicked action's sentence: its own row under the chips. */
+.ws-statusbar__line {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ws-text-muted);
+  overflow-wrap: anywhere;
+}
+.ws-statusbar__line--error {
+  color: var(--ws-danger-text);
 }
 </style>

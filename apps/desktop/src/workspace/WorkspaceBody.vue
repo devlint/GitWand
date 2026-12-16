@@ -83,6 +83,7 @@ import { agentLineVar, headerAgent, modeCount, statusChips, tabAgent } from "./s
 import SessionStatusBar from "./SessionStatusBar.vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useTaskStats } from "./useTaskStats";
+import { useBranchFreshness, type FreshnessView } from "./useBranchFreshness";
 import type { TaskChanges } from "../utils/backend-task-changes";
 import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
@@ -891,6 +892,37 @@ const restoreCount = useRestoreCount({
   enabled: () => settings.value.snapshotsEnabled,
   onCaptured: turnCapture.onCaptured,
 });
+// Session's status bar: is the shown task's branch up to date with its remote and its
+// target, Pull and Push. Fetches only while Session shows a task (the poller stops otherwise).
+const freshnessTask = computed(() => {
+  const task = selected.value;
+  return task && sessionShown.value ? { path: task.path, repo: task.repoPath } : null;
+});
+const freshness = useBranchFreshness({
+  task: freshnessTask,
+  target: computed(() => {
+    const path = freshnessTask.value?.path;
+    return path ? (taskStats.stats.value.get(path)?.target ?? null) : null;
+  }),
+  agent: computed(() => (freshnessTask.value ? agentStateOf(tabsOf(freshnessTask.value.path)) : null)),
+});
+const freshnessView = computed<FreshnessView | null>(() =>
+  freshnessTask.value
+    ? {
+        remote: freshness.remote.value,
+        target: freshness.target.value,
+        pull: freshness.pull.value,
+        push: freshness.push.value,
+        busy: freshness.busy.value,
+        line: freshness.line.value,
+      }
+    : null,
+);
+/** The target chip: Integration's step 1 updates from the target. */
+function openIntegrationFromBar() {
+  const path = freshnessTask.value?.path;
+  if (path) setMode(path, "integration");
+}
 const prSend = createPrSendToAgent({
   send: agentSend.api,
   path: () => prShownPath.value,
@@ -2086,7 +2118,7 @@ async function backToClassic() {
         <div
           v-show="selectedHasTabs && sessionShown"
           class="ws-centre__main ws-surfaces"
-          :class="{ 'ws-surfaces--bar': selectedChips, 'ws-surfaces--perms': permsInFrame && tabRequests.length > 0 }"
+          :class="{ 'ws-surfaces--bar': selectedChips || freshnessView, 'ws-surfaces--perms': permsInFrame && tabRequests.length > 0 }"
         >
           <!-- A direct child of .ws-surfaces (CSS order puts it under the tabs), outside every
                TerminalSurface: a key typed in a card never reaches the terminal. First in the
@@ -2134,10 +2166,15 @@ async function backToClassic() {
           />
           <!-- The rail disabled, the restore view cannot open: the count shows as text. -->
           <SessionStatusBar
-            v-if="selectedChips"
+            v-if="selectedChips || freshnessView"
             :chips="selectedChips"
             :restore-opens="railState.disabledReason === null"
+            :freshness="freshnessView"
             @restore="showRestoreView"
+            @refresh="freshness.refresh"
+            @pull="freshness.doPull"
+            @push="freshness.doPush"
+            @open-integration="openIntegrationFromBar"
           />
         </div>
         <!-- Mounted when a task first shows Files mode, then kept: each task keeps its tabs. -->
