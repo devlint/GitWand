@@ -82,6 +82,23 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
     expect(vi.mocked(gitFetch)).toHaveBeenCalledWith("/r1", undefined, "origin");
   });
 
+  it("with no tab, the bar shows under the task launcher, with Pull", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__remote")?.textContent).toContain("↓2"));
+    expect(container.querySelectorAll(".ws-statusbar")).toHaveLength(1);
+    expect(bar()!.closest(".ws-launch")).not.toBeNull();
+    expect(container.querySelector(".ws-launch .ws-launcher")).not.toBeNull();
+    expect(bar()!.querySelector(".ws-statusbar__pull")).not.toBeNull();
+    // A tab opens: the one bar moves into the terminal frame.
+    await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+    await settle();
+    expect(container.querySelectorAll(".ws-statusbar")).toHaveLength(1);
+    expect(bar()!.closest(".ws-surfaces")).not.toBeNull();
+    expect(container.querySelector(".ws-launch")).toBeNull();
+  });
+
   it("in Files mode the poller does not fetch; back in Session it does", async () => {
     // Both tasks in Files before the shell opens: the main task, selected at open, would be
     // fetched at once in Session (the first test), so no call at all proves the gate. (Starting

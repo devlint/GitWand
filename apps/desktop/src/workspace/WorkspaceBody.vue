@@ -2114,7 +2114,23 @@ async function backToClassic() {
             @shape="(shape) => onCardShape(r, shape)"
           />
         </div>
-        <TaskLauncher v-if="sessionShown && !selectedHasTabs" class="ws-centre__main" :task="selected" @launch="launch" />
+        <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
+             before an agent starts. With tabs, the one bar sits in the terminal frame. -->
+        <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
+          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" />
+          <SessionStatusBar
+            v-if="selectedChips || freshnessView"
+            class="ws-launch__bar"
+            :chips="selectedChips"
+            :restore-opens="railState.disabledReason === null"
+            :freshness="freshnessView"
+            @restore="showRestoreView"
+            @refresh="freshness.refresh"
+            @pull="freshness.doPull"
+            @push="freshness.doPush"
+            @open-integration="openIntegrationFromBar"
+          />
+        </div>
         <div
           v-show="selectedHasTabs && sessionShown"
           class="ws-centre__main ws-surfaces"
@@ -2166,7 +2182,7 @@ async function backToClassic() {
           />
           <!-- The rail disabled, the restore view cannot open: the count shows as text. -->
           <SessionStatusBar
-            v-if="selectedChips || freshnessView"
+            v-if="selectedHasTabs && (selectedChips || freshnessView)"
             :chips="selectedChips"
             :restore-opens="railState.disabledReason === null"
             :freshness="freshnessView"
@@ -2613,6 +2629,21 @@ async function backToClassic() {
   display: flex;
   flex-direction: column;
   padding: 4px 20px 20px;
+}
+.ws-launch {
+  display: flex;
+  flex-direction: column;
+}
+.ws-launch__launcher {
+  flex: 1;
+  min-height: 0;
+}
+/* Alone under the launcher, not closing a terminal frame: a full outline. Two classes:
+   the bar's own scoped rule must not win on load order. */
+.ws-launch .ws-launch__bar {
+  margin: 0 20px 20px;
+  border-top-color: var(--ws-inset-border);
+  border-radius: var(--ws-radius-frame);
 }
 .ws-confirm__message {
   margin: 0;
