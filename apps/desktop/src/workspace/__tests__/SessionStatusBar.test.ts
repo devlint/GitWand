@@ -218,6 +218,46 @@ describe("SessionStatusBar — freshness", () => {
     expect(String(tooltips.get(chip))).toContain(tw("freshness.lastChecked", time));
   });
 
+  it("state colours: up to date says so in green, behind is amber, stale or ahead is neither", () => {
+    let { bar } = mountFresh(fresh());
+    expect(remoteChip(bar).classList.contains("ws-statusbar__remote--ok")).toBe(true);
+    // The word beside the check, not the check alone (hidden: the label already says it).
+    expect(text(remoteChip(bar))).toBe(tw("freshness.upToDate"));
+    expect(remoteChip(bar).querySelector(".ws-statusbar__remote-word")!.getAttribute("aria-hidden")).toBe("true");
+    ({ bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 1, behind: 2, stale: false, lastOk: AT } })));
+    expect(remoteChip(bar).classList.contains("ws-statusbar__remote--behind")).toBe(true);
+    expect(remoteChip(bar).classList.contains("ws-statusbar__remote--ok")).toBe(false);
+    ({ bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 1, behind: 0, stale: false, lastOk: AT } })));
+    expect(remoteChip(bar).className).not.toMatch(/--ok|--behind/);
+    // A count kept from before a failed fetch stays muted: no state colour.
+    ({ bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 0, behind: 2, stale: true, lastOk: AT } })));
+    expect(remoteChip(bar).className).not.toMatch(/--ok|--behind/);
+    ({ bar } = mountFresh(fresh({ remote: { kind: "up-to-date", stale: true, lastOk: AT } })));
+    expect(remoteChip(bar).className).not.toMatch(/--ok|--behind/);
+  });
+
+  it("Pull is the primary button when it can run; refused or busy it is secondary", () => {
+    const offer = { kind: "ff" } as FreshnessView["pull"]["offer"];
+    const behind = { kind: "counts", ahead: 0, behind: 2, stale: false, lastOk: AT } as const;
+    const pullBtn = (bar: HTMLElement) => bar.querySelector<HTMLButtonElement>(".ws-statusbar__pull")!;
+    let { bar } = mountFresh(fresh({ remote: behind, pull: { offer, refusal: null } }));
+    expect(pullBtn(bar).classList.contains("ws-btn--primary")).toBe(true);
+    expect(pullBtn(bar).classList.contains("ws-btn--secondary")).toBe(false);
+    ({ bar } = mountFresh(fresh({ remote: behind, pull: { offer, refusal: { kind: "agent-working" } as FreshnessView["pull"]["refusal"] } })));
+    expect(pullBtn(bar).classList.contains("ws-btn--secondary")).toBe(true);
+    expect(pullBtn(bar).classList.contains("ws-btn--primary")).toBe(false);
+    ({ bar } = mountFresh(fresh({ remote: behind, pull: { offer, refusal: null }, busy: "pull" })));
+    expect(pullBtn(bar).classList.contains("ws-btn--secondary")).toBe(true);
+  });
+
+  it("source: the bar's text is one step brighter than muted; state colours use the theme's pairs", () => {
+    const src = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8");
+    const css = src.slice(src.indexOf("<style"));
+    expect(css).toMatch(/\n\.ws-statusbar \{[^}]*color:\s*var\(--ws-text-secondary\);/);
+    expect(css).toMatch(/\.ws-statusbar__remote--ok \{[^}]*color:\s*var\(--ws-pr-text\);[^}]*background:\s*var\(--ws-pr-chip-bg\);/);
+    expect(css).toMatch(/\.ws-statusbar__remote--behind \{[^}]*color:\s*var\(--ws-waiting-counter-text\);[^}]*background:\s*var\(--ws-waiting-counter-bg\);/);
+  });
+
   it("the remote chip's name and tooltip are one text: the state is read once", () => {
     const { bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 1, behind: 2, stale: false, lastOk: AT } }));
     const chip = remoteChip(bar);

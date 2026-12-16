@@ -518,6 +518,7 @@ const en = {
   "freshness.fetchFailed": "The remote could not be fetched.",
   "freshness.remoteLabel": "Remote: {0}",
   "freshness.notPushed": "Not pushed",
+  "freshness.upToDate": "Up to date",
   "freshness.state.upToDate": "Up to date with the remote.",
   "freshness.state.notPushed": "This branch is not on the remote yet.",
   "freshness.state.behindOne": "1 commit to pull.",

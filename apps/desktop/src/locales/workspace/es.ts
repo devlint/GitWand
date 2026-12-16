@@ -509,6 +509,7 @@ const dict: Record<WorkspaceKey, string> = {
   "freshness.fetchFailed": "No se pudo hacer fetch del remoto.",
   "freshness.remoteLabel": "Remoto: {0}",
   "freshness.notPushed": "Sin publicar",
+  "freshness.upToDate": "Al día",
   "freshness.state.upToDate": "Al día con el remoto.",
   "freshness.state.notPushed": "Esta rama todavía no está en el remoto.",
   "freshness.state.behindOne": "1 commit por traer.",

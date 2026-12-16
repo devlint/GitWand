@@ -98,6 +98,18 @@ const remoteWords = computed(() => {
 });
 const busy = computed(() => props.freshness?.busy ?? null);
 /**
+ * The remote chip's state colour: green when up to date, amber with commits to pull. None
+ * for a stale count (muted: it may be out of date), for commits to push only (Push says it)
+ * and for the other states.
+ */
+const remoteTone = computed<"ok" | "behind" | null>(() => {
+  const r = props.freshness?.remote;
+  if (!r || remoteStale.value) return null;
+  if (r.kind === "up-to-date") return "ok";
+  if (r.kind === "counts" && r.behind > 0) return "behind";
+  return null;
+});
+/**
  * The remote chip's name and tooltip, one text: "Remote: <state> <last check> Click to check now."
  * While an action runs the chip does nothing (aria-disabled): no invitation to click then.
  */
@@ -110,6 +122,8 @@ const pushWhy = computed(() => refusalSentence(props.freshness?.push.refusal ?? 
 const pullLabel = computed(() =>
   busy.value === "pull" ? tw("freshness.pulling") : props.freshness?.pull.offer?.kind === "rebase" ? tw("freshness.pullRebase") : tw("freshness.pull"),
 );
+/** Pull can run now: the primary button. Refused or busy, it stays secondary (and muted). */
+const pullReady = computed(() => busy.value === null && !pullWhy.value);
 const pullAnyway = computed(() => props.freshness?.pull.offer?.kind === "rebase" && props.freshness.pull.refusal?.kind === "agent-unknown");
 const pushAnyway = computed(() => props.freshness?.push.refusal?.kind === "agent-unknown");
 
@@ -175,7 +189,7 @@ function onPush(anyway: boolean) {
         <button
           type="button"
           class="ws-statusbar__chip ws-statusbar__action ws-statusbar__remote"
-          :class="{ 'ws-statusbar__chip--stale': remoteStale }"
+          :class="[{ 'ws-statusbar__chip--stale': remoteStale }, remoteTone && `ws-statusbar__remote--${remoteTone}`]"
           :aria-label="remoteLabel"
           :aria-disabled="busy !== null ? 'true' : undefined"
           :aria-busy="busy === 'fetch' ? 'true' : undefined"
@@ -185,12 +199,14 @@ function onPush(anyway: boolean) {
           <svg v-if="freshness.remote.kind === 'up-to-date'" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3.5 8.5l3 3 6-7" />
           </svg>
+          <span v-if="freshness.remote.kind === 'up-to-date'" class="ws-statusbar__remote-word" aria-hidden="true">{{ tw("freshness.upToDate") }}</span>
           <span v-else aria-hidden="true">{{ remoteText }}</span>
         </button>
         <button
           v-if="freshness.pull.offer"
           type="button"
-          class="btn ws-btn--secondary ws-btn--sm ws-statusbar__action ws-statusbar__pull"
+          class="btn ws-btn--sm ws-statusbar__action ws-statusbar__pull"
+          :class="pullReady ? 'ws-btn--primary' : 'ws-btn--secondary'"
           :aria-disabled="busy !== null || pullWhy ? 'true' : undefined"
           v-tooltip="pullWhy || undefined"
           @click="onPull(false)"
@@ -253,7 +269,7 @@ function onPush(anyway: boolean) {
   border: 1px solid var(--ws-inset-border);
   border-top-color: var(--ws-line);
   border-radius: 0 0 var(--ws-radius-frame) var(--ws-radius-frame);
-  color: var(--ws-text-muted);
+  color: var(--ws-text-secondary);
   font-size: var(--font-size-sm);
 }
 .ws-statusbar__chip {
@@ -319,6 +335,25 @@ button.ws-statusbar__target:hover {
 }
 button.ws-statusbar__target {
   font-family: var(--font-mono);
+}
+/* State colours, the theme's contrast-checked pairs: up to date in green, commits to pull
+   in amber. Hover keeps them (a brighter text would leave the pair). */
+button.ws-statusbar__remote.ws-statusbar__remote--ok,
+button.ws-statusbar__remote.ws-statusbar__remote--ok:hover:not([aria-disabled="true"]) {
+  color: var(--ws-pr-text);
+}
+.ws-statusbar__remote--ok {
+  color: var(--ws-pr-text);
+  background: var(--ws-pr-chip-bg);
+}
+button.ws-statusbar__remote.ws-statusbar__remote--behind,
+button.ws-statusbar__remote.ws-statusbar__remote--behind:hover:not([aria-disabled="true"]) {
+  color: var(--ws-waiting-counter-text);
+  font-weight: 600;
+}
+.ws-statusbar__remote--behind {
+  color: var(--ws-waiting-counter-text);
+  background: var(--ws-waiting-counter-bg);
 }
 /* A count kept from before a failed fetch: muted by colour (the same on hover). */
 .ws-statusbar__chip--stale {

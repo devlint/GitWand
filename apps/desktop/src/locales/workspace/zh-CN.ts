@@ -509,6 +509,7 @@ const dict: Record<WorkspaceKey, string> = {
   "freshness.fetchFailed": "无法获取远程仓库。",
   "freshness.remoteLabel": "远程：{0}",
   "freshness.notPushed": "未推送",
+  "freshness.upToDate": "已是最新",
   "freshness.state.upToDate": "与远程保持同步。",
   "freshness.state.notPushed": "此分支尚未推送到远程。",
   "freshness.state.behindOne": "有 1 个提交可拉取。",
