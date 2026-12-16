@@ -95,10 +95,15 @@ const remoteWords = computed(() => {
   }
   return parts.join(" ");
 });
-/** The remote chip's name and tooltip, one text: "Remote: <state> <last check> Click to check now." */
-const remoteLabel = computed(() => tw("freshness.remoteLabel", `${remoteWords.value} ${tw("freshness.checkNow")}`));
-
 const busy = computed(() => props.freshness?.busy ?? null);
+/**
+ * The remote chip's name and tooltip, one text: "Remote: <state> <last check> Click to check now."
+ * While an action runs the chip does nothing (aria-disabled): no invitation to click then.
+ */
+const remoteLabel = computed(() =>
+  tw("freshness.remoteLabel", busy.value === null ? `${remoteWords.value} ${tw("freshness.checkNow")}` : remoteWords.value),
+);
+
 const pullWhy = computed(() => refusalSentence(props.freshness?.pull.refusal ?? null, "freshness.pullAgentWorking"));
 const pushWhy = computed(() => refusalSentence(props.freshness?.push.refusal ?? null, "integration.pushAgentWorking"));
 const pullLabel = computed(() =>

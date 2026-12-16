@@ -366,6 +366,10 @@ describe("SessionStatusBar — freshness", () => {
     expect(chip.getAttribute("aria-busy")).toBe("true");
     chip.click();
     expect(emitted).toEqual([]);
+    // No invitation to click while it does nothing; the state words stay.
+    expect(chip.getAttribute("aria-label")).not.toContain(tw("freshness.checkNow"));
+    expect(chip.getAttribute("aria-label")).toBe(tw("freshness.remoteLabel", `${tw("freshness.state.upToDate")} ${tw("freshness.lastChecked", time)}`));
+    expect(tooltips.get(chip)).toBe(chip.getAttribute("aria-label"));
     const css = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).toMatch(/button\.ws-statusbar__remote:hover:not\(\[aria-disabled="true"\]\)/);
     expect(css).toMatch(/\nbutton\.ws-statusbar__remote\[aria-disabled="true"\] \{[^}]*color:\s*var\(--ws-text-muted\);[^}]*cursor:\s*not-allowed;/);
