@@ -349,7 +349,6 @@ button.ws-statusbar__remote.ws-statusbar__remote--ok:hover:not([aria-disabled="t
 button.ws-statusbar__remote.ws-statusbar__remote--behind,
 button.ws-statusbar__remote.ws-statusbar__remote--behind:hover:not([aria-disabled="true"]) {
   color: var(--ws-waiting-counter-text);
-  font-weight: 600;
 }
 .ws-statusbar__remote--behind {
   color: var(--ws-waiting-counter-text);
@@ -367,9 +366,11 @@ button.ws-statusbar__chip--stale:hover {
 .ws-statusbar__action[aria-disabled="true"] {
   cursor: default;
 }
-/* The remote chip while an action runs: the same muted colour and cursor, its chip background kept. */
+/* The remote chip while an action runs: the same muted colour and cursor, on the plain chip
+   background (muted text on a state colour would fall under 4.5:1). */
 button.ws-statusbar__remote[aria-disabled="true"] {
   color: var(--ws-text-muted);
+  background: var(--ws-chip-bg);
   cursor: not-allowed;
 }
 .btn.ws-btn--secondary.ws-statusbar__action[aria-disabled="true"] {

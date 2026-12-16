@@ -255,6 +255,8 @@ describe("SessionStatusBar — freshness", () => {
     const css = src.slice(src.indexOf("<style"));
     expect(css).toMatch(/\n\.ws-statusbar \{[^}]*color:\s*var\(--ws-text-secondary\);/);
     expect(css).toMatch(/\.ws-statusbar__remote--ok \{[^}]*color:\s*var\(--ws-pr-text\);[^}]*background:\s*var\(--ws-pr-chip-bg\);/);
+    // Busy: the plain chip background under the muted text, not the state colour.
+    expect(css).toMatch(/\nbutton\.ws-statusbar__remote\[aria-disabled="true"\] \{[^}]*background:\s*var\(--ws-chip-bg\);/);
     expect(css).toMatch(/\.ws-statusbar__remote--behind \{[^}]*color:\s*var\(--ws-waiting-counter-text\);[^}]*background:\s*var\(--ws-waiting-counter-bg\);/);
   });
 
