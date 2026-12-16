@@ -93,7 +93,6 @@ function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-
 /**
  * The status bar's sentence: the last clicked action's refusal, stop or failure. `notice`
  * for what is no error (a push stopped because the remote already has the commits, as
@@ -167,7 +166,8 @@ export function useBranchFreshness(opts: {
   const remotes = shallowRef<string[] | undefined>(undefined);
   /** Remote names per repository, read once per shown task. */
   const remoteCache = new Map<string, Promise<string[] | undefined>>();
-  /** The action running in each task's worktree. */
+  /** The action running in each task's worktree. Two worktrees of one repository may act
+   *  at once: a ref-lock race between them shows as an ordinary failure line. */
   const running = shallowRef<ReadonlyMap<string, Exclude<Busy, null>>>(new Map());
   const line = ref<FreshnessLine>(null);
 
@@ -183,10 +183,12 @@ export function useBranchFreshness(opts: {
   function remotesOf(t: Task): Promise<string[] | undefined> {
     let p = remoteCache.get(t.repo);
     if (!p) {
-      p = readers.remotes(t.path).catch(() => {
-        remoteCache.delete(t.repo); // not known: try again on the next read
+      const read: Promise<string[] | undefined> = readers.remotes(t.path).catch(() => {
+        // Not known: try again on the next read (unless a newer read replaced this one).
+        if (remoteCache.get(t.repo) === read) remoteCache.delete(t.repo);
         return undefined;
       });
+      p = read;
       remoteCache.set(t.repo, p);
     }
     return p;
@@ -238,14 +240,21 @@ export function useBranchFreshness(opts: {
     },
   );
   // Each settled fetch (a tick's or a click's) brings new remote refs: read again.
-  watch([() => meta.value.lastOk, () => meta.value.lastError], rereadShown);
+  // The remote names are read again too, so a remote added meanwhile is seen within one tick.
+  watch([() => meta.value.lastOk, () => meta.value.lastError], () => {
+    const t = opts.task.value;
+    if (t) remoteCache.delete(t.repo);
+    rereadShown();
+  });
 
   const remote = computed<RemoteChip>(() => remoteChip(facts.value.status, meta.value));
   const target = computed(() => {
     const chip = targetChip(facts.value.standing, facts.value.status?.branch ?? null, remotes.value);
     if (!chip) return null;
     const m = meta.value;
-    return { ...chip, stale: m.lastError !== null || (m.lastOk === null && m.hasRemote) };
+    // Only a remote-tracking target (`<remote>/…` for a known remote) goes stale with the fetch.
+    const remoteRef = (remotes.value ?? []).some((r) => chip.ref.startsWith(`${r}/`));
+    return { ...chip, stale: remoteRef && (m.lastError !== null || (m.lastOk === null && m.hasRemote)) };
   });
   const pull = computed(() => pullFor(facts.value, opts.agent.value, false));
   const push = computed(() => pushFor(facts.value, opts.agent.value, false));
@@ -262,8 +271,10 @@ export function useBranchFreshness(opts: {
   }
 
   /**
-   * Run a clicked action for the shown task `t`. `still()` is false once another task is
-   * shown: the body gives up after each wait when it is. `say` only speaks while `t` is shown.
+   * Run a clicked action for the shown task `t`. `still()` is false once another task was
+   * shown, even if `t` is shown again: the body gives up after each wait when it is. `say`
+   * writes whenever `t` is the task shown at that moment, so a result survives a switch away
+   * and back.
    * Does nothing while an action runs in `t`'s worktree, or with no task.
    */
   async function act(
@@ -275,7 +286,7 @@ export function useBranchFreshness(opts: {
     const e = taskEpoch;
     const still = () => e === taskEpoch && shown(t);
     const say = (text: string, k: "notice" | "error" = "error") => {
-      if (still()) line.value = { text, kind: k };
+      if (shown(t)) line.value = { text, kind: k };
     };
     line.value = null;
     setRunning(t.path, kind);

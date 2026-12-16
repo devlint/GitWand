@@ -149,8 +149,8 @@ describe("useBranchFreshness", () => {
     const releaseOld = hold(r, "/a");
     const m = mount(r);
     await settle();
-    // /b's read never lands: no newer read is applied that would hide the old one.
-    hold(r, "/b");
+    // /b's read does not land: no newer read is applied that would hide the old one.
+    const releaseB = hold(r, "/b");
     m.task.value = { path: "/b", repo: "/repo" };
     await settle();
     r.statuses["/a"] = st({ ahead: 1 });
@@ -164,6 +164,8 @@ describe("useBranchFreshness", () => {
     releaseNew();
     await settle();
     expect(m.f.remote.value).toMatchObject({ kind: "counts", ahead: 1, behind: 0 });
+    releaseB();
+    await settle();
     m.stop();
   });
 
@@ -407,6 +409,49 @@ describe("useBranchFreshness", () => {
     m.stop();
   });
 
+  it("a result survives a switch away and back", async () => {
+    const r = fakeReaders({ "/a": st({ ahead: 1, behind: 1 }), "/b": st() });
+    const m = mount(r);
+    await settle();
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    r.pullRebase.mockImplementationOnce(async () => {
+      await held;
+      return { success: false, message: "fatal: refused\n" };
+    });
+    const pulling = m.f.doPull();
+    await settle();
+    expect(r.pullRebase).toHaveBeenCalledWith("/a");
+    m.task.value = { path: "/b", repo: "/repo" };
+    await settle();
+    m.task.value = { path: "/a", repo: "/repo" };
+    await settle();
+    release();
+    await pulling;
+    expect(m.f.line.value).toEqual({ text: tw("freshness.pullFailed", "fatal: refused"), kind: "error" });
+    m.stop();
+  });
+
+  it("a result for a task no longer shown is not said", async () => {
+    const r = fakeReaders({ "/a": st({ ahead: 1, behind: 1 }), "/b": st() });
+    const m = mount(r);
+    await settle();
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    r.pullRebase.mockImplementationOnce(async () => {
+      await held;
+      return { success: false, message: "fatal: refused\n" };
+    });
+    const pulling = m.f.doPull();
+    await settle();
+    m.task.value = { path: "/b", repo: "/repo" };
+    await settle();
+    release();
+    await pulling;
+    expect(m.f.line.value).toBeNull();
+    m.stop();
+  });
+
   it("line clears on task change", async () => {
     const r = fakeReaders({ "/a": st({ behind: 1 }), "/b": st() });
     const m = mount(r);
@@ -459,12 +504,43 @@ describe("useBranchFreshness", () => {
     const r = fakeReaders({ "/a": st() });
     r.standing.mockImplementation(async () => standing(2));
     const m = mount(r);
+    m.target.value = { ref: "origin/main", source: "created-from" };
     await settle();
-    expect(m.f.target.value).toEqual({ ref: "main", behind: 2, stale: false });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 2, stale: false });
     noFetch.mockResolvedValueOnce({ success: false, message: "boom" });
     await repoFetch("/repo", noFetch, { online: async () => true });
     await settle();
-    expect(m.f.target.value).toEqual({ ref: "main", behind: 2, stale: true });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 2, stale: true });
+    m.stop();
+  });
+
+  it("a local target is never stale from the fetch state", async () => {
+    const r = fakeReaders({ "/a": st() });
+    r.standing.mockImplementation(async () => standing(2));
+    const m = mount(r);
+    m.target.value = { ref: "release", source: "created-from" };
+    await settle();
+    noFetch.mockResolvedValueOnce({ success: false, message: "boom" });
+    await repoFetch("/repo", noFetch, { online: async () => true });
+    await settle();
+    expect(m.f.target.value).toEqual({ ref: "release", behind: 2, stale: false });
+    m.stop();
+  });
+
+  it("a settled fetch reads the remote names again", async () => {
+    const r = fakeReaders({ "/a": st() });
+    r.standing.mockImplementation(async (_cwd, ref) => ({ ...standing(2), oid: ref }));
+    const m = mount(r);
+    m.target.value = { ref: "upstream/main", source: "created-from" };
+    await settle();
+    const calls = r.remotes.mock.calls.length;
+    r.remotes.mockResolvedValue(["origin", "upstream"]);
+    noFetch.mockResolvedValueOnce({ success: false, message: "boom" });
+    await repoFetch("/repo", noFetch, { online: async () => true });
+    await settle();
+    expect(r.remotes.mock.calls.length).toBe(calls + 1);
+    // `upstream` is now known: its ref goes stale with the failed fetch.
+    expect(m.f.target.value).toEqual({ ref: "upstream/main", behind: 2, stale: true });
     m.stop();
   });
 
@@ -473,8 +549,9 @@ describe("useBranchFreshness", () => {
     r.standing.mockImplementation(async () => standing(2));
     const release = holdFetch();
     const m = mount(r);
+    m.target.value = { ref: "origin/main", source: "created-from" };
     await settle();
-    expect(m.f.target.value).toEqual({ ref: "main", behind: 2, stale: true });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 2, stale: true });
     release();
     m.stop();
   });
@@ -483,14 +560,16 @@ describe("useBranchFreshness", () => {
     const r = fakeReaders({ "/a": st({ behind: 1 }), "/b": st() });
     const m = mount(r);
     await settle();
+    // The re-reads of an action (no fetch settles) do not read them again.
+    const calls = r.remotes.mock.calls.length;
     await m.f.doPull();
-    await m.f.refresh();
-    expect(r.remotes).toHaveBeenCalledTimes(1);
+    await m.f.doPull();
+    expect(r.remotes).toHaveBeenCalledTimes(calls);
     m.task.value = { path: "/b", repo: "/repo" };
     await settle();
     m.task.value = { path: "/a", repo: "/repo" };
     await settle();
-    expect(r.remotes).toHaveBeenCalledTimes(3);
+    expect(r.remotes).toHaveBeenCalledTimes(calls + 2);
     m.stop();
   });
 
