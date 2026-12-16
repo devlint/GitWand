@@ -25,6 +25,7 @@ vi.mock("../../utils/backend", async (importOriginal) =>
     })),
     gitRepoState: vi.fn(async () => ({ state: "clean", hasConflict: false, operationHead: null, targetBranch: null, step: 0, total: 0 })),
     gitFetch: vi.fn(async () => ({ success: true, message: "" })),
+    gitFastForwardToUpstream: vi.fn(async () => ({ fastForwarded: true })),
     gitExec: vi.fn(async (_cwd: string, args: string[]) =>
       args[0] === "remote" ? { stdout: "origin\n", stderr: "", exitCode: 0 } : { stdout: "", stderr: "", exitCode: 0 },
     ),
@@ -58,7 +59,7 @@ vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(asy
 import { X, choose, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
-import { gitFetch } from "../../utils/backend";
+import { gitFastForwardToUpstream, gitFetch, type FastForwardResult } from "../../utils/backend";
 import { setMode } from "../useTaskMode";
 import { _resetRepoFetch } from "../useRepoFetchPoller";
 
@@ -97,6 +98,35 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
     expect(container.querySelectorAll(".ws-statusbar")).toHaveLength(1);
     expect(bar()!.closest(".ws-surfaces")).not.toBeNull();
     expect(container.querySelector(".ws-launch")).toBeNull();
+  });
+
+  it("a pull in flight stays shown as busy while the bar moves, both ways", async () => {
+    let finish!: (r: FastForwardResult) => void;
+    vi.mocked(gitFastForwardToUpstream).mockImplementationOnce(() => new Promise((res) => (finish = res)));
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    const pull = () => bar()!.querySelector<HTMLButtonElement>(".ws-statusbar__pull")!;
+    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__pull")).not.toBeNull());
+    const busyLabel = (await import("../../locales/workspace/en")).default["freshness.pulling"];
+    pull().click();
+    await vi.waitFor(() => expect(vi.mocked(gitFastForwardToUpstream)).toHaveBeenCalled());
+    expect(pull().getAttribute("aria-disabled")).toBe("true");
+    expect(pull().textContent!.trim()).toBe(busyLabel);
+    // Into the terminal frame: still busy.
+    const tab = await useTerminalSessions().openTab(X, X, () => {}, { type: "shell" });
+    await settle();
+    expect(bar()!.closest(".ws-surfaces")).not.toBeNull();
+    expect(pull().getAttribute("aria-disabled")).toBe("true");
+    expect(pull().textContent!.trim()).toBe(busyLabel);
+    // The last tab closes: back under the launcher, still busy.
+    await useTerminalSessions().closeTab(X, tab.id);
+    await settle();
+    expect(bar()!.closest(".ws-launch")).not.toBeNull();
+    expect(pull().getAttribute("aria-disabled")).toBe("true");
+    expect(pull().textContent!.trim()).toBe(busyLabel);
+    finish({ fastForwarded: true } as FastForwardResult);
+    await vi.waitFor(() => expect(bar()?.querySelector(".ws-statusbar__pull")?.getAttribute("aria-disabled")).toBeNull());
   });
 
   it("in Files mode the poller does not fetch; back in Session it does", async () => {

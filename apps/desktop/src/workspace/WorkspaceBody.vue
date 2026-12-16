@@ -918,6 +918,8 @@ const freshnessView = computed<FreshnessView | null>(() =>
       }
     : null,
 );
+/** Session's status bar has something to show (under the launcher, or in the terminal frame). */
+const barShown = computed(() => selectedChips.value !== null || freshnessView.value !== null);
 /** The target chip: Integration's step 1 updates from the target. */
 function openIntegrationFromBar() {
   const path = freshnessTask.value?.path;
@@ -2119,7 +2121,7 @@ async function backToClassic() {
         <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
           <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" />
           <SessionStatusBar
-            v-if="selectedChips || freshnessView"
+            v-if="barShown"
             class="ws-launch__bar"
             :chips="selectedChips"
             :restore-opens="railState.disabledReason === null"
@@ -2134,7 +2136,7 @@ async function backToClassic() {
         <div
           v-show="selectedHasTabs && sessionShown"
           class="ws-centre__main ws-surfaces"
-          :class="{ 'ws-surfaces--bar': selectedChips || freshnessView, 'ws-surfaces--perms': permsInFrame && tabRequests.length > 0 }"
+          :class="{ 'ws-surfaces--bar': selectedHasTabs && barShown, 'ws-surfaces--perms': permsInFrame && tabRequests.length > 0 }"
         >
           <!-- A direct child of .ws-surfaces (CSS order puts it under the tabs), outside every
                TerminalSurface: a key typed in a card never reaches the terminal. First in the
@@ -2182,7 +2184,7 @@ async function backToClassic() {
           />
           <!-- The rail disabled, the restore view cannot open: the count shows as text. -->
           <SessionStatusBar
-            v-if="selectedHasTabs && (selectedChips || freshnessView)"
+            v-if="selectedHasTabs && barShown"
             :chips="selectedChips"
             :restore-opens="railState.disabledReason === null"
             :freshness="freshnessView"
