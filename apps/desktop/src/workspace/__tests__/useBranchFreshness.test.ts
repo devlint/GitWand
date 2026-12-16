@@ -122,7 +122,7 @@ describe("useBranchFreshness", () => {
     expect(m.f.remote.value).toMatchObject({ kind: "counts", behind: 2, ahead: 0 });
     expect(m.f.pull.value).toEqual({ offer: { kind: "ff" }, refusal: null });
     expect(m.f.push.value.offered).toBe(false);
-    expect(m.f.target.value).toEqual({ ref: "main", behind: 3, stale: false });
+    expect(m.f.target.value).toEqual({ ref: "main", label: "main", behind: 3, stale: false });
     m.stop();
   });
 
@@ -506,11 +506,32 @@ describe("useBranchFreshness", () => {
     const m = mount(r);
     m.target.value = { ref: "origin/main", source: "created-from" };
     await settle();
-    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 2, stale: false });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", label: "main", behind: 2, stale: false });
     noFetch.mockResolvedValueOnce({ success: false, message: "boom" });
     await repoFetch("/repo", noFetch, { online: async () => true });
     await settle();
-    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 2, stale: true });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", label: "main", behind: 2, stale: true });
+    m.stop();
+  });
+
+  it("the label drops the longest matching remote, even one whose name holds a slash", async () => {
+    const r = fakeReaders({ "/a": st() });
+    r.remotes.mockResolvedValue(["team", "team/eu"]);
+    r.standing.mockImplementation(async () => standing(2));
+    const m = mount(r);
+    m.target.value = { ref: "team/eu/main", source: "created-from" };
+    await settle();
+    expect(m.f.target.value).toMatchObject({ ref: "team/eu/main", label: "main" });
+    m.stop();
+  });
+
+  it("a ref under no known remote keeps its full name as its label", async () => {
+    const r = fakeReaders({ "/a": st() });
+    r.standing.mockImplementation(async () => standing(2));
+    const m = mount(r);
+    m.target.value = { ref: "feature/base", source: "created-from" };
+    await settle();
+    expect(m.f.target.value).toMatchObject({ ref: "feature/base", label: "feature/base", stale: false });
     m.stop();
   });
 
@@ -523,7 +544,7 @@ describe("useBranchFreshness", () => {
     noFetch.mockResolvedValueOnce({ success: false, message: "boom" });
     await repoFetch("/repo", noFetch, { online: async () => true });
     await settle();
-    expect(m.f.target.value).toEqual({ ref: "release", behind: 2, stale: false });
+    expect(m.f.target.value).toEqual({ ref: "release", label: "release", behind: 2, stale: false });
     m.stop();
   });
 
@@ -540,7 +561,7 @@ describe("useBranchFreshness", () => {
     await settle();
     expect(r.remotes.mock.calls.length).toBe(calls + 1);
     // `upstream` is now known: its ref goes stale with the failed fetch.
-    expect(m.f.target.value).toEqual({ ref: "upstream/main", behind: 2, stale: true });
+    expect(m.f.target.value).toEqual({ ref: "upstream/main", label: "main", behind: 2, stale: true });
     m.stop();
   });
 
@@ -551,7 +572,7 @@ describe("useBranchFreshness", () => {
     const m = mount(r);
     m.target.value = { ref: "origin/main", source: "created-from" };
     await settle();
-    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 2, stale: true });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", label: "main", behind: 2, stale: true });
     release();
     m.stop();
   });

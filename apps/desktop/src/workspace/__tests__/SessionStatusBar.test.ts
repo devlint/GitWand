@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { createApp, type App } from "vue";
 import SessionStatusBar from "../SessionStatusBar.vue";
 import { tw } from "../../utils/workspaceStrings";
+import { useI18n } from "../../composables/useI18n";
 import type { StatusChips } from "../sessionChrome";
 import type { FreshnessView } from "../useBranchFreshness";
 
@@ -188,7 +189,8 @@ function mountFresh(f: FreshnessView) {
 }
 const remoteChip = (bar: HTMLElement) => bar.querySelector<HTMLButtonElement>("button.ws-statusbar__remote")!;
 const text = (el: Element) => el.textContent!.replace(/\s+/g, " ").trim();
-const time = new Date(AT).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+/** The time as the component formats it: the UI locale ("en" here), never the system's. */
+const time = new Date(AT).toLocaleTimeString(useI18n().locale.value, { hour: "2-digit", minute: "2-digit" });
 
 describe("SessionStatusBar — freshness", () => {
   it("with freshness alone (no chips) the bar still renders", () => {
@@ -214,6 +216,16 @@ describe("SessionStatusBar — freshness", () => {
     expect(chip.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
     expect(chip.getAttribute("aria-label")).toContain(tw("freshness.state.upToDate"));
     expect(String(tooltips.get(chip))).toContain(tw("freshness.lastChecked", time));
+  });
+
+  it("the remote chip's name and tooltip are one text: the state is read once", () => {
+    const { bar } = mountFresh(fresh({ remote: { kind: "counts", ahead: 1, behind: 2, stale: false, lastOk: AT } }));
+    const chip = remoteChip(bar);
+    expect(useI18n().locale.value).toBe("en");
+    expect(chip.getAttribute("aria-label")).toBe(
+      tw("freshness.remoteLabel", `${tw("freshness.state.behindOther", 2)} ${tw("freshness.state.aheadOne")} ${tw("freshness.lastChecked", time)} ${tw("freshness.checkNow")}`),
+    );
+    expect(tooltips.get(chip)).toBe(chip.getAttribute("aria-label"));
   });
 
   it("unpublished: Not pushed", () => {
@@ -274,8 +286,6 @@ describe("SessionStatusBar — freshness", () => {
     expect(pull.getAttribute("aria-disabled")).toBe("true");
     expect(pull.disabled).toBe(false);
     expect(tooltips.get(pull)).toBe(tw("freshness.pullAgentWorking"));
-    const why = document.getElementById(pull.getAttribute("aria-describedby")!)!;
-    expect(why.textContent).toBe(tw("freshness.pullAgentWorking"));
     pull.click();
     expect(emitted).toEqual([]);
     expect(bar.querySelector(".ws-statusbar__anyway")).toBeNull();
@@ -294,7 +304,6 @@ describe("SessionStatusBar — freshness", () => {
     const push = bar.querySelector<HTMLButtonElement>(".ws-statusbar__push")!;
     expect(push.getAttribute("aria-disabled")).toBe("true");
     expect(tooltips.get(push)).toBe(tw("integration.pushAgentWorking"));
-    expect(document.getElementById(push.getAttribute("aria-describedby")!)!.textContent).toBe(tw("integration.pushAgentWorking"));
     push.click();
     expect(emitted).toEqual([]);
     expect(bar.querySelector(".ws-statusbar__anyway")).toBeNull();
@@ -323,12 +332,13 @@ describe("SessionStatusBar — freshness", () => {
     expect(text(pushing.querySelector(".ws-statusbar__push")!)).toBe(tw("integration.pushing"));
   });
 
-  it("the target chip: ref and count, opens Integration", () => {
-    const { bar, emitted } = mountFresh(fresh({ target: { ref: "origin/main", behind: 5, stale: false } }));
+  it("the target chip: short name and count, the full ref in its name and tooltip, opens Integration", () => {
+    const { bar, emitted } = mountFresh(fresh({ target: { ref: "origin/main", label: "main", behind: 5, stale: false } }));
     const chip = bar.querySelector<HTMLButtonElement>("button.ws-statusbar__target")!;
     expect(chip.type).toBe("button");
-    expect(text(chip)).toBe("origin/main +5");
+    expect(text(chip)).toBe("main +5");
     expect(chip.getAttribute("aria-label")).toBe(tw("freshness.targetLabel", "origin/main", tw("freshness.targetOther", 5)));
+    expect(tooltips.get(chip)).toBe(chip.getAttribute("aria-label"));
     expect(chip.classList.contains("ws-statusbar__chip--stale")).toBe(false);
     chip.click();
     expect(emitted).toEqual([["openIntegration"]]);
@@ -337,10 +347,28 @@ describe("SessionStatusBar — freshness", () => {
   });
 
   it("a stale target is muted like a stale remote chip", () => {
-    const { bar } = mountFresh(fresh({ target: { ref: "origin/main", behind: 1, stale: true } }));
+    const { bar } = mountFresh(fresh({ target: { ref: "origin/main", label: "main", behind: 1, stale: true } }));
     const chip = bar.querySelector<HTMLButtonElement>(".ws-statusbar__target")!;
     expect(chip.classList.contains("ws-statusbar__chip--stale")).toBe(true);
     expect(String(tooltips.get(chip))).toContain(tw("freshness.targetStale"));
+    expect(chip.getAttribute("aria-label")).toBe(tooltips.get(chip));
+  });
+
+  it("a local target shows its own name", () => {
+    const { bar } = mountFresh(fresh({ target: { ref: "release/2", label: "release/2", behind: 2, stale: false } }));
+    expect(text(bar.querySelector(".ws-statusbar__target")!)).toBe("release/2 +2");
+  });
+
+  it("a busy remote chip does nothing, and (source) loses its pointer and hover tint", () => {
+    const { bar, emitted } = mountFresh(fresh({ busy: "fetch" }));
+    const chip = remoteChip(bar);
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chip.getAttribute("aria-busy")).toBe("true");
+    chip.click();
+    expect(emitted).toEqual([]);
+    const css = readFileSync(resolve(__dirname, "../SessionStatusBar.vue"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/button\.ws-statusbar__remote:hover:not\(\[aria-disabled="true"\]\)/);
+    expect(css).toMatch(/\nbutton\.ws-statusbar__remote\[aria-disabled="true"\] \{[^}]*color:\s*var\(--ws-text-muted\);[^}]*cursor:\s*not-allowed;/);
   });
 
   it("the line: a notice is a status, an error an alert", () => {
@@ -354,6 +382,18 @@ describe("SessionStatusBar — freshness", () => {
     expect(line.getAttribute("role")).toBe("alert");
     expect(line.classList.contains("ws-statusbar__line--error")).toBe(true);
     expect(mountFresh(fresh()).bar.querySelector(".ws-statusbar__line")).toBeNull();
+  });
+
+  it("the line is a new element when its kind changes, so the new live region is announced", async () => {
+    const { nextTick, reactive } = await import("vue");
+    const f = reactive(fresh({ line: { text: "Nothing to push", kind: "notice" } }));
+    const bar = mount(null, undefined, undefined, { freshness: f });
+    const before = bar.querySelector(".ws-statusbar__line");
+    f.line = { text: "The push failed: x", kind: "error" };
+    await nextTick();
+    const after = bar.querySelector(".ws-statusbar__line")!;
+    expect(after).not.toBe(before);
+    expect(after.getAttribute("role")).toBe("alert");
   });
 
   it("source: every freshness button has a focus ring; stale mutes by colour, never opacity", () => {

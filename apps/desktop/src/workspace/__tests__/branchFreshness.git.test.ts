@@ -272,7 +272,7 @@ describe("useBranchFreshness on real repositories", () => {
     git(b, "push", "-q", "origin", "main");
     const m = mount(a);
     await m.f.refresh();
-    expect(m.f.target.value).toEqual({ ref: "origin/main", behind: 1, stale: false });
+    expect(m.f.target.value).toEqual({ ref: "origin/main", label: "main", behind: 1, stale: false });
     expect(m.f.remote.value.kind).toBe("up-to-date");
     m.stop();
   });

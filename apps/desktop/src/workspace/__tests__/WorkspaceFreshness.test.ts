@@ -83,10 +83,13 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
   });
 
   it("in Files mode the poller does not fetch; back in Session it does", async () => {
-    await mountShell();
-    // The repository's main task, selected at open in Session, was fetched: start from there.
+    // Both tasks in Files before the shell opens: the main task, selected at open, would be
+    // fetched at once in Session (the first test), so no call at all proves the gate. (Starting
+    // from a fetched main task would prove nothing: X shares its repository, and the poller does
+    // not fetch again for the same repository.)
+    setMode("/r1", "files");
     setMode(X, "files");
-    vi.mocked(gitFetch).mockClear();
+    await mountShell();
     useTasks().select(X);
     await settle();
     await settle();
@@ -105,7 +108,8 @@ describe("WorkspaceBody — branch freshness in Session's status bar", () => {
       expect(c).toBeTruthy();
       return c!;
     });
-    expect(chip.textContent!.trim()).toBe("origin/main +5");
+    // The short name: the known remote `origin` dropped.
+    expect(chip.textContent!.trim()).toBe("main +5");
     chip.click();
     await settle();
     expect(radio("integration").getAttribute("aria-checked")).toBe("true");

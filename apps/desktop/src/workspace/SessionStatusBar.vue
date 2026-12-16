@@ -11,9 +11,12 @@
  * follows, at the right: the remote chip (a click checks the remote now), Pull and
  * Push when offered, the target chip (a click opens Integration), and one line under
  * the chips for the last clicked action's refusal or failure. A refused or busy
- * button stays focusable (`aria-disabled`), its reason in its tooltip and description.
+ * button stays focusable (`aria-disabled`), its reason in its tooltip (which the
+ * tooltip directive links as its description while shown, on hover or focus).
+ * The chips' aria-label and tooltip are one and the same text, so a screen reader
+ * reads the state once (the directive skips a tooltip equal to the name).
  */
-import { computed, useId } from "vue";
+import { computed } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import { tw, twCount } from "../utils/workspaceStrings";
@@ -92,8 +95,8 @@ const remoteWords = computed(() => {
   }
   return parts.join(" ");
 });
-const remoteTooltip = computed(() => `${remoteWords.value} ${tw("freshness.checkNow")}`);
-const remoteLabel = computed(() => tw("freshness.remoteLabel", remoteWords.value));
+/** The remote chip's name and tooltip, one text: "Remote: <state> <last check> Click to check now." */
+const remoteLabel = computed(() => tw("freshness.remoteLabel", `${remoteWords.value} ${tw("freshness.checkNow")}`));
 
 const busy = computed(() => props.freshness?.busy ?? null);
 const pullWhy = computed(() => refusalSentence(props.freshness?.pull.refusal ?? null, "freshness.pullAgentWorking"));
@@ -104,16 +107,13 @@ const pullLabel = computed(() =>
 const pullAnyway = computed(() => props.freshness?.pull.offer?.kind === "rebase" && props.freshness.pull.refusal?.kind === "agent-unknown");
 const pushAnyway = computed(() => props.freshness?.push.refusal?.kind === "agent-unknown");
 
-const targetWords = computed(() => {
+/** The target chip's name and tooltip, one text, with the full ref (the chip shows the short name). */
+const targetLabel = computed(() => {
   const t = props.freshness?.target;
-  return t ? tw("freshness.targetLabel", t.ref, twCount(t.behind, "freshness.targetOne", "freshness.targetOther")) : "";
+  if (!t) return "";
+  const words = tw("freshness.targetLabel", t.ref, twCount(t.behind, "freshness.targetOne", "freshness.targetOther"));
+  return t.stale ? `${words} ${tw("freshness.targetStale")}` : words;
 });
-const targetTooltip = computed(() =>
-  props.freshness?.target?.stale ? `${targetWords.value} ${tw("freshness.targetStale")}` : targetWords.value,
-);
-
-const pullWhyId = useId();
-const pushWhyId = useId();
 
 /** Clicks: nothing while an action runs; a refused button only says why (its tooltip). */
 function onRefresh() {
@@ -173,7 +173,7 @@ function onPush(anyway: boolean) {
           :aria-label="remoteLabel"
           :aria-disabled="busy !== null ? 'true' : undefined"
           :aria-busy="busy === 'fetch' ? 'true' : undefined"
-          v-tooltip="remoteTooltip"
+          v-tooltip="remoteLabel"
           @click="onRefresh"
         >
           <svg v-if="freshness.remote.kind === 'up-to-date'" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -186,11 +186,9 @@ function onPush(anyway: boolean) {
           type="button"
           class="btn ws-btn--secondary ws-btn--sm ws-statusbar__action ws-statusbar__pull"
           :aria-disabled="busy !== null || pullWhy ? 'true' : undefined"
-          :aria-describedby="pullWhy ? pullWhyId : undefined"
           v-tooltip="pullWhy || undefined"
           @click="onPull(false)"
         >{{ pullLabel }}</button>
-        <span v-if="freshness.pull.offer && pullWhy" :id="pullWhyId" class="ws-statusbar__sr">{{ pullWhy }}</span>
         <button
           v-if="pullAnyway"
           type="button"
@@ -203,11 +201,9 @@ function onPush(anyway: boolean) {
           type="button"
           class="btn ws-btn--secondary ws-btn--sm ws-statusbar__action ws-statusbar__push"
           :aria-disabled="busy !== null || pushWhy ? 'true' : undefined"
-          :aria-describedby="pushWhy ? pushWhyId : undefined"
           v-tooltip="pushWhy || undefined"
           @click="onPush(false)"
         >{{ busy === "push" ? tw("integration.pushing") : tw("integration.push") }}</button>
-        <span v-if="freshness.push.offered && pushWhy" :id="pushWhyId" class="ws-statusbar__sr">{{ pushWhy }}</span>
         <button
           v-if="pushAnyway"
           type="button"
@@ -220,15 +216,17 @@ function onPush(anyway: boolean) {
           type="button"
           class="ws-statusbar__chip ws-statusbar__action ws-statusbar__target"
           :class="{ 'ws-statusbar__chip--stale': freshness.target.stale }"
-          :aria-label="targetWords"
-          v-tooltip="targetTooltip"
+          :aria-label="targetLabel"
+          v-tooltip="targetLabel"
           @click="emit('openIntegration')"
         >
-          <span aria-hidden="true">{{ freshness.target.ref }} +{{ freshness.target.behind }}</span>
+          <span aria-hidden="true">{{ freshness.target.label }} +{{ freshness.target.behind }}</span>
         </button>
       </span>
+      <!-- Keyed by its kind: a switch between status and alert is a new live region, announced. -->
       <p
         v-if="freshness.line"
+        :key="freshness.line.kind"
         class="ws-statusbar__line"
         :class="{ 'ws-statusbar__line--error': freshness.line.kind === 'error' }"
         :role="freshness.line.kind === 'error' ? 'alert' : 'status'"
@@ -309,7 +307,7 @@ button.ws-statusbar__target {
   color: var(--ws-text-secondary);
   cursor: pointer;
 }
-button.ws-statusbar__remote:hover,
+button.ws-statusbar__remote:hover:not([aria-disabled="true"]),
 button.ws-statusbar__target:hover {
   color: var(--ws-text);
 }
@@ -327,6 +325,11 @@ button.ws-statusbar__chip--stale:hover {
    the shared .btn.ws-btn--secondary:hover:not(:disabled) (0,4,0). */
 .ws-statusbar__action[aria-disabled="true"] {
   cursor: default;
+}
+/* The remote chip while an action runs: the same muted colour and cursor, its chip background kept. */
+button.ws-statusbar__remote[aria-disabled="true"] {
+  color: var(--ws-text-muted);
+  cursor: not-allowed;
 }
 .btn.ws-btn--secondary.ws-statusbar__action[aria-disabled="true"] {
   color: var(--ws-text-muted);

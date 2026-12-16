@@ -105,7 +105,8 @@ type Task = { path: string; repo: string };
 /** What Session's status bar draws: the unwrapped state of `useBranchFreshness`. */
 export interface FreshnessView {
   remote: RemoteChip;
-  target: { ref: string; behind: number; stale: boolean } | null;
+  /** `ref` is the full ref (tooltip, aria-label); `label` its short name, the remote dropped. */
+  target: { ref: string; label: string; behind: number; stale: boolean } | null;
   pull: { offer: PullOffer; refusal: Refusal | null };
   push: { offered: boolean; refusal: Refusal | null };
   busy: Busy;
@@ -263,8 +264,13 @@ export function useBranchFreshness(opts: {
     if (!chip) return null;
     const m = meta.value;
     // Only a remote-tracking target (`<remote>/…` for a known remote) goes stale with the fetch.
-    const remoteRef = (remotes.value ?? []).some((r) => chip.ref.startsWith(`${r}/`));
-    return { ...chip, stale: remoteRef && (m.lastError !== null || (m.lastOk === null && m.hasRemote)) };
+    // Its label drops that remote (the longest known name that matches, `team/eu` before `team`);
+    // a local ref, or one under no known remote, keeps its full name.
+    const remote = (remotes.value ?? [])
+      .filter((r) => chip.ref.startsWith(`${r}/`) && chip.ref.length > r.length + 1)
+      .reduce<string | null>((best, r) => (best === null || r.length > best.length ? r : best), null);
+    const label = remote === null ? chip.ref : chip.ref.slice(remote.length + 1);
+    return { ...chip, label, stale: remote !== null && (m.lastError !== null || (m.lastOk === null && m.hasRemote)) };
   });
   const pull = computed(() => pullFor(facts.value, opts.agent.value, false));
   const push = computed(() => pushFor(facts.value, opts.agent.value, false));
