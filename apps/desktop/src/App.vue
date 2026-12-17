@@ -2306,6 +2306,7 @@ async function onLaunchAgent(payload: { path: string; tool: string }) {
     : payload.tool === "codex" ? "codex"
     : payload.tool === "opencode" ? "opencode"
     : payload.tool === "antigravity" ? "antigravity"
+    : payload.tool === "vibe" ? "vibe"
     : "shell";
   try {
     await openTerminalTab(payload.path, tabType);
@@ -2318,8 +2319,8 @@ async function onLaunchAgent(payload: { path: string; tool: string }) {
 // isn't on PATH — surface a clear toast instead of the raw "spawn shell failed".
 function reportAgentLaunchError(tabType: TerminalTabType, err: unknown) {
   console.error("Launch agent failed:", err);
-  if (tabType === "claude" || tabType === "codex" || tabType === "opencode" || tabType === "antigravity") {
-    const name = tabType === "claude" ? "Claude Code" : tabType === "codex" ? "Codex" : tabType === "opencode" ? "OpenCode" : "Antigravity";
+  if (tabType === "claude" || tabType === "codex" || tabType === "opencode" || tabType === "antigravity" || tabType === "vibe") {
+    const name = tabType === "claude" ? "Claude Code" : tabType === "codex" ? "Codex" : tabType === "opencode" ? "OpenCode" : tabType === "antigravity" ? "Antigravity" : "Vibe";
     repoError.value = t("terminal.agentOpenFailed", name);
   } else {
     repoError.value = (err as { message?: string })?.message ?? String(err);

@@ -47,7 +47,7 @@ describe("TaskLauncher", () => {
     const shell = host.querySelector('[data-launch="shell"]')!;
     expect(shell.classList.contains("ws-btn--primary")).toBe(true);
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
-    for (const a of ["claude", "codex", "opencode", "antigravity"]) {
+    for (const a of ["claude", "codex", "opencode", "antigravity", "vibe"]) {
       const b = host.querySelector(`[data-launch="${a}"]`)!;
       expect(b.classList.contains("ws-btn--secondary")).toBe(true);
       expect(b.querySelector("svg, img")).not.toBeNull(); // antigravity is an <img>

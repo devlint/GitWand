@@ -3124,6 +3124,7 @@ const es: Locale = {
     menuCodex: "Codex",
     menuOpenCode: "OpenCode",
     menuAntigravity: "Antigravity",
+    menuVibe: "Vibe",
     menuSessions: "Ver sesiones",
     menuNewAiTask: "Nueva tarea IA",
     searchPlaceholder: "Buscar…",

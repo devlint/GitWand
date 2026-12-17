@@ -701,6 +701,10 @@ onBeforeUnmount(() => {
             <AgentIcon class="tp__menu-icon" agent="antigravity" />
             {{ t('terminal.menuAntigravity') }}
           </button>
+          <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => newTab('vibe'))">
+            <AgentIcon class="tp__menu-icon" agent="vibe" />
+            {{ t('terminal.menuVibe') }}
+          </button>
           <template v-if="classicMenu">
             <div class="gw-menu__separator" role="separator"></div>
             <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('open-sessions'))">

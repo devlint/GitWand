@@ -45,11 +45,11 @@ export function dispatchTerminalShortcut(
   }
 }
 
-export type TerminalTabType = "shell" | "claude" | "codex" | "opencode" | "antigravity" | "setup";
+export type TerminalTabType = "shell" | "claude" | "codex" | "opencode" | "antigravity" | "vibe" | "setup";
 export type AgentType = Exclude<TerminalTabType, "shell" | "setup">;
 
 export function defaultTabTitle(type: TerminalTabType): string {
-  return type === "claude" ? "Claude Code" : type === "codex" ? "Codex" : type === "opencode" ? "OpenCode" : type === "antigravity" ? "Antigravity" : type === "setup" ? "setup" : "shell";
+  return type === "claude" ? "Claude Code" : type === "codex" ? "Codex" : type === "opencode" ? "OpenCode" : type === "antigravity" ? "Antigravity" : type === "vibe" ? "Vibe" : type === "setup" ? "setup" : "shell";
 }
 
 /**

@@ -20,6 +20,7 @@ const AGENTS: Array<{ type: AgentType; label: () => string }> = [
   { type: "codex", label: () => t("terminal.menuCodex") },
   { type: "opencode", label: () => t("terminal.menuOpenCode") },
   { type: "antigravity", label: () => t("terminal.menuAntigravity") },
+  { type: "vibe", label: () => t("terminal.menuVibe") },
 ];
 </script>
 

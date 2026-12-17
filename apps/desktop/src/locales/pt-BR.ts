@@ -3124,6 +3124,7 @@ const ptBR: Locale = {
     menuCodex: "Codex",
     menuOpenCode: "OpenCode",
     menuAntigravity: "Antigravity",
+    menuVibe: "Vibe",
     menuSessions: "Ver sessões",
     menuNewAiTask: "Nova tarefa IA",
     searchPlaceholder: "Pesquisar…",

@@ -197,7 +197,7 @@ describe("TerminalPanel", () => {
     expect(useTerminalSessions().tabsFor(REPO)).toHaveLength(0);
   });
 
-  it("the + menu lists Shell, Claude Code, Codex, OpenCode, Antigravity", async () => {
+  it("the + menu lists Shell, Claude Code, Codex, OpenCode, Antigravity, Vibe", async () => {
     const { events } = mountPanel();
     container.querySelector<HTMLElement>(".tp__new")!.click();
     await settle();
@@ -213,6 +213,7 @@ describe("TerminalPanel", () => {
       en.terminal.menuCodex,
       en.terminal.menuOpenCode,
       en.terminal.menuAntigravity,
+      en.terminal.menuVibe,
     ]);
     // The menu opens the session itself, in the panel's repo; a failed spawn
     // goes up as launch-error.

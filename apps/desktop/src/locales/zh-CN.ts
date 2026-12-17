@@ -3133,6 +3133,7 @@ const zhCN: Locale = {
     menuCodex: "Codex",
     menuOpenCode: "OpenCode",
     menuAntigravity: "Antigravity",
+    menuVibe: "Vibe",
     menuSessions: "查看会话",
     menuNewAiTask: "新 AI 任务",
     searchPlaceholder: "搜索…",

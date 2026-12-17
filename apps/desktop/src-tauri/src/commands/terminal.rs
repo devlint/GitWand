@@ -771,6 +771,8 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
                     .ok_or_else(|| "Binaire `opencode` introuvable. Installez-le avec `npm install -g opencode-ai` ou via `curl -fsSL https://opencode.ai/install | bash`.".to_string())?,
                 "antigravity" => super::ai::resolve_antigravity_binary()
                     .ok_or_else(|| "Binaire `agy` introuvable. Installez-le avec `curl -fsSL https://antigravity.google/cli/install.sh | bash`.".to_string())?,
+                "vibe" => super::ai::resolve_vibe_binary()
+                    .ok_or_else(|| "Binaire `vibe` introuvable. Installez-le avec `curl -LsSf https://mistral.ai/vibe/install.sh | bash`.".to_string())?,
                 // Unknown agent names keep the historical behavior: a shell.
                 _ => return spawn_session(
                     SpawnSpec { kind: SpawnKind::Shell(None), ..spec },

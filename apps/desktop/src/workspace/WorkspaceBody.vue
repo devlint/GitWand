@@ -482,6 +482,7 @@ const AGENT_NAMES: Partial<Record<TerminalTabType, () => string>> = {
   codex: () => t("terminal.menuCodex"),
   opencode: () => t("terminal.menuOpenCode"),
   antigravity: () => t("terminal.menuAntigravity"),
+  vibe: () => t("terminal.menuVibe"),
 };
 
 /** The agent a tab has seen run, else Claude Code (the only agent with hooks). */

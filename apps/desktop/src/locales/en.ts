@@ -3165,6 +3165,7 @@ const en = {
     menuCodex: "Codex",
     menuOpenCode: "OpenCode",
     menuAntigravity: "Antigravity",
+    menuVibe: "Vibe",
     menuSessions: "View sessions",
     menuNewAiTask: "New AI task",
     searchPlaceholder: "Search…",

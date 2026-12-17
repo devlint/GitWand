@@ -1940,6 +1940,41 @@ pub(crate) fn resolve_antigravity_binary() -> Option<String> {
     None
 }
 
+/// Locate Mistral's Vibe CLI (`vibe`). Its installer goes through
+/// `uv tool install mistral-vibe`, whose shims land in `~/.local/bin`
+/// (`%USERPROFILE%\.local\bin` on Windows) unless `UV_TOOL_BIN_DIR` says otherwise.
+pub(crate) fn resolve_vibe_binary() -> Option<String> {
+    let which_cmd = if cfg!(windows) { "where" } else { "which" };
+    if let Ok(out) = hidden_cmd(which_cmd).arg("vibe").output() {
+        if out.status.success() {
+            let raw = String::from_utf8_lossy(&out.stdout);
+            let first = raw.lines().next().unwrap_or("").trim();
+            if !first.is_empty() && std::path::Path::new(first).exists() {
+                return Some(first.to_string());
+            }
+        }
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("UV_TOOL_BIN_DIR").filter(|d| !d.is_empty()) {
+        let dir = PathBuf::from(dir);
+        candidates.push(dir.join("vibe.exe"));
+        candidates.push(dir.join("vibe"));
+    }
+    if let Some(h) = dirs::home_dir() {
+        candidates.push(h.join(".local/bin/vibe.exe"));
+        candidates.push(h.join(".local/bin/vibe"));
+    }
+    candidates.push(PathBuf::from("/opt/homebrew/bin/vibe"));
+    candidates.push(PathBuf::from("/usr/local/bin/vibe"));
+    candidates.push(PathBuf::from("/usr/bin/vibe"));
+
+    candidates
+        .into_iter()
+        .find(|c| c.exists())
+        .map(|c| c.to_string_lossy().to_string())
+}
+
 /// Detect Antigravity CLI presence and version. Same privacy stance as the
 /// Claude / Codex / opencode / Copilot detectors: no prompt is sent to verify
 /// auth — that is confirmed implicitly on the first real `antigravity_cli_prompt`.

@@ -92,6 +92,7 @@
   --ws-agent-codex: #7a9dff;
   --ws-agent-opencode: var(--ws-text);
   --ws-agent-antigravity: #4285f4;
+  --ws-agent-vibe: #fa500f;
   --ws-agent-shell: var(--ws-text-muted);
   /* Slice 5: Files mode. */
   --ws-seg-on-bg: #ffffff12;
@@ -194,6 +195,7 @@
   --ws-agent-claude: #c2613f;
   --ws-agent-codex: #5b7cf0;
   --ws-agent-antigravity: #3b78e7;
+  --ws-agent-vibe: #c2410c;
   /* Slice 5: Files mode. */
   --ws-seg-on-bg: #ffffff;
   --ws-seg-on-shadow: 0 1px 2px #1d1b2e14;

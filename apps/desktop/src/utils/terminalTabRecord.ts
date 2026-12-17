@@ -76,4 +76,4 @@ export function rememberTerminalPanel(open: boolean, storage: Pick<Storage, "set
 }
 
 /** The session kinds that are agents (the others are shells). */
-export const AGENT_KINDS: readonly string[] = ["claude", "codex", "opencode", "antigravity"];
+export const AGENT_KINDS: readonly string[] = ["claude", "codex", "opencode", "antigravity", "vibe"];

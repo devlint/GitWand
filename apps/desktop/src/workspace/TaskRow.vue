@@ -59,6 +59,7 @@ const AGENT_NAMES: Record<AgentType, () => string> = {
   codex: () => t("terminal.menuCodex"),
   opencode: () => t("terminal.menuOpenCode"),
   antigravity: () => t("terminal.menuAntigravity"),
+  vibe: () => t("terminal.menuVibe"),
 };
 
 const label = computed(() => taskTitle(props.task));
