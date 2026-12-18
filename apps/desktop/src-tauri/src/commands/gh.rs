@@ -110,7 +110,7 @@ fn gh_list_prs_inner(
     cmd.args([
         "pr", "list",
         "--state", st,
-        "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,mergeStateStatus,statusCheckRollup,autoMergeRequest",
+        "--json", "number,title,state,author,headRefName,baseRefName,isDraft,createdAt,updatedAt,url,labels,assignees,mergeStateStatus,statusCheckRollup,autoMergeRequest,isCrossRepository",
         "--limit", &total,
     ]);
     cmd.current_dir(&cwd);
@@ -533,6 +533,7 @@ fn gh_create_pr_inner(
         // derive an auto-merge state from. Fails closed, same as every other
         // field on this minimal-info fallback.
         auto_merge: Default::default(),
+        cross_repo: false,
     })
 }
 
@@ -806,6 +807,73 @@ pub(crate) async fn gh_checkout_pr(cwd: String, number: i64) -> Result<(), Strin
     tauri::async_runtime::spawn_blocking(move || gh_checkout_pr_inner(cwd, number))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// `headRefName` and `isCrossRepository` out of `gh pr view --json` output.
+fn parse_pr_view_head(json: &str) -> Result<(String, bool), String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim())
+        .map_err(|e| format!("Failed to parse gh pr view output: {e}"))?;
+    let head = v
+        .get("headRefName")
+        .and_then(|h| h.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let cross = v
+        .get("isCrossRepository")
+        .and_then(|c| c.as_bool())
+        .unwrap_or(true);
+    Ok((head, cross))
+}
+
+/// Where a v4 task on PR `number` works (see [`github_api::PrTaskStart`]): the
+/// REST path when a token is set, else `gh`. A fork's PR (or one of the
+/// parent's, when `origin` is a fork) is fetched into `pr-<number>` here, so
+/// the caller only has to put a worktree on it.
+pub(crate) fn pr_task_start(cwd: &str, number: i64) -> Result<github_api::PrTaskStart, String> {
+    // Same guard as the classic checkout: a PR ref fetch and a branch move.
+    let _repo = repo_lock::write(cwd);
+    if let Some(r) =
+        github_api::with_rest_pr(cwd, |tok| github_api::rest_pr_task_start(cwd, number, tok))
+    {
+        return r;
+    }
+    let origin = gh_origin_repo(cwd)
+        .ok_or_else(|| "Pull requests need a GitHub repository (origin).".to_string())?;
+    let mut cmd = gh_base_cmd(cwd)?;
+    cmd.args([
+        "pr",
+        "view",
+        &number.to_string(),
+        "--json",
+        "headRefName,isCrossRepository",
+    ])
+    .current_dir(cwd);
+    let output = output_with_timeout(cmd, GH_TIMEOUT)
+        .map_err(|e| format!("Failed to run gh pr view (is GitHub CLI installed?): {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "gh pr view failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let (head, cross) = parse_pr_view_head(&String::from_utf8_lossy(&output.stdout))?;
+    let (base_repo, base_nwo) = gh_base_target(cwd)?;
+    // Same repository only when the PR's repo is `origin` itself.
+    let base_is_origin = base_nwo.eq_ignore_ascii_case(&origin.nwo);
+    if !cross && base_is_origin && !head.is_empty() {
+        return Ok(github_api::PrTaskStart::SameRepo { branch: head });
+    }
+    let fetch_target = if base_is_origin {
+        "origin".to_string()
+    } else {
+        let host = base_repo
+            .as_ref()
+            .and_then(|r| r.enterprise_host().map(str::to_string))
+            .unwrap_or_else(|| "github.com".to_string());
+        format!("https://{host}/{base_nwo}.git")
+    };
+    github_api::prepare_pr_branch(cwd, &fetch_target, number)
+        .map(|local| github_api::PrTaskStart::Fork { local })
 }
 
 /// A pin is a full lowercase commit id: refused before any call otherwise.
@@ -3733,5 +3801,26 @@ mod merge_args_tests {
             Some(true),
         );
         assert_eq!(r, Err("invalid head sha".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod pr_task_start_tests {
+    use super::parse_pr_view_head;
+
+    #[test]
+    fn reads_the_head_branch_and_whether_it_is_a_fork() {
+        assert_eq!(
+            parse_pr_view_head(r#"{"headRefName":"feat/x","isCrossRepository":false}"#).unwrap(),
+            ("feat/x".to_string(), false)
+        );
+        assert_eq!(
+            parse_pr_view_head(r#"{"headRefName":"main","isCrossRepository":true}"#).unwrap(),
+            ("main".to_string(), true)
+        );
+        // Unknown counts as a fork: it is fetched by `pull/<n>/head`, which
+        // works for both.
+        assert!(parse_pr_view_head(r#"{"headRefName":"x"}"#).unwrap().1);
+        assert!(parse_pr_view_head("nope").is_err());
     }
 }

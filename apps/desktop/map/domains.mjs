@@ -865,6 +865,8 @@ export const DOMAINS = {
       "workspace/useClaudeHooksConsent.ts",
       "workspace/useConfirmDialog.ts",
       "workspace/useNewTask.ts",
+      // "Start from" in the New task dialog: default base, branch or PR.
+      "workspace/useNewTaskSource.ts",
       "workspace/useSidebarWidth.ts",
       "workspace/useWaitingClock.ts",
       "workspace/useWaitingFirst.ts",

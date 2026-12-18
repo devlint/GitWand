@@ -305,6 +305,115 @@ function usablePath(p) {
   return path;
 }
 
+/** Mirror of `create::split_remote`: `<remote>/<rest>`, the longest remote name first. */
+function splitRemote(root, ref) {
+  const names = (gitOk(root, ["remote"]) ?? "").split("\n").map((n) => n.trim()).filter(Boolean);
+  names.sort((a, b) => b.length - a.length);
+  for (const n of names) {
+    if (ref.startsWith(`${n}/`) && ref.length > n.length + 1) return { remote: n, branch: ref.slice(n.length + 1) };
+  }
+  return null;
+}
+
+/**
+ * Mirror of `create::resolve_work_target`: a local branch as it is;
+ * `<remote>/<branch>` fetched, then used through the local branch of that
+ * name, else a new one tracking it.
+ */
+function resolveWorkTarget(root, ref) {
+  ref = String(ref ?? "").trim();
+  if (!ref || ref.startsWith("-")) throw new Error(`Not a valid branch: ${ref}`);
+  if (branchExists(root, ref)) return { branch: ref, track: null };
+  const split = splitRemote(root, ref);
+  if (!split) throw new Error(`Branch ${ref} was not found.`);
+  const { remote, branch } = split;
+  if (branch.startsWith("-") || gitOk(root, ["check-ref-format", "--branch", branch]) === null) {
+    throw new Error(`Not a valid branch name: ${branch}`);
+  }
+  if (branchExists(root, branch)) return { branch, track: null };
+  const fetched = spawnSync("git", ["fetch", remote, branch], { cwd: root, encoding: "utf-8" });
+  const known = gitOk(root, ["show-ref", "--verify", "--quiet", `refs/remotes/${remote}/${branch}`]) !== null;
+  if (!known) {
+    const e = fetched.status === 0 ? "" : (fetched.stderr ?? "").trim();
+    throw new Error(e ? `Branch ${ref} was not found: ${e}` : `Branch ${ref} was not found.`);
+  }
+  return { branch, track: `${remote}/${branch}` };
+}
+
+/** Mirror of `create::refuse_if_open`: a branch checked out in a worktree is refused, naming its task. */
+export function devRefuseIfOpen(main, branch) {
+  const blocks = git(main, ["worktree", "list", "--porcelain"]).split("\n\n");
+  const wanted = `branch refs/heads/${branch}`;
+  const at = blocks.findIndex((b) => b.split("\n").includes(wanted));
+  if (at < 0) return;
+  if (at === 0) throw new Error(`${branch} is already checked out in the main checkout`);
+  const path = blocks[at].split("\n").find((l) => l.startsWith("worktree "))?.slice("worktree ".length) ?? "";
+  let name = null;
+  try {
+    const key = real(path);
+    name = devTasksLoad(devCommonDir(main)).find((e) => real(e.path) === key)?.name ?? null;
+  } catch { /* the registry is optional here, as in Rust */ }
+  throw new Error(`${branch} is already open in the task ${name ?? basename(path) ?? path}`);
+}
+
+/**
+ * Mirror of `github_api::prepare_pr_branch`: fetch `pull/<n>/head` from
+ * `fetchTarget` into the local `pr-<n>` (created, or moved forward, never
+ * rewritten; refused when diverged), and return its name. No checkout.
+ */
+export function devPreparePrBranch(cwd, fetchTarget, number) {
+  const run = (args) => spawnSync("git", args, { cwd, encoding: "utf-8" });
+  const fail = (what, r) => new Error(`${what} failed: ${(r.stderr ?? "").trim()}`);
+  const pull = `pull/${number}/head`;
+  const fetch = run(["fetch", fetchTarget, pull]);
+  if (fetch.status !== 0) throw fail(`git fetch ${pull}`, fetch);
+  const local = `pr-${number}`;
+  const localRef = `refs/heads/${local}`;
+  const headKey = `branch.${local}.gitwandPrHead`;
+  const pinned = run(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
+  if (pinned.status !== 0) throw fail("git rev-parse FETCH_HEAD", pinned);
+  const fetched = pinned.stdout.trim();
+  const record = () => {
+    run(["config", headKey, fetched]);
+    return local;
+  };
+  if (run(["show-ref", "--verify", "--quiet", localRef]).status === 0) {
+    const ancestor = (a, b) => run(["merge-base", "--is-ancestor", a, b]).status === 0;
+    const ff = ancestor(localRef, fetched);
+    const recorded = run(["config", "--get", headKey]).stdout.trim();
+    const unchanged = recorded === "" || recorded === fetched || ancestor(recorded, fetched);
+    if (!ff && unchanged && ancestor(fetched, localRef)) return record();
+    if (!ff) {
+      throw new Error(
+        `the local branch ${local} and PR #${number} have diverged (the PR was force-pushed or rewound, or ${local} was made from another PR #${number}); ` +
+          `${local} was left as it is: check it out to keep its commits, or rename it, then check the PR out again`,
+      );
+    }
+    const onIt = run(["symbolic-ref", "-q", "HEAD"]).stdout.trim() === localRef;
+    if (onIt) {
+      const merge = run(["merge", "--ff-only", "-q", fetched]);
+      if (merge.status !== 0) throw fail("git merge --ff-only", merge);
+      return record();
+    }
+    const mv = run(["branch", "-f", local, fetched]);
+    if (mv.status !== 0) throw fail(`git branch -f ${local}`, mv);
+    return record();
+  }
+  const create = run(["branch", local, fetched]);
+  if (create.status !== 0) throw fail(`git branch ${local}`, create);
+  return record();
+}
+
+/** Mirror of `create_worktree` for `req.source`, below. */
+function sourcePlan(main, source) {
+  if (!source) return null;
+  const kind = source.kind;
+  const mode = source.mode ?? null;
+  if (kind === "branch" && mode === "new") return { works: false };
+  if ((kind === "branch" && mode === "work") || kind === "pr") return { works: true };
+  throw new Error("Unknown task source.");
+}
+
 /** Mirror of `create::create_worktree`. `req.kind` is `"task"` or `"manual"`. */
 export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS } = {}) {
   if (req.kind !== "task" && req.kind !== "manual") throw new Error(`Unknown worktree kind: ${req.kind}`);
@@ -312,13 +421,30 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
   const slug = devSlugify(req.name);
   if (!slug) throw new Error("The name needs at least one letter or digit.");
   const settings = devReadSettings(main);
-  const givenBranch = nonBlank(req.branch)?.trim() ?? null;
+  let givenBranch = nonBlank(req.branch)?.trim() ?? null;
+  let explicitBase = nonBlank(req.base)?.trim() ?? null;
+  // Where the task starts from, when it is not the default base (`req.source`:
+  // `{ kind: "branch", ref, mode: "new" | "work" }`, or a PR already resolved
+  // to `{ kind: "pr", ref, number, fork }`).
+  const source = req.source ?? null;
+  let track = null;
+  const plan = sourcePlan(main, source);
+  if (plan) {
+    if (plan.works) {
+      const target = resolveWorkTarget(main, source.ref);
+      devRefuseIfOpen(main, target.branch);
+      givenBranch = target.branch;
+      explicitBase = target.track;
+      track = target.track;
+    } else {
+      explicitBase = String(source.ref).trim();
+    }
+  }
   const defaultBranch = givenBranch === null;
   let branch = givenBranch ?? `task/${slug}`;
   if (branch.startsWith("-") || gitOk(main, ["check-ref-format", "--branch", branch]) === null) {
     throw new Error(`Not a valid branch name: ${branch}`);
   }
-  const explicitBase = nonBlank(req.base)?.trim() ?? null;
   const checkout = !defaultBranch && branchExists(main, branch);
   if (checkout && explicitBase) throw new Error(`Branch ${branch} already exists.`);
   const base = checkout
@@ -340,6 +466,7 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
   mkdirSync(dirname(path), { recursive: true });
   try {
     if (checkout) git(main, ["worktree", "add", path, "--", branch]);
+    else if (track) git(main, ["worktree", "add", "--track", "-b", branch, path, "--", track]);
     else git(main, ["worktree", "add", "-b", branch, path, "--", base.commit]);
   } catch (e) {
     throw new Error(`git worktree add failed: ${(e.stderr ?? e.message).toString().trim()}`);
@@ -356,8 +483,19 @@ export function devCreateWorktree(cwd, req, { fetchTimeoutMs = FETCH_TIMEOUT_MS 
       created_at: createdAt,
       kind: req.kind,
       source_branch: gitOk(main, ["symbolic-ref", "--short", "-q", "HEAD"]) || null,
+      ...(source
+        ? {
+            source: {
+              kind: source.kind,
+              ref: source.ref,
+              ...(source.mode ? { mode: source.mode } : {}),
+              ...(source.number != null ? { number: source.number } : {}),
+              fork: source.fork === true,
+            },
+          }
+        : {}),
     });
-    if (req.kind === "task" && !checkout) {
+    if (req.kind === "task" && !checkout && !track) {
       git(main, ["config", `branch.${branch}.gitwandBase`, base.commit]);
       git(main, ["config", `branch.${branch}.gitwandSource`, base.base_ref]);
     }

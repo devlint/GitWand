@@ -571,6 +571,10 @@ pub struct PullRequest {
     /// Deserialize impl tolerates older payloads that omit it.
     #[serde(default)]
     pub comment_count: i64,
+    /// The head lives in another repository (a fork). Only GitHub says so;
+    /// every other forge, and the detail paths, leave it `false`.
+    #[serde(rename = "crossRepo", default)]
+    pub cross_repo: bool,
 }
 
 /// Cheap signal used to detect whether a repo's open-PR list has changed
@@ -726,6 +730,8 @@ pub struct GhPrRaw {
     /// See `GhPrDetailRaw::auto_merge_request`: same fail-closed default.
     #[serde(rename = "autoMergeRequest", default)]
     pub auto_merge_request: serde_json::Value,
+    #[serde(rename = "isCrossRepository", default)]
+    pub is_cross_repository: bool,
 }
 
 // ─── Pull Request Detail ───────────────────────────────────────────

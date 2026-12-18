@@ -4339,13 +4339,32 @@ export async function worktreeResolveBase(cwd: string): Promise<WorktreeBaseInfo
 }
 
 /**
+ * Where a new task starts from (the New task dialog's "Start from"):
+ * - `branch` / `new`: a `task/<name>` branch cut from `ref` (a local branch or `<remote>/<branch>`);
+ * - `branch` / `work`: a worktree on `ref` itself; a remote-only `<remote>/<branch>` is fetched and
+ *   becomes a local branch tracking it;
+ * - `pr`: the head of a GitHub PR (a branch of the repository, or a fork's, fetched as `pr-<number>`).
+ */
+export type TaskSourceRequest =
+  | { kind: "branch"; ref: string; mode: "new" | "work" }
+  | { kind: "pr"; number: number };
+
+/**
  * v3.13 — create a worktree through the worktree service: base (fetched when
  * not given), branch (`task/<name>` by default, no upstream), directory,
  * `include` files and the record. Does not run `setup`.
  */
 export async function worktreeCreate(
   cwd: string,
-  req: { name: string; base?: string; branch?: string; path?: string; kind: WorktreeKind },
+  req: {
+    name: string;
+    base?: string;
+    branch?: string;
+    path?: string;
+    kind: WorktreeKind;
+    /** Where the task starts from; absent, the default base. */
+    source?: TaskSourceRequest;
+  },
 ): Promise<CreatedWorktree> {
   const args = {
     cwd,
@@ -4354,6 +4373,7 @@ export async function worktreeCreate(
     branch: req.branch ?? null,
     path: req.path ?? null,
     kind: req.kind,
+    source: req.source ?? null,
   };
   if (isTauri()) {
     return tauriInvoke<CreatedWorktree>("worktree_create", args, IPC_TIMEOUT.NETWORK);

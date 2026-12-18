@@ -128,6 +128,8 @@ export interface PullRequest {
   commentCount: number;
   /** Forge-side auto-merge state for this PR (v3.11.0). */
   autoMerge: AutoMergeState;
+  /** GitHub only: the head is in another repository (a fork). Absent or false elsewhere. */
+  crossRepo?: boolean;
 }
 
 /**
@@ -176,6 +178,7 @@ export async function ghListPrs(
         checks_rollup: string;
         comment_count: number;
         autoMerge?: AutoMergeState;
+        crossRepo?: boolean;
       }>
     >("gh_list_prs", { cwd, state, limit, offset });
     return raw.map((pr) => ({
@@ -199,6 +202,7 @@ export async function ghListPrs(
       checksRollup: pr.checks_rollup ?? "",
       commentCount: pr.comment_count ?? 0,
       autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
+      crossRepo: pr.crossRepo ?? false,
     }));
   }
   // Browser dev mode — the dev-server pages like `rest_list_prs` (one page of
@@ -231,6 +235,7 @@ export async function ghListPrs(
     checksRollup: pr.checks_rollup ?? "",
     commentCount: pr.comment_count ?? 0,
     autoMerge: pr.autoMerge ?? CLOSED_AUTO_MERGE,
+    crossRepo: pr.crossRepo ?? false,
   }));
 }
 

@@ -18,6 +18,7 @@ import {
   worktreeCreate,
   worktreeUrl,
   type CreatedWorktree,
+  type TaskSourceRequest,
   type WorktreeKind,
 } from "../utils/backend";
 import { useWorktreeHookTrust, type HookTrustDecision } from "./useWorktreeHookTrust";
@@ -41,6 +42,8 @@ export interface CreateRequest {
   branch?: string;
   path?: string;
   kind: WorktreeKind;
+  /** Where a task starts from; absent, the default base. */
+  source?: TaskSourceRequest;
 }
 
 /** Opens the setup tab for `path` and resolves with its exit code once it ends. */

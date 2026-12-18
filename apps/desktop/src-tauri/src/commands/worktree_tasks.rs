@@ -165,6 +165,7 @@ mod tests {
                 branch: None,
                 path: None,
                 kind: Kind::Task,
+                source: None,
             },
             T,
         )

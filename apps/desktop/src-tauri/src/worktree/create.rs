@@ -16,6 +16,8 @@ pub(crate) struct CreateRequest {
     pub branch: Option<String>,
     pub path: Option<String>,
     pub kind: Kind,
+    /// Where the task starts from; `None` is the default base.
+    pub source: Option<record::TaskSource>,
 }
 
 #[derive(Serialize, Debug)]
@@ -95,6 +97,120 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// What "work on <ref>" resolves to.
+struct WorkTarget {
+    /// The local branch the worktree is on.
+    branch: String,
+    /// Set when that branch does not exist yet: the remote-tracking ref it is
+    /// created from, tracking it.
+    track: Option<String>,
+}
+
+/// The remote `<remote>/<rest>` names, when `r` starts with a configured one.
+fn split_remote(root: &Path, r: &str) -> Option<(String, String)> {
+    let remotes = git(root, &["remote"]).ok()?;
+    let mut names: Vec<&str> = remotes
+        .lines()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+    // `a/b` and `a` can both be remotes: the longest prefix wins.
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    names.into_iter().find_map(|n| {
+        r.strip_prefix(n)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .filter(|rest| !rest.is_empty())
+            .map(|rest| (n.to_string(), rest.to_string()))
+    })
+}
+
+/// A local branch is used as is; `<remote>/<branch>` is fetched, then used
+/// through a local branch of that name: the one that exists, else a new one
+/// tracking it.
+fn resolve_work_target(root: &Path, r: &str) -> Result<WorkTarget, String> {
+    let r = r.trim();
+    if r.is_empty() || r.starts_with('-') {
+        return Err(format!("Not a valid branch: {r}"));
+    }
+    if branch_exists(root, r) {
+        return Ok(WorkTarget {
+            branch: r.to_string(),
+            track: None,
+        });
+    }
+    let (remote, branch) =
+        split_remote(root, r).ok_or_else(|| format!("Branch {r} was not found."))?;
+    valid_branch(root, &branch)?;
+    if branch_exists(root, &branch) {
+        return Ok(WorkTarget {
+            branch,
+            track: None,
+        });
+    }
+    let tracking = format!("refs/remotes/{remote}/{branch}");
+    let fetched = git(root, &["fetch", &remote, &branch]);
+    let known = git(root, &["show-ref", "--verify", "--quiet", &tracking]).is_ok();
+    if !known {
+        return Err(match fetched {
+            Err(e) if !e.is_empty() => format!("Branch {r} was not found: {e}"),
+            _ => format!("Branch {r} was not found."),
+        });
+    }
+    // A failed fetch with a known tracking ref (offline) works from what is
+    // there, as the default base does.
+    let track = Some(format!("{remote}/{branch}"));
+    Ok(WorkTarget { branch, track })
+}
+
+/// Refuses a branch already checked out in a worktree, naming its task.
+pub(crate) fn refuse_if_open(main: &Path, branch: &str) -> Result<(), String> {
+    let list = git(main, &["worktree", "list", "--porcelain"])?;
+    let wanted = format!("branch refs/heads/{branch}");
+    let mut path: Option<&str> = None;
+    let mut first = true;
+    for block in list.split("\n\n") {
+        let mut wt: Option<&str> = None;
+        let mut on_it = false;
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                wt = Some(p);
+            } else if line == wanted {
+                on_it = true;
+            }
+        }
+        if on_it {
+            path = wt;
+            break;
+        }
+        first = false;
+    }
+    let Some(path) = path else {
+        return Ok(());
+    };
+    if first {
+        return Err(format!(
+            "{branch} is already checked out in the main checkout"
+        ));
+    }
+    let name = record::common_dir(main)
+        .ok()
+        .and_then(|common| tasks::load(&common).ok())
+        .and_then(|entries| {
+            let k = record::record_key(path, cfg!(windows));
+            entries
+                .into_iter()
+                .find(|e| record::record_key(&e.path, cfg!(windows)) == k)
+                .and_then(|e| e.name)
+        })
+        .or_else(|| {
+            Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+        })
+        .unwrap_or_else(|| path.to_string());
+    Err(format!("{branch} is already open in the task {name}"))
+}
+
 pub(crate) fn create_worktree(
     cwd: &Path,
     req: CreateRequest,
@@ -105,21 +221,42 @@ pub(crate) fn create_worktree(
         .ok_or_else(|| "The name needs at least one letter or digit.".to_string())?;
     let cfg = settings::read_settings(&main);
 
-    let given_branch = req
+    let mut given_branch = req
         .branch
         .as_deref()
         .map(str::trim)
         .filter(|b| !b.is_empty())
         .map(str::to_string);
-    let default_branch = given_branch.is_none();
-    let mut branch = given_branch.unwrap_or_else(|| format!("task/{slug}"));
-    valid_branch(&main, &branch)?;
-    let explicit_base = req
+    let mut explicit_base = req
         .base
         .as_deref()
         .map(str::trim)
         .filter(|b| !b.is_empty())
         .map(str::to_string);
+    // Where the task starts from, when it is not the default base. A
+    // `branch/new` source is an explicit base; the others are a branch to
+    // work on (a PR's was resolved by the caller to a branch that exists
+    // locally, or `origin/<head>`).
+    let mut track: Option<String> = None;
+    if let Some(src) = &req.source {
+        let works = match (src.kind.as_str(), src.mode.as_deref()) {
+            ("branch", Some("new")) => false,
+            ("branch", Some("work")) | ("pr", _) => true,
+            _ => return Err("Unknown task source.".to_string()),
+        };
+        if works {
+            let target = resolve_work_target(&main, &src.branch_ref)?;
+            refuse_if_open(&main, &target.branch)?;
+            given_branch = Some(target.branch);
+            explicit_base = target.track.clone();
+            track = target.track;
+        } else {
+            explicit_base = Some(src.branch_ref.trim().to_string());
+        }
+    }
+    let default_branch = given_branch.is_none();
+    let mut branch = given_branch.unwrap_or_else(|| format!("task/{slug}"));
+    valid_branch(&main, &branch)?;
 
     // An existing branch the user named is checked out as is.
     let checkout = !default_branch && branch_exists(&main, &branch);
@@ -181,6 +318,14 @@ pub(crate) fn create_worktree(
     let path_str = path.to_string_lossy().to_string();
     let add = if checkout {
         git(&main, &["worktree", "add", &path_str, "--", &branch])
+    } else if let Some(remote_ref) = &track {
+        // The branch itself, tracking its remote one: pull and push work.
+        git(
+            &main,
+            &[
+                "worktree", "add", "--track", "-b", &branch, &path_str, "--", remote_ref,
+            ],
+        )
     } else {
         // Started from a commit, so the new branch tracks nothing (§5.2).
         git(
@@ -228,10 +373,11 @@ pub(crate) fn create_worktree(
             created_at,
             kind: req.kind,
             source_branch,
+            source: req.source.clone(),
         },
     )
     .map_err(rollback)?;
-    if req.kind == Kind::Task && !checkout {
+    if req.kind == Kind::Task && !checkout && track.is_none() {
         // Read by the merge-back guard (scratch.rs) until merge-back moves
         // onto the record: it refuses while the main checkout lacks the base.
         for (key, value) in [
@@ -284,7 +430,210 @@ mod tests {
             branch: None,
             path: None,
             kind,
+            source: None,
         }
+    }
+
+    fn branch_src(branch_ref: &str, mode: &str) -> record::TaskSource {
+        record::TaskSource {
+            kind: "branch".into(),
+            branch_ref: branch_ref.into(),
+            mode: Some(mode.into()),
+            number: None,
+            fork: false,
+        }
+    }
+
+    /// A bare origin holding `feature/x` (one commit ahead of main), and no
+    /// local `feature/x`.
+    fn repo_with_remote_only_branch() -> (TempRepo, String) {
+        let repo = TempRepo::new();
+        repo.add_bare_origin();
+        repo.git(&["checkout", "-q", "-b", "feature/x"]);
+        let tip = repo.commit("x.txt", "x", "feature work");
+        repo.git(&["push", "-q", "origin", "feature/x"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.git(&["branch", "-D", "feature/x"]);
+        repo.git(&["fetch", "-q", "origin"]);
+        (repo, tip)
+    }
+
+    #[test]
+    fn work_on_a_remote_only_branch_tracks_it() {
+        let (repo, tip) = repo_with_remote_only_branch();
+        let mut r = req("Feature X", Kind::Task);
+        r.source = Some(branch_src("origin/feature/x", "work"));
+        let c = create_worktree(&repo.path, r, T).unwrap();
+        assert_eq!(c.branch, "feature/x");
+        let wt = Path::new(&c.path);
+        assert_eq!(
+            crate::worktree::test_support::git_at(wt, &["symbolic-ref", "--short", "HEAD"]),
+            "feature/x"
+        );
+        assert_eq!(
+            crate::worktree::test_support::git_at(wt, &["rev-parse", "HEAD"]),
+            tip
+        );
+        assert_eq!(
+            repo.git(&["config", "--get", "branch.feature/x.remote"]),
+            "origin"
+        );
+        assert_eq!(
+            repo.git(&["config", "--get", "branch.feature/x.merge"]),
+            "refs/heads/feature/x"
+        );
+        assert!(wt.join("x.txt").is_file());
+        let common = record::common_dir(&repo.path).unwrap();
+        let rec = record::find(&common, wt).unwrap();
+        assert_eq!(rec.source, Some(branch_src("origin/feature/x", "work")));
+        assert_eq!(rec.branch, "feature/x");
+        // No merge-back keys: this is the branch itself, not a task branch.
+        assert!(repo
+            .git(&["config", "--list"])
+            .lines()
+            .all(|l| !l.contains("gitwandbase")));
+    }
+
+    #[test]
+    fn work_on_a_remote_branch_fetches_what_the_remote_gained() {
+        let (repo, _) = repo_with_remote_only_branch();
+        // The remote moves on after the last fetch.
+        let other = repo.sandbox.join("other");
+        let bare = repo.sandbox.join("remote.git");
+        crate::worktree::test_support::git_at(
+            &repo.sandbox,
+            &["clone", "-q", bare.to_str().unwrap(), "other"],
+        );
+        crate::worktree::test_support::git_at(&other, &["config", "user.email", "t@e.x"]);
+        crate::worktree::test_support::git_at(&other, &["config", "user.name", "T"]);
+        crate::worktree::test_support::git_at(&other, &["checkout", "-q", "feature/x"]);
+        std::fs::write(other.join("y.txt"), "y").unwrap();
+        crate::worktree::test_support::git_at(&other, &["add", "-A"]);
+        crate::worktree::test_support::git_at(&other, &["commit", "-q", "-m", "more"]);
+        crate::worktree::test_support::git_at(&other, &["push", "-q", "origin", "feature/x"]);
+        let newest = crate::worktree::test_support::git_at(&other, &["rev-parse", "HEAD"]);
+
+        let mut r = req("fx", Kind::Task);
+        r.source = Some(branch_src("origin/feature/x", "work"));
+        let c = create_worktree(&repo.path, r, T).unwrap();
+        assert_eq!(
+            crate::worktree::test_support::git_at(Path::new(&c.path), &["rev-parse", "HEAD"]),
+            newest
+        );
+    }
+
+    #[test]
+    fn work_prefers_the_same_name_local_branch() {
+        let (repo, _) = repo_with_remote_only_branch();
+        repo.git(&["branch", "feature/x", "main"]);
+        let mut r = req("fx", Kind::Task);
+        r.source = Some(branch_src("origin/feature/x", "work"));
+        let c = create_worktree(&repo.path, r, T).unwrap();
+        assert_eq!(c.branch, "feature/x");
+        // The local branch, as it is: still on main's commit, no upstream.
+        assert_eq!(
+            crate::worktree::test_support::git_at(Path::new(&c.path), &["rev-parse", "HEAD"]),
+            repo.git(&["rev-parse", "main"])
+        );
+        assert!(!repo
+            .git(&["config", "--list"])
+            .contains("branch.feature/x.merge"));
+    }
+
+    #[test]
+    fn work_on_a_local_branch_checks_it_out() {
+        let repo = TempRepo::new();
+        repo.git(&["branch", "feature"]);
+        let mut r = req("feature", Kind::Task);
+        r.source = Some(branch_src("feature", "work"));
+        let c = create_worktree(&repo.path, r, T).unwrap();
+        assert_eq!(c.branch, "feature");
+        let common = record::common_dir(&repo.path).unwrap();
+        let rec = record::find(&common, Path::new(&c.path)).unwrap();
+        assert_eq!(rec.source, Some(branch_src("feature", "work")));
+    }
+
+    #[test]
+    fn work_on_a_missing_branch_is_refused_and_writes_nothing() {
+        let repo = TempRepo::new();
+        let mut r = req("nope", Kind::Task);
+        r.source = Some(branch_src("origin/nope", "work"));
+        let err = create_worktree(&repo.path, r, T).unwrap_err();
+        assert!(err.contains("origin/nope"), "{err}");
+        assert!(!repo.sandbox.join("repo.worktrees").exists());
+    }
+
+    #[test]
+    fn work_refuses_a_branch_open_in_another_task_naming_it() {
+        let repo = TempRepo::new();
+        repo.git(&["branch", "feature"]);
+        let mut first = req("Login rework", Kind::Task);
+        first.source = Some(branch_src("feature", "work"));
+        create_worktree(&repo.path, first, T).unwrap();
+        let mut second = req("again", Kind::Task);
+        second.source = Some(branch_src("feature", "work"));
+        let err = create_worktree(&repo.path, second, T).unwrap_err();
+        assert_eq!(err, "feature is already open in the task Login rework");
+        assert!(!repo.sandbox.join("repo.worktrees").join("again").exists());
+    }
+
+    #[test]
+    fn work_refuses_the_branch_of_the_main_checkout() {
+        let repo = TempRepo::new();
+        let mut r = req("m", Kind::Task);
+        r.source = Some(branch_src("main", "work"));
+        let err = create_worktree(&repo.path, r, T).unwrap_err();
+        assert_eq!(err, "main is already checked out in the main checkout");
+    }
+
+    #[test]
+    fn new_from_a_remote_branch_cuts_a_task_branch_without_upstream() {
+        let (repo, tip) = repo_with_remote_only_branch();
+        let mut r = req("spin off", Kind::Task);
+        r.source = Some(branch_src("origin/feature/x", "new"));
+        let c = create_worktree(&repo.path, r, T).unwrap();
+        assert_eq!(c.branch, "task/spin-off");
+        assert_eq!(c.base.base_ref, "origin/feature/x");
+        assert_eq!(c.base.commit, tip);
+        assert!(!repo
+            .git(&["config", "--list"])
+            .contains("branch.task/spin-off.merge"));
+        let common = record::common_dir(&repo.path).unwrap();
+        let rec = record::find(&common, Path::new(&c.path)).unwrap();
+        assert_eq!(rec.source, Some(branch_src("origin/feature/x", "new")));
+    }
+
+    #[test]
+    fn a_pr_source_works_on_its_branch_and_is_recorded() {
+        let repo = TempRepo::new();
+        repo.git(&["branch", "pr-7"]);
+        let mut r = req("PR 7", Kind::Task);
+        r.source = Some(record::TaskSource {
+            kind: "pr".into(),
+            branch_ref: "pr-7".into(),
+            mode: None,
+            number: Some(7),
+            fork: true,
+        });
+        let c = create_worktree(&repo.path, r, T).unwrap();
+        assert_eq!(c.branch, "pr-7");
+        let common = record::common_dir(&repo.path).unwrap();
+        let rec = record::find(&common, Path::new(&c.path)).unwrap();
+        let src = rec.source.unwrap();
+        assert_eq!((src.number, src.fork), (Some(7), true));
+    }
+
+    #[test]
+    fn no_source_writes_no_source_in_the_record() {
+        let repo = TempRepo::new();
+        let c = create_worktree(&repo.path, req("plain", Kind::Task), T).unwrap();
+        let common = record::common_dir(&repo.path).unwrap();
+        assert!(record::find(&common, Path::new(&c.path))
+            .unwrap()
+            .source
+            .is_none());
+        let text = std::fs::read_to_string(common.join("gitwand").join("worktrees.json")).unwrap();
+        assert!(!text.contains("\"source\""), "{text}");
     }
 
     #[test]

@@ -1003,6 +1003,7 @@ mod tests {
                 branch: None,
                 path: None,
                 kind: Kind::Task,
+                source: None,
             },
             std::time::Duration::from_secs(20),
         )
@@ -1948,6 +1949,7 @@ mod tests {
                 branch: None,
                 path: None,
                 kind: Kind::Task,
+                source: None,
             },
             std::time::Duration::from_secs(20),
         )

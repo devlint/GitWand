@@ -361,6 +361,7 @@ fn bb_pr_to_pr(pr: &serde_json::Value) -> PullRequest {
         // wired into `PullRequestDetail::auto_merge_support` below, for the
         // repo-level "why not" the UI shows instead). Not a wiring gap.
         auto_merge: Default::default(),
+        cross_repo: false,
     }
 }
 

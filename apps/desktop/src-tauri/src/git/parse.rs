@@ -805,6 +805,7 @@ pub(crate) fn gh_pr_raw_to_pr(r: GhPrRaw) -> PullRequest {
         auto_merge: crate::commands::gh::gh_auto_merge_state(&serde_json::json!({
             "autoMergeRequest": r.auto_merge_request
         })),
+        cross_repo: r.is_cross_repository,
     }
 }
 

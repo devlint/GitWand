@@ -276,6 +276,7 @@ mod tests {
                 created_at: 1,
                 kind: Kind::Task,
                 source_branch: Some("main".into()),
+                source: None,
             },
         )
         .unwrap();

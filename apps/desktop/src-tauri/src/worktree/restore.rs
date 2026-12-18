@@ -99,6 +99,7 @@ pub(crate) fn restore_as_worktree(
             branch: Some(branch.clone()),
             path: None,
             kind: Kind::Task,
+            source: None,
         },
         fetch_timeout,
     )?;
@@ -196,6 +197,7 @@ mod tests {
                 branch: None,
                 path: None,
                 kind: Kind::Task,
+                source: None,
             },
             T,
         )

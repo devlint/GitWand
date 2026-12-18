@@ -801,6 +801,24 @@ fn json_to_pr(pr: &serde_json::Value) -> PullRequest {
         checks_rollup: String::new(),
         comment_count: ji(pr, "comments"),
         auto_merge: rest_pr_auto_merge_state(pr),
+        cross_repo: rest_pr_cross_repo(pr),
+    }
+}
+
+/// Whether a REST pull-request object's head is in another repository than its
+/// base (a fork's PR). A deleted fork (`head.repo` null) was one too.
+fn rest_pr_cross_repo(pr: &serde_json::Value) -> bool {
+    let full_name = |side: &str| {
+        pr.get(side)
+            .and_then(|s| s.get("repo"))
+            .and_then(|r| r.get("full_name"))
+            .and_then(|n| n.as_str())
+            .map(str::to_lowercase)
+    };
+    match (full_name("head"), full_name("base")) {
+        (Some(h), Some(b)) => h != b,
+        (None, Some(_)) => pr.get("head").is_some_and(|h| h.get("repo").is_some()),
+        _ => false,
     }
 }
 
@@ -2357,13 +2375,58 @@ pub(crate) fn rest_checkout_pr(cwd: &str, number: i64, token: &str) -> Result<()
 }
 
 /// Fetch `pull/<number>/head` from `fetch_target` and check it out as the
-/// local branch `pr-<number>`. The fetch lands in `FETCH_HEAD`, then the
-/// branch is created there or moved forward to it; it is never rewritten. A
-/// `pr-<number>` holding commits the PR does not have (the PR was
+/// local branch `pr-<number>` (see [`prepare_pr_branch`]), in `cwd`.
+fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), String> {
+    // Whether `pr-<n>` was there before: a branch this call creates and then
+    // cannot check out (a dirty tree) is removed again, so a failed checkout
+    // leaves nothing behind, as the former `checkout -b` did.
+    let local_ref = format!("refs/heads/pr-{number}");
+    let existed = git_cmd()
+        .args(["show-ref", "--verify", "--quiet", &local_ref])
+        .current_dir(cwd)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(true);
+    let local = prepare_pr_branch(cwd, fetch_target, number)?;
+    let out = git_cmd()
+        .args(["checkout", &local])
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| format!("git checkout failed: {e}"))?;
+    if !out.status.success() {
+        if !existed {
+            // `branch -D` also drops the branch's config section (the PR head record).
+            let _ = git_cmd()
+                .args(["branch", "-D", "--", &local])
+                .current_dir(cwd)
+                .output();
+        }
+        return Err(format!(
+            "git checkout {} failed: {}",
+            local,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Fetch `pull/<number>/head` from `fetch_target` into the local branch
+/// `pr-<number>`, whose name it returns. The fetch lands in `FETCH_HEAD`, then
+/// the branch is created there or moved forward to it; it is never rewritten.
+/// A `pr-<number>` holding commits the PR does not have (the PR was
 /// force-pushed, or the branch came from another PR with that number — the
 /// fork's own, before #262) is refused with what to do, rather than a raw
 /// `non-fast-forward` from the fetch.
-fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), String> {
+///
+/// The branch is not checked out: the caller does that, in `cwd`
+/// (`checkout_pr_head`) or in a new worktree (a v4 task). A `pr-<number>`
+/// checked out in `cwd` is fast-forwarded in place; one checked out in
+/// another worktree makes the move fail, which a task's caller refuses first.
+pub(crate) fn prepare_pr_branch(
+    cwd: &str,
+    fetch_target: &str,
+    number: i64,
+) -> Result<String, String> {
     let git = |args: &[&str]| {
         git_cmd()
             .args(args)
@@ -2396,15 +2459,15 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         return Err(fail("git rev-parse FETCH_HEAD", &pinned));
     }
     let fetched = String::from_utf8_lossy(&pinned.stdout).trim().to_string();
-    // Best effort: the checkout itself has succeeded by then. A missing
+    // Best effort: the branch itself has been prepared by then. A missing
     // record only makes the next checkout read `pr-<n>` ahead as local work.
-    let record = || -> Result<(), String> {
+    let record = || -> Result<String, String> {
         match git(&["config", &head_key, &fetched]) {
             Ok(out) if out.status.success() => {}
-            Ok(out) => eprintln!("[checkout_pr_head] {}", fail("git config", &out)),
-            Err(e) => eprintln!("[checkout_pr_head] {e}"),
+            Ok(out) => eprintln!("[prepare_pr_branch] {}", fail("git config", &out)),
+            Err(e) => eprintln!("[prepare_pr_branch] {e}"),
         }
-        Ok(())
+        Ok(local.clone())
     };
     let exists = git(&["show-ref", "--verify", "--quiet", &local_ref])?
         .status
@@ -2418,7 +2481,7 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         let ff = ancestor(&local_ref, &fetched)?;
         // The PR head recorded at the last checkout. `pr-<n>` ahead of a PR
         // that has not moved back since is local work (commits, a merge of
-        // main, commits pushed to the PR meanwhile): checked out as it is.
+        // main, commits pushed to the PR meanwhile): used as it is.
         // Ahead of a PR whose head moved back is the PR rewound: treated as
         // diverged below. No record (a checkout before this): local work.
         let recorded = git(&["config", "--get", &head_key])?;
@@ -2428,12 +2491,7 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         let unchanged =
             recorded.is_empty() || recorded == fetched || ancestor(&recorded, &fetched)?;
         if !ff && unchanged && ancestor(fetched.as_str(), &local_ref)? {
-            let checkout = git(&["checkout", &local])?;
-            return if checkout.status.success() {
-                record()
-            } else {
-                Err(fail(&format!("git checkout {}", local), &checkout))
-            };
+            return record();
         }
         if !ff {
             return Err(format!(
@@ -2457,18 +2515,56 @@ fn checkout_pr_head(cwd: &str, fetch_target: &str, number: i64) -> Result<(), St
         if !mv.status.success() {
             return Err(fail(&format!("git branch -f {}", local), &mv));
         }
-        let checkout = git(&["checkout", &local])?;
-        return if checkout.status.success() {
-            record()
-        } else {
-            Err(fail(&format!("git checkout {}", local), &checkout))
-        };
+        return record();
     }
-    let checkout = git(&["checkout", "-b", &local, fetched.as_str()])?;
-    if !checkout.status.success() {
-        return Err(fail(&format!("git checkout -b {}", local), &checkout));
+    let create = git(&["branch", &local, fetched.as_str()])?;
+    if !create.status.success() {
+        return Err(fail(&format!("git branch {}", local), &create));
     }
     record()
+}
+
+/// Where a v4 task on a PR works.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PrTaskStart {
+    /// The PR's head is a branch of `origin`: work on `origin/<branch>`.
+    SameRepo { branch: String },
+    /// A fork's (or another repository's) PR: the local `pr-<n>`, prepared.
+    Fork { local: String },
+}
+
+/// Resolves PR `number`'s head the way [`rest_checkout_pr`] does (the base
+/// repository, which for a fork is the parent), then: a head branch in `origin`
+/// itself is returned as is; anything else is fetched into `pr-<n>`.
+pub(crate) fn rest_pr_task_start(
+    cwd: &str,
+    number: i64,
+    token: &str,
+) -> Result<PrTaskStart, String> {
+    let (owner, repo) = owner_repo(cwd)?;
+    let origin = format!("{}/{}", owner, repo);
+    let (pr_repo, pr) = get_pr_json(cwd, number, token)?;
+    let head_ref = jnested(&pr, "head", "ref");
+    let head_repo = pr
+        .get("head")
+        .and_then(|h| h.get("repo"))
+        .and_then(|r| r.get("full_name"))
+        .and_then(|n| n.as_str())
+        .unwrap_or("");
+    // Same repository only when the PR's repo is `origin` itself: when the
+    // local repository is a fork, the parent's branches are not in `origin`.
+    if !head_ref.is_empty()
+        && pr_repo.eq_ignore_ascii_case(&origin)
+        && head_repo.eq_ignore_ascii_case(&pr_repo)
+    {
+        return Ok(PrTaskStart::SameRepo { branch: head_ref });
+    }
+    let fetch_target = if pr_repo.eq_ignore_ascii_case(&origin) {
+        "origin".to_string()
+    } else {
+        format!("https://github.com/{}.git", pr_repo)
+    };
+    prepare_pr_branch(cwd, &fetch_target, number).map(|local| PrTaskStart::Fork { local })
 }
 
 // ─── Reactions ──────────────────────────────────────────────────────────────
@@ -3413,6 +3509,31 @@ mod tests {
     }
 
     #[test]
+    fn json_to_pr_flags_a_head_in_another_repository() {
+        let fork = json!({
+            "number": 1, "state": "open",
+            "head": {"ref": "f", "repo": {"full_name": "me/app"}},
+            "base": {"ref": "main", "repo": {"full_name": "Org/app"}},
+        });
+        assert!(json_to_pr(&fork).cross_repo);
+        let same = json!({
+            "number": 2, "state": "open",
+            "head": {"ref": "f", "repo": {"full_name": "org/APP"}},
+            "base": {"ref": "main", "repo": {"full_name": "Org/app"}},
+        });
+        assert!(!json_to_pr(&same).cross_repo);
+        // A deleted fork: the head repo is null.
+        let gone = json!({
+            "number": 3, "state": "open",
+            "head": {"ref": "f", "repo": null},
+            "base": {"ref": "main", "repo": {"full_name": "Org/app"}},
+        });
+        assert!(json_to_pr(&gone).cross_repo);
+        // Nothing to compare (a bare payload): not a fork.
+        assert!(!json_to_pr(&json!({"number": 4, "state": "open"})).cross_repo);
+    }
+
+    #[test]
     fn json_to_pr_review_decision_proxy_from_requested_reviewers() {
         // Non-empty requested_reviewers ⇒ still waiting on review.
         let pending = json!({
@@ -3677,7 +3798,7 @@ mod with_rest_pr_tests {
 
 #[cfg(test)]
 mod checkout_pr_head_tests {
-    use super::checkout_pr_head;
+    use super::{checkout_pr_head, prepare_pr_branch};
     use crate::worktree::test_support::{git_at, TempRepo};
 
     /// `repo` with a bare `origin` carrying `refs/pull/7/head` at a commit of
@@ -3695,6 +3816,17 @@ mod checkout_pr_head_tests {
 
     fn cwd(repo: &TempRepo) -> &str {
         repo.path.to_str().unwrap()
+    }
+
+    #[test]
+    fn a_failed_checkout_leaves_no_new_branch_behind() {
+        let (repo, _bare, _head) = with_pr7();
+        // An untracked file the PR also adds: git refuses to overwrite it.
+        std::fs::write(repo.path.join("pr.txt"), "mine\n").unwrap();
+        let err = checkout_pr_head(cwd(&repo), "origin", 7).unwrap_err();
+        assert!(err.contains("git checkout pr-7 failed"), "{err}");
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), "main");
+        assert_eq!(repo.git(&["branch", "--list", "pr-7"]), "");
     }
 
     #[test]
@@ -3779,6 +3911,52 @@ mod checkout_pr_head_tests {
         repo.git(&["checkout", "-q", "main"]);
         checkout_pr_head(cwd(&repo), "origin", 7).unwrap();
         assert_eq!(repo.git(&["rev-parse", "HEAD"]), b);
+    }
+
+    /// The task path prepares the branch and leaves the checkout alone.
+    #[test]
+    fn prepare_creates_the_branch_without_checking_it_out() {
+        let (repo, _bare, head) = with_pr7();
+        let local = prepare_pr_branch(cwd(&repo), "origin", 7).unwrap();
+        assert_eq!(local, "pr-7");
+        assert_eq!(repo.git(&["rev-parse", "pr-7"]), head);
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), "main");
+        // No upstream: pushing to a fork is not supported.
+        assert!(!repo
+            .git(&["config", "--list"])
+            .contains("branch.pr-7.merge"));
+    }
+
+    #[test]
+    fn prepare_moves_a_branch_forward_and_refuses_a_diverged_one() {
+        let (repo, _bare, _head) = with_pr7();
+        prepare_pr_branch(cwd(&repo), "origin", 7).unwrap();
+        repo.git(&["checkout", "-q", "-b", "next", "pr-7"]);
+        let next = repo.commit("pr.txt", "2\n", "pr 2");
+        repo.git(&["push", "-q", "origin", "next:refs/pull/7/head"]);
+        repo.git(&["checkout", "-q", "main"]);
+        prepare_pr_branch(cwd(&repo), "origin", 7).unwrap();
+        assert_eq!(repo.git(&["rev-parse", "pr-7"]), next);
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]), "main");
+
+        repo.git(&["checkout", "-q", "-b", "side8", "main"]);
+        repo.commit("s.txt", "s\n", "PR 8");
+        repo.git(&["push", "-q", "origin", "side8:refs/pull/8/head"]);
+        repo.git(&["checkout", "-q", "-b", "pr-8", "main"]);
+        let other = repo.commit("o.txt", "o\n", "another PR 8");
+        repo.git(&["checkout", "-q", "main"]);
+        let err = prepare_pr_branch(cwd(&repo), "origin", 8).unwrap_err();
+        assert!(err.contains("have diverged"), "{err}");
+        assert_eq!(repo.git(&["rev-parse", "pr-8"]), other);
+    }
+
+    /// A fork's PR lives on the parent: fetched by URL, no remote needed.
+    #[test]
+    fn prepare_fetches_from_a_repository_that_is_not_a_remote() {
+        let (repo, bare, head) = with_pr7();
+        repo.git(&["remote", "remove", "origin"]);
+        let local = prepare_pr_branch(cwd(&repo), bare.to_str().unwrap(), 7).unwrap();
+        assert_eq!(repo.git(&["rev-parse", &local]), head);
     }
 
     /// The user's own commits on `pr-7` (ahead of the PR): checked out as

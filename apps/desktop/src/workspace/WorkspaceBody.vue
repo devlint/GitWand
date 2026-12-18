@@ -2357,6 +2357,7 @@ async function backToClassic() {
       :base-line="newTask.baseLine.value"
       :busy="newTask.busy.value"
       :error="newTask.error.value"
+      :picker="newTask.picker"
       @create="newTask.create"
       @cancel="newTask.cancel"
     />

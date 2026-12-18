@@ -43,10 +43,76 @@ pub(crate) async fn worktree_resolve_base(cwd: String) -> Result<WorktreeBaseInf
         .map_err(|e| format!("worktree base resolution failed: {e}"))?
 }
 
+/// Where a new task starts, as the New task dialog sends it. Absent: the
+/// default base.
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum SourceArg {
+    /// `mode` is `"new"` (a `task/<name>` branch cut from `ref`) or `"work"`
+    /// (a worktree on `ref`: a local branch, or `<remote>/<branch>`).
+    Branch {
+        #[serde(rename = "ref")]
+        branch_ref: String,
+        mode: String,
+    },
+    /// Work on the head of PR `number` (GitHub).
+    Pr { number: i64 },
+}
+
+/// The source the service acts on and records. A PR is resolved here, where
+/// the forge is: its head branch of `origin`, or a fork's, fetched into the
+/// local `pr-<n>` (refused first when that branch is open in another worktree).
+fn resolve_source(
+    main: &std::path::Path,
+    source: SourceArg,
+) -> Result<crate::worktree::record::TaskSource, String> {
+    use crate::worktree::record::TaskSource;
+    match source {
+        SourceArg::Branch { branch_ref, mode } => {
+            if mode != "new" && mode != "work" {
+                return Err(format!("Unknown branch mode: {mode}"));
+            }
+            Ok(TaskSource {
+                kind: "branch".into(),
+                branch_ref,
+                mode: Some(mode),
+                number: None,
+                fork: false,
+            })
+        }
+        SourceArg::Pr { number } => {
+            if number <= 0 {
+                return Err(format!("Not a pull request number: {number}"));
+            }
+            // A fork's PR moves `pr-<n>` before the worktree exists: refuse
+            // up front, when another worktree has it, rather than halfway.
+            crate::worktree::create::refuse_if_open(main, &format!("pr-{number}"))?;
+            match super::gh::pr_task_start(&main.to_string_lossy(), number)? {
+                super::github_api::PrTaskStart::SameRepo { branch } => Ok(TaskSource {
+                    kind: "pr".into(),
+                    branch_ref: format!("origin/{branch}"),
+                    mode: None,
+                    number: Some(number),
+                    fork: false,
+                }),
+                super::github_api::PrTaskStart::Fork { local } => Ok(TaskSource {
+                    kind: "pr".into(),
+                    branch_ref: local,
+                    mode: None,
+                    number: Some(number),
+                    fork: true,
+                }),
+            }
+        }
+    }
+}
+
 /// Creates a worktree through the worktree service (spec §5, §10.1). Does
 /// not run `setup`: the frontend opens the setup tab with
-/// `worktree_run_hook` once it knows the user's trust answer.
+/// `worktree_run_hook` once it knows the user's trust answer. `source` is
+/// where the task starts from (a branch, or a PR); absent, the default base.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn worktree_create(
     cwd: String,
     name: String,
@@ -54,6 +120,7 @@ pub(crate) async fn worktree_create(
     branch: Option<String>,
     path: Option<String>,
     kind: String,
+    source: Option<SourceArg>,
 ) -> Result<crate::worktree::create::CreatedWorktree, String> {
     let root = canonical_cwd(&cwd)?;
     let kind = match kind.as_str() {
@@ -61,14 +128,22 @@ pub(crate) async fn worktree_create(
         "manual" => crate::worktree::record::Kind::Manual,
         other => return Err(format!("Unknown worktree kind: {other}")),
     };
-    let req = crate::worktree::create::CreateRequest {
-        name,
-        base,
-        branch,
-        path,
-        kind,
-    };
     tauri::async_runtime::spawn_blocking(move || {
+        let source = match source {
+            None => None,
+            Some(arg) => {
+                let main = super::worktree_trust::main_worktree_root(&root.to_string_lossy())?;
+                Some(resolve_source(std::path::Path::new(&main), arg)?)
+            }
+        };
+        let req = crate::worktree::create::CreateRequest {
+            name,
+            base,
+            branch,
+            path,
+            kind,
+            source,
+        };
         crate::worktree::create::create_worktree(&root, req, FETCH_TIMEOUT)
     })
     .await
@@ -321,4 +396,56 @@ pub(crate) async fn snapshot_restore_as_worktree(
     })
     .await
     .map_err(|e| format!("restore as worktree failed: {e}"))?
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+    use crate::worktree::test_support::TempRepo;
+
+    #[test]
+    fn the_dialog_payload_deserializes() {
+        let b: SourceArg =
+            serde_json::from_str(r#"{"kind":"branch","ref":"origin/x","mode":"work"}"#).unwrap();
+        assert!(matches!(b, SourceArg::Branch { ref branch_ref, ref mode }
+            if branch_ref == "origin/x" && mode == "work"));
+        let p: SourceArg = serde_json::from_str(r#"{"kind":"pr","number":7}"#).unwrap();
+        assert!(matches!(p, SourceArg::Pr { number: 7 }));
+        assert!(serde_json::from_str::<SourceArg>(r#"{"kind":"tag","ref":"v1"}"#).is_err());
+    }
+
+    #[test]
+    fn a_branch_source_is_recorded_as_given_and_a_bad_mode_is_refused() {
+        let repo = TempRepo::new();
+        let ok = resolve_source(
+            &repo.path,
+            SourceArg::Branch {
+                branch_ref: "origin/x".into(),
+                mode: "new".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(ok.kind, "branch");
+        assert_eq!(ok.mode.as_deref(), Some("new"));
+        let err = resolve_source(
+            &repo.path,
+            SourceArg::Branch {
+                branch_ref: "x".into(),
+                mode: "both".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("both"), "{err}");
+    }
+
+    #[test]
+    fn a_pr_whose_branch_is_open_elsewhere_is_refused_before_any_fetch() {
+        let repo = TempRepo::new();
+        // `pr-7` open in the main checkout: no network, no forge needed to refuse.
+        repo.git(&["checkout", "-q", "-b", "pr-7"]);
+        let err = resolve_source(&repo.path, SourceArg::Pr { number: 7 }).unwrap_err();
+        assert_eq!(err, "pr-7 is already checked out in the main checkout");
+        let err = resolve_source(&repo.path, SourceArg::Pr { number: 0 }).unwrap_err();
+        assert!(err.contains("Not a pull request number"), "{err}");
+    }
 }

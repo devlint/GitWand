@@ -8,7 +8,10 @@ import { computed, ref, watch } from "vue";
 import { useWorktreeCreation } from "../composables/useWorktreeCreation";
 import { worktreeResolveBase, type WorktreeBaseInfo } from "../utils/backend";
 import { worktreeBaseLine } from "../utils/worktreeBaseLine";
+import { tw } from "../utils/workspaceStrings";
 import { createAfterCreation } from "./afterCreation";
+import { taskTitle } from "./taskLabel";
+import { useNewTaskSource } from "./useNewTaskSource";
 import type { TaskGroup } from "./useTasks";
 
 const message = (err: unknown) => (err as { message?: string })?.message ?? String(err);
@@ -36,6 +39,17 @@ export function useNewTask(deps: {
   const error = ref<string | null>(null);
   /** Bumped on each open and close: an answer for an earlier opening is dropped. */
   let opening = 0;
+  /** "Start from": the default base, another branch, or a PR (see `useNewTaskSource`). */
+  const picker = useNewTaskSource({
+    repoPath,
+    // A branch checked out in a worktree of the repository (the main checkout's
+    // included) cannot be worked on by a second task.
+    openIn: (repo, branch) => {
+      const open = deps.groups.value.find((g) => g.repoPath === repo)?.tasks.find((t) => t.branch === branch);
+      return open ? (open.isMain ? tw("newTaskMainCheckout") : taskTitle(open)) : null;
+    },
+    defaultBranch: (repo) => deps.groups.value.find((g) => g.repoPath === repo)?.defaultBranch ?? null,
+  });
 
   const repoName = computed(() => {
     const path = repoPath.value;
@@ -58,6 +72,7 @@ export function useNewTask(deps: {
     if (busy.value) return;
     const n = ++opening;
     repoPath.value = path;
+    picker.reset();
     baseInfo.value = null;
     baseFailed.value = false;
     error.value = null;
@@ -79,12 +94,13 @@ export function useNewTask(deps: {
 
   async function create(name: string) {
     const repo = repoPath.value;
-    if (repo === null || busy.value || !name.trim()) return;
+    if (repo === null || busy.value || !name.trim() || !picker.complete.value) return;
+    const source = picker.source.value;
     busy.value = true;
     error.value = null;
     let result: Awaited<ReturnType<typeof creation.create>>;
     try {
-      result = await creation.create(repo, { name: name.trim(), kind: "task" });
+      result = await creation.create(repo, { name: name.trim(), kind: "task", ...(source ? { source } : {}) });
     } catch (err) {
       busy.value = false;
       if (deps.isOpen(repo)) {
@@ -109,5 +125,5 @@ export function useNewTask(deps: {
     await afterCreation({ repo, created, decision, select: true });
   }
 
-  return { repoPath, repoName, baseLine, busy, error, open, cancel, create };
+  return { repoPath, repoName, baseLine, busy, error, picker, open, cancel, create };
 }

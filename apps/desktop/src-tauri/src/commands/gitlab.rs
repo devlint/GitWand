@@ -170,6 +170,7 @@ fn gl_mr_to_pr(mr: &serde_json::Value) -> PullRequest {
         checks_rollup: String::new(),
         comment_count: ji(mr, "user_notes_count"),
         auto_merge: gl_auto_merge_state_from_list(mr),
+        cross_repo: false,
     }
 }
 

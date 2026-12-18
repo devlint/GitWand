@@ -358,6 +358,7 @@ fn map_pr(v: &serde_json::Value) -> PullRequest {
         checks_rollup: String::new(),
         auto_merge: AutoMergeState::default(),
         comment_count: jnum(v, "comments"),
+        cross_repo: false,
     }
 }
 

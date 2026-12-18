@@ -569,6 +569,7 @@ fn json_to_pr(r: &AzureRepo, pr: &serde_json::Value) -> PullRequest {
         checks_rollup: String::new(),
         comment_count: 0,
         auto_merge: az_auto_merge_state(pr),
+        cross_repo: false,
     }
 }
 

@@ -26,10 +26,10 @@ import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubErro
 import { resolveBin } from "./dev-bin.mjs";
 import { spawnCapture } from "./dev-spawn.mjs";
 import { devForkParentNwo, devParseGhBranchPr } from "./dev-gh-branch-pr.mjs";
-import { devPrNumber } from "./dev-pr-repo.mjs";
+import { devPrNumber, devPrTaskSource } from "./dev-pr-repo.mjs";
 import { devGitRestack, devPushBlock, devStackDeleteMergedParent, devStackRestackPlan, devStackSetParent, devStackStatus, devStackUnset, devValidateBranchName } from "./dev-stack-service.mjs";
 import { devBisectMark, devBisectRepoState, devBisectReset, devBisectStart, devBisectStatus } from "./dev-bisect.mjs";
-import { devCreateWorktree, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
+import { devCreateWorktree, devPreparePrBranch, devRefuseIfOpen, devMergeBackCheck, devMergeBackFastForward, devMergeBackPrepare, devMergeBackSquash, devReadSettings, devRemovePrepare, devRemoveWorktree, devResolveBase, devSetupSpawn, devUnlockWorktree, devWorktreeGuard, devWorktreesDir, devWorktreeUrl, devRestoreAsWorktree } from "./dev-worktree-service.mjs";
 import { devTaskArchive, devTaskDismissPr, devTaskForget, devTaskRename, devTaskRestore, devTasksSync, devWorktreeAgentLock } from "./dev-worktree-tasks.mjs";
 import { devGitAheadBehind, devTaskChanges, devTaskFileDiff } from "./dev-task-changes.mjs";
 const _require = createRequire(import.meta.url);
@@ -2786,6 +2786,44 @@ async function ghMergeSpawn(cwd, number, args) {
  *  an error (thrown), never a guess. */
 async function resolvePrNwo(cwd, number, token) {
   return devRestBaseNwo(cwd, token);
+}
+
+/**
+ * `resolve_source` for a PR in commands/worktree.rs: the head of PR `number`
+ * (REST with a token, `gh pr view` without), then `devPrTaskSource`. The
+ * branch `pr-<n>` is refused first when another worktree has it.
+ */
+async function devResolvePrSource(cwd, rawNumber) {
+  const number = devPrNumber(rawNumber);
+  if (number === null) throw new Error(`Not a pull request number: ${rawNumber}`);
+  const main = mainWorktreeRoot(cwd);
+  devRefuseIfOpen(main, `pr-${number}`);
+  const origin = getRepoNwo(main);
+  if (!origin) throw new Error("Pull requests need a GitHub repository (origin).");
+  const token = await getGithubToken();
+  let prRepo, headRef, headRepo;
+  if (token) {
+    prRepo = await devRestBaseNwo(main, token);
+    const resp = await githubFetch(`/repos/${prRepo}/pulls/${number}`, token);
+    if (!resp.ok) throw new Error(`${devGithubError(resp.status, await resp.json().catch(() => ({})))} (fetching PR #${number})`);
+    const pr = await resp.json();
+    headRef = pr.head?.ref ?? "";
+    headRepo = pr.head?.repo?.full_name ?? "";
+  } else {
+    prRepo = await devGhBaseNwo(main);
+    const r = await ghSpawn(["pr", "view", String(number), "--json", "headRefName,isCrossRepository"], {
+      cwd: main, env: ghRepoEnv(prRepo),
+    });
+    if (r.error) throw new Error(`Failed to run gh pr view (is GitHub CLI installed?): ${r.error.message}`);
+    if (r.code !== 0) throw new Error(`gh pr view failed: ${(r.stderr || "").trim()}`);
+    const v = JSON.parse(r.stdout || "{}");
+    headRef = v.headRefName ?? "";
+    headRepo = v.isCrossRepository === false ? prRepo : "";
+  }
+  return devPrTaskSource({
+    origin, prRepo, headRef, headRepo, number,
+    prepare: (target, n) => devPreparePrBranch(main, target, n),
+  });
 }
 
 /** `rest_fork_info` + `base_repo_of` (commands/github_api.rs): the repo PRs
@@ -8138,6 +8176,10 @@ async function handleRequest(req, res) {
           labels: (pr.labels ?? []).map((l) => l.name),
           assignees: (pr.assignees ?? []).map((a) => a.login).filter(Boolean),
           review_requested: (pr.requested_reviewers ?? []).map((r) => r.login).filter(Boolean),
+          // `rest_pr_cross_repo`: the head is in another repository (a deleted fork too).
+          crossRepo: pr.head?.repo
+            ? String(pr.head.repo.full_name ?? "").toLowerCase() !== String(pr.base?.repo?.full_name ?? "").toLowerCase()
+            : pr.head?.repo === null,
           // GitHub REST API /pulls does not expose reviewDecision (GraphQL-only via gh CLI).
           review_decision: "",
           // mergeable_state from list is null/unknown — filled in below via per-PR fetch.
@@ -10799,8 +10841,10 @@ async function handleRequest(req, res) {
     // POST /api/worktree-create  { cwd, name, base?, branch?, path?, kind } — mirrors worktree_create
     if (url.pathname === "/api/worktree-create" && req.method === "POST") {
       try {
-        const { cwd, name, base, branch, path, kind } = await readBody(req);
-        return jsonResponse(req, res, devCreateWorktree(resolve(cwd), { name, base, branch, path, kind }));
+        const { cwd, name, base, branch, path, kind, source } = await readBody(req);
+        // A PR is resolved here, where the forge is (as `worktree_create` does).
+        const resolved = source?.kind === "pr" ? await devResolvePrSource(resolve(cwd), source.number) : source ?? null;
+        return jsonResponse(req, res, devCreateWorktree(resolve(cwd), { name, base, branch, path, kind, source: resolved }));
       } catch (err) {
         return jsonResponse(req, res, { error: err.stderr?.toString() || err.message }, 500);
       }
