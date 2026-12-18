@@ -68,14 +68,14 @@ describe("switchInterface", () => {
   });
 
   it("switchInterface saves, disposes every session, then reloads — in that order", async () => {
-    await switchInterface(true);
+    await switchInterface(true, "settings");
     expect(JSON.parse(localStorage.getItem("gitwand-settings")!).workspacePreview).toBe(true);
     expect(order).toEqual(["disposeAll", "reload"]);
   });
 
   it("keeps the other settings when it saves", async () => {
     localStorage.setItem("gitwand-settings", JSON.stringify({ workspacePreview: true, fontSize: 17 }));
-    await switchInterface(false);
+    await switchInterface(false, "settings");
     const stored = JSON.parse(localStorage.getItem("gitwand-settings")!);
     expect(stored.workspacePreview).toBe(false);
     expect(stored.fontSize).toBe(17);
@@ -83,11 +83,11 @@ describe("switchInterface", () => {
 
   it("runs the registered pre-switch work first, for every caller", async () => {
     const off = onBeforeInterfaceSwitch(async () => void order.push("release locks"));
-    await switchInterface(false);
+    await switchInterface(false, "settings");
     expect(order).toEqual(["release locks", "disposeAll", "reload"]);
     off();
     order.length = 0;
-    await switchInterface(false);
+    await switchInterface(false, "settings");
     expect(order).toEqual(["disposeAll", "reload"]);
   });
 
@@ -100,7 +100,7 @@ describe("switchInterface", () => {
         }),
         onBeforeInterfaceSwitch(() => new Promise<void>(() => {})),
       ];
-      const switching = switchInterface(true);
+      const switching = switchInterface(true, "settings");
       await vi.advanceTimersByTimeAsync(BEFORE_SWITCH_TIMEOUT_MS);
       await switching;
       expect(order).toEqual(["disposeAll", "reload"]);
@@ -116,7 +116,7 @@ describe("switchInterface", () => {
       order.push(`close ${id}`);
       throw new Error("gone");
     });
-    await switchInterface(true);
+    await switchInterface(true, "settings");
     expect(order).toEqual(["disposeAll", "close 3", "close 4", "reload"]);
     expect(unclaimed.value).toEqual([]);
   });
@@ -126,7 +126,7 @@ describe("switchInterface", () => {
       order.push("disposeAll");
       throw new Error("pty gone");
     });
-    await switchInterface(true);
+    await switchInterface(true, "settings");
     expect(order).toEqual(["disposeAll", "reload"]);
   });
 });

@@ -37,6 +37,7 @@ const en = {
   settings: "Settings",
   backToClassic: "Back to the classic interface",
   backToClassicConfirm: "Go back to the classic interface?",
+  openWorkspaceConfirm: "Open GitWand 4 (beta)?",
   launcherTitle: "Nothing is running in this task",
   launcherHint: "Sessions start in {0}",
   launchShell: "Start a shell",

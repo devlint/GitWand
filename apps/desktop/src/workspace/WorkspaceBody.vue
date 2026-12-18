@@ -1966,7 +1966,7 @@ async function backToClassic() {
     if (!ok) return;
   }
   // Our agent locks come off in the switch itself (onBeforeInterfaceSwitch).
-  await switchInterface(false);
+  await switchInterface(false, "workspace");
 }
 </script>
 

@@ -30,6 +30,7 @@ const dict: Record<WorkspaceKey, string> = {
   settings: "设置",
   backToClassic: "返回经典界面",
   backToClassicConfirm: "返回经典界面？",
+  openWorkspaceConfirm: "打开 GitWand 4（测试版）？",
   launcherTitle: "此任务中没有正在运行的会话",
   launcherHint: "会话在 {0} 中启动",
   launchShell: "启动 Shell",

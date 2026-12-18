@@ -30,6 +30,7 @@ const dict: Record<WorkspaceKey, string> = {
   settings: "Réglages",
   backToClassic: "Revenir à l'interface classique",
   backToClassicConfirm: "Revenir à l'interface classique ?",
+  openWorkspaceConfirm: "Ouvrir GitWand 4 (bêta) ?",
   launcherTitle: "Rien ne tourne dans cette tâche",
   launcherHint: "Les sessions démarrent dans {0}",
   launchShell: "Lancer un shell",

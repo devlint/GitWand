@@ -729,6 +729,10 @@ export const DOMAINS = {
       // switch is shown in Settings > General > Preview).
       "utils/interfaceSwitch.ts",
       "utils/interfaceSwitchAction.ts",
+      // The classic header's "V4 beta" button (lazy: App.vue imports it on click).
+      "utils/headerInterfaceSwitch.ts",
+      // The GitWand 4 rollout telemetry: interface opened, switches (lazy).
+      "utils/uiTelemetry.ts",
       // Settings > General > Preview, the row that switches (lazy: SettingsPanel only).
       "composables/useWorkspacePreviewRow.ts",
       // Settings > Terminal, the Claude Code hooks row (lazy: SettingsPanel only).

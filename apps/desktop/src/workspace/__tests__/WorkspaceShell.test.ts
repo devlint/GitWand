@@ -659,7 +659,7 @@ describe("WorkspaceShell", () => {
     container.querySelector<HTMLElement>(".ws-sidebar__classic")!.click();
     await settle();
     expect(document.querySelector("[role=alertdialog]")).toBeNull();
-    expect(switchInterface).toHaveBeenCalledWith(false);
+    expect(switchInterface).toHaveBeenCalledWith(false, "workspace");
   });
 
   it("a failing worktree listing shows the repository with one row carrying the error", async () => {

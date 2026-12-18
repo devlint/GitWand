@@ -43,7 +43,7 @@ export function useWorkspacePreviewRow(settings: Ref<{ workspacePreview: boolean
     // Kept in step: a save from the panel before the reload must not write
     // the old value back.
     settings.value.workspacePreview = workspace;
-    void switchInterface(workspace);
+    void switchInterface(workspace, "settings");
   }
 
   function onChange(e: Event) {

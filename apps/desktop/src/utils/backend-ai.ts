@@ -664,6 +664,19 @@ export async function telemetrySetEnabled(enabled: boolean): Promise<void> {
   });
 }
 
+/**
+ * One GitWand 4 rollout event (`ui_opened` / `ui_switched`, see
+ * `utils/uiTelemetry.ts`). Packaged app only: dev:web sends no telemetry.
+ */
+export async function telemetryTrackUi(
+  event: "ui_opened" | "ui_switched",
+  mode: "classic" | "workspace",
+  fromWhere?: "header" | "settings" | "workspace" | "crash",
+): Promise<void> {
+  if (!isTauri()) return;
+  await tauriInvoke<void>("telemetry_track_ui", { event, mode, fromWhere: fromWhere ?? null });
+}
+
 // ─── Linux software-rendering fallback ────────────────────
 
 export interface SoftwareRenderingState {

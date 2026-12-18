@@ -73,9 +73,75 @@ pub(crate) async fn telemetry_set_enabled(enabled: bool) -> Result<(), String> {
     }
 }
 
+/// The properties of an interface event (GitWand 4 rollout), or why it is refused.
+///
+/// Only two events and fixed values pass: what the webview sends is never
+/// forwarded as free text. `ui_opened` says which interface a window opened
+/// in; `ui_switched` which one the user switched to, and from which control.
+fn ui_event_props(
+    event: &str,
+    mode: &str,
+    from_where: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    if !matches!(mode, "classic" | "workspace") {
+        return Err(format!("unknown interface: {mode}"));
+    }
+    match (event, from_where) {
+        ("ui_opened", None) => Ok(serde_json::json!({ "mode": mode })),
+        ("ui_switched", Some(from @ ("header" | "settings" | "workspace" | "crash"))) => {
+            Ok(serde_json::json!({ "mode": mode, "from_where": from }))
+        }
+        ("ui_switched", _) => Err("ui_switched needs a known from_where".into()),
+        _ => Err(format!("unknown telemetry event: {event}")),
+    }
+}
+
+/// Sends an interface event (`ui_opened` / `ui_switched`), with the launch
+/// event's install id, under the same opt-out. A no-op in builds without the
+/// `telemetry` feature (dev, tests).
+#[tauri::command]
+pub(crate) async fn telemetry_track_ui(
+    app: tauri::AppHandle,
+    event: String,
+    mode: String,
+    from_where: Option<String>,
+) -> Result<(), String> {
+    let props = ui_event_props(&event, &mode, from_where.as_deref())?;
+    #[cfg(feature = "telemetry")]
+    if telemetry_allowed() {
+        use tauri_plugin_aptabase::EventTracker;
+        let mut props = props;
+        props["install_id"] = crate::get_or_create_install_id().into();
+        let _ = app.track_event(&event, Some(props));
+    }
+    #[cfg(not(feature = "telemetry"))]
+    let _ = (app, props);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_events_take_only_known_values() {
+        assert_eq!(
+            ui_event_props("ui_opened", "workspace", None).unwrap(),
+            serde_json::json!({ "mode": "workspace" })
+        );
+        assert_eq!(
+            ui_event_props("ui_switched", "classic", Some("header")).unwrap(),
+            serde_json::json!({ "mode": "classic", "from_where": "header" })
+        );
+        for from in ["settings", "workspace", "crash"] {
+            assert!(ui_event_props("ui_switched", "workspace", Some(from)).is_ok());
+        }
+        assert!(ui_event_props("ui_opened", "v5", None).is_err());
+        assert!(ui_event_props("ui_opened", "classic", Some("header")).is_err());
+        assert!(ui_event_props("ui_switched", "classic", None).is_err());
+        assert!(ui_event_props("ui_switched", "classic", Some("/Users/me/repo")).is_err());
+        assert!(ui_event_props("launch", "classic", None).is_err());
+    }
 
     #[test]
     fn env_flag_parsing() {

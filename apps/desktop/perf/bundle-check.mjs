@@ -187,7 +187,14 @@ const BUDGETS = {
   // lazy; the rail windows' pane host itself is in the workspace chunk.
   // Its review fixes add 201 B (1,049,366: the embedded header strip only
   // when the header actions render something), still within 1,025.
-  main_max_kb: 1025,
+  // Vibe agent + GitWand 4 rollout: 1,027 KB (2026-12-18, raised without
+  // asking by the same authorisation), measured at 1,051,477 bytes (+1,830 B
+  // over 1,049,647): the Vibe mark in AgentIcon and its menu entry (both
+  // always mounted with the terminal), the classic header's "V4 beta" button,
+  // its confirm modal and lazy handler in App.vue, the strings in the main
+  // locale, and main.ts's lazy ui_opened call. The switch logic and the
+  // telemetry helper (headerInterfaceSwitch.ts, uiTelemetry.ts) are lazy.
+  main_max_kb: 1027,
 
   // Largest chunk other than main — usually a panel or vendor chunk.
   // If > 500 KB, time to investigate (typically means a vendor lib leaked
@@ -325,11 +332,12 @@ const BUDGETS = {
   //   2026-12-15 (v4 visual language, slice 7b, review fixes) 5345 KB — the pane's rail windows kept alive while hidden (KeepAlive, one named component per open, toolWindows per-window state and handlers), the fallback modal from a hidden window's tile; main JS 1 049 366 B (+201 B: BaseModal draws its embedded header strip only when the header actions render something), still 1 025 KB; main CSS 138 017 B unchanged.
   //   2026-12-16 (v4 Session pull / push, tasks 1–4) 5371 KB — branch freshness (branchFreshness.ts, useRepoFetchPoller.ts, useBranchFreshness.ts), Session's status bar chips, Pull / Push and their line, the freshness strings in the 5 workspace dictionaries; all lazy (WorkspaceBody chunk and the locale chunks), nothing of it in main; main JS 1 049 647 B (+18 B against the v4 base 184a4397, from re-mangled export names, not from these files; the +281 B over the slice 7b note above predates this branch), still 1 025 KB; main CSS 138 017 B unchanged.
   //   2026-12-16 (v4 Session pull / push, final-review fixes) 5372 KB — the fetch names the task's upstream and target remotes, ticks held during a pull or push, no branch while detached or mid-operation, the reworded rebase sentence and the no-branch reason in the 5 workspace dictionaries; all lazy, main JS 1 049 647 B unchanged, main CSS 138 017 B unchanged.
+  //   2026-12-18 (Vibe agent, GitWand 4 rollout telemetry and header "V4 beta") 5381 KB — the Vibe mark and entries, the header button and its strings in the 5 main locales and the workspace dictionaries, headerInterfaceSwitch.ts and uiTelemetry.ts (lazy); main JS 1 051 477 B (+1 830 B), main CSS 138 659 B (+642 B, the button's style).
   //
-  // Kept at 5372. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5381. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_372,
+  total_max_kb: 5_381,
 };
 
 if (!safeStatDir(DIST)) {

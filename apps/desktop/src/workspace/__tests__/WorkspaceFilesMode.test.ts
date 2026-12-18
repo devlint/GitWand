@@ -650,7 +650,7 @@ describe("WorkspaceShell — Session | Files modes", () => {
       await settle();
       document.querySelector<HTMLElement>("[role=alertdialog] .bm-btn--danger")!.click();
       await settle();
-      expect(switchInterface).toHaveBeenCalledWith(false);
+      expect(switchInterface).toHaveBeenCalledWith(false, "workspace");
     });
 
     it("with nothing live and nothing unsaved it switches at once; with sessions and unsaved tabs the message names both", async () => {

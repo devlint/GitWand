@@ -15,4 +15,8 @@ const root: Component | Promise<Component> =
     : App;
 // Before any tab opens: a window reload puts back the terminals Rust still holds.
 void restoreTerminalSessions();
-Promise.resolve(root).then((r) => createGitWandApp(r).mount("#app"));
+Promise.resolve(root).then((r) => {
+  createGitWandApp(r).mount("#app");
+  // GitWand 4 rollout: which interface this window opened in (lazy, opt-out honoured in Rust).
+  void import("./utils/uiTelemetry").then((m) => m.trackUiOpened(r === App ? "classic" : "workspace"));
+});

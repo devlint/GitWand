@@ -137,6 +137,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   // ── Repo & tab management ────────────────────────────────────
+  /** "V4 beta": switch to the GitWand 4 workspace (App.vue asks first when sessions are open). */
+  tryWorkspace: [];
   openFolder: [];
   openRepo: [path: string];
   switchTab: [tabId: number];
@@ -415,6 +417,18 @@ onUnmounted(() => document.removeEventListener("click", onDocClick, true));
         </div>
         <div class="header-separator header-separator--offline" aria-hidden="true"></div>
       </template>
+
+      <!-- GitWand 4 (beta): switch to the workspace, as Settings › Preview does -->
+      <button
+        type="button"
+        class="btn try-workspace"
+        :aria-label="t('header.tryWorkspaceTooltip')"
+        v-tooltip="t('header.tryWorkspaceTooltip')"
+        @click="emit('tryWorkspace')"
+      >
+        <span>{{ t('header.tryWorkspace') }}</span>
+        <span class="try-workspace__badge">{{ t('header.tryWorkspaceBadge') }}</span>
+      </button>
 
       <!-- Theme toggle -->
       <button
@@ -1317,6 +1331,33 @@ onUnmounted(() => document.removeEventListener("click", onDocClick, true));
 }
 
 /* ─── Offline pill (in top-right tab bar) ────────────── */
+.try-workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-accent-soft);
+  background: transparent;
+  color: var(--color-accent);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+.try-workspace:hover {
+  background: var(--color-accent-soft);
+}
+.try-workspace__badge {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  font-size: 10px;
+  font-weight: var(--font-weight-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .offline-pill {
   display: inline-flex;
   align-items: center;

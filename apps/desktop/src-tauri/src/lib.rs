@@ -1423,6 +1423,7 @@ pub fn run() {
             commands::ai_http::ai_http_request,
             commands::telemetry::telemetry_get_state,
             commands::telemetry::telemetry_set_enabled,
+            commands::telemetry::telemetry_track_ui,
             commands::render_fallback::software_rendering_get_state,
             commands::render_fallback::software_rendering_set_enabled,
             // ── Bitbucket Cloud REST v2 ──

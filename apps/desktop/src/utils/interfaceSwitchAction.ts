@@ -1,6 +1,7 @@
 import { loadSettings, saveSettings } from "../composables/useSettings";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
 import { terminalClose } from "./backend";
+import { trackUiSwitched, type UiSwitchFrom } from "./uiTelemetry";
 
 /** Work the mounted interface must finish before the window reloads (a reload does not unmount). */
 const beforeSwitch = new Set<() => Promise<void>>();
@@ -22,13 +23,15 @@ export function onBeforeInterfaceSwitch(fn: () => Promise<void>): () => void {
  * Switches the interface `main.ts` mounts: saves the preview setting, runs the
  * pre-switch work (bounded, a failure does not stop the switch), closes every
  * terminal session, the unclaimed ones too (likewise), then reloads the window. It asks nothing: the
- * caller confirms first.
+ * caller confirms first. `from` says which control asked, for the rollout
+ * telemetry (sent before anything else, so a hung session does not lose it).
  *
  * Its own module, imported only by lazy code: next to `storedInterface`,
  * which `main.ts` imports, the bundler would put it in the main chunk.
  */
-export async function switchInterface(workspace: boolean): Promise<void> {
+export async function switchInterface(workspace: boolean, from: UiSwitchFrom): Promise<void> {
   saveSettings({ ...loadSettings(), workspacePreview: workspace });
+  await trackUiSwitched(workspace ? "workspace" : "classic", from);
   await Promise.allSettled(
     [...beforeSwitch].map(
       (fn) =>

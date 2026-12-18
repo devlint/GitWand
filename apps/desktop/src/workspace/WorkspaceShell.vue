@@ -39,7 +39,7 @@ onErrorCaptured((err) => {
   <div v-if="failure !== null" class="ws-crash" role="alert">
     <p class="ws-crash__title">{{ tw("crashed") }}</p>
     <pre class="ws-crash__error">{{ failure }}</pre>
-    <button type="button" class="btn btn--primary" @click="switchInterface(false)">{{ tw("backToClassic") }}</button>
+    <button type="button" class="btn btn--primary" @click="switchInterface(false, 'crash')">{{ tw("backToClassic") }}</button>
   </div>
   <WorkspaceBody v-else @ready="onBodyReady" />
 </template>

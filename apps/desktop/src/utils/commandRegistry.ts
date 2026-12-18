@@ -337,6 +337,10 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   tasks_sync: { route: "/api/tasks-sync" },
   telemetry_get_state: { route: "/api/telemetry-state" },
   telemetry_set_enabled: { route: "/api/telemetry-state" },
+  telemetry_track_ui: {
+    desktopOnly:
+      "Sends an analytics event; dev:web sends no telemetry, so the wrapper returns before any call and there is nothing for a route to stand in for.",
+  },
   terminal_attach: { route: "/api/terminal-attach" },
   terminal_close: { route: "/api/terminal-close" },
   terminal_list: { route: "/api/terminal-list" },

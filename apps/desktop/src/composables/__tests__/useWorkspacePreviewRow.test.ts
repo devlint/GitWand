@@ -58,7 +58,7 @@ describe("useWorkspacePreviewRow", () => {
   it("with no live session, a change switches at once", () => {
     const { settings, row, toggle } = setup(false);
     toggle(true);
-    expect(switchInterface).toHaveBeenCalledWith(true);
+    expect(switchInterface).toHaveBeenCalledWith(true, "settings");
     expect(settings.value.workspacePreview).toBe(true);
     expect(row.requested.value).toBeNull();
   });
@@ -100,7 +100,7 @@ describe("useWorkspacePreviewRow", () => {
     const { settings, row, toggle } = setup(true);
     toggle(false);
     row.confirm();
-    expect(switchInterface).toHaveBeenCalledWith(false);
+    expect(switchInterface).toHaveBeenCalledWith(false, "settings");
     expect(settings.value.workspacePreview).toBe(false);
   });
 
@@ -117,7 +117,7 @@ describe("useWorkspacePreviewRow", () => {
       expect(row.sessionsText.value).toBe(tw("leave.unsavedOne"));
       expect(row.confirmLabel.value).toBe(tw("leave.discardReload"));
       row.confirm();
-      expect(switchInterface).toHaveBeenCalledWith(false);
+      expect(switchInterface).toHaveBeenCalledWith(false, "settings");
     } finally {
       explorer.disposeRepo(REPO);
     }

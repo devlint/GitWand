@@ -2098,6 +2098,21 @@ function openLogsTab() {
 // ─── Help panel ─────────────────────────────────────────
 const showHelp = ref(false);
 
+// Header "V4 beta": switch to the GitWand 4 workspace. The helper is lazy (it
+// pulls the workspace strings); it switches at once, or returns the question
+// to ask when terminal sessions or unsaved file tabs would be lost.
+type HeaderSwitchQuestion = import("./utils/headerInterfaceSwitch").HeaderSwitchQuestion;
+const tryWorkspaceQuestion = ref<HeaderSwitchQuestion | null>(null);
+async function onTryWorkspace() {
+  const m = await import("./utils/headerInterfaceSwitch");
+  tryWorkspaceQuestion.value = await m.startHeaderSwitch(locale.value);
+}
+async function confirmTryWorkspace() {
+  tryWorkspaceQuestion.value = null;
+  const m = await import("./utils/headerInterfaceSwitch");
+  await m.confirmHeaderSwitch();
+}
+
 // ─── Integrated git terminal (v2.0) ──────────────────────
 // Mounted as a docked panel below the main content when toggled on. Kept
 // across a window reload, as its tabs are.
@@ -4714,7 +4729,7 @@ onUnmounted(() => {
       @open-delete-modal="showBranchDeleteModal = true" @load-branches="loadBranches" @undo-performed="onUndoPerformed"
       @open-rebase="showRebase = true"
       @open-worktrees="(branch) => { pendingWorktreeBranch = branch; showWorktrees = true; }"
-      @open-submodules="showSubmodules = true" @open-submodule="handleOpenSubmodule" @open-search="handleOpenSearch" @open-help="showHelp = true"
+      @open-submodules="showSubmodules = true" @open-submodule="handleOpenSubmodule" @open-search="handleOpenSearch" @open-help="showHelp = true" @try-workspace="onTryWorkspace"
       :submodule-update-count="submoduleUpdateCount"
       :stash-count="stashCount" @open-stash="showStash = true" @open-tags="showTags = true" @open-release-notes="showReleaseNotes = true"
       :can-create-issue="createIssue.available.value" @open-new-issue="openNewIssue"
@@ -5113,6 +5128,16 @@ onUnmounted(() => {
       @close="onRemovalClose" @done="onRemovalDone" @open-log="onOpenSetupLog" />
     <AiTaskCloseModal v-if="aiTaskClose" :branch="aiTaskClose.branch" :mode="aiTaskClose.mode" :busy="aiTaskCloseBusy"
       :error="aiTaskCloseError" @cancel="onAiTaskCancel" @delete="onAiTaskDelete" @merge-back="onAiTaskMergeBack" />
+
+    <!-- Header "V4 beta": what the switch to the workspace would close. -->
+    <BaseModal v-if="tryWorkspaceQuestion" :title="tryWorkspaceQuestion.title" size="sm" role="alertdialog"
+      @close="tryWorkspaceQuestion = null">
+      <p class="ptc-desc">{{ tryWorkspaceQuestion.message }}</p>
+      <template #footer>
+        <button class="bm-btn bm-btn--ghost" @click="tryWorkspaceQuestion = null">{{ t('project.cancel') }}</button>
+        <button class="bm-btn bm-btn--danger" @click="confirmTryWorkspace">{{ tryWorkspaceQuestion.confirmLabel }}</button>
+      </template>
+    </BaseModal>
 
     <!-- Guided bisect: confirms both ends before git moves the working tree. -->
     <BaseModal v-if="bisectConfirm" :title="t('bisect.confirmTitle')" size="sm" role="alertdialog"
