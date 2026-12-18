@@ -943,7 +943,10 @@ fn parse_claude_caps(help: &str) -> ClaudeCaps {
 /// its own process group, killed as a whole; on Windows `taskkill /T /F`
 /// kills the tree. The reader thread is never waited on past a short grace
 /// period either: if something still holds the pipe, it is left behind.
-fn stdout_within(cmd: std::process::Command, timeout: std::time::Duration) -> Option<String> {
+pub(crate) fn stdout_within(
+    cmd: std::process::Command,
+    timeout: std::time::Duration,
+) -> Option<String> {
     output_within(cmd, timeout, false)
 }
 
@@ -1086,7 +1089,12 @@ fn help_has_flag(help: &str, flag: &str) -> bool {
 /// identity (path, size, mtime), so `agy update` / `copilot update` in place
 /// is seen at once. `None` when the probe itself failed or timed out (not
 /// cached): the caller says so rather than ask for an update.
-fn help_mentions(binary: &str, cli: AiCli, help_args: &[&str], flags: &[&str]) -> Option<bool> {
+pub(crate) fn help_mentions(
+    binary: &str,
+    cli: AiCli,
+    help_args: &[&str],
+    flags: &[&str],
+) -> Option<bool> {
     use std::sync::Mutex;
     type Key = ((String, u64, Option<std::time::SystemTime>), String);
     // A "missing" answer is kept 5 minutes only: an update behind a shim
@@ -1166,7 +1174,7 @@ fn kill_tree(child: &mut std::process::Child) {
 }
 /// Identity of a binary for the capability cache: path, size and mtime, so an
 /// upgraded CLI in place is probed again.
-fn binary_identity(binary: &str) -> (String, u64, Option<std::time::SystemTime>) {
+pub(crate) fn binary_identity(binary: &str) -> (String, u64, Option<std::time::SystemTime>) {
     let meta = std::fs::metadata(binary).ok();
     (
         binary.to_string(),

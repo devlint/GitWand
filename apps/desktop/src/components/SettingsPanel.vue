@@ -295,6 +295,9 @@ interface Settings {
   gravatarEnabled: boolean;
   /** GitWand 4 preview: start in the workspace (changed via switchInterface, which reloads). */
   workspacePreview: boolean;
+  /** Background runs: turn limit (1-200) and dollar limit with an API key (0.01-100). */
+  runMaxTurns: number;
+  runMaxBudgetUsd: number;
 }
 
 const defaultSettings: Settings = {
@@ -401,6 +404,8 @@ const defaultSettings: Settings = {
   remoteImagesByRepo: {},
   gravatarEnabled: false,
   workspacePreview: false,
+  runMaxTurns: 30,
+  runMaxBudgetUsd: 2,
 };
 
 function loadSettings(): Settings {
@@ -467,6 +472,23 @@ async function hooksAct(act: () => Promise<void>, e: Event) {
   if (active && active !== document.body && !group?.contains(active)) return;
   const target = clicked?.isConnected && !clicked.disabled ? clicked : group?.querySelector<HTMLElement>("button:not([disabled])");
   (target ?? group)?.focus();
+}
+
+/** A background-run limit: kept within its range, the default when the field is empty or not a number. */
+function setRunLimit(
+  key: "runMaxTurns" | "runMaxBudgetUsd",
+  e: Event,
+  min: number,
+  max: number,
+  fallback: number,
+  whole: boolean,
+) {
+  const el = e.target as HTMLInputElement;
+  const n = Number(el.value);
+  let v = el.value.trim() === "" || !Number.isFinite(n) ? fallback : Math.min(max, Math.max(min, n));
+  v = whole ? Math.round(v) : Math.round(v * 100) / 100;
+  el.value = String(v);
+  updateSetting(key, v);
 }
 
 function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -2020,6 +2042,20 @@ function openAiTemplateKind(kind: AiTemplateKind) {
                 </button>
               </div>
             </template>
+          </div>
+          <div class="sp-row">
+            <label class="sp-label" for="setting-run-max-turns">{{ tw('settings.runMaxTurns') }}</label>
+            <input id="setting-run-max-turns" class="sp-input mono" type="number" min="1" max="200" step="1"
+              :value="settings.runMaxTurns"
+              @change="setRunLimit('runMaxTurns', $event, 1, 200, 30, true)" />
+            <span class="sp-hint">{{ tw('settings.runMaxTurnsHint') }}</span>
+          </div>
+          <div class="sp-row">
+            <label class="sp-label" for="setting-run-max-budget">{{ tw('settings.runMaxBudget') }}</label>
+            <input id="setting-run-max-budget" class="sp-input mono" type="number" min="0.01" max="100" step="0.5"
+              :value="settings.runMaxBudgetUsd"
+              @change="setRunLimit('runMaxBudgetUsd', $event, 0.01, 100, 2, false)" />
+            <span class="sp-hint">{{ tw('settings.runMaxBudgetHint') }}</span>
           </div>
         </template>
 

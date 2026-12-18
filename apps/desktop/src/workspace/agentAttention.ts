@@ -44,8 +44,8 @@ export function trayTasks(
 export type NotifyKind = "blocked" | "yourTurn";
 
 /**
- * Pure. Whether a status change deserves an OS notification. Only hook-driven
- * and OSC 7501 changes count (a title or a process exit never notifies); a
+ * Pure. Whether a status change deserves an OS notification. Only hook-driven,
+ * OSC 7501 and background-run changes count (a title or a process exit never notifies); a
  * waiting episode notifies once (`notified`); `blocked` is skipped only when
  * the task is on screen in a focused window; `yourTurn` only when the window is not focused.
  * `prev` is part of the signature but the rule does not use it.
@@ -54,7 +54,7 @@ export function notificationFor(
   c: { prev: AgentStatus; next: AgentStatus; source: StatusSource | null },
   ctx: { enabled: boolean; focused: boolean; shown: boolean; notified: boolean },
 ): NotifyKind | null {
-  if (!ctx.enabled || ctx.notified || (c.source !== "hook" && c.source !== "osc")) return null;
+  if (!ctx.enabled || ctx.notified || (c.source !== "hook" && c.source !== "osc" && c.source !== "run")) return null;
   if (c.next === "blocked") return ctx.shown && ctx.focused ? null : "blocked";
   if (c.next === "yourTurn") return ctx.focused ? null : "yourTurn";
   return null;
@@ -62,7 +62,7 @@ export function notificationFor(
 
 /**
  * Pure. Whether a status change makes an activity feed entry: a live change
- * into blocked or your turn, from a hook or an OSC 7501 record (a title is a
+ * into blocked or your turn, from a hook, an OSC 7501 record or a run's stream (a title is a
  * guess, a replay was seen before the reload), once per waiting episode
  * (`recorded`). Independent of the notifications switch, focus and the echo.
  */
@@ -70,7 +70,7 @@ export function agentEntryFor(
   c: { next: AgentStatus; source: StatusSource | null; replay?: boolean },
   ctx: { recorded: boolean },
 ): "blocked" | "your-turn" | null {
-  if (c.replay || ctx.recorded || (c.source !== "hook" && c.source !== "osc")) return null;
+  if (c.replay || ctx.recorded || (c.source !== "hook" && c.source !== "osc" && c.source !== "run")) return null;
   if (c.next === "blocked") return "blocked";
   if (c.next === "yourTurn") return "your-turn";
   return null;

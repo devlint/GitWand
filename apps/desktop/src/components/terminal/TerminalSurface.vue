@@ -6,7 +6,7 @@
  * (`shown: false`) when the task is not selected.
  */
 import { focusIsVisible } from "../../utils/focusVisible";
-import { ref, onBeforeUnmount, watch, nextTick, computed, onActivated, watchEffect } from "vue";
+import { ref, onBeforeUnmount, watch, nextTick, computed, onActivated, watchEffect, defineAsyncComponent } from "vue";
 import {
   useTerminalSessions,
   resolveTerminalShortcut,
@@ -19,11 +19,12 @@ import { attachTerminal, openSession } from "../../composables/terminalOutput";
 import { clipboardReadText, clipboardWriteText, openExternalUrl } from "../../utils/backend";
 import { DomTerminal, IS_MAC } from "../../utils/vt/DomTerminal";
 import { tabMark } from "../../utils/agentStatus";
-import { tabStatusText } from "../../utils/workspaceStrings";
+import { tabStatusText, tw } from "../../utils/workspaceStrings";
 import { startAgentStatus, applyTitleToTab, applyOscToTab } from "../../composables/useAgentStatus";
 import { waitFor } from "../../utils/waitFor";
 import AiSparkle from "../AiSparkle.vue";
 import AgentIcon from "../AgentIcon.vue";
+import type { RunRecord } from "../../workspace/runRecords";
 
 const props = withDefaults(
   defineProps<{
@@ -41,15 +42,24 @@ const props = withDefaults(
      * it never moves the focus on its own.
      */
     keepFocus?: boolean;
+    /** Workspace: the "+" menu offers "Run in background…" (never on the main task). */
+    runs?: boolean;
   }>(),
-  { shown: true, classicMenu: false, keepFocus: false },
+  { shown: true, classicMenu: false, keepFocus: false, runs: false },
 );
 const emit = defineEmits<{
   "launch-error": [type: TerminalTabType, err: unknown];
   "open-sessions": [];
   "new-ai-task": [];
   "tabs-mousedown": [e: MouseEvent];
+  "new-run": [];
+  /** A file a background run changed, relative to the task: Files mode shows it. */
+  "open-file": [rel: string];
+  /** Continue an ended run: asks the launch form for the next instruction. */
+  continue: [record: RunRecord];
 }>();
+// A background run's tab shows its steps, not a terminal; loaded on first use.
+const RunView = defineAsyncComponent(() => import("../../workspace/RunView.vue"));
 const { t } = useI18n();
 
 const { settings } = useSettings();
@@ -302,6 +312,8 @@ function refitAll() {
 const mounting = new Set<number>();
 
 async function mountTab(tab: TerminalTab) {
+  // A background run has no terminal: RunView draws it.
+  if (tab.type === "run") return;
   if (terms.has(tab.id) || mounting.has(tab.id)) return;
   mounting.add(tab.id);
   try {
@@ -533,6 +545,7 @@ watch(
 );
 
 // Inline search bar state — one shared bar, operates on the active tab's SearchAddon.
+const activeIsRun = computed(() => tabs.value.find((t) => t.id === activeId.value)?.type === "run");
 const searchVisible = ref(false);
 const searchQuery = ref("");
 const searchHasResult = ref(true);
@@ -543,6 +556,7 @@ const searchShortcut = IS_MAC ? "⌘F" : "Ctrl+F";
 const searchKeyShortcuts = IS_MAC ? "Meta+F" : "Control+F";
 
 function openSearch() {
+  if (activeIsRun.value) return;
   searchVisible.value = true;
   nextTick(() => searchInputRef.value?.focus());
 }
@@ -638,7 +652,8 @@ onBeforeUnmount(() => {
           <svg v-if="tab.type === 'shell' || tab.type === 'setup'" class="tp__tab-icon tp__tab-icon--shell" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
           </svg>
-          <AgentIcon v-else class="tp__tab-icon" :agent="tab.type" />
+          <AgentIcon v-else class="tp__tab-icon" :agent="tab.type === 'run' ? (tab.agentSeen ?? 'claude') : tab.type" />
+          <svg v-if="tab.type === 'run'" class="tp__tab-run" width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
           <span
             v-if="tabMark(tab.status)"
             class="tp__status"
@@ -705,6 +720,15 @@ onBeforeUnmount(() => {
             <AgentIcon class="tp__menu-icon" agent="vibe" />
             {{ t('terminal.menuVibe') }}
           </button>
+          <template v-if="runs">
+            <div class="gw-menu__separator" role="separator"></div>
+            <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-run'))">
+              <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"/>
+              </svg>
+              {{ tw('run.menuItem') }}
+            </button>
+          </template>
           <template v-if="classicMenu">
             <div class="gw-menu__separator" role="separator"></div>
             <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('open-sessions'))">
@@ -744,14 +768,24 @@ onBeforeUnmount(() => {
         <button class="tp__search-close" @click="closeSearch" v-tooltip="t('terminal.searchClose')" :aria-label="t('terminal.searchClose')">×</button>
       </div>
       <div class="tp__hosts">
-        <div
-          v-for="tab in tabs"
-          :key="tab.id"
-          class="tp__host"
-          :ref="(el) => { if (el) hostRefs[tab.id] = el as HTMLElement; }"
-          v-show="tab.id === activeId"
-          @contextmenu="onContextMenu($event, tab)"
-        />
+        <template v-for="tab in tabs" :key="tab.id">
+          <div v-if="tab.type === 'run'" v-show="tab.id === activeId" class="tp__host tp__host--run">
+            <RunView
+              :scope="props.scope"
+              :tab="tab"
+              :shown="props.shown && tab.id === activeId"
+              @open-file="emit('open-file', $event)"
+              @continue="emit('continue', $event)"
+            />
+          </div>
+          <div
+            v-else
+            class="tp__host"
+            :ref="(el) => { if (el) hostRefs[tab.id] = el as HTMLElement; }"
+            v-show="tab.id === activeId"
+            @contextmenu="onContextMenu($event, tab)"
+          />
+        </template>
         <!-- No open tabs → keep the dark terminal surface with a hint. -->
         <div v-if="!tabs.length" class="tp__empty">
           {{ t('terminal.emptyHint') }}
@@ -760,7 +794,7 @@ onBeforeUnmount(() => {
         <!-- Floating search affordance — bottom-right, semi-transparent until
              hovered. Hidden while the search bar is already open. -->
         <button
-          v-if="tabs.length && !searchVisible"
+          v-if="tabs.length && !searchVisible && !activeIsRun"
           class="tp__search-fab"
           v-tooltip="t('terminal.searchOpen', searchShortcut)"
           :aria-label="t('terminal.ctxSearch')"
@@ -893,6 +927,16 @@ onBeforeUnmount(() => {
   /* Same surface as the active tab, so tab and terminal read as one sheet. */
   background-color: var(--bg-base, var(--color-bg));
   border-radius: 0px var(--radius-sm) var(--radius-sm) var(--radius-sm);
+}
+/* A background run draws itself edge to edge (RunView has its own padding). */
+.tp__host--run {
+  padding: 0;
+  overflow: hidden;
+}
+.tp__tab-run {
+  flex-shrink: 0;
+  margin-left: -3px;
+  opacity: 0.7;
 }
 
 /* Floating search affordance — bottom-right of the terminal surface. Semi-

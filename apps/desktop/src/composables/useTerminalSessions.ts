@@ -45,8 +45,8 @@ export function dispatchTerminalShortcut(
   }
 }
 
-export type TerminalTabType = "shell" | "claude" | "codex" | "opencode" | "antigravity" | "vibe" | "setup";
-export type AgentType = Exclude<TerminalTabType, "shell" | "setup">;
+export type TerminalTabType = "shell" | "claude" | "codex" | "opencode" | "antigravity" | "vibe" | "setup" | "run";
+export type AgentType = Exclude<TerminalTabType, "shell" | "setup" | "run">;
 
 export function defaultTabTitle(type: TerminalTabType): string {
   return type === "claude" ? "Claude Code" : type === "codex" ? "Codex" : type === "opencode" ? "OpenCode" : type === "antigravity" ? "Antigravity" : type === "vibe" ? "Vibe" : type === "setup" ? "setup" : "shell";
@@ -68,6 +68,8 @@ export interface OpenTabOptions {
   title?: string;
   /** Input is never sent to the session (setup / teardown tabs). */
   readOnly?: boolean;
+  /** The agent of a `run` tab (a background run). */
+  agent?: AgentType;
   spawn?: TabSpawner;
   /** Called once, when the session ends; the tab is then marked dead. */
   onExit?: (code: number | null) => void;
@@ -419,7 +421,7 @@ export function useTerminalSessions() {
       status: "unknown",
       statusSource: null,
       statusSince: Date.now(),
-      agentSeen: tabType === "shell" || tabType === "setup" ? null : tabType,
+      agentSeen: tabType === "run" ? (opts?.agent ?? null) : tabType === "shell" || tabType === "setup" ? null : tabType,
       hooked: false,
     });
     // A new tab must not take a slot or a session a restored one owns. Only
@@ -539,7 +541,7 @@ export function useTerminalSessions() {
     exitLive(scope, tab, code);
     const started = spawnedAt.get(tab);
     const quick = started !== undefined && Date.now() - started < QUICK_EXIT_MS;
-    if (code !== 0 || quick || tab.type === "setup" || !tabsByScope.get(scope)?.includes(tab)) return;
+    if (code !== 0 || quick || tab.type === "setup" || tab.type === "run" || !tabsByScope.get(scope)?.includes(tab)) return;
     addPending(scope, tab);
   }
 

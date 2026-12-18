@@ -21,12 +21,13 @@ let now = 1000;
 /** Opens a tab whose session exit the test fires. */
 async function open(
   s: ReturnType<typeof useTerminalSessions>,
-  type: "shell" | "claude",
+  type: "shell" | "claude" | "run",
   scope = "/r",
 ) {
   let exit: (code: number | null) => void = () => {};
   const tab = await s.openTab(scope, scope, () => {}, {
     type,
+    ...(type === "run" ? { agent: "claude" as const } : {}),
     spawn: async (_o, onExit) => {
       exit = onExit;
       return 5;
@@ -46,6 +47,13 @@ describe("agentTabIn", () => {
   afterEach(() => {
     tracker.stop();
     vi.restoreAllMocks();
+  });
+
+  it("never picks a run tab: it takes messages through its own form", async () => {
+    const s = useTerminalSessions();
+    const { tab } = await open(s, "run");
+    expect(tab.agentSeen).toBe("claude");
+    expect(pick(s, "/r")).toBeNull();
   });
 
   it("active shell, older agent tab -> the agent tab", async () => {

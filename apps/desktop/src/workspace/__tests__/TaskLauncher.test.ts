@@ -12,13 +12,15 @@ let app: App | null = null;
 let host: HTMLElement;
 const launches: unknown[][] = [];
 
-async function mountLauncher() {
+const runs: number[] = [];
+async function mountLauncher(over: Partial<Task> = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
   launches.length = 0;
-  const task = { path: "/repo/wt", repoPath: "/repo", branch: "feat" } as unknown as Task;
+  runs.length = 0;
+  const task = { path: "/repo/wt", repoPath: "/repo", branch: "feat", isMain: false, ...over } as unknown as Task;
   app = createApp({
-    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a) }),
+    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a), onRun: () => runs.push(1) }),
   });
   app.mount(host);
   await nextTick();
@@ -66,6 +68,27 @@ describe("TaskLauncher", () => {
     host.querySelector<HTMLElement>('[data-launch="shell"]')!.click();
     host.querySelector<HTMLElement>('[data-launch="claude"]')!.click();
     expect(launches).toEqual([[], ["claude"]]);
+  });
+});
+
+describe("TaskLauncher background run", () => {
+  it("a secondary button, after the agents, emits run", async () => {
+    await mountLauncher();
+    const b = host.querySelector<HTMLElement>('[data-launch="run"]')!;
+    expect(b.textContent!.trim()).toBe(tw("run.menuItem"));
+    expect(b.classList.contains("ws-btn--secondary")).toBe(true);
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+    const all = [...host.querySelectorAll("button")];
+    expect(all[all.length - 1]).toBe(b);
+    b.click();
+    expect(runs).toEqual([1]);
+    expect(launches).toEqual([]);
+  });
+
+  it("not offered on the main task: the hint takes its place", async () => {
+    await mountLauncher({ isMain: true });
+    expect(host.querySelector('[data-launch="run"]')).toBeNull();
+    expect(host.querySelector('[data-launch-hint="run"]')!.textContent).toBe(tw("run.mainTaskHint"));
   });
 });
 

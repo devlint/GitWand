@@ -43,7 +43,7 @@ use gitwand_desktop_lib::{
     git_stash_list_parity, git_status_libgit2_parity, git_status_parity,
     git_submodule_branches_parity, gl_disable_auto_merge_parity, gl_enable_auto_merge_parity,
     list_repo_dir_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
-    read_commit_template_parity, read_file_parity, scan_secrets_parity,
+    read_commit_template_parity, read_file_parity, runs_parity, scan_secrets_parity,
     snapshot_capture_turn_parity, snapshot_compare_many_parity, snapshot_compare_parity,
     snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity,
     task_changes_parity, task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity,
@@ -330,6 +330,14 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(terminal_parity(action, input.clone()))
+        }
+        // `{ action, ...args }`: see `runs_parity`.
+        "runs" => {
+            let action = match must_str("action") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(runs_parity(action, input.clone()))
         }
         "read-commit-template" => {
             let cwd = match must_str("cwd") {

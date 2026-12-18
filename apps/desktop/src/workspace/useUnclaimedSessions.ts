@@ -25,7 +25,8 @@ const NOT_AGENT = new Set(["shell", "command"]);
 export function kindLabel(kind: string): string {
   if (kind === "shell") return tw("unclaimed.kindShell");
   if (kind === "command") return tw("unclaimed.kindCommand");
-  const name = defaultTabTitle(kind as TerminalTabType);
+  // A background run (`run:<agent>`) is named by its agent.
+  const name = defaultTabTitle((kind.startsWith("run:") ? kind.slice(4) : kind) as TerminalTabType);
   // An unknown kind falls to "shell" there: show the kind itself rather than a wrong label.
   return name === "shell" ? kind : name;
 }

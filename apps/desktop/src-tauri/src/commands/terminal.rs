@@ -15,16 +15,29 @@ use tauri::ipc::Channel;
 use crate::git::safe_repo_path;
 use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 
-/// Une session PTY vivante. Le thread lecteur est détaché ; il sort sur EOF.
-struct PtyHandle {
-    /// Master PTY wrapped in Arc<Mutex> so terminal_resize can clone the Arc,
-    /// release the global sessions lock, then call .resize() outside the lock —
-    /// preventing the resize ioctl from blocking concurrent terminal_write calls
-    /// for all other sessions (fix for the mutex-held-across-ioctl bug).
-    master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
-    /// Writer wrappé dans son propre Arc<Mutex> pour découpler les I/O du verrou du registre.
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    child: Box<dyn portable_pty::Child + Send + Sync>,
+/// What a live session's leader runs on: a PTY (a terminal), or three pipes
+/// (a background run, whose stdin takes stream-json messages only).
+enum SessionIo {
+    Pty {
+        /// Master PTY wrapped in Arc<Mutex> so terminal_resize can clone the Arc,
+        /// release the global sessions lock, then call .resize() outside the lock —
+        /// preventing the resize ioctl from blocking concurrent terminal_write calls
+        /// for all other sessions (fix for the mutex-held-across-ioctl bug).
+        master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
+        /// Writer wrappé dans son propre Arc<Mutex> pour découpler les I/O du verrou du registre.
+        writer: Arc<Mutex<Box<dyn Write + Send>>>,
+        child: Box<dyn portable_pty::Child + Send + Sync>,
+    },
+    Pipe {
+        /// Shared so `run_send` can write outside the registry lock.
+        stdin: Arc<Mutex<Option<std::process::ChildStdin>>>,
+        child: std::process::Child,
+    },
+}
+
+/// Une session vivante (PTY ou pipes). Le thread lecteur est détaché ; il sort sur EOF.
+struct SessionHandle {
+    io: SessionIo,
     /// The session's working directory, canonical: what a worktree's
     /// processes are matched by.
     cwd: PathBuf,
@@ -35,13 +48,83 @@ struct PtyHandle {
     job: Option<job::Job>,
 }
 
-fn sessions() -> &'static Mutex<HashMap<u64, PtyHandle>> {
-    static S: OnceLock<Mutex<HashMap<u64, PtyHandle>>> = OnceLock::new();
+impl SessionHandle {
+    fn pid(&self) -> Option<u32> {
+        match &self.io {
+            SessionIo::Pty { child, .. } => child.process_id(),
+            SessionIo::Pipe { child, .. } => Some(child.id()),
+        }
+    }
+
+    /// Reaps the leader if it exited, so a zombie does not keep its group alive.
+    fn try_reap(&mut self) {
+        match &mut self.io {
+            SessionIo::Pty { child, .. } => {
+                let _ = child.try_wait();
+            }
+            SessionIo::Pipe { child, .. } => {
+                let _ = child.try_wait();
+            }
+        }
+    }
+
+    fn still_running(&mut self) -> bool {
+        match &mut self.io {
+            SessionIo::Pty { child, .. } => matches!(child.try_wait(), Ok(None)),
+            SessionIo::Pipe { child, .. } => matches!(child.try_wait(), Ok(None)),
+        }
+    }
+
+    #[cfg_attr(unix, allow(dead_code))]
+    fn kill_leader(&mut self) {
+        match &mut self.io {
+            SessionIo::Pty { child, .. } => {
+                let _ = child.kill();
+            }
+            SessionIo::Pipe { child, .. } => {
+                let _ = child.kill();
+            }
+        }
+    }
+
+    /// The leader's exit code, waiting at most 2 s (see `exit_code`).
+    fn exit_code(&mut self) -> Option<i32> {
+        match &mut self.io {
+            SessionIo::Pty { child, .. } => exit_code(&mut **child),
+            SessionIo::Pipe { child, .. } => {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => return status.code(),
+                        Ok(None) if Instant::now() < deadline => {
+                            std::thread::sleep(Duration::from_millis(10))
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+        }
+    }
+
+    /// The terminal's foreground process group (a PTY only).
+    #[cfg(unix)]
+    fn foreground_group(&self) -> Option<libc::pid_t> {
+        match &self.io {
+            SessionIo::Pty { master, .. } => {
+                master.lock().ok().and_then(|m| m.process_group_leader())
+            }
+            SessionIo::Pipe { .. } => None,
+        }
+    }
+}
+
+fn sessions() -> &'static Mutex<HashMap<u64, SessionHandle>> {
+    static S: OnceLock<Mutex<HashMap<u64, SessionHandle>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Verrouille le registre global de sessions en gérant proprement le poison.
-fn lock_sessions() -> std::sync::MutexGuard<'static, HashMap<u64, PtyHandle>> {
+fn lock_sessions() -> std::sync::MutexGuard<'static, HashMap<u64, SessionHandle>> {
     sessions().lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -907,10 +990,12 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
     lock_registry().records.insert(id, Arc::clone(&record));
     lock_sessions().insert(
         id,
-        PtyHandle {
-            master: master_arc,
-            writer: writer_arc,
-            child,
+        SessionHandle {
+            io: SessionIo::Pty {
+                master: master_arc,
+                writer: writer_arc,
+                child,
+            },
             cwd: spec.cwd,
             leader,
             #[cfg(windows)]
@@ -963,7 +1048,7 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
         // puis lire le code de sortie du leader. Si `terminal_close` l'a déjà
         // retirée, GitWand l'a arrêtée : pas de code.
         let handle = lock_sessions().remove(&id);
-        let code = handle.and_then(|mut h| exit_code(&mut *h.child));
+        let code = handle.and_then(|mut h| h.exit_code());
         // Its permission requests can no longer be answered in its terminal.
         super::agent_permissions::session_ended(id);
         deliver_exit(id, &record, code);
@@ -984,6 +1069,245 @@ fn exit_code(child: &mut (dyn portable_pty::Child + Send + Sync)) -> Option<i32>
             _ => return None,
         }
     }
+}
+
+// ── Pipe sessions (background runs) ───────────────────────────────────────
+
+/// One stdout line of a run is kept up to this size. A longer one is replaced
+/// by a marker: a 1 MiB line would push the whole history out of the 1 MiB
+/// replay buffer.
+pub(crate) const RUN_LINE_CAP: usize = 256 * 1024;
+const STDERR_LINE_CAP: usize = 2048;
+const STDERR_MAX_LINES: usize = 200;
+
+/// What a pipe session starts from. `cmd` carries the program, its argument
+/// array and its environment (built by the caller, secrets stripped).
+pub(crate) struct PipeSpec {
+    /// Allocated by `next_session_id`: the hook environment needs it.
+    pub id: u64,
+    /// Already validated and canonical.
+    pub cwd: PathBuf,
+    pub kind: String,
+    pub cmd: std::process::Command,
+    /// Written on stdin at once, from its own thread. Stdin then stays open.
+    pub first_stdin: Option<String>,
+}
+
+/// An id for a session about to be spawned.
+pub(crate) fn next_session_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::SeqCst)
+}
+
+/// One line without its `\n`: the first `cap` bytes of it, and its full
+/// length. The rest of an over-cap line is read and dropped. `None` at EOF
+/// with nothing read. A final line with no newline is returned as is; a `\r`
+/// is content.
+pub(crate) fn read_capped_line(
+    r: &mut impl std::io::BufRead,
+    cap: usize,
+) -> std::io::Result<Option<(Vec<u8>, usize)>> {
+    let mut kept: Vec<u8> = Vec::new();
+    let mut total = 0usize;
+    let mut any = false;
+    loop {
+        let buf = r.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(any.then_some((kept, total)));
+        }
+        any = true;
+        let (content, consumed, done) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (i, i + 1, true),
+            None => (buf.len(), buf.len(), false),
+        };
+        let room = cap.saturating_sub(kept.len());
+        kept.extend_from_slice(&buf[..content.min(room)]);
+        total += content;
+        r.consume(consumed);
+        if done {
+            return Ok(Some((kept, total)));
+        }
+    }
+}
+
+/// The marker standing for a stdout line over the cap.
+fn truncated_marker(bytes: usize) -> String {
+    format!("{{\"type\":\"gitwand/truncated\",\"bytes\":{bytes}}}\n")
+}
+
+/// Spawns `spec.cmd` with three pipes, as a session of the registry: its
+/// stdout lines reach `sink` one chunk each (`\n` included), its stderr as
+/// JSON lines, then one `Exit`. The leader is its own session (Unix
+/// `setsid`) or in a kill-on-close Job Object (Windows), so a stop takes the
+/// whole tree.
+pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), String> {
+    use std::process::Stdio;
+    let PipeSpec {
+        id,
+        cwd,
+        kind,
+        mut cmd,
+        first_stdin,
+    } = spec;
+    cmd.current_dir(&cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: setsid is async-signal-safe, and nothing else runs between
+        // fork and exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
+    let pid = child.id();
+    record_spawned(pid, &cwd);
+    #[cfg(windows)]
+    let job = match job::Job::assign(pid) {
+        Ok(j) => Some(j),
+        Err(e) => {
+            eprintln!("[terminal] Job Object not set up, closing kills the leader only: {e}");
+            None
+        }
+    };
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
+        let _ = child.kill();
+        return Err("failed to open the process pipes".to_string());
+    };
+    let stdin_arc = Arc::new(Mutex::new(stdin));
+
+    let record = Arc::new(SessionRecord {
+        cwd: cwd.clone(),
+        kind,
+        size: Mutex::new((0, 0)),
+        output: Mutex::new(SessionOutput {
+            buffer: ReplayBuffer::default(),
+            sink: Some(sink),
+            exit: None,
+        }),
+    });
+    lock_registry().records.insert(id, Arc::clone(&record));
+    lock_sessions().insert(
+        id,
+        SessionHandle {
+            io: SessionIo::Pipe {
+                stdin: Arc::clone(&stdin_arc),
+                child,
+            },
+            cwd,
+            leader: Some(pid),
+            #[cfg(windows)]
+            job,
+        },
+    );
+
+    if let Some(first) = first_stdin {
+        let stdin_arc = Arc::clone(&stdin_arc);
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let mut guard = stdin_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(w) = guard.as_mut() {
+                // A process that exits without reading closes the pipe: its
+                // exit is the answer to report, not this write error.
+                let _ = w.write_all(first.as_bytes()).and_then(|_| w.flush());
+            }
+        });
+    }
+
+    let (err_done_tx, err_done_rx) = std::sync::mpsc::channel::<()>();
+    let err_record = Arc::clone(&record);
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(stderr);
+        let mut lines = 0usize;
+        while let Ok(Some((bytes, _))) = read_capped_line(&mut reader, STDERR_LINE_CAP) {
+            lines += 1;
+            if lines <= STDERR_MAX_LINES {
+                let line = String::from_utf8_lossy(&bytes).into_owned();
+                let mut data =
+                    serde_json::json!({"type": "gitwand/stderr", "line": line}).to_string();
+                data.push('\n');
+                deliver_chunk(&err_record, data);
+            } else if lines == STDERR_MAX_LINES + 1 {
+                deliver_chunk(
+                    &err_record,
+                    "{\"type\":\"gitwand/stderr-cut\"}\n".to_string(),
+                );
+            }
+            // Past the cap the pipe is still drained, so the process never blocks.
+        }
+        let _ = err_done_tx.send(());
+    });
+
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(stdout);
+        while let Ok(Some((bytes, total))) = read_capped_line(&mut reader, RUN_LINE_CAP) {
+            let mut data = if total > RUN_LINE_CAP {
+                truncated_marker(total)
+            } else {
+                String::from_utf8_lossy(&bytes).into_owned()
+            };
+            if !data.ends_with('\n') {
+                data.push('\n');
+            }
+            deliver_chunk(&record, data);
+        }
+        // The last stderr lines come before the exit.
+        let _ = err_done_rx.recv_timeout(Duration::from_secs(1));
+        // If `stop_session` or a close already took the handle, GitWand
+        // stopped it: no code.
+        let handle = lock_sessions().remove(&id);
+        let code = handle.and_then(|mut h| h.exit_code());
+        super::agent_permissions::session_ended(id);
+        deliver_exit(id, &record, code);
+    });
+    Ok(())
+}
+
+/// Writes one stream-json line on a run's stdin. The session must be a live
+/// pipe session.
+pub(crate) fn write_pipe_stdin(id: u64, line: &str) -> Result<(), String> {
+    use std::io::Write;
+    let stdin = {
+        let map = lock_sessions();
+        match map.get(&id).map(|h| &h.io) {
+            Some(SessionIo::Pipe { stdin, .. }) => Arc::clone(stdin),
+            Some(SessionIo::Pty { .. }) => return Err("not a run".to_string()),
+            None => return Err("session not found".to_string()),
+        }
+    };
+    let mut guard = stdin.lock().unwrap_or_else(|e| e.into_inner());
+    let w = guard.as_mut().ok_or("the run has ended")?;
+    w.write_all(line.as_bytes())
+        .and_then(|_| w.flush())
+        .map_err(|e| format!("write failed: {e}"))
+}
+
+/// Stops a run's whole process tree but keeps its record, so the exit still
+/// reaches the sink (or a later attach). Refuses a PTY session. An unknown or
+/// already ended id is not an error.
+pub(crate) async fn stop_session(id: u64) -> Result<(), String> {
+    let handle = {
+        let mut map = lock_sessions();
+        match map.get(&id).map(|h| &h.io) {
+            Some(SessionIo::Pipe { .. }) => map.remove(&id),
+            Some(SessionIo::Pty { .. }) => return Err("not a run".to_string()),
+            None => None,
+        }
+    };
+    if let Some(h) = handle {
+        tauri::async_runtime::spawn_blocking(move || close_sessions(vec![h], true))
+            .await
+            .map_err(|e| format!("stop failed: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Parity probe entry (`parity-probe terminal`): the buffer rule, the ended
@@ -1181,9 +1505,14 @@ pub(crate) fn terminal_write(id: u64, data: String) -> Result<(), String> {
     // commandes terminal si le buffer PTY du noyau est plein.
     let writer_arc = {
         let map = lock_sessions();
-        map.get(&id)
-            .map(|h| Arc::clone(&h.writer))
-            .ok_or("session not found")?
+        match map.get(&id).map(|h| &h.io) {
+            Some(SessionIo::Pty { writer, .. }) => Arc::clone(writer),
+            // Raw bytes can never reach a stream-json stdin.
+            Some(SessionIo::Pipe { .. }) => {
+                return Err("a run takes messages through run_send".to_string())
+            }
+            None => return Err("session not found".to_string()),
+        }
     };
     let mut writer = writer_arc.lock().unwrap_or_else(|e| e.into_inner());
     writer
@@ -1200,9 +1529,11 @@ pub(crate) fn terminal_resize(id: u64, cols: u16, rows: u16) -> Result<(), Strin
     // (and any other command) for ALL sessions during every resize event.
     let master_arc = {
         let map = lock_sessions();
-        map.get(&id)
-            .map(|h| Arc::clone(&h.master))
-            .ok_or("session not found")?
+        match map.get(&id).map(|h| &h.io) {
+            Some(SessionIo::Pty { master, .. }) => Arc::clone(master),
+            Some(SessionIo::Pipe { .. }) => return Err("not a terminal".to_string()),
+            None => return Err("session not found".to_string()),
+        }
     };
     let result = master_arc
         .lock()
@@ -1259,7 +1590,7 @@ pub(crate) fn close_session_ids(ids: &[u64]) -> std::collections::HashSet<u32> {
             registry.remove(*id);
         }
     }
-    let handles: Vec<PtyHandle> = {
+    let handles: Vec<SessionHandle> = {
         let mut map = lock_sessions();
         ids.iter().filter_map(|id| map.remove(id)).collect()
     };
@@ -1273,7 +1604,7 @@ pub(crate) fn close_session_ids(ids: &[u64]) -> std::collections::HashSet<u32> {
 /// session), sans attendre les leaders ensuite.
 pub(crate) fn terminal_close_all() {
     *lock_registry() = Registry::default();
-    let handles: Vec<PtyHandle> = lock_sessions().drain().map(|(_, h)| h).collect();
+    let handles: Vec<SessionHandle> = lock_sessions().drain().map(|(_, h)| h).collect();
     close_sessions(handles, false);
 }
 
@@ -1290,7 +1621,7 @@ pub(crate) fn terminal_close_all() {
 /// `setsid` itself escapes, and the worktree sweep catches it by cwd.
 /// Windows: the session's Job Object is terminated, which takes its whole
 /// tree; without one (assignment failed), only the leader is killed.
-fn close_sessions(mut handles: Vec<PtyHandle>, wait_leaders: bool) {
+fn close_sessions(mut handles: Vec<SessionHandle>, wait_leaders: bool) {
     if handles.is_empty() {
         return;
     }
@@ -1302,7 +1633,7 @@ fn close_sessions(mut handles: Vec<PtyHandle>, wait_leaders: bool) {
         stop_groups(&groups, &members, grace, || {
             // Reap the leaders, so a zombie doesn't keep its group alive.
             for h in &mut handles {
-                let _ = h.child.try_wait();
+                h.try_reap();
             }
         });
     }
@@ -1311,18 +1642,18 @@ fn close_sessions(mut handles: Vec<PtyHandle>, wait_leaders: bool) {
         if let Some(job) = &h.job {
             job.terminate();
         }
-        let _ = h.child.kill();
+        h.kill_leader();
     }
     #[cfg(not(any(unix, windows)))]
     for h in &mut handles {
-        let _ = h.child.kill();
+        h.kill_leader();
     }
     if !wait_leaders {
         return;
     }
     let deadline = Instant::now() + Duration::from_secs(2);
     for h in &mut handles {
-        while matches!(h.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        while h.still_running() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -1336,12 +1667,12 @@ fn close_sessions(mut handles: Vec<PtyHandle>, wait_leaders: bool) {
 /// a background job of the shell, a process that called `setsid`, and a
 /// foreground job whose leader already exited.
 #[cfg(unix)]
-fn session_groups(h: &PtyHandle) -> Vec<libc::pid_t> {
-    let Some(leader) = h.child.process_id().map(|p| p as libc::pid_t) else {
+fn session_groups(h: &SessionHandle) -> Vec<libc::pid_t> {
+    let Some(leader) = h.pid().map(|p| p as libc::pid_t) else {
         return Vec::new();
     };
     let mut groups = vec![leader];
-    let foreground = h.master.lock().ok().and_then(|m| m.process_group_leader());
+    let foreground = h.foreground_group();
     if let Some(fg) = foreground {
         // SAFETY: plain syscall, no memory is shared with it.
         if fg != leader && unsafe { libc::getsid(fg) } == leader {
@@ -1355,7 +1686,7 @@ fn session_groups(h: &PtyHandle) -> Vec<libc::pid_t> {
 /// group already covers them). Never pid ≤ 1, GitWand itself or a member of
 /// GitWand's group.
 #[cfg(unix)]
-fn session_members(handles: &[PtyHandle]) -> Vec<libc::pid_t> {
+fn session_members(handles: &[SessionHandle]) -> Vec<libc::pid_t> {
     let leaders: std::collections::HashSet<u32> = handles.iter().filter_map(|h| h.leader).collect();
     if leaders.is_empty() {
         return Vec::new();
@@ -2465,5 +2796,358 @@ mod tests {
         text.push_str(&"x".repeat(REPLAY_CAP - TRIM_LINE_WINDOW - 5));
         b.push(&text);
         assert_eq!(b.as_str().len(), REPLAY_CAP);
+    }
+
+    // ── pipe sessions ─────────────────────────────────────────────────────
+
+    fn pipe_spec(dir: &std::path::Path, script: &str, first: Option<&str>) -> (u64, PipeSpec) {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(script);
+        let id = next_session_id();
+        (
+            id,
+            PipeSpec {
+                id,
+                cwd: dir.to_path_buf(),
+                kind: "run:test".into(),
+                cmd,
+                first_stdin: first.map(String::from),
+            },
+        )
+    }
+
+    fn chunks_until_exit(
+        rx: &std::sync::mpsc::Receiver<TerminalEvent>,
+    ) -> (Vec<String>, Option<i32>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut chunks = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left).expect("no exit") {
+                TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => chunks.push(data),
+                TerminalEvent::Exit { code } => return (chunks, code),
+            }
+        }
+    }
+
+    #[test]
+    fn pipe_session_delivers_lines_in_order_then_exit() {
+        let dir = scratch_dir("pipe-lines");
+        let (_, s) = pipe_spec(&dir, "echo one; echo two; echo three", None);
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let (chunks, code) = chunks_until_exit(&rx);
+        assert_eq!(chunks, vec!["one\n", "two\n", "three\n"]);
+        assert_eq!(code, Some(0));
+    }
+
+    #[test]
+    fn pipe_session_writes_first_stdin() {
+        let dir = scratch_dir("pipe-stdin");
+        let (_, s) = pipe_spec(&dir, "read l; printf '%s\\n' \"$l\"", Some("hello there\n"));
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let (chunks, _) = chunks_until_exit(&rx);
+        assert_eq!(chunks, vec!["hello there\n"]);
+    }
+
+    #[test]
+    fn over_cap_line_becomes_truncated_marker() {
+        let dir = scratch_dir("pipe-cap");
+        let (_, s) = pipe_spec(
+            &dir,
+            "head -c 300000 /dev/zero | tr '\\000' a; echo; echo ok",
+            None,
+        );
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let (chunks, _) = chunks_until_exit(&rx);
+        assert_eq!(
+            chunks,
+            vec![
+                "{\"type\":\"gitwand/truncated\",\"bytes\":300000}\n".to_string(),
+                "ok\n".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn stderr_lines_are_forwarded_as_json() {
+        let dir = scratch_dir("pipe-stderr");
+        let (_, s) = pipe_spec(&dir, "echo warn >&2; echo out", None);
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let (chunks, _) = chunks_until_exit(&rx);
+        let warn = chunks
+            .iter()
+            .find(|c| c.contains("gitwand/stderr"))
+            .expect("a stderr chunk");
+        let v: serde_json::Value = serde_json::from_str(warn.trim_end()).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type":"gitwand/stderr","line":"warn"})
+        );
+        assert!(chunks.contains(&"out\n".to_string()));
+    }
+
+    #[test]
+    fn stderr_is_capped_at_200_lines() {
+        let dir = scratch_dir("pipe-stderr-cap");
+        let (_, s) = pipe_spec(
+            &dir,
+            "i=0; while [ $i -lt 250 ]; do echo e$i >&2; i=$((i+1)); done",
+            None,
+        );
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let (chunks, _) = chunks_until_exit(&rx);
+        let lines = chunks
+            .iter()
+            .filter(|c| c.contains("\"gitwand/stderr\""))
+            .count();
+        let cuts = chunks.iter().filter(|c| c.contains("stderr-cut")).count();
+        assert_eq!((lines, cuts), (200, 1));
+    }
+
+    #[test]
+    fn terminal_write_and_resize_refuse_a_run() {
+        let dir = scratch_dir("pipe-refuse");
+        let (id, s) = pipe_spec(&dir, "sleep 30", None);
+        let (sink, _, _rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        assert!(terminal_write(id, "x".into())
+            .unwrap_err()
+            .contains("run_send"));
+        assert_eq!(
+            terminal_resize(id, 80, 24),
+            Err("not a terminal".to_string())
+        );
+        close_session_ids(&[id]);
+    }
+
+    #[test]
+    fn the_leader_is_its_own_session() {
+        let dir = scratch_dir("pipe-setsid");
+        let (id, s) = pipe_spec(&dir, "sleep 300 & echo $!; wait", None);
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let _ = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let leader = lock_sessions().get(&id).unwrap().leader.unwrap() as libc::pid_t;
+        // SAFETY: plain syscall.
+        assert_eq!(unsafe { libc::getsid(leader) }, leader);
+        assert!(recorded_sessions_under(&dir).contains(&(leader as u32)));
+        close_session_ids(&[id]);
+    }
+
+    /// Waits for the pid a script printed (`echo $!`).
+    fn grandchild_pid(rx: &std::sync::mpsc::Receiver<TerminalEvent>) -> libc::pid_t {
+        match rx.recv_timeout(Duration::from_secs(10)).expect("a pid") {
+            TerminalEvent::Chunk { data } => data.trim().parse().unwrap(),
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn stopping_a_pipe_session_kills_its_grandchild() {
+        let dir = scratch_dir("pipe-stop");
+        let (id, s) = pipe_spec(&dir, "sleep 300 & echo $!; wait", None);
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let gc = grandchild_pid(&rx);
+        assert!(alive(gc));
+        // Detached, so the exit waits in the record.
+        detach(id);
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
+        assert!(wait_gone(gc), "the grandchild must die with the run");
+        let ended = wait_ended(id);
+        assert!(!ended.alive);
+        assert_eq!(ended.exit_code, None);
+        assert_eq!(ended.kind, "run:test");
+        // Stopping again is harmless.
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
+    }
+
+    #[test]
+    fn stop_delivers_exit_with_no_code_to_an_attached_sink() {
+        let dir = scratch_dir("pipe-stop-sink");
+        let (id, s) = pipe_spec(&dir, "sleep 300 & echo $!; wait", None);
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let _ = grandchild_pid(&rx);
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
+        let (_, code) = chunks_until_exit(&rx);
+        assert_eq!(code, None);
+    }
+
+    #[test]
+    fn stop_session_refuses_a_pty_session() {
+        let dir = scratch_dir("pipe-stop-pty");
+        let id = spawn_session(
+            spec(&dir, sh("sleep 30"), HashMap::new()),
+            split_sink(|_| true, |_| {}),
+        )
+        .unwrap();
+        assert_eq!(
+            tauri::async_runtime::block_on(stop_session(id)),
+            Err("not a run".to_string())
+        );
+        close_session_ids(&[id]);
+    }
+
+    #[test]
+    fn sessions_under_lists_a_pipe_session_and_close_kills_it() {
+        let dir = scratch_dir("pipe-under");
+        let (id, s) = pipe_spec(&dir, "sleep 300 & echo $!; wait", None);
+        let (sink, _, rx) = collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let gc = grandchild_pid(&rx);
+        assert_eq!(sessions_under(&dir), vec![id]);
+        let leaders = close_session_ids(&[id]);
+        assert_eq!(leaders.len(), 1);
+        assert!(wait_gone(gc));
+        assert!(sessions_under(&dir).is_empty());
+    }
+
+    #[test]
+    fn reattach_a_pipe_session_replays_its_lines() {
+        let dir = scratch_dir("pipe-reattach");
+        let (id, s) = pipe_spec(
+            &dir,
+            "echo l1; echo l2; read x; echo l3; echo l4; read y",
+            Some("go\n"),
+        );
+        let (sink_a, _, rx_a) = collecting_sink();
+        spawn_pipe_session(s, sink_a).unwrap();
+        // Two lines seen, then the page goes away.
+        for _ in 0..2 {
+            rx_a.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        detach(id);
+        // l3 and l4 arrive after the detach (the script waits for the first stdin).
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let replay = find_record(id).unwrap().output().buffer.replay();
+            if replay.contains("l4") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no l4");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (sink_b, events_b, rx_b) = collecting_sink();
+        attach_session(id, sink_b).unwrap();
+        write_pipe_stdin(id, "done\n").unwrap();
+        wait_exit(&rx_b);
+        let events = events_b.lock().unwrap();
+        let mut text = String::new();
+        for e in events.iter() {
+            if let TerminalEvent::Replay { data } | TerminalEvent::Chunk { data } = e {
+                text.push_str(data);
+            }
+        }
+        assert_eq!(text, "l1\nl2\nl3\nl4\n");
+    }
+
+    #[test]
+    fn write_pipe_stdin_refuses_a_pty_and_an_unknown_id() {
+        let dir = scratch_dir("pipe-write-pty");
+        let id = spawn_session(
+            spec(&dir, sh("sleep 30"), HashMap::new()),
+            split_sink(|_| true, |_| {}),
+        )
+        .unwrap();
+        assert_eq!(write_pipe_stdin(id, "x\n"), Err("not a run".to_string()));
+        assert_eq!(
+            write_pipe_stdin(u64::MAX, "x\n"),
+            Err("session not found".to_string())
+        );
+        close_session_ids(&[id]);
+    }
+
+    #[test]
+    fn capped_line_exact_cap_and_one_over() {
+        use std::io::Cursor;
+        let mut c = Cursor::new(b"abcd\nabcde\nabcdef".to_vec());
+        assert_eq!(
+            read_capped_line(&mut c, 4).unwrap(),
+            Some((b"abcd".to_vec(), 4))
+        );
+        assert_eq!(
+            read_capped_line(&mut c, 4).unwrap(),
+            Some((b"abcd".to_vec(), 5))
+        );
+        // No final newline.
+        assert_eq!(
+            read_capped_line(&mut c, 4).unwrap(),
+            Some((b"abcd".to_vec(), 6))
+        );
+        assert_eq!(read_capped_line(&mut c, 4).unwrap(), None);
+    }
+
+    #[test]
+    fn capped_line_keeps_crlf_and_blank_lines() {
+        use std::io::Cursor;
+        let mut c = Cursor::new(b"a\r\n\nz".to_vec());
+        assert_eq!(
+            read_capped_line(&mut c, 10).unwrap(),
+            Some((b"a\r".to_vec(), 2))
+        );
+        assert_eq!(read_capped_line(&mut c, 10).unwrap(), Some((Vec::new(), 0)));
+        assert_eq!(
+            read_capped_line(&mut c, 10).unwrap(),
+            Some((b"z".to_vec(), 1))
+        );
+        assert_eq!(read_capped_line(&mut c, 10).unwrap(), None);
+    }
+
+    #[test]
+    fn capped_line_spans_small_buffers() {
+        use std::io::{BufReader, Cursor};
+        let mut r = BufReader::with_capacity(3, Cursor::new(b"abcdefgh\nij\n".to_vec()));
+        assert_eq!(
+            read_capped_line(&mut r, 5).unwrap(),
+            Some((b"abcde".to_vec(), 8))
+        );
+        assert_eq!(
+            read_capped_line(&mut r, 5).unwrap(),
+            Some((b"ij".to_vec(), 2))
+        );
+    }
+}
+
+/// Windows: a pipe session ends when its Job Object is terminated.
+#[cfg(all(test, windows))]
+mod pipe_windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_session_ends_when_stopped() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
+        let id = next_session_id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink: EventSink = Box::new(move |e| {
+            let _ = tx.send(e);
+            true
+        });
+        spawn_pipe_session(
+            PipeSpec {
+                id,
+                cwd: dir,
+                kind: "run:test".into(),
+                cmd,
+                first_stdin: None,
+            },
+            sink,
+        )
+        .unwrap();
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let TerminalEvent::Exit { .. } = rx.recv_timeout(left).expect("no exit") {
+                break;
+            }
+        }
     }
 }

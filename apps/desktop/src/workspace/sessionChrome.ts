@@ -6,12 +6,13 @@ import type { TaskStat } from "./taskStats";
 export function tabAgent(tab: Pick<TerminalTab, "type" | "agentSeen"> | null | undefined): AgentType | null {
   if (!tab) return null;
   if (tab.agentSeen) return tab.agentSeen;
-  return tab.type === "shell" || tab.type === "setup" ? null : tab.type;
+  return tab.type === "shell" || tab.type === "setup" || tab.type === "run" ? null : tab.type;
 }
 
-/** A live agent-type tab's type (the agent it was opened as); null for shell / setup or an exited tab. */
+/** A live agent-type tab's type (the agent it was opened as; a run's agent is the one it runs); null for shell / setup or an exited tab. */
 function liveAgentType(tab: TerminalTab | undefined): AgentType | null {
-  return tab?.alive && tab.type !== "shell" && tab.type !== "setup" ? tab.type : null;
+  if (!tab?.alive || tab.type === "shell" || tab.type === "setup") return null;
+  return tab.type === "run" ? tab.agentSeen : tab.type;
 }
 
 /**

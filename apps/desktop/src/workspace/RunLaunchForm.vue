@@ -1,0 +1,270 @@
+<script setup lang="ts">
+/**
+ * Starts, or continues, a background run in a task. Presentational: the
+ * start is the shell's (`useRuns().startRun`). What it asks, top to bottom:
+ * the instruction, the agent, what the run may do, its limits. Claude Code's
+ * state is read when it opens; until then Start is disabled.
+ */
+import { computed, onMounted, reactive, ref, useId } from "vue";
+import AgentIcon from "../components/AgentIcon.vue";
+import BaseModal from "../components/BaseModal.vue";
+import { useI18n } from "../composables/useI18n";
+import { useSettings } from "../composables/useSettings";
+import { runAgentInfo, type RunAgentInfo } from "../utils/backend-runs";
+import { tw } from "../utils/workspaceStrings";
+import type { RunRecord } from "./runRecords";
+import {
+  BUDGET_MAX,
+  BUDGET_MIN,
+  TURNS_MAX,
+  TURNS_MIN,
+  formDefaults,
+  formRefusal,
+  formRequest,
+  type RunRefusal,
+  type RunStartRequest,
+} from "./runLaunch";
+import type { Task } from "./useTasks";
+
+const props = defineProps<{ task: Task; resumeOf?: RunRecord | null }>();
+const emit = defineEmits<{ start: [request: RunStartRequest]; cancel: [] }>();
+
+const { t } = useI18n();
+const { settings } = useSettings();
+const id = useId();
+const info = ref<RunAgentInfo | null>(null);
+const infoError = ref<string | null>(null);
+const form = reactive(formDefaults(settings.value, null, props.resumeOf));
+const input = ref<HTMLTextAreaElement | null>(null);
+
+onMounted(async () => {
+  input.value?.focus();
+  try {
+    const got = await runAgentInfo("claude");
+    info.value = got;
+    // The login decides the dollar limit's default.
+    const d = formDefaults(settings.value, got, props.resumeOf);
+    form.useBudget = d.useBudget;
+  } catch (e) {
+    infoError.value = e instanceof Error ? e.message : String(e);
+    // Unknown login: the form keeps the API-key shape, with the dollar limit on.
+    info.value = { installed: true, supported: true, login: "unknown" };
+  }
+});
+
+const subscription = computed(() => info.value?.login === "subscription");
+const refusal = computed<RunRefusal | null>(() => formRefusal(form, info.value));
+const REFUSAL_KEY = {
+  checking: "run.checking",
+  notInstalled: "run.notInstalled",
+  notSupported: "run.notSupported",
+  emptyPrompt: "run.emptyPrompt",
+  badTurns: "run.badTurns",
+  badBudget: "run.badBudget",
+} as const;
+/** An empty instruction is not an error to shout about before anything was typed: Start is just off. */
+const shown = computed(() => (refusal.value === "emptyPrompt" ? null : refusal.value));
+
+function submit() {
+  if (refusal.value !== null) return;
+  emit("start", formRequest(form, props.resumeOf ?? null));
+}
+
+/** Cmd/Ctrl+Enter submits; Enter alone is a new line, and a composing Enter is the input method's. */
+function onKey(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    submit();
+  }
+}
+</script>
+
+<template>
+  <BaseModal
+    :title="resumeOf ? tw('run.formTitleContinue') : tw('run.formTitle')"
+    size="md"
+    @close="emit('cancel')"
+  >
+    <div class="ws-run">
+      <label class="ws-run__label" :for="`${id}-prompt`">{{ tw("run.instruction") }}</label>
+      <textarea
+        :id="`${id}-prompt`"
+        ref="input"
+        v-model="form.prompt"
+        class="ws-run__input ws-run__prompt"
+        rows="5"
+        spellcheck="false"
+        :placeholder="resumeOf ? tw('run.placeholderContinue') : tw('run.placeholder')"
+        @keydown="onKey"
+      />
+
+      <span class="ws-run__label">{{ tw("run.agent") }}</span>
+      <div class="ws-run__agent">
+        <AgentIcon agent="claude" :size="16" />
+        <span>Claude Code</span>
+      </div>
+      <p class="ws-run__note">{{ tw("run.agentsLater") }}</p>
+
+      <fieldset class="ws-run__fieldset">
+        <legend class="ws-run__label">{{ tw("run.level") }}</legend>
+        <label class="ws-run__choice">
+          <input v-model="form.level" type="radio" :name="`${id}-level`" value="write" />
+          <span>
+            <span class="ws-run__choice-main">{{ tw("run.levelWrite") }}</span>
+            <span class="ws-run__note">{{ tw("run.levelWriteHint") }}</span>
+          </span>
+        </label>
+        <label class="ws-run__choice">
+          <input v-model="form.level" type="radio" :name="`${id}-level`" value="read" />
+          <span>
+            <span class="ws-run__choice-main">{{ tw("run.levelRead") }}</span>
+            <span class="ws-run__note">{{ tw("run.levelReadHint") }}</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <div class="ws-run__limits">
+        <div class="ws-run__field">
+          <label class="ws-run__label" :for="`${id}-turns`">{{ tw("run.turns") }}</label>
+          <input
+            :id="`${id}-turns`"
+            v-model="form.maxTurns"
+            type="number"
+            class="ws-run__input ws-run__num"
+            :min="TURNS_MIN"
+            :max="TURNS_MAX"
+            step="1"
+          />
+        </div>
+        <div v-if="subscription" class="ws-run__field ws-run__field--wide">
+          <p class="ws-run__note">{{ tw("run.noDollarLimit") }}</p>
+          <label class="ws-run__check">
+            <input v-model="form.useBudget" type="checkbox" />
+            <span>{{ tw("run.setDollarLimit") }}</span>
+          </label>
+        </div>
+      </div>
+      <div v-if="!subscription || form.useBudget" class="ws-run__field">
+        <label class="ws-run__label" :for="`${id}-budget`">{{ tw("run.budget") }}</label>
+        <input
+          :id="`${id}-budget`"
+          v-model="form.maxBudgetUsd"
+          type="number"
+          class="ws-run__input ws-run__num"
+          :min="BUDGET_MIN"
+          :max="BUDGET_MAX"
+          step="0.5"
+        />
+      </div>
+
+      <p v-if="shown" class="ws-run__refusal" role="alert">{{ tw(REFUSAL_KEY[shown]) }}</p>
+    </div>
+    <template #footer>
+      <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
+      <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="submit">
+        {{ tw("run.start") }}
+      </button>
+    </template>
+  </BaseModal>
+</template>
+
+<style scoped>
+.ws-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.ws-run__label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  padding: 0;
+}
+.ws-run__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-md);
+  font-family: inherit;
+  color: var(--color-text);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.ws-run__input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+.ws-run__prompt {
+  resize: vertical;
+  min-height: 96px;
+  line-height: 1.5;
+}
+.ws-run__num {
+  width: 110px;
+  font-family: var(--font-mono);
+}
+.ws-run__agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-md);
+  color: var(--ws-text);
+}
+.ws-run__note {
+  display: block;
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--ws-text-muted);
+  line-height: 1.5;
+}
+.ws-run__fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.ws-run__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--font-size-md);
+  color: var(--ws-text);
+}
+.ws-run__choice input {
+  margin-top: 3px;
+}
+.ws-run__choice-main {
+  display: block;
+}
+.ws-run__limits {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.ws-run__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.ws-run__field--wide {
+  flex: 1;
+  min-width: 0;
+}
+.ws-run__check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--ws-text);
+}
+.ws-run__refusal {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+  line-height: 1.5;
+}
+</style>

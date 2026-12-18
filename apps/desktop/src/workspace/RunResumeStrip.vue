@@ -1,0 +1,98 @@
+<script setup lang="ts">
+/**
+ * The selected task's runs whose process is gone (a closed tab, a restart of
+ * GitWand): one row each, to continue with `--resume` or dismiss. The title
+ * shown is the record's (an 80-character first line, never the whole
+ * instruction). Presentational: the shell opens the form and writes the dismissal.
+ */
+import { useI18n } from "../composables/useI18n";
+import { formatRelativeAge } from "../utils/relativeTime";
+import { tw } from "../utils/workspaceStrings";
+import { dollars } from "./runChrome";
+import type { RunRecord } from "./runRecords";
+
+defineProps<{ runs: readonly RunRecord[] }>();
+const emit = defineEmits<{ continue: [record: RunRecord]; dismiss: [id: string] }>();
+const { t } = useI18n();
+
+function outcomeLine(r: RunRecord): string {
+  switch (r.outcome) {
+    case "gitwand-closed":
+    case null:
+      return tw("run.stripClosed");
+    case "stopped":
+      return tw("run.stripStopped");
+    case "crashed":
+      return tw("run.stripCrashed");
+    case "limit-turns":
+      return tw("run.endLimitTurns", r.maxTurns);
+    case "limit-budget":
+      return tw("run.endLimitBudget", r.maxBudgetUsd === null ? "$" : dollars(r.maxBudgetUsd));
+    case "done":
+      return tw("run.endDone");
+    case "error":
+      return tw("run.stripError");
+    default:
+      return tw("run.stripEnded");
+  }
+}
+const age = (r: RunRecord) => formatRelativeAge(new Date(r.endedAt ?? r.startedAt).toISOString(), t);
+</script>
+
+<template>
+  <section class="ws-resume" :aria-label="tw('run.stripLabel')">
+    <div v-for="r in runs" :key="r.id" class="ws-resume__row" :data-run="r.id">
+      <span class="ws-resume__title" :title="r.title">“{{ r.title }}”</span>
+      <span class="ws-resume__meta">{{ outcomeLine(r) }} · {{ age(r) }}</span>
+      <button type="button" class="btn ws-btn--secondary ws-btn--sm" data-resume="continue" @click="emit('continue', r)">
+        {{ tw("run.continue") }}
+      </button>
+      <button type="button" class="ws-resume__dismiss" data-resume="dismiss" @click="emit('dismiss', r.id)">
+        {{ tw("run.dismiss") }}
+      </button>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.ws-resume {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--ws-radius-row);
+  background: var(--ws-tile);
+  border: 1px solid var(--ws-line);
+}
+.ws-resume__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+.ws-resume__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ws-text);
+}
+.ws-resume__meta {
+  flex-shrink: 0;
+  color: var(--ws-text-muted);
+  font-size: var(--font-size-xs);
+}
+.ws-resume__dismiss {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: var(--font-size-xs);
+  color: var(--ws-link);
+}
+.ws-resume__dismiss:hover {
+  text-decoration: underline;
+}
+</style>

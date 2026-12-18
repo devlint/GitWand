@@ -115,3 +115,20 @@ describe("trayTasks", () => {
     expect(trayTasks(groups, sparse, () => "x")).toEqual([]);
   });
 });
+
+describe("background runs (source run)", () => {
+  it("a run's change into a waiting state makes a feed entry, as a hook's does", () => {
+    expect(agentEntryFor({ next: "yourTurn", source: "run" }, { recorded: false })).toBe("your-turn");
+    expect(agentEntryFor({ next: "blocked", source: "run" }, { recorded: false })).toBe("blocked");
+    expect(agentEntryFor({ next: "yourTurn", source: "run", replay: true }, { recorded: false })).toBeNull();
+    expect(agentEntryFor({ next: "yourTurn", source: "run" }, { recorded: true })).toBeNull();
+  });
+  it("notificationFor behaves as with a hook", () => {
+    const run = (prev: AgentStatus, next: AgentStatus) => ({ prev, next, source: "run" as const });
+    expect(notificationFor(run("working", "yourTurn"), ctx)).toBeNull();
+    expect(notificationFor(run("working", "yourTurn"), { ...ctx, focused: false })).toBe("yourTurn");
+    expect(notificationFor(run("working", "blocked"), ctx)).toBe("blocked");
+    expect(notificationFor(run("working", "blocked"), { ...ctx, shown: true })).toBeNull();
+    expect(notificationFor(run("working", "yourTurn"), { ...ctx, focused: false, notified: true })).toBeNull();
+  });
+});

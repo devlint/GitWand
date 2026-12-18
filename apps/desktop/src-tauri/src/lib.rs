@@ -372,6 +372,11 @@ pub fn terminal_parity(
     commands::terminal::parity(&action, args)
 }
 
+/// `runs { action, ...args }`: see `commands::agent_runs::parity`.
+pub fn runs_parity(action: String, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    commands::agent_runs::parity(&action, args)
+}
+
 /// Parity entry point for `ai_http_request`. Its open-endpoint gate, whose
 /// native question the dev-server cannot mirror (and says so), is replaced by
 /// a loopback-only one: the gate lets loopback through without asking, and
@@ -1490,6 +1495,11 @@ pub fn run() {
             commands::terminal::terminal_close,
             commands::terminal::terminal_list,
             commands::terminal::terminal_attach,
+            // ── v4 background runs ──
+            commands::agent_runs::run_agent_info,
+            commands::agent_runs::run_start,
+            commands::agent_runs::run_send,
+            commands::agent_runs::run_stop,
             // ── v4 agent status: Claude Code hooks ──
             commands::claude_hooks::claude_hooks_status,
             commands::claude_hooks::claude_hooks_install,

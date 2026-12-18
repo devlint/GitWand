@@ -21,6 +21,7 @@ import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
+import { CLAUDE_RUN_FLAGS, OWN_WORKTREE_SENTENCE, authKind, checkLimits, checkMessage, checkResumeId, claudeRunArgs, parseAgent, parseLevel, spawnRun, userMessageLine } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -2463,6 +2464,37 @@ function resolveDefaultBranchName(resolvedCwd, configured) {
 // you in — it just returns a static code then "succeeds" after a couple polls.
 let _mockGithubPolls = 0;
 
+// ── v4 background runs: helpers ──────────────────────────────────────────────
+
+/** A linked worktree: its `--git-dir` differs from the repository's common dir (as Rust's `run_cwd`). */
+function devIsLinkedWorktree(cwd) {
+  try {
+    const dir = (flag) => realpathSync.native(execFileSync(GIT, ["rev-parse", "--path-format=absolute", flag], { cwd, encoding: "utf-8" }).trim());
+    return dir("--git-dir") !== dir("--git-common-dir");
+  } catch {
+    return false;
+  }
+}
+
+/** `claude --help` against the floor of `CLAUDE_RUN_FLAGS`, on the server's PATH. */
+async function devClaudeFloor() {
+  const r = await spawnCapture("claude", ["--help"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
+  if (r.error?.code === "ENOENT") return { installed: false, supported: false, checked: true };
+  if (r.error || r.code !== 0) return { installed: true, supported: false, checked: false };
+  const help = r.stdout + r.stderr;
+  return { installed: true, supported: CLAUDE_RUN_FLAGS.every((f) => help.includes(f)), checked: true };
+}
+
+let devClaudeLoginCache = null;
+/** `claude auth status --json`, 10 s, cached 5 minutes; only the kind is kept. */
+async function devClaudeLogin() {
+  if (devClaudeLoginCache && Date.now() - devClaudeLoginCache.at < 300_000) return devClaudeLoginCache.kind;
+  const r = await spawnCapture("claude", ["auth", "status", "--json"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
+  const kind = r.code === 0 && !r.error ? authKind(r.stdout) : "unknown";
+  devClaudeLoginCache = { kind, at: Date.now() };
+  return kind;
+}
+
 // ── Terminal PTY state (dev:web only) ────────────────────────────────────────
 // Live sessions: id -> { proc, cwd (real path), kind, cols, rows,
 // buffer: { text, bytes }, sink: res | null, idleTimer }. A session outlives
@@ -2511,14 +2543,20 @@ function devPtyAttachSink(id, entry, req, res) {
   req.on("close", () => {
     if (entry.sink !== res) return;
     entry.sink = null;
-    if (devPtys.get(id) !== entry) return;
-    entry.idleTimer = setTimeout(() => {
-      if (devPtys.get(id) !== entry || entry.sink) return;
-      devPtys.delete(id);
-      try { entry.proc.kill(); } catch (_) {}
-    }, DETACHED_IDLE_MS);
-    entry.idleTimer.unref?.();
+    devPtyArmIdle(id, entry);
   });
+}
+
+/** Arms the kill of a session no page is attached to (see `DETACHED_IDLE_MS`). */
+function devPtyArmIdle(id, entry) {
+  if (devPtys.get(id) !== entry) return;
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = setTimeout(() => {
+    if (devPtys.get(id) !== entry || entry.sink) return;
+    devPtys.delete(id);
+    try { entry.proc.kill(); } catch (_) {}
+  }, DETACHED_IDLE_MS);
+  entry.idleTimer.unref?.();
 }
 
 /**
@@ -2530,7 +2568,9 @@ function devPtyAttachSink(id, entry, req, res) {
 function devPtyTrack(id, proc, { cwd, kind, cols, rows }, req, res) {
   const entry = { proc, cwd, kind, cols, rows, buffer: { text: "", bytes: 0 }, sink: null, idleTimer: null };
   devPtys.set(id, entry);
-  devPtyAttachSink(id, entry, req, res);
+  // A background run has no stream until its page attaches (`req`/`res` null).
+  if (res) devPtyAttachSink(id, entry, req, res);
+  else devPtyArmIdle(id, entry);
   proc.onData((chunk) => {
     entry.buffer = replayPush(entry.buffer, chunk);
     devPtySend(entry.sink, { chunk });
@@ -12974,13 +13014,17 @@ async function handleRequest(req, res) {
       if (!entry || typeof data !== "string") {
         return jsonResponse(req, res, { ok: false, error: "session not found" }, 404);
       }
+      // A run's stdin takes stream-json messages only, through run-send.
+      if (entry.proc.run) {
+        return jsonResponse(req, res, { ok: false, error: "a run takes messages through run_send" }, 409);
+      }
       entry.proc.write(data);
       return jsonResponse(req, res, { ok: true });
     }
     if (url.pathname === "/api/terminal-resize" && req.method === "POST") {
       const { id, cols, rows } = await readBody(req);
       const entry = devPtys.get(id);
-      if (entry && cols > 0 && rows > 0) {
+      if (entry && !entry.proc.run && cols > 0 && rows > 0) {
         entry.proc.resize(cols, rows);
         // Listed: a re-attaching page whose terminal is hidden (no size to
         // fit) lays the replay out at this size.
@@ -13040,6 +13084,84 @@ async function handleRequest(req, res) {
       devPtySend(res, { eof: true, code: ended.code });
       res.end();
       return;
+    }
+
+    // ── v4 background runs (mirror of commands/agent_runs.rs) ──────────────────
+    // GET /api/run-agent-info?agent=claude → { installed, supported, login }.
+    if (url.pathname === "/api/run-agent-info" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
+      try {
+        parseAgent(url.searchParams.get("agent") || "");
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
+      const floor = await devClaudeFloor();
+      const login = floor.installed ? await devClaudeLogin() : "unknown";
+      return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login });
+    }
+    // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
+    // The prompt is in the body, never in a URL, and goes to the child's stdin.
+    if (url.pathname === "/api/run-start" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      const body = await readBody(req);
+      let cwd, level, limits, prompt;
+      try {
+        parseAgent(body.agent);
+        level = parseLevel(body.level);
+        limits = checkLimits(body.maxTurns, body.maxBudgetUsd ?? null);
+        prompt = checkMessage(body.prompt);
+        if (body.resume) checkResumeId(body.resume);
+        cwd = safeRepoPath(String(body.taskPath ?? "").trim(), ".");
+        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+        if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
+        const floor = await devClaudeFloor();
+        if (!floor.installed) throw new Error("Binaire `claude` introuvable. Installez-le avec `npm install -g @anthropic-ai/claude-code`.");
+        if (floor.checked === false) throw new Error("GitWand could not check this Claude Code (`claude --help` failed).");
+        if (!floor.supported) throw new Error("This Claude Code is too old for background runs. Update it (`claude update`) and try again.");
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
+      const id = devPtyNextId++;
+      let proc;
+      try {
+        const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings: claudeLaunchArgs() });
+        proc = spawnRun({ program: "claude", args, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
+      } catch (e) {
+        return jsonResponse(req, res, { error: String(e.message ?? e) }, 500);
+      }
+      let runCwd = cwd;
+      try { runCwd = realpathSync.native(cwd); } catch (_) {}
+      devPtyTrack(id, proc, { cwd: runCwd, kind: "run:claude", cols: 0, rows: 0 }, null, null);
+      return jsonResponse(req, res, { id });
+    }
+    // POST /api/run-send { id, text }: a follow-up, one stream-json user message.
+    if (url.pathname === "/api/run-send" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      const { id, text } = await readBody(req);
+      let line;
+      try {
+        line = userMessageLine(checkMessage(text));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
+      const entry = devPtys.get(id);
+      if (!entry) return jsonResponse(req, res, { error: "session not found" }, 404);
+      if (!entry.proc.run) return jsonResponse(req, res, { error: "not a run" }, 409);
+      try {
+        entry.proc.send(line);
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 409);
+      }
+      return jsonResponse(req, res, { ok: true });
+    }
+    // POST /api/run-stop { id }: kills the run's tree but keeps its entry, so its exit reaches the stream.
+    if (url.pathname === "/api/run-stop" && req.method === "POST") {
+      if (rejectCrossOrigin(req, res)) return;
+      const { id } = await readBody(req);
+      const entry = devPtys.get(id);
+      if (entry && !entry.proc.run) return jsonResponse(req, res, { error: "not a run" }, 409);
+      if (entry) entry.proc.kill();
+      return jsonResponse(req, res, { ok: true });
     }
 
     // ── Live Repo watcher (dev equivalent of the Tauri Channel) ───────────────

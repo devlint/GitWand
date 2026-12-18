@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000001","cwd":"/repo","model":"m","permissionMode":"acceptEdits","apiKeySource":"none","additional_directories":[]}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make all"}}]}}
+{"type":"gitwand/stderr","line":"Error: boom"}

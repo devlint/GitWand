@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+/**
+ * Background runs in the shell: the launcher and the "+" menu open the form,
+ * Start lists a Run tab (no terminal host), the stream drives the task's
+ * status, a file link switches to Files mode, and the main task offers no run.
+ * Harness: `workspaceShellHarness.ts`; FilesMode is the stand-in of
+ * `workspaceShellMocks.ts`; the run commands are faked here.
+ */
+import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const fake = vi.hoisted(() => ({
+  onOutput: null as null | ((chunk: string) => void),
+  onExit: null as null | ((code: number | null) => void),
+  started: [] as Array<Record<string, unknown>>,
+  nextId: 700,
+}));
+vi.mock("../../utils/backend-runs", () => ({
+  runAgentInfo: vi.fn(async () => ({ installed: true, supported: true, login: "subscription" })),
+  runStart: vi.fn(async (o: Record<string, unknown> & { onExit?: (c: number | null) => void }, onOutput: (c: string) => void) => {
+    fake.started.push(o);
+    fake.onOutput = onOutput;
+    fake.onExit = o.onExit ?? null;
+    return fake.nextId++;
+  }),
+  runSend: vi.fn(async () => {}),
+  runStop: vi.fn(async () => {}),
+}));
+
+vi.mock("../../utils/backend", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
+    listDir: vi.fn(async () => {
+      throw new Error("no listing in tests");
+    }),
+    clipboardReadText: vi.fn(async () => ""),
+    clipboardWriteText: vi.fn(async () => true),
+    openExternalUrl: vi.fn(async () => {}),
+    worktreeHooksTrust: vi.fn(),
+    worktreeRunHook: vi.fn(),
+    worktreeUrl: vi.fn(async () => null),
+    worktreeGuard: vi.fn(),
+  }),
+);
+vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
+vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
+vi.mock("../workspaceMenu", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
+);
+vi.mock("../../utils/backend-agent", async (importOriginal) =>
+  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+);
+vi.mock("../../utils/focusVisible", async () => {
+  const { focusState } = await import("./workspaceShellMocks");
+  return { focusIsVisible: () => focusState.visible };
+});
+vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
+
+import { fakeFiles } from "./workspaceShellMocks";
+import { X, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
+import { useTasks } from "../useTasks";
+import { useTerminalSessions } from "../../composables/useTerminalSessions";
+import { __resetRunsForTests } from "../useRuns";
+import { summarizeSessions } from "../taskSummary";
+import { tw } from "../../utils/workspaceStrings";
+import { beforeEach } from "vitest";
+
+useShellHarness();
+beforeEach(() => {
+  fake.onOutput = null;
+  fake.onExit = null;
+  fake.started = [];
+  fake.nextId = 700;
+  __resetRunsForTests();
+  sessionStorage.clear();
+});
+
+const fixture = (name: string) => readFileSync(join(__dirname, "..", "runReaders", "__fixtures__", "claude", name + ".jsonl"), "utf8").split("\n").filter(Boolean);
+const push = (name: string) => fixture(name).forEach((l) => fake.onOutput!(l + "\n"));
+const form = () => document.querySelector<HTMLElement>(".base-modal");
+const launcher = (what: string) => container.querySelector<HTMLElement>(`.ws-launcher [data-launch="${what}"]`);
+
+async function type(text: string) {
+  const area = form()!.querySelector<HTMLTextAreaElement>("textarea")!;
+  area.value = text;
+  area.dispatchEvent(new Event("input"));
+  await settle();
+}
+async function startFromLauncher(prompt = "Reply with the single word one.") {
+  useTasks().select(X);
+  await settle();
+  launcher("run")!.click();
+  await vi.waitFor(() => expect(form()).not.toBeNull(), { timeout: 5000 });
+  await settle();
+  await type(prompt);
+  form()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+  await settle();
+}
+const tabs = (path: string) => useTerminalSessions().tabsFor(path);
+
+describe("WorkspaceShell — background runs", () => {
+  it("the launcher's run button opens the form; Start lists a Run tab with no terminal host", async () => {
+    await mountShell();
+    await startFromLauncher();
+    expect(fake.started).toHaveLength(1);
+    expect(fake.started[0]).toMatchObject({ taskPath: X, agent: "claude", level: "write", maxTurns: 30, maxBudgetUsd: null, resume: null });
+    expect(form()).toBeNull();
+    const t = tabs(X);
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ type: "run", agentSeen: "claude", readOnly: true });
+    await vi.waitFor(() => expect(container.querySelector(".ws-runview")).not.toBeNull(), { timeout: 5000 });
+    // a run has no terminal host: only the run's own
+    expect(container.querySelectorAll(".tp__host:not(.tp__host--run)")).toHaveLength(0);
+    expect(container.querySelector(".ws-launcher")).toBeNull();
+  });
+
+  it("the stream drives the task: working, then your turn at the result", async () => {
+    await mountShell();
+    await startFromLauncher();
+    const tab = tabs(X)[0];
+    // up to and including the init line: the hook_* lines before it say nothing
+    const all = fixture("allow-deny");
+    all.slice(0, all.findIndex((l) => l.includes('"subtype":"init"')) + 1).forEach((l) => fake.onOutput!(l + "\n"));
+    await settle();
+    expect(tab.status).toBe("working");
+    expect(summarizeSessions(tabs(X)).status).toBe("working");
+    push("allow-deny");
+    await settle();
+    await vi.waitFor(() => expect(container.querySelector(".ws-runview__end")).not.toBeNull(), { timeout: 5000 });
+    expect(tab.status).toBe("yourTurn");
+    expect(tab.statusSource).toBe("run");
+    expect(summarizeSessions(tabs(X)).status).toBe("yourTurn");
+    expect(container.querySelector(".ws-runview__end")!.textContent).toContain("Done in 3 turns");
+  });
+
+  it("a changed-file link switches the task to Files mode and opens that change", async () => {
+    await mountShell();
+    await startFromLauncher();
+    push("bash-edit");
+    await vi.waitFor(() => expect(container.querySelector(".ws-runview__link")).not.toBeNull(), { timeout: 5000 });
+    const link = [...container.querySelectorAll<HTMLButtonElement>(".ws-runview__link")].find((b) => b.textContent!.includes("hello.txt"))!;
+    link.click();
+    await settle();
+    expect(radio("files").getAttribute("aria-checked")).toBe("true");
+    expect(fakeFiles.opened).toEqual([`${X}:hello.txt`]);
+  });
+
+  it("the '+' menu offers Run in background on a task, and it opens the form", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    launcher("shell")!.click();
+    await settle();
+    container.querySelector<HTMLButtonElement>(".tp__new")!.click();
+    await settle();
+    const item = [...container.querySelectorAll<HTMLButtonElement>('.tp__menu [role="menuitem"]')].find((b) => b.textContent!.includes(tw("run.menuItem")))!;
+    expect(item).toBeDefined();
+    item.click();
+    await settle();
+    expect(form()).not.toBeNull();
+    expect(form()!.textContent).toContain(tw("run.formTitle"));
+  });
+
+  it("the main task has no run: no launcher button, no menu item", async () => {
+    await mountShell();
+    useTasks().select("/r1");
+    await settle();
+    expect(launcher("run")).toBeNull();
+    expect(container.querySelector('.ws-launcher [data-launch-hint="run"]')!.textContent).toBe(tw("run.mainTaskHint"));
+    launcher("shell")!.click();
+    await settle();
+    container.querySelector<HTMLButtonElement>(".tp__new")!.click();
+    await settle();
+    const items = [...container.querySelectorAll<HTMLButtonElement>('.tp__menu [role="menuitem"]')];
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.some((b) => b.textContent!.includes(tw("run.menuItem")))).toBe(false);
+  });
+
+  it("an exit marks the tab dead and keeps it listed (a run never auto-closes)", async () => {
+    await mountShell();
+    await startFromLauncher();
+    push("allow-deny");
+    fake.onExit!(0);
+    await vi.waitFor(() => expect(container.querySelector(".ws-runview")).not.toBeNull(), { timeout: 5000 });
+    await settle();
+    const tab = tabs(X)[0];
+    expect(tab.alive).toBe(false);
+    expect(tabs(X)).toHaveLength(1);
+    expect(container.querySelector(".ws-runview")!.textContent).toContain("This run has ended: it finished.");
+  });
+
+  it("after a restart: an unfinished record shows 'GitWand closed', Continue starts --resume with its session id", async () => {
+    // A record that never ended and has no tab (the page was reloaded, the process is gone).
+    localStorage.setItem(
+      "gitwand-runs",
+      JSON.stringify({
+        v: 1,
+        runs: [
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false },
+        ],
+      }),
+    );
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await vi.waitFor(() => expect(container.querySelector(".ws-resume")).not.toBeNull(), { timeout: 5000 });
+    expect(container.querySelector(".ws-resume")!.textContent).toContain("Fix the build");
+    expect(container.querySelector(".ws-resume")!.textContent).toContain("GitWand closed");
+    container.querySelector<HTMLElement>('[data-resume="continue"]')!.click();
+    await vi.waitFor(() => expect(form()).not.toBeNull(), { timeout: 5000 });
+    expect(form()!.textContent).toContain(tw("run.formTitleContinue"));
+    await settle();
+    await type("Carry on");
+    form()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await settle();
+    expect(fake.started[0]).toMatchObject({ taskPath: X, resume: "feedbeef-1234", level: "read", maxTurns: 12 });
+  });
+
+  it("Dismiss hides a run from the strip", async () => {
+    localStorage.setItem(
+      "gitwand-runs",
+      JSON.stringify({
+        v: 1,
+        runs: [
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: Date.now() - 30_000, outcome: "done", turns: 1, costUsd: null, dismissed: false },
+        ],
+      }),
+    );
+    await mountShell();
+    useTasks().select(X);
+    await vi.waitFor(() => expect(container.querySelector(".ws-resume")).not.toBeNull(), { timeout: 5000 });
+    container.querySelector<HTMLElement>('[data-resume="dismiss"]')!.click();
+    await settle();
+    expect(container.querySelector(".ws-resume")).toBeNull();
+  });
+});

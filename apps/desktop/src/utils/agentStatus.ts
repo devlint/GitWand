@@ -2,7 +2,7 @@ import type { AgentType } from "../composables/useTerminalSessions";
 import type { ProgramState, ProgramStatusRecord } from "./vt/programStatus";
 
 export type AgentStatus = "working" | "blocked" | "yourTurn" | "idle" | "exited" | "unknown";
-export type StatusSource = "hook" | "osc" | "title" | "process";
+export type StatusSource = "hook" | "osc" | "title" | "process" | "run";
 export type HookEventName =
   | "SessionStart"
   | "UserPromptSubmit"
@@ -98,6 +98,24 @@ export function applyHook(s: StatusState, ev: AgentHookEvent, now: number): Stat
     case "SessionEnd":
       return set(s, "idle", "hook", now, false);
   }
+}
+
+/** What a background run's stream line says about the agent: see `applyRun`. */
+export type RunReading = "activity" | "toolCall" | "toolDone" | "end";
+
+/**
+ * A background run's stream (`runState.applyItems`). The result line is your
+ * turn; a tool_result or a denial is working again, even from blocked; an
+ * assistant tool call is working, but never clears blocked (it can arrive
+ * after the hook's blocked event, the two travel on different channels), and
+ * neither does other activity: only the hook pipeline blocks, and only a result
+ * of the tool ends it. A status already held is kept, so a hook's `Stop` just
+ * before the result does not become a second change.
+ */
+export function applyRun(s: StatusState, r: RunReading, now: number): StatusState {
+  if (s.status === "exited") return s;
+  const next: AgentStatus = r === "end" ? "yourTurn" : s.status === "blocked" && r !== "toolDone" ? "blocked" : "working";
+  return next === s.status ? s : set(s, next, "run", now, s.hooked);
 }
 
 /**

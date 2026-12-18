@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000001","cwd":"/repo","model":"m","permissionMode":"acceptEdits","apiKeySource":"none","additional_directories":[]}
+{"type":"banana","payload":1}
+{"type":"assistant"}
+{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"hello"},{"type":"mystery"}]}}
+{"type":"user","message":{"role":"user"}}
+this line is not json
+{"type":"result","subtype":"success","is_error":false,"num_turns":1}

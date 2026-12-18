@@ -32,6 +32,11 @@ export interface AgentNotificationDeps {
   agentName(scope: string, tab: TerminalTab): string;
   /** The repository of a task; null when the scope is not a known task. */
   repoOf(scope: string): string | null;
+  /**
+   * How a background run's process ended, for its feed entry: the outcome and
+   * its sentence ("Done in 4 turns"). Optional: a shell without runs has none.
+   */
+  runExit?(scope: string, tab: TerminalTab, code: number | null): { outcome: string; sentence: string };
   /** What the tray lists (reactive: a change is sent, debounced). */
   trayTasks(): TrayTask[];
   trayLabels(): TrayLabels;
@@ -114,11 +119,18 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     recorded.set(c.tab, true);
     if (c.source === "osc") lastOscNotify.set(c.tab, now);
     const name = deps.agentName(c.scope, c.tab);
+    const isRun = c.tab.type === "run";
     deps.record({
       kind: entry,
       repoPath,
       taskPath: c.scope,
-      title: tw(entry === "blocked" ? "feed.blocked" : "feed.yourTurn", name),
+      title: isRun
+        ? entry === "blocked"
+          ? tw("feed.runBlocked", name)
+          : c.message
+            ? tw("feed.runYourTurn", name, c.message)
+            : tw("feed.runYourTurnBare", name)
+        : tw(entry === "blocked" ? "feed.blocked" : "feed.yourTurn", name),
       body: label,
       ...sessionOf(c.tab),
     });
@@ -133,8 +145,10 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     );
     if (!kind) return;
     notified.set(c.tab, true);
-    const body = kind === "blocked" ? blockedBody(c) : tw("notify.yourTurnBody");
-    deps.notify(tw(kind === "blocked" ? "notify.blocked" : "notify.yourTurn", label), body);
+    // A run's turn ends with its own sentence ("Done in 4 turns") when it has one.
+    const yourTurnTitle = isRun ? tw("notify.runYourTurn", label) : tw("notify.yourTurn", label);
+    const body = kind === "blocked" ? blockedBody(c) : isRun && c.message ? firstLine(c.message) : tw("notify.yourTurnBody");
+    deps.notify(kind === "blocked" ? tw("notify.blocked", label) : yourTurnTitle, body);
   });
 
   // An agent tab whose process ended by itself (a tab the user closed is not
@@ -145,6 +159,24 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     const repoPath = deps.repoOf(scope);
     if (label === null || repoPath === null) return;
     const name = deps.agentName(scope, tab);
+    if (tab.type === "run" && deps.runExit) {
+      // A background run: how it ended says more than the exit code ("stopped" is not a failure to read about).
+      const { outcome, sentence } = deps.runExit(scope, tab, code);
+      deps.record({
+        kind: outcome === "stopped" || outcome === "crashed" || outcome === "error" ? "agent-failed" : "agent-finished",
+        repoPath,
+        taskPath: scope,
+        title:
+          outcome === "stopped"
+            ? tw("feed.runStopped", name)
+            : outcome === "crashed"
+              ? tw("feed.runCrashed", name)
+              : tw("feed.runEnded", name, sentence),
+        body: label,
+        ...sessionOf(tab),
+      });
+      return;
+    }
     deps.record({
       kind: code === 0 ? "agent-finished" : "agent-failed",
       repoPath,

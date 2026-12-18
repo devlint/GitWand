@@ -123,6 +123,9 @@ describe("typeForKind", () => {
     expect(typeForKind("antigravity")).toEqual({ type: "antigravity", readOnly: false });
     expect(typeForKind("command")).toEqual({ type: "shell", readOnly: true });
     expect(typeForKind("zsh")).toEqual({ type: "shell", readOnly: false });
+    // a background run: a read-only run tab that remembers its agent
+    expect(typeForKind("run:claude")).toEqual({ type: "run", readOnly: true, agentSeen: "claude" });
+    expect(typeForKind("run:nope")).toEqual({ type: "shell", readOnly: false });
   });
 });
 

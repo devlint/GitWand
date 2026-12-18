@@ -19,6 +19,7 @@ import {
   ref,
   shallowRef,
   watch,
+  watchEffect,
   type Component,
 } from "vue";
 import BaseModal from "../components/BaseModal.vue";
@@ -101,6 +102,12 @@ import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
+import { useRuns } from "./useRuns";
+import { endSentence, exitText } from "./runChrome";
+import { exitOutcome } from "./runState";
+import type { RunRecord } from "./runRecords";
+import type { RunStartRequest } from "./runLaunch";
+import { waitFor } from "../utils/waitFor";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { agentStateOf } from "./integrationRefusal";
@@ -149,6 +156,8 @@ const FolderPicker = defineAsyncComponent(() => import("../components/FolderPick
 const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
+const RunLaunchForm = defineAsyncComponent(() => import("./RunLaunchForm.vue"));
+const RunResumeStrip = defineAsyncComponent(() => import("./RunResumeStrip.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
 const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
@@ -388,6 +397,7 @@ type FilesModeHandle = {
   forceCloseTab(tabId: number): void;
   tabPath(tabId: number): string;
   catchUp(): void;
+  openChange(path: string): Promise<void>;
 };
 const filesModes = new Map<string, FilesModeHandle>();
 function setFilesRef(path: string, el: unknown) {
@@ -699,6 +709,74 @@ onBeforeUnmount(() => {
   permissions.stop();
   perm.stop();
 });
+
+// ─── Background runs ───────────────────────────────────────────
+const runs = useRuns();
+/** The launch form: for the selected task, or to continue an ended run. */
+const runForm = ref<{ task: Task; resumeOf: RunRecord | null } | null>(null);
+function openRunForm(resumeOf?: RunRecord | null) {
+  const task = selected.value;
+  // A run works in a task's own worktree, never in the main checkout.
+  if (!task || task.isMain) return;
+  runForm.value = { task, resumeOf: resumeOf ?? null };
+}
+async function startRunFromForm(req: RunStartRequest) {
+  const form = runForm.value;
+  runForm.value = null;
+  if (!form) return;
+  try {
+    await runs.startRun({ scope: form.task.path, taskPath: form.task.path, ...req, resumeOf: req.resumeOf ?? undefined });
+    // The run shows in Session mode.
+    setMode(form.task.path, "session");
+  } catch (err) {
+    console.error("Run failed to start:", err);
+    reportError(errorText(err));
+  }
+}
+// Every run tab is fed whether or not it is shown (its status drives the task row), and after a reload.
+watchEffect(() => {
+  for (const path of taskPaths.value) {
+    for (const tab of tabsOf(path)) if (tab.type === "run" && tab.sessionId >= 0) runs.ensureFed(path, tab);
+  }
+});
+// ─── Runs to continue: the records whose process is gone ────────
+/** Bumped when the records change (they are plain data, not reactive). */
+const runTick = ref(0);
+/** The record ids of the run tabs listed under `paths`. */
+function liveRunRecordIds(paths: readonly string[]): Set<string> {
+  const ids = new Set<string>();
+  for (const p of paths) {
+    for (const tab of tabsOf(p)) {
+      const rec = tab.type === "run" ? runs.records.recordForSession(tab.sessionId) : null;
+      if (rec) ids.add(rec.id);
+    }
+  }
+  return ids;
+}
+// A record that never ended when GitWand closed reads "GitWand closed".
+void sessions
+  .whenRestored()
+  .then(() => {
+    runs.records.settleOrphans(liveRunRecordIds(taskPaths.value));
+    runTick.value++;
+  })
+  .catch((err) => console.error("[runs] settling records failed:", err));
+const resumable = computed<RunRecord[]>(() => {
+  void runTick.value;
+  const task = selected.value;
+  if (!task || task.isMain) return [];
+  return runs.records.continuable(task.path, liveRunRecordIds([task.path]));
+});
+function dismissRun(id: string) {
+  runs.records.update(id, { dismissed: true });
+  runTick.value++;
+}
+/** A file a run changed: Files mode of that task, on that change. */
+async function openRunFile(path: string, rel: string) {
+  setMode(path, "files");
+  const files = await waitFor(() => filesModes.get(path), 2000);
+  await files?.openChange(rel);
+}
 
 /** Opens a session in the selected task's worktree (launcher, Cmd+T). */
 async function launch(type?: TerminalTabType) {
@@ -1912,6 +1990,11 @@ const stopAgentNotifications = startAgentNotifications({
   notify: (title, body) => void osNotify(title, body),
   record: (e) => void feed.record(e),
   agentName: (_scope, tab) => agentNameOfTab(tab),
+  runExit: (scope, tab, code) => {
+    const st = runs.stateOf(scope, tab);
+    const outcome = exitOutcome(st, code);
+    return { outcome, sentence: st.lastEnd ? endSentence(st.lastEnd, st) : exitText(outcome) };
+  },
   repoOf: (scope) => taskGroupOf(scope)?.group.repoPath ?? null,
   // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
   trayTasks: () =>
@@ -2100,6 +2183,13 @@ async function backToClassic() {
           @not-now="afterHooksChoice(hooksConsent.notNow)"
           @never="afterHooksChoice(hooksConsent.never)"
         />
+        <RunResumeStrip
+          v-if="sessionShown && resumable.length > 0"
+          class="ws-centre__resume"
+          :runs="resumable"
+          @continue="(r: RunRecord) => openRunForm(r)"
+          @dismiss="dismissRun"
+        />
         <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
         <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
           <PermissionCard
@@ -2120,7 +2210,7 @@ async function backToClassic() {
         <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
              before an agent starts. With tabs, the one bar sits in the terminal frame. -->
         <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" />
+          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" />
           <SessionStatusBar
             v-if="barShown"
             class="ws-launch__bar"
@@ -2181,7 +2271,11 @@ async function backToClassic() {
             :cwd="path"
             :shown="path === selectedPath && sessionShown"
             keep-focus
+            :runs="taskAt(path)?.isMain === false"
             @launch-error="reportLaunchError"
+            @new-run="openRunForm()"
+            @open-file="(rel: string) => void openRunFile(path, rel)"
+            @continue="(r: RunRecord) => openRunForm(r)"
           />
           <!-- The rail disabled, the restore view cannot open: the count shows as text. -->
           <SessionStatusBar
@@ -2361,6 +2455,14 @@ async function backToClassic() {
       @create="newTask.create"
       @cancel="newTask.cancel"
     />
+    <RunLaunchForm
+      v-if="runForm"
+      :key="runForm.task.path + (runForm.resumeOf?.id ?? '')"
+      :task="runForm.task"
+      :resume-of="runForm.resumeOf"
+      @start="startRunFromForm"
+      @cancel="runForm = null"
+    />
     <WorktreeRemoveDialog
       v-if="removal"
       :key="removal.path"
@@ -2455,6 +2557,10 @@ async function backToClassic() {
   overflow: hidden;
 }
 /* The terminal keeps at least half the height under a stack of cards. */
+.ws-centre__resume {
+  flex: none;
+  margin: 12px 20px 0;
+}
 .ws-perms {
   flex: none;
   display: flex;

@@ -40,7 +40,8 @@ export function agentTabIn(
 ): TerminalTab | null {
   let best: TerminalTab | null = null;
   for (const tab of tabs) {
-    if (!tab.alive || tab.agentSeen === null) continue;
+    // A run takes messages through its own form, never a terminal paste.
+    if (!tab.alive || tab.agentSeen === null || tab.type === "run") continue;
     const at = lastActiveAt(tab.id);
     const was = best ? lastActiveAt(best.id) : 0;
     if (!best || at > was || (at === was && tab.id > best.id)) best = tab;

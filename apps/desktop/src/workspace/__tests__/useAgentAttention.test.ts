@@ -47,7 +47,7 @@ const LABELS: TrayLabels = {
 
 function setup(
   over: { focused?: boolean; shown?: string | null; activeTab?: number | null; enabled?: boolean } & Partial<
-    Pick<AgentNotificationDeps, "trayTasks" | "trayLabels" | "tabs" | "onSelect" | "onSettings">
+    Pick<AgentNotificationDeps, "trayTasks" | "trayLabels" | "tabs" | "onSelect" | "onSettings" | "runExit">
   > = {},
 ) {
   const notify = vi.fn();
@@ -67,6 +67,7 @@ function setup(
     tabs: over.tabs ?? (() => []),
     onSelect: over.onSelect ?? (() => {}),
     onSettings: over.onSettings ?? (() => {}),
+    ...(over.runExit ? { runExit: over.runExit } : {}),
   });
   return { notify, record, stop };
 }
@@ -518,5 +519,74 @@ describe("the tray", () => {
     change(t, "yourTurn", "idle");
     expect(notify).toHaveBeenCalledTimes(2);
     stop();
+  });
+});
+
+describe("background runs (tab type run)", () => {
+  const runTab = (status = "working", id = 7) => ({ status, alive: true, id, sessionId: 90 + id, agentSeen: "claude", type: "run" }) as any;
+  const runChange = (t: any, status: string, prev: string, message?: string, replay = false) => {
+    t.status = status;
+    listener!({ scope: "/wt", tab: t, prev, event: null, source: "run", ...(message === undefined ? {} : { message }), ...(replay ? { replay: true } : {}) });
+  };
+
+  it("a run going your turn records one entry titled with the outcome", () => {
+    const { record } = setup();
+    const t = runTab();
+    runChange(t, "yourTurn", "working", "Done in 4 turns");
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "your-turn", title: tw("feed.runYourTurn", "Claude Code", "Done in 4 turns"), body: "fix-login", sessionId: 97 }),
+    );
+  });
+
+  it("a hook Stop just before the result does not make a second entry", () => {
+    const { record } = setup();
+    const t = runTab();
+    change(t, "yourTurn", "working"); // the hook's Stop
+    runChange(t, "yourTurn", "yourTurn", "Done in 4 turns"); // the result: nothing new
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  it("a blocked run records a blocked entry", () => {
+    const { record } = setup();
+    const t = runTab();
+    change(t, "blocked", "working", { event: "PermissionRequest", message: "Bash: ls" });
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "blocked", title: tw("feed.runBlocked", "Claude Code") }));
+  });
+
+  it("a replayed end records nothing, and the same state seen live next neither", () => {
+    const { record, notify } = setup({ focused: false });
+    const t = runTab();
+    runChange(t, "yourTurn", "unknown", "Done in 4 turns", true);
+    runChange(t, "yourTurn", "yourTurn", "Done in 4 turns");
+    expect(record).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("with the window unfocused, your turn notifies once, with the end sentence", () => {
+    const { notify } = setup({ focused: false });
+    const t = runTab();
+    runChange(t, "yourTurn", "working", "Done in 4 turns");
+    runChange(t, "yourTurn", "yourTurn", "Done in 4 turns");
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(tw("notify.runYourTurn", "fix-login"), "Done in 4 turns");
+  });
+
+  it("a stopped run's exit records agent-failed titled stopped; a crash too; a done one is finished; never echoed", () => {
+    const outcomes: Record<string, { outcome: string; sentence: string }> = {
+      "1": { outcome: "stopped", sentence: "you stopped it" },
+      "2": { outcome: "crashed", sentence: "it ended unexpectedly" },
+      "3": { outcome: "limit-turns", sentence: "Stopped at the 30-turn limit" },
+    };
+    const { record, notify } = setup({ focused: false, runExit: (_s, _t, code) => outcomes[String(code)] });
+    exitListener!("/wt", { ...runTab(), alive: false, status: "exited" }, 1);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: tw("feed.runStopped", "Claude Code") }));
+    exitListener!("/wt", runTab(), 2);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: tw("feed.runCrashed", "Claude Code") }));
+    exitListener!("/wt", runTab(), 3);
+    expect(record).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "agent-finished", title: tw("feed.runEnded", "Claude Code", "Stopped at the 30-turn limit") }),
+    );
+    expect(notify).not.toHaveBeenCalled();
   });
 });

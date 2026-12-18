@@ -1,0 +1,73 @@
+/** The launch form's rules, pure: what it starts with and why Start is refused. */
+import type { LoginKind, RunAgentInfo, RunLevel } from "../utils/backend-runs";
+import type { RunRecord } from "./runRecords";
+
+export const TURNS_MIN = 1;
+export const TURNS_MAX = 200;
+export const BUDGET_MIN = 0.01;
+export const BUDGET_MAX = 100;
+
+export interface RunFormState {
+  prompt: string;
+  level: RunLevel;
+  /** What the field holds; a number input gives a number or "". */
+  maxTurns: number | string;
+  /** A subscription login has no dollar limit unless this is ticked; an API key always has one. */
+  useBudget: boolean;
+  maxBudgetUsd: number | string;
+}
+
+export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "badTurns" | "badBudget";
+
+export function formDefaults(
+  settings: { runMaxTurns: number; runMaxBudgetUsd: number },
+  info: Pick<RunAgentInfo, "login"> | null,
+  resumeOf?: RunRecord | null,
+): RunFormState {
+  const login: LoginKind | null = info ? info.login : null;
+  const budget = resumeOf?.maxBudgetUsd ?? null;
+  return {
+    prompt: "",
+    level: resumeOf?.level ?? "write",
+    maxTurns: resumeOf?.maxTurns ?? settings.runMaxTurns,
+    // Subscription: no dollar limit, unless the run being continued had one.
+    useBudget: login === "subscription" ? budget !== null : true,
+    maxBudgetUsd: budget ?? settings.runMaxBudgetUsd,
+  };
+}
+
+function inRange(v: number | string, min: number, max: number, whole: boolean): v is number {
+  if (typeof v === "string" && v.trim() === "") return false;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= min && n <= max && (!whole || Number.isInteger(n));
+}
+
+/** The first reason Start is refused, or null. `info` null: still being read. */
+export function formRefusal(form: RunFormState, info: RunAgentInfo | null): RunRefusal | null {
+  if (info === null) return "checking";
+  if (!info.installed) return "notInstalled";
+  if (!info.supported) return "notSupported";
+  if (form.prompt.trim() === "") return "emptyPrompt";
+  if (!inRange(form.maxTurns, TURNS_MIN, TURNS_MAX, true)) return "badTurns";
+  if (form.useBudget && !inRange(form.maxBudgetUsd, BUDGET_MIN, BUDGET_MAX, false)) return "badBudget";
+  return null;
+}
+
+export interface RunStartRequest {
+  prompt: string;
+  level: RunLevel;
+  maxTurns: number;
+  maxBudgetUsd: number | null;
+  resumeOf: RunRecord | null;
+}
+
+/** The request for a valid form (`formRefusal` null). */
+export function formRequest(form: RunFormState, resumeOf: RunRecord | null): RunStartRequest {
+  return {
+    prompt: form.prompt.trim(),
+    level: form.level,
+    maxTurns: Number(form.maxTurns),
+    maxBudgetUsd: form.useBudget ? Math.round(Number(form.maxBudgetUsd) * 100) / 100 : null,
+    resumeOf,
+  };
+}
