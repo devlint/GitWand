@@ -868,6 +868,8 @@ export const DOMAINS = {
       "workspace/useConfirmDialog.ts",
       "workspace/useNewTask.ts",
       // "Start from" in the New task dialog: default base, branch or PR.
+      // Trimmed Claude run streams the reader's tests read (see their README).
+      "workspace/runReaders/__fixtures__/claude/*.jsonl",
       "workspace/useNewTaskSource.ts",
       "workspace/useSidebarWidth.ts",
       "workspace/useWaitingClock.ts",
