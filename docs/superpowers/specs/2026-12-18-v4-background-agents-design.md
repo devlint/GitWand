@@ -1,0 +1,269 @@
+# v4 workspace: background agents (headless runs)
+
+Date: 2026-12-18. Status: design; the maintainer's decisions of 2026-12-18 are recorded under "Decisions". Asked by the maintainer the same day ("could the AI CLIs work headless?").
+
+## Intent
+
+Today an agent in GitWand 4 is an interactive program in a terminal tab. GitWand reads its state from the side: Claude Code's hooks, OSC 7501, the terminal title. The person watches the terminal, answers in it, or answers a permission card.
+
+Every agent CLI GitWand launches can also run **headless**:
+
+- it gets an instruction;
+- it works with no terminal;
+- it writes what it does as JSON events, one per line, and exits.
+
+GitWand would then **run** the agent instead of hosting its terminal, and **draw** the run itself:
+
+- the messages;
+- the files read and changed;
+- the commands run;
+- the permission requests;
+- the cost.
+
+Use cases, in the order they pay off:
+
+1. **Hand off a task and get on with something else.** "Do this in this task's worktree, tell me when it is done." No tab to watch; the task row shows the run's state, the activity feed and a notification say when it ends, and the result is reviewed in Files and Integration as today.
+2. **A readable record instead of a scrollback.** A run is a list of steps (message, file change, command, denial) that can be read after the fact, linked to the files it touched.
+3. **Several attempts at once** (v4.2, "compare two attempts at the same task side by side"): the same instruction to two agents, or in two worktrees, then compare the diffs.
+4. **Automations later**: a CI failure on a task's PR starts a run that proposes a fix, waiting for review.
+
+## What already exists (and is not this)
+
+GitWand already calls the CLIs headless, for **one-shot text answers**: the AI providers `claude-code-cli` (`claude -p`), `codex-cli` (`codex exec`), `opencode-cli` (`opencode run`), `copilot-cli` (`copilot -p`) and `antigravity-cli` (`agy -p`). These serve the commit message, review and conflict suggestions with the user's subscription and no API key (`commands/ai.rs`, `composables/useAIProvider.ts`). They are deliberately locked down: the prompt goes in on stdin, the CLI gets no tools (`claude_lockdown_args`; Copilot `--deny-tool=shell/write/url`), and only the final text is read.
+
+A background run differs on three points:
+
+- the agent **has its tools** and edits the worktree;
+- GitWand reads the **event stream**, not just the final text;
+- permissions are **answered**, not denied.
+
+The one-shot code stays as it is. Some of its parts can be shared:
+
+- binary resolution;
+- environment stripping (`strip_claude_auth_env`);
+- the capability probe (`claude_caps`, `help_has_flag`).
+
+## What the CLIs offer (checked 2026-12-18)
+
+These findings come from three sources:
+
+- the `--help` of the installed versions: Claude Code 2.1.352, Codex 0.177.4, OpenCode 2.4.4 and Vibe 3.2.4;
+- the official docs;
+- one real run of each: read `hello.txt`, then create `world.txt`, in a throwaway git repository. Claude and Codex were set to refuse the write.
+
+### Claude Code
+
+`claude -p "<prompt>" --output-format stream-json --verbose`.
+
+The run produces one JSON event per line:
+
+1. `system` events:
+   - `hook_started` / `hook_response` for each SessionStart hook;
+   - then `system/init`, with `session_id`, `model`, `cwd`, `permissionMode` and `apiKeySource: "none"` (the subscription login was used).
+2. `assistant` messages whose `content` holds:
+   - `tool_use`, for example `{name: "Read", input: {file_path}}`;
+   - `thinking`;
+   - `text`.
+3. `user` messages carrying the `tool_result`, with a structured `tool_use_result`.
+4. `rate_limit_event`: the subscription windows and their utilisation.
+5. `system/permission_denied`, with `tool_name`, `tool_use_id` and `decision_reason`.
+6. Last, `result` with `subtype: "success"`, `is_error`, `num_turns`, `result` (the final text), `permission_denials[]`, `total_cost_usd`, `usage` and `duration_ms`.
+
+Other useful flags:
+
+- `--input-format stream-json`: a running process takes follow-up messages on stdin.
+- `--resume <id>` and `--session-id <uuid>`.
+- `--max-turns` and `--max-budget-usd`.
+- `--allowedTools` / `--disallowedTools` and `--permission-mode`.
+
+How permission prompts are answered in `-p`:
+
+- `--permission-prompts host`, the default: answered by `--permission-prompt-tool` (an MCP tool) or an SDK host.
+- `none`: denied, as captured.
+- A `PermissionRequest` hook can also approve in `-p`. The docs say so; it is not yet verified with GitWand's held hook.
+- Hooks run in `-p` unless `--bare` is passed. `--bare` also drops the subscription login, so GitWand never passes it.
+
+**The cost of starting.** The captured run cost $0.34 for three turns, because it created 39k tokens of prompt cache. The user's global configuration (plugins, skills, MCP servers, CLAUDE.md files) is loaded into every run. With a subscription that is window usage rather than money, but a run is not free. The spike measures what `--setting-sources project` or `--strict-mcp-config` save without breaking the user's setup.
+
+### Codex
+
+`codex exec --json "<prompt>"` writes JSONL on stdout:
+
+- `thread.started` (`thread_id`);
+- `turn.started`;
+- `item.started` / `item.completed`, whose `item.type` is:
+  - `agent_message` (`text`, `phase: "commentary" | "final_answer"`);
+  - `command_execution` (`command`, `aggregated_output`, `exit_code`, `status: in_progress | completed | failed`);
+  - `file_change` (`changes: [{path, kind: "add" | …}]`, `status`);
+  - reasoning, MCP tool calls, web search and plan updates, from the docs (not captured);
+- `turn.completed` (`usage`: input, cached, output and reasoning tokens).
+
+Other flags: `codex exec resume <id>` and `--sandbox read-only | workspace-write | danger-full-access`.
+
+**`exec` cannot ask a person.** It "immediately rejects approval requests" (stderr, captured). A writing run must therefore run `--sandbox workspace-write`: writes inside the worktree, no approval. Being asked first needs **`codex app-server`**:
+
+- JSON-RPC 2.0 over stdio, with `thread/start`, `turn/start` and `turn/interrupt`;
+- `item/*` notifications;
+- approval requests the client answers: `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`, with the decisions `accept`, `acceptForSession`, `decline` and `cancel`.
+
+The docs flag app-server authentication as "never permitted for commercial or hosted services". GitWand is a local desktop app using the user's own login. That reading is the maintainer's to confirm before relying on app-server.
+
+### Mistral Vibe
+
+`vibe -p "<prompt>" --output streaming` writes one JSON object per session entry. Each entry has:
+
+- `id`, `sessionId`, `turnId`, `type` (`message`, `reasoning` or `effect`), `role` and `content`;
+- for an `effect`, `detail.toolName` (for example `file_system.write_file`) and `detail.display.summary`.
+
+Other options:
+
+- `--max-turns`, `--max-price`, `--max-tokens` and `--time-limit`;
+- `--output-dir` (an `export.json` with usage, cost and stop reason);
+- exit codes 0 finished, 1 could not start, 2 API or runtime failure, 3 stopped by a limit.
+
+**Watch out: Vibe's default approval policy is `accept-edits`.** The captured run **wrote `world.txt` with no question asked**. Nobody can answer in headless mode, so anything that would prompt is denied, but edits do not prompt by default. GitWand must always pass `--approval-policy` explicitly and never rely on the user's default.
+
+### OpenCode
+
+There are two options:
+
+- `opencode run --format json`, whose event shape is not documented: capture it before using it;
+- `opencode serve`, an HTTP API. It offers `POST /api/session`, `POST /api/session/{id}/prompt` and `GET /api/event` (events including `permission.asked` / `permission.replied`). Permissions are answered with `POST /api/session/{id}/permission/{requestID}/reply`, a body the docs do not show (`openapi.json` has it).
+
+OpenCode is the one CLI whose permissions a host can answer over a documented API.
+
+## Goals
+
+1. **Start a background run on a task.**
+   - The input is an instruction, an agent and a permission level.
+   - It is started from the launcher in Session or the task's menu, in the task's worktree, never in the main checkout.
+2. **A run view in Session**: a tab of a new kind, "Run", next to the terminal tabs, drawn by GitWand:
+   - the agent's messages;
+   - each tool step on one line: file read, file changed (opens the diff in Files), command (with its output, folded);
+   - each denial, with its reason;
+   - at the end, the result, the turns, the time and the cost or usage.
+3. **The run's state where the agent's state already shows.** The task row, the status bar, the activity feed and notifications already show an agent's state; a run feeds them from its events, with no guessing:
+   - **working** while events arrive;
+   - **blocked** while a permission waits;
+   - **your turn** when the run ends.
+4. **Permissions answered on the existing card.**
+   - For Claude Code, the same `PermissionRequest` hook the terminal sessions use, with the same "never auto-allow" rule.
+   - A run that cannot be asked runs at a level fixed before it starts, chosen in the launch form:
+     - Codex `exec`: read-only, or writes in the worktree;
+     - Vibe: an explicit `--approval-policy`.
+5. **Follow up.** Send another instruction to a finished run (`--resume` / `exec resume`) and see it continue in the same view.
+6. **Stop.** Stop a run, killing its whole process tree, with its last state kept.
+7. **Limits by default.** A turn limit always (`--max-turns`), and a budget where the CLI takes one (`--max-budget-usd` for Claude, `--max-price` for Vibe), from settings, shown in the launch form.
+
+## Non-goals
+
+- Replacing the terminal tabs. An interactive session stays the way to work *with* an agent; a run is the way to hand work *off*.
+- The one-shot AI providers are not touched.
+- No run outside a task worktree, and no run on the main checkout.
+- No automation trigger in the first slices: no CI-failure run, no schedule.
+- No "Allow and don't ask again", for the same reason as the permission cards today.
+- Not every CLI at once: the first slice runs Claude Code only.
+
+## Anti-goals (a failure even if it works)
+
+- **A run that writes with nobody's consent.** The level is always chosen in the launch form. It defaults to "may change files in this task" (decided: the worktree isolates the run), says so in words, and can be set to read-only for that run. Writes never reach anything outside the task's worktree, and Vibe's `accept-edits` default never applies silently: GitWand always passes the level itself.
+- **A run that costs without saying so.** The form shows the limits before the run starts; the view shows the cost or usage when it ends. A run that stops on a limit says which one.
+- **A silent stop.** A run that ends on an error, a limit, a crash or the app closing shows how it ended, never just "done".
+- **Breaking on a CLI update.** The event readers are tolerant:
+  - an unknown event type, or a missing field, becomes a "something happened" line, never an exception;
+  - a CLI version below the capability probe's floor gets a plain refusal.
+
+## Design
+
+### Backend (Rust): one run, one child process
+
+- **The command.** `run_start(task_path, agent, prompt, level, limits) -> run_id`:
+  - spawns the CLI with no PTY, stdin piped, stdout and stderr read line by line;
+  - sets the cwd to the task worktree, through `safe_repo_path` against the task's repository;
+  - sends the prompt on stdin (never in argv), as the one-shot path already does.
+- **Events.** Each stdout line is emitted to the frontend as `run-event {run_id, seq, line}`. Rust does not interpret the line. It only:
+  - caps its length (1 MiB, the terminal session cap);
+  - keeps the last N lines, for re-attachment after a reload (the eighth slice's model).
+- **The end.** `run-exit {run_id, code, signal}`.
+- **Stop.** `run_stop(run_id)` kills the process tree, which is the "one place that spawns processes" item.
+- **Environment.**
+  - Claude Code: the same stripping as terminal sessions, plus the per-launch `--settings` with GitWand's hooks and `GITWAND_HOOK_URL` / `NONCE` / `SESSION`, so `PermissionRequest` reaches the existing permission pipeline.
+  - Codex and Vibe: their own stripping, with no hooks.
+- **The flags per agent** live in one function per CLI. It is tested like `claude_lockdown_args` is, from captured `--help` texts.
+- **dev:web.** A `dev-server.mjs` route spawns the same way and streams lines over the existing event channel. The registry entry names it.
+
+### Frontend: readers, then one model
+
+- **One reader per CLI.** `workspace/runReaders/{claude,codex,vibe}.ts` each turn a raw line into zero or more `RunStep`:
+  - `message` (role, text);
+  - `tool` (name, summary, target path, status, output);
+  - `fileChange` (path, kind);
+  - `denied` (tool, reason);
+  - `usage` (tokens, cost, rate limit);
+  - `end` (outcome, final text);
+  - `unknown` (raw).
+
+  They are pure functions, tested on the runs captured on 2026-12-18 and kept as fixtures.
+- **`useRuns`** holds runs per task:
+  - their steps and state (`working`, `blocked`, `yourTurn`, `stopped`, `failed`);
+  - the session id, for a follow-up.
+
+  It feeds `summarizeSessions`, so the row, the status bar and the notifications need no new path. It also feeds the activity feed.
+- **`RunView.vue`** shows a run as a list, not a terminal:
+  - messages as text;
+  - steps as compact lines with an icon;
+  - file changes as links that open the diff in Files;
+  - the end as a summary block.
+
+  It uses the workspace visual language and the permission card already in place.
+- **The launcher** gets "Run in background…". It opens a small form:
+  - the instruction;
+  - the agent;
+  - the permission level (read only / may change files in this task);
+  - the limits (pre-filled from settings).
+
+### Permissions, per CLI
+
+| CLI | First slice | Later |
+|---|---|---|
+| Claude Code | `PermissionRequest` hook → existing card (to be confirmed by the spike); the fallback is `--permission-prompts none` plus `--allowedTools` for the chosen level | `--permission-prompt-tool` (an MCP tool GitWand serves) if the hook does not hold in `-p` |
+| Codex | — | `exec --sandbox workspace-write` or `read-only` (no questions). `app-server` and its real approvals wait for the maintainer's call on its terms (question 4, open) |
+| Vibe | — | `--approval-policy ask` (denied, reported) or `accept-edits`, always explicit |
+| OpenCode | — | `opencode serve` and its permission API |
+
+## Slices
+
+1. **Spike, Claude Code only** (no UI beyond a raw list). It checks:
+   - that a `PermissionRequest` hook is held and answered in `-p` with `stream-json`;
+   - that `--input-format stream-json` takes a follow-up while the process lives, or that `--resume` must be used after exit;
+   - the start cost with and without `--setting-sources project` / `--strict-mcp-config`.
+
+   It records the fixtures. The maintainer reads the result before slice 2.
+2. **Claude Code runs**:
+   - the backend commands and the dev-server route;
+   - the Claude reader;
+   - `useRuns`, `RunView`, the launch form, the state on the row, notifications and feed;
+   - stop and follow-up.
+3. **Codex**: `exec --json` at a fixed level (the run's level maps to `--sandbox workspace-write` or `read-only`). `app-server` with real approvals stays out until question 4 is decided.
+4. **Vibe and OpenCode**: their readers, and OpenCode's permission API.
+5. **Several attempts** (v4.2): one instruction, two agents or two worktrees, side by side.
+
+## Decisions (2026-12-18)
+
+1. **Where a run lives**: a "Run" tab in Session, beside the terminal tabs (the maintainer).
+2. **Default level**: "may change files in this task" (the maintainer). Read-only stays one choice away in the launch form.
+3. **Limits**: 30 turns. For Claude, no dollar budget on a subscription login (`apiKeySource: "none"`), $2 with an API key. Each limit can be changed in the form and in settings (the maintainer: agreed).
+4. **Codex `app-server`**: open; the maintainer does not know. Until it is decided, Codex runs on `exec` at a fixed level and never on `app-server`.
+5. **Which Claude configuration a run loads**: left to the spike (the maintainer: "determine it"). The rule it applies:
+   - measure the start cost of the same run with the full configuration, with `--setting-sources project,local`, and with `--strict-mcp-config` added;
+   - keep the user's full configuration unless a lighter one saves at least half the start tokens **and** still loads the project's CLAUDE.md, its skills and GitWand's hooks;
+   - the choice and its numbers are written in this spec before slice 2.
+
+## Questions for the maintainer (as first asked)
+
+
+1. **Where does a run live?** As proposed, a "Run" tab in Session beside the terminals. The alternative is the task itself, with no tab, shown in the right pane or in place of the terminal.
+2. **The default level.** Proposed: read-only, with writing chosen per run. Or "may change files in this task" by default, since the worktree isolates it? _(Decided: writing by default.)_
+3. **Limits.** Defaults proposed: 30 turns; for Claude, no dollar budget on a subscription login (`apiKeySource: "none"`) and $2 with an API key.
+4. **Codex `app-server`.** Its docs say its auth is not permitted for "commercial or hosted services". Do you read GitWand, a local app on the user's own login, as outside that, or should Codex stay on `exec` at a fixed level?
+5. **The start cost.** Should a run load the user's whole Claude configuration (plugins, skills, MCP servers), or only the project's? Measured in the spike before deciding.
