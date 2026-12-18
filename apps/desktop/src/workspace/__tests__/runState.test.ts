@@ -97,7 +97,7 @@ describe("applyItems", () => {
     for (let i = 0; i < STEP_CAP + 50; i++) applyItems(st, [{ op: "message", id: `m${i}`, role: "assistant", text: String(i) }]);
     expect(st.steps).toHaveLength(STEP_CAP);
     expect(st.steps[0]).toMatchObject({ kind: "notice", code: "cut" });
-    const last = st.steps.at(-1);
+    const last = st.steps[st.steps.length - 1];
     expect(last).toMatchObject({ kind: "message", text: String(STEP_CAP + 49) });
     expect(st.steps.filter((s) => s.kind === "notice" && s.code === "cut")).toHaveLength(1);
     // and again

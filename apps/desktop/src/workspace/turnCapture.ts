@@ -240,7 +240,7 @@ function newKey(): string {
 /** The agent a tab runs: the one seen, else its type when it is an agent tab. */
 function agentOf(tab: TerminalTab): AgentType | null {
   if (tab.agentSeen) return tab.agentSeen;
-  return tab.type === "shell" || tab.type === "setup" ? null : tab.type;
+  return tab.type === "shell" || tab.type === "setup" || tab.type === "run" ? null : tab.type;
 }
 
 /** Reset module-level state. Used in tests only. */

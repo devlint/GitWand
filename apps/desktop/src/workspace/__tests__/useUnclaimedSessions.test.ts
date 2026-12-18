@@ -144,5 +144,6 @@ describe("kindLabel", () => {
     expect(kindLabel("command")).toBe(tw("unclaimed.kindCommand"));
     expect(kindLabel("claude")).toBe("Claude Code");
     expect(kindLabel("opencode")).toBe("OpenCode");
+    expect(kindLabel("run:claude")).toBe("Claude Code");
   });
 });

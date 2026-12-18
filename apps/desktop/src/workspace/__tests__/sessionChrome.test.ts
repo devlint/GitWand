@@ -32,6 +32,10 @@ describe("tabAgent", () => {
   it("an agent tab without agentSeen gives its type", () => {
     expect(tabAgent({ type: "claude", agentSeen: null })).toBe("claude");
   });
+  it("a run tab gives no agent through its type: only the one seen", () => {
+    expect(tabAgent({ type: "run", agentSeen: "claude" })).toBe("claude");
+    expect(tabAgent({ type: "run", agentSeen: null })).toBeNull();
+  });
   it("shell and setup give null", () => {
     expect(tabAgent({ type: "shell", agentSeen: null })).toBeNull();
     expect(tabAgent({ type: "setup", agentSeen: null })).toBeNull();

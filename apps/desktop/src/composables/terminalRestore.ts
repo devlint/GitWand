@@ -22,9 +22,11 @@ export function readRecord(storage: Pick<Storage, "getItem"> | null = session())
   }
 }
 
-/** A backend session's kind as a tab: a run-hook `command` is a read-only shell. */
-export function typeForKind(kind: string): { type: TerminalTabType; readOnly: boolean } {
+/** A backend session's kind as a tab: a run-hook `command` is a read-only shell, a `run:<agent>` a read-only run tab. */
+export function typeForKind(kind: string): { type: TerminalTabType; readOnly: boolean; agentSeen?: string } {
   if (AGENT_KINDS.includes(kind)) return { type: kind as TerminalTabType, readOnly: false };
+  const run = kind.startsWith("run:") ? kind.slice(4) : "";
+  if (AGENT_KINDS.includes(run)) return { type: "run", readOnly: true, agentSeen: run };
   return { type: "shell", readOnly: kind === "command" };
 }
 
@@ -92,7 +94,7 @@ export function attachExisting(
   opts?: { activate?: boolean },
 ): Promise<TerminalTab> {
   const sessions = useTerminalSessions();
-  const l = look ?? (({ type, readOnly }) => ({ type, readOnly, title: defaultTabTitle(type) }))(typeForKind(info.kind));
+  const l = look ?? (({ type, ...rest }) => ({ type, ...rest, title: defaultTabTitle(type) }))(typeForKind(info.kind));
   return sessions.attachSession(
     scope,
     info,

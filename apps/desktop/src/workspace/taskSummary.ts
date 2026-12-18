@@ -40,7 +40,9 @@ export function summarizeSessions(tabs: readonly TerminalTab[]): SessionSummary 
         tabId = t.id;
       }
     }
-    if (t.type !== "shell" && t.type !== "setup" && !agents.includes(t.type)) agents.push(t.type);
+    // A run tab's agent is the one it runs, not its type.
+    const agent = t.type === "run" ? t.agentSeen : t.type === "shell" || t.type === "setup" ? null : t.type;
+    if (agent && !agents.includes(agent)) agents.push(agent);
   }
   return { live, unread, agents, status, since, tabId };
 }

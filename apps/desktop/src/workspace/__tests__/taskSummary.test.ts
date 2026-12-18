@@ -57,6 +57,10 @@ describe("summarizeSessions", () => {
   it("never lists a shell or a setup tab", () => {
     expect(summarizeSessions([tab({ type: "shell" }), tab({ type: "setup" })]).agents).toEqual([]);
   });
+  it("a run tab counts as the agent it runs, once", () => {
+    expect(summarizeSessions([tab({ type: "run", agentSeen: "claude" }), tab({ type: "claude" })]).agents).toEqual(["claude"]);
+    expect(summarizeSessions([tab({ type: "run", agentSeen: null })]).agents).toEqual([]);
+  });
 
   it("lists all four agents", () => {
     const types = ["antigravity", "opencode", "codex", "claude"] as const;

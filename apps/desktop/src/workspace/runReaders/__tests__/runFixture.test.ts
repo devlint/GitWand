@@ -87,7 +87,7 @@ describe("trimRun", () => {
   it("keeps a line that is not JSON, mapped like any other text", () => {
     const out = trimRun([...syntheticRun(), "plain /Users/someone/work/repo/x"], ctx) as string[];
     // The user name is inside the path: the path is mapped first, so it survives the guard.
-    expect(out.at(-1)).toBe("plain /repo/x");
+    expect(out[out.length - 1]).toBe("plain /repo/x");
   });
 });
 
