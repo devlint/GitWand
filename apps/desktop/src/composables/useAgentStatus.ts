@@ -7,6 +7,7 @@ import {
   agentFromApp,
   applyOsc,
   applyRecord,
+  applyRun,
   applyTitle,
   createDeduper,
   readOsc,
@@ -15,6 +16,7 @@ import {
   type AgentHookEvent,
   type AgentStatus,
   type OscRecords,
+  type RunReading,
   type StatusSource,
   type StatusState,
 } from "../utils/agentStatus";
@@ -159,6 +161,25 @@ export function applyTitleToTab(scope: string, tabId: number, title: string, rep
   const cur = stateOf(tab);
   const next = applyTitle(cur, reading, Date.now(), changed);
   if (next !== cur) commit(scope, tab, next, null, "title", undefined, replay);
+}
+
+/**
+ * A background run's stream says what the agent is doing: see `applyRun`.
+ * `message`: the agent's last words, for the feed; `replay`: seen before a reload.
+ */
+export function applyRunToTab(
+  scope: string,
+  tabId: number,
+  reading: RunReading,
+  message?: string,
+  replay = false,
+  now: number = Date.now(),
+): void {
+  const tab = useTerminalSessions().tabsFor(scope).find((t) => t.id === tabId);
+  if (!tab) return;
+  const cur = stateOf(tab);
+  const next = applyRun(cur, reading, now);
+  if (next !== cur) commit(scope, tab, next, null, "run", message, replay);
 }
 
 export function applyOscToTab(

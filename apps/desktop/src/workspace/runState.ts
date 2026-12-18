@@ -13,7 +13,7 @@ export const STEP_CAP = 3000;
 
 type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-export type NoticeCode = "stderr" | "stderr-cut" | "truncated" | "cut" | "mode" | "extraDirs" | "unbudgetedApiKey";
+export type NoticeCode = "stderr" | "stderr-cut" | "truncated" | "cut" | "mode" | "extraDirs" | "unbudgetedApiKey" | "crashed";
 
 export type RunStep =
   | { kind: "message"; id: string; role: "assistant" | "user"; text: string }

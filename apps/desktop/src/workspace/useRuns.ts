@@ -1,0 +1,230 @@
+/**
+ * The store of background runs: one `RunState` per run tab, fed from the
+ * tab's output (one stream line per chunk) through the agent's reader. Lazy:
+ * workspace chunk only. A run is a session of the terminal registry, so its
+ * tab, its replay after a reload and its closing are the registry's; this
+ * module adds what the stream says (steps, status) and the record that
+ * outlives the app (`runRecords.ts`).
+ */
+import { reactive } from "vue";
+import { applyRunToTab } from "../composables/useAgentStatus";
+import { attachTerminal, routeOutput } from "../composables/terminalOutput";
+import { onTabExit, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
+import { runSend, runStart, runStop, type RunLevel } from "../utils/backend-runs";
+import { sharedRunRecords, runTitle, type RunRecord, type RunRecords } from "./runRecords";
+import { readerFor } from "./runReaders";
+import { applyItems, exitOutcome, newRunState, type RunState } from "./runState";
+
+export interface RunDeps {
+  start: typeof runStart;
+  send: typeof runSend;
+  stop: typeof runStop;
+  sessions: ReturnType<typeof useTerminalSessions>;
+  records: RunRecords;
+  applyStatus: typeof applyRunToTab;
+}
+
+export interface StartRunOptions {
+  scope: string;
+  taskPath: string;
+  prompt: string;
+  level: RunLevel;
+  maxTurns: number;
+  maxBudgetUsd: number | null;
+  resumeOf?: RunRecord;
+}
+
+const END_TEXT_CAP = 200;
+
+// Module state, by tab id (ids are never reused in a page).
+const states = reactive(new Map<number, RunState>());
+const feeds = new Map<number, { carry: string; first: boolean; off: () => void; offExit: () => void }>();
+
+/** Tests only. */
+export function __resetRunsForTests(): void {
+  for (const f of feeds.values()) {
+    f.off();
+    f.offExit();
+  }
+  feeds.clear();
+  states.clear();
+}
+
+function defaultsFor(tab: TerminalTab, record: RunRecord | null): RunState {
+  return reactive(
+    newRunState({
+      agent: "claude",
+      taskPath: record?.taskPath ?? tab.cwd,
+      level: record?.level ?? "read",
+      maxTurns: record?.maxTurns ?? 30,
+      maxBudgetUsd: record?.maxBudgetUsd ?? null,
+    }),
+  ) as RunState;
+}
+
+export function useRuns(over: Partial<RunDeps> = {}) {
+  const deps: RunDeps = {
+    start: runStart,
+    send: runSend,
+    stop: runStop,
+    sessions: useTerminalSessions(),
+    records: sharedRunRecords(),
+    applyStatus: applyRunToTab,
+    ...over,
+  };
+  const reader = readerFor("claude");
+
+  function stateOf(_scope: string, tab: TerminalTab): RunState {
+    let st = states.get(tab.id);
+    if (!st) {
+      st = defaultsFor(tab, deps.records.recordForSession(tab.sessionId));
+      states.set(tab.id, st);
+    }
+    return st;
+  }
+
+  function recordOf(tab: TerminalTab): RunRecord | null {
+    return deps.records.recordForSession(tab.sessionId);
+  }
+
+  function feedLine(scope: string, tab: TerminalTab, st: RunState, line: string, replay: boolean): void {
+    const feed = feeds.get(tab.id);
+    if (!feed || line === "") return;
+    const first = feed.first;
+    feed.first = false;
+    const items = reader(line, { first });
+    if (items.length === 0) return;
+    const reading = applyItems(st, items);
+    let rec = recordOf(tab);
+    const start = items.find((i) => i.op === "start");
+    if (start && start.op === "start") {
+      if (rec) {
+        if (start.sessionId && rec.claudeSessionId !== start.sessionId) {
+          deps.records.update(rec.id, { claudeSessionId: start.sessionId });
+        }
+      } else {
+        // A session adopted without a record (another page started it): rebuild one from its first start.
+        st.level = start.permissionMode === "acceptEdits" ? "write" : "read";
+        st.taskPath = tab.cwd;
+        rec = deps.records.add({
+          taskPath: tab.cwd,
+          agent: "claude",
+          title: tab.title.slice(0, 80),
+          level: st.level,
+          maxTurns: st.maxTurns,
+          maxBudgetUsd: st.maxBudgetUsd,
+          startedAt: Date.now(),
+          claudeSessionId: start.sessionId,
+          endedAt: null,
+          outcome: null,
+          turns: null,
+          costUsd: null,
+          dismissed: false,
+        });
+        deps.records.linkSession(tab.sessionId, rec.id);
+      }
+    }
+    const end = items.find((i) => i.op === "end");
+    if (end && end.op === "end" && rec) deps.records.update(rec.id, { turns: end.turns, costUsd: end.costUsd });
+    if (reading !== null) {
+      const message = reading === "end" && st.lastEnd ? st.lastEnd.text.slice(0, END_TEXT_CAP) : undefined;
+      deps.applyStatus(scope, tab.id, reading, message, replay);
+    }
+  }
+
+  function ensureFed(scope: string, tab: TerminalTab): void {
+    if (feeds.has(tab.id)) return;
+    const st = stateOf(scope, tab);
+    const feed = { carry: "", first: true, off: () => {}, offExit: () => {} };
+    feeds.set(tab.id, feed);
+    feed.off = attachTerminal(tab.id, (chunk, replay) => {
+      const text = feed.carry + chunk;
+      const parts = text.split("\n");
+      feed.carry = parts.pop() ?? "";
+      for (const line of parts) feedLine(scope, tab, st, line, replay);
+    });
+    feed.offExit = onTabExit((s, t, code) => {
+      if (t !== tab) return;
+      // A final line the process left without a newline.
+      if (feed.carry !== "") {
+        const rest = feed.carry;
+        feed.carry = "";
+        feedLine(s, tab, st, rest, false);
+      }
+      const outcome = exitOutcome(st, code);
+      if (outcome === "crashed") {
+        st.steps.push({ kind: "notice", id: `notice:${st.seq++}`, code: "crashed", text: "" });
+      }
+      const rec = recordOf(tab);
+      if (rec) deps.records.update(rec.id, { endedAt: Date.now(), outcome });
+    });
+  }
+
+  async function startRun(o: StartRunOptions): Promise<TerminalTab> {
+    const resume = o.resumeOf?.claudeSessionId ?? null;
+    const firstLine = o.prompt.split("\n").find((l) => l.trim() !== "") ?? "";
+    const tab = await deps.sessions.openTab(
+      o.scope,
+      o.taskPath,
+      (id, chunk) => {
+        routeOutput(id, chunk);
+        deps.sessions.notifyOutput(o.scope);
+      },
+      {
+        type: "run",
+        agent: "claude",
+        title: runTitle(firstLine, 40),
+        readOnly: true,
+        spawn: (onChunk, onExit) =>
+          deps.start(
+            {
+              taskPath: o.taskPath,
+              agent: "claude",
+              prompt: o.prompt,
+              level: o.level,
+              maxTurns: o.maxTurns,
+              maxBudgetUsd: o.maxBudgetUsd,
+              resume,
+              onExit,
+            },
+            onChunk,
+          ),
+      },
+    );
+    // `--replay-user-messages` echoes the instruction in the stream: no user step is added here.
+    const rec = deps.records.add({
+      taskPath: o.taskPath,
+      agent: "claude",
+      title: runTitle(o.prompt),
+      level: o.level,
+      maxTurns: o.maxTurns,
+      maxBudgetUsd: o.maxBudgetUsd,
+      startedAt: Date.now(),
+      claudeSessionId: resume,
+      endedAt: null,
+      outcome: null,
+      turns: null,
+      costUsd: null,
+      dismissed: false,
+    });
+    deps.records.linkSession(tab.sessionId, rec.id);
+    ensureFed(o.scope, tab);
+    return tab;
+  }
+
+  async function sendFollowUp(tab: TerminalTab, text: string): Promise<void> {
+    if (!tab.alive || (tab.status !== "yourTurn" && tab.status !== "idle")) {
+      throw new Error("The run is not waiting for a message.");
+    }
+    // The stream echoes the message back (`--replay-user-messages`): no user step is added here.
+    await deps.send(tab.sessionId, text);
+  }
+
+  async function stopRun(tab: TerminalTab): Promise<void> {
+    const st = states.get(tab.id);
+    if (st) st.stopRequested = true;
+    await deps.stop(tab.sessionId);
+  }
+
+  return { stateOf, ensureFed, startRun, sendFollowUp, stopRun, records: deps.records };
+}

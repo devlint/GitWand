@@ -872,6 +872,8 @@ export const DOMAINS = {
       "workspace/runReaders/__fixtures__/claude/*.jsonl",
       "workspace/runReaders/*.ts",
       "workspace/runState.ts",
+      "workspace/runRecords.ts",
+      "workspace/useRuns.ts",
       "workspace/useNewTaskSource.ts",
       "workspace/useSidebarWidth.ts",
       "workspace/useWaitingClock.ts",
