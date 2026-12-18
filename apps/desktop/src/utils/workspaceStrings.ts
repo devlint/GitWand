@@ -136,7 +136,9 @@ export function tabStatusText(tab: Pick<TerminalTab, "status" | "statusSource" |
           ? tw("status.fromTitle")
           : tab.statusSource === "process"
             ? tw("status.fromProcess")
-            : "";
+            : tab.statusSource === "run"
+              ? tw("status.fromRun")
+              : "";
   const time = tab.statusSince
     ? tw("status.since", new Date(tab.statusSince).toLocaleTimeString(locale.value, { hour: "2-digit", minute: "2-digit" }))
     : "";

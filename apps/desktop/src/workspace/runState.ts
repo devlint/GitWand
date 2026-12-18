@@ -33,6 +33,8 @@ export type RunStep =
       kind: "end";
       id: string;
       outcome: RunOutcome;
+      /** The agent's own word for how it ended (`success`, `error_max_turns`…). */
+      subtype: string;
       text: string;
       turns: number | null;
       durationMs: number | null;
@@ -191,6 +193,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
           kind: "end",
           id: `end:${state.seq++}`,
           outcome: item.outcome,
+          subtype: item.subtype,
           text: item.text,
           turns: item.turns,
           durationMs: item.durationMs,
