@@ -6,6 +6,12 @@ description: Technical articles on Git workflows, AI-powered conflict resolution
 # Blog
 
 <div class="blog-list">
+  <a href="/blog/merge-tools-compared" class="blog-card">
+    <div class="blog-meta">December 15, 2026 · 13 min read</div>
+    <h2 class="blog-title">Merge tools compared: Meld, KDiff3, Beyond Compare, P4Merge, VS Code, JetBrains and GitWand</h2>
+    <p class="blog-excerpt">Seven tools for the moment Git says CONFLICT, compared on four questions: do you see the base, <strong>what does it resolve beyond what Git already merged</strong>, platforms and price (Beyond Compare's three-way merge is Pro only), and the exact <code>git mergetool</code> setup, from KDiff3's <code>--auto</code> to VS Code's built-in backend since Git 2.47. For each tool, what it does better than GitWand, and a tested answer to whether GitWand can be your mergetool: <strong>the desktop app cannot, the CLI only with <code>--ci</code> and <code>trustExitCode</code></strong>.</p>
+    <span class="blog-read">Read article →</span>
+  </a>
   <a href="/blog/git-on-windows-line-endings" class="blog-card">
     <div class="blog-meta">December 10, 2026 · 10 min read</div>
     <h2 class="blog-title">Git on Windows: choosing a client, and the conflicts Windows itself causes</h2>
