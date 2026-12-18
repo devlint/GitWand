@@ -25,7 +25,7 @@ Use cases, in the order they pay off:
 1. **Hand off a task and get on with something else.** "Do this in this task's worktree, tell me when it is done." No tab to watch; the task row shows the run's state, the activity feed and a notification say when it ends, and the result is reviewed in Files and Integration as today.
 2. **A readable record instead of a scrollback.** A run is a list of steps (message, file change, command, denial) that can be read after the fact, linked to the files it touched.
 3. **Several attempts at once** (v4.2, "compare two attempts at the same task side by side"): the same instruction to two agents, or in two worktrees, then compare the diffs.
-4. **Automations later**: a CI failure on a task's PR starts a run that proposes a fix, waiting for review.
+4. **Actions and Bots** (asked by the maintainer the same day, see "Actions and Bots" below): a saved instruction launched in one click, then the same instruction started by an event, such as a CI failure on a task's PR that starts a run proposing a fix, waiting for review.
 
 ## What already exists (and is not this)
 
@@ -160,7 +160,7 @@ OpenCode is the one CLI whose permissions a host can answer over a documented AP
 - Replacing the terminal tabs. An interactive session stays the way to work *with* an agent; a run is the way to hand work *off*.
 - The one-shot AI providers are not touched.
 - No run outside a task worktree, and no run on the main checkout.
-- No automation trigger in the first slices: no CI-failure run, no schedule.
+- No automation trigger before the Bots slice: no CI-failure run, no schedule.
 - No "Allow and don't ask again", for the same reason as the permission cards today.
 - Not every CLI at once: the first slice runs Claude Code only.
 
@@ -246,7 +246,82 @@ OpenCode is the one CLI whose permissions a host can answer over a documented AP
    - stop and follow-up.
 3. **Codex**: `exec --json` at a fixed level (the run's level maps to `--sandbox workspace-write` or `read-only`). `app-server` with real approvals stays out until question 4 is decided.
 4. **Vibe and OpenCode**: their readers, and OpenCode's permission API.
-5. **Several attempts** (v4.2): one instruction, two agents or two worktrees, side by side.
+5. **Actions** (manual): saved instructions, personal and repository-shared, launched on a task (see below).
+6. **Bots** (triggered): an Action started by an event, once Actions have proven themselves (see below).
+7. **Several attempts** (v4.2): one instruction, two agents or two worktrees, side by side.
+
+## Actions and Bots (slices 5 and 6, asked 2026-12-18)
+
+Both are built on runs; neither adds a new way to execute an agent.
+
+### Actions: a saved instruction, launched in one click
+
+An **Action** is a run's launch form saved under a name:
+
+- the instruction;
+- the agent;
+- the permission level;
+- the limits.
+
+It is launched on a task. Examples:
+
+- "Write tests for what changed";
+- "Fix the failing CI";
+- "Review the diff and propose fixes";
+- "Update the CHANGELOG and the docs";
+- "Address the PR's review comments".
+
+- **Variables GitWand fills in** at launch: `{branch}`, `{target}`, `{diff}` (the task's changes against its target), `{failingChecks}` (the failing checks and their logs), `{prComments}` (unresolved review comments), `{taskName}`. GitWand already reads each of these: task changes, PR detail, checks.
+  - A variable with nothing to fill (no PR, no failing check) refuses the launch with a sentence rather than sending an empty section.
+  - Content is capped, as the one-shot AI prompts are.
+- **Two sources.**
+  - **Personal** Actions, in the app's settings.
+  - **Repository** Actions, in committed files (`.gitwand/actions/<name>.md`: front matter for agent, level and limits; the body is the instruction), so a team shares them.
+  - On a name clash the repository's Action wins, and both are listed.
+- **Where they are launched**:
+  - the Session launcher ("Run an Action…");
+  - the task's menu;
+  - next to what they act on: "Fix the CI" beside a failing check in the PR pane, "Address comments" beside the review comments.
+- **The form opens pre-filled** and can be edited before starting. "Start without asking" is an Action option, off by default.
+
+### Bots: an Action started by an event
+
+A **Bot** pairs an Action with a trigger. The events are ones GitWand already sees:
+
+| Trigger | Source today | Typical Action |
+|---|---|---|
+| A task's PR has a failing check | the activity feed's CI polling | Fix the failing CI |
+| A review comment arrives on a task's PR | the PR pane / feed | Address the review comments |
+| An update from the target leaves conflicts | Integration's update step | Resolve the remaining conflicts: GitWand's engine first; the agent only gets what the engine left |
+| A task is created | task creation | Set up the worktree (install, first build) |
+| A time window (optional, last) | a new scheduler | "Each morning, update the dependencies in a dedicated task" |
+
+The existing custom automations (`useCustomAutomations`: a shell command when a given file is in conflict) are an early form of this. They move under Bots as a trigger plus a shell step, or stay as they are. That is decided in the Bots slice's own spec.
+
+### Rules for both
+
+- **Nothing irreversible without a click.**
+  - A run started by an Action or a Bot works in the task's worktree only.
+  - It never pushes, merges, publishes a comment, or closes anything.
+  - Its result waits in Files and Integration, with an activity feed entry saying which Bot started it and why.
+- **Bots are opt-in per repository**, off by default, with limits:
+  - runs per Bot per day (default 3);
+  - one Bot run at a time per task;
+  - no Bot run while a person's agent session is live in the task;
+  - the run's own turn limit.
+  - A Bot that hits its daily limit says so in the feed and stops for the day.
+- **No loops.** A Bot never triggers on an event its own run caused. For example, the CI failing again on the fix it proposed counts against its daily limit, not as a fresh trigger without end.
+- **Repository Actions and Bots are untrusted until trusted.** An instruction committed by someone else runs an agent with the user's permissions: a cloned repository must not be able to do that silently.
+  - Same rule as worktree hooks (`useWorktreeHookTrust`): GitWand asks once per repository, showing the files.
+  - It asks again whenever a file's content changes (keyed by content hash).
+  - Until trusted, they are listed but cannot start.
+- **A local app has local limits.** A Bot reacts only while GitWand is open: events that happen while it is closed are seen at the next poll and are not replayed one by one. Reacting while the app is closed needs a daemon, or server-side GitHub Actions; that is a separate decision, not part of these slices.
+
+### Open points for their own specs
+
+- The exact file format of `.gitwand/actions/` and whether Bots live in the same files (a `on:` key) or apart.
+- Whether a repository Action may set a writing level, or whether the level is always the user's choice at launch.
+- The scheduler for time-window Bots (only while the app is open, or never without a daemon).
 
 ## Decisions (2026-12-18)
 
