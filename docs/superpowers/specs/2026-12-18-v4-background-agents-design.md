@@ -1,6 +1,6 @@
 # v4 workspace: background agents (headless runs)
 
-Date: 2026-12-18. Status: design; the maintainer's decisions of 2026-12-18 are recorded under "Decisions". Asked by the maintainer the same day ("could the AI CLIs work headless?").
+Date: 2026-12-18. Status: design; the maintainer's decisions of 2026-12-18 are recorded under "Decisions", and the slice 1 spike's results under "Spike results". Asked by the maintainer the same day ("could the AI CLIs work headless?").
 
 ## Intent
 
@@ -258,6 +258,40 @@ OpenCode is the one CLI whose permissions a host can answer over a documented AP
    - measure the start cost of the same run with the full configuration, with `--setting-sources project,local`, and with `--strict-mcp-config` added;
    - keep the user's full configuration unless a lighter one saves at least half the start tokens **and** still loads the project's CLAUDE.md, its skills and GitWand's hooks;
    - the choice and its numbers are written in this spec before slice 2.
+
+## Spike results (2026-12-18, Claude Code 2.1.352, slice 1)
+
+All checks ran `claude -p --output-format stream-json --verbose` with a `--settings` file that carries the hooks, the way GitWand's terminal sessions pass theirs.
+
+**A. The permission hook works in `-p`.** A local server stood in for GitWand's hook endpoint: it held each `PermissionRequest` for 3 s and then answered with GitWand's `decision_json`.
+
+- Claude waited for the answer.
+- `{"behavior":"allow"}` let the `Write` through.
+- `{"behavior":"deny","message":…}` blocked it. The stream then carried `system/permission_denied` with `decision_reason` set to the message, the `tool_result` carried the message, the final `result` listed it in `permission_denials`, and the agent quoted the reason.
+- Nothing comes on the stream while a request is held. The run's **blocked** state must come from the hook pipeline, which already sets it for terminal sessions, not from the stream.
+- No `--permission-prompt-tool` and no `--permission-prompts` flag were needed: the default `host` falls through to the hook.
+
+**B. Follow-ups go to the living process.** With `--input-format stream-json`, a second user message written to stdin as `{"type":"user","message":{"role":"user","content":"…"}}` after the first `result`:
+
+- continued the same session (same `session_id`, a fresh `system/init`, a `result` per turn);
+- took 5.6 s;
+- added about $0.03 to the session's cumulative `total_cost_usd` (0.425 → 0.452), against about $0.34–0.43 for a cold start.
+
+Closing stdin ends the process with code 0. Decision: **a run keeps its process alive while its tab is open and takes follow-ups on stdin**; `--resume` is only for a run whose process is gone (app restart, crash).
+
+**"No decision" is a refusal.** A hook that answers with an empty body (what GitWand sends on a timeout, an error or a reload) ended as `permission_denied`, the file was not written, and the agent said permission was not granted. This is safe as it stands.
+
+**C. Which configuration a run loads: the user's full configuration** (rule in Decisions §5). Same prompt, in the GitWand worktree; the answer was right in each case, and the flag-settings hook ran in each case.
+
+| Configuration | Start tokens (input + cache write + cache read) | Tools | MCP servers | Skills | Plugins |
+|---|---|---|---|---|---|
+| Full | 68,348 | 296 | 53 | 118 | 31 |
+| `--setting-sources project,local` | 53,462 (−22 %) | 233 | 32 | 25 | 8 |
+| the above + `--strict-mcp-config` | 42,440 (−38 %) | 26 | 0 | 25 | 8 |
+
+The lightest form saves 38 %, under the 50 % the rule asked for, and it drops the user's MCP servers and plugins, which a run may need. The floor of about 42k tokens is Claude Code's own system prompt plus the project's CLAUDE.md and skills. The dollar figures of these runs are not comparable: they depend on what the prompt cache already held. Revisit only if real runs show the start cost hurting.
+
+**Fixtures need trimming.** A captured `system/init` lists the user's own plugins, skills, agents and MCP servers by name. The fixtures for the readers' tests are recorded in slice 2 through a trimming step: lists cut to placeholders, paths replaced by `/repo`, ids replaced by fixed ones. Raw captures are never committed.
 
 ## Questions for the maintainer (as first asked)
 
