@@ -333,11 +333,12 @@ const BUDGETS = {
   //   2026-12-16 (v4 Session pull / push, tasks 1–4) 5371 KB — branch freshness (branchFreshness.ts, useRepoFetchPoller.ts, useBranchFreshness.ts), Session's status bar chips, Pull / Push and their line, the freshness strings in the 5 workspace dictionaries; all lazy (WorkspaceBody chunk and the locale chunks), nothing of it in main; main JS 1 049 647 B (+18 B against the v4 base 184a4397, from re-mangled export names, not from these files; the +281 B over the slice 7b note above predates this branch), still 1 025 KB; main CSS 138 017 B unchanged.
   //   2026-12-16 (v4 Session pull / push, final-review fixes) 5372 KB — the fetch names the task's upstream and target remotes, ticks held during a pull or push, no branch while detached or mid-operation, the reworded rebase sentence and the no-branch reason in the 5 workspace dictionaries; all lazy, main JS 1 049 647 B unchanged, main CSS 138 017 B unchanged.
   //   2026-12-18 (Vibe agent, GitWand 4 rollout telemetry and header "V4 beta") 5381 KB — the Vibe mark and entries, the header button and its strings in the 5 main locales and the workspace dictionaries, headerInterfaceSwitch.ts and uiTelemetry.ts (lazy); main JS 1 051 477 B (+1 830 B), main CSS 138 659 B (+642 B, the button's style).
+  //   2026-12-18 (workspace polish: foldable repositories, Files sidebar, toolbar) 5386 KB — useCollapsedRepos.ts, the folding head and its strings in the 5 workspace dictionaries, the commit panel's icon actions; main chunk unchanged.
   //
-  // Kept at 5381. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5386. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_381,
+  total_max_kb: 5_386,
 };
 
 if (!safeStatDir(DIST)) {

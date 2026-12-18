@@ -2400,6 +2400,8 @@ async function backToClassic() {
   display: grid;
   /* Sidebar, gap (the resizer), centre, tool rail. */
   grid-template-columns: var(--ws-sidebar-width) var(--ws-gap) minmax(0, 1fr) auto;
+  /* One row the height of the window: a tall column scrolls inside it rather than stretching it. */
+  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
   padding: var(--ws-gap);
   overflow: hidden;
@@ -2407,6 +2409,7 @@ async function backToClassic() {
   color: var(--color-text);
 }
 .ws-body__sidebar {
+  min-height: 0;
   background: transparent;
 }
 /* Sidebar, gap, centre, gap (pane resizer), Git Tree pane, tool rail. */

@@ -10,6 +10,7 @@ import { computed } from "vue";
 import { repoAvatarHue, repoInitials } from "./repoAvatar";
 import { tw, twCount, twJoin } from "../utils/workspaceStrings";
 import { orderWaitingFirst, type SessionSummary } from "./taskSummary";
+import { useCollapsedRepos } from "./useCollapsedRepos";
 import type { TaskStat } from "./taskStats";
 import type { ArchivedTask, Task, TaskGroup } from "./useTasks";
 
@@ -87,6 +88,20 @@ const newTaskTip = computed(() =>
   newTaskRepoName.value ? tw("newTaskIn", newTaskRepoName.value) : tw("sidebar.newTask"),
 );
 
+const { collapsed, toggle: toggleCollapsed } = useCollapsedRepos();
+
+/** Tasks of a group waiting on the user (blocked or their turn): a folded group still says so. */
+function waitingCount(group: TaskGroup): number {
+  return group.tasks.filter((t) => {
+    const status = props.summaries[t.path]?.status;
+    return status === "blocked" || status === "yourTurn";
+  }).length;
+}
+
+function groupId(index: number): string {
+  return `ws-group-tasks-${index}`;
+}
+
 function ordered(tasks: TaskGroup["tasks"]) {
   return orderWaitingFirst(tasks, props.summaries, props.waitingFirst);
 }
@@ -131,14 +146,40 @@ function ordered(tasks: TaskGroup["tasks"]) {
       <slot />
     </div>
     <div class="ws-sidebar__groups">
-      <section v-for="group in groups" :key="group.repoPath" class="ws-group" :data-repo="group.repoPath">
+      <section
+        v-for="(group, gi) in groups"
+        :key="group.repoPath"
+        class="ws-group"
+        :class="{ 'ws-group--collapsed': collapsed.has(group.repoPath) }"
+        :data-repo="group.repoPath"
+      >
         <header class="ws-group__head">
-          <span
-            class="ws-group__avatar"
-            :style="{ background: repoAvatarHue(group.name) }"
-            aria-hidden="true"
-          >{{ repoInitials(group.name) }}</span>
-          <span class="ws-group__name">{{ group.name }}</span>
+          <button
+            type="button"
+            class="ws-group__toggle"
+            :aria-expanded="!collapsed.has(group.repoPath)"
+            :aria-controls="groupId(gi)"
+            v-tooltip="tw(collapsed.has(group.repoPath) ? 'sidebar.expandRepo' : 'sidebar.collapseRepo', group.name)"
+            @click="toggleCollapsed(group.repoPath)"
+          >
+            <svg class="ws-group__chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+            <span
+              class="ws-group__avatar"
+              :style="{ background: repoAvatarHue(group.name) }"
+              aria-hidden="true"
+            >{{ repoInitials(group.name) }}</span>
+            <span class="ws-group__name">{{ group.name }}</span>
+            <template v-if="collapsed.has(group.repoPath) && !loading.includes(group.repoPath)">
+              <span
+                v-if="waitingCount(group) > 0"
+                class="ws-group__waiting"
+                :aria-label="twCount(waitingCount(group), 'sidebar.waitingOne', 'sidebar.waitingOther')"
+              >{{ waitingCount(group) }}</span>
+              <span class="ws-group__count" :aria-label="twCount(group.tasks.length, 'sidebar.taskCountOne', 'sidebar.taskCountOther')">{{ group.tasks.length }}</span>
+            </template>
+          </button>
           <button
             type="button"
             class="btn btn--icon ws-group__action"
@@ -160,8 +201,9 @@ function ordered(tasks: TaskGroup["tasks"]) {
             </svg>
           </button>
         </header>
-        <p v-if="loading.includes(group.repoPath)" class="ws-group__loading">{{ tw("loadingTasks") }}</p>
-        <ul v-else class="ws-group__tasks">
+        <template v-if="!collapsed.has(group.repoPath)">
+        <p v-if="loading.includes(group.repoPath)" :id="groupId(gi)" class="ws-group__loading">{{ tw("loadingTasks") }}</p>
+        <ul v-else :id="groupId(gi)" class="ws-group__tasks">
           <li v-for="task in ordered(group.tasks)" :key="group.repoPath + '\n' + task.path">
             <TaskRow
               :task="task"
@@ -186,6 +228,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
           @restore="(a) => emit('restore', group, a)"
           @forget="(a) => emit('forget', group, a)"
         />
+        </template>
       </section>
     </div>
 
@@ -336,6 +379,58 @@ function ordered(tasks: TaskGroup["tasks"]) {
   gap: var(--space-2);
   padding: 0 var(--space-1) var(--space-2) var(--space-2);
 }
+/* The avatar and name fold the group: a chevron says which way. */
+.ws-group__toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 0 calc(-1 * var(--space-1));
+  padding: 3px var(--space-1);
+  border: 0;
+  border-radius: var(--ws-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-base);
+}
+.ws-group__toggle:hover {
+  background: var(--ws-hover);
+}
+.ws-group__toggle:focus-visible {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 1px;
+}
+.ws-group__chevron {
+  flex: none;
+  color: var(--ws-text-muted);
+  transition: transform var(--transition-base);
+}
+.ws-group--collapsed .ws-group__chevron {
+  transform: rotate(-90deg);
+}
+.ws-group__count,
+.ws-group__waiting {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+.ws-group__count {
+  background: var(--ws-tile);
+  color: var(--ws-text-muted);
+}
+.ws-group__waiting {
+  background: var(--ws-waiting-counter-bg);
+  color: var(--ws-waiting-counter-text);
+}
 .ws-group__avatar {
   flex: none;
   width: 22px;
@@ -364,6 +459,9 @@ function ordered(tasks: TaskGroup["tasks"]) {
   height: 22px;
   border-radius: var(--ws-radius-sm);
   color: var(--ws-text-muted);
+}
+.ws-group--collapsed .ws-group__head {
+  padding-bottom: 0;
 }
 .ws-group__loading {
   margin: 0;

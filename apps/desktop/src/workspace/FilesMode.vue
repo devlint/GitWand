@@ -357,6 +357,7 @@ defineExpose({
         ref="editor"
         class="fm__area"
         :toolbar-target="headEl"
+        hide-idle-actions
         :store-key="taskPath"
         :cwd="taskPath"
         :status-of="statusOf"
@@ -427,7 +428,8 @@ defineExpose({
 }
 .fm__seg-btn[aria-checked="true"] .fm__seg-count { color: var(--ws-text); }
 .fm__commit { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--ws-inset-border); }
-.fm__commit--open { flex: 0 1 50%; }
+/* Open, it is as tall as its content up to 60 % of the column: nothing to commit leaves no empty half. */
+.fm__commit--open { flex: 0 1 auto; max-height: 60%; }
 .fm__commit > * { flex: 1; min-height: 0; }
 .fm__tree { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .fm__tree-pane { flex: 1; min-height: 0; border-right: 0; }

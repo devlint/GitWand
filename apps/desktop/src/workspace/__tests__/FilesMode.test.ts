@@ -209,6 +209,7 @@ async function mountMode(shown = true, watcher: FakeWatcher | null = fakeWatcher
     return answer;
   });
   app.provide("askConfirmBusy", () => confirmBusy);
+  app.directive("tooltip", {});
   app.mount(host);
   await settle();
   return watcher!;
@@ -379,13 +380,13 @@ describe("FilesMode", () => {
     await openFromList("gone.ts");
     // It opens on its diff since start.
     expect(diffPaths()).toEqual([`gone.ts@since-${BASE}`]);
-    expect(editButton().disabled).toBe(true);
-    // The File side shows the deleted placeholder, and Edit stays off.
+    expect(editButton()).toBeUndefined();
+    // The File side shows the deleted placeholder, and no Edit.
     radio(en.filesView.viewFile).click();
     await settle();
     expect(host.textContent).toContain(en.filesView.preview.gone);
     expect(host.textContent).not.toContain(en.files.binaryPlaceholder);
-    expect(editButton().disabled).toBe(true);
+    expect(editButton()).toBeUndefined();
   });
 
   it("deleted_file_committed_only_also_opens_on_diff", async () => {
@@ -394,7 +395,7 @@ describe("FilesMode", () => {
     await mountMode();
     await openFromList("gone.ts");
     expect(diffPaths()).toEqual([`gone.ts@since-${BASE}`]);
-    expect(editButton().disabled).toBe(true);
+    expect(editButton()).toBeUndefined();
   });
 
   it("staged_only_file_uncommitted_side_is_index", async () => {
@@ -548,9 +549,9 @@ describe("FilesMode", () => {
     // Undo stays available: it is the way back to a clean tab, and cannot save.
     const undo = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarUndo)!;
     expect(undo.disabled).toBe(false);
-    expect(editButton().disabled).toBe(true);
-    const save = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarSave)!;
-    expect(save.disabled).toBe(true);
+    expect(editButton()).toBeUndefined();
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")].find((b) => b.title === en.files.toolbarSave);
+    expect(save).toBeUndefined();
     host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
     await settle();
     expect(writeFile).not.toHaveBeenCalled();
@@ -599,8 +600,8 @@ describe("FilesMode", () => {
     await editorRef!.$nextTick();
     hostProps.watcher!.emit("index");
     await afterDebounce();
-    // Unlocked before, read-only now: the button reads Edit, disabled.
-    expect(editButton().disabled).toBe(true);
+    // Unlocked before, read-only now: no Edit (nor Lock) to offer.
+    expect(editButton()).toBeUndefined();
     host.querySelector<HTMLElement>(".fm")!.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, ctrlKey: true, bubbles: true }));
     await settle();
     expect(writeFile).not.toHaveBeenCalled();
@@ -1253,16 +1254,16 @@ describe("FilesMode", () => {
     expect(host.querySelector(".fe__empty")?.textContent?.trim()).toBe(en.files.emptyHint);
   });
 
-  it("edit_is_disabled_with_no_file_open_and_enabled_with_one", async () => {
+  it("edit_is_hidden_with_no_file_open_and_enabled_with_one", async () => {
     await mountMode();
-    expect(editButton().disabled).toBe(true);
+    expect(editButton()).toBeUndefined();
     await openFromList("a.ts");
     radio(en.filesView.viewFile).click();
     await settle();
     expect(editButton().disabled).toBe(false);
   });
 
-  it("closing_the_last_tab_unlocked_shows_edit_not_lock_and_disables_undo", async () => {
+  it("closing_the_last_tab_unlocked_hides_the_edit_actions_and_reopens_locked", async () => {
     await mountMode();
     await openFromList("a.ts");
     radio(en.filesView.viewFile).click();
@@ -1273,16 +1274,16 @@ describe("FilesMode", () => {
     expect(editorRef!.closeActiveTab()).toBe(true);
     await settle();
     const buttons = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")];
-    expect(editButton()?.disabled).toBe(true);
-    expect(buttons.find((b) => b.title === en.files.toolbarUndo)!.disabled).toBe(true);
-    // The next file opens locked, as the disabled Edit said.
+    expect(editButton()).toBeUndefined();
+    expect(buttons.find((b) => b.title === en.files.toolbarUndo)).toBeUndefined();
+    // The next file opens locked.
     await openFromList("a.ts");
     radio(en.filesView.viewFile).click();
     await settle();
     expect(editButton()?.disabled).toBe(false);
     expect(host.querySelector(".cm-content")?.getAttribute("contenteditable")).toBe("false");
     const after = [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar button")];
-    expect(after.find((b) => b.title === en.files.toolbarUndo)!.disabled, "locked: no undo").toBe(true);
+    expect(after.find((b) => b.title === en.files.toolbarUndo), "locked: no undo").toBeUndefined();
   });
 
   it("the_changes_segment_counts_the_changed_files_once_read", async () => {
@@ -1438,7 +1439,25 @@ describe("look", () => {
     const head = host.querySelector(".fm__head")!;
     expect(head.querySelector(".fm__path")).toBeNull();
     expect(head.querySelector(".fea__toolbar")).toBeTruthy();
-    expect(editButton().disabled).toBe(true);
+    expect(head.querySelectorAll(".fea__toolbar button")).toHaveLength(0);
+  });
+
+  it("the_toolbar_shows_only_the_actions_that_can_act", async () => {
+    await mountMode();
+    await openFromList("a.ts");
+    const titles = () => [...host.querySelectorAll<HTMLButtonElement>(".fea__toolbar .fe__action-btn")].map((b) => b.title);
+    // In Diff: none of the edit actions.
+    if (radio(en.filesView.viewDiff).getAttribute("aria-checked") === "true") {
+      expect(titles()).toEqual([]);
+    }
+    radio(en.filesView.viewFile).click();
+    await settle();
+    // Locked: Edit and Blame.
+    expect(titles()).toEqual([en.files.toolbarEdit, en.files.toolbarBlame]);
+    editButton().click();
+    await settle();
+    // Unlocked: Lock, Save, Undo, Blame.
+    expect(titles()).toEqual([en.files.toolbarLock, en.files.toolbarSave, en.files.toolbarUndo, en.files.toolbarBlame]);
   });
 
   it("each_task_toolbar_stays_in_its_own_header", async () => {

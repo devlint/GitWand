@@ -125,6 +125,9 @@ async function mount(entries: RepoFileEntry[], agentWorking = false, agentSend: 
     return answers.length ? answers.shift()! : true;
   });
   if (agentSend) app.provide(AGENT_SEND_KEY, agentSend);
+  // The tooltip's text, readable as `data-tip`.
+  const tip = (el: HTMLElement, b: { value: unknown }) => void (el.dataset.tip = String(b.value));
+  app.directive("tooltip", { mounted: tip, updated: tip });
   app.mount(host);
   await settle();
 }
@@ -734,13 +737,22 @@ describe("TaskCommitPanel look", () => {
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
   });
 
-  it("Discard all is a plain danger, Stage all a link", async () => {
+  it("the section actions are icons that say what they do", async () => {
     await mount([e("a.ts", "staged"), e("b.ts", "unstaged")]);
-    expect([...btn("discard-all")!.classList]).toEqual(
-      expect.arrayContaining(["btn", "ws-btn--danger", "ws-btn--plain", "ws-btn--sm"]),
-    );
-    expect([...btn("stage-all")!.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--link", "ws-btn--sm"]));
-    expect([...btn("unstage-all")!.classList]).toEqual(expect.arrayContaining(["btn", "ws-btn--link", "ws-btn--sm"]));
+    const cases = [
+      ["stage-all", "filesCommitStageAll", "tcp__tool--accent"],
+      ["unstage-all", "filesCommitUnstageAll", null],
+      ["discard-all", "filesCommitDiscardAll", "tcp__tool--danger"],
+    ] as const;
+    for (const [action, key, modifier] of cases) {
+      const b = host.querySelector<HTMLButtonElement>(`.tcp__section-actions [data-action="${action}"]`)!;
+      expect(b, action).not.toBeNull();
+      expect(b.getAttribute("aria-label")).toBe(tw(key));
+      expect(b.dataset.tip).toBe(tw(key));
+      expect(b.textContent!.trim()).toBe("");
+      expect(b.querySelector("svg")).not.toBeNull();
+      if (modifier) expect(b.classList.contains(modifier), action).toBe(true);
+    }
   });
 
   it("the label counts the staged files", async () => {
@@ -787,15 +799,11 @@ describe("TaskCommitPanel look", () => {
       expect(has(".tcp__summary", "1px solid var(--ws-field-border)")).toBe(true);
       expect(has(".tcp__summary", "var(--ws-radius-btn)")).toBe(true);
     });
-    it("the section heads fit the default list width: no wrapped title, no sideways scroll", () => {
+    it("the section heads fit the default list width: one line, no sideways scroll", () => {
       expect(has(".tcp__section-title", "white-space: nowrap")).toBe(true);
-      expect(has(".tcp__section-head", "flex-wrap: wrap")).toBe(true);
-      expect(has(".tcp__section-head", "gap: 2px var(--space-1)")).toBe(true);
-      // The text actions (link and plain levels) drop the small size's 10 px sides.
-      for (const sel of [".tcp__section-head .btn.ws-btn--link", ".tcp__section-head .btn.ws-btn--plain"]) {
-        expect(has(sel, "padding-inline: 0"), sel).toBe(true);
-      }
-      expect(has('.tcp__section-head [data-action="discard-all"]', "margin-left: auto")).toBe(true);
+      expect(has(".tcp__section-title", "text-overflow: ellipsis")).toBe(true);
+      expect(has(".tcp__section-head", "flex-wrap")).toBe(false);
+      expect(has(".tcp__section-actions", "flex: none")).toBe(true);
       expect(has(".tcp__lists", "overflow-x: hidden")).toBe(true);
       expect(has(".tcp__name", "text-overflow: ellipsis")).toBe(true);
       expect(has(".tcp__folder", "text-overflow: ellipsis")).toBe(true);

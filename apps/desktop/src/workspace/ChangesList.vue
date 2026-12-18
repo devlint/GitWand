@@ -209,10 +209,11 @@ function onDblClick(i: number) {
           <span v-if="file.conflicted" class="cl__conflict" :title="tw('filesModeConflictMark')">!</span>
           <span v-if="file.uncommitted" class="cl__dot" :title="tw('filesModeUncommittedMark')" aria-hidden="true" />
           <span v-if="file.binary" class="cl__bin">{{ tw("filesModeBinary") }}</span>
-          <template v-else>
-            <span class="cl__add">+{{ file.additions }}</span>
-            <span class="cl__del">−{{ file.deletions }}</span>
-          </template>
+          <!-- A zero side is noise ("+64 −0"): only the sides that changed. -->
+          <span v-else class="cl__stat">
+            <span v-if="file.additions > 0" class="cl__add">+{{ file.additions }}</span>
+            <span v-if="file.deletions > 0" class="cl__del">−{{ file.deletions }}</span>
+          </span>
           <span class="cl__sr">
             {{ tw(STATUS_TITLES[file.status]) }}<template v-if="file.uncommitted">, {{ tw("filesModeUncommittedMark") }}</template><template v-if="file.conflicted">, {{ tw("filesModeConflictMark") }}</template>
           </span>
@@ -240,7 +241,7 @@ function onDblClick(i: number) {
 .cl__sizer { position: relative; width: 100%; }
 .cl__row {
   position: absolute; top: 0; left: 6px; width: calc(100% - 12px); height: 30px; box-sizing: border-box;
-  display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px;
+  display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 8px;
   white-space: nowrap; cursor: default; color: var(--ws-text-secondary);
 }
 .cl__row:hover { background: var(--ws-hover); }
@@ -259,9 +260,11 @@ function onDblClick(i: number) {
 .cl__status--a { background: var(--ws-badge-a-bg); color: var(--ws-badge-a-text); }
 .cl__status--d { background: var(--ws-badge-d-bg); color: var(--ws-badge-d-text); }
 .cl__status--r { background: var(--ws-badge-r-bg); color: var(--ws-badge-r-text); }
-.cl__name { font-family: var(--font-mono); color: inherit; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 60%; }
+.cl__name { font-family: var(--font-mono); color: inherit; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 3ch; }
 .cl__name--deleted { text-decoration: line-through; }
-.cl__dir, .cl__old { color: var(--ws-text-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* The folder gives way first: the name keeps its room until the folder is gone. */
+.cl__dir, .cl__old { flex: 0 1000 auto; color: var(--ws-text-muted); font-size: var(--font-size-xs); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cl__stat { display: inline-flex; gap: 6px; flex: none; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
 .cl__spacer { flex: 1; }
 .cl__add { color: var(--ws-add); font-family: var(--font-mono); }
 .cl__del { color: var(--ws-del); font-family: var(--font-mono); }

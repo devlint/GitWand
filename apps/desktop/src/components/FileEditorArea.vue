@@ -70,6 +70,8 @@ const props = defineProps<{
   };
   /** The empty state's text when the host has no tree to point at; the classic hint otherwise. */
   emptyHint?: string;
+  /** Files mode: leave out the edit actions that cannot act in the current view, rather than disabling them. */
+  hideIdleActions?: boolean;
   /** Where to render the toolbar (the host's header); inline at the top when absent. */
   toolbarTarget?: HTMLElement | null;
 }>();
@@ -494,6 +496,34 @@ const showDiff = computed(
       activeTaskChange.value,
     ) === "diff",
 );
+
+/**
+ * Which edit actions the toolbar shows. In the classic window every button
+ * stays, disabled when it does nothing. In Files mode (`hideIdleActions`),
+ * a button that cannot act in the current view is left out instead: with no
+ * file or in Diff, none of them; Save and Undo only while unlocked (Save also
+ * for a buffer still dirty after a lock, never for a deleted file); nothing for
+ * a binary file but Edit; no Edit for a deleted file.
+ */
+const toolbarHosted = computed(() => props.hideIdleActions === true);
+const editActionsShown = computed(
+  () => !toolbarHosted.value || (activeTab.value !== null && !showDiff.value),
+);
+const showEditBtn = computed(() => !toolbarHosted.value || (editActionsShown.value && !activeDeleted.value));
+const showSaveBtn = computed(
+  () =>
+    !toolbarHosted.value ||
+    (editActionsShown.value &&
+      !activeTab.value!.binary &&
+      !activeDeleted.value &&
+      (editable.value || explorer.isDirty(activeTab.value!))),
+);
+// Unlocked, not `editable`: Undo is how a buffer typed into before the file was
+// deleted gets back to clean, and it cannot save.
+const showUndoBtn = computed(
+  () => !toolbarHosted.value || (editActionsShown.value && !editLocked.value && !activeTab.value!.binary),
+);
+const showBlameBtn = computed(() => !toolbarHosted.value || (editActionsShown.value && !activeTab.value!.binary));
 const diffBlocked = computed(
   () => activeTab.value !== null && !canShowDiff(activeStatus.value, explorer.isDirty(activeTab.value), activeTaskChange.value),
 );
@@ -854,6 +884,7 @@ defineExpose({
     <Teleport :to="toolbarTarget ?? null" :disabled="!toolbarTarget">
       <div class="fea__toolbar" :class="{ 'fea__toolbar--hosted': toolbarTarget }">
         <button
+          v-if="showEditBtn"
           class="fe__action-btn"
           :class="{ 'fe__action-btn--active': editable }"
           :disabled="!activeTab || showDiff || editorPending || activeDeleted"
@@ -871,6 +902,7 @@ defineExpose({
           <span>{{ editable ? t("files.toolbarLock") : t("files.toolbarEdit") }}</span>
         </button>
         <button
+          v-if="showSaveBtn"
           class="fe__action-btn"
           :disabled="!activeTab || activeTab.binary || activeDeleted || !explorer.isDirty(activeTab) || editorPending"
           :title="t('files.toolbarSave')"
@@ -883,8 +915,8 @@ defineExpose({
           </svg>
           <span>{{ t("files.toolbarSave") }}</span>
         </button>
-        <span class="fe__header-divider" aria-hidden="true" />
-        <button class="fe__action-btn" :disabled="editLocked || !activeTab || showDiff || editorPending || activeTab.binary" :title="t('files.toolbarUndo')" @click="onUndo">
+        <span v-if="(showEditBtn || showSaveBtn) && (showUndoBtn || showBlameBtn)" class="fe__header-divider" aria-hidden="true" />
+        <button v-if="showUndoBtn" class="fe__action-btn" :disabled="editLocked || !activeTab || showDiff || editorPending || activeTab.binary" :title="t('files.toolbarUndo')" @click="onUndo">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7v6h6"/>
             <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
@@ -892,6 +924,7 @@ defineExpose({
           <span>{{ t("files.toolbarUndo") }}</span>
         </button>
         <button
+          v-if="showBlameBtn"
           class="fe__action-btn"
           :class="{ 'fe__action-btn--active': blameEnabled }"
           :disabled="!activeTab || activeTab.binary || explorer.isDirty(activeTab) || showDiff || editorPending"
@@ -906,7 +939,7 @@ defineExpose({
           <span>{{ t("files.toolbarBlame") }}</span>
         </button>
         <template v-if="activeTab && activeDiffable">
-          <span class="fe__header-divider" aria-hidden="true" />
+          <span v-if="showEditBtn || showSaveBtn || showUndoBtn || showBlameBtn" class="fe__header-divider" aria-hidden="true" />
           <div class="fe__seg" role="radiogroup" :aria-label="t('filesView.viewLabel')">
             <button
               type="button"

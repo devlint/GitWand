@@ -380,29 +380,38 @@ const reviewBadgeTooltip = computed(() => {
                 {{ section === "staged" ? tw("filesCommitStaged") : tw("filesCommitChanges") }}
                 <span class="tcp__section-count">{{ (section === "staged" ? staged : changes).length }}</span>
               </span>
-              <button
-                v-if="section === 'staged'"
-                type="button"
-                class="btn ws-btn--link ws-btn--sm"
-                data-action="unstage-all"
-                :disabled="attemptRunning"
-                @click="unstage(staged.map((e) => e.path))"
-              >{{ tw("filesCommitUnstageAll") }}</button>
-              <button
-                v-else
-                type="button"
-                class="btn ws-btn--link ws-btn--sm"
-                data-action="stage-all"
-                :disabled="attemptRunning"
-                @click="stage(changes.map((e) => e.path))"
-              >{{ tw("filesCommitStageAll") }}</button>
-              <button
-                type="button"
-                class="btn ws-btn--danger ws-btn--plain ws-btn--sm"
-                data-action="discard-all"
-                :disabled="attemptRunning"
-                @click="discard(section, (section === 'staged' ? staged : changes).map((e) => e.path))"
-              >{{ tw("filesCommitDiscardAll") }}</button>
+              <!-- Icons with a tooltip: the words did not fit the list's width beside the title. -->
+              <span class="tcp__section-actions">
+                <button
+                  type="button"
+                  class="tcp__tool tcp__tool--danger"
+                  data-action="discard-all"
+                  :disabled="attemptRunning"
+                  :aria-label="tw('filesCommitDiscardAll')"
+                  v-tooltip="tw('filesCommitDiscardAll')"
+                  @click="discard(section, (section === 'staged' ? staged : changes).map((e) => e.path))"
+                ><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6" /><path d="M21 17a9 9 0 0 0-15-6.7L3 13" /></svg></button>
+                <button
+                  v-if="section === 'staged'"
+                  type="button"
+                  class="tcp__tool"
+                  data-action="unstage-all"
+                  :disabled="attemptRunning"
+                  :aria-label="tw('filesCommitUnstageAll')"
+                  v-tooltip="tw('filesCommitUnstageAll')"
+                  @click="unstage(staged.map((e) => e.path))"
+                ><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12" /></svg></button>
+                <button
+                  v-else
+                  type="button"
+                  class="tcp__tool tcp__tool--accent"
+                  data-action="stage-all"
+                  :disabled="attemptRunning"
+                  :aria-label="tw('filesCommitStageAll')"
+                  v-tooltip="tw('filesCommitStageAll')"
+                  @click="stage(changes.map((e) => e.path))"
+                ><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg></button>
+              </span>
             </div>
             <ul class="tcp__rows">
               <li
@@ -419,13 +428,13 @@ const reviewBadgeTooltip = computed(() => {
                 <span class="tcp__row-actions">
                   <button
                     type="button"
-                    class="tcp__icon"
+                    class="tcp__icon tcp__icon--danger"
                     data-action="discard"
                     :disabled="attemptRunning"
                     :aria-label="tw('filesCommitDiscard', e.path)"
-                    :title="tw('filesCommitDiscard', e.path)"
+                    v-tooltip="tw('filesCommitDiscard', e.path)"
                     @click="discard(section, [e.path])"
-                  >↺</button>
+                  ><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6" /><path d="M21 17a9 9 0 0 0-15-6.7L3 13" /></svg></button>
                   <button
                     v-if="section === 'staged'"
                     type="button"
@@ -433,9 +442,9 @@ const reviewBadgeTooltip = computed(() => {
                     data-action="unstage"
                     :disabled="attemptRunning"
                     :aria-label="tw('filesCommitUnstage', e.path)"
-                    :title="tw('filesCommitUnstage', e.path)"
+                    v-tooltip="tw('filesCommitUnstage', e.path)"
                     @click="unstage([e.path])"
-                  >−</button>
+                  ><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12" /></svg></button>
                   <button
                     v-else
                     type="button"
@@ -443,9 +452,9 @@ const reviewBadgeTooltip = computed(() => {
                     data-action="stage"
                     :disabled="attemptRunning"
                     :aria-label="tw('filesCommitStage', e.path)"
-                    :title="tw('filesCommitStage', e.path)"
+                    v-tooltip="tw('filesCommitStage', e.path)"
                     @click="stage([e.path])"
-                  >+</button>
+                  ><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg></button>
                 </span>
               </li>
             </ul>
@@ -578,17 +587,21 @@ const reviewBadgeTooltip = computed(() => {
 .tcp__body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .tcp__lists { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .tcp__empty { margin: var(--space-2) var(--space-3); color: var(--ws-text-muted); }
-/* At the default 280 px in French the title and both actions barely fit: the title never wraps, the text actions drop their side padding, and the head wraps as a last resort. */
-.tcp__section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-1); padding: var(--space-1) var(--space-3); }
-.tcp__section-title { flex: 1; white-space: nowrap; color: var(--ws-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
-/* (0,4,0) with the scope attribute: above `.btn.ws-btn--sm`'s 10 px sides. */
-.tcp__section-head .btn.ws-btn--link, .tcp__section-head .btn.ws-btn--plain { padding-inline: 0; }
-/* Wrapped alone onto the second line, Discard all stays on the right. */
-.tcp__section-head [data-action="discard-all"] { margin-left: auto; }
-.tcp__section-count { margin-left: var(--space-1); }
+/* One line at any list width: the title ellipsizes before the icon actions move. */
+.tcp__section-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--space-2); padding: 6px var(--space-2) 4px var(--space-3); background: var(--ws-inset); }
+.tcp__section-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.tcp__section-count { margin-left: var(--space-1); padding: 0 5px; border-radius: 5px; background: var(--ws-seg-count-bg); font-variant-numeric: tabular-nums; }
+.tcp__section-actions { display: inline-flex; gap: 2px; flex: none; }
+.tcp__tool { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--ws-radius-sm); background: transparent; color: var(--ws-text-muted); cursor: pointer; transition: background var(--transition-base), color var(--transition-base); }
+.tcp__tool:hover:not(:disabled) { background: var(--ws-hover); color: var(--ws-text); }
+.tcp__tool--accent { color: var(--ws-link); }
+.tcp__tool--accent:hover:not(:disabled) { background: var(--ws-accent-soft); color: var(--ws-link); }
+.tcp__tool--danger:hover:not(:disabled) { color: var(--ws-danger-text); }
+.tcp__tool:focus-visible { outline: 2px solid var(--ws-focus); outline-offset: 1px; }
+.tcp__tool:disabled { opacity: 0.4; cursor: default; }
 .tcp__rows { list-style: none; margin: 0; padding: 0; }
-.tcp__row { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-3) 0 0; min-width: 0; }
-.tcp__open { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; padding: 2px 0 2px var(--space-3); background: transparent; color: inherit; font: inherit; text-align: left; border-radius: var(--radius-sm); cursor: pointer; }
+.tcp__row { display: flex; align-items: center; gap: var(--space-1); margin: 0 6px; padding: 0 var(--space-1) 0 0; min-width: 0; border-radius: 6px; transition: background var(--transition-base); }
+.tcp__open { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; padding: 4px 0 4px 6px; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: var(--radius-sm); cursor: pointer; }
 .tcp__row:hover { background: var(--ws-hover); }
 /* Badge text colours, no box: the rows are dense. */
 .tcp__status { width: 12px; flex-shrink: 0; font-family: var(--font-mono); color: var(--ws-text-muted); }
@@ -596,12 +609,13 @@ const reviewBadgeTooltip = computed(() => {
 .tcp__status[data-status="A"] { color: var(--ws-badge-a-text); }
 .tcp__status[data-status="D"] { color: var(--ws-badge-d-text); }
 .tcp__status[data-status="R"] { color: var(--ws-badge-r-text); }
-.tcp__name { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcp__name { flex-shrink: 0; max-width: 60%; font-family: var(--font-mono); color: var(--ws-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tcp__folder { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-text-muted); }
 /* Hidden by opacity, not display: the buttons stay in the tab order. */
-.tcp__row-actions { display: inline-flex; gap: 2px; flex-shrink: 0; opacity: 0; }
+.tcp__row-actions { display: inline-flex; gap: 2px; flex-shrink: 0; opacity: 0; transition: opacity var(--transition-base); }
 .tcp__row:hover .tcp__row-actions, .tcp__row:focus-within .tcp__row-actions, .tcp__row-actions:has(:focus-visible) { opacity: 1; }
-.tcp__icon { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: transparent; color: var(--ws-text-muted); }
+.tcp__icon--danger:hover:not(:disabled) { color: var(--ws-danger-text); }
+.tcp__icon { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); background: transparent; color: var(--ws-text-muted); }
 .tcp__icon:hover { background: var(--ws-hover); color: var(--ws-text); }
 .tcp__icon:disabled { opacity: 0.4; cursor: default; }
 .tcp__form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--ws-inset-border); }
