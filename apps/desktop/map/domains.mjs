@@ -871,6 +871,7 @@ export const DOMAINS = {
       // Trimmed Claude run streams the reader's tests read (see their README).
       "workspace/runReaders/__fixtures__/claude/*.jsonl",
       "workspace/runReaders/*.ts",
+      "workspace/runState.ts",
       "workspace/useNewTaskSource.ts",
       "workspace/useSidebarWidth.ts",
       "workspace/useWaitingClock.ts",

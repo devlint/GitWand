@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   applyHook,
   applyOsc,
+  applyRun,
   applyRecord,
   agentFromApp,
   readOsc,
@@ -227,5 +228,38 @@ describe("tabMark", () => {
     expect(tabMark("yourTurn")).toBe("yourTurn");
     expect(tabMark("working")).toBe("working");
     expect(tabMark("exited")).toBe("exited");
+  });
+});
+
+describe("applyRun", () => {
+  it("blocked survives a late tool_use", () => {
+    const blocked = at("blocked");
+    expect(applyRun(blocked, "toolCall", 5)).toBe(blocked);
+    // other activity does not clear it either: only the hook pipeline blocks, only a tool result ends it
+    expect(applyRun(blocked, "activity", 5)).toBe(blocked);
+  });
+  it("toolDone clears blocked", () => {
+    expect(applyRun(at("blocked"), "toolDone", 5)).toMatchObject({ status: "working", statusSource: "run", statusSince: 5, hooked: true });
+  });
+  it("end gives yourTurn, from any state", () => {
+    expect(applyRun(at("working"), "end", 5)).toMatchObject({ status: "yourTurn", statusSource: "run" });
+    expect(applyRun(at("blocked"), "end", 5).status).toBe("yourTurn");
+    expect(applyRun(S0, "end", 5).status).toBe("yourTurn");
+  });
+  it("a hook Stop just before the result is not a second change", () => {
+    const stopped = at("yourTurn");
+    expect(applyRun(stopped, "end", 9)).toBe(stopped);
+  });
+  it("exited is final", () => {
+    const gone = at("exited");
+    for (const r of ["activity", "toolCall", "toolDone", "end"] as const) expect(applyRun(gone, r, 1)).toBe(gone);
+  });
+  it("activity after yourTurn is working (a follow-up started)", () => {
+    expect(applyRun(at("yourTurn"), "activity", 7)).toMatchObject({ status: "working", statusSource: "run" });
+    expect(applyRun(S0, "toolCall", 7).status).toBe("working");
+  });
+  it("keeps a working state it already holds", () => {
+    const w = at("working");
+    expect(applyRun(w, "activity", 7)).toBe(w);
   });
 });
