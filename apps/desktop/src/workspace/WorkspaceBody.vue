@@ -155,6 +155,7 @@ const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 const RunLaunchForm = defineAsyncComponent(() => import("./RunLaunchForm.vue"));
+const RunResumeStrip = defineAsyncComponent(() => import("./RunResumeStrip.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
 const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
@@ -736,6 +737,38 @@ watchEffect(() => {
     for (const tab of tabsOf(path)) if (tab.type === "run" && tab.sessionId >= 0) runs.ensureFed(path, tab);
   }
 });
+// ─── Runs to continue: the records whose process is gone ────────
+/** Bumped when the records change (they are plain data, not reactive). */
+const runTick = ref(0);
+/** The record ids of the run tabs listed under `paths`. */
+function liveRunRecordIds(paths: readonly string[]): Set<string> {
+  const ids = new Set<string>();
+  for (const p of paths) {
+    for (const tab of tabsOf(p)) {
+      const rec = tab.type === "run" ? runs.records.recordForSession(tab.sessionId) : null;
+      if (rec) ids.add(rec.id);
+    }
+  }
+  return ids;
+}
+// A record that never ended when GitWand closed reads "GitWand closed".
+void sessions
+  .whenRestored()
+  .then(() => {
+    runs.records.settleOrphans(liveRunRecordIds(taskPaths.value));
+    runTick.value++;
+  })
+  .catch((err) => console.error("[runs] settling records failed:", err));
+const resumable = computed<RunRecord[]>(() => {
+  void runTick.value;
+  const task = selected.value;
+  if (!task || task.isMain) return [];
+  return runs.records.continuable(task.path, liveRunRecordIds([task.path]));
+});
+function dismissRun(id: string) {
+  runs.records.update(id, { dismissed: true });
+  runTick.value++;
+}
 /** A file a run changed: Files mode of that task, on that change. */
 async function openRunFile(path: string, rel: string) {
   setMode(path, "files");
@@ -2143,6 +2176,13 @@ async function backToClassic() {
           @not-now="afterHooksChoice(hooksConsent.notNow)"
           @never="afterHooksChoice(hooksConsent.never)"
         />
+        <RunResumeStrip
+          v-if="sessionShown && resumable.length > 0"
+          class="ws-centre__resume"
+          :runs="resumable"
+          @continue="(r: RunRecord) => openRunForm(r)"
+          @dismiss="dismissRun"
+        />
         <!-- The cards show in one place only: here, or in the terminal frame (Session with tabs). -->
         <div v-if="tabRequests.length > 0 && !permsInFrame" class="ws-perms">
           <PermissionCard
@@ -2510,6 +2550,10 @@ async function backToClassic() {
   overflow: hidden;
 }
 /* The terminal keeps at least half the height under a stack of cards. */
+.ws-centre__resume {
+  flex: none;
+  margin: 12px 20px 0;
+}
 .ws-perms {
   flex: none;
   display: flex;

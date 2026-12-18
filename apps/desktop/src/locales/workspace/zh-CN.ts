@@ -654,6 +654,13 @@ const dict: Record<WorkspaceKey, string> = {
   "run.jumpLatest": "跳到最新",
   "run.log": "运行步骤",
   "run.output": "输出",
+  "run.stripLabel": "可继续的运行",
+  "run.stripClosed": "GitWand 已关闭",
+  "run.stripStopped": "已停止",
+  "run.stripCrashed": "意外结束",
+  "run.stripError": "因错误结束",
+  "run.stripEnded": "已结束",
+  "run.dismiss": "忽略",
 };
 
 export default dict;

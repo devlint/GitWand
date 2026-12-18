@@ -654,6 +654,13 @@ const dict: Record<WorkspaceKey, string> = {
   "run.jumpLatest": "Ir a lo más reciente",
   "run.log": "Pasos de la ejecución",
   "run.output": "Salida",
+  "run.stripLabel": "Ejecuciones que puedes continuar",
+  "run.stripClosed": "GitWand cerrado",
+  "run.stripStopped": "Detenida",
+  "run.stripCrashed": "Terminó de forma inesperada",
+  "run.stripError": "Terminó con un error",
+  "run.stripEnded": "Terminada",
+  "run.dismiss": "Descartar",
 };
 
 export default dict;

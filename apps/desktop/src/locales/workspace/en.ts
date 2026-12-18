@@ -663,6 +663,13 @@ const en = {
   "run.jumpLatest": "Jump to latest",
   "run.log": "Run steps",
   "run.output": "Output",
+  "run.stripLabel": "Runs you can continue",
+  "run.stripClosed": "GitWand closed",
+  "run.stripStopped": "Stopped",
+  "run.stripCrashed": "Ended unexpectedly",
+  "run.stripError": "Ended with an error",
+  "run.stripEnded": "Ended",
+  "run.dismiss": "Dismiss",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

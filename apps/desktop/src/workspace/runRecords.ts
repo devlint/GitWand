@@ -154,6 +154,10 @@ export function createRunRecords(deps: { local: Store; session: Store; now(): nu
 export type RunRecords = ReturnType<typeof createRunRecords>;
 
 let shared: RunRecords | null = null;
+/** Tests only: the next `sharedRunRecords()` reads the storages again. */
+export function __resetRunRecordsForTests(): void {
+  shared = null;
+}
 /** The page's records, on the real storages. */
 export function sharedRunRecords(): RunRecords {
   if (!shared) {

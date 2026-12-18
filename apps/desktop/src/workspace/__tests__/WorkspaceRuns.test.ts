@@ -188,4 +188,49 @@ describe("WorkspaceShell — background runs", () => {
     expect(tabs(X)).toHaveLength(1);
     expect(container.querySelector(".ws-runview")!.textContent).toContain("This run has ended: it finished.");
   });
+
+  it("after a restart: an unfinished record shows 'GitWand closed', Continue starts --resume with its session id", async () => {
+    // A record that never ended and has no tab (the page was reloaded, the process is gone).
+    localStorage.setItem(
+      "gitwand-runs",
+      JSON.stringify({
+        v: 1,
+        runs: [
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false },
+        ],
+      }),
+    );
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    await vi.waitFor(() => expect(container.querySelector(".ws-resume")).not.toBeNull(), { timeout: 5000 });
+    expect(container.querySelector(".ws-resume")!.textContent).toContain("Fix the build");
+    expect(container.querySelector(".ws-resume")!.textContent).toContain("GitWand closed");
+    container.querySelector<HTMLElement>('[data-resume="continue"]')!.click();
+    await vi.waitFor(() => expect(form()).not.toBeNull(), { timeout: 5000 });
+    expect(form()!.textContent).toContain(tw("run.formTitleContinue"));
+    await settle();
+    await type("Carry on");
+    form()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await settle();
+    expect(fake.started[0]).toMatchObject({ taskPath: X, resume: "feedbeef-1234", level: "read", maxTurns: 12 });
+  });
+
+  it("Dismiss hides a run from the strip", async () => {
+    localStorage.setItem(
+      "gitwand-runs",
+      JSON.stringify({
+        v: 1,
+        runs: [
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: Date.now() - 30_000, outcome: "done", turns: 1, costUsd: null, dismissed: false },
+        ],
+      }),
+    );
+    await mountShell();
+    useTasks().select(X);
+    await vi.waitFor(() => expect(container.querySelector(".ws-resume")).not.toBeNull(), { timeout: 5000 });
+    container.querySelector<HTMLElement>('[data-resume="dismiss"]')!.click();
+    await settle();
+    expect(container.querySelector(".ws-resume")).toBeNull();
+  });
 });

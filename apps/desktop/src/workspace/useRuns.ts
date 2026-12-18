@@ -11,7 +11,7 @@ import { applyRunToTab } from "../composables/useAgentStatus";
 import { attachTerminal, routeOutput } from "../composables/terminalOutput";
 import { onTabExit, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
 import { runSend, runStart, runStop, type RunLevel } from "../utils/backend-runs";
-import { sharedRunRecords, runTitle, type RunRecord, type RunRecords } from "./runRecords";
+import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunRecord, type RunRecords } from "./runRecords";
 import { readerFor } from "./runReaders";
 import { applyItems, exitOutcome, newRunState, type RunState } from "./runState";
 
@@ -48,6 +48,7 @@ export function __resetRunsForTests(): void {
   }
   feeds.clear();
   states.clear();
+  __resetRunRecordsForTests();
 }
 
 function defaultsFor(tab: TerminalTab, record: RunRecord | null): RunState {
