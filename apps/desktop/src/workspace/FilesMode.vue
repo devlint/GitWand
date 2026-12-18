@@ -33,6 +33,7 @@ import { clipboardWriteText, getGitDiff, getGitStatus, listRepoDir, readFileAtRe
 import { taskFileDiff, type TaskChanges } from "../utils/backend-task-changes";
 import type { TaskChangeRef } from "../composables/useFilePreview";
 import { tw } from "../utils/workspaceStrings";
+import { waitFor } from "../utils/waitFor";
 import { changedCount, dirOf, nameOf } from "./filesChrome";
 
 const props = defineProps<{
@@ -244,6 +245,12 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+  /** Open a changed file as the Changes row does (pinned tab, selected); waits for the editor to mount. */
+  async openChange(path: string): Promise<void> {
+    leftView.value = "changes";
+    await waitFor(() => editor.value, 2000);
+    await onActivate(path, true);
+  },
   /** Close the active file tab; false when there is none (the caller then does nothing). */
   closeActiveTab(): boolean {
     if (explorer.tabsFor(props.taskPath).length === 0) return false;

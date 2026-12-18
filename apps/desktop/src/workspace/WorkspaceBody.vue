@@ -19,6 +19,7 @@ import {
   ref,
   shallowRef,
   watch,
+  watchEffect,
   type Component,
 } from "vue";
 import BaseModal from "../components/BaseModal.vue";
@@ -101,6 +102,10 @@ import { useWaitingClock } from "./useWaitingClock";
 import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
+import { useRuns } from "./useRuns";
+import type { RunRecord } from "./runRecords";
+import type { RunStartRequest } from "./runLaunch";
+import { waitFor } from "../utils/waitFor";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
 import { agentStateOf } from "./integrationRefusal";
@@ -149,6 +154,7 @@ const FolderPicker = defineAsyncComponent(() => import("../components/FolderPick
 const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/WorktreeHookTrustModal.vue"));
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
+const RunLaunchForm = defineAsyncComponent(() => import("./RunLaunchForm.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
 const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
@@ -388,6 +394,7 @@ type FilesModeHandle = {
   forceCloseTab(tabId: number): void;
   tabPath(tabId: number): string;
   catchUp(): void;
+  openChange(path: string): Promise<void>;
 };
 const filesModes = new Map<string, FilesModeHandle>();
 function setFilesRef(path: string, el: unknown) {
@@ -699,6 +706,42 @@ onBeforeUnmount(() => {
   permissions.stop();
   perm.stop();
 });
+
+// ─── Background runs ───────────────────────────────────────────
+const runs = useRuns();
+/** The launch form: for the selected task, or to continue an ended run. */
+const runForm = ref<{ task: Task; resumeOf: RunRecord | null } | null>(null);
+function openRunForm(resumeOf?: RunRecord | null) {
+  const task = selected.value;
+  // A run works in a task's own worktree, never in the main checkout.
+  if (!task || task.isMain) return;
+  runForm.value = { task, resumeOf: resumeOf ?? null };
+}
+async function startRunFromForm(req: RunStartRequest) {
+  const form = runForm.value;
+  runForm.value = null;
+  if (!form) return;
+  try {
+    await runs.startRun({ scope: form.task.path, taskPath: form.task.path, ...req, resumeOf: req.resumeOf ?? undefined });
+    // The run shows in Session mode.
+    setMode(form.task.path, "session");
+  } catch (err) {
+    console.error("Run failed to start:", err);
+    reportError(errorText(err));
+  }
+}
+// Every run tab is fed whether or not it is shown (its status drives the task row), and after a reload.
+watchEffect(() => {
+  for (const path of taskPaths.value) {
+    for (const tab of tabsOf(path)) if (tab.type === "run" && tab.sessionId >= 0) runs.ensureFed(path, tab);
+  }
+});
+/** A file a run changed: Files mode of that task, on that change. */
+async function openRunFile(path: string, rel: string) {
+  setMode(path, "files");
+  const files = await waitFor(() => filesModes.get(path), 2000);
+  await files?.openChange(rel);
+}
 
 /** Opens a session in the selected task's worktree (launcher, Cmd+T). */
 async function launch(type?: TerminalTabType) {
@@ -2120,7 +2163,7 @@ async function backToClassic() {
         <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
              before an agent starts. With tabs, the one bar sits in the terminal frame. -->
         <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" />
+          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" />
           <SessionStatusBar
             v-if="barShown"
             class="ws-launch__bar"
@@ -2181,7 +2224,11 @@ async function backToClassic() {
             :cwd="path"
             :shown="path === selectedPath && sessionShown"
             keep-focus
+            :runs="taskAt(path)?.isMain === false"
             @launch-error="reportLaunchError"
+            @new-run="openRunForm()"
+            @open-file="(rel: string) => void openRunFile(path, rel)"
+            @continue="(r: RunRecord) => openRunForm(r)"
           />
           <!-- The rail disabled, the restore view cannot open: the count shows as text. -->
           <SessionStatusBar
@@ -2360,6 +2407,14 @@ async function backToClassic() {
       :picker="newTask.picker"
       @create="newTask.create"
       @cancel="newTask.cancel"
+    />
+    <RunLaunchForm
+      v-if="runForm"
+      :key="runForm.task.path + (runForm.resumeOf?.id ?? '')"
+      :task="runForm.task"
+      :resume-of="runForm.resumeOf"
+      @start="startRunFromForm"
+      @cancel="runForm = null"
     />
     <WorktreeRemoveDialog
       v-if="removal"

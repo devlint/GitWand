@@ -175,8 +175,8 @@ export function useRuns(over: Partial<RunDeps> = {}) {
         agent: "claude",
         title: runTitle(firstLine, 40),
         readOnly: true,
-        spawn: (onChunk, onExit) =>
-          deps.start(
+        spawn: async (onChunk, onExit) => {
+          const id = await deps.start(
             {
               taskPath: o.taskPath,
               agent: "claude",
@@ -188,26 +188,30 @@ export function useRuns(over: Partial<RunDeps> = {}) {
               onExit,
             },
             onChunk,
-          ),
+          );
+          // The record exists before the tab is listed with its session id: whoever feeds the
+          // tab first (the workspace's watcher, or this function) finds it and its limits.
+          const rec = deps.records.add({
+            taskPath: o.taskPath,
+            agent: "claude",
+            title: runTitle(o.prompt),
+            level: o.level,
+            maxTurns: o.maxTurns,
+            maxBudgetUsd: o.maxBudgetUsd,
+            startedAt: Date.now(),
+            claudeSessionId: resume,
+            endedAt: null,
+            outcome: null,
+            turns: null,
+            costUsd: null,
+            dismissed: false,
+          });
+          deps.records.linkSession(id, rec.id);
+          return id;
+        },
       },
     );
     // `--replay-user-messages` echoes the instruction in the stream: no user step is added here.
-    const rec = deps.records.add({
-      taskPath: o.taskPath,
-      agent: "claude",
-      title: runTitle(o.prompt),
-      level: o.level,
-      maxTurns: o.maxTurns,
-      maxBudgetUsd: o.maxBudgetUsd,
-      startedAt: Date.now(),
-      claudeSessionId: resume,
-      endedAt: null,
-      outcome: null,
-      turns: null,
-      costUsd: null,
-      dismissed: false,
-    });
-    deps.records.linkSession(tab.sessionId, rec.id);
     ensureFed(o.scope, tab);
     return tab;
   }

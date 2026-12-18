@@ -12,7 +12,7 @@ import type { Task } from "./useTasks";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 
 defineProps<{ task: Task }>();
-const emit = defineEmits<{ launch: [type?: TerminalTabType] }>();
+const emit = defineEmits<{ launch: [type?: TerminalTabType]; run: [] }>();
 const { t } = useI18n();
 
 const AGENTS: Array<{ type: AgentType; label: () => string }> = [
@@ -46,12 +46,24 @@ const AGENTS: Array<{ type: AgentType; label: () => string }> = [
       <AgentIcon :agent="agent.type" />
       {{ agent.label() }}
     </button>
+    <!-- A background run works in a task's own worktree: not offered on the main checkout. -->
+    <button v-if="!task.isMain" type="button" class="btn ws-btn--secondary" data-launch="run" @click="emit('run')">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="6 4 20 12 6 20 6 4" />
+      </svg>
+      {{ tw("run.menuItem") }}
+    </button>
+    <p v-else class="ws-launcher__hint ws-launcher__runhint" data-launch-hint="run">{{ tw("run.mainTaskHint") }}</p>
   </WorkspaceEmpty>
 </template>
 
 <style scoped>
 .ws-launcher {
   height: 100%;
+}
+.ws-launcher__runhint {
+  font-family: inherit;
+  white-space: normal;
 }
 .ws-launcher__hint {
   margin: 0;

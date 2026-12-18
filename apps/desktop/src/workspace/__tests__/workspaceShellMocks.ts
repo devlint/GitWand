@@ -22,6 +22,8 @@ export const fakeFiles = {
   /** The `watcher` prop of every mounted FilesMode. */
   watchers: [] as unknown[],
   catchUps: [] as string[],
+  /** Changed files the host asked it to open (`openChange`), as "task:file". */
+  opened: [] as string[],
   /** Whether the stub disposes its tabs on unmount, as the real one; off to pin the shell's own dispose. */
   disposeOnUnmount: true,
 };
@@ -41,6 +43,7 @@ export function resetShellFakes(): void {
   fakeFiles.watchers = [];
   fakeFiles.disposeOnUnmount = true;
   fakeFiles.catchUps = [];
+  fakeFiles.opened = [];
   focusState.visible = true;
   menu.actions = null;
   perm.emit = null;
@@ -164,6 +167,7 @@ export async function filesModeStub() {
           },
           tabPath: () => "src/main.ts",
           catchUp: () => fakeFiles.catchUps.push(props.taskPath),
+          openChange: async (file: string) => void fakeFiles.opened.push(`${props.taskPath}:${file}`),
           dirtyCount: () => (fakeFiles.dirty[props.taskPath] ? 1 : 0),
         });
         return () =>
