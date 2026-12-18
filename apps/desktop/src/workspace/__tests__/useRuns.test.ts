@@ -67,7 +67,7 @@ describe("useRuns", () => {
     const readings = applyStatus.mock.calls.map((c) => c[2]);
     expect(readings[0]).toBe("activity");
     expect(readings).toContain("end");
-    expect(readings.at(-1)).toBe("end");
+    expect(readings[readings.length - 1]).toBe("end");
     expect(applyStatus.mock.calls.every((c) => c[0] === "/t" && c[1] === tab.id && c[4] === false)).toBe(true);
     const rec = records.recordForSession(tab.sessionId)!;
     expect(rec).toMatchObject({ turns: 3, taskPath: "/t", level: "write" });
@@ -144,7 +144,8 @@ describe("useRuns", () => {
   it("the final line without a newline is read at exit", async () => {
     const { runs } = setup();
     const tab = await runs.startRun(opts);
-    const last = lines("max-turns").at(-1)!;
+    const all = lines("max-turns");
+    const last = all[all.length - 1];
     lines("max-turns").slice(0, -1).forEach((l) => push(l + "\n"));
     push(last);
     expect(runs.stateOf("/t", tab).lastEnd).toBeNull();
