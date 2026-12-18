@@ -75,6 +75,7 @@ impl SessionHandle {
         }
     }
 
+    #[cfg_attr(unix, allow(dead_code))]
     fn kill_leader(&mut self) {
         match &mut self.io {
             SessionIo::Pty { child, .. } => {
