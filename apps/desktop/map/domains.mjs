@@ -568,6 +568,7 @@ export const DOMAINS = {
       "composables/useWorktree*.ts",
       // Agent status (v4): Claude hooks wrappers and the hook event stream.
       "utils/backend-agent.ts",
+      "utils/backend-runs.ts",
       "utils/backend-integration.ts",
       "utils/backend-task-changes.ts",
       "utils/backend-tasks.ts",
