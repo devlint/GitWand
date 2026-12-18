@@ -12,6 +12,7 @@ import { attachTerminal, routeOutput } from "../composables/terminalOutput";
 import { onTabExit, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
 import { runSend, runStart, runStop, type RunLevel } from "../utils/backend-runs";
 import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunRecord, type RunRecords } from "./runRecords";
+import { endSentence } from "./runChrome";
 import { readerFor } from "./runReaders";
 import { applyItems, exitOutcome, newRunState, type RunState } from "./runState";
 
@@ -33,8 +34,6 @@ export interface StartRunOptions {
   maxBudgetUsd: number | null;
   resumeOf?: RunRecord;
 }
-
-const END_TEXT_CAP = 200;
 
 // Module state, by tab id (ids are never reused in a page).
 const states = reactive(new Map<number, RunState>());
@@ -128,7 +127,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     const end = items.find((i) => i.op === "end");
     if (end && end.op === "end" && rec) deps.records.update(rec.id, { turns: end.turns, costUsd: end.costUsd });
     if (reading !== null) {
-      const message = reading === "end" && st.lastEnd ? st.lastEnd.text.slice(0, END_TEXT_CAP) : undefined;
+      const message = reading === "end" && st.lastEnd ? endSentence(st.lastEnd, st) : undefined;
       deps.applyStatus(scope, tab.id, reading, message, replay);
     }
   }

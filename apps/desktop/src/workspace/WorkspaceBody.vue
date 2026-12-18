@@ -103,6 +103,8 @@ import { useWaitingFirst } from "./useWaitingFirst";
 import { joinTaskPath, samePath } from "./paths";
 import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "./useTasks";
 import { useRuns } from "./useRuns";
+import { endSentence, exitText } from "./runChrome";
+import { exitOutcome } from "./runState";
 import type { RunRecord } from "./runRecords";
 import type { RunStartRequest } from "./runLaunch";
 import { waitFor } from "../utils/waitFor";
@@ -1988,6 +1990,11 @@ const stopAgentNotifications = startAgentNotifications({
   notify: (title, body) => void osNotify(title, body),
   record: (e) => void feed.record(e),
   agentName: (_scope, tab) => agentNameOfTab(tab),
+  runExit: (scope, tab, code) => {
+    const st = runs.stateOf(scope, tab);
+    const outcome = exitOutcome(st, code);
+    return { outcome, sentence: st.lastEnd ? endSentence(st.lastEnd, st) : exitText(outcome) };
+  },
   repoOf: (scope) => taskGroupOf(scope)?.group.repoPath ?? null,
   // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
   trayTasks: () =>

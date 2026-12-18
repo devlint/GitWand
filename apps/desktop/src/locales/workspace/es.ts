@@ -661,6 +661,13 @@ const dict: Record<WorkspaceKey, string> = {
   "run.stripError": "Terminó con un error",
   "run.stripEnded": "Terminada",
   "run.dismiss": "Descartar",
+  "feed.runBlocked": "La ejecución de {0} necesita una respuesta",
+  "feed.runYourTurn": "Ejecución de {0}: {1}",
+  "feed.runYourTurnBare": "La ejecución de {0} terminó su turno",
+  "feed.runStopped": "La ejecución de {0} se detuvo",
+  "feed.runCrashed": "La ejecución de {0} terminó de forma inesperada",
+  "feed.runEnded": "Ejecución de {0}: {1}",
+  "notify.runYourTurn": "{0} — la ejecución en segundo plano terminó su turno",
 };
 
 export default dict;

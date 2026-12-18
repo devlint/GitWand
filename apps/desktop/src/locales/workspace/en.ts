@@ -670,6 +670,13 @@ const en = {
   "run.stripError": "Ended with an error",
   "run.stripEnded": "Ended",
   "run.dismiss": "Dismiss",
+  "feed.runBlocked": "{0} run needs an answer",
+  "feed.runYourTurn": "{0} run: {1}",
+  "feed.runYourTurnBare": "{0} run finished its turn",
+  "feed.runStopped": "{0} run stopped",
+  "feed.runCrashed": "{0} run ended unexpectedly",
+  "feed.runEnded": "{0} run: {1}",
+  "notify.runYourTurn": "{0} — background run finished its turn",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

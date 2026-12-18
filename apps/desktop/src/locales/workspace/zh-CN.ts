@@ -661,6 +661,13 @@ const dict: Record<WorkspaceKey, string> = {
   "run.stripError": "因错误结束",
   "run.stripEnded": "已结束",
   "run.dismiss": "忽略",
+  "feed.runBlocked": "{0} 运行需要你的回答",
+  "feed.runYourTurn": "{0} 运行：{1}",
+  "feed.runYourTurnBare": "{0} 运行已完成本轮",
+  "feed.runStopped": "{0} 运行已停止",
+  "feed.runCrashed": "{0} 运行意外结束",
+  "feed.runEnded": "{0} 运行：{1}",
+  "notify.runYourTurn": "{0} — 后台运行已完成本轮",
 };
 
 export default dict;
