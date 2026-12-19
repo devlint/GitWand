@@ -285,6 +285,9 @@ pub(crate) fn start_run(
             cmd,
             // The prompt goes on stdin only, never in argv.
             first_stdin: Some(user_message_line(&spec.prompt)),
+            stdin_mode: terminal::StdinMode::KeepOpen,
+            watch: None,
+            turns: None,
         },
         sink,
     )?;
