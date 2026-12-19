@@ -16,10 +16,21 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 
-/// The CLI a run drives. Slice 3 adds Codex here.
+/// The CLI a run drives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunAgent {
     Claude,
+    Codex,
+}
+
+impl RunAgent {
+    /// The session kind the terminal registry lists the run under.
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            RunAgent::Claude => "run:claude",
+            RunAgent::Codex => "run:codex",
+        }
+    }
 }
 
 /// What a run may do in its worktree.
@@ -47,11 +58,38 @@ pub(crate) const CLAUDE_RUN_FLAGS: [&str; 5] = [
     "--disallowedTools",
 ];
 
+/// The flags a Codex run needs from `codex exec --help` and
+/// `codex exec resume --help` (the capability floor).
+pub(crate) const CODEX_EXEC_FLAGS: [&str; 3] = ["--json", "--sandbox", "--config"];
+pub(crate) const CODEX_RESUME_FLAGS: [&str; 2] = ["--json", "--config"];
+
 pub(crate) fn parse_agent(s: &str) -> Result<RunAgent, String> {
     match s {
         "claude" => Ok(RunAgent::Claude),
-        _ => Err("Only Claude Code can run in the background for now.".to_string()),
+        "codex" => Ok(RunAgent::Codex),
+        _ => Err("This agent cannot run in the background yet.".to_string()),
     }
+}
+
+/// Why Codex runs are refused on this platform, if they are: its sandbox is
+/// not verified on Windows (decided 2026-12-19). A pure function, so every
+/// OS tests it.
+pub(crate) fn codex_platform_refusal(windows: bool) -> Option<&'static str> {
+    windows.then_some(
+        "Codex runs are not available on Windows yet: its sandbox has not been verified there, so GitWand cannot promise that a run stays inside its worktree.",
+    )
+}
+
+/// Codex: no dollar limit. Claude: unchanged (`check_limits`).
+pub(crate) fn check_agent_limits(
+    agent: RunAgent,
+    max_turns: u32,
+    budget: Option<f64>,
+) -> Result<RunLimits, String> {
+    if agent == RunAgent::Codex && budget.is_some() {
+        return Err("Codex takes no dollar limit.".to_string());
+    }
+    check_limits(max_turns, budget)
 }
 
 pub(crate) fn parse_level(s: &str) -> Result<RunLevel, String> {
@@ -185,6 +223,169 @@ pub(crate) fn parse_auth_status(json: &str) -> LoginKind {
     }
 }
 
+/// `codex login status` prints to stderr, with a masked key for an API-key
+/// login. The text is read for its kind and dropped: it is never returned,
+/// stored or logged.
+pub(crate) fn parse_codex_login(text: &str) -> LoginKind {
+    if text.contains("ChatGPT") {
+        LoginKind::Subscription
+    } else if text.to_ascii_lowercase().contains("api key") {
+        LoginKind::ApiKey
+    } else {
+        LoginKind::Unknown
+    }
+}
+
+/// Every argument after the binary, in order (the Codex seam). The prompt is
+/// the last argument `-`: it is read from stdin, never put in argv.
+///
+/// - `approval_policy="never"` is a safety flag: with no approval request,
+///   nothing can be auto-approved out of the sandbox (a user config with
+///   `approvals_reviewer = "auto_review"` would). A refused action fails and
+///   the model is told. `exec` has no `--ask-for-approval`.
+/// - `exec resume` has no `--sandbox`, so a resumed turn sets the sandbox
+///   through `sandbox_mode`.
+/// - `sandbox_workspace_write.writable_roots=[]` (write level only) cancels
+///   the extra writable roots a user config may add: writes never reach
+///   anything outside the task's worktree. Network access is left to the
+///   user's Codex config.
+/// - Never passed: `--dangerously-*`, `--ephemeral` (resume needs the session
+///   file), `--ignore-user-config`, `--skip-git-repo-check`, `-m`.
+pub(crate) fn codex_run_args(level: RunLevel, resume: Option<&str>) -> Vec<String> {
+    let sandbox = match level {
+        RunLevel::Write => "workspace-write",
+        RunLevel::Read => "read-only",
+    };
+    let mut a: Vec<String> = Vec::new();
+    match resume {
+        None => {
+            a.extend(["exec", "--json", "--sandbox", sandbox].map(String::from));
+            a.extend(["-c", "approval_policy=\"never\""].map(String::from));
+        }
+        Some(_) => {
+            a.extend(["exec", "resume", "--json"].map(String::from));
+            a.extend(["-c", "approval_policy=\"never\""].map(String::from));
+            a.push("-c".to_string());
+            a.push(format!("sandbox_mode=\"{sandbox}\""));
+        }
+    }
+    if level == RunLevel::Write {
+        a.extend(["-c", "sandbox_workspace_write.writable_roots=[]"].map(String::from));
+    }
+    if let Some(thread) = resume {
+        a.push(thread.to_string());
+    }
+    a.push("-".to_string());
+    a
+}
+
+/// The most of an instruction the stream's echo keeps.
+const ECHO_CAP: usize = 64 * 1024;
+
+/// `{"type":"gitwand/user","text":…}\n`: puts an instruction in the stream
+/// (Codex does not echo its prompt), text capped at 64 KiB with `…`.
+pub(crate) fn user_echo_line(text: &str) -> String {
+    let mut clean: String = text.chars().filter(|c| *c != '\0').collect();
+    if clean.len() > ECHO_CAP {
+        let mut cut = ECHO_CAP;
+        while !clean.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        clean.truncate(cut);
+        clean.push('…');
+    }
+    let mut line = json!({"type": "gitwand/user", "text": clean}).to_string();
+    line.push('\n');
+    line
+}
+
+/// Watches one Codex turn's stdout: the thread id, and the step limit.
+///
+/// A step is an item of a counted type. When one starts after `max_steps`
+/// have completed in this turn, the turn is stopped once.
+pub(crate) struct CodexWatch {
+    thread_id: Option<String>,
+    completed_steps: u32,
+    max_steps: u32,
+    stopped: bool,
+}
+
+/// Lines longer than this are not parsed: the events read are small.
+const WATCH_LINE_CAP: usize = 64 * 1024;
+
+fn counted_item(kind: &str) -> bool {
+    matches!(
+        kind,
+        "command_execution" | "file_change" | "mcp_tool_call" | "web_search"
+    )
+}
+
+impl CodexWatch {
+    pub(crate) fn new(max_steps: u32, known_thread: Option<String>) -> Self {
+        CodexWatch {
+            thread_id: known_thread,
+            completed_steps: 0,
+            max_steps,
+            stopped: false,
+        }
+    }
+}
+
+impl terminal::LineWatch for CodexWatch {
+    fn line(&mut self, line: &str) -> terminal::WatchAction {
+        use terminal::WatchAction;
+        if line.len() > WATCH_LINE_CAP || !line.starts_with('{') {
+            return WatchAction::None;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return WatchAction::None;
+        };
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "thread.started" => {
+                if self.thread_id.is_none() {
+                    // A flag-shaped or odd id is ignored: it never reaches argv.
+                    if let Some(t) = v.get("thread_id").and_then(Value::as_str) {
+                        if check_resume_id(t).is_ok() {
+                            self.thread_id = Some(t.to_string());
+                        }
+                    }
+                }
+                WatchAction::None
+            }
+            "item.completed" | "item.started" => {
+                let item_kind = v
+                    .get("item")
+                    .and_then(|i| i.get("type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !counted_item(item_kind) {
+                    return WatchAction::None;
+                }
+                if kind == "item.completed" {
+                    self.completed_steps = self.completed_steps.saturating_add(1);
+                    WatchAction::None
+                } else if self.completed_steps >= self.max_steps && !self.stopped {
+                    self.stopped = true;
+                    WatchAction::StopTurn {
+                        marker: format!(
+                            "{{\"type\":\"gitwand/limit\",\"limit\":\"steps\",\"max\":{}}}\n",
+                            self.max_steps
+                        ),
+                    }
+                } else {
+                    WatchAction::None
+                }
+            }
+            _ => WatchAction::None,
+        }
+    }
+
+    fn thread_id(&self) -> Option<String> {
+        self.thread_id.clone()
+    }
+}
+
 // ── The commands ──────────────────────────────────────────────────────────
 
 /// The install sentence the terminal gives when `claude` is missing.
@@ -268,7 +469,9 @@ pub(crate) fn start_run(
             )
         }
     }
-    let RunAgent::Claude = spec.agent;
+    let RunAgent::Claude = spec.agent else {
+        return Err("This agent cannot run in the background yet.".to_string());
+    };
     let id = terminal::next_session_id();
     let args = claude_run_args(
         spec.level,
@@ -343,7 +546,9 @@ fn login_kind(binary: &str) -> LoginKind {
 /// Whether the agent is installed, new enough, and how it is logged in.
 #[tauri::command]
 pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String> {
-    let RunAgent::Claude = parse_agent(&agent)?;
+    let RunAgent::Claude = parse_agent(&agent)? else {
+        return Err("This agent cannot run in the background yet.".to_string());
+    };
     tauri::async_runtime::spawn_blocking(|| {
         let Some(binary) = resolve_claude_binary() else {
             return RunAgentInfo {
@@ -613,6 +818,285 @@ mod tests {
             LoginKind::ApiKey
         );
         assert_eq!(parse_auth_status("garbage"), LoginKind::Unknown);
+    }
+
+    // ── Codex ─────────────────────────────────────────────────────────────
+
+    #[test]
+    fn codex_write_args() {
+        assert_eq!(
+            codex_run_args(RunLevel::Write, None),
+            v(&[
+                "exec",
+                "--json",
+                "--sandbox",
+                "workspace-write",
+                "-c",
+                "approval_policy=\"never\"",
+                "-c",
+                "sandbox_workspace_write.writable_roots=[]",
+                "-"
+            ])
+        );
+    }
+
+    #[test]
+    fn codex_read_args() {
+        assert_eq!(
+            codex_run_args(RunLevel::Read, None),
+            v(&[
+                "exec",
+                "--json",
+                "--sandbox",
+                "read-only",
+                "-c",
+                "approval_policy=\"never\"",
+                "-"
+            ])
+        );
+    }
+
+    #[test]
+    fn codex_resume_write_args() {
+        assert_eq!(
+            codex_run_args(RunLevel::Write, Some("0b1f2c3d-4e5f")),
+            v(&[
+                "exec",
+                "resume",
+                "--json",
+                "-c",
+                "approval_policy=\"never\"",
+                "-c",
+                "sandbox_mode=\"workspace-write\"",
+                "-c",
+                "sandbox_workspace_write.writable_roots=[]",
+                "0b1f2c3d-4e5f",
+                "-"
+            ])
+        );
+    }
+
+    #[test]
+    fn codex_resume_read_args() {
+        assert_eq!(
+            codex_run_args(RunLevel::Read, Some("0b1f2c3d-4e5f")),
+            v(&[
+                "exec",
+                "resume",
+                "--json",
+                "-c",
+                "approval_policy=\"never\"",
+                "-c",
+                "sandbox_mode=\"read-only\"",
+                "0b1f2c3d-4e5f",
+                "-"
+            ])
+        );
+    }
+
+    #[test]
+    fn codex_args_never_bypass() {
+        for level in [RunLevel::Read, RunLevel::Write] {
+            for resume in [None, Some("0b1f2c3d-4e5f")] {
+                let a = codex_run_args(level, resume);
+                for bad in [
+                    "dangerously",
+                    "--ephemeral",
+                    "--trust",
+                    "--ask-for-approval",
+                    "danger-full-access",
+                    "--ignore-user-config",
+                ] {
+                    assert!(!a.iter().any(|x| x.contains(bad)), "{bad} in {a:?}");
+                }
+                assert_eq!(a.last().map(String::as_str), Some("-"));
+                assert!(a.iter().any(|x| x == "approval_policy=\"never\""));
+            }
+        }
+    }
+
+    #[test]
+    fn codex_resume_id_is_before_the_dash() {
+        for level in [RunLevel::Read, RunLevel::Write] {
+            let a = codex_run_args(level, Some("0b1f2c3d-4e5f"));
+            assert_eq!(a[a.len() - 2], "0b1f2c3d-4e5f");
+        }
+    }
+
+    #[test]
+    fn parse_agent_codex() {
+        assert_eq!(parse_agent("codex"), Ok(RunAgent::Codex));
+        assert_eq!(RunAgent::Codex.kind(), "run:codex");
+        assert_eq!(RunAgent::Claude.kind(), "run:claude");
+        assert_eq!(
+            parse_agent("vibe"),
+            Err("This agent cannot run in the background yet.".to_string())
+        );
+    }
+
+    #[test]
+    fn codex_refuses_a_budget() {
+        assert_eq!(
+            check_agent_limits(RunAgent::Codex, 30, Some(2.0)),
+            Err("Codex takes no dollar limit.".to_string())
+        );
+        assert!(check_agent_limits(RunAgent::Codex, 30, None).is_ok());
+        assert!(check_agent_limits(RunAgent::Claude, 30, Some(2.0)).is_ok());
+        assert!(check_agent_limits(RunAgent::Codex, 0, None).is_err());
+    }
+
+    #[test]
+    fn codex_is_refused_on_windows_only() {
+        let why = codex_platform_refusal(true).unwrap();
+        assert!(why.contains("Windows"));
+        assert_eq!(codex_platform_refusal(false), None);
+        #[cfg(windows)]
+        assert!(codex_platform_refusal(cfg!(windows)).is_some());
+    }
+
+    #[test]
+    fn codex_login_kind() {
+        assert_eq!(
+            parse_codex_login("Logged in using ChatGPT"),
+            LoginKind::Subscription
+        );
+        assert_eq!(
+            parse_codex_login("Logged in using an API key - sk-***abcd"),
+            LoginKind::ApiKey
+        );
+        assert_eq!(parse_codex_login("Not logged in"), LoginKind::Unknown);
+        assert_eq!(parse_codex_login(""), LoginKind::Unknown);
+    }
+
+    #[test]
+    fn user_echo_is_one_capped_json_line() {
+        let line = user_echo_line("a\n\"b\"\u{0}c");
+        assert!(line.ends_with('\n'));
+        assert_eq!(line.matches('\n').count(), 1);
+        let parsed: Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(parsed, json!({"type":"gitwand/user","text":"a\n\"b\"c"}));
+        let big = user_echo_line(&"x".repeat(70 * 1024));
+        let parsed: Value = serde_json::from_str(big.trim_end()).unwrap();
+        let text = parsed["text"].as_str().unwrap();
+        assert_eq!(text.len(), 64 * 1024 + '…'.len_utf8());
+        assert!(text.ends_with('…'));
+    }
+
+    fn watch_line(w: &mut CodexWatch, line: &str) -> terminal::WatchAction {
+        terminal::LineWatch::line(w, line)
+    }
+
+    const THREAD_LINE: &str =
+        r#"{"type":"thread.started","thread_id":"01a28976-d710-71a3-9592-d3a6a54d2b54"}"#;
+
+    #[test]
+    fn watch_takes_the_thread_id() {
+        let mut w = CodexWatch::new(30, None);
+        assert_eq!(terminal::LineWatch::thread_id(&w), None);
+        watch_line(&mut w, THREAD_LINE);
+        assert_eq!(
+            terminal::LineWatch::thread_id(&w).as_deref(),
+            Some("01a28976-d710-71a3-9592-d3a6a54d2b54")
+        );
+        // the first one only
+        watch_line(
+            &mut w,
+            r#"{"type":"thread.started","thread_id":"ffffffff-0000"}"#,
+        );
+        assert_eq!(
+            terminal::LineWatch::thread_id(&w).as_deref(),
+            Some("01a28976-d710-71a3-9592-d3a6a54d2b54")
+        );
+    }
+
+    #[test]
+    fn watch_ignores_a_flag_shaped_id() {
+        for bad in ["--settings", "a b", "-abcdef12"] {
+            let mut w = CodexWatch::new(30, None);
+            watch_line(
+                &mut w,
+                &format!(r#"{{"type":"thread.started","thread_id":"{bad}"}}"#),
+            );
+            assert_eq!(terminal::LineWatch::thread_id(&w), None, "{bad}");
+        }
+    }
+
+    fn item(kind: &str, what: &str) -> String {
+        format!(r#"{{"type":"item.{kind}","item":{{"id":"i","type":"{what}"}}}}"#)
+    }
+
+    #[test]
+    fn watch_stops_at_the_step_after_the_limit() {
+        let mut w = CodexWatch::new(2, None);
+        for _ in 0..2 {
+            assert_eq!(
+                watch_line(&mut w, &item("started", "command_execution")),
+                terminal::WatchAction::None
+            );
+            assert_eq!(
+                watch_line(&mut w, &item("completed", "command_execution")),
+                terminal::WatchAction::None
+            );
+        }
+        assert_eq!(
+            watch_line(&mut w, &item("started", "command_execution")),
+            terminal::WatchAction::StopTurn {
+                marker: "{\"type\":\"gitwand/limit\",\"limit\":\"steps\",\"max\":2}\n".into()
+            }
+        );
+        // once
+        assert_eq!(
+            watch_line(&mut w, &item("started", "file_change")),
+            terminal::WatchAction::None
+        );
+    }
+
+    #[test]
+    fn watch_counts_every_step_type_and_no_message() {
+        for kind in ["file_change", "mcp_tool_call", "web_search"] {
+            let mut w = CodexWatch::new(1, None);
+            watch_line(&mut w, &item("completed", kind));
+            assert!(
+                matches!(
+                    watch_line(&mut w, &item("started", kind)),
+                    terminal::WatchAction::StopTurn { .. }
+                ),
+                "{kind}"
+            );
+        }
+        let mut w = CodexWatch::new(1, None);
+        for _ in 0..5 {
+            assert_eq!(
+                watch_line(&mut w, &item("completed", "agent_message")),
+                terminal::WatchAction::None
+            );
+            assert_eq!(
+                watch_line(&mut w, &item("started", "agent_message")),
+                terminal::WatchAction::None
+            );
+        }
+    }
+
+    #[test]
+    fn watch_does_not_parse_a_long_line() {
+        let mut w = CodexWatch::new(30, None);
+        let pad = "x".repeat(70 * 1024);
+        watch_line(
+            &mut w,
+            &format!(
+                r#"{{"type":"thread.started","thread_id":"01a28976-d710-71a3-9592-d3a6a54d2b54","pad":"{pad}"}}"#
+            ),
+        );
+        assert_eq!(terminal::LineWatch::thread_id(&w), None);
+    }
+
+    #[test]
+    fn watch_keeps_a_known_thread() {
+        let w = CodexWatch::new(30, Some("abcd1234-ef".into()));
+        assert_eq!(
+            terminal::LineWatch::thread_id(&w).as_deref(),
+            Some("abcd1234-ef")
+        );
     }
 
     // ── commands, on real repositories ────────────────────────────────────
