@@ -952,7 +952,7 @@ pub(crate) fn stdout_within(
 
 /// `stdout_within`, with stderr read into the same text when `with_stderr`
 /// (a CLI printing its `--help` there, like agy).
-fn output_within(
+pub(crate) fn output_within(
     mut cmd: std::process::Command,
     timeout: std::time::Duration,
     with_stderr: bool,

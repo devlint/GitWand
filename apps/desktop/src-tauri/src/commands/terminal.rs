@@ -1197,6 +1197,9 @@ pub(crate) struct PipeSpec {
     pub cmd: std::process::Command,
     /// Written on stdin at once, from its own thread.
     pub first_stdin: Option<String>,
+    /// A line put in the session's output before the process's own (the
+    /// instruction, for an agent that does not echo it).
+    pub preamble: Option<String>,
     pub stdin_mode: StdinMode,
     /// Reads the first turn's stdout lines.
     pub watch: Option<Box<dyn LineWatch>>,
@@ -1544,6 +1547,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         kind,
         cmd,
         first_stdin,
+        preamble,
         stdin_mode,
         watch,
         turns,
@@ -1574,6 +1578,9 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         }),
     });
     lock_registry().records.insert(id, Arc::clone(&record));
+    if let Some(line) = preamble {
+        deliver_chunk(&record, line);
+    }
     lock_sessions().insert(
         id,
         SessionHandle {
@@ -3309,6 +3316,7 @@ mod tests {
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: first.map(String::from),
+                preamble: None,
                 stdin_mode: StdinMode::KeepOpen,
                 watch: None,
                 turns: None,
@@ -3637,6 +3645,7 @@ mod pipe_windows_tests {
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: None,
+                preamble: None,
                 stdin_mode: StdinMode::KeepOpen,
                 watch: None,
                 turns: None,
@@ -3732,6 +3741,7 @@ mod per_turn_tests {
                 kind: "run:test".into(),
                 cmd: sh(script),
                 first_stdin: first.map(String::from),
+                preamble: None,
                 stdin_mode: StdinMode::CloseAfterFirst,
                 watch: Some(Box::new(TestWatch {
                     thread: None,
