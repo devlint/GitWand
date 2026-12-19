@@ -69,6 +69,17 @@ describe("run wrappers (dev:web)", () => {
     expect(out).toBe(onOutput);
   });
 
+  it("runStart for Codex POSTs agent codex, no dollar limit, and the prompt in the body only", async () => {
+    devFetch.mockResolvedValue(okRes({ id: 9 }));
+    devPtyStream.mockResolvedValue(9);
+    const { runStart } = await import("../backend-runs");
+    await runStart({ ...opts, agent: "codex", maxBudgetUsd: null }, vi.fn());
+    const [url, init] = devFetch.mock.calls[0];
+    expect(url).toBe("http://localhost:3001/api/run-start");
+    expect(url).not.toContain("typo");
+    expect(JSON.parse(init.body)).toMatchObject({ agent: "codex", maxBudgetUsd: null, prompt: "Fix the typo in README" });
+  });
+
   it("runStart rejects with the server's sentence and attaches nothing", async () => {
     devFetch.mockResolvedValue(errRes(400, { error: "Background runs work in a task's own worktree, not in the main checkout." }));
     const { runStart } = await import("../backend-runs");
@@ -94,10 +105,12 @@ describe("run wrappers (dev:web)", () => {
   });
 
   it("runAgentInfo GETs the agent", async () => {
-    devFetch.mockResolvedValue(okRes({ installed: true, supported: true, login: "subscription" }));
+    devFetch.mockResolvedValue(okRes({ installed: true, supported: true, login: "subscription", platformRefused: false }));
     const { runAgentInfo } = await import("../backend-runs");
-    await expect(runAgentInfo("claude")).resolves.toEqual({ installed: true, supported: true, login: "subscription" });
+    await expect(runAgentInfo("claude")).resolves.toEqual({ installed: true, supported: true, login: "subscription", platformRefused: false });
     expect(devFetch.mock.calls[0][0]).toBe("http://localhost:3001/api/run-agent-info?agent=claude");
+    await runAgentInfo("codex");
+    expect(devFetch.mock.calls[1][0]).toBe("http://localhost:3001/api/run-agent-info?agent=codex");
   });
 });
 

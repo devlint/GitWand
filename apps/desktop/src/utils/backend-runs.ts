@@ -8,16 +8,20 @@ import { dispatchTerminalEvent, type TerminalEvent } from "./terminalEvents";
 
 export type RunLevel = "read" | "write";
 export type LoginKind = "subscription" | "apiKey" | "unknown";
+/** The CLIs a run can drive. */
+export type RunAgentId = "claude" | "codex";
 
 export interface RunAgentInfo {
   installed: boolean;
   supported: boolean;
   login: LoginKind;
+  /** Codex runs are refused on this platform (Windows: its sandbox is not verified there). */
+  platformRefused: boolean;
 }
 
 export interface RunStartOptions {
   taskPath: string;
-  agent: "claude";
+  agent: RunAgentId;
   prompt: string;
   level: RunLevel;
   maxTurns: number;
@@ -40,7 +44,7 @@ async function devPost<T>(route: string, body: unknown, what: string): Promise<T
 }
 
 /** Whether the agent is installed, new enough for runs, and how it is logged in. */
-export async function runAgentInfo(agent: "claude"): Promise<RunAgentInfo> {
+export async function runAgentInfo(agent: RunAgentId): Promise<RunAgentInfo> {
   if (isTauri()) return tauriInvoke<RunAgentInfo>("run_agent_info", { agent });
   const res = await devFetch(`${DEV_SERVER}/api/run-agent-info?${new URLSearchParams({ agent })}`);
   const data: unknown = await res.json().catch(() => null);
@@ -74,7 +78,7 @@ export async function runStart(o: RunStartOptions, onOutput: (chunk: string) => 
   return devPtyStream("/api/terminal-attach", new URLSearchParams({ id: String(id) }), o.onExit, onOutput);
 }
 
-/** A follow-up, written on the run's stdin as one stream-json user message. */
+/** A follow-up: one stream-json user message on a Claude run's stdin, or the next `codex exec resume` process of a Codex run. */
 export async function runSend(id: number, text: string): Promise<void> {
   if (isTauri()) {
     await tauriInvoke("run_send", { id, text });
