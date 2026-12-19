@@ -1820,7 +1820,7 @@ mod tests {
         }
 
         #[test]
-        fn run_send_to_a_claude_run_still_writes_stdin_and_codex_refuses_stdin() {
+        fn write_pipe_stdin_refuses_a_codex_run() {
             let r = repo("codex-vs-claude");
             let (bin, _) = fake_codex(&r, "");
             let (sink, rx) = collecting();

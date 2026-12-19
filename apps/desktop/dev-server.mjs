@@ -21,7 +21,7 @@ import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
-import { CLAUDE_RUN_FLAGS, OWN_WORKTREE_SENTENCE, authKind, checkLimits, checkMessage, checkResumeId, claudeRunArgs, parseAgent, parseLevel, spawnRun, userMessageLine } from "./dev-runs.mjs";
+import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OWN_WORKTREE_SENTENCE, authKind, checkAgentLimits, checkMessage, checkResumeId, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, parseAgent, parseLevel, spawnRun, spawnTurnRun, userMessageLine } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -221,6 +221,8 @@ function repoRelativePath(cwd, root, path, guarded) {
 const GH = resolveBin("gh");
 const GLAB = resolveBin("glab");
 const GIT = resolveBin("git");
+// On the server's PATH, like `claude` for runs: a fixed Homebrew path would shadow a stand-in `codex` in tests.
+const CODEX_BIN = "codex";
 
 /**
  * Runs `gh` without blocking the event loop: `spawnCapture` on the resolved
@@ -2492,6 +2494,35 @@ async function devClaudeLogin() {
   const r = await spawnCapture("claude", ["auth", "status", "--json"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
   const kind = r.code === 0 && !r.error ? authKind(r.stdout) : "unknown";
   devClaudeLoginCache = { kind, at: Date.now() };
+  return kind;
+}
+
+const CODEX_INSTALL_SENTENCE = "Binaire `codex` introuvable. Installez-le avec `npm install -g @openai/codex`.";
+
+/** `codex exec --help` and `codex exec resume --help` against the floor, as Rust's `codex_floor`. */
+async function devCodexFloor() {
+  const probe = async (args, flags) => {
+    const r = await spawnCapture(CODEX_BIN, args, { env: claudeSpawnEnv, timeoutMs: 10_000 });
+    if (r.error?.code === "ENOENT") return { missing: true };
+    if (r.error || r.code !== 0) return { unknown: true };
+    const help = r.stdout + r.stderr;
+    return { ok: flags.every((f) => help.includes(f)) };
+  };
+  const exec = await probe(["exec", "--help"], CODEX_EXEC_FLAGS);
+  if (exec.missing) return { installed: false, supported: false, checked: true };
+  const resume = await probe(["exec", "resume", "--help"], CODEX_RESUME_FLAGS);
+  if (exec.ok === false || resume.ok === false) return { installed: true, supported: false, checked: true };
+  if (exec.unknown || resume.unknown) return { installed: true, supported: false, checked: false };
+  return { installed: true, supported: true, checked: true };
+}
+
+let devCodexLoginCache = null;
+/** `codex login status` (it prints on stderr), 10 s, cached 5 minutes; only the kind is kept, never the text. */
+async function devCodexLogin() {
+  if (devCodexLoginCache && Date.now() - devCodexLoginCache.at < 300_000) return devCodexLoginCache.kind;
+  const r = await spawnCapture(CODEX_BIN, ["login", "status"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
+  const kind = r.error ? "unknown" : codexLoginKind(r.stdout + r.stderr);
+  devCodexLoginCache = { kind, at: Date.now() };
   return kind;
 }
 
@@ -13087,60 +13118,93 @@ async function handleRequest(req, res) {
     }
 
     // ── v4 background runs (mirror of commands/agent_runs.rs) ──────────────────
-    // GET /api/run-agent-info?agent=claude → { installed, supported, login }.
+    // GET /api/run-agent-info?agent=claude|codex → { installed, supported, login, platformRefused }.
     if (url.pathname === "/api/run-agent-info" && req.method === "GET") {
       if (rejectCrossOrigin(req, res)) return;
+      let agent;
       try {
-        parseAgent(url.searchParams.get("agent") || "");
+        agent = parseAgent(url.searchParams.get("agent") || "");
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
+      if (agent === "codex") {
+        const platformRefused = codexPlatformRefusal(process.platform) !== null;
+        const floor = await devCodexFloor();
+        if (platformRefused) return jsonResponse(req, res, { installed: floor.installed, supported: false, login: "unknown", platformRefused });
+        const login = floor.installed ? await devCodexLogin() : "unknown";
+        return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused });
+      }
       const floor = await devClaudeFloor();
       const login = floor.installed ? await devClaudeLogin() : "unknown";
-      return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login });
+      return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
     }
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.
     if (url.pathname === "/api/run-start" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt;
+      let cwd, level, limits, prompt, agent;
       try {
-        parseAgent(body.agent);
+        agent = parseAgent(body.agent);
+        if (agent === "codex") {
+          const why = codexPlatformRefusal(process.platform);
+          if (why) throw new Error(why);
+        }
         level = parseLevel(body.level);
-        limits = checkLimits(body.maxTurns, body.maxBudgetUsd ?? null);
+        limits = checkAgentLimits(agent, body.maxTurns, body.maxBudgetUsd ?? null);
         prompt = checkMessage(body.prompt);
         if (body.resume) checkResumeId(body.resume);
         cwd = safeRepoPath(String(body.taskPath ?? "").trim(), ".");
         if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
         if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
-        const floor = await devClaudeFloor();
-        if (!floor.installed) throw new Error("Binaire `claude` introuvable. Installez-le avec `npm install -g @anthropic-ai/claude-code`.");
-        if (floor.checked === false) throw new Error("GitWand could not check this Claude Code (`claude --help` failed).");
-        if (!floor.supported) throw new Error("This Claude Code is too old for background runs. Update it (`claude update`) and try again.");
+        if (agent === "codex") {
+          const floor = await devCodexFloor();
+          if (!floor.installed) throw new Error(CODEX_INSTALL_SENTENCE);
+          if (floor.checked === false) throw new Error("GitWand could not check this Codex (`codex exec --help` failed).");
+          if (!floor.supported) throw new Error("Update Codex to run it in the background (`codex update`, or your package manager).");
+        } else {
+          const floor = await devClaudeFloor();
+          if (!floor.installed) throw new Error("Binaire `claude` introuvable. Installez-le avec `npm install -g @anthropic-ai/claude-code`.");
+          if (floor.checked === false) throw new Error("GitWand could not check this Claude Code (`claude --help` failed).");
+          if (!floor.supported) throw new Error("This Claude Code is too old for background runs. Update it (`claude update`) and try again.");
+        }
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
       const id = devPtyNextId++;
       let proc;
       try {
-        const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings: claudeLaunchArgs() });
-        proc = spawnRun({ program: "claude", args, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
+        if (agent === "codex") {
+          // No GitWand hooks for a Codex run, and no Claude API keys (`claudeSpawnEnv`).
+          proc = spawnTurnRun({
+            program: CODEX_BIN,
+            firstArgs: codexRunArgs({ level, resume: body.resume || null }),
+            nextArgs: (thread) => codexRunArgs({ level, resume: thread }),
+            cwd,
+            env: { ...claudeSpawnEnv },
+            prompt,
+            maxSteps: limits.maxTurns,
+            knownThread: body.resume || null,
+          });
+        } else {
+          const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings: claudeLaunchArgs() });
+          proc = spawnRun({ program: "claude", args, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
+        }
       } catch (e) {
         return jsonResponse(req, res, { error: String(e.message ?? e) }, 500);
       }
       let runCwd = cwd;
       try { runCwd = realpathSync.native(cwd); } catch (_) {}
-      devPtyTrack(id, proc, { cwd: runCwd, kind: "run:claude", cols: 0, rows: 0 }, null, null);
+      devPtyTrack(id, proc, { cwd: runCwd, kind: `run:${agent}`, cols: 0, rows: 0 }, null, null);
       return jsonResponse(req, res, { id });
     }
-    // POST /api/run-send { id, text }: a follow-up, one stream-json user message.
+    // POST /api/run-send { id, text }: a follow-up. Claude: one stream-json user message; Codex: the next turn.
     if (url.pathname === "/api/run-send" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const { id, text } = await readBody(req);
-      let line;
+      let clean;
       try {
-        line = userMessageLine(checkMessage(text));
+        clean = checkMessage(text);
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -13148,7 +13212,8 @@ async function handleRequest(req, res) {
       if (!entry) return jsonResponse(req, res, { error: "session not found" }, 404);
       if (!entry.proc.run) return jsonResponse(req, res, { error: "not a run" }, 409);
       try {
-        entry.proc.send(line);
+        if (entry.proc.turns) await entry.proc.sendTurn(clean);
+        else entry.proc.send(userMessageLine(clean));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 409);
       }

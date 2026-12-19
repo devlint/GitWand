@@ -1614,11 +1614,6 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
     Ok(())
 }
 
-/// The kind of a session ("run:claude", "run:codex"), if it exists.
-pub(crate) fn session_kind(id: u64) -> Option<String> {
-    find_record(id).map(|r| r.kind.clone())
-}
-
 /// Whether a session takes its follow-ups as new turns (one process per turn).
 pub(crate) fn is_per_turn(id: u64) -> bool {
     matches!(
