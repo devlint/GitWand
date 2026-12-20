@@ -8,7 +8,7 @@ import AgentIcon from "../components/AgentIcon.vue";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import type { WorkspaceKey } from "../locales/workspace/en";
-import { tw } from "../utils/workspaceStrings";
+import { tw, twCount } from "../utils/workspaceStrings";
 import { actionErrorText, untrustedEntries, type CatalogEntry } from "./actionCatalog";
 import type { Task } from "./useTasks";
 
@@ -37,24 +37,29 @@ const sections = computed(() => {
   const list = props.catalog ?? [];
   const of = (source: CatalogEntry["source"]) => list.filter((e) => e.source === source);
   return [
-    { id: "repository", title: tw("action.pickerRepo"), empty: tw("action.pickerEmptyRepo"), entries: of("repository") },
-    { id: "personal", title: tw("action.pickerMine"), empty: tw("action.pickerEmptyMine"), entries: of("personal") },
-    { id: "builtin", title: tw("action.pickerBuiltin"), empty: tw("action.pickerEmptyBuiltin"), entries: of("builtin") },
+    { id: "repository", title: tw("action.sectionRepo"), hint: tw("action.sectionRepoHint"), empty: tw("action.noneRepo"), entries: of("repository") },
+    { id: "personal", title: tw("action.sectionMine"), hint: null, empty: tw("action.noneMine"), entries: of("personal") },
+    { id: "builtin", title: tw("action.sectionBuiltin"), hint: null, empty: tw("action.pickerEmptyBuiltin"), entries: of("builtin") },
   ];
 });
 const waiting = computed(() => (props.catalog ? untrustedEntries(props.catalog).length : 0));
 
-/** A repository file that another file holds the key of, or a built-in a higher source replaces, cannot start. */
+/** Whether the row offers Run at all: a file in error, a repository file another file holds the key of, or a built-in a higher source replaces, does not. */
+function offered(e: CatalogEntry): boolean {
+  return e.state !== "error" && (e.source === "personal" || e.shadowedBy === null);
+}
+/** Whether Run is enabled: a repository file must also be trusted and unchanged. */
 function startable(e: CatalogEntry): boolean {
-  if (e.state === "error") return false;
-  if (e.source === "repository") return e.state === "ready" && e.shadowedBy === null;
-  if (e.source === "builtin") return e.shadowedBy === null;
-  return true;
+  return offered(e) && (e.source !== "repository" || e.state === "ready");
+}
+/** A key for a row: error entries carry no file, and two stems can differ only by case. */
+function rowKey(e: CatalogEntry, i: number): string {
+  return `${e.source}:${e.file?.name ?? e.personalId ?? `${e.key}#${i}`}`;
 }
 function shadowNote(e: CatalogEntry): string | null {
   if (e.shadowedBy === null) return null;
   if (e.source === "repository") return tw("action.pickerShadowedRepo");
-  if (e.source === "personal") return tw("action.pickerShadowedMine");
+  if (e.source === "personal") return tw("action.shadowedByRepo");
   return tw(e.shadowedBy === "repository" ? "action.builtinReplacedRepo" : "action.builtinReplacedMine");
 }
 function sameNameNote(e: CatalogEntry): string | null {
@@ -63,33 +68,34 @@ function sameNameNote(e: CatalogEntry): string | null {
 }
 function stateLabel(e: CatalogEntry): string | null {
   const key: WorkspaceKey | null =
-    e.state === "untrusted" ? "action.pickerStateUntrusted" : e.state === "changed" ? "action.pickerStateChanged" : null;
+    e.state === "untrusted" ? "action.untrusted" : e.state === "changed" ? "action.changed" : null;
   return key ? tw(key) : null;
 }
 function levelLabel(e: CatalogEntry): string | null {
   if (e.source !== "repository" || e.state === "error" || e.level === null) return null;
-  return tw(e.level === "write" ? "action.pickerLevelWrite" : "action.pickerLevelRead");
+  return tw(e.level === "write" ? "action.suggestsWrite" : "action.suggestsRead");
 }
 </script>
 
 <template>
-  <BaseModal :title="tw('action.pickerTitle', task.name ?? '')" size="md" @close="emit('cancel')">
+  <BaseModal :title="tw('action.pickerTitle')" size="md" @close="emit('cancel')">
     <div class="ws-picker">
       <p v-if="catalog === null" class="ws-picker__note" role="status">{{ tw("action.pickerLoading") }}</p>
       <template v-else>
-        <p v-if="listError" class="ws-picker__warn">{{ tw("action.pickerListError", listError) }}</p>
-        <p v-if="truncated" class="ws-picker__warn">{{ tw("action.pickerTruncated") }}</p>
+        <p v-if="listError" class="ws-picker__warn">{{ tw("action.listError", listError) }}</p>
+        <p v-if="truncated" class="ws-picker__warn">{{ tw("action.listTruncated") }}</p>
         <div v-if="waiting > 0" class="ws-picker__trust">
-          <span>{{ waiting === 1 ? tw("action.pickerUntrustedOne") : tw("action.pickerUntrustedOther", waiting) }}</span>
+          <span>{{ twCount(waiting, "action.untrustedOne", "action.untrustedOther") }}</span>
           <button type="button" class="bm-btn bm-btn--ghost" :disabled="busy" @click="emit('trust')">
-            {{ tw("action.pickerReviewTrust") }}
+            {{ tw("action.reviewTrust") }}
           </button>
         </div>
         <section v-for="s in sections" :key="s.id" class="ws-picker__section">
           <h3 class="ws-picker__head">{{ s.title }}</h3>
+          <p v-if="s.hint" class="ws-picker__note ws-picker__hint">{{ s.hint }}</p>
           <p v-if="s.entries.length === 0" class="ws-picker__note">{{ s.empty }}</p>
           <ul v-else class="ws-picker__list">
-            <li v-for="e in s.entries" :key="`${e.source}:${e.file?.name ?? e.personalId ?? e.key}`" class="ws-picker__row">
+            <li v-for="(e, i) in s.entries" :key="rowKey(e, i)" class="ws-picker__row">
               <div class="ws-picker__main">
                 <div class="ws-picker__title">
                   <span v-if="e.agent" class="ws-picker__agent" aria-hidden="true"><AgentIcon :agent="e.agent" :size="14" /></span>
@@ -103,21 +109,22 @@ function levelLabel(e: CatalogEntry): string | null {
                 <p v-if="sameNameNote(e)" class="ws-picker__note">{{ sameNameNote(e) }}</p>
               </div>
               <div class="ws-picker__acts">
-                <button v-if="e.personalId" type="button" class="bm-btn bm-btn--ghost" data-edit :disabled="busy" @click="emit('edit', e.personalId!)">
-                  {{ tw("action.pickerEdit") }}
+                <button v-if="e.personalId" type="button" class="bm-btn bm-btn--ghost" data-edit :aria-label="tw('action.editNamed', e.name)" :disabled="busy" @click="emit('edit', e.personalId!)">
+                  {{ tw("action.edit") }}
                 </button>
-                <button v-if="e.personalId" type="button" class="bm-btn bm-btn--ghost" data-delete :disabled="busy" @click="emit('delete', e.personalId!)">
-                  {{ tw("action.pickerDelete") }}
+                <button v-if="e.personalId" type="button" class="bm-btn bm-btn--ghost" data-delete :aria-label="tw('action.deleteNamed', e.name)" :disabled="busy" @click="emit('delete', e.personalId!)">
+                  {{ tw("action.delete") }}
                 </button>
                 <button
-                  v-if="e.state !== 'error' && (e.source !== 'builtin' || e.shadowedBy === null) && !(e.source === 'repository' && e.shadowedBy !== null)"
+                  v-if="offered(e)"
                   type="button"
                   class="bm-btn bm-btn--primary"
                   data-run
+                  :aria-label="tw('action.runNamed', e.name)"
                   :disabled="busy || !startable(e)"
                   @click="emit('run', e)"
                 >
-                  {{ tw("action.pickerRun") }}
+                  {{ tw("action.run") }}
                 </button>
               </div>
             </li>
@@ -127,8 +134,8 @@ function levelLabel(e: CatalogEntry): string | null {
       <p v-if="refusal" class="ws-picker__error" role="alert">{{ refusal }}</p>
     </div>
     <template #footer>
-      <button type="button" class="bm-btn bm-btn--ghost" :disabled="busy" @click="emit('blank')">{{ tw("action.pickerBlank") }}</button>
-      <button type="button" class="bm-btn bm-btn--ghost" :disabled="busy" @click="emit('new')">{{ tw("action.pickerNew") }}</button>
+      <button type="button" class="bm-btn bm-btn--ghost" :disabled="busy" @click="emit('blank')">{{ tw("action.blankRun") }}</button>
+      <button type="button" class="bm-btn bm-btn--ghost" :disabled="busy" @click="emit('new')">{{ tw("action.newAction") }}</button>
       <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
     </template>
   </BaseModal>
@@ -192,7 +199,7 @@ function levelLabel(e: CatalogEntry): string | null {
   border-radius: var(--radius-sm);
 }
 .ws-picker__chip--warn {
-  color: var(--color-warning, var(--color-text));
+  color: var(--ws-waiting-text);
 }
 .ws-picker__desc,
 .ws-picker__note,
@@ -207,10 +214,10 @@ function levelLabel(e: CatalogEntry): string | null {
   color: var(--color-text-muted);
 }
 .ws-picker__warn {
-  color: var(--color-warning, var(--color-text));
+  color: var(--ws-waiting-text);
 }
 .ws-picker__error {
-  color: var(--color-danger, var(--color-text));
+  color: var(--ws-danger-text);
 }
 .ws-picker__acts {
   display: flex;

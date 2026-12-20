@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, type App } from "vue";
 import { buildCatalog, type CatalogEntry } from "../actionCatalog";
 import ActionPicker from "../ActionPicker.vue";
@@ -67,7 +67,7 @@ describe("ActionPicker", () => {
   it("shows the three sections in order", async () => {
     await mount({ catalog: catalog([file("a.md", "do a")], [personal("p1", "Mine")], { "a.md": "trusted" }) });
     const heads = [...root().querySelectorAll("h3")].map((h) => h.textContent);
-    expect(heads).toEqual([en["action.pickerRepo"], en["action.pickerMine"], en["action.pickerBuiltin"]]);
+    expect(heads).toEqual([en["action.sectionRepo"], en["action.sectionMine"], en["action.sectionBuiltin"]]);
     expect(rows().map((r) => r.querySelector(".ws-picker__name")!.textContent)).toEqual([
       "A", "Mine", en["action.builtin.fixCi"], en["action.builtin.addressReview"],
     ]);
@@ -75,15 +75,15 @@ describe("ActionPicker", () => {
 
   it("shows the empty lines", async () => {
     await mount();
-    expect(root().textContent).toContain(en["action.pickerEmptyRepo"]);
-    expect(root().textContent).toContain(en["action.pickerEmptyMine"]);
+    expect(root().textContent).toContain(en["action.noneRepo"]);
+    expect(root().textContent).toContain(en["action.noneMine"]);
   });
 
   it("an untrusted row cannot run and Review and trust emits trust", async () => {
     const ev = await mount({ catalog: catalog([file("a.md", "do a")]) });
     expect(runBtn(rowOf("A")).disabled).toBe(true);
-    expect(root().textContent).toContain(en["action.pickerStateUntrusted"]);
-    btn(en["action.pickerReviewTrust"]).click();
+    expect(root().textContent).toContain(en["action.untrusted"]);
+    btn(en["action.reviewTrust"]).click();
     expect(ev.trust).toHaveLength(1);
   });
 
@@ -103,7 +103,7 @@ describe("ActionPicker", () => {
 
   it("a personal row shadowed by the repository shows a note and still runs", async () => {
     await mount({ catalog: catalog([file("tests.md", "x")], [personal("p1", "Tests")], { "tests.md": "trusted" }) });
-    const r = rows().find((x) => x.textContent!.includes(en["action.pickerShadowedMine"]))!;
+    const r = rows().find((x) => x.textContent!.includes(en["action.shadowedByRepo"]))!;
     expect(r).toBeTruthy();
     expect(runBtn(r).disabled).toBe(false);
   });
@@ -138,8 +138,8 @@ describe("ActionPicker", () => {
 
   it("Blank, New and Cancel emit", async () => {
     const ev = await mount();
-    btn(en["action.pickerBlank"]).click();
-    btn(en["action.pickerNew"]).click();
+    btn(en["action.blankRun"]).click();
+    btn(en["action.newAction"]).click();
     btn("Cancel").click();
     expect(ev.blank).toHaveLength(1);
     expect(ev.new).toHaveLength(1);
@@ -154,7 +154,63 @@ describe("ActionPicker", () => {
   it("listError and truncated show", async () => {
     await mount({ listError: "boom", truncated: true });
     expect(root().textContent).toContain("boom");
-    expect(root().textContent).toContain(en["action.pickerTruncated"]);
+    expect(root().textContent).toContain(en["action.listTruncated"]);
+  });
+
+  it("the title is the table's, even for an unnamed task", async () => {
+    await mount({ task: { id: "t1", name: null, branch: "feat/x", path: "/w/x" } });
+    const title = root().querySelector(".base-modal")!.textContent!;
+    expect(title).toContain(en["action.pickerTitle"]);
+    expect(title).not.toMatch(/Action on\s/);
+  });
+
+  it("the repository heading carries its hint", async () => {
+    await mount();
+    expect(root().textContent).toContain(en["action.sectionRepoHint"]);
+  });
+
+  it("the untrusted line is singular for one and plural for several", async () => {
+    await mount({ catalog: catalog([file("a.md", "x")]) });
+    expect(root().textContent).toContain(en["action.untrustedOne"]);
+    document.body.innerHTML = "";
+    app?.unmount();
+    await mount({ catalog: catalog([file("a.md", "x"), file("b.md", "y")]) });
+    expect(root().textContent).toContain("2 Actions of this repository are not trusted yet.");
+  });
+
+  it("a changed row shows its chip and cannot run", async () => {
+    await mount({ catalog: catalog([file("a.md", "x")], [], { "a.md": "changed" }) });
+    expect(rowOf("A").textContent).toContain(en["action.changed"]);
+    expect(runBtn(rowOf("A")).disabled).toBe(true);
+  });
+
+  it("a built-in replaced by a personal Action shows the note and no Run", async () => {
+    await mount({ catalog: catalog([], [personal("p1", "x")].map((p) => ({ ...p, name: "Fix-CI" }))) });
+    const r = rows().find((x) => x.textContent!.includes(en["action.builtinReplacedMine"]));
+    expect(r).toBeTruthy();
+    expect(r!.querySelector("[data-run]")).toBeNull();
+  });
+
+  it("names and descriptions render as text, never as markup", async () => {
+    await mount({ catalog: catalog([], [personal("p1", "<b>x</b>")]) });
+    expect(root().querySelector("b")).toBeNull();
+    expect(rowOf("<b>x</b>")).toBeTruthy();
+  });
+
+  it("two error files that differ only by case get distinct row keys", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await mount({ catalog: catalog([file("A.md", null, { error: "tooLarge" }), file("a.md", null, { error: "tooLarge" })]) });
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("Duplicate key"))).toHaveLength(0);
+    warn.mockRestore();
+    expect(rows().filter((r) => r.textContent!.includes(en["action.fileError.tooLarge"]))).toHaveLength(2);
+  });
+
+  it("each row's buttons have a distinct accessible name", async () => {
+    await mount({ catalog: catalog([file("a.md", "x")], [personal("p1", "Mine")], { "a.md": "trusted" }) });
+    const names = [...root().querySelectorAll<HTMLButtonElement>("[data-run],[data-edit],[data-delete]")].map((b) => b.getAttribute("aria-label"));
+    expect(names.every((n) => !!n)).toBe(true);
+    expect(new Set(names).size).toBe(names.length);
+    expect(runBtn(rowOf("Mine")).getAttribute("aria-label")).toBe("Run Mine");
   });
 
   it("no pill-shaped button", async () => {
