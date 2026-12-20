@@ -295,6 +295,70 @@ describe("useRuns: Codex", () => {
   });
 });
 
+describe("useRuns, Vibe and OpenCode", () => {
+  const fx = (agent: string, name: string) =>
+    readFileSync(join(__dirname, "..", "runReaders", "__fixtures__", agent, `${name}.jsonl`), "utf8").split("\n").filter(Boolean);
+  const vopts = { ...opts, agent: "vibe" as const };
+  const oopts = { ...opts, agent: "opencode" as const };
+
+  it("a Vibe run: one user step per turn from the stream, the fixed uuid, the tab alive", async () => {
+    const { runs, records } = setup();
+    const tab = await runs.startRun(vopts);
+    expect(tab).toMatchObject({ type: "run", agentSeen: "vibe" });
+    fx("vibe", "write-run").forEach((l) => push(l + "\n"));
+    const st = runs.stateOf("/t", tab);
+    expect(st.agent).toBe("vibe");
+    expect(st.steps.filter((s) => s.kind === "message" && s.role === "user")).toHaveLength(1);
+    expect(records.recordForSession(tab.sessionId)!.agentSessionId).toBe("00000000-0000-4000-8000-000000000001");
+    expect(tab.alive).toBe(true);
+  });
+
+  it("an OpenCode run reaches your turn at the end, with the session id recorded", async () => {
+    const { runs, records, applyStatus } = setup();
+    const tab = await runs.startRun(oopts);
+    fx("opencode", "write-run").forEach((l) => push(l + "\n"));
+    expect(applyStatus.mock.calls[applyStatus.mock.calls.length - 1][2]).toBe("end");
+    expect(tab.alive).toBe(true);
+    expect(records.recordForSession(tab.sessionId)!.agentSessionId).toBe("ses_FixtureSession000000000001");
+  });
+
+  it("an OpenCode record keeps the cost the usage item filled in", async () => {
+    const { runs, records } = setup();
+    const tab = await runs.startRun(oopts);
+    fx("opencode", "write-run")
+      .map((l) => (l.includes("session.usage.updated") ? l.replace('"cost":0}}', '"cost":0.42}}') : l))
+      .forEach((l) => push(l + "\n"));
+    const st = runs.stateOf("/t", tab);
+    expect(st.lastEnd?.costUsd).toBe(0.42);
+    expect(records.recordForSession(tab.sessionId)!.costUsd).toBe(0.42);
+  });
+
+  it("OpenCode sends no budget, Vibe keeps it", async () => {
+    const { runs, records } = setup();
+    const t1 = await runs.startRun({ ...oopts, maxBudgetUsd: 2 });
+    expect(started?.maxBudgetUsd).toBeNull();
+    expect(records.recordForSession(t1.sessionId)!.maxBudgetUsd).toBeNull();
+    const t2 = await runs.startRun({ ...vopts, maxBudgetUsd: 2 });
+    expect(started?.maxBudgetUsd).toBe(2);
+    expect(records.recordForSession(t2.sessionId)!.maxBudgetUsd).toBe(2);
+  });
+
+  it("an adopted Vibe tab has an unknown level", async () => {
+    const { sessions, runs, records } = setup();
+    const tab = await sessions.openTab("/t", "/t", (id, c) => routeOutput(id, c), { type: "run", agent: "vibe", spawn: async () => 93 });
+    runs.ensureFed("/t", tab);
+    for (const l of fx("vibe", "write-run")) routeOutput(tab.id, l + "\n");
+    expect(records.recordForSession(93)).toMatchObject({ agent: "vibe" });
+    expect(runs.stateOf("/t", tab)).toMatchObject({ agent: "vibe", levelKnown: false });
+  });
+
+  it("a Codex record cannot resume as OpenCode", async () => {
+    const { runs, records } = setup();
+    const earlier = records.add({ taskPath: "/t", agent: "codex", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: null, startedAt: Date.now() - 1000, agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: 1, outcome: "done", turns: null, costUsd: null, dismissed: false });
+    await expect(runs.startRun({ ...oopts, resumeOf: earlier })).rejects.toThrow("another agent");
+  });
+});
+
 function feed0(tabId: number, name: string) {
   for (const l of lines(name)) routeOutput(tabId, l + "\n");
 }

@@ -111,3 +111,17 @@ describe("runRecords", () => {
     expect(runTitle("x".repeat(100), 40).length).toBe(40);
   });
 });
+
+describe("records of Vibe and OpenCode runs", () => {
+  it("round-trips through the storage and is continuable", () => {
+    const local = mem();
+    const session = mem();
+    const now = () => 1_000_000_000_000 + 1000;
+    const a = createRunRecords({ local, session, now });
+    a.add(base({ agent: "vibe", agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: now() }));
+    a.add(base({ agent: "opencode", agentSessionId: "ses_FixtureSession000000000001", endedAt: now() }));
+    const b = createRunRecords({ local, session, now });
+    expect(b.all().map((r) => r.agent).sort()).toEqual(["opencode", "vibe"]);
+    expect(b.continuable("/t", new Set()).map((r) => r.agent).sort()).toEqual(["opencode", "vibe"]);
+  });
+});

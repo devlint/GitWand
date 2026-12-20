@@ -878,6 +878,7 @@ export const DOMAINS = {
       "workspace/runReaders/__fixtures__/opencode/*.jsonl",
       "workspace/runReaders/*.ts",
       "workspace/runState.ts",
+      "workspace/runAgents.ts",
       "workspace/runRecords.ts",
       "workspace/useRuns.ts",
       "workspace/runLaunch.ts",
@@ -898,7 +899,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount, TaskLauncher, WorkspaceEmpty; background runs: runReaders (claude, codex, runFixture), runState, runRecords, runLaunch, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount, TaskLauncher, WorkspaceEmpty; background runs: runReaders (claude, codex, runFixture), runState, runAgents, runRecords, runLaunch, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog. Background runs: a real `claude -p` run in a task worktree, steps, permission cards, follow-up, stop, reload and resume (slice 2 QA list); a real `codex exec --json` run (read-only then a follow-up that tries to write, a step limit, a follow-up as a new turn, stop, resume), scenarios in the slice 3 QA list.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater. A run launched from a dev:web started inside Claude Code (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces its permission mode back to default). Codex's refusal on Windows (the dev-server refuses on win32, not exercised on macOS).",

@@ -12,6 +12,7 @@ import { attachTerminal, routeOutput } from "../composables/terminalOutput";
 import { onTabExit, onTabRemoved, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
 import { runSend, runStart, runStop, type RunAgentId, type RunLevel } from "../utils/backend-runs";
 import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunRecord, type RunRecords } from "./runRecords";
+import { agentCaps, isRunAgent } from "./runAgents";
 import { endSentence } from "./runChrome";
 import { readerFor, type RunReader } from "./runReaders";
 import { applyItems, exitOutcome, interruptOpenTools, newRunState, type RunState } from "./runState";
@@ -71,7 +72,7 @@ export function __resetRunsForTests(): void {
 function defaultsFor(tab: TerminalTab, record: RunRecord | null): RunState {
   return reactive(
     newRunState({
-      agent: record?.agent ?? (tab.agentSeen === "codex" ? "codex" : "claude"),
+      agent: record?.agent ?? (isRunAgent(tab.agentSeen) ? tab.agentSeen : "claude"),
       taskPath: record?.taskPath ?? tab.cwd,
       level: record?.level ?? "read",
       maxTurns: record?.maxTurns ?? 30,
@@ -140,8 +141,8 @@ export function useRuns(over: Partial<RunDeps> = {}) {
         }
       } else {
         // A session adopted without a record (another page started it): rebuild one from its first start.
-        // A Codex stream does not carry the level: the head then shows none.
-        if (st.agent === "codex") st.levelKnown = false;
+        // Only a Claude stream carries the level: the head then shows none.
+        if (st.agent !== "claude") st.levelKnown = false;
         st.level = st.agent === "claude" && start.permissionMode === "acceptEdits" ? "write" : "read";
         st.taskPath = tab.cwd;
         rec = deps.records.add({
@@ -164,8 +165,10 @@ export function useRuns(over: Partial<RunDeps> = {}) {
         beforeRecord.delete(tab.id);
       }
     }
-    const end = items.find((i) => i.op === "end");
-    if (end && end.op === "end" && rec) deps.records.update(rec.id, { turns: end.turns, costUsd: end.costUsd });
+    // The merged end (not the reader's item): runState fills OpenCode's cost from its usage.
+    if (items.some((i) => i.op === "end") && rec && st.lastEnd) {
+      deps.records.update(rec.id, { turns: st.lastEnd.turns, costUsd: st.lastEnd.costUsd });
+    }
     if (reading !== null) {
       const message = reading === "end" && st.lastEnd ? endSentence(st.lastEnd, st) : undefined;
       deps.applyStatus(scope, tab.id, reading, message, replay);
@@ -220,8 +223,8 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     const o = { ...options, agent: options.agent ?? ("claude" as const) };
     if (o.resumeOf && o.resumeOf.agent !== o.agent) throw new Error("This run was started with another agent.");
     const resume = o.resumeOf?.agentSessionId ?? null;
-    // Codex takes no dollar limit.
-    const maxBudgetUsd = o.agent === "codex" ? null : o.maxBudgetUsd;
+    // Codex and OpenCode take no dollar limit.
+    const maxBudgetUsd = agentCaps(o.agent).dollar ? o.maxBudgetUsd : null;
     const firstLine = o.prompt.split("\n").find((l) => l.trim() !== "") ?? "";
     const tab = await deps.sessions.openTab(
       o.scope,

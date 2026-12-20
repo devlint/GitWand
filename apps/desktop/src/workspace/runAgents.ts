@@ -1,0 +1,34 @@
+/**
+ * What differs between the agents a background run can use, in one pure table
+ * (Decision S1), so no file tests `agent === "codex"`.
+ */
+import type { RunAgentId } from "../utils/backend-runs";
+
+/** The form's order. */
+export const RUN_AGENTS: readonly RunAgentId[] = ["claude", "codex", "vibe", "opencode"];
+
+export interface AgentCaps {
+  /** The agent takes a dollar limit. */
+  dollar: boolean;
+  /** What the form's limit counts. */
+  limitWord: "turns" | "steps";
+  /** The agent can ask for a permission (a card answers it). */
+  canAsk: boolean;
+  /** A follow-up starts a new process per turn (the run is between processes at your turn). */
+  perTurn: boolean;
+}
+
+const CAPS: Record<RunAgentId, AgentCaps> = {
+  claude: { dollar: true, limitWord: "turns", canAsk: true, perTurn: false },
+  codex: { dollar: false, limitWord: "steps", canAsk: false, perTurn: true },
+  vibe: { dollar: true, limitWord: "turns", canAsk: false, perTurn: true },
+  opencode: { dollar: false, limitWord: "turns", canAsk: true, perTurn: false },
+};
+
+export function agentCaps(agent: RunAgentId): AgentCaps {
+  return CAPS[agent];
+}
+
+export function isRunAgent(x: unknown): x is RunAgentId {
+  return typeof x === "string" && (RUN_AGENTS as readonly string[]).includes(x);
+}

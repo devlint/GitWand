@@ -6,6 +6,7 @@
  * Storage that throws is tolerated: records then live for the page only.
  */
 import type { RunAgentId, RunLevel } from "../utils/backend-runs";
+import { isRunAgent } from "./runAgents";
 import type { exitOutcome } from "./runState";
 
 export const RUNS_KEY = "gitwand-runs";
@@ -25,7 +26,7 @@ export interface RunRecord {
   maxTurns: number;
   maxBudgetUsd: number | null;
   startedAt: number;
-  /** The agent's own session id: Claude's session, Codex's thread. */
+  /** The agent's own session id: Claude's session, Codex's thread, Vibe's session uuid, OpenCode's `ses_` id. */
   agentSessionId: string | null;
   endedAt: number | null;
   outcome: ReturnType<typeof exitOutcome> | "gitwand-closed" | null;
@@ -66,7 +67,7 @@ function isRecord(r: unknown): r is RunRecord {
   return (
     typeof o.id === "string" &&
     typeof o.taskPath === "string" &&
-    (o.agent === "claude" || o.agent === "codex") &&
+    isRunAgent(o.agent) &&
     typeof o.startedAt === "number" &&
     (o.level === "read" || o.level === "write")
   );
