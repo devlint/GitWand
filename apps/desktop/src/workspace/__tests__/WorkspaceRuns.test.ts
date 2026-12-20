@@ -196,7 +196,7 @@ describe("WorkspaceShell — background runs", () => {
       JSON.stringify({
         v: 1,
         runs: [
-          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false },
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, agentSessionId: "feedbeef-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false },
         ],
       }),
     );
@@ -222,7 +222,7 @@ describe("WorkspaceShell — background runs", () => {
       JSON.stringify({
         v: 1,
         runs: [
-          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: Date.now() - 30_000, outcome: "done", turns: 1, costUsd: null, dismissed: false },
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, agentSessionId: "feedbeef-1234", endedAt: Date.now() - 30_000, outcome: "done", turns: 1, costUsd: null, dismissed: false },
         ],
       }),
     );

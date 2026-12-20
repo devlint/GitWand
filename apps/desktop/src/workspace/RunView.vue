@@ -34,7 +34,7 @@ const record = computed<RunRecord | null>(() => {
   return runs.records.recordForSession(props.tab.sessionId);
 });
 const endedOutcome = computed(() => record.value?.outcome ?? exitOutcome(state.value, props.tab.exitCode));
-const canContinue = computed(() => !props.tab.alive && record.value !== null && record.value.claudeSessionId !== null);
+const canContinue = computed(() => !props.tab.alive && record.value !== null && record.value.agentSessionId !== null);
 
 // ── Follow-up ─────────────────────────────────────────────
 const draft = ref("");

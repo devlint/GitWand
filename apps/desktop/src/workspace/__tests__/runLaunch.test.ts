@@ -8,7 +8,7 @@ const ok: RunAgentInfo = { installed: true, supported: true, login: "subscriptio
 const form = (o: Partial<RunFormState> = {}): RunFormState => ({ prompt: "do it", level: "write", maxTurns: 30, useBudget: false, maxBudgetUsd: 2, ...o });
 const rec = (o: Partial<RunRecord> = {}): RunRecord => ({
   id: "r", taskPath: "/t", agent: "claude", title: "x", level: "read", maxTurns: 7, maxBudgetUsd: null, startedAt: 1,
-  claudeSessionId: "abc-12345678", endedAt: 2, outcome: "done", turns: 1, costUsd: null, dismissed: false, ...o,
+  agentSessionId: "abc-12345678", endedAt: 2, outcome: "done", turns: 1, costUsd: null, dismissed: false, ...o,
 });
 
 describe("formDefaults", () => {

@@ -8,7 +8,7 @@ function mem() {
 }
 const base = (over: Partial<Omit<RunRecord, "id">> = {}): Omit<RunRecord, "id"> => ({
   taskPath: "/t", agent: "claude", title: "x", level: "write", maxTurns: 30, maxBudgetUsd: null,
-  startedAt: 1_000_000_000_000, claudeSessionId: "sess-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false,
+  startedAt: 1_000_000_000_000, agentSessionId: "sess-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false,
   ...over,
 });
 function make(now = { t: 1_000_000_000_000 }, local = mem(), session = mem()) {
@@ -66,10 +66,26 @@ describe("runRecords", () => {
     const live = r.add(base({ startedAt: now.t, endedAt: now.t, outcome: "done" }));
     r.add(base({ taskPath: "/other", startedAt: now.t }));
     r.add(base({ dismissed: true, startedAt: now.t }));
-    r.add(base({ claudeSessionId: null, startedAt: now.t }));
+    r.add(base({ agentSessionId: null, startedAt: now.t }));
     r.add(base({ startedAt: now.t - 2 * DAY, endedAt: now.t - 2 * DAY }));
     const got = r.continuable("/t", new Set([live.id]));
     expect(got.map((x) => x.id)).toEqual([ok[0].id, ok[1].id, ok[2].id]);
+  });
+
+  it("a record stored by slice 2 loads, its claudeSessionId read as agentSessionId", () => {
+    const local = mem();
+    local.m.set(RUNS_KEY, JSON.stringify({ v: 1, runs: [{ id: "a", taskPath: "/t", agent: "claude", title: "old", level: "write", maxTurns: 30, maxBudgetUsd: null, startedAt: 1_000_000_000_000, claudeSessionId: "abc-12345678", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false }] }));
+    const { r } = make(undefined, local);
+    expect(r.all()[0]).toMatchObject({ id: "a", agentSessionId: "abc-12345678" });
+    expect("claudeSessionId" in r.all()[0]).toBe(false);
+  });
+
+  it("a Codex record round-trips and is continuable with a thread id", () => {
+    const { r, local } = make();
+    const a = r.add(base({ agent: "codex", agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: 1_000_000_000_000, outcome: "done" }));
+    const again = createRunRecords({ local, session: mem(), now: () => 1_000_000_000_000 });
+    expect(again.all()[0]).toMatchObject({ id: a.id, agent: "codex" });
+    expect(again.continuable("/t", new Set()).map((x) => x.id)).toEqual([a.id]);
   });
 
   it("storage that throws is tolerated", () => {

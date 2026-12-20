@@ -45,7 +45,7 @@ function setup() {
   return { sessions, records, applyStatus, send, stop, start, runs };
 }
 
-const opts = { scope: "/t", taskPath: "/t", prompt: "Reply with the single word one.", level: "write" as const, maxTurns: 30, maxBudgetUsd: null };
+const opts = { scope: "/t", agent: "claude" as const, taskPath: "/t", prompt: "Reply with the single word one.", level: "write" as const, maxTurns: 30, maxBudgetUsd: null };
 const feed = (name: string) => lines(name).forEach((l) => push(l + "\n"));
 
 beforeEach(() => {
@@ -71,7 +71,7 @@ describe("useRuns", () => {
     expect(applyStatus.mock.calls.every((c) => c[0] === "/t" && c[1] === tab.id && c[4] === false)).toBe(true);
     const rec = records.recordForSession(tab.sessionId)!;
     expect(rec).toMatchObject({ turns: 3, taskPath: "/t", level: "write" });
-    expect(rec.claudeSessionId).toMatch(/^00000000/);
+    expect(rec.agentSessionId).toMatch(/^00000000/);
   });
 
   it("a chunk split mid-line is joined", async () => {
@@ -188,12 +188,12 @@ describe("useRuns", () => {
 
   it("a resumed run passes the earlier Claude session id and stores a new record", async () => {
     const { runs, records } = setup();
-    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, claudeSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false });
+    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false });
     const tab = await runs.startRun({ ...opts, level: "read", resumeOf: earlier });
     expect(started?.resume).toBe("abc-12345678");
     const rec = records.recordForSession(tab.sessionId)!;
     expect(rec.id).not.toBe(earlier.id);
-    expect(rec.claudeSessionId).toBe("abc-12345678");
+    expect(rec.agentSessionId).toBe("abc-12345678");
   });
 
   it("closing a tab is the registry's: the feed is dropped with it", async () => {
@@ -201,6 +201,73 @@ describe("useRuns", () => {
     const tab = await runs.startRun(opts);
     await sessions.closeTab("/t", tab.id);
     expect(() => push(lines("max-turns")[0] + "\n")).not.toThrow();
+  });
+});
+
+describe("useRuns: Codex", () => {
+  const codexDir = join(__dirname, "..", "runReaders", "__fixtures__", "codex");
+  const codexLines = (name: string) => readFileSync(join(codexDir, `${name}.jsonl`), "utf8").split("\n").filter(Boolean);
+  const copts = { ...opts, agent: "codex" as const, level: "read" as const };
+
+  it("a Codex run reads its stream with the Codex reader, through two turns", async () => {
+    const { runs, applyStatus, records } = setup();
+    const tab = await runs.startRun(copts);
+    expect(tab).toMatchObject({ type: "run", agentSeen: "codex" });
+    expect(started).toMatchObject({ agent: "codex" });
+    codexLines("follow-up").forEach((l) => push(l + "\n"));
+    const st = runs.stateOf("/t", tab);
+    expect(st.agent).toBe("codex");
+    expect(st.steps.filter((s) => s.kind === "message" && s.role === "user")).toHaveLength(2);
+    expect(applyStatus.mock.calls.filter((c) => c[2] === "end")).toHaveLength(2);
+    expect(records.recordForSession(tab.sessionId)).toMatchObject({ agent: "codex", agentSessionId: "00000000-0000-4000-8000-000000000001" });
+  });
+
+  it("the tab stays alive across turns and takes a follow-up at your turn", async () => {
+    const { runs, send } = setup();
+    const tab = await runs.startRun(copts);
+    codexLines("write-edit").forEach((l) => push(l + "\n"));
+    expect(tab.alive).toBe(true);
+    tab.status = "yourTurn";
+    await runs.sendFollowUp(tab, "more");
+    expect(send).toHaveBeenCalledWith(tab.sessionId, "more");
+  });
+
+  it("a limit marker gives your turn (an end), not an exit", async () => {
+    const { runs, applyStatus } = setup();
+    const tab = await runs.startRun(copts);
+    codexLines("limit-marker").forEach((l) => push(l + "\n"));
+    expect(applyStatus.mock.calls.at(-1)![2]).toBe("end");
+    expect(tab.alive).toBe(true);
+    expect(runs.stateOf("/t", tab).lastEnd).toMatchObject({ outcome: "limit-steps" });
+  });
+
+  it("a Codex start sends no budget, whatever the form held", async () => {
+    const { runs, records } = setup();
+    const tab = await runs.startRun({ ...copts, maxBudgetUsd: 2 });
+    expect(started?.maxBudgetUsd).toBeNull();
+    expect(records.recordForSession(tab.sessionId)!.maxBudgetUsd).toBeNull();
+  });
+
+  it("resuming with a Claude record is refused for Codex", async () => {
+    const { runs, records } = setup();
+    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false });
+    await expect(runs.startRun({ ...copts, resumeOf: earlier })).rejects.toThrow("another agent");
+  });
+
+  it("resuming a Codex record passes its thread id", async () => {
+    const { runs, records } = setup();
+    const earlier = records.add({ taskPath: "/t", agent: "codex", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: null, startedAt: Date.now() - 1000, agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: 1, outcome: "done", turns: null, costUsd: null, dismissed: false });
+    await runs.startRun({ ...copts, resumeOf: earlier });
+    expect(started?.resume).toBe("00000000-0000-4000-8000-000000000001");
+  });
+
+  it("an adopted Codex tab gets a record with agent codex and an unknown level", async () => {
+    const { sessions, runs, records } = setup();
+    const tab = await sessions.openTab("/t", "/t", (id, c) => routeOutput(id, c), { type: "run", agent: "codex", spawn: async () => 91 });
+    runs.ensureFed("/t", tab);
+    for (const l of codexLines("spike-read-only")) routeOutput(tab.id, l + "\n");
+    expect(records.recordForSession(91)).toMatchObject({ taskPath: "/t", agent: "codex" });
+    expect(runs.stateOf("/t", tab)).toMatchObject({ agent: "codex", levelKnown: false });
   });
 });
 

@@ -164,7 +164,7 @@ describe("RunView", () => {
     const records = sharedRunRecords();
     const rec = records.add({
       taskPath: "/repo", agent: "claude", title: "x", level: "write", maxTurns: 30, maxBudgetUsd: null, startedAt: Date.now(),
-      claudeSessionId: "abc-12345678", endedAt: Date.now(), outcome: "crashed", turns: null, costUsd: null, dismissed: false,
+      agentSessionId: "abc-12345678", endedAt: Date.now(), outcome: "crashed", turns: null, costUsd: null, dismissed: false,
     });
     records.linkSession(tab.sessionId, rec.id);
     expect(st.lastEnd).toBeNull();

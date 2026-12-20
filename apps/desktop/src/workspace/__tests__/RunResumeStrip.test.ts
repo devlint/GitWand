@@ -13,7 +13,7 @@ afterEach(() => {
 });
 const rec = (i: number, over: Partial<RunRecord> = {}): RunRecord => ({
   id: `r${i}`, taskPath: "/t", agent: "claude", title: `Task number ${i}`, level: "write", maxTurns: 30, maxBudgetUsd: null,
-  startedAt: Date.now() - 12 * 60_000, claudeSessionId: "abc-12345678", endedAt: Date.now() - 12 * 60_000, outcome: "done", turns: 2, costUsd: null, dismissed: false, ...over,
+  startedAt: Date.now() - 12 * 60_000, agentSessionId: "abc-12345678", endedAt: Date.now() - 12 * 60_000, outcome: "done", turns: 2, costUsd: null, dismissed: false, ...over,
 });
 async function mount(runs: RunRecord[]) {
   const continued: RunRecord[] = [];
