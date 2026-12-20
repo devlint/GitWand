@@ -35,7 +35,7 @@ vi.mock("../../utils/backend-agent", () => ({
 vi.mock("../../composables/useAgentStatus", () => ({ noteAnswered: h.noteAnswered, handleHookEvent: h.handleHookEvent }));
 vi.mock("../../composables/useTerminalSessions", () => ({ useTerminalSessions: () => ({ tabBySession: h.tabBySession }) }));
 
-import { startPermissionRequests } from "../usePermissionRequests";
+import { sessionHasPendingRequest, startPermissionRequests } from "../usePermissionRequests";
 
 const req = (id: string, sessionId: number, receivedAt: number): PermissionRequestInfo => ({
   requestId: id,
@@ -69,6 +69,20 @@ describe("usePermissionRequests", () => {
     emit({ kind: "added", request: req("a", 3, 10) });
     expect(api.list.value.map((r) => r.requestId)).toEqual(["a", "b"]);
     api.stop();
+  });
+
+  it("says whether a session still has a request waiting, while the store runs", async () => {
+    const api = startPermissionRequests({ locate });
+    await flush();
+    expect(sessionHasPendingRequest(3)).toBe(false);
+    emit({ kind: "added", request: req("a", 3, 10) });
+    expect(sessionHasPendingRequest(3)).toBe(true);
+    expect(sessionHasPendingRequest(4)).toBe(false);
+    emit({ kind: "resolved", requestId: "a", by: "terminal" });
+    expect(sessionHasPendingRequest(3)).toBe(false);
+    emit({ kind: "added", request: req("b", 3, 11) });
+    api.stop();
+    expect(sessionHasPendingRequest(3)).toBe(false);
   });
 
   it("removes a request on resolved", async () => {

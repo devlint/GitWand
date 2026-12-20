@@ -22,6 +22,17 @@ export interface PermissionRequestsApi {
   stop(): void;
 }
 
+/** The requests of the store that runs now (the workspace starts one). */
+let current: (() => readonly PermissionRequestInfo[]) | null = null;
+
+/**
+ * Whether a request of `sessionId` still waits on a card. A run's status reads it so that a tool
+ * result of a parallel call does not clear "blocked" while a card is still up.
+ */
+export function sessionHasPendingRequest(sessionId: number): boolean {
+  return current?.().some((r) => r.sessionId === sessionId) ?? false;
+}
+
 export function startPermissionRequests(deps: {
   locate(sessionId: number): { scope: string; tabId: number } | null;
   /** Cards are listed once this settles: before, a restored tab's card would show unlocated. */
@@ -41,6 +52,8 @@ export function startPermissionRequests(deps: {
   let off: (() => void) | null = null;
 
   const byAge = (a: PermissionRequestInfo, b: PermissionRequestInfo) => a.receivedAt - b.receivedAt;
+  const mine = () => raw.value;
+  current = mine;
 
   // What the events said while a snapshot of the hub was in flight: the
   // snapshot is older than they are, so they win over it.
@@ -185,6 +198,7 @@ export function startPermissionRequests(deps: {
     stop() {
       if (stopped) return;
       stopped = true;
+      if (current === mine) current = null;
       page?.removeEventListener("pagehide", onPageHide);
       page?.removeEventListener("pageshow", onPageShow);
       off?.();

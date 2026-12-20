@@ -74,6 +74,27 @@ describe("useRuns", () => {
     expect(rec.agentSessionId).toMatch(/^00000000/);
   });
 
+  it("a tool result keeps blocked while a request of the session still waits on a card", async () => {
+    const { applyStatus } = setup();
+    const waiting = new Set<number>();
+    const runs = useRuns({ start: vi.fn(async (o: RunStartOptions, onOutput: (c: string) => void) => {
+      push = onOutput;
+      return nextId++;
+    }), send: vi.fn(), stop: vi.fn(), sessions: useTerminalSessions(), records: createRunRecords({ local: mem(), session: mem(), now: Date.now }), applyStatus, hasPendingRequest: (id) => waiting.has(id) });
+    const tab = await runs.startRun(opts);
+    waiting.add(tab.sessionId);
+    feed("allow-deny");
+    let readings = applyStatus.mock.calls.map((c) => c[2]);
+    expect(readings).not.toContain("toolDone");
+    expect(readings).toContain("activity");
+    // once no request waits, a tool result clears blocked again
+    waiting.clear();
+    applyStatus.mockClear();
+    feed("allow-deny");
+    readings = applyStatus.mock.calls.map((c) => c[2]);
+    expect(readings).toContain("toolDone");
+  });
+
   it("a chunk split mid-line is joined", async () => {
     const { runs } = setup();
     const tab = await runs.startRun(opts);

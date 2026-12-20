@@ -16,6 +16,7 @@ import { agentCaps, isRunAgent } from "./runAgents";
 import { endSentence } from "./runChrome";
 import { readerFor, type RunReader } from "./runReaders";
 import { applyItems, exitOutcome, interruptOpenTools, newRunState, type RunState } from "./runState";
+import { sessionHasPendingRequest } from "./usePermissionRequests";
 
 export interface RunDeps {
   start: typeof runStart;
@@ -24,6 +25,8 @@ export interface RunDeps {
   sessions: ReturnType<typeof useTerminalSessions>;
   records: RunRecords;
   applyStatus: typeof applyRunToTab;
+  /** A request of the session still waits on a card (`usePermissionRequests`). */
+  hasPendingRequest: (sessionId: number) => boolean;
 }
 
 export interface StartRunOptions {
@@ -89,6 +92,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     sessions: useTerminalSessions(),
     records: sharedRunRecords(),
     applyStatus: applyRunToTab,
+    hasPendingRequest: sessionHasPendingRequest,
     ...over,
   };
   function stateOf(_scope: string, tab: TerminalTab): RunState {
@@ -171,7 +175,9 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     }
     if (reading !== null) {
       const message = reading === "end" && st.lastEnd ? endSentence(st.lastEnd, st) : undefined;
-      deps.applyStatus(scope, tab.id, reading, message, replay);
+      // A parallel call's result does not clear "blocked" while another card of the run is up.
+      const shown = reading === "toolDone" && deps.hasPendingRequest(tab.sessionId) ? "activity" : reading;
+      deps.applyStatus(scope, tab.id, shown, message, replay);
     }
   }
 
