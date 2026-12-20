@@ -9,12 +9,12 @@
 import { reactive } from "vue";
 import { applyRunToTab } from "../composables/useAgentStatus";
 import { attachTerminal, routeOutput } from "../composables/terminalOutput";
-import { onTabExit, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
-import { runSend, runStart, runStop, type RunLevel } from "../utils/backend-runs";
+import { onTabExit, onTabRemoved, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
+import { runSend, runStart, runStop, type RunAgentId, type RunLevel } from "../utils/backend-runs";
 import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunRecord, type RunRecords } from "./runRecords";
 import { endSentence } from "./runChrome";
-import { readerFor } from "./runReaders";
-import { applyItems, exitOutcome, newRunState, type RunState } from "./runState";
+import { readerFor, type RunReader } from "./runReaders";
+import { applyItems, exitOutcome, interruptOpenTools, newRunState, type RunState } from "./runState";
 
 export interface RunDeps {
   start: typeof runStart;
@@ -27,6 +27,8 @@ export interface RunDeps {
 
 export interface StartRunOptions {
   scope: string;
+  /** Claude Code when absent (made required with the form, Task 10). */
+  agent?: RunAgentId;
   taskPath: string;
   prompt: string;
   level: RunLevel;
@@ -37,7 +39,20 @@ export interface StartRunOptions {
 
 // Module state, by tab id (ids are never reused in a page).
 const states = reactive(new Map<number, RunState>());
-const feeds = new Map<number, { carry: string; first: boolean; off: () => void; offExit: () => void }>();
+const feeds = new Map<number, { carry: string; first: boolean; reader: RunReader; off: () => void; offExit: () => void }>();
+/**
+ * Tabs whose state was made before their run record existed. `startRun` adds the record only once
+ * its process is spawned, and the workspace may feed the tab first: the state then holds the
+ * defaults ("read", 30) until the record is found, and takes the record's level and limits then.
+ */
+const beforeRecord = new Set<number>();
+/**
+ * What to do when a fed run tab leaves its list (closed, its repo closed, its
+ * worktree removed): GitWand ended the run, so a record still open reads
+ * stopped, not "GitWand closed". A page reload removes no tab.
+ */
+const onRemoved = new Map<number, () => void>();
+let removedHooked = false;
 
 /** Tests only. */
 export function __resetRunsForTests(): void {
@@ -46,14 +61,17 @@ export function __resetRunsForTests(): void {
     f.offExit();
   }
   feeds.clear();
+  onRemoved.clear();
+  removedHooked = false;
   states.clear();
+  beforeRecord.clear();
   __resetRunRecordsForTests();
 }
 
 function defaultsFor(tab: TerminalTab, record: RunRecord | null): RunState {
   return reactive(
     newRunState({
-      agent: "claude",
+      agent: record?.agent ?? (tab.agentSeen === "codex" ? "codex" : "claude"),
       taskPath: record?.taskPath ?? tab.cwd,
       level: record?.level ?? "read",
       maxTurns: record?.maxTurns ?? 30,
@@ -72,15 +90,31 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     applyStatus: applyRunToTab,
     ...over,
   };
-  const reader = readerFor("claude");
-
   function stateOf(_scope: string, tab: TerminalTab): RunState {
     let st = states.get(tab.id);
     if (!st) {
-      st = defaultsFor(tab, deps.records.recordForSession(tab.sessionId));
+      const rec = deps.records.recordForSession(tab.sessionId);
+      st = defaultsFor(tab, rec);
       states.set(tab.id, st);
+      if (!rec) beforeRecord.add(tab.id);
+    } else {
+      catchUp(tab, st);
     }
     return st;
+  }
+
+  /** Give a state made before its record the record's level and limits, once it exists. */
+  function catchUp(tab: TerminalTab, st: RunState): void {
+    if (!beforeRecord.has(tab.id)) return;
+    const rec = deps.records.recordForSession(tab.sessionId);
+    if (!rec) return;
+    beforeRecord.delete(tab.id);
+    st.agent = rec.agent;
+    st.taskPath = rec.taskPath;
+    st.level = rec.level;
+    st.levelKnown = true;
+    st.maxTurns = rec.maxTurns;
+    st.maxBudgetUsd = rec.maxBudgetUsd;
   }
 
   function recordOf(tab: TerminalTab): RunRecord | null {
@@ -92,29 +126,33 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     if (!feed || line === "") return;
     const first = feed.first;
     feed.first = false;
-    const items = reader(line, { first });
+    // `turn` is read before this line is applied: a Codex user echo carries the previous turn's number.
+    const items = feed.reader(line, { first, turn: st.turn });
     if (items.length === 0) return;
+    catchUp(tab, st);
     const reading = applyItems(st, items);
     let rec = recordOf(tab);
     const start = items.find((i) => i.op === "start");
     if (start && start.op === "start") {
       if (rec) {
-        if (start.sessionId && rec.claudeSessionId !== start.sessionId) {
-          deps.records.update(rec.id, { claudeSessionId: start.sessionId });
+        if (start.sessionId && rec.agentSessionId !== start.sessionId) {
+          deps.records.update(rec.id, { agentSessionId: start.sessionId });
         }
       } else {
         // A session adopted without a record (another page started it): rebuild one from its first start.
-        st.level = start.permissionMode === "acceptEdits" ? "write" : "read";
+        // A Codex stream does not carry the level: the head then shows none.
+        if (st.agent === "codex") st.levelKnown = false;
+        st.level = st.agent === "claude" && start.permissionMode === "acceptEdits" ? "write" : "read";
         st.taskPath = tab.cwd;
         rec = deps.records.add({
           taskPath: tab.cwd,
-          agent: "claude",
+          agent: st.agent,
           title: tab.title.slice(0, 80),
           level: st.level,
           maxTurns: st.maxTurns,
           maxBudgetUsd: st.maxBudgetUsd,
           startedAt: Date.now(),
-          claudeSessionId: start.sessionId,
+          agentSessionId: start.sessionId,
           endedAt: null,
           outcome: null,
           turns: null,
@@ -122,6 +160,8 @@ export function useRuns(over: Partial<RunDeps> = {}) {
           dismissed: false,
         });
         deps.records.linkSession(tab.sessionId, rec.id);
+        // Its state is the record's source here, not the other way round.
+        beforeRecord.delete(tab.id);
       }
     }
     const end = items.find((i) => i.op === "end");
@@ -135,8 +175,23 @@ export function useRuns(over: Partial<RunDeps> = {}) {
   function ensureFed(scope: string, tab: TerminalTab): void {
     if (feeds.has(tab.id)) return;
     const st = stateOf(scope, tab);
-    const feed = { carry: "", first: true, off: () => {}, offExit: () => {} };
+    const feed = { carry: "", first: true, reader: readerFor(st.agent), off: () => {}, offExit: () => {} };
     feeds.set(tab.id, feed);
+    if (!removedHooked) {
+      removedHooked = true;
+      onTabRemoved((id) => onRemoved.get(id)?.());
+    }
+    onRemoved.set(tab.id, () => {
+      onRemoved.delete(tab.id);
+      feeds.delete(tab.id);
+      feed.off();
+      feed.offExit();
+      const rec = recordOf(tab);
+      if (rec && rec.endedAt === null) {
+        interruptOpenTools(st);
+        deps.records.update(rec.id, { endedAt: Date.now(), outcome: "stopped" });
+      }
+    });
     feed.off = attachTerminal(tab.id, (chunk, replay) => {
       const text = feed.carry + chunk;
       const parts = text.split("\n");
@@ -151,6 +206,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
         feed.carry = "";
         feedLine(s, tab, st, rest, false);
       }
+      interruptOpenTools(st);
       const outcome = exitOutcome(st, code);
       if (outcome === "crashed") {
         st.steps.push({ kind: "notice", id: `notice:${st.seq++}`, code: "crashed", text: "" });
@@ -160,8 +216,12 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     });
   }
 
-  async function startRun(o: StartRunOptions): Promise<TerminalTab> {
-    const resume = o.resumeOf?.claudeSessionId ?? null;
+  async function startRun(options: StartRunOptions): Promise<TerminalTab> {
+    const o = { ...options, agent: options.agent ?? ("claude" as const) };
+    if (o.resumeOf && o.resumeOf.agent !== o.agent) throw new Error("This run was started with another agent.");
+    const resume = o.resumeOf?.agentSessionId ?? null;
+    // Codex takes no dollar limit.
+    const maxBudgetUsd = o.agent === "codex" ? null : o.maxBudgetUsd;
     const firstLine = o.prompt.split("\n").find((l) => l.trim() !== "") ?? "";
     const tab = await deps.sessions.openTab(
       o.scope,
@@ -172,18 +232,18 @@ export function useRuns(over: Partial<RunDeps> = {}) {
       },
       {
         type: "run",
-        agent: "claude",
+        agent: o.agent,
         title: runTitle(firstLine, 40),
         readOnly: true,
         spawn: async (onChunk, onExit) => {
           const id = await deps.start(
             {
               taskPath: o.taskPath,
-              agent: "claude",
+              agent: o.agent,
               prompt: o.prompt,
               level: o.level,
               maxTurns: o.maxTurns,
-              maxBudgetUsd: o.maxBudgetUsd,
+              maxBudgetUsd,
               resume,
               onExit,
             },
@@ -193,13 +253,13 @@ export function useRuns(over: Partial<RunDeps> = {}) {
           // tab first (the workspace's watcher, or this function) finds it and its limits.
           const rec = deps.records.add({
             taskPath: o.taskPath,
-            agent: "claude",
+            agent: o.agent,
             title: runTitle(o.prompt),
             level: o.level,
             maxTurns: o.maxTurns,
-            maxBudgetUsd: o.maxBudgetUsd,
+            maxBudgetUsd,
             startedAt: Date.now(),
-            claudeSessionId: resume,
+            agentSessionId: resume,
             endedAt: null,
             outcome: null,
             turns: null,
@@ -211,7 +271,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
         },
       },
     );
-    // `--replay-user-messages` echoes the instruction in the stream: no user step is added here.
+    // The instruction is in the stream (Claude's `--replay-user-messages`, Codex's `gitwand/user` line): no user step is added here.
     ensureFed(o.scope, tab);
     return tab;
   }
@@ -220,7 +280,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     if (!tab.alive || (tab.status !== "yourTurn" && tab.status !== "idle")) {
       throw new Error("The run is not waiting for a message.");
     }
-    // The stream echoes the message back (`--replay-user-messages`): no user step is added here.
+    // The stream carries the message back: no user step is added here.
     await deps.send(tab.sessionId, text);
   }
 

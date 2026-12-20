@@ -1,9 +1,9 @@
 /**
  * What a run reader turns one line of an agent's stream into. The seam is per CLI:
- * Claude Code today (`claude.ts`), Codex and the others in a later slice.
+ * Claude Code (`claude.ts`) and Codex (`codex.ts`).
  */
 
-export type RunOutcome = "done" | "limit-turns" | "limit-budget" | "error";
+export type RunOutcome = "done" | "limit-turns" | "limit-budget" | "limit-steps" | "error";
 
 export type RunItem =
   | {
@@ -25,6 +25,10 @@ export type RunItem =
       outputTruncated: boolean;
       file: { path: string; change: "add" | "modify" } | null;
     }
+  // A Codex process starts / ends a turn (a run has one process per turn).
+  | { op: "turnStart" }
+  | { op: "turnExit"; code: number | null }
+  | { op: "fileChange"; toolId: string; path: string; change: "add" | "modify" | "delete" }
   | { op: "denied"; toolId: string | null; tool: string; reason: string }
   | { op: "rateLimit"; window: string | null; utilization: number | null; status: string | null }
   | {
@@ -38,8 +42,12 @@ export type RunItem =
       denials: number;
       tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
     }
-  | { op: "notice"; code: "stderr" | "stderr-cut" | "truncated" | "cut"; text: string }
+  | { op: "notice"; code: "stderr" | "stderr-cut" | "truncated" | "cut" | "agentError"; text: string }
   | { op: "unknown"; type: string | null; raw: string }; // raw capped at 2 KiB
 
-/** One stream line in, its items out. Never throws. `first`: the first line this page reads of the run. */
-export type RunReader = (line: string, ctx: { first: boolean }) => RunItem[];
+/**
+ * One stream line in, its items out. Never throws. `first`: the first line this page reads of the
+ * run. `turn`: how many `turn.started` lines came before (Codex item ids restart in each process;
+ * the Claude reader ignores it).
+ */
+export type RunReader = (line: string, ctx: { first: boolean; turn: number }) => RunItem[];

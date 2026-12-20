@@ -1,0 +1,16 @@
+{"type":"gitwand/user","text":"Read hello.txt."}
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc 'cat hello.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc 'cat hello.txt'","aggregated_output":"hello\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"hello.txt holds one line: hello.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":60,"reasoning_output_tokens":10}}
+{"type":"gitwand/turn-exit","code":0}
+{"type":"gitwand/user","text":"Now create world.txt containing hi."}
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"file_change","changes":[{"path":"/repo/world.txt","kind":"add"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"file_change","changes":[{"path":"/repo/world.txt","kind":"add"}],"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"The sandbox is read only: world.txt was not created.","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":60,"reasoning_output_tokens":10}}
+{"type":"gitwand/turn-exit","code":0}

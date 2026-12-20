@@ -60,7 +60,7 @@ function feed(tab: TerminalTab, ...names: string[]) {
   st.taskPath = "/repo";
   st.cwd = "/repo";
   const read = readerFor("claude");
-  for (const name of names) lines(name).forEach((l, i) => applyItems(st, read(l, { first: i === 0 })));
+  for (const name of names) lines(name).forEach((l, i) => applyItems(st, read(l, { first: i === 0, turn: 0 })));
   return st;
 }
 
@@ -98,6 +98,40 @@ describe("RunView", () => {
     expect(root().querySelector(".ws-runview__end")!.textContent).toContain("Done in 4 turns");
     expect(root().querySelector(".ws-runview__head")!.textContent).toContain("Claude Code · background run");
     expect(root().querySelector(".ws-runview__head")!.textContent).toContain("30 turns · no dollar limit");
+  });
+
+  it("a Codex run: head, sandbox chip, step limit, no-ask line, delete label, agent error, follow-up note", async () => {
+    const tab = makeTab({ status: "yourTurn", agentSeen: "codex" });
+    const st = useRuns().stateOf("/repo", tab);
+    st.taskPath = "/repo";
+    st.cwd = "/repo";
+    const read = readerFor("codex");
+    const cdir = join(__dirname, "..", "runReaders", "__fixtures__", "codex");
+    readFileSync(join(cdir, "write-edit.jsonl"), "utf8").split("\n").filter(Boolean)
+      .forEach((l, i) => applyItems(st, read(l, { first: i === 0, turn: st.turn })));
+    applyItems(st, [
+      { op: "fileChange", toolId: "x", path: "/repo/old.txt", change: "delete" },
+      { op: "notice", code: "agentError", text: "boom" },
+    ]);
+    await mount(tab);
+    const head = root().querySelector(".ws-runview__head")!.textContent!;
+    expect(head).toContain("Codex · background run");
+    expect(head).toContain("30 steps");
+    expect(head).not.toContain("dollar");
+    expect(head).toContain(tw("run.sandboxRead"));
+    expect(root().textContent).toContain(tw("run.codexNoAsk"));
+    expect(root().textContent).toContain("Deleted old.txt");
+    expect(root().textContent).toContain("The agent reported an error: boom");
+    expect(root().textContent).toContain(tw("run.followNoteCodex"));
+  });
+
+  it("an adopted Codex run (level unknown) shows no sandbox chip", async () => {
+    const tab = makeTab({ status: "yourTurn", agentSeen: "codex" });
+    const st = useRuns().stateOf("/repo", tab);
+    st.levelKnown = false;
+    await mount(tab);
+    const head = root().querySelector(".ws-runview__head")!.textContent!;
+    expect(head).not.toContain("Sandbox");
   });
 
   it("the Edit file link emits open-file with the path relative to the task", async () => {
@@ -164,7 +198,7 @@ describe("RunView", () => {
     const records = sharedRunRecords();
     const rec = records.add({
       taskPath: "/repo", agent: "claude", title: "x", level: "write", maxTurns: 30, maxBudgetUsd: null, startedAt: Date.now(),
-      claudeSessionId: "abc-12345678", endedAt: Date.now(), outcome: "crashed", turns: null, costUsd: null, dismissed: false,
+      agentSessionId: "abc-12345678", endedAt: Date.now(), outcome: "crashed", turns: null, costUsd: null, dismissed: false,
     });
     records.linkSession(tab.sessionId, rec.id);
     expect(st.lastEnd).toBeNull();

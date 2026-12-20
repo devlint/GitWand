@@ -1,5 +1,5 @@
 /** The launch form's rules, pure: what it starts with and why Start is refused. */
-import type { LoginKind, RunAgentInfo, RunLevel } from "../utils/backend-runs";
+import type { LoginKind, RunAgentId, RunAgentInfo, RunLevel } from "../utils/backend-runs";
 import type { RunRecord } from "./runRecords";
 
 export const TURNS_MIN = 1;
@@ -8,6 +8,7 @@ export const BUDGET_MIN = 0.01;
 export const BUDGET_MAX = 100;
 
 export interface RunFormState {
+  agent: RunAgentId;
   prompt: string;
   level: RunLevel;
   /** What the field holds; a number input gives a number or "". */
@@ -17,21 +18,24 @@ export interface RunFormState {
   maxBudgetUsd: number | string;
 }
 
-export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "badTurns" | "badBudget";
+export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "badTurns" | "badSteps" | "badBudget" | "platformRefused";
 
 export function formDefaults(
   settings: { runMaxTurns: number; runMaxBudgetUsd: number },
   info: Pick<RunAgentInfo, "login"> | null,
   resumeOf?: RunRecord | null,
+  agent: RunAgentId = resumeOf?.agent ?? "claude",
 ): RunFormState {
   const login: LoginKind | null = info ? info.login : null;
   const budget = resumeOf?.maxBudgetUsd ?? null;
   return {
+    agent,
     prompt: "",
     level: resumeOf?.level ?? "write",
     maxTurns: resumeOf?.maxTurns ?? settings.runMaxTurns,
     // Subscription: no dollar limit, unless the run being continued had one.
-    useBudget: login === "subscription" ? budget !== null : true,
+    // Codex has no dollar limit at all.
+    useBudget: agent === "codex" ? false : login === "subscription" ? budget !== null : true,
     maxBudgetUsd: budget ?? settings.runMaxBudgetUsd,
   };
 }
@@ -45,15 +49,17 @@ function inRange(v: number | string, min: number, max: number, whole: boolean): 
 /** The first reason Start is refused, or null. `info` null: still being read. */
 export function formRefusal(form: RunFormState, info: RunAgentInfo | null): RunRefusal | null {
   if (info === null) return "checking";
+  if (form.agent === "codex" && info.platformRefused) return "platformRefused";
   if (!info.installed) return "notInstalled";
   if (!info.supported) return "notSupported";
   if (form.prompt.trim() === "") return "emptyPrompt";
-  if (!inRange(form.maxTurns, TURNS_MIN, TURNS_MAX, true)) return "badTurns";
-  if (form.useBudget && !inRange(form.maxBudgetUsd, BUDGET_MIN, BUDGET_MAX, false)) return "badBudget";
+  if (!inRange(form.maxTurns, TURNS_MIN, TURNS_MAX, true)) return form.agent === "codex" ? "badSteps" : "badTurns";
+  if (form.agent === "claude" && form.useBudget && !inRange(form.maxBudgetUsd, BUDGET_MIN, BUDGET_MAX, false)) return "badBudget";
   return null;
 }
 
 export interface RunStartRequest {
+  agent: RunAgentId;
   prompt: string;
   level: RunLevel;
   maxTurns: number;
@@ -64,10 +70,11 @@ export interface RunStartRequest {
 /** The request for a valid form (`formRefusal` null). */
 export function formRequest(form: RunFormState, resumeOf: RunRecord | null): RunStartRequest {
   return {
+    agent: form.agent,
     prompt: form.prompt.trim(),
     level: form.level,
     maxTurns: Number(form.maxTurns),
-    maxBudgetUsd: form.useBudget ? Math.round(Number(form.maxBudgetUsd) * 100) / 100 : null,
+    maxBudgetUsd: form.agent === "claude" && form.useBudget ? Math.round(Number(form.maxBudgetUsd) * 100) / 100 : null,
     resumeOf,
   };
 }

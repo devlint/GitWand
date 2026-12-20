@@ -10,7 +10,7 @@
  *
  * The prompt and the follow-ups go on stdin only, never in argv.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 export const MAX_PROMPT_BYTES = 256 * 1024;
 /** One stdout line is kept up to this; a longer one becomes a marker. */
@@ -22,9 +22,26 @@ export const CLAUDE_RUN_FLAGS = ["--input-format", "--permission-mode", "--max-b
 
 export const OWN_WORKTREE_SENTENCE = "Background runs work in a task's own worktree, not in the main checkout.";
 
+/** The flags a Codex run needs from `codex exec --help` and `codex exec resume --help`. */
+export const CODEX_EXEC_FLAGS = ["--json", "--sandbox", "--config"];
+export const CODEX_RESUME_FLAGS = ["--json", "--config"];
+
 export function parseAgent(s) {
-  if (s === "claude") return "claude";
-  throw new Error("Only Claude Code can run in the background for now.");
+  if (s === "claude" || s === "codex") return s;
+  throw new Error("This agent cannot run in the background yet.");
+}
+
+/** Why Codex runs are refused on this platform, or null (Windows: sandbox not verified). */
+export function codexPlatformRefusal(platform) {
+  return platform === "win32"
+    ? "Codex runs are not available on Windows yet: its sandbox has not been verified there, so GitWand cannot promise that a run stays inside its worktree."
+    : null;
+}
+
+/** Codex takes no dollar limit; Claude is `checkLimits`. */
+export function checkAgentLimits(agent, maxTurns, budget) {
+  if (agent === "codex" && budget !== null && budget !== undefined) throw new Error("Codex takes no dollar limit.");
+  return checkLimits(maxTurns, budget);
 }
 
 export function parseLevel(s) {
@@ -94,6 +111,94 @@ export function authKind(json) {
 }
 
 /**
+ * Every argument after the binary, in `codex_run_args`' order. The prompt is
+ * the last argument `-`: stdin, never argv. `approval_policy="never"` is a
+ * safety flag (nothing can be auto-approved out of the sandbox); `exec resume`
+ * has no `--sandbox`, so a resumed turn sets `sandbox_mode`.
+ */
+export function codexRunArgs({ level, resume = null }) {
+  const sandbox = level === "write" ? "workspace-write" : "read-only";
+  const a = resume ? ["exec", "resume", "--json", "-c", 'approval_policy="never"', "-c", `sandbox_mode="${sandbox}"`] : ["exec", "--json", "--sandbox", sandbox, "-c", 'approval_policy="never"'];
+  // Cancels the extra writable roots a user config may add.
+  if (level === "write") a.push("-c", "sandbox_workspace_write.writable_roots=[]");
+  if (resume) a.push(resume);
+  a.push("-");
+  return a;
+}
+
+/** From `codex login status` (stderr + stdout). Only the kind leaves: the text may hold a masked key. */
+export function codexLoginKind(text) {
+  if (text.includes("ChatGPT")) return "subscription";
+  if (text.toLowerCase().includes("api key")) return "apiKey";
+  return "unknown";
+}
+
+const ECHO_CAP = 64 * 1024;
+
+/** `{"type":"gitwand/user","text":…}\n`, text capped at 64 KiB (on a character boundary) plus `…`. */
+export function userEchoLine(text) {
+  let clean = String(text).replaceAll("\0", "");
+  const bytes = Buffer.from(clean, "utf8");
+  if (bytes.length > ECHO_CAP) {
+    let cut = ECHO_CAP;
+    while (cut > 0 && (bytes[cut] & 0xc0) === 0x80) cut--;
+    clean = bytes.subarray(0, cut).toString("utf8") + "…";
+  }
+  return JSON.stringify({ type: "gitwand/user", text: clean }) + "\n";
+}
+
+const COUNTED_ITEMS = new Set(["command_execution", "file_change", "mcp_tool_call", "web_search"]);
+const WATCH_LINE_CAP = 64 * 1024;
+
+/**
+ * Watches one Codex turn's stdout, as `CodexWatch`: the thread id (the first
+ * one, if it passes `checkResumeId`), and the step limit. `line(text)` gives
+ * `null` or `{ marker }` (stop the turn, once).
+ */
+export function codexWatch(maxSteps, knownThread = null) {
+  let thread = knownThread;
+  let completed = 0;
+  let stopped = false;
+  return {
+    line(text) {
+      if (text.length > WATCH_LINE_CAP || !text.startsWith("{")) return null;
+      let v;
+      try {
+        v = JSON.parse(text);
+      } catch {
+        return null;
+      }
+      if (v === null || typeof v !== "object") return null;
+      const kind = typeof v.type === "string" ? v.type : "";
+      if (kind === "thread.started") {
+        if (thread === null && typeof v.thread_id === "string") {
+          try {
+            checkResumeId(v.thread_id);
+            thread = v.thread_id;
+          } catch {
+            /* a flag-shaped id is ignored */
+          }
+        }
+        return null;
+      }
+      if (kind !== "item.completed" && kind !== "item.started") return null;
+      const itemKind = v.item && typeof v.item.type === "string" ? v.item.type : "";
+      if (!COUNTED_ITEMS.has(itemKind)) return null;
+      if (kind === "item.completed") {
+        completed++;
+        return null;
+      }
+      if (completed >= maxSteps && !stopped) {
+        stopped = true;
+        return { marker: JSON.stringify({ type: "gitwand/limit", limit: "steps", max: maxSteps }) + "\n" };
+      }
+      return null;
+    },
+    threadId: () => thread,
+  };
+}
+
+/**
  * Splits a byte stream into lines, each capped: `onLine(kept, total)` gets
  * the first `cap` bytes of the line (without its `\n`) and its full length;
  * the rest of an over-cap line is dropped. A last line with no newline is
@@ -147,9 +252,66 @@ export function truncatedMarker(bytes) {
 }
 
 /**
+ * The descendants of `root` through the parent chain, read before any signal
+ * while the chain is whole: an agent may start its commands in sessions of
+ * their own (Codex does, with `setsid`), which a group signal misses. As
+ * Rust's `descendants_of`. Never pid ≤ 1 or this process.
+ */
+export function descendantsOf(root) {
+  let out;
+  try {
+    out = execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" });
+  } catch {
+    return [];
+  }
+  const children = new Map();
+  for (const line of out.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!pid || !Number.isFinite(ppid)) continue;
+    if (!children.has(ppid)) children.set(ppid, []);
+    children.get(ppid).push(pid);
+  }
+  const found = [];
+  const queue = [root];
+  const seen = new Set(queue);
+  while (queue.length) {
+    for (const c of children.get(queue.shift()) ?? []) {
+      if (seen.has(c)) continue;
+      seen.add(c);
+      queue.push(c);
+      if (c > 1 && c !== process.pid) found.push(c);
+    }
+  }
+  return found;
+}
+
+/** SIGHUP to `pid`'s group and its descendants, SIGKILL to what is left after 500 ms. */
+function hangUpTree(pid) {
+  const pids = descendantsOf(pid);
+  const signal = (sig) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      /* gone */
+    }
+    for (const p of pids) {
+      try {
+        process.kill(p, sig);
+      } catch {
+        /* gone */
+      }
+    }
+  };
+  signal("SIGHUP");
+  const t = setTimeout(() => signal("SIGKILL"), 500);
+  t.unref?.();
+}
+
+/**
  * Spawns a run: own process group, three pipes. Returns an adapter with the
  * `devPtyTrack` interface plus `run: true`, `pid` and `send(line)`.
- * `kill()` is SIGHUP to the group, then SIGKILL after 500 ms; an exit after a
+ * `kill()` is SIGHUP to the group and its descendants, then SIGKILL after
+ * 500 ms; an exit after a
  * kill reports no code, like Rust's stop.
  */
 export function spawnRun({ program, args, cwd, env, firstStdin }) {
@@ -191,13 +353,6 @@ export function spawnRun({ program, args, cwd, env, firstStdin }) {
     exitCbs.forEach((cb) => cb({ exitCode: killed ? null : code }));
   });
 
-  const killGroup = (signal) => {
-    try {
-      process.kill(-child.pid, signal);
-    } catch {
-      /* gone */
-    }
-  };
   return {
     run: true,
     pid: child.pid,
@@ -206,13 +361,133 @@ export function spawnRun({ program, args, cwd, env, firstStdin }) {
     kill() {
       if (exited || killed) return;
       killed = true;
-      killGroup("SIGHUP");
-      const t = setTimeout(() => killGroup("SIGKILL"), 500);
-      t.unref?.();
+      hangUpTree(child.pid);
     },
     send(line) {
       if (exited || child.stdin.destroyed) throw new Error("the run has ended");
       child.stdin.write(line);
+    },
+  };
+}
+
+/**
+ * A Codex run: one process per turn inside one session (as Rust's per-turn
+ * pipe sessions). Same adapter interface as `spawnRun`, plus `turns: true`
+ * and `sendTurn(text)`.
+ *
+ * A turn's end with a thread id keeps the session: a `gitwand/turn-exit`
+ * marker, then idle. The session ends on `kill()`, or on a turn that exited
+ * before naming its thread. `onExit` fires once.
+ */
+export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, maxSteps, knownThread = null }) {
+  const dataCbs = [];
+  const exitCbs = [];
+  const pending = [];
+  let thread = knownThread;
+  let phase = "running"; // running | idle
+  let child = null;
+  let killed = false;
+  let ended = false;
+  let turnWatch = null;
+
+  // Lines emitted before the tracker registers (the instruction) wait for it.
+  const emit = (chunk) => {
+    if (dataCbs.length === 0) pending.push(chunk);
+    else dataCbs.forEach((cb) => cb(chunk));
+  };
+  const endSession = (code) => {
+    if (ended) return;
+    ended = true;
+    exitCbs.forEach((cb) => cb({ exitCode: killed ? null : code }));
+  };
+  /** SIGHUP to the turn's group and its descendants, then SIGKILL after 500 ms. */
+  const killTurn = (c) => hangUpTree(c.pid);
+
+  function startTurn(args, text) {
+    phase = "running";
+    const c = spawn(program, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    child = c;
+    turnWatch = codexWatch(maxSteps, thread);
+    const watch = turnWatch;
+    c.stdin.on("error", () => {});
+    // The whole prompt, then EOF.
+    c.stdin.end(text);
+
+    // Once the limit marker is out, the turn is over: what the killed process still prints (the
+    // end of the step it was in) is read and dropped, or it would read as work after the end.
+    let stopped = false;
+    const out = lineSplitter(RUN_LINE_CAP, (line, n) => {
+      if (stopped) return;
+      const data = n > RUN_LINE_CAP ? truncatedMarker(n) : line + "\n";
+      const action = watch.line(data.replace(/\n$/, ""));
+      emit(data);
+      if (thread === null && watch.threadId() !== null) thread = watch.threadId();
+      if (action) {
+        stopped = true;
+        emit(action.marker);
+        killTurn(c);
+      }
+    });
+    c.stdout.on("data", (b) => out.push(b));
+    c.stdout.on("end", () => out.end());
+
+    let errLines = 0;
+    const err = lineSplitter(STDERR_LINE_CAP, (line) => {
+      errLines++;
+      if (errLines <= STDERR_MAX_LINES) emit(JSON.stringify({ type: "gitwand/stderr", line }) + "\n");
+      else if (errLines === STDERR_MAX_LINES + 1) emit('{"type":"gitwand/stderr-cut"}\n');
+    });
+    c.stderr.on("data", (b) => err.push(b));
+    c.stderr.on("end", () => err.end());
+
+    let closed = false;
+    const closeTurn = (code) => {
+      if (closed) return;
+      closed = true;
+      if (child === c) child = null;
+      if (killed || thread === null) return endSession(code);
+      emit(JSON.stringify({ type: "gitwand/turn-exit", code: code ?? null }) + "\n");
+      phase = "idle";
+    };
+    c.on("error", (e) => {
+      emit(JSON.stringify({ type: "gitwand/stderr", line: String(e.message) }) + "\n");
+      closeTurn(null);
+      endSession(null);
+    });
+    // `close` comes after the three pipes ended: the last lines are out.
+    c.on("close", (code) => closeTurn(code));
+  }
+
+  emit(userEchoLine(prompt));
+  startTurn(firstArgs, prompt);
+
+  return {
+    run: true,
+    turns: true,
+    get pid() {
+      return child ? child.pid : null;
+    },
+    onData(cb) {
+      dataCbs.push(cb);
+      if (dataCbs.length === 1) for (const p of pending.splice(0)) cb(p);
+    },
+    onExit: (cb) => exitCbs.push(cb),
+    kill() {
+      if (ended || killed) return;
+      killed = true;
+      if (child) killTurn(child);
+      else endSession(null);
+    },
+    /** The next turn: `exec resume` on the thread. Waits up to 3 s for the turn to end. */
+    async sendTurn(text) {
+      const deadline = Date.now() + 3000;
+      while (phase !== "idle" && !ended && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+      if (ended) throw new Error("the run has ended");
+      if (phase !== "idle") throw new Error("The run is still working on its turn.");
+      if (thread === null) throw new Error("This run cannot take a follow-up: Codex gave no thread id.");
+      phase = "running";
+      emit(userEchoLine(text));
+      startTurn(nextArgs(thread), text);
     },
   };
 }

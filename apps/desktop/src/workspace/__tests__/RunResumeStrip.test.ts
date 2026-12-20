@@ -13,7 +13,7 @@ afterEach(() => {
 });
 const rec = (i: number, over: Partial<RunRecord> = {}): RunRecord => ({
   id: `r${i}`, taskPath: "/t", agent: "claude", title: `Task number ${i}`, level: "write", maxTurns: 30, maxBudgetUsd: null,
-  startedAt: Date.now() - 12 * 60_000, claudeSessionId: "abc-12345678", endedAt: Date.now() - 12 * 60_000, outcome: "done", turns: 2, costUsd: null, dismissed: false, ...over,
+  startedAt: Date.now() - 12 * 60_000, agentSessionId: "abc-12345678", endedAt: Date.now() - 12 * 60_000, outcome: "done", turns: 2, costUsd: null, dismissed: false, ...over,
 });
 async function mount(runs: RunRecord[]) {
   const continued: RunRecord[] = [];
@@ -49,6 +49,12 @@ describe("RunResumeStrip", () => {
     expect(text[3]).toContain("Stopped at the $2.00 limit");
     expect(text[4]).toContain("Ended with an error");
     expect(text[5]).toContain("GitWand closed");
+  });
+
+  it("a Codex run shows its step limit and an agent icon per row", async () => {
+    await mount([rec(1, { agent: "codex", outcome: "limit-steps", maxTurns: 12 }), rec(2)]);
+    expect(rows()[0].textContent).toContain("Stopped at the 12-step limit");
+    expect(rows().every((r) => r.querySelector("svg, img") !== null)).toBe(true);
   });
 
   it("Continue emits the record, Dismiss its id", async () => {

@@ -10,32 +10,9 @@
  * come back as `user` lines; an Edit's `tool_use_result` has no `type`, only
  * `filePath` and `structuredPatch`.
  */
-import { showControls, stripHidden } from "../../utils/agentPermissions";
+import { showControls } from "../../utils/agentPermissions";
+import { capOutput, compactJson, isObj, markerNotice, num, oneLine, str, unknownItem, type Json } from "./shared";
 import type { RunItem, RunOutcome, RunReader } from "./types";
-
-const OUTPUT_CAP = 64 * 1024;
-const RAW_CAP = 2 * 1024;
-const SUMMARY_CAP = 200;
-
-type Json = Record<string, unknown>;
-
-const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-
-/** A summary line: control characters stripped, one line, bounded. */
-function oneLine(text: string, cap = SUMMARY_CAP): string {
-  const t = stripHidden(text).replace(/\s+/g, " ").trim();
-  return t.length > cap ? `${t.slice(0, cap - 1)}…` : t;
-}
-
-function compactJson(v: unknown): string {
-  try {
-    return JSON.stringify(v) ?? "";
-  } catch {
-    return "";
-  }
-}
 
 const FILE_TOOLS = new Set(["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
@@ -72,13 +49,6 @@ function textOf(content: unknown): string {
       .join("\n");
   }
   return "";
-}
-
-function capOutput(text: string): { output: string; truncated: boolean } {
-  const shown = showControls(text);
-  return shown.length > OUTPUT_CAP
-    ? { output: shown.slice(0, OUTPUT_CAP), truncated: true }
-    : { output: shown, truncated: false };
 }
 
 /** The file a tool result changed, if it changed one. */
@@ -189,10 +159,6 @@ function readRateLimit(o: Json): RunItem[] {
   return [{ op: "rateLimit", window, utilization: w ? num(w.utilization) : null, status: str(info.status) }];
 }
 
-function unknownItem(type: string | null, line: string): RunItem[] {
-  return [{ op: "unknown", type, raw: line.length > RAW_CAP ? line.slice(0, RAW_CAP) : line }];
-}
-
 export const readClaudeLine: RunReader = (line, ctx) => {
   try {
     let o: unknown;
@@ -244,17 +210,11 @@ export const readClaudeLine: RunReader = (line, ctx) => {
         return readRateLimit(o);
       case "result":
         return readResult(o);
-      case "gitwand/stderr":
-        return [{ op: "notice", code: "stderr", text: showControls(str(o.line) ?? "") }];
-      case "gitwand/stderr-cut":
-        return [{ op: "notice", code: "stderr-cut", text: "" }];
-      case "gitwand/truncated":
-        return [{ op: "notice", code: "truncated", text: String(num(o.bytes) ?? "") }];
       default:
-        return unknownItem(type, line);
+        return markerNotice(type, o) ?? unknownItem(type, line);
     }
   } catch {
     // The contract: never throws.
-    return unknownItem(null, line.slice(0, RAW_CAP));
+    return unknownItem(null, line);
   }
 };

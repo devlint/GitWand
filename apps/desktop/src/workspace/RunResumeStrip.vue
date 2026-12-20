@@ -5,6 +5,7 @@
  * shown is the record's (an 80-character first line, never the whole
  * instruction). Presentational: the shell opens the form and writes the dismissal.
  */
+import AgentIcon from "../components/AgentIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import { formatRelativeAge } from "../utils/relativeTime";
 import { tw } from "../utils/workspaceStrings";
@@ -26,6 +27,8 @@ function outcomeLine(r: RunRecord): string {
       return tw("run.stripCrashed");
     case "limit-turns":
       return tw("run.endLimitTurns", r.maxTurns);
+    case "limit-steps":
+      return tw("run.endLimitSteps", r.maxTurns);
     case "limit-budget":
       return tw("run.endLimitBudget", r.maxBudgetUsd === null ? "$" : dollars(r.maxBudgetUsd));
     case "done":
@@ -42,6 +45,7 @@ const age = (r: RunRecord) => formatRelativeAge(new Date(r.endedAt ?? r.startedA
 <template>
   <section class="ws-resume" :aria-label="tw('run.stripLabel')">
     <div v-for="r in runs" :key="r.id" class="ws-resume__row" :data-run="r.id">
+      <AgentIcon :agent="r.agent" :size="14" />
       <span class="ws-resume__title" :title="r.title">“{{ r.title }}”</span>
       <span class="ws-resume__meta">{{ outcomeLine(r) }} · {{ age(r) }}</span>
       <button type="button" class="btn ws-btn--secondary ws-btn--sm" data-resume="continue" @click="emit('continue', r)">

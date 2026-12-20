@@ -539,6 +539,16 @@ describe("background runs (tab type run)", () => {
     );
   });
 
+  it("a Codex run names Codex in the feed, at each turn's end", () => {
+    const { record } = setup();
+    const t = { ...runTab(), agentSeen: "codex" };
+    runChange(t, "yourTurn", "working", "Done");
+    runChange(t, "working", "yourTurn");
+    runChange(t, "yourTurn", "working", "Done");
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ title: tw("feed.runYourTurn", "Codex", "Done") }));
+  });
+
   it("a hook Stop just before the result does not make a second entry", () => {
     const { record } = setup();
     const t = runTab();

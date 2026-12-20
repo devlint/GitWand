@@ -5,7 +5,7 @@
  * which backend session a record's tab was (to rebuild the link after a reload).
  * Storage that throws is tolerated: records then live for the page only.
  */
-import type { RunLevel } from "../utils/backend-runs";
+import type { RunAgentId, RunLevel } from "../utils/backend-runs";
 import type { exitOutcome } from "./runState";
 
 export const RUNS_KEY = "gitwand-runs";
@@ -18,14 +18,15 @@ const CONTINUE_MAX = 3;
 export interface RunRecord {
   id: string;
   taskPath: string;
-  agent: "claude";
+  agent: RunAgentId;
   /** First line of the instruction, 80 characters. */
   title: string;
   level: RunLevel;
   maxTurns: number;
   maxBudgetUsd: number | null;
   startedAt: number;
-  claudeSessionId: string | null;
+  /** The agent's own session id: Claude's session, Codex's thread. */
+  agentSessionId: string | null;
   endedAt: number | null;
   outcome: ReturnType<typeof exitOutcome> | "gitwand-closed" | null;
   turns: number | null;
@@ -48,13 +49,24 @@ function newId(): string {
   return `run-${Date.now().toString(36)}-${(counter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** A record stored by slice 2 holds `claudeSessionId`: it is read as `agentSessionId`. */
+function migrate(r: unknown): unknown {
+  if (!r || typeof r !== "object") return r;
+  const o = r as Record<string, unknown>;
+  if ("claudeSessionId" in o && !("agentSessionId" in o)) {
+    const { claudeSessionId, ...rest } = o;
+    return { ...rest, agentSessionId: claudeSessionId };
+  }
+  return r;
+}
+
 function isRecord(r: unknown): r is RunRecord {
   if (!r || typeof r !== "object") return false;
   const o = r as Record<string, unknown>;
   return (
     typeof o.id === "string" &&
     typeof o.taskPath === "string" &&
-    o.agent === "claude" &&
+    (o.agent === "claude" || o.agent === "codex") &&
     typeof o.startedAt === "number" &&
     (o.level === "read" || o.level === "write")
   );
@@ -64,7 +76,7 @@ export function createRunRecords(deps: { local: Store; session: Store; now(): nu
   let runs: RunRecord[] = [];
   try {
     const raw = JSON.parse(deps.local.getItem(RUNS_KEY) ?? "null");
-    if (raw?.v === 1 && Array.isArray(raw.runs)) runs = raw.runs.filter(isRecord);
+    if (raw?.v === 1 && Array.isArray(raw.runs)) runs = raw.runs.map(migrate).filter(isRecord);
   } catch {
     runs = [];
   }
@@ -141,7 +153,7 @@ export function createRunRecords(deps: { local: Store; session: Store; now(): nu
           (r) =>
             r.taskPath === taskPath &&
             !r.dismissed &&
-            r.claudeSessionId !== null &&
+            r.agentSessionId !== null &&
             !liveRecordIds.has(r.id) &&
             (r.endedAt ?? r.startedAt) >= since,
         )

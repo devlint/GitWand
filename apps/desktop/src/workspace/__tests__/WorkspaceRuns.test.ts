@@ -17,7 +17,7 @@ const fake = vi.hoisted(() => ({
   nextId: 700,
 }));
 vi.mock("../../utils/backend-runs", () => ({
-  runAgentInfo: vi.fn(async () => ({ installed: true, supported: true, login: "subscription" })),
+  runAgentInfo: vi.fn(async () => ({ installed: true, supported: true, login: "subscription", platformRefused: false })),
   runStart: vi.fn(async (o: Record<string, unknown> & { onExit?: (c: number | null) => void }, onOutput: (c: string) => void) => {
     fake.started.push(o);
     fake.onOutput = onOutput;
@@ -114,6 +114,33 @@ describe("WorkspaceShell — background runs", () => {
     expect(container.querySelector(".ws-launcher")).toBeNull();
   });
 
+  it("choosing Codex in the form starts a Codex run that stays alive through its turns", async () => {
+    await mountShell();
+    useTasks().select(X);
+    await settle();
+    launcher("run")!.click();
+    await vi.waitFor(() => expect(form()).not.toBeNull(), { timeout: 5000 });
+    await settle();
+    const codexRadio = form()!.querySelector<HTMLInputElement>('input[type="radio"][value="codex"]')!;
+    codexRadio.click();
+    codexRadio.dispatchEvent(new Event("change"));
+    await settle();
+    await type("List the files.");
+    form()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await settle();
+    expect(fake.started).toHaveLength(1);
+    expect(fake.started[0]).toMatchObject({ taskPath: X, agent: "codex", level: "write", maxBudgetUsd: null, resume: null });
+    const t = tabs(X);
+    expect(t[0]).toMatchObject({ type: "run", agentSeen: "codex", readOnly: true });
+    const cx = readFileSync(join(__dirname, "..", "runReaders", "__fixtures__", "codex", "follow-up.jsonl"), "utf8").split("\n").filter(Boolean);
+    cx.forEach((l) => fake.onOutput!(l + "\n"));
+    await settle();
+    await vi.waitFor(() => expect(container.querySelector(".ws-runview__end")).not.toBeNull(), { timeout: 5000 });
+    expect(t[0].alive).toBe(true);
+    expect(t[0].status).toBe("yourTurn");
+    expect(container.querySelector(".ws-runview__head")!.textContent).toContain("Codex · background run");
+  });
+
   it("the stream drives the task: working, then your turn at the result", async () => {
     await mountShell();
     await startFromLauncher();
@@ -196,7 +223,7 @@ describe("WorkspaceShell — background runs", () => {
       JSON.stringify({
         v: 1,
         runs: [
-          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false },
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, agentSessionId: "feedbeef-1234", endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false },
         ],
       }),
     );
@@ -222,7 +249,7 @@ describe("WorkspaceShell — background runs", () => {
       JSON.stringify({
         v: 1,
         runs: [
-          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, claudeSessionId: "feedbeef-1234", endedAt: Date.now() - 30_000, outcome: "done", turns: 1, costUsd: null, dismissed: false },
+          { id: "old", taskPath: X, agent: "claude", title: "Fix the build", level: "read", maxTurns: 12, maxBudgetUsd: null, startedAt: Date.now() - 60_000, agentSessionId: "feedbeef-1234", endedAt: Date.now() - 30_000, outcome: "done", turns: 1, costUsd: null, dismissed: false },
         ],
       }),
     );

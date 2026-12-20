@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 // @ts-ignore: a plain .mjs script, no declaration file
-import { trimRun } from "../../../../scripts/run-fixture.mjs";
+import { trimRun, trimCodexRun, codexSensitiveNames } from "../../../../scripts/run-fixture.mjs";
 
 const ctx = { cwd: "/Users/someone/work/repo", home: "/Users/someone", user: "someone" };
 const TS = "2026-12-18T12:00:00.000Z";
@@ -112,6 +112,83 @@ describe("committed fixtures", () => {
       expect(text).not.toContain("/private/");
       expect(text).not.toContain("/var/folders");
       if (handWritten.has(f)) return;
+      for (const line of text.split("\n").filter(Boolean)) {
+        expect(() => JSON.parse(line), line.slice(0, 80)).not.toThrow();
+      }
+    });
+  }
+});
+
+describe("trimCodexRun", () => {
+  const T1 = "0b1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const codexRun = (extra: string[] = []) => [
+    raw({ type: "gitwand/user", text: "do it" }),
+    raw({ type: "thread.started", thread_id: T1 }),
+    raw({ type: "item.completed", item: { id: "item_0", type: "command_execution", command: "ls", aggregated_output: "/Users/someone/work/repo/a.txt\n", exit_code: 0, status: "completed" } }),
+    raw({ type: "gitwand/stderr", line: "ERROR mcp server private-srv failed" }),
+    raw({ type: "gitwand/turn-exit", code: 0 }),
+    raw({ type: "gitwand/user", text: "again" }),
+    raw({ type: "thread.started", thread_id: T1 }),
+    raw({ type: "item.completed", item: { id: "item_1", type: "mcp_tool_call", server: "private-srv", tool: "lookup", status: "completed" } }),
+    ...extra,
+  ];
+  const cctx = { ...ctx, sensitive: ["private-srv"] };
+
+  it("maps paths and ids, cuts stderr, numbers MCP names", () => {
+    const out = trimCodexRun(codexRun(), { ...cctx, sensitive: [] }) as string[];
+    const blob = out.join("\n");
+    expect(blob).not.toContain("/Users/someone");
+    expect(blob).toContain("/repo/a.txt");
+    // the same thread id twice, mapped to the same fixed one
+    expect(blob.match(/00000000-0000-4000-8000-000000000001/g)?.length).toBe(2);
+    expect(out.map((l) => JSON.parse(l)).find((l) => l.type === "gitwand/stderr").line).toBe("<cut: stderr>");
+    const mcp = out.map((l) => JSON.parse(l)).find((l) => l.item?.type === "mcp_tool_call");
+    expect(mcp.item.server).toBe("server-1");
+    expect(mcp.item.tool).toBe("tool-1");
+    expect(blob).not.toContain("private-srv");
+  });
+
+  it("refuses an MCP server name, without printing it", () => {
+    const run = codexRun([raw({ type: "item.completed", item: { id: "i", type: "agent_message", text: "I asked private-srv" } })]);
+    let message = "";
+    try {
+      trimCodexRun(run, cctx);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain("trimmed output still contains");
+    expect(message).not.toContain("private-srv");
+  });
+
+  it("reads only the table names of a config", () => {
+    const names = codexSensitiveNames('model = "x"\n[mcp_servers.private-srv]\ncommand = "secret-value"\n[profiles.work]\n[mcp_servers."quoted-one".env]\n');
+    expect(names.sort()).toEqual(["private-srv", "quoted-one", "work"]);
+    expect(names.join(" ")).not.toContain("secret-value");
+  });
+});
+
+describe("committed Codex fixtures", () => {
+  const dir = join(__dirname, "..", "__fixtures__", "codex");
+  const notJson = new Set(["cut-start.jsonl", "unknown-and-missing.jsonl"]);
+  const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+
+  it("has the expected set", () => {
+    expect(files.sort()).toEqual([
+      "crash-before-thread.jsonl", "cut-start.jsonl", "follow-up.jsonl", "limit-marker.jsonl", "other-items.jsonl",
+      "read-only-refused.jsonl", "spike-read-only.jsonl", "steps-limit.jsonl", "turn-failed.jsonl",
+      "unknown-and-missing.jsonl", "write-edit.jsonl",
+    ]);
+  });
+
+  for (const f of files) {
+    it(`${f} is safe to publish`, () => {
+      const text = readFileSync(join(dir, f), "utf8");
+      expect(text).not.toContain("/Users/");
+      expect(text).not.toMatch(/\/home\/(?!["\s])/);
+      expect(text).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
+      expect(text).not.toContain("/private/");
+      expect(text).not.toContain("/var/folders");
+      if (notJson.has(f)) return;
       for (const line of text.split("\n").filter(Boolean)) {
         expect(() => JSON.parse(line), line.slice(0, 80)).not.toThrow();
       }

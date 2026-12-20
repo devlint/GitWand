@@ -8,7 +8,7 @@
  */
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
-import type { TerminalTab } from "../composables/useTerminalSessions";
+import { defaultTabTitle, type TerminalTab } from "../composables/useTerminalSessions";
 import { tw } from "../utils/workspaceStrings";
 import { deniedText, durationText, endSentence, exitText, limitText, stepIcon, usageText, type StepIcon } from "./runChrome";
 import type { RunRecord } from "./runRecords";
@@ -34,7 +34,12 @@ const record = computed<RunRecord | null>(() => {
   return runs.records.recordForSession(props.tab.sessionId);
 });
 const endedOutcome = computed(() => record.value?.outcome ?? exitOutcome(state.value, props.tab.exitCode));
-const canContinue = computed(() => !props.tab.alive && record.value !== null && record.value.claudeSessionId !== null);
+const levelChip = computed(() => {
+  const w = state.value.level === "write";
+  if (state.value.agent === "codex") return w ? tw("run.sandboxWrite") : tw("run.sandboxRead");
+  return w ? tw("run.levelWrite") : tw("run.levelRead");
+});
+const canContinue = computed(() => !props.tab.alive && record.value !== null && record.value.agentSessionId !== null);
 
 // ── Follow-up ─────────────────────────────────────────────
 const draft = ref("");
@@ -149,6 +154,8 @@ function noticeText(code: NoticeCode, text: string): string {
       return tw("run.noticeExtraDirs", text);
     case "unbudgetedApiKey":
       return tw("run.noticeUnbudgetedApiKey");
+    case "agentError":
+      return tw("run.noticeAgentError", text);
     default:
       return tw(NOTICE_KEY[code]);
   }
@@ -160,7 +167,9 @@ const fileText = (s: FileStep) =>
     ? tw("run.fileOutside", s.path)
     : s.change === "add"
       ? tw("run.created", s.rel)
-      : tw("run.changed", s.rel);
+      : s.change === "delete"
+        ? tw("run.deleted", s.rel)
+        : tw("run.changed", s.rel);
 
 const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
   status === "running"
@@ -169,15 +178,17 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
       ? tw("run.toolDone")
       : status === "failed"
         ? tw("run.toolFailed")
-        : tw("run.toolDenied");
+        : status === "interrupted"
+          ? tw("run.toolInterrupted")
+          : tw("run.toolDenied");
 </script>
 
 <template>
   <section class="ws-runview" :aria-label="tw('run.log')">
     <header class="ws-runview__head">
-      <AgentIcon agent="claude" :size="16" />
-      <span class="ws-runview__title">{{ tw("run.headTitle", "Claude Code") }}</span>
-      <span class="ws-runview__chip">{{ state.level === "write" ? tw("run.levelWrite") : tw("run.levelRead") }}</span>
+      <AgentIcon :agent="state.agent" :size="16" />
+      <span class="ws-runview__title">{{ tw("run.headTitle", defaultTabTitle(state.agent)) }}</span>
+      <span v-if="state.levelKnown" class="ws-runview__chip">{{ levelChip }}</span>
       <span class="ws-runview__chip ws-runview__chip--mono">{{ limitText(state) }}</span>
       <span v-if="statusWord" class="ws-runview__status" :class="'ws-runview__status--' + tab.status">{{ statusWord }}</span>
       <span class="ws-runview__grow" />
@@ -248,6 +259,7 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
     </div>
     <button v-if="!pinned" type="button" class="ws-runview__jump" @click="jump">{{ tw("run.jumpLatest") }}</button>
 
+    <p v-if="state.agent === 'codex'" class="ws-runview__muted ws-runview__note ws-runview__codex-no-ask">{{ tw("run.codexNoAsk") }}</p>
     <p v-if="blocked" class="ws-runview__blocked" role="status">{{ tw("run.blockedLine") }}</p>
 
     <footer class="ws-runview__foot">
@@ -267,7 +279,8 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
             {{ tw("run.send") }}
           </button>
         </div>
-        <p v-if="!idle && !blocked" class="ws-runview__muted ws-runview__note">{{ tw("run.workingLine") }}</p>
+        <p v-if="!idle && !blocked" class="ws-runview__muted ws-runview__note">{{ state.agent === "codex" ? tw("run.workingLineCodex") : tw("run.workingLine") }}</p>
+        <p v-else-if="state.agent === 'codex'" class="ws-runview__muted ws-runview__note">{{ tw("run.followNoteCodex") }}</p>
       </template>
       <div v-else class="ws-runview__ended">
         <span>{{ tw("run.endedLine", exitText(endedOutcome)) }}</span>

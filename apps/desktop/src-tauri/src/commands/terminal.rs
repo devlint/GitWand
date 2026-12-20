@@ -31,8 +31,76 @@ enum SessionIo {
     Pipe {
         /// Shared so `run_send` can write outside the registry lock.
         stdin: Arc<Mutex<Option<std::process::ChildStdin>>>,
-        child: std::process::Child,
+        /// `None` between the turns of a per-turn session.
+        child: Option<std::process::Child>,
+        /// Set for a program that runs one process per turn (Codex).
+        turns: Option<PerTurn>,
     },
+}
+
+/// How a pipe session's stdin is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StdinMode {
+    /// Stays open for follow-up lines (Claude).
+    KeepOpen,
+    /// The first write is the whole prompt, then EOF (Codex).
+    CloseAfterFirst,
+}
+
+/// What a line watcher asks the session to do.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WatchAction {
+    None,
+    /// Deliver `marker`, then kill this turn's process tree. The session stays.
+    StopTurn {
+        marker: String,
+    },
+}
+
+/// Reads one turn's stdout lines (agent-specific, built by `agent_runs`).
+pub(crate) trait LineWatch: Send {
+    fn line(&mut self, line: &str) -> WatchAction;
+    /// The agent's thread id, once the stream named it.
+    fn thread_id(&self) -> Option<String>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TurnPhase {
+    /// A process is running.
+    Running,
+    /// The reader is closing a turn: the process is gone, the marker is not yet out.
+    Finishing,
+    /// Between turns: the session waits for `start_next_turn`.
+    Idle,
+}
+
+type NextCommand = Arc<dyn Fn(&str) -> std::process::Command + Send + Sync>;
+type NextWatch = Arc<dyn Fn(Option<String>) -> Box<dyn LineWatch> + Send + Sync>;
+
+/// A session whose program runs one process per turn.
+pub(crate) struct PerTurn {
+    thread_id: Option<String>,
+    /// The command of the next turn, for this thread id.
+    next: NextCommand,
+    /// A fresh watcher for each turn.
+    watch: NextWatch,
+    /// Shared with the turn's reader thread.
+    phase: Arc<Mutex<TurnPhase>>,
+}
+
+impl PerTurn {
+    pub(crate) fn new(thread_id: Option<String>, next: NextCommand, watch: NextWatch) -> Self {
+        PerTurn {
+            thread_id,
+            next,
+            watch,
+            phase: Arc::new(Mutex::new(TurnPhase::Running)),
+        }
+    }
+}
+
+fn lock_phase(p: &Mutex<TurnPhase>) -> std::sync::MutexGuard<'_, TurnPhase> {
+    p.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Une session vivante (PTY ou pipes). Le thread lecteur est détaché ; il sort sur EOF.
@@ -45,14 +113,14 @@ struct SessionHandle {
     leader: Option<u32>,
     /// Windows: the Job Object the session's tree runs in.
     #[cfg(windows)]
-    job: Option<job::Job>,
+    job: Option<Arc<job::Job>>,
 }
 
 impl SessionHandle {
     fn pid(&self) -> Option<u32> {
         match &self.io {
             SessionIo::Pty { child, .. } => child.process_id(),
-            SessionIo::Pipe { child, .. } => Some(child.id()),
+            SessionIo::Pipe { child, .. } => child.as_ref().map(|c| c.id()),
         }
     }
 
@@ -63,7 +131,9 @@ impl SessionHandle {
                 let _ = child.try_wait();
             }
             SessionIo::Pipe { child, .. } => {
-                let _ = child.try_wait();
+                if let Some(child) = child {
+                    let _ = child.try_wait();
+                }
             }
         }
     }
@@ -71,7 +141,9 @@ impl SessionHandle {
     fn still_running(&mut self) -> bool {
         match &mut self.io {
             SessionIo::Pty { child, .. } => matches!(child.try_wait(), Ok(None)),
-            SessionIo::Pipe { child, .. } => matches!(child.try_wait(), Ok(None)),
+            SessionIo::Pipe { child, .. } => child
+                .as_mut()
+                .is_some_and(|c| matches!(c.try_wait(), Ok(None))),
         }
     }
 
@@ -82,7 +154,9 @@ impl SessionHandle {
                 let _ = child.kill();
             }
             SessionIo::Pipe { child, .. } => {
-                let _ = child.kill();
+                if let Some(child) = child {
+                    let _ = child.kill();
+                }
             }
         }
     }
@@ -91,18 +165,7 @@ impl SessionHandle {
     fn exit_code(&mut self) -> Option<i32> {
         match &mut self.io {
             SessionIo::Pty { child, .. } => exit_code(&mut **child),
-            SessionIo::Pipe { child, .. } => {
-                let deadline = Instant::now() + Duration::from_secs(2);
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(status)) => return status.code(),
-                        Ok(None) if Instant::now() < deadline => {
-                            std::thread::sleep(Duration::from_millis(10))
-                        }
-                        _ => return None,
-                    }
-                }
-            }
+            SessionIo::Pipe { child, .. } => child.as_mut().and_then(wait_pipe_code),
         }
     }
 
@@ -727,6 +790,8 @@ fn deliver_chunk(record: &SessionRecord, data: String) {
 /// before (its sink gets the exit here) or after (it finds `exit` set). With
 /// no sink to take it, a record GitWand did not close waits in `ended`.
 fn deliver_exit(id: u64, record: &Arc<SessionRecord>, code: Option<i32>) {
+    #[cfg(test)]
+    exit_deliveries::count(id);
     let mut out = record.output();
     out.exit = Some(code);
     out.buffer.compact();
@@ -743,6 +808,35 @@ fn deliver_exit(id: u64, record: &Arc<SessionRecord>, code: Option<i32>) {
         return;
     }
     registry.mark_ended(id, Instant::now());
+}
+
+/// Tests only: how many times a session's exit was delivered (it must be one).
+#[cfg(test)]
+pub(crate) mod exit_deliveries {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    fn map() -> &'static Mutex<HashMap<u64, u32>> {
+        static M: OnceLock<Mutex<HashMap<u64, u32>>> = OnceLock::new();
+        M.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    pub(crate) fn count(id: u64) {
+        *map()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(id)
+            .or_insert(0) += 1;
+    }
+
+    pub(crate) fn of(id: u64) -> u32 {
+        map()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&id)
+            .copied()
+            .unwrap_or(0)
+    }
 }
 
 /// The record `id`, once the ended ones past their time are pruned: an
@@ -1057,6 +1151,18 @@ pub(crate) fn spawn_session(spec: SpawnSpec, sink: EventSink) -> Result<u64, Str
     Ok(id)
 }
 
+/// A pipe leader's exit code, waiting at most 2 s.
+fn wait_pipe_code(child: &mut std::process::Child) -> Option<i32> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.code(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => return None,
+        }
+    }
+}
+
 /// The leader's exit code, waiting at most 2 s: the PTY reached EOF, so the
 /// leader has exited or is about to, unless a process it left behind closed
 /// the terminal last.
@@ -1089,8 +1195,16 @@ pub(crate) struct PipeSpec {
     pub cwd: PathBuf,
     pub kind: String,
     pub cmd: std::process::Command,
-    /// Written on stdin at once, from its own thread. Stdin then stays open.
+    /// Written on stdin at once, from its own thread.
     pub first_stdin: Option<String>,
+    /// A line put in the session's output before the process's own (the
+    /// instruction, for an agent that does not echo it).
+    pub preamble: Option<String>,
+    pub stdin_mode: StdinMode,
+    /// Reads the first turn's stdout lines.
+    pub watch: Option<Box<dyn LineWatch>>,
+    /// Set for a program that runs one process per turn.
+    pub turns: Option<PerTurn>,
 }
 
 /// An id for a session about to be spawned.
@@ -1134,21 +1248,22 @@ fn truncated_marker(bytes: usize) -> String {
     format!("{{\"type\":\"gitwand/truncated\",\"bytes\":{bytes}}}\n")
 }
 
-/// Spawns `spec.cmd` with three pipes, as a session of the registry: its
-/// stdout lines reach `sink` one chunk each (`\n` included), its stderr as
-/// JSON lines, then one `Exit`. The leader is its own session (Unix
-/// `setsid`) or in a kill-on-close Job Object (Windows), so a stop takes the
-/// whole tree.
-pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), String> {
+/// A turn's process, started and not yet read.
+struct Launched {
+    child: std::process::Child,
+    pid: u32,
+    #[cfg(windows)]
+    job: Option<Arc<job::Job>>,
+    stdin: Option<std::process::ChildStdin>,
+    stdout: std::process::ChildStdout,
+    stderr: std::process::ChildStderr,
+}
+
+/// Spawns `cmd` with three pipes, in its own session (Unix `setsid`) or in a
+/// kill-on-close Job Object (Windows), so a stop takes the whole tree.
+fn launch_turn(mut cmd: std::process::Command, cwd: &std::path::Path) -> Result<Launched, String> {
     use std::process::Stdio;
-    let PipeSpec {
-        id,
-        cwd,
-        kind,
-        mut cmd,
-        first_stdin,
-    } = spec;
-    cmd.current_dir(&cwd)
+    cmd.current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1166,10 +1281,10 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
     }
     let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
     let pid = child.id();
-    record_spawned(pid, &cwd);
+    record_spawned(pid, cwd);
     #[cfg(windows)]
     let job = match job::Job::assign(pid) {
-        Ok(j) => Some(j),
+        Ok(j) => Some(Arc::new(j)),
         Err(e) => {
             eprintln!("[terminal] Job Object not set up, closing kills the leader only: {e}");
             None
@@ -1182,48 +1297,93 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         let _ = child.kill();
         return Err("failed to open the process pipes".to_string());
     };
-    let stdin_arc = Arc::new(Mutex::new(stdin));
+    Ok(Launched {
+        child,
+        pid,
+        #[cfg(windows)]
+        job,
+        stdin,
+        stdout,
+        stderr,
+    })
+}
 
-    let record = Arc::new(SessionRecord {
-        cwd: cwd.clone(),
-        kind,
-        size: Mutex::new((0, 0)),
-        output: Mutex::new(SessionOutput {
-            buffer: ReplayBuffer::default(),
-            sink: Some(sink),
-            exit: None,
-        }),
-    });
-    lock_registry().records.insert(id, Arc::clone(&record));
-    lock_sessions().insert(
-        id,
-        SessionHandle {
-            io: SessionIo::Pipe {
-                stdin: Arc::clone(&stdin_arc),
-                child,
-            },
-            cwd,
-            leader: Some(pid),
-            #[cfg(windows)]
-            job,
-        },
-    );
+/// What the reader of one turn needs to kill that turn's tree.
+#[derive(Clone)]
+struct TurnKill {
+    pid: u32,
+    #[cfg(windows)]
+    job: Option<Arc<job::Job>>,
+}
 
-    if let Some(first) = first_stdin {
-        let stdin_arc = Arc::clone(&stdin_arc);
-        std::thread::spawn(move || {
-            use std::io::Write;
-            let mut guard = stdin_arc.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(w) = guard.as_mut() {
-                // A process that exits without reading closes the pipe: its
-                // exit is the answer to report, not this write error.
-                let _ = w.write_all(first.as_bytes()).and_then(|_| w.flush());
+/// Kills one turn's whole process tree and keeps the session: SIGHUP, 500 ms,
+/// SIGKILL on Unix (as `close_sessions`), the Job Object on Windows.
+fn kill_turn(id: u64, kill: &TurnKill) {
+    #[cfg(unix)]
+    {
+        let groups = [kill.pid as libc::pid_t];
+        let leaders: std::collections::HashSet<u32> = [kill.pid].into_iter().collect();
+        let mut members = members_of_leaders(&leaders);
+        members.extend(descendants_of(&leaders, &members));
+        stop_groups(&groups, &members, Duration::from_millis(500), || {
+            // Reap the leader, so a zombie does not keep its group alive.
+            if let Some(h) = lock_sessions().get_mut(&id) {
+                h.try_reap();
             }
         });
     }
+    #[cfg(windows)]
+    {
+        if let Some(job) = &kill.job {
+            job.terminate();
+        }
+        if let Some(h) = lock_sessions().get_mut(&id) {
+            h.kill_leader();
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (id, kill);
+    }
+}
+
+/// The stdin writer and the stdout / stderr readers of one turn. The child is
+/// already in the session handle, so a fast exit finds it there.
+#[allow(clippy::too_many_arguments)]
+fn start_turn_io(
+    id: u64,
+    record: &Arc<SessionRecord>,
+    stdout: std::process::ChildStdout,
+    stderr: std::process::ChildStderr,
+    owned_stdin: Option<std::process::ChildStdin>,
+    kept_stdin: Arc<Mutex<Option<std::process::ChildStdin>>>,
+    first_stdin: Option<String>,
+    mut watch: Option<Box<dyn LineWatch>>,
+    per_turn: bool,
+    kill: TurnKill,
+) {
+    if let Some(first) = first_stdin {
+        if let Some(mut w) = owned_stdin {
+            // The thread owns the pipe: EOF ends the prompt.
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let _ = w.write_all(first.as_bytes()).and_then(|_| w.flush());
+            });
+        } else {
+            std::thread::spawn(move || {
+                use std::io::Write;
+                let mut guard = kept_stdin.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(w) = guard.as_mut() {
+                    // A process that exits without reading closes the pipe: its
+                    // exit is the answer to report, not this write error.
+                    let _ = w.write_all(first.as_bytes()).and_then(|_| w.flush());
+                }
+            });
+        }
+    }
 
     let (err_done_tx, err_done_rx) = std::sync::mpsc::channel::<()>();
-    let err_record = Arc::clone(&record);
+    let err_record = Arc::clone(record);
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(stderr);
         let mut lines = 0usize;
@@ -1246,9 +1406,18 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         let _ = err_done_tx.send(());
     });
 
+    let record = Arc::clone(record);
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(stdout);
+        let mut reported_thread = false;
+        // Once the limit marker is out the turn is over: what the killed process
+        // still prints (the end of the step it was in) is read, so the pipe never
+        // blocks, and dropped, or it would read as work after the end.
+        let mut stopped = false;
         while let Ok(Some((bytes, total))) = read_capped_line(&mut reader, RUN_LINE_CAP) {
+            if stopped {
+                continue;
+            }
             let mut data = if total > RUN_LINE_CAP {
                 truncated_marker(total)
             } else {
@@ -1257,27 +1426,340 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
             if !data.ends_with('\n') {
                 data.push('\n');
             }
+            let action = watch
+                .as_mut()
+                .map(|w| w.line(data.trim_end_matches('\n')))
+                .unwrap_or(WatchAction::None);
             deliver_chunk(&record, data);
+            if per_turn && !reported_thread {
+                if let Some(t) = watch.as_ref().and_then(|w| w.thread_id()) {
+                    reported_thread = true;
+                    if let Some(SessionIo::Pipe {
+                        turns: Some(turns), ..
+                    }) = lock_sessions().get_mut(&id).map(|h| &mut h.io)
+                    {
+                        turns.thread_id = Some(t);
+                    }
+                }
+            }
+            if let WatchAction::StopTurn { marker } = action {
+                stopped = true;
+                deliver_chunk(&record, marker);
+                kill_turn(id, &kill);
+            }
         }
         // The last stderr lines come before the exit.
         let _ = err_done_rx.recv_timeout(Duration::from_secs(1));
-        // If `stop_session` or a close already took the handle, GitWand
-        // stopped it: no code.
-        let handle = lock_sessions().remove(&id);
-        let code = handle.and_then(|mut h| h.exit_code());
-        super::agent_permissions::session_ended(id);
-        deliver_exit(id, &record, code);
+        if !per_turn {
+            // If `stop_session` or a close already took the handle, GitWand
+            // stopped it: no code.
+            let handle = lock_sessions().remove(&id);
+            let code = handle.and_then(|mut h| h.exit_code());
+            super::agent_permissions::session_ended(id);
+            deliver_exit(id, &record, code);
+            return;
+        }
+        end_turn(id, &record);
     });
+}
+
+/// EOF of a per-turn session's stdout. The session ends exactly once: the
+/// handle is the token, whoever removes it delivers the exit.
+fn end_turn(id: u64, record: &Arc<SessionRecord>) {
+    enum Ended {
+        /// GitWand stopped or closed the session.
+        Gone,
+        /// The turn named no thread: it cannot be resumed.
+        Whole(Box<SessionHandle>),
+        Turn(Option<std::process::Child>),
+    }
+    // 1. Under the lock: is the session still ours? Take the child out.
+    let ended = {
+        let mut map = lock_sessions();
+        let has_thread = map.get(&id).map(
+            |h| matches!(&h.io, SessionIo::Pipe { turns: Some(t), .. } if t.thread_id.is_some()),
+        );
+        match has_thread {
+            None => Ended::Gone,
+            Some(false) => match map.remove(&id) {
+                Some(h) => Ended::Whole(Box::new(h)),
+                None => Ended::Gone,
+            },
+            Some(true) => match map.get_mut(&id).map(|h| &mut h.io) {
+                Some(SessionIo::Pipe {
+                    child,
+                    turns: Some(t),
+                    ..
+                }) => {
+                    *lock_phase(&t.phase) = TurnPhase::Finishing;
+                    Ended::Turn(child.take())
+                }
+                _ => Ended::Gone,
+            },
+        }
+    };
+    // 2. Outside the lock: the process's code.
+    let code = match ended {
+        Ended::Gone => {
+            super::agent_permissions::session_ended(id);
+            deliver_exit(id, record, None);
+            return;
+        }
+        Ended::Whole(mut h) => {
+            let code = h.exit_code();
+            super::agent_permissions::session_ended(id);
+            deliver_exit(id, record, code);
+            return;
+        }
+        Ended::Turn(child) => child.and_then(|mut c| wait_pipe_code(&mut c)),
+    };
+    // 3. The turn is over; the session stays.
+    let mut marker = serde_json::json!({"type": "gitwand/turn-exit", "code": code}).to_string();
+    marker.push('\n');
+    deliver_chunk(record, marker);
+    // 4. Idle, unless a stop came during steps 2 and 3.
+    let still_there = {
+        let mut map = lock_sessions();
+        match map.get_mut(&id) {
+            Some(h) => {
+                h.leader = None;
+                #[cfg(windows)]
+                {
+                    h.job = None;
+                }
+                if let SessionIo::Pipe { turns: Some(t), .. } = &h.io {
+                    *lock_phase(&t.phase) = TurnPhase::Idle;
+                }
+                true
+            }
+            None => false,
+        }
+    };
+    if !still_there {
+        super::agent_permissions::session_ended(id);
+        deliver_exit(id, record, None);
+    }
+}
+
+/// Spawns `spec.cmd` with three pipes, as a session of the registry: its
+/// stdout lines reach `sink` one chunk each (`\n` included), its stderr as
+/// JSON lines, then one `Exit`. The leader is its own session (Unix
+/// `setsid`) or in a kill-on-close Job Object (Windows), so a stop takes the
+/// whole tree.
+///
+/// A per-turn session (`spec.turns`) outlives its process: see `end_turn`
+/// and `start_next_turn`.
+pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), String> {
+    let PipeSpec {
+        id,
+        cwd,
+        kind,
+        cmd,
+        first_stdin,
+        preamble,
+        stdin_mode,
+        watch,
+        turns,
+    } = spec;
+    let Launched {
+        child,
+        pid,
+        #[cfg(windows)]
+        job,
+        stdin,
+        stdout,
+        stderr,
+    } = launch_turn(cmd, &cwd)?;
+    let per_turn = turns.is_some();
+    let (kept, owned) = match stdin_mode {
+        StdinMode::KeepOpen => (stdin, None),
+        StdinMode::CloseAfterFirst => (None, stdin),
+    };
+    let kept_stdin = Arc::new(Mutex::new(kept));
+    let record = Arc::new(SessionRecord {
+        cwd: cwd.clone(),
+        kind,
+        size: Mutex::new((0, 0)),
+        output: Mutex::new(SessionOutput {
+            buffer: ReplayBuffer::default(),
+            sink: Some(sink),
+            exit: None,
+        }),
+    });
+    lock_registry().records.insert(id, Arc::clone(&record));
+    if let Some(line) = preamble {
+        deliver_chunk(&record, line);
+    }
+    lock_sessions().insert(
+        id,
+        SessionHandle {
+            io: SessionIo::Pipe {
+                stdin: Arc::clone(&kept_stdin),
+                child: Some(child),
+                turns,
+            },
+            cwd,
+            leader: Some(pid),
+            #[cfg(windows)]
+            job: job.clone(),
+        },
+    );
+    start_turn_io(
+        id,
+        &record,
+        stdout,
+        stderr,
+        owned,
+        kept_stdin,
+        first_stdin,
+        watch,
+        per_turn,
+        TurnKill {
+            pid,
+            #[cfg(windows)]
+            job,
+        },
+    );
+    Ok(())
+}
+
+/// Whether a session takes its follow-ups as new turns (one process per turn).
+pub(crate) fn is_per_turn(id: u64) -> bool {
+    matches!(
+        lock_sessions().get(&id).map(|h| &h.io),
+        Some(SessionIo::Pipe { turns: Some(_), .. })
+    )
+}
+
+/// Puts a claimed phase back to Idle (a follow-up that could not start).
+fn release_turn(id: u64) {
+    if let Some(SessionIo::Pipe { turns: Some(t), .. }) =
+        lock_sessions().get_mut(&id).map(|h| &mut h.io)
+    {
+        *lock_phase(&t.phase) = TurnPhase::Idle;
+    }
+}
+
+/// Starts the next turn of a per-turn session on its thread. `echo` is the
+/// line that puts the instruction in the stream (built by the caller, so this
+/// file stays agent-blind), `prompt` goes on the new process's stdin.
+pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(), String> {
+    // Wait for the phase to be Idle, claiming it atomically.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let (thread_id, next, watch, cwd) = loop {
+        {
+            let mut map = lock_sessions();
+            let Some(h) = map.get_mut(&id) else {
+                return Err("session not found".to_string());
+            };
+            let cwd = h.cwd.clone();
+            match &mut h.io {
+                SessionIo::Pty { .. } => return Err("not a run".to_string()),
+                SessionIo::Pipe { turns: None, .. } => {
+                    return Err("This run takes follow-ups on its stdin.".to_string())
+                }
+                SessionIo::Pipe { turns: Some(t), .. } => {
+                    let mut phase = lock_phase(&t.phase);
+                    if *phase == TurnPhase::Idle {
+                        let Some(thread) = t.thread_id.clone() else {
+                            return Err(
+                                "This run cannot take a follow-up: Codex gave no thread id."
+                                    .to_string(),
+                            );
+                        };
+                        *phase = TurnPhase::Running;
+                        break (thread, Arc::clone(&t.next), Arc::clone(&t.watch), cwd);
+                    }
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err("The run is still working on its turn.".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let Some(record) = find_record(id) else {
+        release_turn(id);
+        return Err("session not found".to_string());
+    };
+    let cmd = (next)(&thread_id);
+    let Launched {
+        child,
+        pid,
+        #[cfg(windows)]
+        job,
+        stdin,
+        stdout,
+        stderr,
+    } = match launch_turn(cmd, &cwd) {
+        Ok(l) => l,
+        Err(e) => {
+            release_turn(id);
+            return Err(e);
+        }
+    };
+    deliver_chunk(&record, echo);
+    // The child goes in the handle before anything reads it, so a fast exit
+    // finds it there.
+    let orphan = {
+        let mut map = lock_sessions();
+        match map.get_mut(&id) {
+            Some(h) => {
+                if let SessionIo::Pipe { child: slot, .. } = &mut h.io {
+                    *slot = Some(child);
+                }
+                h.leader = Some(pid);
+                #[cfg(windows)]
+                {
+                    h.job = job.clone();
+                }
+                None
+            }
+            // Stopped while spawning: the turn is killed below, and its
+            // reader delivers the exit.
+            None => Some(child),
+        }
+    };
+    let kill = TurnKill {
+        pid,
+        #[cfg(windows)]
+        job,
+    };
+    start_turn_io(
+        id,
+        &record,
+        stdout,
+        stderr,
+        stdin,
+        Arc::new(Mutex::new(None)),
+        Some(prompt),
+        Some((watch)(Some(thread_id))),
+        true,
+        kill.clone(),
+    );
+    if let Some(mut orphan) = orphan {
+        #[cfg(unix)]
+        signal_groups(&[kill.pid as libc::pid_t], libc::SIGKILL);
+        #[cfg(windows)]
+        if let Some(job) = &kill.job {
+            job.terminate();
+        }
+        let _ = orphan.kill();
+        let _ = orphan.wait();
+    }
     Ok(())
 }
 
 /// Writes one stream-json line on a run's stdin. The session must be a live
-/// pipe session.
+/// pipe session that keeps its stdin open.
 pub(crate) fn write_pipe_stdin(id: u64, line: &str) -> Result<(), String> {
     use std::io::Write;
     let stdin = {
         let map = lock_sessions();
         match map.get(&id).map(|h| &h.io) {
+            Some(SessionIo::Pipe { turns: Some(_), .. }) => {
+                return Err("This run takes follow-ups as new turns.".to_string())
+            }
             Some(SessionIo::Pipe { stdin, .. }) => Arc::clone(stdin),
             Some(SessionIo::Pty { .. }) => return Err("not a run".to_string()),
             None => return Err("session not found".to_string()),
@@ -1294,14 +1776,34 @@ pub(crate) fn write_pipe_stdin(id: u64, line: &str) -> Result<(), String> {
 /// reaches the sink (or a later attach). Refuses a PTY session. An unknown or
 /// already ended id is not an error.
 pub(crate) async fn stop_session(id: u64) -> Result<(), String> {
-    let handle = {
+    let (handle, deliver_here) = {
         let mut map = lock_sessions();
         match map.get(&id).map(|h| &h.io) {
-            Some(SessionIo::Pipe { .. }) => map.remove(&id),
+            Some(SessionIo::Pipe { .. }) => {
+                let h = map.remove(&id);
+                // Between turns nothing will reach EOF: the exit is delivered
+                // here. While a turn runs or is being closed (Finishing), its
+                // reader delivers it.
+                let idle = match h.as_ref().map(|h| &h.io) {
+                    Some(SessionIo::Pipe {
+                        child: None,
+                        turns: Some(t),
+                        ..
+                    }) => *lock_phase(&t.phase) == TurnPhase::Idle,
+                    _ => false,
+                };
+                (h, idle)
+            }
             Some(SessionIo::Pty { .. }) => return Err("not a run".to_string()),
-            None => None,
+            None => (None, false),
         }
     };
+    if deliver_here {
+        if let Some(record) = find_record(id) {
+            super::agent_permissions::session_ended(id);
+            deliver_exit(id, &record, None);
+        }
+    }
     if let Some(h) = handle {
         tauri::async_runtime::spawn_blocking(move || close_sessions(vec![h], true))
             .await
@@ -1628,7 +2130,16 @@ fn close_sessions(mut handles: Vec<SessionHandle>, wait_leaders: bool) {
     #[cfg(unix)]
     {
         let groups: Vec<libc::pid_t> = handles.iter().flat_map(session_groups).collect();
-        let members = session_members(&handles);
+        let mut members = session_members(&handles);
+        // A run's agent may start its commands in sessions of their own (Codex
+        // does, with `setsid`): those are reached through the parent chain. A
+        // terminal is left as it was: a job its user detached there may stay.
+        let run_leaders: std::collections::HashSet<u32> = handles
+            .iter()
+            .filter(|h| matches!(h.io, SessionIo::Pipe { .. }))
+            .filter_map(|h| h.leader)
+            .collect();
+        members.extend(descendants_of(&run_leaders, &members));
         let grace = Duration::from_millis(if wait_leaders { 500 } else { 100 });
         stop_groups(&groups, &members, grace, || {
             // Reap the leaders, so a zombie doesn't keep its group alive.
@@ -1688,6 +2199,12 @@ fn session_groups(h: &SessionHandle) -> Vec<libc::pid_t> {
 #[cfg(unix)]
 fn session_members(handles: &[SessionHandle]) -> Vec<libc::pid_t> {
     let leaders: std::collections::HashSet<u32> = handles.iter().filter_map(|h| h.leader).collect();
+    members_of_leaders(&leaders)
+}
+
+/// The processes in the sessions the `leaders` lead, leaders excluded.
+#[cfg(unix)]
+fn members_of_leaders(leaders: &std::collections::HashSet<u32>) -> Vec<libc::pid_t> {
     if leaders.is_empty() {
         return Vec::new();
     }
@@ -1702,6 +2219,34 @@ fn session_members(handles: &[SessionHandle]) -> Vec<libc::pid_t> {
             crate::process_tree::session_of(pid).is_some_and(|sid| leaders.contains(&sid))
         })
         .filter_map(|pid| libc::pid_t::try_from(pid).ok())
+        // SAFETY: plain syscall.
+        .filter(|&pid| unsafe { libc::getpgid(pid) } != own_group)
+        .collect()
+}
+
+/// The descendants of `leaders` (through the parent chain), leaders and
+/// `already` excluded: an agent's commands started in sessions of their own,
+/// which `members_of_leaders` does not see. Read before any signal, while the
+/// chain is whole. Never pid ≤ 1, GitWand itself or a member of its group.
+#[cfg(unix)]
+fn descendants_of(
+    leaders: &std::collections::HashSet<u32>,
+    already: &[libc::pid_t],
+) -> Vec<libc::pid_t> {
+    if leaders.is_empty() {
+        return Vec::new();
+    }
+    let own = std::process::id();
+    // SAFETY: plain syscall.
+    let own_group = unsafe { libc::getpgrp() };
+    let procs = crate::process_tree::list_processes();
+    procs
+        .iter()
+        .map(|p| p.pid)
+        .filter(|&pid| pid > 1 && pid != own && !leaders.contains(&pid))
+        .filter(|&pid| crate::process_tree::is_descendant(pid, leaders, &procs))
+        .filter_map(|pid| libc::pid_t::try_from(pid).ok())
+        .filter(|pid| !already.contains(pid))
         // SAFETY: plain syscall.
         .filter(|&pid| unsafe { libc::getpgid(pid) } != own_group)
         .collect()
@@ -2812,6 +3357,10 @@ mod tests {
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: first.map(String::from),
+                preamble: None,
+                stdin_mode: StdinMode::KeepOpen,
+                watch: None,
+                turns: None,
             },
         )
     }
@@ -3137,6 +3686,10 @@ mod pipe_windows_tests {
                 kind: "run:test".into(),
                 cmd,
                 first_stdin: None,
+                preamble: None,
+                stdin_mode: StdinMode::KeepOpen,
+                watch: None,
+                turns: None,
             },
             sink,
         )
@@ -3149,5 +3702,410 @@ mod pipe_windows_tests {
                 break;
             }
         }
+    }
+}
+
+/// Per-turn pipe sessions: one process per turn, one session for the run.
+#[cfg(all(test, unix))]
+mod per_turn_tests {
+    use super::tests::scratch_dir;
+    use super::*;
+    use std::process::Command;
+    use std::sync::mpsc::Receiver;
+
+    const THREAD: &str = "0000aaaa-0000-4000-8000-000000000001";
+
+    /// Reads `thread_id` lines and asks to stop a turn on one given line.
+    struct TestWatch {
+        thread: Option<String>,
+        stop_on: &'static str,
+    }
+
+    impl LineWatch for TestWatch {
+        fn line(&mut self, line: &str) -> WatchAction {
+            if let Some(i) = line.find("\"thread_id\":\"") {
+                let rest = &line[i + 13..];
+                if let Some(j) = rest.find('"') {
+                    self.thread.get_or_insert_with(|| rest[..j].to_string());
+                }
+            }
+            if line == self.stop_on {
+                return WatchAction::StopTurn {
+                    marker: "{\"type\":\"gitwand/limit\"}\n".to_string(),
+                };
+            }
+            WatchAction::None
+        }
+        fn thread_id(&self) -> Option<String> {
+            self.thread.clone()
+        }
+    }
+
+    fn thread_line() -> String {
+        format!("{{\"type\":\"thread.started\",\"thread_id\":\"{THREAD}\"}}")
+    }
+
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg(script);
+        c
+    }
+
+    /// `next_script(thread)` is the script of every later turn.
+    fn start(
+        dir: &std::path::Path,
+        script: &str,
+        first: Option<&str>,
+        stop_on: &'static str,
+        next_script: impl Fn(&str) -> String + Send + Sync + 'static,
+    ) -> (u64, Receiver<TerminalEvent>) {
+        let id = next_session_id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sink: EventSink = Box::new(move |e| {
+            let _ = tx.send(e);
+            true
+        });
+        let turns = PerTurn::new(
+            None,
+            Arc::new(move |t: &str| sh(&next_script(t))),
+            Arc::new(move |known| {
+                Box::new(TestWatch {
+                    thread: known,
+                    stop_on,
+                })
+            }),
+        );
+        spawn_pipe_session(
+            PipeSpec {
+                id,
+                cwd: dir.to_path_buf(),
+                kind: "run:test".into(),
+                cmd: sh(script),
+                first_stdin: first.map(String::from),
+                preamble: None,
+                stdin_mode: StdinMode::CloseAfterFirst,
+                watch: Some(Box::new(TestWatch {
+                    thread: None,
+                    stop_on,
+                })),
+                turns: Some(turns),
+            },
+            sink,
+        )
+        .unwrap();
+        (id, rx)
+    }
+
+    /// Chunks up to and including the first one containing `needle`.
+    fn until(rx: &Receiver<TerminalEvent>, needle: &str) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut out = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left).expect("event") {
+                TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
+                    let hit = data.contains(needle);
+                    out.push(data);
+                    if hit {
+                        return out;
+                    }
+                }
+                TerminalEvent::Exit { code } => panic!("unexpected exit {code:?}: {out:?}"),
+            }
+        }
+    }
+
+    fn no_exit_for(rx: &Receiver<TerminalEvent>, ms: u64) {
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Err(_) => return,
+                Ok(TerminalEvent::Exit { .. }) => panic!("an exit arrived"),
+                Ok(_) => {}
+            }
+        }
+    }
+
+    fn stop(id: u64) {
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
+    }
+
+    fn alive(id: u64) -> bool {
+        list_sessions().iter().any(|s| s.id == id && s.alive)
+    }
+
+    fn wait_gone(pid: libc::pid_t) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            // SAFETY: signal 0 only checks the pid exists.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    fn quick_turn(_: &str) -> String {
+        "echo '{\"type\":\"turn.started\"}'".to_string()
+    }
+
+    #[test]
+    fn per_turn_session_stays_alive_after_a_turn() {
+        let dir = scratch_dir("pt-alive");
+        let script = format!(
+            "echo '{}'; echo '{{\"type\":\"turn.completed\"}}'",
+            thread_line()
+        );
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        let chunks = until(&rx, "gitwand/turn-exit");
+        assert_eq!(chunks.len(), 3, "{chunks:?}");
+        assert_eq!(chunks[2], "{\"type\":\"gitwand/turn-exit\",\"code\":0}\n");
+        no_exit_for(&rx, 300);
+        assert!(alive(id));
+        stop(id);
+    }
+
+    #[test]
+    fn per_turn_stdin_is_closed_after_the_prompt() {
+        let dir = scratch_dir("pt-stdin");
+        let script = format!("cat; echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, Some("hello there\n"), "", quick_turn);
+        let chunks = until(&rx, "gitwand/turn-exit");
+        assert_eq!(chunks[0], "hello there\n");
+        assert!(chunks[1].contains("thread.started"), "{chunks:?}");
+        stop(id);
+    }
+
+    #[test]
+    fn start_next_turn_spawns_with_the_thread_id() {
+        let dir = scratch_dir("pt-next");
+        let argv = dir.join("argv.txt");
+        let argv2 = argv.clone();
+        let script = format!("echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", move |t| {
+            format!(
+                "printf '%s\\n' '{t}' > '{}'; cat; echo '{{\"type\":\"turn.started\"}}'",
+                argv2.display()
+            )
+        });
+        until(&rx, "gitwand/turn-exit");
+        start_next_turn(
+            id,
+            "{\"type\":\"gitwand/user\",\"text\":\"again\"}\n".into(),
+            "again\n".into(),
+        )
+        .unwrap();
+        let chunks = until(&rx, "gitwand/turn-exit");
+        assert!(chunks[0].contains("gitwand/user"), "{chunks:?}");
+        assert_eq!(chunks[1], "again\n");
+        assert!(chunks[2].contains("turn.started"), "{chunks:?}");
+        assert_eq!(std::fs::read_to_string(&argv).unwrap().trim(), THREAD);
+        stop(id);
+    }
+
+    #[test]
+    fn start_next_turn_refuses_while_working() {
+        let dir = scratch_dir("pt-busy");
+        let script = format!("echo '{}'; sleep 5", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        until(&rx, "thread.started");
+        let t = Instant::now();
+        let err = start_next_turn(id, "e\n".into(), "x".into()).unwrap_err();
+        assert!(err.contains("still working"), "{err}");
+        assert!(
+            t.elapsed() >= Duration::from_millis(2500),
+            "{:?}",
+            t.elapsed()
+        );
+        stop(id);
+    }
+
+    #[test]
+    fn thread_less_turn_ends_the_session() {
+        let dir = scratch_dir("pt-nothread");
+        let (id, rx) = start(&dir, "exit 3", None, "", quick_turn);
+        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            TerminalEvent::Exit { code } => assert_eq!(code, Some(3)),
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(exit_deliveries::of(id), 1);
+    }
+
+    #[test]
+    fn limit_kills_the_turns_grandchild_and_keeps_the_session_alive() {
+        let dir = scratch_dir("pt-limit");
+        let script = format!(
+            "echo '{}'; sleep 300 & echo $!; echo STOP; wait",
+            thread_line()
+        );
+        let (id, rx) = start(&dir, &script, None, "STOP", quick_turn);
+        let chunks = until(&rx, "gitwand/turn-exit");
+        let pid: libc::pid_t = chunks[1].trim().parse().unwrap();
+        assert!(
+            chunks.iter().any(|c| c.contains("gitwand/limit")),
+            "{chunks:?}"
+        );
+        assert!(wait_gone(pid), "the grandchild survived");
+        assert!(alive(id));
+        start_next_turn(id, "e\n".into(), "x".into()).unwrap();
+        until(&rx, "turn.started");
+        stop(id);
+    }
+
+    /// A child that puts itself in a session of its own, as Codex does for each
+    /// command, and prints its pid.
+    fn setsid_child() -> &'static str {
+        "python3 -c 'import os,sys,time\nif os.fork()==0:\n os.setsid(); print(os.getpid(), flush=True); time.sleep(300)\nelse:\n time.sleep(300)' &"
+    }
+
+    #[test]
+    fn limit_kills_a_command_in_a_session_of_its_own() {
+        let dir = scratch_dir("pt-limit-setsid");
+        let script = format!(
+            "echo '{}'; {} sleep 1; echo STOP; wait",
+            thread_line(),
+            setsid_child()
+        );
+        let (id, rx) = start(&dir, &script, None, "STOP", quick_turn);
+        let chunks = until(&rx, "gitwand/turn-exit");
+        let pid: libc::pid_t = chunks
+            .iter()
+            .find_map(|c| c.trim().parse().ok())
+            .expect("the child's pid");
+        assert!(wait_gone(pid), "the setsid child survived");
+        stop(id);
+    }
+
+    #[test]
+    fn stop_kills_a_command_in_a_session_of_its_own() {
+        let dir = scratch_dir("pt-stop-setsid");
+        let script = format!("echo '{}'; {} wait", thread_line(), setsid_child());
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        let pid: libc::pid_t = loop {
+            match rx.recv_timeout(Duration::from_secs(10)).expect("event") {
+                TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
+                    if let Some(p) = data.lines().find_map(|l| l.trim().parse().ok()) {
+                        break p;
+                    }
+                }
+                e => panic!("{e:?}"),
+            }
+        };
+        stop(id);
+        assert!(wait_gone(pid), "the setsid child survived the stop");
+    }
+
+    #[test]
+    fn nothing_of_the_turn_is_sent_after_the_limit_marker() {
+        let dir = scratch_dir("pt-limit-after");
+        let script = format!("echo '{}'; echo STOP; echo AFTER", thread_line());
+        let (id, rx) = start(&dir, &script, None, "STOP", quick_turn);
+        let chunks = until(&rx, "gitwand/turn-exit");
+        let at = chunks
+            .iter()
+            .position(|c| c.contains("gitwand/limit"))
+            .expect("the marker");
+        assert!(
+            chunks[at + 1..]
+                .iter()
+                .all(|c| c.contains("gitwand/turn-exit")),
+            "{chunks:?}"
+        );
+        assert!(!chunks.iter().any(|c| c.contains("AFTER")), "{chunks:?}");
+        stop(id);
+    }
+
+    #[test]
+    fn stop_while_idle_delivers_exit() {
+        let dir = scratch_dir("pt-idle-stop");
+        let script = format!("echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        until(&rx, "gitwand/turn-exit");
+        // Let the reader reach the idle phase.
+        std::thread::sleep(Duration::from_millis(100));
+        stop(id);
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            TerminalEvent::Exit { code } => assert_eq!(code, None),
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(exit_deliveries::of(id), 1);
+    }
+
+    #[test]
+    fn stop_racing_a_turn_end_delivers_one_exit() {
+        let dir = scratch_dir("pt-race");
+        for _ in 0..50 {
+            let script = format!("echo '{}'", thread_line());
+            let (id, rx) = start(&dir, &script, None, "", quick_turn);
+            stop(id);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if let TerminalEvent::Exit { .. } = rx.recv_timeout(left).expect("no exit") {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            assert_eq!(exit_deliveries::of(id), 1);
+        }
+    }
+
+    #[test]
+    fn terminal_close_and_sessions_under_take_an_idle_run() {
+        let dir = scratch_dir("pt-close");
+        let script = format!("echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        until(&rx, "gitwand/turn-exit");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(sessions_under(&dir).contains(&id));
+        close_session_ids(&[id]);
+        assert!(!list_sessions().iter().any(|s| s.id == id));
+    }
+
+    #[test]
+    fn write_pipe_stdin_refuses_a_per_turn_session() {
+        let dir = scratch_dir("pt-write");
+        let script = format!("echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        until(&rx, "thread.started");
+        let err = write_pipe_stdin(id, "x\n").unwrap_err();
+        assert!(err.contains("new turns"), "{err}");
+        stop(id);
+    }
+
+    #[test]
+    fn reattach_replays_every_turn() {
+        let dir = scratch_dir("pt-replay");
+        let script = format!("echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        until(&rx, "gitwand/turn-exit");
+        detach(id);
+        std::thread::sleep(Duration::from_millis(100));
+        start_next_turn(id, "{\"type\":\"gitwand/user\"}\n".into(), "x".into()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let (tx, rx2) = std::sync::mpsc::channel();
+            let sink: EventSink = Box::new(move |e| {
+                let _ = tx.send(e);
+                true
+            });
+            attach_session(id, sink).unwrap();
+            if let Ok(TerminalEvent::Replay { data }) = rx2.recv_timeout(Duration::from_secs(1)) {
+                if data.matches("gitwand/turn-exit").count() == 2 {
+                    let lines: Vec<&str> = data.lines().collect();
+                    assert!(lines[0].contains("thread.started"), "{lines:?}");
+                    assert!(lines[1].contains("turn-exit"), "{lines:?}");
+                    assert!(lines[2].contains("gitwand/user"), "{lines:?}");
+                    assert!(lines[3].contains("turn.started"), "{lines:?}");
+                    assert!(lines[4].contains("turn-exit"), "{lines:?}");
+                    break;
+                }
+            }
+            assert!(Instant::now() < deadline, "second turn never replayed");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        stop(id);
     }
 }

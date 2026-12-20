@@ -1,0 +1,14 @@
+{"type":"gitwand/user","text":"tour"}
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"thinking about it"}}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"server-1","tool":"tool-1","arguments":{"q":"x"},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"server-1","tool":"tool-1","arguments":{"q":"x"},"status":"completed","result":{"content":[{"type":"text","text":"found"}]}}}
+{"type":"item.started","item":{"id":"item_2","type":"web_search","query":"codex exec json","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"web_search","query":"codex exec json","status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"todo_list","items":[{"text":"a","completed":false},{"text":"b","completed":false}]}}
+{"type":"item.updated","item":{"id":"item_3","type":"todo_list","items":[{"text":"a","completed":true},{"text":"b","completed":false}]}}
+{"type":"item.completed","item":{"id":"item_3","type":"todo_list","items":[{"text":"a","completed":true},{"text":"b","completed":true}]}}
+{"type":"item.completed","item":{"id":"item_4","type":"error","message":"a tool misbehaved"}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":60,"reasoning_output_tokens":10}}
+{"type":"gitwand/turn-exit","code":0}

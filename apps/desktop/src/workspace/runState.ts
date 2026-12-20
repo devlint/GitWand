@@ -5,7 +5,7 @@
  */
 import type { RunReading } from "../utils/agentStatus";
 import { isUnderPath } from "../utils/paths";
-import type { RunLevel } from "../utils/backend-runs";
+import type { RunAgentId, RunLevel } from "../utils/backend-runs";
 import type { RunItem, RunOutcome } from "./runReaders/types";
 
 /** The view keeps this many steps; the oldest go first, with one "cut" notice at the head. */
@@ -13,7 +13,7 @@ export const STEP_CAP = 3000;
 
 type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-export type NoticeCode = "stderr" | "stderr-cut" | "truncated" | "cut" | "mode" | "extraDirs" | "unbudgetedApiKey" | "crashed";
+export type NoticeCode = "stderr" | "stderr-cut" | "truncated" | "cut" | "mode" | "extraDirs" | "unbudgetedApiKey" | "crashed" | "agentError";
 
 export type RunStep =
   | { kind: "message"; id: string; role: "assistant" | "user"; text: string }
@@ -23,11 +23,12 @@ export type RunStep =
       name: string;
       summary: string;
       path: string | null;
-      status: "running" | "done" | "failed" | "denied";
+      /** `interrupted`: still running when its turn or its process ended (a limit, a stop). */
+      status: "running" | "done" | "failed" | "denied" | "interrupted";
       output: string;
       outputTruncated: boolean;
     }
-  | { kind: "file"; id: string; path: string; rel: string | null; change: "add" | "modify" } // rel null: outside the task
+  | { kind: "file"; id: string; path: string; rel: string | null; change: "add" | "modify" | "delete" } // rel null: outside the task
   | { kind: "denied"; id: string; tool: string; reason: string }
   | {
       kind: "end";
@@ -46,7 +47,7 @@ export type RunStep =
   | { kind: "unknown"; id: string; type: string | null; raw: string };
 
 export interface RunState {
-  agent: "claude";
+  agent: RunAgentId;
   taskPath: string;
   level: RunLevel;
   maxTurns: number;
@@ -62,6 +63,12 @@ export interface RunState {
   stopRequested: boolean;
   /** Next step number: ids of the steps the stream gives none. */
   seq: number;
+  /** False for an adopted Codex run: its stream does not carry the level. */
+  levelKnown: boolean;
+  /** `turn.started` lines read so far: the reader's per-process id prefix (Codex). */
+  turn: number;
+  /** A turn started and has not ended (Codex runs one process per turn). */
+  turnOpen: boolean;
 }
 
 export function newRunState(o: Pick<RunState, "agent" | "taskPath" | "level" | "maxTurns" | "maxBudgetUsd">): RunState {
@@ -76,6 +83,9 @@ export function newRunState(o: Pick<RunState, "agent" | "taskPath" | "level" | "
     lastEnd: null,
     stopRequested: false,
     seq: 0,
+    levelKnown: true,
+    turn: 0,
+    turnOpen: false,
   };
 }
 
@@ -94,6 +104,11 @@ function push(state: RunState, step: RunStep): void {
 function notice(state: RunState, code: NoticeCode, text: string, once = false): void {
   if (once && state.steps.some((s) => s.kind === "notice" && s.code === code)) return;
   push(state, { kind: "notice", id: `notice:${state.seq++}`, code, text });
+}
+
+/** Steps still running when their turn or process ended: they will not finish. */
+export function interruptOpenTools(state: RunState): void {
+  for (const s of state.steps) if (s.kind === "tool" && s.status === "running") s.status = "interrupted";
 }
 
 function relativeTo(path: string, root: string): string | null {
@@ -144,7 +159,21 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         push(state, { kind: "message", id: item.id, role: item.role, text: item.text });
         raise("activity");
         break;
-      case "tool":
+      case "turnStart":
+        state.turn++;
+        state.turnOpen = true;
+        raise("activity");
+        break;
+      case "tool": {
+        // Codex repeats an item's id (started, updated, completed): one step, updated.
+        const existing = toolStep(state, item.toolId);
+        if (existing) {
+          existing.name = item.name;
+          existing.summary = item.summary;
+          existing.path = item.path;
+          raise("activity");
+          break;
+        }
         push(state, {
           kind: "tool",
           id: item.toolId,
@@ -156,6 +185,17 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
           outputTruncated: false,
         });
         raise(onlyTools ? "toolCall" : "activity");
+        break;
+      }
+      case "fileChange":
+        push(state, {
+          kind: "file",
+          id: `file:${state.seq++}`,
+          path: item.path,
+          rel: relativeTo(item.path, state.cwd ?? state.taskPath),
+          change: item.change,
+        });
+        raise("toolDone");
         break;
       case "toolResult": {
         const step = toolStep(state, item.toolId);
@@ -201,8 +241,33 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
           denials: item.denials,
           tokens: item.tokens,
         };
+        interruptOpenTools(state);
         push(state, end);
         state.lastEnd = end;
+        state.turnOpen = false;
+        raise("end");
+        break;
+      }
+      case "turnExit": {
+        // A process that exited with no end of its own: the turn ended without finishing.
+        interruptOpenTools(state);
+        if (!state.turnOpen) break;
+        const end: Extract<RunStep, { kind: "end" }> = {
+          kind: "end",
+          id: `end:${state.seq++}`,
+          outcome: "error",
+          subtype: "turn-exit",
+          text: item.code === null ? "" : String(item.code),
+          turns: null,
+          durationMs: null,
+          costUsd: null,
+          denials: 0,
+          tokens: null,
+        };
+        push(state, end);
+        state.lastEnd = end;
+        state.turnOpen = false;
+        if (item.code !== null && item.code !== 0) notice(state, "crashed", String(item.code));
         raise("end");
         break;
       }
