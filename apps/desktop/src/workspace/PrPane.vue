@@ -124,6 +124,25 @@ function panelKey(p: PrPanelState): number {
   return id;
 }
 
+/**
+ * The panel loads checks lazily (Diff and Checks tabs), and a PR with no open
+ * thread opens on Info: with the Actions strip on, the pane asks for this PR's
+ * checks itself so that Fix the CI can show. Keyed on the panel and the PR, so
+ * it asks once per PR opened (again only after the panel reset them);
+ * `loadChecks` is itself a no-op while loaded or in flight.
+ */
+watch(
+  () => {
+    const p = props.panel;
+    if (!actionRun || !p || !panelShowsThisPr.value || p.checksLoaded.value) return null;
+    return `${panelKey(p)}:${p.selectedPr.value?.number}`;
+  },
+  (key) => {
+    if (key !== null) void props.panel?.loadChecks();
+  },
+  { immediate: true },
+);
+
 const tabChosen = new WeakMap<object, number>();
 watch(
   () => {

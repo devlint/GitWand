@@ -472,6 +472,38 @@ describe("PrPane — contextual Actions", () => {
     expect(btn(tw("action.fixCiButton"))).toBeDefined();
   });
 
+  it("on Info with checks not loaded, the pane loads them once; failing ones then show Fix", async () => {
+    provide();
+    const panel = fakePanel([], false, false, [], false);
+    await mount({ standing: FAILING, panel, error: null });
+    expect(panel.detailTab.value).toBe("info");
+    expect(panel.loadChecks).toHaveBeenCalledTimes(1);
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+    // Other renders (comments arriving, the detail loading) do not ask again.
+    panel.detailLoading.value = true;
+    panel.prComments.value = [...THREADS];
+    await settle();
+    expect(panel.loadChecks).toHaveBeenCalledTimes(1);
+    panel.prChecks.value = FAILED_CHECKS;
+    panel.checksLoaded.value = true;
+    await settle();
+    expect(btn(tw("action.fixCiButton"))).toBeDefined();
+    expect(panel.loadChecks).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads no checks for a panel showing another PR, nor when they are loaded", async () => {
+    provide();
+    const other = fakePanel([], false, false, [], false);
+    other.selectedPr.value = { number: 6 };
+    await mount({ standing: FAILING, panel: other, error: null });
+    expect(other.loadChecks).not.toHaveBeenCalled();
+    app!.unmount();
+    host.remove();
+    const loaded = fakePanel([], false, false, [], true);
+    await mount({ standing: FAILING, panel: loaded, error: null });
+    expect(loaded.loadChecks).not.toHaveBeenCalled();
+  });
+
   it("loading the diff (detailLoading on this PR) neither hides Address nor clears a showing refusal", async () => {
     const a = provide("Refused.");
     const panel = fakePanel(THREADS);
