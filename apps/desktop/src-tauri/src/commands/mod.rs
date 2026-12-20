@@ -20,6 +20,7 @@ pub(crate) mod gitlab;
 pub(crate) mod image_proxy;
 pub(crate) mod mcp_catalog;
 pub(crate) mod network;
+pub(crate) mod opencode_http;
 pub(crate) mod opencode_run;
 pub(crate) mod ops;
 #[cfg(test)]
