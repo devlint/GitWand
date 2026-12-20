@@ -830,6 +830,7 @@ const en = {
   "action.fixCiButton": "Fix the CI in the background…",
   "action.addressReviewButton": "Address the review comments in the background…",
   "action.tooLong": "With what it fills in, this instruction is longer than 64,000 characters.",
+  "action.promptTooLong": "This instruction is too long to send (over 256 KB, counting the markers shown for hidden characters). Shorten it.",
   "action.resolveFailed": "GitWand could not read what this Action needs: {0}",
   "action.changedSinceListed": "This Action changed since the list was read. Look at it again.",
   "action.mainTask": "Actions run in a task's own worktree.",

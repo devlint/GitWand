@@ -16,7 +16,8 @@ export const PERSONAL_ACTIONS_MAX = 50;
 export interface PersonalDraft {
   name: string;
   instruction: string;
-  agent: RunAgentId;
+  /** A run agent id, or the id an entry of a later version was stored with (kept until the user picks another). */
+  agent: RunAgentId | string;
   level: RunLevel;
   maxTurns: number | string;
   maxBudgetUsd: number | string;

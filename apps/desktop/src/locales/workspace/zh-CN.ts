@@ -821,6 +821,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fixCiButton": "在后台修复 CI…",
   "action.addressReviewButton": "在后台处理审查评论…",
   "action.tooLong": "加上它所填入的内容，此指令超过了 64,000 个字符。",
+  "action.promptTooLong": "此指令过长，无法发送（超过 256 KB，包含为隐藏字符显示的标记）。请缩短。",
   "action.resolveFailed": "GitWand 无法读取此操作所需的内容：{0}",
   "action.changedSinceListed": "自读取列表以来，此操作已更改。请再看一遍。",
   "action.mainTask": "操作在任务自己的工作树中运行。",

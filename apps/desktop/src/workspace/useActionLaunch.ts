@@ -267,7 +267,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     // Both paths send these bytes: the form marks the same way (idempotently), and a direct start sends them as they are.
     const prompt = markInvisible(r.text);
     // Marking grows the text (one character becomes up to 12 bytes): Rust's limit is checked on what is sent.
-    if (promptBytes(prompt) > PROMPT_MAX_BYTES) return tw("action.tooLong");
+    if (promptBytes(prompt) > PROMPT_MAX_BYTES) return tw("action.promptTooLong");
     const preset: ActionPreset = {
       prompt,
       agent: entry.agent,

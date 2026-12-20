@@ -821,6 +821,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fixCiButton": "Arreglar la CI en segundo plano…",
   "action.addressReviewButton": "Atender los comentarios de revisión en segundo plano…",
   "action.tooLong": "Con lo que rellena, esta instrucción supera los 64 000 caracteres.",
+  "action.promptTooLong": "Esta instrucción es demasiado larga para enviarse (más de 256 KB, contando las marcas de los caracteres ocultos). Acórtala.",
   "action.resolveFailed": "GitWand no pudo leer lo que necesita esta Acción: {0}",
   "action.changedSinceListed": "Esta Acción cambió desde que se leyó la lista. Vuelve a mirarla.",
   "action.mainTask": "Las Acciones se ejecutan en el worktree propio de una tarea.",

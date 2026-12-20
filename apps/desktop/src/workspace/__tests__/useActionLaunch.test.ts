@@ -294,7 +294,8 @@ describe("choose: personal and variables", () => {
       deps.task.mockReturnValue(big);
       await launch.openPicker(big);
       await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
-      expect(launch.picker.value!.refusal).toBe(en["action.tooLong"]);
+      expect(launch.picker.value!.refusal).toBe(en["action.promptTooLong"]);
+      expect(launch.picker.value!.refusal).not.toContain("64,000");
       expect(deps.start).not.toHaveBeenCalled();
       expect(deps.openForm).not.toHaveBeenCalled();
     }

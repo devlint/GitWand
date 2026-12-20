@@ -34,14 +34,18 @@ const a = props.action;
 const form = reactive({
   name: a?.name ?? "",
   instruction: a?.instruction ?? "",
-  agent: (a && isRunAgent(a.agent) ? a.agent : "claude") as RunAgentId,
+  // An agent this version does not know stays as stored until the user picks one.
+  agent: (a?.agent ?? "claude") as string,
   level: (a?.level ?? "write") as RunLevel,
   maxTurns: (a?.maxTurns ?? "") as number | string,
   maxBudgetUsd: (a?.maxBudgetUsd ?? "") as number | string,
   startWithoutAsking: a?.startWithoutAsking ?? false,
 });
 const attempted = ref(false);
-const caps = computed(() => agentCaps(form.agent));
+/** What the limits and hints show for the agent: an unknown one shows Claude's, and is named in its own line. */
+const knownAgent = computed<RunAgentId>(() => (isRunAgent(form.agent) ? form.agent : "claude"));
+const unknownAgent = computed(() => (isRunAgent(form.agent) ? null : form.agent));
+const caps = computed(() => agentCaps(knownAgent.value));
 /** A number field holding something that is not a number yet (`1e`): the browser reads it as empty, we must not. */
 const badInput = reactive({ turns: false, budget: false });
 /** A save was emitted: a second one waits until the form or the list changes (the caller refused, say). */
@@ -105,6 +109,7 @@ function submit(e?: MouseEvent) {
 
       <span class="ws-ae__label">{{ tw("run.agent") }}</span>
       <RunAgentPicker v-model="form.agent" />
+      <p v-if="unknownAgent !== null" class="ws-ae__refusal" role="status">{{ tw("run.notInstalled", unknownAgent.slice(0, 40)) }}</p>
 
       <fieldset class="ws-ae__fieldset">
         <legend class="ws-ae__label">{{ tw("run.level") }}</legend>
@@ -112,14 +117,14 @@ function submit(e?: MouseEvent) {
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="write" />
           <span>
             <span>{{ tw("run.levelWrite") }}</span>
-            <span class="ws-ae__note">{{ tw(LEVEL_HINT_KEY[form.agent].write) }}</span>
+            <span class="ws-ae__note">{{ tw(LEVEL_HINT_KEY[knownAgent].write) }}</span>
           </span>
         </label>
         <label class="ws-ae__choice">
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="read" />
           <span>
             <span>{{ tw("run.levelRead") }}</span>
-            <span class="ws-ae__note">{{ tw(LEVEL_HINT_KEY[form.agent].read) }}</span>
+            <span class="ws-ae__note">{{ tw(LEVEL_HINT_KEY[knownAgent].read) }}</span>
           </span>
         </label>
       </fieldset>

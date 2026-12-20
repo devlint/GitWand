@@ -63,6 +63,25 @@ async function check(el: HTMLInputElement) {
   await flush();
 }
 
+describe("ActionEditDialog: an agent this version does not know", () => {
+  it("is kept, with the not-installed sentence, and a save that changes nothing else keeps it", async () => {
+    const m = await mount(mine({ agent: "gemini" }));
+    expect(dlg().textContent).toContain(tw("run.notInstalled", "gemini"));
+    expect(dlg().querySelector<HTMLInputElement>("input[type=radio][name$='-agent']:checked")).toBeNull();
+    await type(prompt(), "Tidy more");
+    save().click();
+    expect(m.saved[0].agent).toBe("gemini");
+  });
+  it("choosing a known agent replaces it and removes the sentence", async () => {
+    const m = await mount(mine({ agent: "gemini" }));
+    radio("vibe").dispatchEvent(new Event("change"));
+    await flush();
+    expect(dlg().textContent).not.toContain(tw("run.notInstalled", "gemini"));
+    save().click();
+    expect(m.saved[0].agent).toBe("vibe");
+  });
+});
+
 describe("ActionEditDialog", () => {
   it("a new Action starts empty: claude, may write, not without asking", async () => {
     await mount(null);

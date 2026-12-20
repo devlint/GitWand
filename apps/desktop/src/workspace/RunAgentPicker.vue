@@ -7,7 +7,7 @@ import type { RunAgentId } from "../utils/backend-runs";
 import { tw } from "../utils/workspaceStrings";
 import { RUN_AGENTS } from "./runAgents";
 
-defineProps<{ modelValue: RunAgentId; disabled?: boolean }>();
+defineProps<{ modelValue: RunAgentId | string; disabled?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [agent: RunAgentId] }>();
 const id = useId();
 </script>

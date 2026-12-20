@@ -92,6 +92,16 @@ describe("RunLaunchForm", () => {
     expect(started[0].prompt).toBe("a⟨U+200D⟩b");
   });
 
+  it("a prompt over Rust's byte limit shows the prompt-too-long sentence, not the 64,000 one, and Start is off", async () => {
+    const preset: ActionPreset = {
+      prompt: "汉".repeat(90_000), agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
+    };
+    await mount({ preset });
+    expect(dlg().textContent).toContain(tw("action.promptTooLong"));
+    expect(dlg().textContent).not.toContain("64,000");
+    expect(start().disabled).toBe(true);
+  });
+
   it("Read only emits level read", async () => {
     const { started } = await mount();
     radio("read").click();

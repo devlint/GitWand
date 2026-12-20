@@ -98,7 +98,7 @@ const REFUSAL_KEY = {
   notInstalled: "run.notInstalled",
   notSupported: "run.notSupported",
   emptyPrompt: "run.emptyPrompt",
-  tooLong: "action.tooLong",
+  tooLong: "action.promptTooLong",
   badTurns: "run.badTurns",
   badSteps: "run.badSteps",
   badBudget: "run.badBudget",
