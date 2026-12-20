@@ -342,11 +342,12 @@ const BUDGETS = {
   //   2026-12-20 (v4 background runs, slice 4 fix wave, round 2) 5507 KB — the idle end in the OpenCode reader, the late-usage fill of an end in runState / useRuns; all lazy, main JS unchanged at its budget (1027 KB). Measured 5507 KB, raised from 5506 as the maintainer authorised.
   //   2026-12-20 (v4 background runs, slice 5: Actions) 5590 KB — the Action file format, variables, catalog, trust and personal Actions (workspace/action*.ts, personalActions.ts), useActionLaunch, the picker, trust and edit dialogs, the contextual Fix CI / Address buttons, and the new strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5590 KB, raised from 5507 as the maintainer authorised (+83 KB, more than the +30 to 40 KB planned).
   //   2026-12-20 (v4 background runs, slice 5 final fix wave) 5593 KB — the reserved-name and prompt-length refusals, the unknown-agent handling in the catalog, editor and launch, the shared level hints; all lazy, main JS unchanged at its budget (1027 KB). Measured 5593 KB, raised from 5590 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 5 browser-QA fixes) 5594 KB — the Vibe no-dollar-limit sentence (run.noDollarLimitVibe) in the 5 workspace dictionaries, the PR pane's Fix CI from the panel's checks (ciRollup); all lazy, main JS unchanged at its budget (1027 KB). Measured 5594 KB, raised from 5593 as the maintainer authorised.
   //
-  // Kept at 5593. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5594. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_593,
+  total_max_kb: 5_594,
 };
 
 if (!safeStatDir(DIST)) {
