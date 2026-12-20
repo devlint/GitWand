@@ -2057,7 +2057,7 @@ function openAiTemplateKind(kind: AiTemplateKind) {
           </div>
           <div class="sp-row">
             <label class="sp-label" for="setting-run-max-budget">{{ tw('settings.runMaxBudget') }}</label>
-            <input id="setting-run-max-budget" class="sp-input mono" type="number" min="0.01" max="100" step="0.5"
+            <input id="setting-run-max-budget" class="sp-input mono" type="number" min="0.01" max="100" step="0.01"
               :value="settings.runMaxBudgetUsd"
               @change="setRunLimit('runMaxBudgetUsd', $event, 0.01, 100, 2, false)" />
             <span class="sp-hint">{{ tw('settings.runMaxBudgetHint') }}</span>
