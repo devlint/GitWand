@@ -132,3 +132,29 @@ export function devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }) {
   }
   return { repoRoot, files, truncated };
 }
+
+/** What `gh_job_log_tail` returns (the last 64 KiB). */
+export const JOB_LOG_TAIL_BYTES = 64 * 1024;
+/** A log bigger than this is refused (`JOB_LOG_READ_MAX`). */
+export const JOB_LOG_READ_MAX = 32 << 20;
+
+/**
+ * Mirror of `log_tail` (commands/gh.rs): the last `cap` bytes of `buf`, from the
+ * first full line. A tail with no newline is kept as is; a cut inside a
+ * multi-byte character decodes lossily.
+ * @param {Uint8Array} buf
+ * @param {number} cap
+ * @returns {{ text: string, truncated: boolean }}
+ */
+export function devLogTail(buf, cap) {
+  const decode = (b) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
+  if (buf.length <= cap) return { text: decode(buf), truncated: false };
+  const start = buf.length - cap;
+  let tail = buf.subarray(start);
+  if (buf[start - 1] !== 0x0a) {
+    // The last byte is not searched: a tail whose only newline ends it stays whole.
+    const i = tail.subarray(0, tail.length - 1).indexOf(0x0a);
+    if (i >= 0) tail = tail.subarray(i + 1);
+  }
+  return { text: decode(tail), truncated: true };
+}

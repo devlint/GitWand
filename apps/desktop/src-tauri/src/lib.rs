@@ -1297,6 +1297,7 @@ pub fn run() {
             commands::gh::gh_list_issues,
             commands::gh::gh_pr_reviews,
             commands::gh::gh_check_annotations,
+            commands::gh::gh_job_log_tail,
             commands::gh::gh_list_reactions,
             commands::gh::gh_add_reaction,
             commands::gh::gh_delete_reaction,
@@ -2216,6 +2217,12 @@ pub fn tasks_sync_parity(
 pub fn task_changes_parity(cwd: String) -> Result<serde_json::Value, String> {
     let changes = tauri::async_runtime::block_on(commands::task_changes::task_changes(cwd))?;
     serde_json::to_value(changes).map_err(|e| format!("serialize failure: {e}"))
+}
+
+/// Parity entry point for the pure cut of `gh_job_log_tail`.
+pub fn job_log_tail_cut_parity(text: String, cap: usize) -> serde_json::Value {
+    let (text, truncated) = commands::gh::log_tail(text.as_bytes(), cap);
+    serde_json::json!({ "text": text, "truncated": truncated })
 }
 
 /// Parity entry point for `run_actions_list`.

@@ -10,6 +10,7 @@ vi.mock("../backend-core", () => ({
   devFetch: (...args: unknown[]) => devFetch(...args),
   tauriInvoke: (...args: unknown[]) => tauriInvoke(...args),
   DEV_SERVER: "http://localhost:3001",
+  IPC_TIMEOUT: { DEFAULT: 30_000, NETWORK: 300_000, NONE: 0 },
 }));
 
 const okRes = (json: unknown) => ({ ok: true, status: 200, json: async () => json });
@@ -50,5 +51,42 @@ describe("runActionsList", () => {
     await expect(runActionsList("/wt")).resolves.toEqual(listing);
     expect(tauriInvoke).toHaveBeenCalledWith("run_actions_list", { taskPath: "/wt" });
     expect(devFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("ghJobLogTail", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    devFetch.mockReset();
+    tauriInvoke.mockReset();
+    tauri = false;
+  });
+  const tail = { text: "boom\n", truncated: true };
+
+  it("dev: GETs /api/gh-job-log-tail with cwd and jobId", async () => {
+    devFetch.mockResolvedValue(okRes(tail));
+    const { ghJobLogTail } = await import("../backend-actions");
+    await expect(ghJobLogTail("/a b/r", 42)).resolves.toEqual(tail);
+    expect(devFetch).toHaveBeenCalledWith("http://localhost:3001/api/gh-job-log-tail?cwd=%2Fa+b%2Fr&jobId=42");
+  });
+
+  it("dev: an {error} becomes a thrown Error", async () => {
+    devFetch.mockResolvedValue(errRes(500, { error: "GitHub API 404" }));
+    const { ghJobLogTail } = await import("../backend-actions");
+    await expect(ghJobLogTail("/r", 1)).rejects.toThrow("GitHub API 404");
+  });
+
+  it("dev: an error without a body falls back to the status", async () => {
+    devFetch.mockResolvedValue(errRes(502, null));
+    const { ghJobLogTail } = await import("../backend-actions");
+    await expect(ghJobLogTail("/r", 1)).rejects.toThrow("job log tail failed: 502");
+  });
+
+  it("tauri: invokes gh_job_log_tail with cwd and jobId on the network timeout", async () => {
+    tauri = true;
+    tauriInvoke.mockResolvedValue(tail);
+    const { ghJobLogTail } = await import("../backend-actions");
+    await expect(ghJobLogTail("/r", 42)).resolves.toEqual(tail);
+    expect(tauriInvoke).toHaveBeenCalledWith("gh_job_log_tail", { cwd: "/r", jobId: 42 }, 300_000);
   });
 });

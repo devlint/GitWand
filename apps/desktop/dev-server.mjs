@@ -18,7 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
-import { devListRunActions } from "./dev-actions.mjs";
+import { devListRunActions, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
@@ -8923,6 +8923,41 @@ async function handleRequest(req, res) {
       }
     }
 
+    // GET /api/gh-job-log-tail?cwd=<path>&jobId=<n>  — mirrors `gh_job_log_tail`:
+    // the last 64 KiB of a GitHub Actions job log, from the first full line.
+    if (url.pathname === "/api/gh-job-log-tail" && req.method === "GET") {
+      const cwd = url.searchParams.get("cwd");
+      const rawId = url.searchParams.get("jobId");
+      if (!cwd || !rawId) return jsonResponse(req, res, { error: "Missing cwd or jobId" }, 400);
+      const jobId = /^[0-9]{1,15}$/.test(rawId) ? Number(rawId) : 0;
+      if (jobId <= 0) return jsonResponse(req, res, { error: "Invalid job id." }, 400);
+      try {
+        const token = await getGithubToken();
+        if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
+        // The base repo, as the annotations route resolves it (`gh_base_target`).
+        const nwo = await devRestBaseNwo(resolve(cwd), token);
+        if (!nwo) return jsonResponse(req, res, { error: "Could not determine GitHub repo" }, 400);
+        const resp = await githubFetch(`/repos/${nwo}/actions/jobs/${jobId}/logs`, token);
+        if (!resp.ok) return jsonResponse(req, res, { error: `GitHub API ${resp.status}` }, 500);
+        const declared = Number(resp.headers.get("content-length") ?? 0);
+        if (declared > JOB_LOG_READ_MAX) return jsonResponse(req, res, { error: "The job log is too large to read." }, 500);
+        // Read as it comes, keeping the last cap + 1 bytes (a 50 MB log never sits in memory).
+        const keep = JOB_LOG_TAIL_BYTES + 1;
+        let ring = Buffer.alloc(0);
+        let total = 0;
+        for await (const chunk of resp.body ?? []) {
+          total += chunk.length;
+          if (total > JOB_LOG_READ_MAX) return jsonResponse(req, res, { error: "The job log is too large to read." }, 500);
+          ring = Buffer.concat([ring, chunk]);
+          if (ring.length > keep * 2) ring = ring.subarray(ring.length - keep);
+        }
+        if (ring.length > keep) ring = ring.subarray(ring.length - keep);
+        return jsonResponse(req, res, devLogTail(ring, JOB_LOG_TAIL_BYTES));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e?.message ?? String(e) }, 500);
+      }
+    }
+
     // GET /api/gh-check-annotations?cwd=<path>&number=<n>  (v2.18)
     if (url.pathname === "/api/gh-check-annotations" && req.method === "GET") {
       const cwd = url.searchParams.get("cwd");
@@ -13755,6 +13790,7 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/gh-pr-diff?cwd=<path>&number=<n>`);
   console.log(`    GET  /api/gh-pr-checks?cwd=<path>&number=<n>`);
   console.log(`    GET  /api/gh-check-annotations?cwd=<path>&number=<n>`);
+  console.log(`    GET  /api/gh-job-log-tail?cwd=<path>&jobId=<n>`);
   console.log(`    GET  /api/pr-files?repo=<path>&pr=<n>`);
   console.log(`    GET  /api/git-remote-info?cwd=<path>`);
   console.log(`    GET  /api/git-merge-base?cwd=<path>&ref1=<ref>&ref2=<ref>`);

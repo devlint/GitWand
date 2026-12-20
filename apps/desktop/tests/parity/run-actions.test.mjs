@@ -14,6 +14,7 @@ import { startDevServer } from "./dev-server-runner.mjs";
 import { assertParity } from "./harness.mjs";
 import { runProbe } from "./probe.mjs";
 import { commitFile, mkTempRepo } from "./fixtures.mjs";
+import { devLogTail } from "../../dev-actions.mjs";
 
 const posix = process.platform !== "win32";
 const FOLDER_LINK = "The .gitwand/actions folder is a link: GitWand does not follow it.";
@@ -200,4 +201,27 @@ describe("parity: run-actions-list", () => {
     writeFileSync(join(wt, ".gitwand"), "x");
     expect(await sameError(wt)).toBe("The .gitwand path is not a folder.");
   });
+});
+
+describe("parity: job-log-tail-cut", () => {
+  const long = Array.from({ length: 40 }, (_, i) => `line ${i} of the log`).join("\n") + "\n";
+  const cases = {
+    short: { text: "a\nb\n", cap: 100 },
+    "exactly the cap": { text: "abcd", cap: 4 },
+    long: { text: long, cap: 100 },
+    "cut on a line start": { text: "aa\nbbb\ncc\n", cap: 7 },
+    "cut inside a multi-byte char, no newline": { text: "é".repeat(10), cap: 5 },
+    "cut inside a multi-byte char, then a newline": { text: "日本語のログ\n日本語\n", cap: 14 },
+    "no newline in the tail": { text: "x".repeat(50), cap: 10 },
+    "only a trailing newline": { text: "abcdefgh\n", cap: 4 },
+    crlf: { text: "one\r\ntwo\r\nthree\r\nfour\r\n", cap: 14 },
+    "a BOM": { text: "\uFEFFhello\n", cap: 100 },
+  };
+  for (const [name, { text, cap }] of Object.entries(cases)) {
+    it(name, () => {
+      const r = runProbe("job-log-tail-cut", { text, cap });
+      expect(r.ok).toBe(true);
+      expect(devLogTail(Buffer.from(text, "utf-8"), cap)).toEqual(r.value);
+    });
+  }
 });

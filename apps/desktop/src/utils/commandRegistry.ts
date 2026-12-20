@@ -86,6 +86,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
       "The dev-server always shells out to the `gh` CLI and covers github.com origins only; the Rust command uses the REST API whenever a token is configured, so the two run different code.",
   },
   gh_check_annotations: { route: "/api/gh-check-annotations" },
+  gh_job_log_tail: { route: "/api/gh-job-log-tail" },
   gh_create_pr: { route: "/api/gh-create-pr" },
   gh_current_user: { route: "/api/gh-current-user" },
   gh_disable_auto_merge: {
