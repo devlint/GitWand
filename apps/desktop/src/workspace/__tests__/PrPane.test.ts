@@ -45,13 +45,15 @@ const PR_STANDING: PrStanding = {
   kind: "pr", number: 7, url: "u", base: "main", headOid: "h", state: "open", ci: null, merge: null,
 };
 
-function fakePanel(comments: unknown[] = [], loading = false, refreshing = false, checks: unknown[] = []) {
+function fakePanel(comments: unknown[] = [], loading = false, refreshing = false, checks: unknown[] = [], checksLoaded = true) {
   return {
     prChecks: ref(checks),
+    checksLoaded: ref(checksLoaded),
+    loadChecks: vi.fn(),
     detailTab: ref("info"),
     detailLoading: ref(loading),
     detailRefreshing: ref(refreshing),
-    prDetail: shallowRef({ number: 7 }),
+    prDetail: shallowRef<{ number: number; headSha?: string } | null>({ number: 7, headSha: "h" }),
     prComments: ref(comments),
     selectedPr: ref({ number: 7 }),
   };
@@ -284,8 +286,8 @@ describe("PrPane — contextual Actions", () => {
   // The pane's standing reads no checks (usePrPaneStanding): the failing CI is the panel's, for this PR.
   const FAILING: PrStanding = { ...PR_STANDING, url: "https://github.com/o/r/pull/7" } as PrStanding;
   const FAILED_CHECKS = [
-    { name: "lint", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci/1" },
-    { name: "unit", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://ci/2" },
+    { name: "lint", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci/1", commitSha: "h" },
+    { name: "unit", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://ci/2", commitSha: "h" },
   ];
   const failingPanel = (comments: unknown[] = []) => fakePanel(comments, false, false, FAILED_CHECKS);
   const THREADS = [
@@ -324,7 +326,7 @@ describe("PrPane — contextual Actions", () => {
     expect(btn(tw("action.addressReviewButton"))).toBeUndefined();
   });
 
-  it("failing CI: Fix calls runByKey with the failed checks and the PR URL", async () => {
+  it("failing CI: Fix calls runByKey with the PR number and URL", async () => {
     const a = provide();
     await mount({ standing: FAILING, panel: failingPanel(), error: null });
     btn(tw("action.fixCiButton"))!.click();
@@ -332,7 +334,6 @@ describe("PrPane — contextual Actions", () => {
     expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
       prNumber: 7,
       prUrl: "https://github.com/o/r/pull/7",
-      failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }],
     });
   });
 
@@ -431,7 +432,6 @@ describe("PrPane — contextual Actions", () => {
     expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
       prNumber: 7,
       prUrl: "https://github.com/o/r/pull/7",
-      failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }],
     });
   });
 
@@ -449,6 +449,27 @@ describe("PrPane — contextual Actions", () => {
     host.remove();
     await mount({ standing: FAILING, panel: null, error: null });
     expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+  });
+
+  it("Fix sends no failed checks: the resolver re-reads them at launch", async () => {
+    const a = provide();
+    await mount({ standing: FAILING, panel: failingPanel(), error: null });
+    btn(tw("action.fixCiButton"))!.click();
+    await settle();
+    const known = a.runByKey.mock.calls[0][2] as Record<string, unknown>;
+    expect(known).toEqual({ prNumber: 7, prUrl: "https://github.com/o/r/pull/7" });
+    expect("failed" in known).toBe(false);
+  });
+
+  it("a failing check of another commit alone shows no Fix; one on the head does", async () => {
+    provide();
+    const stale = { ...FAILED_CHECKS[0], commitSha: "old" };
+    await mount({ standing: FAILING, panel: fakePanel([], false, false, [stale, FAILED_CHECKS[1]]), error: null });
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+    app!.unmount();
+    host.remove();
+    await mount({ standing: FAILING, panel: fakePanel([], false, false, [stale, FAILED_CHECKS[0]]), error: null });
+    expect(btn(tw("action.fixCiButton"))).toBeDefined();
   });
 
   it("loading the diff (detailLoading on this PR) neither hides Address nor clears a showing refusal", async () => {

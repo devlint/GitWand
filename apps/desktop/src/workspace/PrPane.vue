@@ -32,6 +32,7 @@ import ToolIcon from "../components/icons/ToolIcon.vue";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { RAIL_VIEW_ICON } from "./toolRail";
 import { ciRollup, type PrStanding } from "./usePrStanding";
+import { isCheckOnOtherCommit } from "../utils/ciChecks";
 
 const PrDetailView = defineAsyncComponent(() => import("../components/PrDetailView.vue"));
 
@@ -63,10 +64,17 @@ const panelShowsThisPr = computed(() => {
   const p = props.panel;
   return p !== null && props.standing.kind === "pr" && p.selectedPr.value?.number === props.standing.number;
 });
-/** The panel's checks, not the standing's: the pane's standing reads no checks (`usePrPaneStanding`). */
+/**
+ * The panel's checks, not the standing's: the pane's standing reads no checks
+ * (`usePrPaneStanding`). Only the PR head's count: a check another commit ran
+ * on says nothing about the code the agent would fix. It shows the button
+ * only; the resolver re-reads the checks at launch.
+ */
 const failingChecks = computed(() => {
-  if (!panelShowsThisPr.value || !props.panel) return null;
-  const ci = ciRollup(props.panel.prChecks.value);
+  const p = props.panel;
+  if (!panelShowsThisPr.value || !p) return null;
+  const head = p.prDetail.value?.headSha;
+  const ci = ciRollup(p.prChecks.value.filter((c) => !isCheckOnOtherCommit(c, head)));
   return ci.kind === "failing" ? ci.failed : null;
 });
 const hasThreads = computed(() => (panelShowsThisPr.value && props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
@@ -82,8 +90,8 @@ async function runAction(key: BuiltinKey): Promise<void> {
   // The PR's URL goes with its number on both paths: a replacing Action may also use {failingChecks}.
   const known: KnownFacts = { prNumber: st.number, prUrl: st.url };
   if (key === "fix-ci") {
+    // No `failed`: the panel's list may be stale, so the resolver reads the checks again (and refuses if CI passes now).
     if (!failingChecks.value) return;
-    known.failed = failingChecks.value;
   } else {
     if (!props.panel || !hasThreads.value) return;
     known.comments = props.panel.prComments.value;
