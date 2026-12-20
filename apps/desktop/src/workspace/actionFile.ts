@@ -65,11 +65,14 @@ export function defaultActionName(fileName: string): string {
 /**
  * Text for a view of text somebody else wrote (the trust dialog, review
  * comments, CI logs): every invisible character, refused or only shown, as
- * ⟨U+XXXX⟩. A BOM in first position is left alone, as the parser does.
+ * ⟨U+XXXX⟩. A BOM in first position is left alone, as the parser does for a
+ * whole file; pass `keepBom: false` for a value or any other text, where a
+ * leading BOM is just one more hidden character.
  */
-export function markInvisible(text: string): string {
+export function markInvisible(text: string, opts: { keepBom?: boolean } = {}): string {
+  const keepBom = opts.keepBom ?? true;
   return text.replace(MARKED, (ch, offset: number) => {
-    if (offset === 0 && ch === "\uFEFF") return ch;
+    if (keepBom && offset === 0 && ch === "\uFEFF") return ch;
     const hex = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
     return `⟨U+${hex}⟩`;
   });

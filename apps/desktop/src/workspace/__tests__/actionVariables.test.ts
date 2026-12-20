@@ -61,6 +61,20 @@ describe("usedVariables / expandVariables", () => {
     expect(expandVariables("{branch}", { branch: `f${tags}\u200Bx` })).toBe("f⟨U+E0041⟩⟨U+200B⟩x");
     expect(expandVariables("{taskName}{target}", { taskName: "t\u202Eu", target: "m\u200Bn" })).toBe("t⟨U+202E⟩um⟨U+200B⟩n");
   });
+  it("marks a BOM at the start of a value, and of third-party section text", () => {
+    expect(expandVariables("{branch}", { branch: "\uFEFFmain" })).toBe("⟨U+FEFF⟩main");
+    const ex = failingChecksSection({
+      number: 1, branch: "f", failed: [{ name: "lint", conclusion: "FAILURE", url: "" }],
+      excerpts: new Map([["lint", "\uFEFFlog start"]]),
+    });
+    expect(ex).toContain("⟨U+FEFF⟩log start");
+    expect(ex).not.toContain("\uFEFF");
+    const pr = prCommentsSection({ number: 1, branch: "\uFEFFb", threads: [[c({ body: "\uFEFFhello", author: "\uFEFFme", path: "\uFEFFp" })]] });
+    expect(pr).not.toContain("\uFEFF");
+    expect(pr).toContain("⟨U+FEFF⟩hello");
+    const d = diffSection({ branch: "\uFEFFb", target: "\uFEFFt", mergeBase: "m", truncated: false, files: [file({ path: "\uFEFFp" })] });
+    expect(d).not.toContain("\uFEFF");
+  });
   it("leaves a variable with no value literal", () => {
     expect(expandVariables("{branch}", {})).toBe("{branch}");
   });

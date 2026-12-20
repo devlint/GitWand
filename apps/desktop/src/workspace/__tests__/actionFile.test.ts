@@ -266,3 +266,11 @@ describe("markInvisible", () => {
     expect(markInvisible("héllo wörld 日本")).toBe("héllo wörld 日本");
   });
 });
+
+import { markInvisible as markInvisibleBom } from "../actionFile";
+describe("markInvisible, BOM option", () => {
+  it("spares a leading BOM by default and marks it with keepBom: false", () => {
+    expect(markInvisibleBom("\uFEFFa\uFEFF")).toBe("\uFEFFa⟨U+FEFF⟩");
+    expect(markInvisibleBom("\uFEFFa", { keepBom: false })).toBe("⟨U+FEFF⟩a");
+  });
+});

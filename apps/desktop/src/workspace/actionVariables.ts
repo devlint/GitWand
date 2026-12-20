@@ -42,27 +42,32 @@ export function usedVariables(text: string): Set<ActionVariable> {
 export function expandVariables(text: string, values: Partial<Record<ActionVariable, string>>): string {
   return text.replace(VARIABLE_RE, (whole, name: ActionVariable) => {
     const v = values[name];
-    return v === undefined ? whole : sanitizeForPaste(markInvisible(v));
+    return v === undefined ? whole : sanitizeForPaste(markInvisible(v, NO_BOM_SPARED));
   });
 }
+
+/** Values and third-party text are not files: a leading BOM is marked like any hidden character. */
+const NO_BOM_SPARED = { keepBom: false } as const;
 
 const cps = (s: string) => [...s];
 
 /** Text of a third party on one line: hidden characters marked, controls and newlines gone. */
 function inlineMarked(s: string): string {
-  return sanitizeForPaste(markInvisible(s.replace(/\r\n/g, "\n"))).replace(/[\n\t]/g, " ");
+  return sanitizeForPaste(markInvisible(s.replace(/\r\n/g, "\n"), NO_BOM_SPARED)).replace(/[\n\t]/g, " ");
 }
 
 /** Multi-line text of a third party: hidden characters marked, CRLF folded. */
 function blockMarked(s: string): string {
-  return sanitizeForPaste(markInvisible(s.replace(/\r\n/g, "\n")));
+  return sanitizeForPaste(markInvisible(s.replace(/\r\n/g, "\n"), NO_BOM_SPARED));
 }
 
 /**
  * The job id of a GitHub Actions job URL (`.../actions/runs/<run>/job/<id>`), on
- * any host. The owner/repo of the URL is not compared with the base repository
- * here: the caller reads the log through the base repository's own job id, so a
- * crafted URL can only attach another job log of that repository (still marked).
+ * any host. The owner/repo of the URL is NOT checked here (this function is
+ * pure and only reads the id). The T9 caller MUST compare the URL's owner/repo
+ * with the base repository before reading a log, and skip the check's excerpt
+ * when they differ: otherwise a crafted details URL could attach another job's
+ * log of that repository under a check's name.
  */
 export function jobIdFromDetailsUrl(url: string): number | null {
   let path: string;
