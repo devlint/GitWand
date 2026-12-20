@@ -822,6 +822,11 @@ const dict: Record<WorkspaceKey, string> = {
   "action.mainTask": "Las Acciones se ejecutan en el worktree propio de una tarea.",
   "action.deleteTitle": "¿Eliminar esta Acción?",
   "action.deleteMessage": "«{0}» se quitará de tus Acciones.",
+  "action.refuseNotTrusted": "Esta Acción aún no es de confianza. Revísala y confía en ella primero.",
+  "action.refuseReplacedMine": "Tu Acción con el mismo nombre sustituye a esta.",
+  "action.refuseReplacedRepo": "La Acción de este repositorio con el mismo nombre sustituye a esta.",
+  "action.saveFailed": "GitWand no pudo guardar esta Acción.",
+  "action.noTask": "Esta tarea ya no existe.",
 };
 
 export default dict;

@@ -7,6 +7,12 @@ import { createActionTrust } from "../actionTrust";
 import { entryForKey, type CatalogEntry } from "../actionCatalog";
 import type { ResolveDeps } from "../actionResolve";
 import { personalKey, readPersonalActions, savePersonalAction, type PersonalDraft } from "../personalActions";
+
+// Passes through, except where a test makes the save throw something that is not a refusal name.
+vi.mock("../personalActions", async (orig) => {
+  const real = await orig<typeof import("../personalActions")>();
+  return { ...real, savePersonalAction: vi.fn(real.savePersonalAction) };
+});
 import { createActionLaunch, type ActionLaunchDeps } from "../useActionLaunch";
 import type { Task } from "../useTasks";
 import type { ActionPreset } from "../runLaunch";
@@ -138,13 +144,13 @@ describe("choose: trust", () => {
     expect(trust.state("/main-root", "x.md", "forged")).toBe("untrusted");
   });
 
-  it("answerTrust(true) without files trusts the shown entries, with the listing's repoRoot", async () => {
+  it("trusts with the listing's repoRoot", async () => {
     const a = file("a.md", "do a");
     const { launch, trust, deps } = setup({ listings: [listing([a])] });
     await launch.openPicker(TASK);
     const p = launch.choose(repoEntry(launch, "a"));
     await until(() => launch.trustAsk.value);
-    await launch.answerTrust(true);
+    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }]);
     await p;
     expect(trust.state("/main-root", "a.md", a.hash!)).toBe("trusted");
     expect(deps.openForm).toHaveBeenCalledTimes(1);
@@ -355,7 +361,7 @@ describe("runByKey", () => {
     await until(() => launch.trustAsk.value);
     expect(launch.trustAsk.value!.entries.map((e) => e.entry.key)).toEqual(["fix-ci"]);
     expect(deps.openForm).not.toHaveBeenCalled();
-    await launch.answerTrust(true);
+    await launch.answerTrust(true, [{ key: "fix-ci", name: "fix-ci.md", hash: f.hash! }]);
     expect(await p).toBeNull();
     expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", prompt: "my own fix" });
   });
@@ -391,6 +397,24 @@ describe("runByKey", () => {
     expect(deps.list).not.toHaveBeenCalled();
   });
 
+  it("a contextual button always opens the form, even for a personal winner with start-without-asking (L13)", async () => {
+    mine({ name: "Fix CI", instruction: "do it", startWithoutAsking: true });
+    const { launch, deps } = setup();
+    const r = await launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url });
+    expect(r).toBeNull();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.agentInfo).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "personal", prompt: "do it" });
+  });
+
+  it("an unknown task path is a sentence without the path", async () => {
+    const { launch } = setup();
+    const r = await launch.run.runByKey("/nope/at/all", "fix-ci");
+    expect(r).toBe(en["action.noTask"]);
+    expect(r).not.toContain("/nope");
+  });
+
   it("a second runByKey while one runs is ignored", async () => {
     const { launch, deps } = setup();
     const known = { failed: FAILED, prNumber: 7, prUrl: PR.url };
@@ -399,6 +423,85 @@ describe("runByKey", () => {
     expect(await b).toBeNull();
     await a;
     expect(deps.openForm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("stale launches (m-3)", () => {
+  const slow = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    return { gate, release };
+  };
+
+  it("closing the picker while resolve runs opens no form", async () => {
+    const p = mine({ instruction: "{target}" });
+    const { launch, deps, resolve } = setup();
+    const g = slow();
+    resolve.taskChanges.mockImplementation(async () => { await g.gate; return CHANGES; });
+    await launch.openPicker(TASK);
+    const run = launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    await until(() => resolve.taskChanges.mock.calls.length > 0);
+    launch.close();
+    g.release();
+    await run;
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(launch.picker.value).toBeNull();
+  });
+
+  it("reopening the picker while agentInfo runs starts nothing and keeps the new picker open", async () => {
+    const p = mine({ startWithoutAsking: true });
+    const { launch, deps } = setup();
+    const g = slow();
+    deps.agentInfo.mockImplementation(async () => { await g.gate; return INFO; });
+    await launch.openPicker(TASK);
+    const run = launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    await until(() => deps.agentInfo.mock.calls.length > 0);
+    await launch.openPicker(TASK);
+    g.release();
+    await run;
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(launch.picker.value).not.toBeNull();
+    expect(launch.picker.value!.refusal).toBeNull();
+  });
+
+  it("a runByKey that completes leaves an open picker alone", async () => {
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    await launch.run.runByKey(TASK.path, "fix-ci", { failed: [{ name: "b", conclusion: "FAILURE", url: "" }], prNumber: 7, prUrl: PR.url });
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(launch.picker.value).not.toBeNull();
+  });
+});
+
+describe("one trust question at a time (m-2)", () => {
+  it("a new question settles the open one; pairs of the old dialog trust nothing in the new one", async () => {
+    const a = file("a.md", "do a");
+    const fix = file("fix-ci.md", "mine");
+    const { launch, trust, deps } = setup({ listings: [listing([a]), listing([fix])] });
+    await launch.openPicker(TASK);
+    launch.reviewTrust();
+    const old = launch.trustAsk.value!;
+    const p = launch.run.runByKey(TASK.path, "fix-ci", { failed: [{ name: "b", conclusion: "FAILURE", url: "" }], prNumber: 7, prUrl: PR.url });
+    await until(() => launch.trustAsk.value && launch.trustAsk.value !== old);
+    expect(launch.trustAsk.value!.entries.map((e) => e.entry.key)).toEqual(["fix-ci"]);
+    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }]);
+    expect(await p).toBeNull();
+    expect(trust.state("/main-root", "a.md", a.hash!)).toBe("untrusted");
+    expect(trust.state("/main-root", "fix-ci.md", fix.hash!)).toBe("untrusted");
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+});
+
+describe("refusal sentences (m-5)", () => {
+  it("a built-in replaced by your Action is refused with a sentence", async () => {
+    mine({ name: "Fix CI" });
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    const b = launch.picker.value!.catalog!.find((e) => e.source === "builtin" && e.key === "fix-ci")!;
+    await launch.choose(b);
+    expect(launch.picker.value!.refusal).toBe(en["action.refuseReplacedMine"]);
+    expect(deps.openForm).not.toHaveBeenCalled();
   });
 });
 
@@ -472,6 +575,18 @@ describe("editor, save and delete", () => {
     expect(launch.editor.value!.error).toBe(en["action.nameTaken"]);
     expect(launch.editor.value!.others.map((o) => o.id)).toEqual([a.id]);
     expect(readPersonalActions(loadSettings())).toHaveLength(1);
+  });
+
+  it("an error that is not a refusal name shows a generic sentence, never its text", () => {
+    const { launch } = setup();
+    launch.openEditor(null);
+    vi.mocked(savePersonalAction).mockImplementationOnce(() => { throw new Error("toString quota secret"); });
+    launch.saveEditor(draft({ name: "Zed" }));
+    expect(launch.editor.value).not.toBeNull();
+    expect(launch.editor.value!.error).toBe(en["action.saveFailed"]);
+    vi.mocked(savePersonalAction).mockImplementationOnce(() => { throw new Error("toString"); });
+    launch.saveEditor(draft({ name: "Zed" }));
+    expect(launch.editor.value!.error).toBe(en["action.saveFailed"]);
   });
 
   it("another refusal is mapped to its sentence and keeps the editor open", () => {

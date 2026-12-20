@@ -16,35 +16,22 @@
  *
  * Loaded by lazy workspace code only: never import it from the main chunk.
  */
-import { shallowRef, type InjectionKey, type ShallowRef } from "vue";
+import { shallowRef, type ShallowRef } from "vue";
 import type { PersonalRunAction } from "../composables/useSettings";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import type { RepoActionListing, runActionsList } from "../utils/backend-actions";
 import type { runAgentInfo } from "../utils/backend-runs";
 import { tw } from "../utils/workspaceStrings";
 import {
-  actionErrorText, buildCatalog, entryForKey, untrustedEntries, type BuiltinKey, type CatalogEntry,
+  actionErrorText, buildCatalog, entryForKey, untrustedEntries, type CatalogEntry,
 } from "./actionCatalog";
 import { resolveInstruction, type KnownFacts, type ResolveDeps, type ResolveRefusal } from "./actionResolve";
+import type { ActionRun } from "./actionRun";
 import type { ActionTrust } from "./actionTrust";
 import { deletePersonalAction, savePersonalAction, type PersonalDraft } from "./personalActions";
 import { formDefaults, formRefusal, formRequest, type ActionPreset, type RunStartRequest } from "./runLaunch";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { Task } from "./useTasks";
-
-export interface ActionRun {
-  /** null when an Action can run on this task, else the sentence (the main task: action.mainTask). */
-  disabledReason(taskPath: string): string | null;
-  /**
-   * A contextual button: resolves `key`, asks for trust when needed, opens the form.
-   * Resolves to a refusal sentence, or null (also when the user cancels the trust).
-   *
-   * A caller passing `known.failed` MUST also pass `known.prUrl`: it is the base
-   * repository a failing check's log may be read from; without it no log is read.
-   */
-  runByKey(taskPath: string, key: BuiltinKey, known?: KnownFacts): Promise<string | null>;
-}
-export const ACTION_RUN_KEY: InjectionKey<ActionRun> = Symbol("gitwand-action-run");
 
 export interface ActionLaunchDeps {
   task(path: string): Task | null;
@@ -109,6 +96,7 @@ const SAVE_KEYS: Record<string, WorkspaceKey> = {
   tooMany: "action.tooMany",
 };
 
+const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 interface LaunchReq {
@@ -118,6 +106,8 @@ interface LaunchReq {
   key: string;
   known: KnownFacts | undefined;
   viaPicker: boolean;
+  /** `gen` when the launch began: a picker launch is stale once the picker was closed or reopened. */
+  gen0?: number;
 }
 
 export function createActionLaunch(deps: ActionLaunchDeps) {
@@ -155,7 +145,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     },
     async runByKey(taskPath, key, known) {
       const task = deps.task(taskPath);
-      if (!task) return tw("action.resolveFailed", taskPath);
+      if (!task) return tw("action.noTask");
       if (task.isMain) return tw("action.mainTask");
       return launch({ task, entry: null, key, known, viaPicker: false });
     },
@@ -166,18 +156,24 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   async function launch(req: LaunchReq): Promise<string | null> {
     if (launching) return null;
     launching = true;
+    req = { ...req, gen0: gen };
     if (req.viaPicker) patchPicker(req.task, { busy: true, refusal: null });
     const p = launchLocked(req).catch((e): string => tw("action.resolveFailed", message(e)));
     current = p;
     try {
       const sentence = await p;
-      if (req.viaPicker && sentence) patchPicker(req.task, { refusal: sentence });
+      if (sentence && !stale(req)) patchPicker(req.task, { refusal: sentence });
       return sentence;
     } finally {
       launching = false;
       current = null;
-      if (req.viaPicker) patchPicker(req.task, { busy: false });
+      if (!stale(req) && req.viaPicker) patchPicker(req.task, { busy: false });
     }
+  }
+
+  /** A picker launch whose picker was closed or reopened since: it opens no form and starts nothing. */
+  function stale(req: LaunchReq): boolean {
+    return req.viaPicker && gen !== req.gen0;
   }
 
   /** Why an entry cannot start, or null. Not left to the picker's disabled button. */
@@ -185,7 +181,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     if (e.state === "error" && e.error) return actionErrorText(e.error, tw);
     if (e.source === "repository" && e.shadowedBy !== null) return tw("action.pickerShadowedRepo");
     if (e.source === "builtin" && e.shadowedBy !== null) {
-      return tw(e.shadowedBy === "repository" ? "action.builtinReplacedRepo" : "action.builtinReplacedMine");
+      return tw(e.shadowedBy === "repository" ? "action.refuseReplacedRepo" : "action.refuseReplacedMine");
     }
     return null;
   }
@@ -199,7 +195,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   }
 
   async function launchLocked(req: LaunchReq): Promise<string | null> {
-    const { task, known } = req;
+    const { task } = req;
     let entry: CatalogEntry | null = req.entry;
     let listing: RepoActionListing | null = null;
     let catalog: CatalogEntry[];
@@ -207,7 +203,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     if (entry && entry.source !== "repository") {
       const refusal = notStartable(entry);
       if (refusal) return refusal;
-      return finish(task, entry, known);
+      return finish(req, entry);
     }
 
     // A repository entry, or a key to resolve: read the repository again.
@@ -218,6 +214,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     const read = await readListing(task);
     listing = read.listing;
     catalog = catalogOf(listing);
+    if (stale(req)) return null;
     if (req.viaPicker) patchPicker(task, { listing, catalog, listError: read.error });
     if (entry) {
       if (read.error !== null) return tw("action.listError", read.error);
@@ -233,8 +230,9 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     if (refusal) return refusal;
 
     if (entry.source === "repository" && entry.state !== "ready") {
-      const ok = await askTrust(listing!, catalog, true);
-      if (!ok) return null;
+      const asked = await askTrust(listing!, catalog, true);
+      if (asked === "nothing") return tw("action.changedSinceListed");
+      if (asked === "cancel" || stale(req)) return null;
       // The same listing, trusted now: the text the user read is the text that runs.
       catalog = catalogOf(listing);
       const name = entry.file!.name;
@@ -242,16 +240,18 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
       const again = req.entry
         ? catalog.find((c) => c.source === "repository" && c.file?.name === name && c.file.hash === hash) ?? null
         : entryForKey(catalog, req.key);
-      if (!again || notStartable(again) || (again.source === "repository" && again.state !== "ready")) return tw("action.untrusted");
+      if (!again || notStartable(again) || (again.source === "repository" && again.state !== "ready")) return tw("action.refuseNotTrusted");
       entry = again;
     }
-    return finish(task, entry, known);
+    return finish(req, entry);
   }
 
   /** Variables, then the form or a direct start. The entry has passed the trust check. */
-  async function finish(task: Task, entry: CatalogEntry, known: KnownFacts | undefined): Promise<string | null> {
-    if (entry.source === "repository" && entry.state !== "ready") return tw("action.untrusted"); // defence in depth
+  async function finish(req: LaunchReq, entry: CatalogEntry): Promise<string | null> {
+    const { task, known } = req;
+    if (entry.source === "repository" && entry.state !== "ready") return tw("action.refuseNotTrusted"); // defence in depth
     const r = await resolveInstruction(entry.instruction, task, deps.resolve, known);
+    if (stale(req)) return null;
     if (!r.ok) {
       return r.refusal === "failed" ? tw("action.resolveFailed", r.detail ?? "") : tw(RESOLVE_KEYS[r.refusal]);
     }
@@ -265,14 +265,16 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
       name: entry.name,
       fileName: entry.file?.name ?? null,
     };
-    if (entry.source === "personal" && entry.startWithoutAsking && !r.thirdParty) {
+    // Ruling L13: only the picker starts directly; a contextual button always shows the form.
+    if (req.viaPicker && entry.source === "personal" && entry.startWithoutAsking && !r.thirdParty) {
       try {
         const agent = entry.agent ?? "claude";
         const info = await deps.agentInfo(agent);
+        if (stale(req)) return null;
         const form = formDefaults(deps.settings(), info, null, agent, preset);
         if (formRefusal(form, info) === null) {
           await deps.start(task, formRequest(form, null));
-          closePicker();
+          if (req.viaPicker) closePicker();
           return null;
         }
       } catch {
@@ -280,7 +282,8 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
       }
     }
     deps.openForm(task, preset, r.thirdParty);
-    closePicker();
+    // A contextual button never touches a picker the user may have open.
+    if (req.viaPicker) closePicker();
     return null;
   }
 
@@ -298,13 +301,15 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   }
 
   /** Opens the dialog and waits for the answer; false when cancelled or nothing can be shown. */
-  function askTrust(listing: RepoActionListing, catalog: CatalogEntry[], wait: boolean): Promise<boolean> {
+  function askTrust(listing: RepoActionListing, catalog: CatalogEntry[], wait: boolean): Promise<"trusted" | "cancel" | "nothing"> {
     const entries = shownEntries(listing, catalog);
-    if (entries.length === 0) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
-      ask = { listing, waiter: wait ? resolve : null, answering: false };
+    if (entries.length === 0) return Promise.resolve("nothing");
+    // One question at a time: an open one is cancelled, so the dialog mounts again on the new entries.
+    settleTrust(false);
+    return new Promise((resolve) => {
+      ask = { listing, waiter: wait ? (ok) => resolve(ok ? "trusted" : "cancel") : null, answering: false };
       trustAsk.value = { entries, busy: false };
-      if (!wait) resolve(false);
+      if (!wait) resolve("cancel");
     });
   }
 
@@ -321,7 +326,10 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     waiter?.(ok);
   }
 
-  async function answerTrust(ok: boolean, files?: readonly TrustedFile[]): Promise<void> {
+  /** `files` are the pairs the dialog emitted: required to trust, so only what was shown is trusted. */
+  function answerTrust(ok: false, files?: readonly TrustedFile[]): Promise<void>;
+  function answerTrust(ok: true, files: readonly TrustedFile[]): Promise<void>;
+  async function answerTrust(ok: boolean, files: readonly TrustedFile[] = []): Promise<void> {
     const open = ask;
     const shown = trustAsk.value;
     if (!open || !shown || open.answering) return;
@@ -335,7 +343,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     trustAsk.value = { ...shown, busy: true };
     // Exactly what was shown: a requested pair that does not match a shown entry is dropped.
     const shownPairs = shown.entries.map(({ entry }) => ({ key: entry.key, name: entry.file!.name, hash: entry.file!.hash }));
-    const wanted = files ?? shownPairs;
+    const wanted = files;
     const pairs = shownPairs.filter((s) => wanted.some((w) => w.key === s.key && w.name === s.name && w.hash === s.hash));
     if (pairs.length === 0) {
       settleTrust(false);
@@ -398,8 +406,8 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
       savePersonalAction(draft, id);
     } catch (e) {
       const name = message(e);
-      const key = SAVE_KEYS[name];
-      editor.value = { ...ed, others: name === "nameTaken" || name === "tooMany" ? othersOf(id) : ed.others, error: key ? tw(key) : name };
+      const key = hasOwn(SAVE_KEYS, name) ? SAVE_KEYS[name] : undefined;
+      editor.value = { ...ed, others: name === "nameTaken" || name === "tooMany" ? othersOf(id) : ed.others, error: tw(key ?? "action.saveFailed") };
       return;
     }
     editor.value = null;

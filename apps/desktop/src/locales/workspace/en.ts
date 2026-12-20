@@ -831,6 +831,11 @@ const en = {
   "action.mainTask": "Actions run in a task's own worktree.",
   "action.deleteTitle": "Delete this Action?",
   "action.deleteMessage": "\"{0}\" will be removed from your Actions.",
+  "action.refuseNotTrusted": "This Action is not trusted yet. Review and trust it first.",
+  "action.refuseReplacedMine": "Your Action with the same name replaces this one.",
+  "action.refuseReplacedRepo": "This repository's Action with the same name replaces this one.",
+  "action.saveFailed": "GitWand could not save this Action.",
+  "action.noTask": "This task is no longer there.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

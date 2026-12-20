@@ -822,6 +822,11 @@ const dict: Record<WorkspaceKey, string> = {
   "action.mainTask": "操作在任务自己的工作树中运行。",
   "action.deleteTitle": "删除此操作？",
   "action.deleteMessage": "“{0}”将从你的操作中移除。",
+  "action.refuseNotTrusted": "此操作尚未被信任。请先审阅并信任它。",
+  "action.refuseReplacedMine": "你的同名操作取代了此操作。",
+  "action.refuseReplacedRepo": "此仓库中的同名操作取代了此操作。",
+  "action.saveFailed": "GitWand 无法保存此操作。",
+  "action.noTask": "此任务已不存在。",
 };
 
 export default dict;
