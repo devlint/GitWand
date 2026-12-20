@@ -31,7 +31,7 @@ import type { KnownFacts } from "./actionResolve";
 import ToolIcon from "../components/icons/ToolIcon.vue";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { RAIL_VIEW_ICON } from "./toolRail";
-import type { PrStanding } from "./usePrStanding";
+import { ciRollup, type PrStanding } from "./usePrStanding";
 
 const PrDetailView = defineAsyncComponent(() => import("../components/PrDetailView.vue"));
 
@@ -58,13 +58,18 @@ const actionRun = inject(ACTION_RUN_KEY, null);
 const actionReason = computed(() => (actionRun ? actionRun.disabledReason(props.taskPath) : null));
 const actionPending = ref<BuiltinKey | null>(null);
 const actionError = ref("");
-const failingChecks = computed(() => (props.standing.kind === "pr" && props.standing.ci?.kind === "failing" ? props.standing.ci.failed : null));
-/** The panel's comments belong to the PR on screen: it has selected this PR's number (the diff loading is no reason to hide it). */
-const commentsOfThisPr = computed(() => {
+/** The panel's comments and checks belong to the PR on screen: it has selected this PR's number (the diff loading is no reason to hide them). */
+const panelShowsThisPr = computed(() => {
   const p = props.panel;
   return p !== null && props.standing.kind === "pr" && p.selectedPr.value?.number === props.standing.number;
 });
-const hasThreads = computed(() => (commentsOfThisPr.value && props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
+/** The panel's checks, not the standing's: the pane's standing reads no checks (`usePrPaneStanding`). */
+const failingChecks = computed(() => {
+  if (!panelShowsThisPr.value || !props.panel) return null;
+  const ci = ciRollup(props.panel.prChecks.value);
+  return ci.kind === "failing" ? ci.failed : null;
+});
+const hasThreads = computed(() => (panelShowsThisPr.value && props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
 /** What a refusal was about: it is dropped once the task, the PR or the condition changes. */
 const actionContext = computed(() => `${props.taskPath}:${props.standing.kind === "pr" ? props.standing.number : ""}:${failingChecks.value !== null}:${hasThreads.value}`);
 watch(actionContext, () => {

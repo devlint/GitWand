@@ -45,8 +45,9 @@ const PR_STANDING: PrStanding = {
   kind: "pr", number: 7, url: "u", base: "main", headOid: "h", state: "open", ci: null, merge: null,
 };
 
-function fakePanel(comments: unknown[] = [], loading = false, refreshing = false) {
+function fakePanel(comments: unknown[] = [], loading = false, refreshing = false, checks: unknown[] = []) {
   return {
+    prChecks: ref(checks),
     detailTab: ref("info"),
     detailLoading: ref(loading),
     detailRefreshing: ref(refreshing),
@@ -280,11 +281,13 @@ describe("PrPane — contextual Actions", () => {
     expect(ruleBodies(css, ".ws-pr__actions")).toBe("");
   });
 
-  const FAILING: PrStanding = {
-    ...PR_STANDING,
-    url: "https://github.com/o/r/pull/7",
-    ci: { kind: "failing", failing: 1, passing: 0, failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }] },
-  } as PrStanding;
+  // The pane's standing reads no checks (usePrPaneStanding): the failing CI is the panel's, for this PR.
+  const FAILING: PrStanding = { ...PR_STANDING, url: "https://github.com/o/r/pull/7" } as PrStanding;
+  const FAILED_CHECKS = [
+    { name: "lint", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci/1" },
+    { name: "unit", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://ci/2" },
+  ];
+  const failingPanel = (comments: unknown[] = []) => fakePanel(comments, false, false, FAILED_CHECKS);
   const THREADS = [
     { id: 1, body: "a", resolved: false, path: "a.ts", line: 1, user: "x", created_at: "", in_reply_to_id: null },
     { id: 2, body: "b", resolved: false, path: "b.ts", line: 2, user: "x", created_at: "", in_reply_to_id: null },
@@ -297,7 +300,7 @@ describe("PrPane — contextual Actions", () => {
   };
 
   it("without the provider: no strip", async () => {
-    await mount({ standing: FAILING, panel: fakePanel(THREADS), error: null });
+    await mount({ standing: FAILING, panel: failingPanel(THREADS), error: null });
     expect(host.querySelector(".ws-pr__actions")).toBeNull();
   });
 
@@ -323,7 +326,7 @@ describe("PrPane — contextual Actions", () => {
 
   it("failing CI: Fix calls runByKey with the failed checks and the PR URL", async () => {
     const a = provide();
-    await mount({ standing: FAILING, panel: fakePanel(), error: null });
+    await mount({ standing: FAILING, panel: failingPanel(), error: null });
     btn(tw("action.fixCiButton"))!.click();
     await settle();
     expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
@@ -337,7 +340,7 @@ describe("PrPane — contextual Actions", () => {
     const a = provide("Refused.");
     let finish!: (v: string | null) => void;
     a.runByKey.mockImplementation(() => new Promise((r) => (finish = r)));
-    await mount({ standing: FAILING, panel: fakePanel(), error: null });
+    await mount({ standing: FAILING, panel: failingPanel(), error: null });
     btn(tw("action.fixCiButton"))!.click();
     btn(tw("action.fixCiButton"))!.click();
     await settle();
@@ -352,7 +355,7 @@ describe("PrPane — contextual Actions", () => {
   it("the main task: disabled with the reason, no call", async () => {
     const a = provide();
     a.reason = "Main task";
-    await mount({ standing: FAILING, panel: fakePanel(THREADS), error: null });
+    await mount({ standing: FAILING, panel: failingPanel(THREADS), error: null });
     const b = btn(tw("action.fixCiButton"))!;
     expect(b.disabled).toBe(true);
     expect(b.title).toBe("Main task");
@@ -363,7 +366,7 @@ describe("PrPane — contextual Actions", () => {
 
   it("a null result shows nothing", async () => {
     const a = provide(null);
-    await mount({ standing: FAILING, panel: fakePanel(), error: null });
+    await mount({ standing: FAILING, panel: failingPanel(), error: null });
     btn(tw("action.fixCiButton"))!.click();
     await settle();
     expect(a.runByKey).toHaveBeenCalledTimes(1);
@@ -389,26 +392,63 @@ describe("PrPane — contextual Actions", () => {
     a.runByKey.mockImplementationOnce(() => new Promise((r) => (finish = r)));
     host = document.createElement("div");
     document.body.appendChild(host);
-    const panel = fakePanel(THREADS);
+    const panel = failingPanel(THREADS);
     app = createApp({ render: () => h(PrPane, { standing: cur.value, panel: panel as never, error: null, taskPath: "/task" }) });
     app.provide(ACTION_RUN_KEY, { disabledReason: () => null, runByKey: (p: string, k: string, known?: unknown) => a.runByKey(p, k, known) } as never);
     app.mount(host);
     await settle();
     btn(tw("action.fixCiButton"))!.click();
-    cur.value = { ...FAILING, ci: null } as PrStanding; // the CI stopped failing meanwhile
+    panel.prChecks.value = []; // the CI stopped failing meanwhile
     await settle();
     finish("Refused.");
     await settle();
     expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
     // A refusal that shows is cleared once the CI stops failing.
-    cur.value = FAILING;
+    panel.prChecks.value = FAILED_CHECKS;
     await settle();
     btn(tw("action.fixCiButton"))!.click();
     await settle();
     expect(host.querySelector(".ws-pr__actions [role='alert']")!.textContent).toContain("Refused.");
-    cur.value = { ...FAILING, ci: null } as PrStanding;
+    panel.prChecks.value = [];
     await settle();
     expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
+    // ...and dropped when the PR changes.
+    panel.prChecks.value = FAILED_CHECKS;
+    await settle();
+    btn(tw("action.fixCiButton"))!.click();
+    await settle();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")).not.toBeNull();
+    cur.value = { ...FAILING, number: 8 } as PrStanding;
+    await settle();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
+  });
+
+  it("a failing check on the panel shows Fix, even though the pane's standing carries no CI", async () => {
+    const a = provide();
+    await mount({ standing: { ...FAILING, ci: null } as PrStanding, panel: failingPanel(), error: null });
+    btn(tw("action.fixCiButton"))!.click();
+    await settle();
+    expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
+      prNumber: 7,
+      prUrl: "https://github.com/o/r/pull/7",
+      failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }],
+    });
+  });
+
+  it("no Fix when the panel shows another PR's failing checks, none when no check fails", async () => {
+    provide();
+    const other = failingPanel();
+    other.selectedPr.value = { number: 6 };
+    await mount({ standing: FAILING, panel: other, error: null });
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+    app!.unmount();
+    host.remove();
+    await mount({ standing: FAILING, panel: fakePanel([], false, false, [FAILED_CHECKS[1]]), error: null });
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+    app!.unmount();
+    host.remove();
+    await mount({ standing: FAILING, panel: null, error: null });
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
   });
 
   it("loading the diff (detailLoading on this PR) neither hides Address nor clears a showing refusal", async () => {
