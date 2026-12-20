@@ -69,6 +69,12 @@ export interface RunState {
   turn: number;
   /** A turn started and has not ended (Codex runs one process per turn). */
   turnOpen: boolean;
+  /**
+   * What the last end took from the usage read before it, not from its own line: a usage read after
+   * it, in the same turn, fills those figures (OpenCode's usage comes after the step limit's end).
+   * Null once the next turn starts.
+   */
+  endTakesUsage: { costUsd: boolean; tokens: boolean } | null;
 }
 
 export function newRunState(o: Pick<RunState, "agent" | "taskPath" | "level" | "maxTurns" | "maxBudgetUsd">): RunState {
@@ -87,6 +93,7 @@ export function newRunState(o: Pick<RunState, "agent" | "taskPath" | "level" | "
     levelKnown: true,
     turn: 0,
     turnOpen: false,
+    endTakesUsage: null,
   };
 }
 
@@ -182,6 +189,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
       case "turnStart":
         state.turn++;
         state.turnOpen = true;
+        state.endTakesUsage = null;
         raise("activity");
         break;
       case "tool": {
@@ -252,6 +260,10 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
       }
       case "usage":
         state.lastUsage = { costUsd: item.costUsd, tokens: item.tokens };
+        if (state.lastEnd && state.endTakesUsage) {
+          if (state.endTakesUsage.costUsd && item.costUsd !== null) state.lastEnd.costUsd = item.costUsd;
+          if (state.endTakesUsage.tokens && item.tokens !== null) state.lastEnd.tokens = item.tokens;
+        }
         break;
       case "rateLimit":
         state.rateLimit = { window: item.window, utilization: item.utilization };
@@ -272,6 +284,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         interruptOpenTools(state);
         push(state, end);
         state.lastEnd = end;
+        state.endTakesUsage = { costUsd: item.costUsd === null, tokens: item.tokens === null };
         state.turnOpen = false;
         raise("end");
         break;

@@ -95,6 +95,19 @@ describe("useRuns", () => {
     expect(readings).toContain("toolDone");
   });
 
+  it("an OpenCode usage after the limit's end fills that end and the record", async () => {
+    const { runs, records } = setup();
+    const tab = await runs.startRun({ ...opts, agent: "opencode" });
+    const oc = join(__dirname, "..", "runReaders", "__fixtures__", "opencode", "limit.jsonl");
+    readFileSync(oc, "utf8").split("\n").filter(Boolean).forEach((l) => push(l + "\n"));
+    const usage = { sessionID: "ses_FixtureSession000000000001", cost: 0.42, tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 10, write: 5 } } };
+    push(JSON.stringify({ type: "session.usage.updated", data: usage }) + "\n");
+    const st = runs.stateOf("/t", tab);
+    expect(st.steps.filter((s) => s.kind === "end")).toHaveLength(1);
+    expect(st.lastEnd).toMatchObject({ outcome: "limit-turns", costUsd: 0.42, tokens: { input: 1000, output: 200, cacheRead: 10, cacheWrite: 5 } });
+    expect(records.recordForSession(tab.sessionId)).toMatchObject({ costUsd: 0.42 });
+  });
+
   it("a chunk split mid-line is joined", async () => {
     const { runs } = setup();
     const tab = await runs.startRun(opts);

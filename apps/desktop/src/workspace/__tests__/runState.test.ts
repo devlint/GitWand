@@ -120,6 +120,36 @@ describe("applyItems", () => {
   });
 });
 
+describe("applyItems: a usage after the end", () => {
+  const tokens = { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 };
+  const endItem = (o: Partial<Extract<RunItem, { op: "end" }>> = {}): RunItem => ({
+    op: "end", outcome: "limit-turns", subtype: "gitwand/limit", text: "", turns: null, durationMs: null, costUsd: null, denials: 0, tokens: null, ...o,
+  });
+  const usage = (costUsd: number | null, t = tokens): RunItem => ({ op: "usage", costUsd, tokens: t });
+
+  it("fills the end it follows, in the same turn, where the end had nothing of its own", () => {
+    const st = fresh();
+    applyItems(st, [{ op: "turnStart" }, usage(0.1)]);
+    applyItems(st, [endItem()]);
+    expect(st.lastEnd).toMatchObject({ costUsd: 0.1, tokens });
+    applyItems(st, [usage(0.4, { ...tokens, output: 9 })]);
+    expect(st.lastEnd).toMatchObject({ costUsd: 0.4, tokens: { ...tokens, output: 9 } });
+    // the end step shown is the same end
+    expect(st.steps.filter((s) => s.kind === "end")).toEqual([st.lastEnd]);
+  });
+
+  it("leaves an end's own figures, and a past turn's end once the next turn starts", () => {
+    const st = fresh();
+    applyItems(st, [{ op: "turnStart" }, endItem({ outcome: "done", costUsd: 0.2, tokens })]);
+    applyItems(st, [usage(0.9)]);
+    expect(st.lastEnd).toMatchObject({ costUsd: 0.2, tokens });
+    const other = fresh();
+    applyItems(other, [{ op: "turnStart" }, endItem()]);
+    applyItems(other, [{ op: "turnStart" }, usage(0.7)]);
+    expect(other.lastEnd).toMatchObject({ costUsd: null, tokens: null });
+  });
+});
+
 describe("exitOutcome", () => {
   it("each branch", () => {
     const st = fresh();

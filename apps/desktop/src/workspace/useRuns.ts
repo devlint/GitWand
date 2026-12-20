@@ -169,8 +169,10 @@ export function useRuns(over: Partial<RunDeps> = {}) {
         beforeRecord.delete(tab.id);
       }
     }
-    // The merged end (not the reader's item): runState fills OpenCode's cost from its usage.
-    if (items.some((i) => i.op === "end") && rec && st.lastEnd) {
+    // The merged end (not the reader's item): runState fills OpenCode's cost from its usage, also from
+    // a usage that comes after the end (the step limit's end is written before the turn's last usage).
+    const revised = items.some((i) => i.op === "end") || (st.endTakesUsage !== null && items.some((i) => i.op === "usage"));
+    if (revised && rec && st.lastEnd) {
       deps.records.update(rec.id, { turns: st.lastEnd.turns, costUsd: st.lastEnd.costUsd });
     }
     if (reading !== null) {
