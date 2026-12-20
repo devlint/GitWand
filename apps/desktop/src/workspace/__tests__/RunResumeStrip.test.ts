@@ -51,6 +51,12 @@ describe("RunResumeStrip", () => {
     expect(text[5]).toContain("GitWand closed");
   });
 
+  it("a Codex run shows its step limit and an agent icon per row", async () => {
+    await mount([rec(1, { agent: "codex", outcome: "limit-steps", maxTurns: 12 }), rec(2)]);
+    expect(rows()[0].textContent).toContain("Stopped at the 12-step limit");
+    expect(rows().every((r) => r.querySelector("svg, img") !== null)).toBe(true);
+  });
+
   it("Continue emits the record, Dismiss its id", async () => {
     const r = rec(1);
     const ev = await mount([r, rec(2)]);

@@ -22,6 +22,17 @@ describe("endSentence", () => {
   });
 });
 
+describe("Codex wording", () => {
+  it("steps, the turn-exit end and the exit text", () => {
+    expect(endSentence(end({ outcome: "limit-steps" }), { ...st, maxTurns: 12 })).toBe("Stopped at the 12-step limit");
+    expect(endSentence({ ...end({ outcome: "error" }), subtype: "turn-exit" } as End, st)).toBe("The Codex process ended before finishing its turn");
+    expect(exitText("limit-steps")).toBe("it reached its step limit");
+    expect(limitText({ ...st, agent: "codex" })).toBe("30 steps");
+    expect(limitText({ ...st, maxTurns: 1, agent: "codex" })).toBe("1 step");
+    expect(limitText({ ...st, agent: "claude" })).toBe("30 turns · no dollar limit");
+  });
+});
+
 describe("usageText", () => {
   const rl = { window: "five_hour", utilization: 0.04 };
   it("a subscription: tokens and the window share, never a dollar", () => {

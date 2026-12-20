@@ -53,15 +53,20 @@ export function endSentence(end: End, state: Pick<RunState, "maxTurns" | "maxBud
       return end.turns === null ? tw("run.endDone") : twCount(end.turns, "run.endDoneOne", "run.endDoneOther");
     case "limit-turns":
       return tw("run.endLimitTurns", state.maxTurns);
+    case "limit-steps":
+      return tw("run.endLimitSteps", state.maxTurns);
     case "limit-budget":
       return tw("run.endLimitBudget", state.maxBudgetUsd === null ? "$" : dollars(state.maxBudgetUsd));
     case "error":
+      // A Codex turn whose process ended with no result (the synthetic end of `turnExit`).
+      if (end.subtype === "turn-exit") return tw("run.endTurnExit");
       return tw("run.endError", end.subtype || "error");
   }
 }
 
-/** The head's limits chip: "30 turns · no dollar limit" / "30 turns · $2.00". */
-export function limitText(state: Pick<RunState, "maxTurns" | "maxBudgetUsd">): string {
+/** The head's limits chip: "30 turns · no dollar limit" / "30 turns · $2.00" / Codex: "30 steps". */
+export function limitText(state: Pick<RunState, "maxTurns" | "maxBudgetUsd"> & { agent?: RunState["agent"] }): string {
+  if (state.agent === "codex") return twCount(state.maxTurns, "run.stepsOne", "run.stepsOther");
   const turns = twCount(state.maxTurns, "run.turnsOne", "run.turnsOther");
   return turns + " · " + (state.maxBudgetUsd === null ? tw("run.limitNoDollar") : dollars(state.maxBudgetUsd));
 }
@@ -120,6 +125,8 @@ export function exitText(outcome: RunOutcome | "stopped" | "crashed" | "ended" |
       return tw("run.exitDone");
     case "limit-turns":
       return tw("run.exitLimitTurns");
+    case "limit-steps":
+      return tw("run.exitLimitSteps");
     case "limit-budget":
       return tw("run.exitLimitBudget");
     case "error":
