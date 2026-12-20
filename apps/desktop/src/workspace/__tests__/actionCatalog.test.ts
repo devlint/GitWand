@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ACTION_ERROR_CODES, BUILTIN_ACTIONS, actionErrorKey, buildCatalog, entryForKey, untrustedEntries,
+  ACTION_ERROR_CODES, BUILTIN_ACTIONS, actionErrorKey, actionErrorText, buildCatalog, entryForKey, untrustedEntries,
 } from "../actionCatalog";
 import type { RepoActionFile, RepoActionListing } from "../../utils/backend-actions";
 import type { PersonalRunAction } from "../../composables/useSettings";
@@ -57,9 +57,54 @@ describe("buildCatalog", () => {
     expect(entryForKey(cat, "tests")!.source).toBe("repository");
   });
 
-  it("flags a same display name, case-insensitively, even with another key", () => {
+  it("a same display name under another key is a note, never a shadow", () => {
     const cat = buildCatalog({ ...none, listing: listing([file("zzz.md", "---\nname: RUN TESTS\n---\nx")]), personal: [personal("p1", "run tests")] });
-    expect(cat.find((e) => e.source === "personal")!.shadowedBy).toBe("repository");
+    const p = cat.find((e) => e.source === "personal")!;
+    expect(p.sameNameAs).toBe("repository");
+    expect(p.shadowedBy).toBeNull();
+    expect(entryForKey(cat, p.key)).toBe(p);
+  });
+
+  it("a repository file named like a built-in does not hide the built-in", () => {
+    const cat = buildCatalog({ ...none, listing: listing([file("zzz.md", `---\nname: T:${BUILTIN_ACTIONS[0].nameKey}\n---\nx`)]) });
+    const b = cat.find((e) => e.key === "fix-ci")!;
+    expect(b.shadowedBy).toBeNull();
+    expect(b.sameNameAs).toBe("repository");
+    expect(entryForKey(cat, "fix-ci")).toBe(b);
+  });
+
+  it("names are compared in NFC", () => {
+    const cat = buildCatalog({ ...none, listing: listing([file("zzz.md", "---\nname: \u00c9crire\n---\nx")]), personal: [personal("p1", "E\u0301crire")] });
+    expect(cat.find((e) => e.source === "personal")!.sameNameAs).toBe("repository");
+  });
+
+  it("shadowedBy holds exactly when entryForKey(key) is another entry", () => {
+    const cat = buildCatalog({
+      ...none,
+      listing: listing([file("fix-ci.md", "x"), file("tests.md", "y"), file("bad.md", "---\nbogus: 1\n---\nx")]),
+      personal: [personal("p1", "Fix CI"), personal("p2", "Tests"), personal("p3", "Mine")],
+    });
+    for (const e of cat.filter((x) => x.state !== "error")) {
+      expect(e.shadowedBy !== null).toBe(entryForKey(cat, e.key) !== e);
+    }
+  });
+
+  it("two repository files that differ only in case both stay listed, the second one shadowed", () => {
+    const cat = buildCatalog({ ...none, listing: listing([file("Fix-CI.md", "a"), file("fix-ci.md", "b")]) });
+    const [a, b] = cat;
+    expect(a.shadowedBy).toBeNull();
+    expect(b.shadowedBy).toBe("repository");
+    expect(entryForKey(cat, "fix-ci")).toBe(a);
+  });
+
+  it("an error entry's name has invisible characters marked", () => {
+    const cat = buildCatalog({ ...none, listing: listing([file("a\u202Eb.md", null, { error: "badName" })]) });
+    expect(cat[0].name).toBe("a⟨U+202E⟩b");
+  });
+
+  it("a personal agent that is not a run agent reads as claude", () => {
+    const cat = buildCatalog({ ...none, personal: [{ ...personal("p1", "X"), agent: "nope" }] });
+    expect(cat.find((e) => e.source === "personal")!.agent).toBe("claude");
   });
 
   it("a personal Fix CI shadows the built-in; a repository fix-ci.md wins over both", () => {
@@ -96,7 +141,7 @@ describe("buildCatalog", () => {
     });
     const repo = cat.find((e) => e.source === "repository")!;
     expect(repo.state).toBe("error");
-    expect(repo.error).toEqual({ code: "badName" });
+    expect(repo.error).toEqual({ code: "reservedName" });
     expect(entryForKey(cat, "personal-u1")!.source).toBe("personal");
   });
 
@@ -115,20 +160,36 @@ describe("buildCatalog", () => {
 
 describe("error sentences", () => {
   const dicts: Record<string, Record<string, string>> = { en, fr, es, ptBR, zhCN };
-  it("every error code has a key in each dictionary", () => {
+  const placeholders = (s: string) => [...s.matchAll(/\{\d+\}/g)].map((m) => m[0]).sort().join(",");
+  it("every error code has a key in each dictionary, with the English placeholders", () => {
     for (const [lang, d] of Object.entries(dicts)) {
       for (const code of ACTION_ERROR_CODES) {
-        expect(d[actionErrorKey({ code })], `${lang} ${code}`).toBeTruthy();
+        const k = actionErrorKey({ code });
+        expect(d[k], `${lang} ${code}`).toBeTruthy();
+        expect(placeholders(d[k]), `${lang} ${code}`).toBe(placeholders((en as Record<string, string>)[k]));
       }
-      for (const key of ["name", "description"]) expect(d[actionErrorKey({ code: "invisibleChars", key })], `${lang} ${key}`).toBeTruthy();
+      for (const key of ["name", "description"]) {
+        const k = actionErrorKey({ code: "invisibleChars", key });
+        expect(d[k], `${lang} ${key}`).toBeTruthy();
+        expect(placeholders(d[k])).toBe(placeholders((en as Record<string, string>)[k]));
+      }
       for (const b of BUILTIN_ACTIONS) {
         expect(d[b.nameKey], lang).toBeTruthy();
         expect(d[b.descriptionKey], lang).toBeTruthy();
       }
     }
   });
+  it("uses the plan's keys and no old ones", () => {
+    expect(actionErrorKey({ code: "badDisplayName" })).toBe("action.fileError.badDisplayName");
+    expect(BUILTIN_ACTIONS[0].nameKey).toBe("action.builtin.fixCi");
+    for (const d of Object.values(dicts)) expect(Object.keys(d).filter((k) => k.startsWith("action.error."))).toEqual([]);
+  });
   it("invisibleChars distinguishes name, description and the body", () => {
     const k = (key?: string) => actionErrorKey({ code: "invisibleChars", key });
     expect(new Set([k("name"), k("description"), k()]).size).toBe(3);
+  });
+  it("actionErrorText fills the line and the key", () => {
+    const t = (key: string, ...a: (string | number)[]) => en[key as keyof typeof en].replace(/\{(\d)\}/g, (_, i) => String(a[Number(i)]));
+    expect(actionErrorText({ code: "unknownKey", line: 3, key: "foo" }, t as never)).toBe("Line 3: unknown key foo.");
   });
 });
