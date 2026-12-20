@@ -329,4 +329,15 @@ describe("run usage", () => {
     ]);
     expect(st.steps.find((s) => s.kind === "file")).toMatchObject({ path: "/repo/x.txt", rel: "x.txt" });
   });
+
+  it("a tool update without a name keeps the name; one with no name at all reads as tool", () => {
+    const st = fresh({ agent: "opencode" });
+    applyItems(st, [
+      { op: "tool", toolId: "c", name: "edit", summary: "edit", path: null },
+      { op: "tool", toolId: "c", name: "", summary: "/repo/a.txt", path: "/repo/a.txt" },
+      { op: "tool", toolId: "d", name: "", summary: "x", path: null },
+    ]);
+    const tools = st.steps.filter((s) => s.kind === "tool");
+    expect(tools.map((t) => t.kind === "tool" && [t.name, t.summary])).toEqual([["edit", "/repo/a.txt"], ["tool", "x"]]);
+  });
 });

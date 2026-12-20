@@ -1,6 +1,6 @@
 {"type":"session.something.new","data":{"sessionID":"ses_FixtureSession000000000001"}}
-{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001"}}
-{"type":"session.tool.called","data":{"sessionID":"ses_FixtureSession000000000001","name":"edit"}}
+{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","ordinal":0}}
+{"type":"session.tool.called","data":{"sessionID":"ses_FixtureSession000000000001","executed":false}}
 {"type":"session.execution.succeeded","data":null}
 this line is not json
 {"type":"gitwand/error","code":"sessionGone","text":"OpenCode no longer has this session."}

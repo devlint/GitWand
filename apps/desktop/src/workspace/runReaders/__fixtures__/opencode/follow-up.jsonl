@@ -2,11 +2,11 @@
 {"type":"gitwand/session","sessionId":"ses_FixtureSession000000000001"}
 {"type":"gitwand/user","text":"Create a.txt."}
 {"type":"session.execution.started","data":{"sessionID":"ses_FixtureSession000000000001"}}
-{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","text":"Created a.txt."}}
+{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","text":"Created a.txt.","assistantMessageID":"msg_Fixture0000000000000001","ordinal":0}}
 {"type":"session.usage.updated","data":{"sessionID":"ses_FixtureSession000000000001","tokens":{"input":1200,"output":80,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}
 {"type":"session.execution.succeeded","data":{"sessionID":"ses_FixtureSession000000000001"}}
 {"type":"gitwand/user","text":"Now add a second line."}
 {"type":"session.execution.started","data":{"sessionID":"ses_FixtureSession000000000001"}}
-{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000002","text":"Added it."}}
+{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","text":"Added it.","assistantMessageID":"msg_Fixture0000000000000002","ordinal":0}}
 {"type":"session.usage.updated","data":{"sessionID":"ses_FixtureSession000000000001","tokens":{"input":1200,"output":80,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}
 {"type":"session.execution.succeeded","data":{"sessionID":"ses_FixtureSession000000000001"}}

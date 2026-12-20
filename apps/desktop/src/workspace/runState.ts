@@ -188,7 +188,8 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         // Codex repeats an item's id (started, updated, completed): one step, updated.
         const existing = toolStep(state, item.toolId);
         if (existing) {
-          existing.name = item.name;
+          // An update that does not know the name (OpenCode's `tool.called`) keeps the one it has.
+          if (item.name !== "") existing.name = item.name;
           existing.summary = item.summary;
           existing.path = item.path;
           raise("activity");
@@ -197,7 +198,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         push(state, {
           kind: "tool",
           id: item.toolId,
-          name: item.name,
+          name: item.name || "tool",
           summary: item.summary,
           path: item.path,
           status: "running",

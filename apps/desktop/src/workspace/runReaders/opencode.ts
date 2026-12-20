@@ -46,8 +46,10 @@ function outputText(v: unknown): string {
   return "";
 }
 
-const callId = (d: Json) => str(d.callID) ?? str(d.id) ?? "tool:?";
+/** A tool event's call id is its `id` (every `session.tool.*` event has one). */
+const callId = (d: Json) => str(d.id) ?? "tool:?";
 
+/** `reasoning` tokens are dropped by design: the run view's `Tokens` has no such field. */
 function readUsage(d: Json): RunItem[] {
   const t = isObj(d.tokens) ? d.tokens : null;
   const cache = t && isObj(t.cache) ? t.cache : {};
@@ -58,7 +60,8 @@ function readUsage(d: Json): RunItem[] {
 }
 
 function readFiles(d: Json, turn: number): RunItem[] {
-  const toolId = str(d.stepID) ?? str(d.id) ?? `step:${turn}`;
+  // The event has no id of its own: the assistant message the step belongs to stands for it.
+  const toolId = str(d.assistantMessageID) ?? `step:${turn}`;
   const files = Array.isArray(d.files) ? d.files : [];
   const items: RunItem[] = [];
   for (const f of files) {
@@ -75,6 +78,13 @@ function readError(o: Json): RunItem[] {
   return [{ op: "notice", code: notice, text }];
 }
 
+/**
+ * Field names follow the `session.*` schemas of OpenCode 2.4.4's OpenAPI document (`data` of each
+ * event): text.ended {assistantMessageID, ordinal, text}; tool.input.started {id, name};
+ * tool.called {id, input, executed}, with no name; tool.success {id, content[]}; tool.failed {id,
+ * error}; step.ended {assistantMessageID, files}; usage.updated {cost, tokens}; retry.scheduled
+ * {error, attempt, at}; execution.failed {error}; execution.interrupted {reason}.
+ */
 function readEvent(type: string, d: Json, ctx: { turn: number }): RunItem[] | null {
   switch (type) {
     case "session.execution.started":
@@ -82,8 +92,11 @@ function readEvent(type: string, d: Json, ctx: { turn: number }): RunItem[] | nu
     case "session.text.ended": {
       const text = str(d.text);
       if (text === null || text.trim() === "") return [];
-      const ordinal = num(d.ordinal) ?? num(d.index);
-      return [{ op: "message", id: `${str(d.messageID) ?? "message"}:${ordinal ?? hash(text)}`, role: "assistant", text: showControls(text) }];
+      // `ordinal` is required by the schema; the salted hash only covers a malformed event.
+      const ordinal = num(d.ordinal);
+      const owner = str(d.assistantMessageID) ?? str(d.messageID);
+      const id = `${owner ?? "message"}:${owner !== null && ordinal !== null ? ordinal : hash(`${ctx.turn}:${text}`)}`;
+      return [{ op: "message", id, role: "assistant", text: showControls(text) }];
     }
     case "session.tool.input.started": {
       const name = str(d.name) ?? "tool";
@@ -91,10 +104,11 @@ function readEvent(type: string, d: Json, ctx: { turn: number }): RunItem[] | nu
     }
     case "session.tool.called": {
       const input = isObj(d.input) ? d.input : {};
-      return [{ op: "tool", toolId: callId(d), name: str(d.name) ?? "tool", summary: summaryOf(input), path: str(input.filePath) ?? str(input.path) }];
+      // `tool.called` carries no name: "" says unknown, and the run state keeps the one it has.
+      return [{ op: "tool", toolId: callId(d), name: "", summary: summaryOf(input), path: str(input.filePath) ?? str(input.path) }];
     }
     case "session.tool.success": {
-      const { output, truncated } = capOutput(outputText(d.output ?? d.content));
+      const { output, truncated } = capOutput(outputText(d.content));
       return [{ op: "toolResult", toolId: callId(d), ok: true, output, outputTruncated: truncated, file: null }];
     }
     case "session.tool.failed": {
@@ -110,7 +124,7 @@ function readEvent(type: string, d: Json, ctx: { turn: number }): RunItem[] | nu
     case "session.usage.updated":
       return readUsage(d);
     case "session.retry.scheduled":
-      return [{ op: "notice", code: "retry", text: showControls(str(d.message) ?? "") }];
+      return [{ op: "notice", code: "retry", text: showControls(str(isObj(d.error) ? d.error.message : null) ?? "") }];
     case "session.execution.succeeded":
       return [endItem("done", "succeeded", "")];
     case "session.execution.failed": {
@@ -118,7 +132,8 @@ function readEvent(type: string, d: Json, ctx: { turn: number }): RunItem[] | nu
       return [endItem("error", str(err.type) ?? "failed", showControls(str(err.message) ?? ""))];
     }
     case "session.execution.interrupted":
-      return [endItem("error", "interrupted", showControls(str(d.reason) ?? ""))];
+      // `reason` is an enum (user, shutdown…), not prose: it rides in the subtype, the view words it.
+      return [endItem("error", str(d.reason) === null ? "interrupted" : `interrupted:${str(d.reason)}`, "")];
     default:
       return null;
   }

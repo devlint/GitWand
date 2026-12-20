@@ -30,7 +30,11 @@ The Rust tests of `commands/opencode_run.rs` feed them to `classify_event`. Ther
 What the QA settles (a model call is needed): that OpenCode asks rather than denies a tool's permission
 while GitWand is subscribed (O2), the permission action name of its shell tool (O2), that session rules beat
 a user's `permission` config (O3), the paths in `session.step.ended.files` (O1).
-The field names inside the `data` of the hand-written `session.tool.*`, `session.step.ended` and
-`session.usage.updated` events come from the OpenAPI document, not from a run: the QA compares them with a
-live write run.
+The hand-written `session.*` lines were aligned with the `data` schemas of OpenCode 2.4.4's OpenAPI document
+(not with a run). Checked against the schema: `text.ended` (`assistantMessageID`, `ordinal`, `text`),
+`tool.input.started` (`id`, `name`), `tool.called` (`id`, `input`, `executed`; no name), `tool.success`
+(`id`, `content[]` of `{type:"text",text}`, `executed`), `tool.failed` (`id`, `error{type,message}`),
+`step.ended` (`assistantMessageID`, `finish`, `cost`, `tokens`, `files`), `usage.updated` (`cost`, `tokens`),
+`retry.scheduled` (`assistantMessageID`, `attempt`, `at`, `error`), `execution.*` (`error`, `reason`). Not checked
+against a run: the QA compares them with a live write run, and settles what a `files` entry holds.
 That usage is per session (cumulative): a follow-up turn reports the whole session so far, not the turn alone.

@@ -31,16 +31,16 @@ describe("opencode reader", () => {
     expect(of(items, "start")[1]).toMatchObject({ sessionId: "ses_FixtureSession000000000001" });
     expect(of(items, "message").map((m) => [m.role, m.id])).toEqual([
       ["user", "u0"],
-      ["assistant", expect.stringMatching(/^msg_Fixture0000000000000001:/)],
+      ["assistant", "msg_Fixture0000000000000001:0"],
     ]);
     expect(of(items, "turnStart")).toHaveLength(1);
     const tools = of(items, "tool");
     expect(tools[0]).toEqual({ op: "tool", toolId: "call_1", name: "edit", summary: "edit", path: null });
-    expect(tools[1]).toEqual({ op: "tool", toolId: "call_1", name: "edit", summary: "/repo/a.txt", path: "/repo/a.txt" });
+    expect(tools[1]).toEqual({ op: "tool", toolId: "call_1", name: "", summary: "/repo/a.txt", path: "/repo/a.txt" });
     expect(of(items, "toolResult")).toEqual([
       { op: "toolResult", toolId: "call_1", ok: true, output: "Edit applied successfully.", outputTruncated: false, file: null },
     ]);
-    expect(of(items, "fileChange")).toEqual([{ op: "fileChange", toolId: "step:1", path: "a.txt", change: "modify" }]);
+    expect(of(items, "fileChange")).toEqual([{ op: "fileChange", toolId: "msg_Fixture0000000000000001", path: "a.txt", change: "modify" }]);
     expect(of(items, "usage")).toEqual([{ op: "usage", costUsd: 0, tokens: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0 } }]);
     expect(of(items, "end")).toEqual([
       { op: "end", outcome: "done", subtype: "succeeded", text: "", turns: null, durationMs: null, costUsd: null, denials: 0, tokens: null },
@@ -72,7 +72,7 @@ describe("opencode reader", () => {
   it("execution-failed: a retry notice, then an error end with the message", () => {
     const items = readAll("execution-failed");
     expect(of(items, "notice")).toEqual([{ op: "notice", code: "retry", text: "Provider is overloaded" }]);
-    expect(of(items, "end")[0]).toMatchObject({ outcome: "error", subtype: "failed", text: "Provider is overloaded" });
+    expect(of(items, "end")[0]).toMatchObject({ outcome: "error", subtype: "ProviderError", text: "Provider is overloaded" });
   });
 
   it("server-error: a serverStart notice and no end", () => {
@@ -109,12 +109,13 @@ describe("opencode reader", () => {
   });
 
   it("interrupted and typed failures end in error", () => {
-    expect(one({ type: "session.execution.interrupted", data: { reason: "user" } })[0]).toMatchObject({ op: "end", outcome: "error", subtype: "interrupted", text: "user" });
+    expect(one({ type: "session.execution.interrupted", data: { reason: "shutdown" } })[0]).toMatchObject({ op: "end", outcome: "error", subtype: "interrupted:shutdown", text: "" });
+    expect(one({ type: "session.execution.interrupted", data: {} })[0]).toMatchObject({ subtype: "interrupted", text: "" });
     expect(one({ type: "session.execution.failed", data: { error: { type: "auth", message: "no" } } })[0]).toMatchObject({ subtype: "auth", text: "no" });
   });
 
   it("the tool summary comes from command, filePath, pattern, url, else compact JSON", () => {
-    const sum = (input: object) => of(one({ type: "session.tool.called", data: { callID: "c", name: "t", input } }), "tool")[0];
+    const sum = (input: object) => of(one({ type: "session.tool.called", data: { id: "c", input, executed: false } }), "tool")[0];
     expect(sum({ command: "ls" }).summary).toBe("ls");
     expect(sum({ pattern: "foo" }).summary).toBe("foo");
     expect(sum({ url: "http://x" }).summary).toBe("http://x");
@@ -123,24 +124,45 @@ describe("opencode reader", () => {
   });
 
   it("a success's content parts are joined and capped", () => {
-    const out = (output: unknown) => of(one({ type: "session.tool.success", data: { callID: "c", output } }), "toolResult")[0];
+    const out = (output: unknown) => of(one({ type: "session.tool.success", data: { id: "c", content: output, executed: true } }), "toolResult")[0];
     expect(out([{ type: "text", text: "a" }, { type: "image" }, { type: "text", text: "b" }]).output).toBe("a\nb");
-    const big = out("x".repeat(70 * 1024));
+    const big = out([{ type: "text", text: "x".repeat(70 * 1024) }]);
     expect(big.outputTruncated).toBe(true);
     expect(big.output.length).toBe(64 * 1024);
   });
 
   it("a step with several files gives one change each", () => {
-    const items = one({ type: "session.step.ended", data: { stepID: "stp_1", files: ["a", { path: "b" }, 3] } });
+    const items = one({ type: "session.step.ended", data: { assistantMessageID: "msg_1", files: ["a", { path: "b" }, 3] } });
     expect(of(items, "fileChange")).toEqual([
-      { op: "fileChange", toolId: "stp_1", path: "a", change: "modify" },
-      { op: "fileChange", toolId: "stp_1", path: "b", change: "modify" },
+      { op: "fileChange", toolId: "msg_1", path: "a", change: "modify" },
+      { op: "fileChange", toolId: "msg_1", path: "b", change: "modify" },
     ]);
+    // no assistant message id either: the turn stands in
+    expect(of(one({ type: "session.step.ended", data: { files: ["a"] } }), "fileChange")[0].toolId).toBe("step:1");
   });
 
-  it("two identical-text messages in different messages or turns have distinct ids", () => {
-    const m = (id: string) => of(one({ type: "session.text.ended", data: { messageID: id, text: "same" } }), "message")[0].id;
+  it("two assistant messages of one turn, each at ordinal 0, have distinct ids", () => {
+    const m = (id: string, ordinal = 0) => of(one({ type: "session.text.ended", data: { assistantMessageID: id, ordinal, text: "same" } }), "message")[0].id;
+    expect(m("m1")).toBe("m1:0");
     expect(m("m1")).not.toBe(m("m2"));
+    expect(m("m1", 1)).toBe("m1:1");
+  });
+
+  it("with no ids, the fallback id is salted by the turn", () => {
+    const m = (turn: number) => of(read(JSON.stringify({ type: "session.text.ended", data: { text: "same" } }), { first: false, turn }), "message")[0].id;
+    expect(m(1)).not.toBe(m(2));
+    expect(m(1)).toBe(m(1));
+  });
+
+  it("a tool.called without a name leaves the name unknown, and the state keeps the input.started name", () => {
+    const called = one({ type: "session.tool.called", data: { id: "c1", input: { command: "ls" }, executed: false } });
+    expect(of(called, "tool")[0].name).toBe("");
+  });
+
+  it("a retry takes its text from error.message", () => {
+    expect(one({ type: "session.retry.scheduled", data: { attempt: 2, at: 1, error: { type: "x", message: "slow down" } } })).toEqual([
+      { op: "notice", code: "retry", text: "slow down" },
+    ]);
   });
 
   it("never throws on any fixture line, whole or cut at 10 seeded offsets", () => {
