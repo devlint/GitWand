@@ -472,6 +472,20 @@ describe("PrPane — contextual Actions", () => {
     expect(btn(tw("action.fixCiButton"))).toBeDefined();
   });
 
+  it("no Fix while the PR's head is unknown (cached checks, detail not loaded); it shows once the head is known", async () => {
+    provide();
+    const panel = failingPanel();
+    panel.prDetail.value = null;
+    await mount({ standing: FAILING, panel, error: null });
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+    panel.prDetail.value = { number: 7, headSha: "" };
+    await settle();
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+    panel.prDetail.value = { number: 7, headSha: "h" };
+    await settle();
+    expect(btn(tw("action.fixCiButton"))).toBeDefined();
+  });
+
   it("on Info with checks not loaded, the pane loads them once; failing ones then show Fix", async () => {
     provide();
     const panel = fakePanel([], false, false, [], false);

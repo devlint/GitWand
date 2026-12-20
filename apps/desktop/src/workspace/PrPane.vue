@@ -67,13 +67,15 @@ const panelShowsThisPr = computed(() => {
 /**
  * The panel's checks, not the standing's: the pane's standing reads no checks
  * (`usePrPaneStanding`). Only the PR head's count: a check another commit ran
- * on says nothing about the code the agent would fix. It shows the button
- * only; the resolver re-reads the checks at launch.
+ * on says nothing about the code the agent would fix, so until the head is
+ * known (the detail still loading, checks from the cache) there is no button.
+ * It shows the button only; the resolver re-reads the checks at launch.
  */
 const failingChecks = computed(() => {
   const p = props.panel;
   if (!panelShowsThisPr.value || !p) return null;
   const head = p.prDetail.value?.headSha;
+  if (!head) return null;
   const ci = ciRollup(p.prChecks.value.filter((c) => !isCheckOnOtherCommit(c, head)));
   return ci.kind === "failing" ? ci.failed : null;
 });
