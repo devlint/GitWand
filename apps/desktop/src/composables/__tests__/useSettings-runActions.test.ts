@@ -4,6 +4,7 @@
  * settings and the panel's own copy.
  */
 import { describe, it, expect, beforeEach } from "vitest";
+import { createApp, nextTick } from "vue";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defaultAppSettings, loadSettings, saveSettings, type PersonalRunAction } from "../useSettings";
@@ -42,5 +43,25 @@ describe("runActions setting", () => {
     expect(panel).toContain("runActions: PersonalRunAction[]");
     expect(panel).toContain("runActions: []");
     expect(panel).toContain("settings.value.runActions = fresh.runActions");
+  });
+
+  it("the panel keeps a list written from outside when another setting is saved", async () => {
+    const SettingsPanel = (await import("../../components/SettingsPanel.vue")).default;
+    saveSettings({ ...loadSettings(), runActions: [] });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp(SettingsPanel);
+    app.mount(host);
+    await nextTick();
+    saveSettings({ ...loadSettings(), runActions: [one] }); // the workspace saves an Action meanwhile
+    const input = document.querySelector("#setting-run-max-turns") as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    input!.value = "44";
+    input!.dispatchEvent(new Event("change"));
+    const stored = loadSettings();
+    expect(stored.runMaxTurns).toBe(44);
+    expect(stored.runActions).toEqual([one]);
+    app.unmount();
+    host.remove();
   });
 });

@@ -49,6 +49,11 @@ const REFUSED = /[\u202A-\u202E\u2066-\u2069\u061C\u{E0000}-\u{E007F}\u0000-\u00
 const SHOWN = /[\p{Default_Ignorable_Code_Point}\u180E]/u;
 const MARKED = new RegExp(`${REFUSED.source}|${SHOWN.source}`, "gu");
 
+/** True when the text holds a character the parser refuses in a body (not one it only shows). */
+export function hasRefusedChars(text: string): boolean {
+  return REFUSED.test(text);
+}
+
 /** "fix-ci.md" -> "fix-ci". */
 export function actionStem(fileName: string): string {
   return fileName.endsWith(".md") ? fileName.slice(0, -3) : fileName;

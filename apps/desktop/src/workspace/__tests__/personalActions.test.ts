@@ -31,6 +31,14 @@ describe("readPersonalActions", () => {
     expect(r.map((a) => a.id)).toEqual(["ok", "odd"]);
     expect(r[1].agent).toBe("claude");
   });
+  it("an emoji instruction survives a read and a save", () => {
+    const instruction = "Ship it \u2764\uFE0F 👨\u200D👩\u200D👧";
+    expect(readPersonalActions({ runActions: [act({ instruction })] })[0].instruction).toBe(instruction);
+    localStorage.clear();
+    const a = savePersonalAction(draft({ instruction }), null);
+    savePersonalAction(draft({ name: "Other" }), null);
+    expect(loadSettings().runActions.find((x) => x.id === a.id)?.instruction).toBe(instruction);
+  });
   it("a missing field reads as an empty list", () => {
     expect(readPersonalActions({ runActions: undefined as never })).toEqual([]);
   });
@@ -42,11 +50,24 @@ describe("personalRefusal", () => {
     expect(personalRefusal(draft({ name: "x".repeat(60) }), [], null)).toBeNull();
     expect(personalRefusal(draft({ name: "  " }), [], null)).toBe("badName");
     expect(personalRefusal(draft({ name: "a\u200Bb" }), [], null)).toBe("badName");
+    expect(personalRefusal(draft({ name: "Fix\nCI" }), [], null)).toBe("badName");
+    expect(personalRefusal(draft({ name: "Fix\r\nCI" }), [], null)).toBe("badName");
   });
   it("a name taken in another case, but not by itself", () => {
     const others = [act({ id: "a1", name: "Fix CI" })];
     expect(personalRefusal(draft({ name: "fix ci" }), others, null)).toBe("nameTaken");
     expect(personalRefusal(draft({ name: "fix ci" }), others, "a1")).toBeNull();
+  });
+  it("a name clashes by its key", () => {
+    const others = [act({ id: "a1", name: "Fix CI" })];
+    expect(personalRefusal(draft({ name: "Fix-CI" }), others, null)).toBe("nameTaken");
+    expect(personalRefusal(draft({ name: "fix_ci!" }), others, null)).toBe("nameTaken");
+    expect(personalRefusal(draft({ name: "Fix CI 2" }), others, null)).toBeNull();
+  });
+  it("accepts emoji in an instruction, refuses the refused set", () => {
+    expect(personalRefusal(draft({ instruction: "Ship it \u2764\uFE0F 👨\u200D👩\u200D👧" }), [], null)).toBeNull();
+    expect(personalRefusal(draft({ instruction: "a\u202Eb" }), [], null)).toBe("badInstruction");
+    expect(personalRefusal(draft({ instruction: "a\u0007b" }), [], null)).toBe("badInstruction");
   });
   it("refuses instructions", () => {
     expect(personalRefusal(draft({ instruction: "x".repeat(16_001) }), [], null)).toBe("badInstruction");
@@ -62,6 +83,10 @@ describe("personalRefusal", () => {
     expect(personalRefusal(draft({ maxBudgetUsd: 200 }), [], null)).toBe("badBudget");
     expect(personalRefusal(draft({ maxBudgetUsd: "0" }), [], null)).toBe("badBudget");
     expect(personalRefusal(draft({ maxBudgetUsd: "2.5" }), [], null)).toBeNull();
+  });
+  it("an edit of an Action deleted meanwhile counts as a new one", () => {
+    const fifty = Array.from({ length: PERSONAL_ACTIONS_MAX }, (_, i) => act({ id: `i${i}`, name: `n${i}` }));
+    expect(personalRefusal(draft({ name: "new" }), fifty, "gone")).toBe("tooMany");
   });
   it("refuses the 51st but allows editing at the cap", () => {
     const fifty = Array.from({ length: PERSONAL_ACTIONS_MAX }, (_, i) => act({ id: `i${i}`, name: `n${i}` }));

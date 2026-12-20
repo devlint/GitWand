@@ -8,7 +8,7 @@
  */
 import { loadSettings, saveSettings, type AppSettings, type PersonalRunAction } from "../composables/useSettings";
 import type { RunAgentId, RunLevel } from "../utils/backend-runs";
-import { INSTRUCTION_FILE_MAX, NAME_MAX, markInvisible } from "./actionFile";
+import { INSTRUCTION_FILE_MAX, NAME_MAX, hasRefusedChars, markInvisible } from "./actionFile";
 import { BUDGET_MAX, BUDGET_MIN, TURNS_MAX, TURNS_MIN } from "./runLaunch";
 import { isRunAgent } from "./runAgents";
 
@@ -32,12 +32,12 @@ const hasInvisible = (s: string): boolean => markInvisible(s, { keepBom: false }
 
 function nameOk(name: string): boolean {
   const n = len(name.trim());
-  return n >= 1 && n <= NAME_MAX && !hasInvisible(name);
+  return n >= 1 && n <= NAME_MAX && !hasInvisible(name) && !/[\r\n]/.test(name);
 }
 
 function instructionOk(text: string): boolean {
   const n = len(text);
-  return text.trim() !== "" && n <= INSTRUCTION_FILE_MAX && !hasInvisible(text);
+  return text.trim() !== "" && n <= INSTRUCTION_FILE_MAX && !hasRefusedChars(text);
 }
 
 /** An empty field is null (the default applies); anything else a number in range, or `undefined`. */
@@ -83,13 +83,17 @@ export function personalRefusal(
   editingId: string | null,
 ): PersonalRefusal | null {
   if (!nameOk(d.name)) return "badName";
-  const lower = d.name.trim().toLowerCase();
   const rest = others.filter((o) => o.id !== editingId);
-  if (rest.some((o) => o.name.trim().toLowerCase() === lower)) return "nameTaken";
+  // Two names clash when they give the same key ("Fix CI", "Fix-CI").
+  // A name with no slug (Chinese) has an id-based key, which never clashes.
+  const slug = slugOf(d.name);
+  if (rest.some((o) => o.name.trim().toLowerCase() === d.name.trim().toLowerCase() || (slug !== "" && slugOf(o.name) === slug))) return "nameTaken";
   if (!instructionOk(d.instruction)) return "badInstruction";
   if (readLimit(d.maxTurns, true, TURNS_MIN, TURNS_MAX) === undefined) return "badTurns";
   if (readLimit(d.maxBudgetUsd, false, BUDGET_MIN, BUDGET_MAX) === undefined) return "badBudget";
-  if (editingId === null && rest.length >= PERSONAL_ACTIONS_MAX) return "tooMany";
+  // An edit of an Action deleted meanwhile is a new entry.
+  const isEdit = editingId !== null && others.some((o) => o.id === editingId);
+  if (!isEdit && rest.length >= PERSONAL_ACTIONS_MAX) return "tooMany";
   return null;
 }
 
@@ -120,13 +124,17 @@ export function deletePersonalAction(id: string): void {
   saveSettings({ ...s, runActions: readPersonalActions(s).filter((a) => a.id !== id) });
 }
 
-/** The key of a personal Action (F14): its name slugged, or `personal-<id>` when nothing is left. */
-export function personalKey(a: Pick<PersonalRunAction, "id" | "name">): string {
-  const slug = a.name
+function slugOf(name: string): string {
+  return name
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+}
+
+/** The key of a personal Action (F14): its name slugged, or `personal-<id>` when nothing is left. */
+export function personalKey(a: Pick<PersonalRunAction, "id" | "name">): string {
+  const slug = slugOf(a.name);
   return slug === "" ? `personal-${a.id}` : slug;
 }
