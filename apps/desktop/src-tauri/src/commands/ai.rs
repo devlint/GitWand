@@ -54,6 +54,7 @@ pub(crate) enum AiCli {
     Claude,
     Codex,
     Opencode,
+    Vibe,
     Copilot,
     Antigravity,
 }
@@ -545,7 +546,7 @@ fn ai_env_context_with(
                 }
             }
         }
-        AiCli::Copilot | AiCli::Antigravity => {}
+        AiCli::Vibe | AiCli::Copilot | AiCli::Antigravity => {}
     }
     ctx
 }
@@ -611,6 +612,9 @@ fn ai_env_allowed_for(cli: AiCli, key: &str, ctx: &AiEnvContext) -> bool {
                         | "XAI_API_KEY"
                 )
         }
+        // Vibe finds its config, its auth file and its sessions through
+        // `VIBE_HOME`; its login is an account sign-in or a key it stores itself.
+        AiCli::Vibe => key == "VIBE_HOME",
         // GH_TOKEN is not forwarded: it is the user's forge token, usually with
         // repo scopes. Copilot authenticates through its own `/login` keychain
         // entry or a dedicated COPILOT_GITHUB_TOKEN.
@@ -1244,7 +1248,7 @@ const STALE_RUN_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 6
 /// the next run tries again. Unit tests use a per-process directory under the
 /// temp dir, so they neither touch the real cache nor collide with another
 /// user's or process's test run.
-fn ai_runs_base() -> Result<PathBuf, String> {
+pub(crate) fn ai_runs_base() -> Result<PathBuf, String> {
     use std::sync::Mutex;
     static BASE: Mutex<Option<PathBuf>> = Mutex::new(None);
     #[cfg(not(test))]
@@ -1328,7 +1332,7 @@ pub(crate) struct AiRunDir {
 }
 
 impl AiRunDir {
-    fn create(base: &std::path::Path, git_repo: bool) -> Result<AiRunDir, String> {
+    pub(crate) fn create(base: &std::path::Path, git_repo: bool) -> Result<AiRunDir, String> {
         let path = base.join(format!("run-{}", random_token()));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -1361,7 +1365,7 @@ impl AiRunDir {
         Ok(dir)
     }
 
-    fn path(&self) -> &std::path::Path {
+    pub(crate) fn path(&self) -> &std::path::Path {
         &self.path
     }
 }

@@ -24,6 +24,8 @@ use tauri::ipc::Channel;
 pub(crate) enum RunAgent {
     Claude,
     Codex,
+    Vibe,
+    Opencode,
 }
 
 impl RunAgent {
@@ -32,6 +34,8 @@ impl RunAgent {
         match self {
             RunAgent::Claude => "run:claude",
             RunAgent::Codex => "run:codex",
+            RunAgent::Vibe => "run:vibe",
+            RunAgent::Opencode => "run:opencode",
         }
     }
 }
@@ -70,6 +74,8 @@ pub(crate) fn parse_agent(s: &str) -> Result<RunAgent, String> {
     match s {
         "claude" => Ok(RunAgent::Claude),
         "codex" => Ok(RunAgent::Codex),
+        "vibe" => Ok(RunAgent::Vibe),
+        "opencode" => Ok(RunAgent::Opencode),
         _ => Err("This agent cannot run in the background yet.".to_string()),
     }
 }
@@ -83,14 +89,18 @@ pub(crate) fn codex_platform_refusal(windows: bool) -> Option<&'static str> {
     )
 }
 
-/// Codex: no dollar limit. Claude: unchanged (`check_limits`).
+/// Claude and Vibe take a dollar limit; Codex and OpenCode refuse one.
 pub(crate) fn check_agent_limits(
     agent: RunAgent,
     max_turns: u32,
     budget: Option<f64>,
 ) -> Result<RunLimits, String> {
-    if agent == RunAgent::Codex && budget.is_some() {
-        return Err("Codex takes no dollar limit.".to_string());
+    if budget.is_some() {
+        match agent {
+            RunAgent::Codex => return Err("Codex takes no dollar limit.".to_string()),
+            RunAgent::Opencode => return Err("OpenCode takes no dollar limit.".to_string()),
+            RunAgent::Claude | RunAgent::Vibe => {}
+        }
     }
     check_limits(max_turns, budget)
 }
@@ -128,6 +138,34 @@ pub(crate) fn check_resume_id(id: &str) -> Result<(), String> {
     } else {
         Err("That run cannot be continued: its session id is not valid.".to_string())
     }
+}
+
+/// A session id as the agent names it, checked wherever it comes from so it
+/// can never read as a flag or reach a URL path unchecked. Claude and Codex:
+/// `check_resume_id`. Vibe: a UUID. OpenCode: `ses_` and 1 to 64 letters or digits.
+pub(crate) fn check_agent_session_id(agent: RunAgent, id: &str) -> Result<(), String> {
+    let ok = match agent {
+        RunAgent::Claude | RunAgent::Codex => return check_resume_id(id),
+        RunAgent::Vibe => is_uuid(id),
+        RunAgent::Opencode => id.strip_prefix("ses_").is_some_and(|t| {
+            (1..=64).contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphanumeric())
+        }),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err("That run cannot be continued: its session id is not valid.".to_string())
+    }
+}
+
+/// 8-4-4-4-12 hex digits.
+fn is_uuid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 5
+        && [8, 4, 4, 4, 12]
+            .iter()
+            .zip(&parts)
+            .all(|(n, p)| p.len() == *n && p.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// NULs stripped, non-blank, bounded.
@@ -389,6 +427,209 @@ impl terminal::LineWatch for CodexWatch {
     }
 }
 
+/// The flags a Vibe run needs from `vibe --help` (the capability floor).
+pub(crate) const VIBE_RUN_FLAGS: [&str; 8] = [
+    "--output",
+    "--approval-policy",
+    "--max-turns",
+    "--max-price",
+    "--output-dir",
+    "--session-id",
+    "--resume",
+    "--disabled-tools",
+];
+
+/// The session a Vibe turn runs in: a new one under a uuid GitWand chose, or
+/// the one a follow-up continues.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum VibeSession<'a> {
+    New(&'a str),
+    Resume(&'a str),
+}
+
+/// Every argument after the binary, in order (the Vibe seam). The prompt is
+/// never in argv: it goes on stdin, so `-p` (which takes an optional text) is
+/// last and can swallow nothing.
+///
+/// - `--output streaming`: one JSON object per session entry, live.
+/// - `--approval-policy` on every turn: the write level is `accept-edits`
+///   (edits in the worktree run, any other call that would ask is denied and
+///   reported); the read level is `ask` (everything that would ask is denied).
+///   It is explicit so a user's own default can never widen a run.
+/// - `--max-turns`: the run's turn limit; `--max-price` only when a dollar
+///   limit is set, always `X.XX`.
+/// - `--output-dir`: a private directory per turn, where Vibe writes
+///   `export.json` (the only source of a turn's end and usage).
+/// - `--session-id` / `--resume`: GitWand names the session, so the thread id
+///   is known before the first line and a follow-up resumes it.
+/// - `--disabled-tools write_file --disabled-tools edit` (read level): the
+///   edit tools are removed, so a user rule allowing them cannot let a write
+///   through.
+/// - Never passed: `--auto-approve`/`--yolo`, `--smart-approve`, `--trust`,
+///   `--worktree`, `--add-dir`, `--agent`, `--model`, `-c`/`--continue`.
+pub(crate) fn vibe_run_args(
+    level: RunLevel,
+    limits: &RunLimits,
+    session: VibeSession,
+    out_dir: &Path,
+) -> Vec<String> {
+    let policy = match level {
+        RunLevel::Write => "accept-edits",
+        RunLevel::Read => "ask",
+    };
+    let mut a: Vec<String> = ["--output", "streaming", "--approval-policy", policy]
+        .map(String::from)
+        .to_vec();
+    a.push("--max-turns".to_string());
+    a.push(limits.max_turns.to_string());
+    if let Some(b) = limits.max_budget_usd {
+        a.push("--max-price".to_string());
+        a.push(format!("{:.2}", b));
+    }
+    a.push("--output-dir".to_string());
+    a.push(out_dir.to_string_lossy().into_owned());
+    match session {
+        VibeSession::New(u) => a.extend(["--session-id".to_string(), u.to_string()]),
+        VibeSession::Resume(u) => a.extend(["--resume".to_string(), u.to_string()]),
+    }
+    if level == RunLevel::Read {
+        a.extend(["--disabled-tools", "write_file", "--disabled-tools", "edit"].map(String::from));
+    }
+    a.push("-p".to_string());
+    a
+}
+
+/// How Vibe is logged in, from `$VIBE_HOME/auth_mechanism.json` (text, `None`
+/// when absent) and the `VIBE_AUTH_MECHANISM` variable. Only `mechanism` is
+/// read; the file holds no secret. An account sign-in (`oidc`) counts as a
+/// subscription.
+pub(crate) fn parse_vibe_auth(file: Option<&str>, env_override: Option<&str>) -> LoginKind {
+    if env_override == Some("api_key") {
+        return LoginKind::ApiKey;
+    }
+    let mechanism = file
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| v.get("mechanism").and_then(Value::as_str).map(String::from));
+    match mechanism.as_deref() {
+        Some("oidc") => LoginKind::Subscription,
+        Some("api_key") => LoginKind::ApiKey,
+        _ => LoginKind::Unknown,
+    }
+}
+
+/// `{"type":"gitwand/agent","login":…}\n`: the login kind, once per session,
+/// so a reload of the stream still knows what the run bills.
+pub(crate) fn agent_login_line(login: LoginKind) -> String {
+    let mut line = json!({"type": "gitwand/agent", "login": login}).to_string();
+    line.push('\n');
+    line
+}
+
+/// The longest error message a Vibe end line carries.
+const VIBE_ERROR_CAP: usize = 500;
+
+/// A turn's `export.json` as the one `gitwand/vibe-end` line (no newline), or
+/// `None` when it is not JSON or has no `outcome`. Only the named fields
+/// leave: never `config`, `warnings`, `subagents` or paths.
+pub(crate) fn vibe_end_line(export_json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(export_json).ok()?;
+    let outcome = v.get("outcome")?.as_str()?;
+    let text = |x: Option<&Value>| match x.and_then(Value::as_str) {
+        Some(s) => json!(s),
+        None => Value::Null,
+    };
+    let num = |x: Option<&Value>| match x {
+        Some(n) if n.is_number() => n.clone(),
+        _ => Value::Null,
+    };
+    let error = match v
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+    {
+        Some(m) => json!(m.chars().take(VIBE_ERROR_CAP).collect::<String>()),
+        None => Value::Null,
+    };
+    let usage = match v.get("usage").filter(|u| u.is_object()) {
+        Some(u) => json!({
+            "input": num(u.get("input_tokens")),
+            "output": num(u.get("output_tokens")),
+            "cachedInput": num(u.get("cached_input_tokens")),
+        }),
+        None => Value::Null,
+    };
+    Some(
+        json!({
+            "type": "gitwand/vibe-end",
+            "outcome": outcome,
+            "stopReason": text(v.get("stop_reason")),
+            "error": error,
+            "sessionId": text(v.get("session_id")),
+            "usage": usage,
+            "costUsd": num(v.get("cost_usd")),
+            "steps": num(v.get("steps")),
+        })
+        .to_string(),
+    )
+}
+
+/// The most of `export.json` the watcher reads.
+const VIBE_EXPORT_CAP: u64 = 1024 * 1024;
+
+/// Watches one Vibe turn: the session's id (GitWand named it; it is confirmed
+/// when a line carries it), and, once the process is gone, the end line built
+/// from `export.json` in the turn's private directory, which it removes.
+pub(crate) struct VibeWatch {
+    expected: String,
+    seen: bool,
+    out_dir: PathBuf,
+}
+
+impl VibeWatch {
+    pub(crate) fn new(expected: String, out_dir: PathBuf) -> Self {
+        VibeWatch {
+            expected,
+            seen: false,
+            out_dir,
+        }
+    }
+}
+
+impl terminal::LineWatch for VibeWatch {
+    fn line(&mut self, line: &str) -> terminal::WatchAction {
+        // An over-cap line reaches the watcher as a truncated marker: it is
+        // ignored, nothing here depends on one.
+        if !self.seen && line.len() <= WATCH_LINE_CAP && line.starts_with('{') {
+            if let Ok(v) = serde_json::from_str::<Value>(line) {
+                if v.get("sessionId").and_then(Value::as_str) == Some(self.expected.as_str()) {
+                    self.seen = true;
+                }
+            }
+        }
+        terminal::WatchAction::None
+    }
+
+    fn thread_id(&self) -> Option<String> {
+        self.seen.then(|| self.expected.clone())
+    }
+
+    fn finish(&mut self, _code: Option<i32>) -> Vec<String> {
+        use std::io::Read;
+        let path = self.out_dir.join("export.json");
+        let text = std::fs::symlink_metadata(&path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= VIBE_EXPORT_CAP)
+            .and_then(|_| std::fs::File::open(&path).ok())
+            .and_then(|f| {
+                let mut s = String::new();
+                f.take(VIBE_EXPORT_CAP + 1).read_to_string(&mut s).ok()?;
+                (s.len() as u64 <= VIBE_EXPORT_CAP).then_some(s)
+            });
+        let _ = std::fs::remove_dir_all(&self.out_dir);
+        text.and_then(|t| vibe_end_line(&t)).into_iter().collect()
+    }
+}
+
 // ── The commands ──────────────────────────────────────────────────────────
 
 /// The install sentence the terminal gives when `claude` is missing.
@@ -460,6 +701,8 @@ fn run_command(agent: RunAgent, binary: &str, id: u64, args: &[String]) -> std::
     cmd
 }
 
+const NOT_YET: &str = "This agent cannot run in the background yet.";
+
 /// The sentences of a failed capability check.
 fn floor_refusal(agent: RunAgent, floor: Option<bool>) -> Option<String> {
     match (agent, floor) {
@@ -478,6 +721,8 @@ fn floor_refusal(agent: RunAgent, floor: Option<bool>) -> Option<String> {
         (RunAgent::Codex, None) => {
             Some("GitWand could not check this Codex (`codex exec --help` failed).".to_string())
         }
+        // The drivers of Vibe and OpenCode arrive with their own start path.
+        (RunAgent::Vibe | RunAgent::Opencode, _) => Some(NOT_YET.to_string()),
     }
 }
 
@@ -560,6 +805,7 @@ pub(crate) fn start_run(
                 sink,
             )?;
         }
+        RunAgent::Vibe | RunAgent::Opencode => return Err(NOT_YET.to_string()),
     }
     Ok(id)
 }
@@ -633,6 +879,7 @@ fn login_kind(agent: RunAgent, binary: &str) -> LoginKind {
                 .map(|out| parse_codex_login(&out))
                 .unwrap_or(LoginKind::Unknown)
         }
+        RunAgent::Vibe | RunAgent::Opencode => LoginKind::Unknown,
     };
     CACHE
         .lock()
@@ -649,6 +896,7 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
         let binary = match agent {
             RunAgent::Claude => resolve_claude_binary(),
             RunAgent::Codex => resolve_codex_binary(),
+            RunAgent::Vibe | RunAgent::Opencode => None,
         };
         let platform_refused =
             agent == RunAgent::Codex && codex_platform_refusal(cfg!(windows)).is_some();
@@ -671,6 +919,7 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
         let floor = match agent {
             RunAgent::Claude => claude_floor(&binary),
             RunAgent::Codex => codex_floor(&binary),
+            RunAgent::Vibe | RunAgent::Opencode => None,
         };
         RunAgentInfo {
             installed: true,
@@ -728,6 +977,7 @@ pub(crate) async fn run_start(
                 Vec::new(),
                 codex_floor,
             ),
+            RunAgent::Vibe | RunAgent::Opencode => return Err(NOT_YET.to_string()),
         };
         start_run(
             StartSpec {
@@ -1104,7 +1354,7 @@ mod tests {
         assert_eq!(RunAgent::Codex.kind(), "run:codex");
         assert_eq!(RunAgent::Claude.kind(), "run:claude");
         assert_eq!(
-            parse_agent("vibe"),
+            parse_agent("x"),
             Err("This agent cannot run in the background yet.".to_string())
         );
     }
@@ -1275,6 +1525,276 @@ mod tests {
     }
 
     // ── commands, on real repositories ────────────────────────────────────
+
+    // ── Vibe and OpenCode (slice 4) ────────────────────────────────────────
+
+    const VIBE_U: &str = "00000000-0000-4000-8000-000000000001";
+    /// The first line of the spike's capture (trimmed: session id fixed, no user names).
+    const SPIKE_FIRST_LINE: &str = r#"{"id":"message-5c4a7d2158dc40e967605add","sessionId":"00000000-0000-4000-8000-000000000001","turnId":"turn-9bef2dc305cb1d0280d55f35183eff23","inputEntryId":null,"createdAt":1797602627103,"updatedAt":1797602627103,"generationStatus":"completed","relatedEntryId":null,"type":"message","role":"user","content":[{"type":"text","text":"Lis le fichier hello.txt, puis crée world.txt contenant le même texte. Réponds en une phrase."}],"source":"turn_start","userDisplayContent":null,"outcome":null}"#;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("gitwand-vibe-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn vibe_args_vectors() {
+        let d = Path::new("/D");
+        assert_eq!(
+            vibe_run_args(RunLevel::Write, &lim(None), VibeSession::New(VIBE_U), d),
+            v(&[
+                "--output",
+                "streaming",
+                "--approval-policy",
+                "accept-edits",
+                "--max-turns",
+                "30",
+                "--output-dir",
+                "/D",
+                "--session-id",
+                VIBE_U,
+                "-p"
+            ])
+        );
+        assert_eq!(
+            vibe_run_args(
+                RunLevel::Write,
+                &lim(Some(2.0)),
+                VibeSession::Resume(VIBE_U),
+                d
+            ),
+            v(&[
+                "--output",
+                "streaming",
+                "--approval-policy",
+                "accept-edits",
+                "--max-turns",
+                "30",
+                "--max-price",
+                "2.00",
+                "--output-dir",
+                "/D",
+                "--resume",
+                VIBE_U,
+                "-p"
+            ])
+        );
+        assert_eq!(
+            vibe_run_args(RunLevel::Read, &lim(None), VibeSession::New(VIBE_U), d),
+            v(&[
+                "--output",
+                "streaming",
+                "--approval-policy",
+                "ask",
+                "--max-turns",
+                "30",
+                "--output-dir",
+                "/D",
+                "--session-id",
+                VIBE_U,
+                "--disabled-tools",
+                "write_file",
+                "--disabled-tools",
+                "edit",
+                "-p"
+            ])
+        );
+    }
+
+    #[test]
+    fn vibe_args_never_bypass() {
+        let banned = [
+            "--auto-approve",
+            "--yolo",
+            "--smart-approve",
+            "--trust",
+            "--worktree",
+            "--add-dir",
+            "--agent",
+            "--model",
+            "-c",
+            "--continue",
+        ];
+        for level in [RunLevel::Read, RunLevel::Write] {
+            for session in [VibeSession::New(VIBE_U), VibeSession::Resume(VIBE_U)] {
+                let a = vibe_run_args(level, &lim(Some(1.0)), session, Path::new("/D"));
+                for b in banned {
+                    assert!(!a.iter().any(|x| x == b), "{b} in {a:?}");
+                }
+                assert_eq!(a.iter().filter(|x| *x == "--approval-policy").count(), 1);
+                assert_eq!(a.last().map(String::as_str), Some("-p"));
+                assert!(!a.iter().any(|x| x == "the prompt"));
+            }
+        }
+    }
+
+    #[test]
+    fn parse_agent_vibe_and_opencode() {
+        assert_eq!(parse_agent("vibe"), Ok(RunAgent::Vibe));
+        assert_eq!(parse_agent("opencode"), Ok(RunAgent::Opencode));
+        assert_eq!(RunAgent::Vibe.kind(), "run:vibe");
+        assert_eq!(RunAgent::Opencode.kind(), "run:opencode");
+        assert_eq!(
+            parse_agent("x"),
+            Err("This agent cannot run in the background yet.".to_string())
+        );
+    }
+
+    #[test]
+    fn dollar_limit_by_agent() {
+        assert!(check_agent_limits(RunAgent::Vibe, 30, Some(2.0)).is_ok());
+        assert_eq!(
+            check_agent_limits(RunAgent::Opencode, 30, Some(2.0)),
+            Err("OpenCode takes no dollar limit.".to_string())
+        );
+        assert!(check_agent_limits(RunAgent::Opencode, 30, None).is_ok());
+        assert_eq!(
+            check_agent_limits(RunAgent::Codex, 30, Some(2.0)),
+            Err("Codex takes no dollar limit.".to_string())
+        );
+    }
+
+    #[test]
+    fn session_ids_by_agent() {
+        let ok = "ses_d6ec937f2ffexBujTYSmD0Np4q";
+        assert!(check_agent_session_id(RunAgent::Opencode, ok).is_ok());
+        let long = format!("ses_{}", "a".repeat(70));
+        for bad in ["--x", "ses_", "ses_a b", long.as_str(), VIBE_U] {
+            assert!(
+                check_agent_session_id(RunAgent::Opencode, bad).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(check_agent_session_id(RunAgent::Vibe, VIBE_U).is_ok());
+        assert!(check_agent_session_id(RunAgent::Vibe, ok).is_err());
+        assert!(check_agent_session_id(RunAgent::Vibe, "--resume").is_err());
+        assert!(check_agent_session_id(RunAgent::Claude, "0b1f2c3d-4e5f").is_ok());
+        assert!(check_agent_session_id(RunAgent::Codex, "--x").is_err());
+    }
+
+    #[test]
+    fn vibe_login_kind() {
+        let oidc = r#"{"version":1,"mechanism":"oidc","source":"explicit"}"#;
+        let key = r#"{"version":1,"mechanism":"api_key"}"#;
+        assert_eq!(parse_vibe_auth(Some(oidc), None), LoginKind::Subscription);
+        assert_eq!(parse_vibe_auth(Some(key), None), LoginKind::ApiKey);
+        assert_eq!(
+            parse_vibe_auth(Some(oidc), Some("api_key")),
+            LoginKind::ApiKey
+        );
+        assert_eq!(
+            parse_vibe_auth(Some(oidc), Some("other")),
+            LoginKind::Subscription
+        );
+        assert_eq!(parse_vibe_auth(None, None), LoginKind::Unknown);
+        assert_eq!(parse_vibe_auth(Some("not json"), None), LoginKind::Unknown);
+        assert_eq!(
+            parse_vibe_auth(Some(r#"{"mechanism":"x"}"#), None),
+            LoginKind::Unknown
+        );
+    }
+
+    #[test]
+    fn agent_login_lines() {
+        assert_eq!(
+            agent_login_line(LoginKind::Subscription),
+            "{\"type\":\"gitwand/agent\",\"login\":\"subscription\"}\n"
+        );
+        assert_eq!(
+            agent_login_line(LoginKind::ApiKey),
+            "{\"type\":\"gitwand/agent\",\"login\":\"apiKey\"}\n"
+        );
+        assert_eq!(
+            agent_login_line(LoginKind::Unknown),
+            "{\"type\":\"gitwand/agent\",\"login\":\"unknown\"}\n"
+        );
+    }
+
+    #[test]
+    fn vibe_end_keeps_only_its_fields() {
+        let export = json!({
+            "outcome": "finished", "stop_reason": null, "session_id": VIBE_U,
+            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_input_tokens": 2, "x": 1},
+            "cost_usd": 0.0123, "steps": 3,
+            "config": {"secret_marker": "x"}, "warnings": ["w"], "error": null
+        })
+        .to_string();
+        let line = vibe_end_line(&export).unwrap();
+        assert!(!line.contains("secret_marker") && !line.contains("warnings"));
+        let got: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            got,
+            json!({"type":"gitwand/vibe-end","outcome":"finished","stopReason":null,"error":null,
+                "sessionId":VIBE_U,"usage":{"input":10,"output":5,"cachedInput":2},
+                "costUsd":0.0123,"steps":3})
+        );
+        assert!(!line.ends_with('\n'));
+    }
+
+    #[test]
+    fn vibe_end_caps_the_error_and_handles_absence() {
+        let export = json!({"outcome":"failed","stop_reason":"max_turns",
+            "error":{"message":"e".repeat(2000)}})
+        .to_string();
+        let got: Value = serde_json::from_str(&vibe_end_line(&export).unwrap()).unwrap();
+        assert_eq!(got["error"].as_str().unwrap().chars().count(), 500);
+        assert_eq!(got["stopReason"], "max_turns");
+        assert_eq!(got["usage"], Value::Null);
+        assert_eq!(got["costUsd"], Value::Null);
+        assert_eq!(got["steps"], Value::Null);
+        assert_eq!(vibe_end_line(""), None);
+        assert_eq!(vibe_end_line("[1]"), None);
+        assert_eq!(vibe_end_line(r#"{"steps":1}"#), None);
+    }
+
+    #[test]
+    fn vibe_watch_reads_its_session_only() {
+        use terminal::LineWatch;
+        let mut w = VibeWatch::new(VIBE_U.to_string(), PathBuf::from("/nowhere"));
+        assert_eq!(w.thread_id(), None);
+        let other = SPIKE_FIRST_LINE
+            .replace("0000000000", "9999999999")
+            .replace(VIBE_U, "00000000-0000-4000-8000-000000000002");
+        w.line(&other);
+        assert_eq!(w.thread_id(), None);
+        w.line("not json");
+        w.line(&format!(
+            "{{\"sessionId\":\"{VIBE_U}\",\"pad\":\"{}\"}}",
+            "x".repeat(70_000)
+        ));
+        assert_eq!(w.thread_id(), None);
+        w.line(SPIKE_FIRST_LINE);
+        assert_eq!(w.thread_id(), Some(VIBE_U.to_string()));
+    }
+
+    #[test]
+    fn vibe_watch_finish_reads_the_export_and_removes_the_dir() {
+        use terminal::LineWatch;
+        let d = scratch("finish");
+        std::fs::write(d.join("export.json"), r#"{"outcome":"finished","steps":1}"#).unwrap();
+        let mut w = VibeWatch::new(VIBE_U.to_string(), d.clone());
+        let lines = w.finish(Some(0));
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("gitwand/vibe-end"));
+        assert!(!d.exists());
+
+        let d = scratch("noexport");
+        let mut w = VibeWatch::new(VIBE_U.to_string(), d.clone());
+        assert!(w.finish(Some(1)).is_empty());
+        assert!(!d.exists());
+
+        let d = scratch("huge");
+        let big = format!(
+            r#"{{"outcome":"finished","pad":"{}"}}"#,
+            "x".repeat(1_100_000)
+        );
+        std::fs::write(d.join("export.json"), big).unwrap();
+        let mut w = VibeWatch::new(VIBE_U.to_string(), d.clone());
+        assert!(w.finish(Some(0)).is_empty());
+        assert!(!d.exists());
+    }
 
     #[cfg(unix)]
     mod commands {
