@@ -1086,6 +1086,40 @@ fn login_kind(agent: RunAgent, binary: &str) -> LoginKind {
     kind
 }
 
+/// `run_agent_info` for a resolved binary (`None`: not installed).
+fn agent_info(agent: RunAgent, binary: Option<String>) -> RunAgentInfo {
+    let platform_refused =
+        agent == RunAgent::Codex && codex_platform_refusal(cfg!(windows)).is_some();
+    let Some(binary) = binary else {
+        return RunAgentInfo {
+            installed: false,
+            supported: false,
+            login: LoginKind::Unknown,
+            platform_refused,
+        };
+    };
+    if platform_refused {
+        return RunAgentInfo {
+            installed: true,
+            supported: false,
+            login: LoginKind::Unknown,
+            platform_refused,
+        };
+    }
+    let floor = match agent {
+        RunAgent::Claude => claude_floor(&binary),
+        RunAgent::Codex => codex_floor(&binary),
+        RunAgent::Vibe => vibe_floor(&binary),
+        RunAgent::Opencode => opencode_floor(&binary),
+    };
+    RunAgentInfo {
+        installed: true,
+        supported: floor == Some(true),
+        login: login_kind(agent, &binary),
+        platform_refused,
+    }
+}
+
 /// Whether the agent is installed, new enough, and how it is logged in.
 #[tauri::command]
 pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String> {
@@ -1097,36 +1131,7 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
             RunAgent::Vibe => resolve_vibe_binary(),
             RunAgent::Opencode => resolve_opencode_binary(),
         };
-        let platform_refused =
-            agent == RunAgent::Codex && codex_platform_refusal(cfg!(windows)).is_some();
-        let Some(binary) = binary else {
-            return RunAgentInfo {
-                installed: false,
-                supported: false,
-                login: LoginKind::Unknown,
-                platform_refused,
-            };
-        };
-        if platform_refused {
-            return RunAgentInfo {
-                installed: true,
-                supported: false,
-                login: LoginKind::Unknown,
-                platform_refused,
-            };
-        }
-        let floor = match agent {
-            RunAgent::Claude => claude_floor(&binary),
-            RunAgent::Codex => codex_floor(&binary),
-            RunAgent::Vibe => vibe_floor(&binary),
-            RunAgent::Opencode => opencode_floor(&binary),
-        };
-        RunAgentInfo {
-            installed: true,
-            supported: floor == Some(true),
-            login: login_kind(agent, &binary),
-            platform_refused,
-        }
+        agent_info(agent, binary)
     })
     .await
     .map_err(|e| format!("run_agent_info failed: {e}"))
@@ -2999,6 +3004,44 @@ pub(crate) mod tests {
             assert_eq!(w, json!({"threadId":null}));
         }
 
+        #[test]
+        fn opencode_floor_reads_the_version_and_the_serve_flags() {
+            let r = repo("oc-floor");
+            let mk = |name: &str, version: &str, help: &str| {
+                fake(
+                    &r.root,
+                    name,
+                    &format!("case \"$1\" in --version) {version};; serve) printf '{help}';; esac"),
+                )
+            };
+            let flags = "  --hostname  host\\n  --port  port\\n";
+            let good = mk("oc-good", "echo 'opencode v2.4.4'", flags);
+            assert_eq!(opencode_floor(&good), Some(true));
+            let old = mk("oc-old", "echo '1.17.11'", flags);
+            assert_eq!(opencode_floor(&old), Some(false));
+            let noflags = mk("oc-noflags", "echo '2.4.4'", "  --cors\\n");
+            assert_eq!(opencode_floor(&noflags), Some(false));
+            let broken = mk("oc-broken", "exit 1", flags);
+            assert_eq!(opencode_floor(&broken), None);
+            let junk = mk("oc-junk", "echo 'what'", flags);
+            assert_eq!(opencode_floor(&junk), None);
+        }
+
+        #[test]
+        fn run_agent_info_answers_for_opencode() {
+            let r = repo("oc-info");
+            let bin = fake(
+                &r.root,
+                "opencode",
+                "case \"$1\" in --version) echo 'opencode v2.4.4';; serve) printf '  --hostname h\\n  --port p\\n';; esac",
+            );
+            let info = agent_info(RunAgent::Opencode, Some(bin));
+            assert!(info.installed && info.supported && !info.platform_refused);
+            assert_eq!(info.login, LoginKind::Unknown);
+            let none = agent_info(RunAgent::Opencode, None);
+            assert!(!none.installed && !none.supported);
+        }
+
         const THREAD_STARTED: &str =
             r#"{"type":"thread.started","thread_id":"0000aaaa-0000-4000-8000-000000000001"}"#;
     }
@@ -3108,6 +3151,10 @@ pub(crate) mod tests {
         assert!(env
             .to_string()
             .contains("\"OPENCODE_DISABLE_PROJECT_CONFIG\""));
+        assert_eq!(
+            parity("opencode-update", json!({"level":"read"})).unwrap(),
+            json!({"body": {"permissions": oc::opencode_rules(RunLevel::Read)}})
+        );
         assert_eq!(
             parity("opencode-error", json!({"code":"prompt","text":"boom"})).unwrap(),
             json!({"line": oc::error_line("prompt", "boom")})
