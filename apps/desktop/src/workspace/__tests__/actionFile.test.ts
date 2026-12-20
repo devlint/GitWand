@@ -218,8 +218,15 @@ describe("fix round 1", () => {
     expect(markInvisible("a\u3164b\u115Fc\u034Fd\u2065e")).toBe("a⟨U+3164⟩b⟨U+115F⟩c⟨U+034F⟩d⟨U+2065⟩e");
     expect(parseActionFile("a.md", "a\u{E0100}b").ok).toBe(true);
   });
-  it("a lone CR becomes LF in the instruction", () => {
-    expect(ok("a.md", "a\rb\r\nc").instruction).toBe("a\nb\nc");
+  it("a lone CR is refused, CRLF is not", () => {
+    expect(bad("a\rb").code).toBe("invisibleChars");
+    expect(bad("one\r\ntwo\rthree")).toEqual({ code: "invisibleChars", line: 2 });
+    expect(bad("x\r").code).toBe("invisibleChars");
+    expect(bad(fm("name: a\rb")).code).toBe("invisibleChars");
+    expect(ok("a.md", "a\r\nb\r\n").instruction).toBe("a\nb");
+  });
+  it("markInvisible marks a lone CR only", () => {
+    expect(markInvisible("a\rb\r\nc\r")).toBe("a⟨U+000D⟩b\r\nc⟨U+000D⟩");
   });
   it("name and description refuse marked characters", () => {
     expect(bad(fm("name: Fix CI\u200B"))).toEqual({ code: "invisibleChars", line: 2, key: "name" });
@@ -230,8 +237,9 @@ describe("fix round 1", () => {
   it("a default name is cut to 60 code points", () => {
     const name = ok("a".repeat(64) + ".md", "x").name;
     expect([...name]).toHaveLength(60);
-    const astral = ok("\u{1F600}".repeat(0) + "b".repeat(63) + ".md", "x").name;
-    expect([...astral]).toHaveLength(60);
+    const astral = ok("\u{1F600}".repeat(63) + ".md", "x").name;
+    expect(astral).toBe("\u{1F600}".repeat(60));
+    expect(astral.length).toBe(120); // no lone surrogate left by the cut
   });
   it("counts limits in code points", () => {
     expect(ok("a.md", fm("name: " + "\u{1F600}".repeat(31))).name).toBe("\u{1F600}".repeat(31));

@@ -37,9 +37,10 @@ const DESCRIPTION_MAX = 200;
  * Characters that make the text shown differ from the text read, or that no
  * reader can see: the file is refused. Bidi embeddings, overrides and isolates;
  * U+061C; the Unicode tag block (the "ASCII smuggling" carrier); C0 controls
- * except tab, newline and carriage return; DEL and C1 controls.
+ * except tab, newline and carriage return; DEL and C1 controls; a carriage return not followed by a line feed
+ * (the trust dialog shows the raw text, so parser and dialog must split lines alike).
  */
-const REFUSED = /[\u202A-\u202E\u2066-\u2069\u061C\u{E0000}-\u{E007F}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u;
+const REFUSED = /[\u202A-\u202E\u2066-\u2069\u061C\u{E0000}-\u{E007F}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]|\r(?!\n)/u;
 /**
  * Invisible but harmless in a body: shown as ⟨U+XXXX⟩ in the trust dialog, not
  * refused. Every default-ignorable code point (zero-width, Hangul fillers,
@@ -131,9 +132,9 @@ export function parseActionFile(
   text: string,
 ): { ok: true; action: ParsedAction } | { ok: false; error: ActionFileError } {
   const m = REFUSED.exec(text);
-  if (m) return fail("invisibleChars", text.slice(0, m.index).split(/\r\n?|\n/).length);
+  if (m) return fail("invisibleChars", text.slice(0, m.index).split(/\r\n|\n/).length);
 
-  const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n?/g, "\n").split("\n");
+  const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n/g, "\n").split("\n");
 
   const found: Partial<Record<Key, string>> = {};
   let bodyStart = 0;
