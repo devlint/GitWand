@@ -340,11 +340,12 @@ const BUDGETS = {
   //   2026-12-20 (v4 background runs, slice 4: Vibe and OpenCode) 5504 KB — the Vibe and OpenCode stream readers (vibe.ts, opencode.ts), runAgents, the form and view changes, and the new strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5504 KB, raised from 5483 as the maintainer authorised.
   //   2026-12-20 (v4 background runs, slice 4 final fix wave) 5506 KB — the agent tables in runChrome / RunView / RunLaunchForm, the Vibe error words (run.vibeError.*) in the 5 workspace dictionaries, the reader id scoping; all lazy, main JS unchanged at its budget (1027 KB). Measured 5506 KB, raised from 5504 as the maintainer authorised.
   //   2026-12-20 (v4 background runs, slice 4 fix wave, round 2) 5507 KB — the idle end in the OpenCode reader, the late-usage fill of an end in runState / useRuns; all lazy, main JS unchanged at its budget (1027 KB). Measured 5507 KB, raised from 5506 as the maintainer authorised.
+  //   2026-12-20 (v4 background runs, slice 5: Actions) 5590 KB — the Action file format, variables, catalog, trust and personal Actions (workspace/action*.ts, personalActions.ts), useActionLaunch, the picker, trust and edit dialogs, the contextual Fix CI / Address buttons, and the new strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5590 KB, raised from 5507 as the maintainer authorised (+83 KB, more than the +30 to 40 KB planned).
   //
-  // Kept at 5507. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5590. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_507,
+  total_max_kb: 5_590,
 };
 
 if (!safeStatDir(DIST)) {
