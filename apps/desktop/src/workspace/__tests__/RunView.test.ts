@@ -283,4 +283,68 @@ describe("RunView", () => {
     await mount(tab);
     for (const b of root().querySelectorAll("button")) expect(b.className).not.toMatch(/pill/);
   });
+
+  const feedAgent = (tab: TerminalTab, agent: "vibe" | "opencode", name: string) => {
+    const st = useRuns().stateOf("/repo", tab);
+    st.taskPath = "/repo";
+    st.cwd = "/repo";
+    const read = readerFor(agent);
+    readFileSync(join(__dirname, "..", "runReaders", "__fixtures__", agent, name + ".jsonl"), "utf8").split("\n").filter(Boolean)
+      .forEach((l, i) => applyItems(st, read(l, { first: i === 0, turn: st.turn })));
+    return st;
+  };
+
+  it("a Vibe run: icon, no-ask note, denied steps, no blocked line, per-turn notes", async () => {
+    const tab = makeTab({ status: "blocked", agentSeen: "vibe" });
+    feedAgent(tab, "vibe", "ask-denied");
+    await mount(tab);
+    expect(root().querySelector('.ws-runview__head path[fill="gold"]')).not.toBeNull();
+    expect(root().querySelector(".ws-runview__head")!.textContent).toContain("30 turns");
+    expect(root().textContent).toContain(tw("run.vibeNoAsk"));
+    expect(root().querySelectorAll(".ws-runview__denied")).toHaveLength(2);
+    expect(root().querySelector(".ws-runview__blocked")).toBeNull();
+    const idleTab = makeTab({ status: "yourTurn", agentSeen: "vibe" });
+    feedAgent(idleTab, "vibe", "ask-denied");
+    document.body.innerHTML = "";
+    app?.unmount();
+    await mount(idleTab);
+    expect(root().textContent).toContain(tw("run.followHintVibe"));
+    expect(btn(tw("run.send"))).toBeDefined();
+  });
+
+  it("an OpenCode run: no no-ask note, the blocked line, a file link, Send enabled at your turn", async () => {
+    const tab = makeTab({ status: "blocked", agentSeen: "opencode" });
+    const st = feedAgent(tab, "opencode", "write-run");
+    expect(st.agent).toBe("opencode");
+    const ev = await mount(tab);
+    expect(root().querySelector(".ws-runview__head")!.textContent).not.toContain("dollar");
+    expect(root().textContent).not.toContain(tw("run.vibeNoAsk"));
+    expect(root().textContent).not.toContain(tw("run.codexNoAsk"));
+    expect(root().querySelector(".ws-runview__blocked")).not.toBeNull();
+    root().querySelector<HTMLElement>("button.ws-runview__link")!.click();
+    expect(ev.files.length).toBeGreaterThan(0);
+    app?.unmount();
+    document.body.innerHTML = "";
+    const tab2 = makeTab({ status: "yourTurn", agentSeen: "opencode" });
+    feedAgent(tab2, "opencode", "write-run");
+    await mount(tab2);
+    draft().value = "go on";
+    draft().dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(btn(tw("run.send"))!.disabled).toBe(false);
+  });
+
+  it("the OpenCode notices read in their own words", async () => {
+    const tab = makeTab({ status: "yourTurn", agentSeen: "opencode" });
+    const st = useRuns().stateOf("/repo", tab);
+    applyItems(st, [
+      { op: "notice", code: "serverStart", text: "port busy" },
+      { op: "notice", code: "sessionGone", text: "" },
+      { op: "notice", code: "retry", text: "rate limited" },
+    ]);
+    await mount(tab);
+    expect(root().textContent).toContain("OpenCode's server did not start: port busy");
+    expect(root().textContent).toContain("OpenCode no longer has this session.");
+    expect(root().textContent).toContain("OpenCode is retrying: rate limited");
+  });
 });

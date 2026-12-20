@@ -72,4 +72,12 @@ describe("RunResumeStrip", () => {
     expect(b.classList.contains("ws-btn--secondary")).toBe(true);
     for (const x of document.querySelectorAll("button")) expect(x.className).not.toMatch(/pill/);
   });
+
+  it("an OpenCode record shows the OpenCode icon and Continue emits it", async () => {
+    const r = rec(1, { agent: "opencode" });
+    const ev = await mount([r]);
+    expect(document.querySelector('[data-run="r1"] path[d^="M16 6H8"]')).not.toBeNull();
+    document.querySelector<HTMLElement>('[data-run="r1"] [data-resume="continue"]')!.click();
+    expect(ev.continued).toEqual([r]);
+  });
 });

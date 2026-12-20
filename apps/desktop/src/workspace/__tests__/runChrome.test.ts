@@ -101,3 +101,25 @@ describe("limitText, deniedText, exitText, stepIcon", () => {
     expect(stepIcon(end())).toBe("end");
   });
 });
+
+describe("Vibe and OpenCode wording", () => {
+  it("limitText by agent", () => {
+    expect(limitText({ ...st, agent: "opencode" })).toBe("30 turns");
+    expect(limitText({ ...st, maxBudgetUsd: 2, agent: "vibe" })).toBe("30 turns · $2.00");
+  });
+  it("Vibe stop words and interrupted ends", () => {
+    const e = (subtype: string) => ({ ...end({ outcome: "error" }), subtype }) as End;
+    expect(endSentence(e("deadline"), st)).toBe("Stopped: the time limit");
+    expect(endSentence(e("refusal"), st)).toBe("Stopped: the model refused");
+    expect(endSentence(e("aborted"), st)).toBe("Ended with an error: aborted");
+    expect(endSentence(e("interrupted"), st)).toBe(endSentence(e("interrupted:user"), st));
+    expect(endSentence(e("interrupted:inactivity"), st)).not.toContain("interrupted");
+  });
+  it("OpenCode usage: tokens, plus the estimated dollars only above zero", () => {
+    expect(usageText(end({ costUsd: 0 }), null, null, "opencode")).toBe("154k tokens");
+    expect(usageText(end({ costUsd: null }), null, null, "opencode")).toBe("154k tokens");
+    expect(usageText(end({ costUsd: 0.0123 }), null, null, "opencode")).toBe("154k tokens · $0.01, estimated by OpenCode");
+    expect(usageText(end({ costUsd: 0.34 }), "none", null, "claude")).toBe("154k tokens");
+    expect(usageText(end({ costUsd: 0.34 }), null, null, "vibe")).toBe("154k tokens");
+  });
+});

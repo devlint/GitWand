@@ -12,6 +12,7 @@ import { defaultTabTitle, type TerminalTab } from "../composables/useTerminalSes
 import { tw } from "../utils/workspaceStrings";
 import { deniedText, durationText, endSentence, exitText, limitText, stepIcon, usageText, type StepIcon } from "./runChrome";
 import type { RunRecord } from "./runRecords";
+import { agentCaps } from "./runAgents";
 import { exitOutcome, type NoticeCode, type RunStep } from "./runState";
 import { useRuns } from "./useRuns";
 
@@ -34,6 +35,8 @@ const record = computed<RunRecord | null>(() => {
   return runs.records.recordForSession(props.tab.sessionId);
 });
 const endedOutcome = computed(() => record.value?.outcome ?? exitOutcome(state.value, props.tab.exitCode));
+const caps = computed(() => agentCaps(state.value.agent));
+const noAskNote = computed(() => (state.value.agent === "vibe" ? tw("run.vibeNoAsk") : tw("run.codexNoAsk")));
 const levelChip = computed(() => {
   const w = state.value.level === "write";
   if (state.value.agent === "codex") return w ? tw("run.sandboxWrite") : tw("run.sandboxRead");
@@ -155,10 +158,13 @@ function noticeText(code: NoticeCode, text: string): string {
     case "unbudgetedApiKey":
       return tw("run.noticeUnbudgetedApiKey");
     case "agentError":
-    case "serverStart": // worded by their own keys in Task 16
-    case "sessionGone":
-    case "retry":
       return tw("run.noticeAgentError", text);
+    case "serverStart":
+      return tw("run.noticeServerStart", text);
+    case "sessionGone":
+      return tw("run.noticeSessionGone");
+    case "retry":
+      return tw("run.noticeRetry", text);
     default:
       return tw(NOTICE_KEY[code]);
   }
@@ -239,8 +245,8 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
           <div class="ws-runview__end-body">
             <strong>{{ endSentence(step, state) }}</strong>
             <span v-if="step.durationMs !== null" class="ws-runview__muted"> · {{ durationText(step.durationMs) }}</span>
-            <p v-if="usageText(step, state.apiKeySource, state.rateLimit)" class="ws-runview__muted ws-runview__usage">
-              {{ usageText(step, state.apiKeySource, state.rateLimit) }}
+            <p v-if="usageText(step, state.apiKeySource, state.rateLimit, state.agent)" class="ws-runview__muted ws-runview__usage">
+              {{ usageText(step, state.apiKeySource, state.rateLimit, state.agent) }}
             </p>
             <p v-if="step.denials > 0" class="ws-runview__muted ws-runview__usage">{{ deniedText(step.denials) }}</p>
           </div>
@@ -262,8 +268,8 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
     </div>
     <button v-if="!pinned" type="button" class="ws-runview__jump" @click="jump">{{ tw("run.jumpLatest") }}</button>
 
-    <p v-if="state.agent === 'codex'" class="ws-runview__muted ws-runview__note ws-runview__codex-no-ask">{{ tw("run.codexNoAsk") }}</p>
-    <p v-if="blocked" class="ws-runview__blocked" role="status">{{ tw("run.blockedLine") }}</p>
+    <p v-if="!caps.canAsk" class="ws-runview__muted ws-runview__note ws-runview__codex-no-ask">{{ noAskNote }}</p>
+    <p v-if="blocked && caps.canAsk" class="ws-runview__blocked" role="status">{{ tw("run.blockedLine") }}</p>
 
     <footer class="ws-runview__foot">
       <template v-if="tab.alive">
@@ -282,8 +288,8 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
             {{ tw("run.send") }}
           </button>
         </div>
-        <p v-if="!idle && !blocked" class="ws-runview__muted ws-runview__note">{{ state.agent === "codex" ? tw("run.workingLineCodex") : tw("run.workingLine") }}</p>
-        <p v-else-if="state.agent === 'codex'" class="ws-runview__muted ws-runview__note">{{ tw("run.followNoteCodex") }}</p>
+        <p v-if="!idle && !blocked" class="ws-runview__muted ws-runview__note">{{ caps.perTurn ? tw("run.workingLineCodex") : tw("run.workingLine") }}</p>
+        <p v-else-if="caps.perTurn" class="ws-runview__muted ws-runview__note">{{ state.agent === "vibe" ? tw("run.followHintVibe") : tw("run.followNoteCodex") }}</p>
       </template>
       <div v-else class="ws-runview__ended">
         <span>{{ tw("run.endedLine", exitText(endedOutcome)) }}</span>

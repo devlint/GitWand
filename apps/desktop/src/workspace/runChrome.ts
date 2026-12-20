@@ -7,6 +7,9 @@
 import { tw, twCount } from "../utils/workspaceStrings";
 import type { RunOutcome } from "./runReaders/types";
 import type { RunState, RunStep } from "./runState";
+import { agentCaps } from "./runAgents";
+
+const VIBE_STOPS = ["token_limit", "deadline", "terminated", "length", "refusal"] as const;
 
 type End = Extract<RunStep, { kind: "end" }>;
 
@@ -60,14 +63,21 @@ export function endSentence(end: End, state: Pick<RunState, "maxTurns" | "maxBud
     case "error":
       // A Codex turn whose process ended with no result (the synthetic end of `turnExit`).
       if (end.subtype === "turn-exit") return tw("run.endTurnExit");
+      // An OpenCode interrupted end ("interrupted" or "interrupted:<reason>") reads as a stop.
+      if (end.subtype === "interrupted" || end.subtype.startsWith("interrupted:")) return tw("run.exitStopped");
+      if ((VIBE_STOPS as readonly string[]).includes(end.subtype)) {
+        return tw("run.endVibeLimit", tw(`run.vibeStop.${end.subtype}` as never));
+      }
       return tw("run.endError", end.subtype || "error");
   }
 }
 
 /** The head's limits chip: "30 turns · no dollar limit" / "30 turns · $2.00" / Codex: "30 steps". */
 export function limitText(state: Pick<RunState, "maxTurns" | "maxBudgetUsd"> & { agent?: RunState["agent"] }): string {
-  if (state.agent === "codex") return twCount(state.maxTurns, "run.stepsOne", "run.stepsOther");
+  const caps = agentCaps(state.agent ?? "claude");
+  if (caps.limitWord === "steps") return twCount(state.maxTurns, "run.stepsOne", "run.stepsOther");
   const turns = twCount(state.maxTurns, "run.turnsOne", "run.turnsOther");
+  if (!caps.dollar) return turns;
   return turns + " · " + (state.maxBudgetUsd === null ? tw("run.limitNoDollar") : dollars(state.maxBudgetUsd));
 }
 
@@ -97,7 +107,15 @@ export function usageText(
   end: Pick<End, "tokens" | "costUsd">,
   apiKeySource: string | null,
   rateLimit: { window: string | null; utilization: number | null } | null,
+  agent?: RunState["agent"],
 ): string | null {
+  if (agent === "opencode") {
+    if (!end.tokens) return null;
+    const t = end.tokens;
+    const parts = [tw("run.usageTokens", compactTokens(t.input + t.output + t.cacheRead + t.cacheWrite))];
+    if (end.costUsd !== null && end.costUsd > 0) parts.push(tw("run.usageEstimatedOpencode", dollars(end.costUsd)));
+    return parts.join(" · ");
+  }
   if (apiKeySource !== null && apiKeySource !== "none") {
     return end.costUsd === null ? null : dollars(end.costUsd);
   }
