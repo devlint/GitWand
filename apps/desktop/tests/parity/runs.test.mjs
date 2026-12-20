@@ -1738,6 +1738,19 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
     await until(() => r.exits.length, "exit");
   }, 15_000);
 
+  it("a status read that overtakes a follow-up's prompt leaves that turn busy, no idle line", async () => {
+    const r = run({ holdPromptForStatus: 2, turns: [[evt("session.execution.started"), evt("session.execution.succeeded")]] }, { followUpWaitMs: 300 });
+    await until(() => r.lines().some((l) => l.type === "session.execution.succeeded"), "the first turn");
+    const follow = r.p.send("next");
+    await until(() => r.requests().some((q) => q.path === "/api/session/active"), "the status");
+    await follow;
+    await new Promise((x) => setTimeout(x, 200));
+    await expect(r.p.send("third")).rejects.toThrow("The run is still working on its turn.");
+    expect(r.lines().some((l) => l.type === "gitwand/idle")).toBe(false);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  }, 15_000);
+
   it("stop while the prompt is being sent: no error line, one exit", async () => {
     const r = run({ promptUntilInterrupt: true, promptStatus: 500, interruptDelayMs: 600 });
     await until(() => r.requests().some((q) => q.path.endsWith("/prompt")), "the prompt");

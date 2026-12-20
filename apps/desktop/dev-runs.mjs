@@ -1165,6 +1165,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
   let dropping = false;
   let turn = 0; // prompts sent: tells a turn's limit watch from the next turn's
   let epoch = 0; // moves whenever a turn is taken or let go: a status read acts only if it did not move
+  let prompting = false; // a prompt is out and not answered yet: a status read's "idle" may predate it
   let limit = new StepLimit(maxTurns);
   let session = null;
   let client = null;
@@ -1259,15 +1260,18 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
       return;
     }
     emit(userEchoLine(text));
+    prompting = true;
     let refusal;
     try {
       const r = await loopbackRequest(client, "POST", `/api/session/${session}/prompt`, { text });
       // OpenCode has the prompt now: a status read sent before this answer may not show it.
       epoch++;
+      prompting = false;
       if (r.status >= 200 && r.status <= 299) return;
       refusal = serverMessage(r.text) ?? `OpenCode refused the instruction (HTTP ${r.status}).`;
     } catch (e) {
       epoch++;
+      prompting = false;
       refusal = e.message;
     }
     if (!stopped) emit(errorLine("prompt", refusal));
@@ -1318,8 +1322,8 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
     }
     if (running === true) return;
     if (running === false) {
-      // no turn was on, or another one started since the request
-      if (!busyBefore || !busy || epoch !== epochBefore) return;
+      // no turn was on, a prompt is still out, or a turn started since the request
+      if (!busyBefore || !busy || prompting || epoch !== epochBefore) return;
       // A turn stopped at its limit already ended for the reader (its marker).
       const limitEnded = dropping;
       dropping = false;

@@ -570,6 +570,9 @@ struct OcRun {
     /// Moves whenever a turn is taken or let go (`send_prompt`, `release`): a
     /// status read after a reconnect acts only if it did not move meanwhile.
     epoch: AtomicU64,
+    /// A prompt is out and OpenCode has not answered it yet: until it does,
+    /// its "idle" in a status read may predate the prompt, so `resync` acts not.
+    prompting: AtomicBool,
     /// Stopped or ended: no reconnect, no new card.
     closed: AtomicBool,
     /// Stopped from GitWand (Stop, close, sweep, quit): a failure after it
@@ -637,6 +640,7 @@ fn new_run(id: u64, cwd: PathBuf, max_turns: u32, opts: &OcOptions) -> OcRun {
         dropping: AtomicBool::new(false),
         turn: AtomicU64::new(0),
         epoch: AtomicU64::new(0),
+        prompting: AtomicBool::new(false),
         closed: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
         events_ended: AtomicBool::new(false),
@@ -846,13 +850,16 @@ fn send_prompt(run: &OcRun, text: &str) {
         return;
     }
     terminal::deliver_line(run.id, user_echo_line(text));
+    run.prompting.store(true, Ordering::SeqCst);
     let sent = client.request(
         "POST",
         &format!("/api/session/{session}/prompt"),
         Some(&json!({ "text": text })),
     );
     // OpenCode has the prompt now: a status read sent before this answer may not show it.
+    // The epoch moves before the flag drops, so a resync that misses one sees the other.
     run.epoch.fetch_add(1, Ordering::SeqCst);
+    run.prompting.store(false, Ordering::SeqCst);
     let refusal = match sent {
         Ok((200..=299, _)) => return,
         Ok((status, body)) => server_message(&body)
@@ -931,7 +938,7 @@ fn stream_events(run: Arc<OcRun>, open_tx: mpsc::Sender<()>) {
 /// running sessions says whether the turn is still on. Idle writes
 /// `gitwand/idle` (the reader ends the turn on it; not after a limit's marker,
 /// which already did) and clears `busy` and a limit's drop, unless a turn was
-/// taken or let go while the request was out; a list that cannot be read ends
+/// taken or let go while the request was out, or a prompt is still unanswered; a list that cannot be read ends
 /// the run rather than leave it waiting for an end that will never come.
 fn resync(run: &OcRun, client: &Loopback) {
     let Some(session) = run.session.get() else {
@@ -954,9 +961,11 @@ fn resync(run: &OcRun, client: &Loopback) {
             let _order = lock(&run.events);
             if !busy_before
                 || !run.busy.load(Ordering::SeqCst)
+                || run.prompting.load(Ordering::SeqCst)
                 || run.epoch.load(Ordering::SeqCst) != epoch_before
             {
-                return; // no turn was on, or another one started since the request
+                // no turn was on, a prompt is still out, or a turn started since the request
+                return;
             }
             // A turn stopped at its limit already ended for the reader (its marker).
             let limit_ended = run.dropping.swap(false, Ordering::SeqCst);
@@ -2771,6 +2780,59 @@ mod driver_tests {
         send_follow_up(id, "next").unwrap();
         wait_until("the second prompt", || prompt_count(&server) == 2);
         std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            send_follow_up(id, "third").unwrap_err(),
+            "The run is still working on its turn."
+        );
+        stop(id);
+        let lines = rest_until_exit(&rx);
+        assert!(
+            !lines.iter().any(|l| l.contains("gitwand/idle")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn opencode_reconnect_status_leaves_a_prompt_in_flight() {
+        // The follow-up's prompt is out but not answered yet; the status request goes out
+        // after it and OpenCode answers "idle" before it registers the prompt: that turn
+        // stays busy, no idle line.
+        let r = repo("oc-resync-inflight");
+        let prompts = Arc::new(AtomicUsize::new(0));
+        let answered = Arc::new(AtomicBool::new(false));
+        let (seen, done) = (Arc::clone(&prompts), Arc::clone(&answered));
+        let server = FakeServer::start(files(&r).pw, move |req, _| {
+            if req.path.ends_with("/prompt") {
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    return Some((200, json!({"data":{}}).to_string(), turn_end()));
+                }
+                // held until the status was answered, and the run had time to act on it
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !done.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+                return Some((200, json!({"data":{}}).to_string(), vec![]));
+            }
+            if req.path == "/api/session/active" {
+                done.store(true, Ordering::SeqCst);
+                return Some((200, json!({"data":{}}).to_string(), vec![]));
+            }
+            None
+        });
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let mut o = opts(None);
+        o.follow_up_wait = Duration::from_millis(300);
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, o).unwrap();
+        lines_until(&rx, "session.execution.succeeded");
+        let follow = std::thread::spawn(move || send_follow_up(id, "next"));
+        wait_until("the second prompt", || prompt_count(&server) == 2);
+        server.close_streams();
+        server.wait_req("the status", |q| q.path == "/api/session/active");
+        follow.join().unwrap().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
         assert_eq!(
             send_follow_up(id, "third").unwrap_err(),
             "The run is still working on its turn."

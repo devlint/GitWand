@@ -36,6 +36,8 @@
  *    (events sent before the create call answers), `promptStatus` (with
  *    `{"message": "refused"}`), `activeStatus` (the status route answers it, `{}`),
  *    `staleIdleAfterPrompts` (the status route waits for that many prompts, then answers idle),
+ *    `holdPromptForStatus: n` (prompt n ends the event streams and is answered only 300 ms after
+ *    a status request was answered: a status read that overtakes the prompt),
  *    `ignoreInterrupt` (an interrupt is answered and changes nothing),
  *    `interruptStatus` (an interrupt answers it and changes nothing),
  *    `interruptDelayMs` (an interrupt is answered that much later),
@@ -109,6 +111,7 @@ let earlyReplies = 0; // replies that came before the turn waited for one
 let current = SID; // the session of the last prompt
 let playing = false; // a turn is being played
 let interruptSeen = false; // an interrupt request came in
+let statusAnswered = false; // a status request was answered
 
 const send = (event) => {
   const frame = `data: ${JSON.stringify(event).replaceAll('"$SID"', JSON.stringify(current))}\n\n`;
@@ -210,6 +213,7 @@ const server = createServer((req, res) => {
       return;
     }
     if (req.method === "GET" && path === "/api/session/active") {
+      statusAnswered = true;
       if (script.activeStatus) return json(script.activeStatus, {});
       if (script.staleIdleAfterPrompts) {
         // answers "idle" only once that many prompts came: a stale answer for the turn they started
@@ -230,6 +234,12 @@ const server = createServer((req, res) => {
         return answer();
       }
       if (m[2] === "prompt" && script.promptStatus) return json(script.promptStatus, { message: "refused" });
+      if (m[2] === "prompt" && script.holdPromptForStatus === prompts + 1) {
+        prompts++;
+        closeStreams();
+        const answer = () => (statusAnswered ? setTimeout(() => json(204), 300) : setTimeout(answer, 5));
+        return answer();
+      }
       if (m[2] === "interrupt" && script.interruptStatus) return json(script.interruptStatus, { message: "no" });
       if (m[2] === "interrupt" && script.interruptDelayMs) return void setTimeout(() => json(204), script.interruptDelayMs);
       json(204);
