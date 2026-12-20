@@ -376,12 +376,17 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, m
     // The whole prompt, then EOF.
     c.stdin.end(text);
 
+    // Once the limit marker is out, the turn is over: what the killed process still prints (the
+    // end of the step it was in) is read and dropped, or it would read as work after the end.
+    let stopped = false;
     const out = lineSplitter(RUN_LINE_CAP, (line, n) => {
+      if (stopped) return;
       const data = n > RUN_LINE_CAP ? truncatedMarker(n) : line + "\n";
       const action = watch.line(data.replace(/\n$/, ""));
       emit(data);
       if (thread === null && watch.threadId() !== null) thread = watch.threadId();
       if (action) {
+        stopped = true;
         emit(action.marker);
         killTurn(c);
       }

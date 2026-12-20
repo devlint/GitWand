@@ -1409,7 +1409,14 @@ fn start_turn_io(
     std::thread::spawn(move || {
         let mut reader = std::io::BufReader::new(stdout);
         let mut reported_thread = false;
+        // Once the limit marker is out the turn is over: what the killed process
+        // still prints (the end of the step it was in) is read, so the pipe never
+        // blocks, and dropped, or it would read as work after the end.
+        let mut stopped = false;
         while let Ok(Some((bytes, total))) = read_capped_line(&mut reader, RUN_LINE_CAP) {
+            if stopped {
+                continue;
+            }
             let mut data = if total > RUN_LINE_CAP {
                 truncated_marker(total)
             } else {
@@ -1435,6 +1442,7 @@ fn start_turn_io(
                 }
             }
             if let WatchAction::StopTurn { marker } = action {
+                stopped = true;
                 deliver_chunk(&record, marker);
                 kill_turn(id, &kill);
             }
@@ -3905,6 +3913,26 @@ mod per_turn_tests {
         assert!(alive(id));
         start_next_turn(id, "e\n".into(), "x".into()).unwrap();
         until(&rx, "turn.started");
+        stop(id);
+    }
+
+    #[test]
+    fn nothing_of_the_turn_is_sent_after_the_limit_marker() {
+        let dir = scratch_dir("pt-limit-after");
+        let script = format!("echo '{}'; echo STOP; echo AFTER", thread_line());
+        let (id, rx) = start(&dir, &script, None, "STOP", quick_turn);
+        let chunks = until(&rx, "gitwand/turn-exit");
+        let at = chunks
+            .iter()
+            .position(|c| c.contains("gitwand/limit"))
+            .expect("the marker");
+        assert!(
+            chunks[at + 1..]
+                .iter()
+                .all(|c| c.contains("gitwand/turn-exit")),
+            "{chunks:?}"
+        );
+        assert!(!chunks.iter().any(|c| c.contains("AFTER")), "{chunks:?}");
         stop(id);
     }
 

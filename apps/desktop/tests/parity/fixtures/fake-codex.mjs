@@ -10,7 +10,8 @@
  *    reads the prompt on stdin to EOF, then prints a turn: thread.started
  *    (a fixed id; none on `exec resume`, which has it already),
  *    turn.started, an agent_message echoing the prompt, a command_execution
- *    pair and turn.completed. `FAKE_CODEX_SLOW=1` waits 1 s before the end.
+ *    pair (two when the prompt says "two steps") and turn.completed.
+ *    `FAKE_CODEX_SLOW=1` waits 1 s before the end.
  */
 import { appendFileSync } from "node:fs";
 
@@ -39,6 +40,11 @@ process.stdin.on("end", async () => {
   out({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: `echo: ${prompt}`, phase: "final_answer" } });
   out({ type: "item.started", item: { id: "item_1", type: "command_execution", command: "/bin/sh -lc 'ls'", aggregated_output: "", exit_code: null, status: "in_progress" } });
   out({ type: "item.completed", item: { id: "item_1", type: "command_execution", command: "/bin/sh -lc 'ls'", aggregated_output: "a.txt\n", exit_code: 0, status: "completed" } });
+  // A prompt that asks for two steps gets a second command, for the step limit.
+  if (prompt.includes("two steps")) {
+    out({ type: "item.started", item: { id: "item_2", type: "command_execution", command: "/bin/sh -lc 'pwd'", aggregated_output: "", exit_code: null, status: "in_progress" } });
+    out({ type: "item.completed", item: { id: "item_2", type: "command_execution", command: "/bin/sh -lc 'pwd'", aggregated_output: "/x\n", exit_code: 0, status: "completed" } });
+  }
   if (process.env.FAKE_CODEX_SLOW) await new Promise((r) => setTimeout(r, 1000));
   out({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 4, cache_write_input_tokens: 0, output_tokens: 2, reasoning_output_tokens: 0 } });
 });

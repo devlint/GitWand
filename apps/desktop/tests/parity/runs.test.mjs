@@ -430,4 +430,19 @@ describe.skipIf(!posix)("runs: dev-server Codex routes", () => {
     expect(a.events.filter((e) => e.eof)).toEqual([{ eof: true, code: null }]);
     expect((await list()).find((s) => s.id === id)).toBeUndefined();
   });
+
+  it("a turn stopped at the step limit sends nothing of the turn after the limit marker", async () => {
+    const res = await start(task, { prompt: "two steps", maxTurns: 1 });
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    await until(() => lines(a.events).some((l) => l.type === "gitwand/turn-exit"), "the turn end");
+    const types = lines(a.events).map((l) => l.type);
+    const at = types.indexOf("gitwand/limit");
+    expect(at).toBeGreaterThan(0);
+    // The second step's start triggers the limit; its end and turn.completed are dropped.
+    expect(types[at - 1]).toBe("item.started");
+    expect(types.slice(at + 1)).toEqual(["gitwand/turn-exit"]);
+    expect((await post("/api/run-stop", { id })).status).toBe(200);
+  });
 });
