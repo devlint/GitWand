@@ -81,6 +81,12 @@ describe("opencode reader", () => {
     expect(user("first")).toMatch(/^u1:/);
   });
 
+  it("gitwand/idle (the session found idle after a reconnect) ends the turn", () => {
+    expect(one({ type: "gitwand/idle" })).toEqual([
+      { op: "end", outcome: "done", subtype: "gitwand/idle", text: "", turns: null, durationMs: null, costUsd: null, denials: 0, tokens: null },
+    ]);
+  });
+
   it("limit: limit-turns", () => {
     expect(of(readAll("limit"), "message").map((m) => m.id)).toContain("msg_Fixture0000000000000001:0");
     expect(of(readAll("limit"), "end")).toEqual([

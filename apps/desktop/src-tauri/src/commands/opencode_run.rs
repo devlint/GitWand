@@ -520,6 +520,9 @@ pub(crate) const LIMIT_NOT_STOPPED: &str =
     "OpenCode did not stop the turn at the step limit, so GitWand ended the run.";
 /// The event stream came back but the turn's state could not be read.
 pub(crate) const STATUS_LOST: &str = "GitWand lost track of OpenCode's turn when its event stream reconnected, so the run was ended.";
+/// A permission request of another session that GitWand cannot answer (its id cannot be put in a
+/// path): the request would wait, and the run's turn with it, so the run ends.
+pub(crate) const FOREIGN_UNANSWERED: &str = "OpenCode sent a permission request from another session that GitWand cannot answer, so the run was ended.";
 
 const STOP_INTERRUPT_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long a turn stopped at its step limit has, after its interrupt was
@@ -564,6 +567,9 @@ struct OcRun {
     dropping: AtomicBool,
     /// Counts the prompts sent: tells a turn's limit watch from the next turn's.
     turn: AtomicU64,
+    /// Moves whenever a turn is taken or let go (`send_prompt`, `release`): a
+    /// status read after a reconnect acts only if it did not move meanwhile.
+    epoch: AtomicU64,
     /// Stopped or ended: no reconnect, no new card.
     closed: AtomicBool,
     /// Stopped from GitWand (Stop, close, sweep, quit): a failure after it
@@ -630,6 +636,7 @@ fn new_run(id: u64, cwd: PathBuf, max_turns: u32, opts: &OcOptions) -> OcRun {
         busy: AtomicBool::new(true),
         dropping: AtomicBool::new(false),
         turn: AtomicU64::new(0),
+        epoch: AtomicU64::new(0),
         closed: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
         events_ended: AtomicBool::new(false),
@@ -828,13 +835,14 @@ fn open_session(run: &OcRun, first: &FirstTurn) -> Result<String, (&'static str,
 fn send_prompt(run: &OcRun, text: &str) {
     run.dropping.store(false, Ordering::SeqCst);
     run.turn.fetch_add(1, Ordering::SeqCst);
+    run.epoch.fetch_add(1, Ordering::SeqCst);
     *lock(&run.limit) = StepLimit::new(run.max_turns);
     let (Some(client), Some(session)) = (run.client.get(), run.session.get()) else {
-        run.busy.store(false, Ordering::SeqCst);
+        release(run);
         return;
     };
     if run.closed.load(Ordering::SeqCst) {
-        run.busy.store(false, Ordering::SeqCst);
+        release(run);
         return;
     }
     terminal::deliver_line(run.id, user_echo_line(text));
@@ -843,6 +851,8 @@ fn send_prompt(run: &OcRun, text: &str) {
         &format!("/api/session/{session}/prompt"),
         Some(&json!({ "text": text })),
     );
+    // OpenCode has the prompt now: a status read sent before this answer may not show it.
+    run.epoch.fetch_add(1, Ordering::SeqCst);
     let refusal = match sent {
         Ok((200..=299, _)) => return,
         Ok((status, body)) => server_message(&body)
@@ -852,8 +862,18 @@ fn send_prompt(run: &OcRun, text: &str) {
     if !run.stopped.load(Ordering::SeqCst) {
         terminal::deliver_line(run.id, error_line("prompt", &refusal));
     }
+    release(run);
+}
+
+/// The turn is over: a follow-up may take the run.
+fn release(run: &OcRun) {
+    run.epoch.fetch_add(1, Ordering::SeqCst);
     run.busy.store(false, Ordering::SeqCst);
 }
+
+/// What `resync` writes when OpenCode lists the session as idle: the reader
+/// ends the turn on it (its end went with the old stream).
+const IDLE_LINE: &str = "{\"type\":\"gitwand/idle\"}\n";
 
 /// Reads `/api/event` until the server goes: one reconnect after 500 ms,
 /// then the driver ends. `open_tx` is told once the first stream is up; if
@@ -908,13 +928,18 @@ fn stream_events(run: Arc<OcRun>, open_tx: mpsc::Sender<()>) {
 
 /// After a reconnect (the new stream is open, so no later event is missed):
 /// the turn's end may have gone with the old stream, so OpenCode's list of
-/// running sessions says whether the turn is still on. Idle clears `busy`
-/// (and a limit's drop); a list that cannot be read ends the run rather than
-/// leave it waiting for an end that will never come.
+/// running sessions says whether the turn is still on. Idle writes
+/// `gitwand/idle` (the reader ends the turn on it; not after a limit's marker,
+/// which already did) and clears `busy` and a limit's drop, unless a turn was
+/// taken or let go while the request was out; a list that cannot be read ends
+/// the run rather than leave it waiting for an end that will never come.
 fn resync(run: &OcRun, client: &Loopback) {
     let Some(session) = run.session.get() else {
         return; // still starting: nothing was sent yet
     };
+    // Read before the request: an answer about a turn taken or let go since is not used.
+    let busy_before = run.busy.load(Ordering::SeqCst);
+    let epoch_before = run.epoch.load(Ordering::SeqCst);
     let running = match client.request("GET", "/api/session/active", None) {
         Ok((200..=299, body)) => serde_json::from_str::<Value>(&body).ok().and_then(|v| {
             v.get("data")
@@ -927,8 +952,18 @@ fn resync(run: &OcRun, client: &Loopback) {
         Some(true) => {}
         Some(false) => {
             let _order = lock(&run.events);
-            run.dropping.store(false, Ordering::SeqCst);
-            run.busy.store(false, Ordering::SeqCst);
+            if !busy_before
+                || !run.busy.load(Ordering::SeqCst)
+                || run.epoch.load(Ordering::SeqCst) != epoch_before
+            {
+                return; // no turn was on, or another one started since the request
+            }
+            // A turn stopped at its limit already ended for the reader (its marker).
+            let limit_ended = run.dropping.swap(false, Ordering::SeqCst);
+            if !limit_ended && !run.closed.load(Ordering::SeqCst) {
+                terminal::deliver_line(run.id, IDLE_LINE.to_string());
+            }
+            release(run);
         }
         None => {
             if !run.closed.load(Ordering::SeqCst) {
@@ -948,7 +983,7 @@ fn handle_event(run: &Arc<OcRun>, data: &str) {
             if run.dropping.load(Ordering::SeqCst) {
                 if end {
                     run.dropping.store(false, Ordering::SeqCst);
-                    run.busy.store(false, Ordering::SeqCst);
+                    release(run);
                 } else if is_usage(data) {
                     // the turn's cost still reaches the end block
                     terminal::deliver_line(run.id, line);
@@ -957,7 +992,7 @@ fn handle_event(run: &Arc<OcRun>, data: &str) {
             }
             terminal::deliver_line(run.id, line);
             if end {
-                run.busy.store(false, Ordering::SeqCst);
+                release(run);
             }
         }
         OcEvent::StepStarted => {
@@ -990,8 +1025,9 @@ fn handle_event(run: &Arc<OcRun>, data: &str) {
 }
 
 /// A request of another session of the run's server: `reject` at once, and
-/// the run says so. An id that cannot be put in a path gets no call (the
-/// notice says why it waits).
+/// the run says so. An id that cannot be put in a path gets no call: its
+/// denied line says why, and the run ends (the request, and the run's turn
+/// behind it, would otherwise wait for ever).
 fn answer_foreign(run: &OcRun, session: &str, ask: &PermissionAsk) {
     let quiet = run.closed.load(Ordering::SeqCst) || run.dropping.load(Ordering::SeqCst);
     let addressable =
@@ -1012,6 +1048,10 @@ fn answer_foreign(run: &OcRun, session: &str, ask: &PermissionAsk) {
             BAD_REQUEST_ID
         };
         terminal::deliver_line(run.id, denied_line(ask, reason));
+    }
+    if !addressable && !run.closed.load(Ordering::SeqCst) {
+        // No reply can be sent: the request would wait, and the run's turn with it.
+        fail(run, "permission", FOREIGN_UNANSWERED);
     }
 }
 
@@ -1744,7 +1784,7 @@ mod driver_tests {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -2345,11 +2385,7 @@ mod driver_tests {
             json!({"sessionID":child,"id":"per_Child0001","action":"edit","resources":["/x/a"],
                    "source":{"type":"tool","messageID":"msg_c","id":"call_c"}}),
         );
-        let bad = event(
-            "permission.asked",
-            json!({"sessionID":"ses_../x","id":"per_Child0002","action":"edit"}),
-        );
-        let server = server_with(&r, vec![foreign, bad]);
+        let server = server_with(&r, vec![foreign]);
         let bin = fake_opencode(&r, server.port, true);
         let (sink, rx) = collecting();
         let id =
@@ -2360,22 +2396,49 @@ mod driver_tests {
             serde_json::from_str::<Value>(&q.body).unwrap(),
             json!({"decision":"reject","message":FOREIGN_SESSION})
         );
-        let mut denied = Vec::new();
-        for _ in 0..2 {
-            let lines = lines_until(&rx, "gitwand/denied");
-            denied.push(serde_json::from_str::<Value>(lines.last().unwrap().trim_end()).unwrap());
-        }
-        assert!(denied.contains(&json!({"type":"gitwand/denied","toolId":"msg_c:call_c","tool":"edit","reason":FOREIGN_SESSION})), "{denied:?}");
-        assert!(
-            denied.iter().any(|d| d["reason"] == BAD_REQUEST_ID),
-            "{denied:?}"
+        let lines = lines_until(&rx, "gitwand/denied");
+        let denied: Value = serde_json::from_str(lines.last().unwrap().trim_end()).unwrap();
+        assert_eq!(
+            denied,
+            json!({"type":"gitwand/denied","toolId":"msg_c:call_c","tool":"edit","reason":FOREIGN_SESSION})
         );
         std::thread::sleep(Duration::from_millis(200));
-        // no card, and never a path built from the odd session id
-        assert!(events.lock().unwrap().is_empty());
-        assert!(!server.requests().iter().any(|q| q.path.contains("ses_..")));
+        assert!(events.lock().unwrap().is_empty()); // no card
         stop(id);
         rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_unanswerable_foreign_ask_ends_the_run() {
+        // No reply can be sent (no path is built from an odd id): the child would wait,
+        // and its parent turn with it, so the run ends, visibly.
+        let r = repo("oc-foreign-odd");
+        let (hub, events) = test_hub(true);
+        let bad = event(
+            "permission.asked",
+            json!({"sessionID":"ses_../x","id":"per_Child0002","action":"edit"}),
+        );
+        let server = server_with(&r, vec![bad]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        let lines = rest_until_exit(&rx);
+        let parsed: Vec<Value> = lines
+            .iter()
+            .filter_map(|l| serde_json::from_str(l.trim_end()).ok())
+            .collect();
+        assert!(parsed.contains(&json!({"type":"gitwand/denied","toolId":null,"tool":"edit","reason":BAD_REQUEST_ID})), "{lines:?}");
+        assert!(
+            parsed.contains(
+                &json!({"type":"gitwand/error","code":"permission","text":FOREIGN_UNANSWERED})
+            ),
+            "{lines:?}"
+        );
+        assert!(events.lock().unwrap().is_empty());
+        assert!(!server.requests().iter().any(|q| q.path.contains("ses_..")));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(exit_deliveries::of(id), 1);
     }
 
     #[test]
@@ -2620,6 +2683,9 @@ mod driver_tests {
         server.wait_req("the status", |q| {
             q.method == "GET" && q.path == "/api/session/active"
         });
+        // the view learns the turn is over: one idle line, read as the turn's end
+        let lines = lines_until(&rx, "gitwand/idle");
+        assert_eq!(lines.last().unwrap(), "{\"type\":\"gitwand/idle\"}\n");
         let t = Instant::now();
         wait_until("the follow-up", || send_follow_up(id, "next").is_ok());
         assert!(t.elapsed() < Duration::from_secs(2));
@@ -2670,6 +2736,51 @@ mod driver_tests {
         assert_eq!(v["text"], STATUS_LOST);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(exit_deliveries::of(id), 1);
+    }
+
+    #[test]
+    fn opencode_reconnect_status_leaves_a_turn_started_meanwhile() {
+        // The status request goes out while no turn runs; a follow-up starts one before
+        // the (now stale) "idle" answer comes back: that turn stays busy, no idle line.
+        let r = repo("oc-resync-race");
+        let prompts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&prompts);
+        let server = FakeServer::start(files(&r).pw, move |req, _| {
+            if req.path.ends_with("/prompt") {
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                let events = if n == 0 { turn_end() } else { vec![] };
+                return Some((200, json!({"data":{}}).to_string(), events));
+            }
+            if req.path == "/api/session/active" {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while seen.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                return Some((200, json!({"data":{}}).to_string(), vec![]));
+            }
+            None
+        });
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let mut o = opts(None);
+        o.follow_up_wait = Duration::from_millis(300);
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, o).unwrap();
+        lines_until(&rx, "session.execution.succeeded");
+        server.close_streams();
+        server.wait_req("the status", |q| q.path == "/api/session/active");
+        send_follow_up(id, "next").unwrap();
+        wait_until("the second prompt", || prompt_count(&server) == 2);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            send_follow_up(id, "third").unwrap_err(),
+            "The run is still working on its turn."
+        );
+        stop(id);
+        let lines = rest_until_exit(&rx);
+        assert!(
+            !lines.iter().any(|l| l.contains("gitwand/idle")),
+            "{lines:?}"
+        );
     }
 
     #[test]

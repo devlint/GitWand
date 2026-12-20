@@ -35,6 +35,7 @@
  *    `createDelayMs` and `createStatus` (with `{"message": "boom"}`), `onCreate`
  *    (events sent before the create call answers), `promptStatus` (with
  *    `{"message": "refused"}`), `activeStatus` (the status route answers it, `{}`),
+ *    `staleIdleAfterPrompts` (the status route waits for that many prompts, then answers idle),
  *    `ignoreInterrupt` (an interrupt is answered and changes nothing),
  *    `interruptStatus` (an interrupt answers it and changes nothing),
  *    `interruptDelayMs` (an interrupt is answered that much later),
@@ -210,6 +211,11 @@ const server = createServer((req, res) => {
     }
     if (req.method === "GET" && path === "/api/session/active") {
       if (script.activeStatus) return json(script.activeStatus, {});
+      if (script.staleIdleAfterPrompts) {
+        // answers "idle" only once that many prompts came: a stale answer for the turn they started
+        const answer = () => (prompts >= script.staleIdleAfterPrompts ? json(200, { data: {} }) : setTimeout(answer, 5));
+        return answer();
+      }
       return json(200, { data: playing ? { [current]: { status: "busy" } } : {} });
     }
     let m = /^\/api\/session\/([A-Za-z0-9_]+)$/.exec(path);

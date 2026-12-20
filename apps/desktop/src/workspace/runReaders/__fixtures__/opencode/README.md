@@ -5,7 +5,7 @@
 other file is hand-written, as GitWand's buffer holds a run **after** the filter, from the OpenAPI document
 and from what `commands/opencode_run.rs` writes. The lines GitWand itself writes (`gitwand/*`) are the
 backend's: `gitwand/agent`, `gitwand/session`, `gitwand/user`, `gitwand/denied` (`toolId`, `tool`, `reason`),
-`gitwand/limit` (`turns`), `gitwand/error` (`code` `serverStart`, `sessionGone` or `prompt`, and a `text`);
+`gitwand/limit` (`turns`), `gitwand/idle` (after a reconnect, the session was listed idle: the turn's end went with the old stream), `gitwand/error` (`code` `serverStart`, `sessionGone`, `prompt`, `limit`, `events` or `permission`, and a `text`);
 delivered events are `{type, data}` with no `location`. A test checks those shapes.
 
 | File | Origin | What it shows |

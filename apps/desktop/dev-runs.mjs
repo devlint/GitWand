@@ -674,6 +674,9 @@ export const RULES_NOT_SET = "OpenCode did not accept this run's permission leve
 export const LIMIT_NOT_STOPPED = "OpenCode did not stop the turn at the step limit, so GitWand ended the run.";
 export const STATUS_LOST = "GitWand lost track of OpenCode's turn when its event stream reconnected, so the run was ended.";
 export const FOREIGN_SESSION = "GitWand refused this request: it came from another OpenCode session (a subagent), and a background run only answers its own session.";
+export const FOREIGN_UNANSWERED = "OpenCode sent a permission request from another session that GitWand cannot answer, so the run was ended.";
+/** What `resync` writes when OpenCode lists the session as idle: the reader ends the turn on it. */
+export const IDLE_LINE = '{"type":"gitwand/idle"}\n';
 
 const rustTrim = (s) => s.replace(RUST_TRIM, "");
 const RUST_SPLIT_WS = new RegExp(`[${RUST_WS}]+`);
@@ -1161,6 +1164,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
   let busy = true;
   let dropping = false;
   let turn = 0; // prompts sent: tells a turn's limit watch from the next turn's
+  let epoch = 0; // moves whenever a turn is taken or let go: a status read acts only if it did not move
   let limit = new StepLimit(maxTurns);
   let session = null;
   let client = null;
@@ -1248,21 +1252,31 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
   async function sendPrompt(text) {
     dropping = false;
     turn++;
+    epoch++;
     limit = new StepLimit(maxTurns);
     if (!client || !session || closed) {
-      busy = false;
+      release();
       return;
     }
     emit(userEchoLine(text));
     let refusal;
     try {
       const r = await loopbackRequest(client, "POST", `/api/session/${session}/prompt`, { text });
+      // OpenCode has the prompt now: a status read sent before this answer may not show it.
+      epoch++;
       if (r.status >= 200 && r.status <= 299) return;
       refusal = serverMessage(r.text) ?? `OpenCode refused the instruction (HTTP ${r.status}).`;
     } catch (e) {
+      epoch++;
       refusal = e.message;
     }
     if (!stopped) emit(errorLine("prompt", refusal));
+    release();
+  }
+
+  /** The turn is over: a follow-up may take the run. */
+  function release() {
+    epoch++;
     busy = false;
   }
 
@@ -1288,6 +1302,9 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
   /** As `resync`: after a reconnect, OpenCode's running sessions say whether the turn is still on; unreadable ends the run. */
   async function resync() {
     if (session === null) return;
+    // Read before the request: an answer about a turn taken or let go since is not used.
+    const busyBefore = busy;
+    const epochBefore = epoch;
     let running = null;
     try {
       const r = await loopbackRequest(client, "GET", "/api/session/active");
@@ -1301,8 +1318,13 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
     }
     if (running === true) return;
     if (running === false) {
+      // no turn was on, or another one started since the request
+      if (!busyBefore || !busy || epoch !== epochBefore) return;
+      // A turn stopped at its limit already ended for the reader (its marker).
+      const limitEnded = dropping;
       dropping = false;
-      busy = false;
+      if (!limitEnded && !closed) emit(IDLE_LINE);
+      release();
       return;
     }
     if (!closed) fail("events", STATUS_LOST);
@@ -1399,7 +1421,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
         if (dropping) {
           if (e.end) {
             dropping = false;
-            busy = false;
+            release();
           } else if (isUsage(data)) {
             // the turn's cost still reaches the end block
             emit(e.line);
@@ -1407,7 +1429,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
           return;
         }
         emit(e.line);
-        if (e.end) busy = false;
+        if (e.end) release();
         return;
       case "stepStarted": {
         if (dropping) return;
@@ -1472,6 +1494,8 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
       await loopbackRequest(client, "POST", `/api/session/${ask.session}/permission/${ask.id}/reply`, { decision: "reject", message: FOREIGN_SESSION }).catch(() => {});
     }
     if (!quiet) emit(deniedLine(ask, addressable ? FOREIGN_SESSION : BAD_REQUEST_ID));
+    // No reply can be sent: the request would wait, and the run's turn with it.
+    if (!addressable && !closed) fail("permission", FOREIGN_UNANSWERED);
   }
 
   /** `permission.replied`: ours is dropped; one GitWand still holds was answered elsewhere, and its card goes. */

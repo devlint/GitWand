@@ -18,6 +18,8 @@ import {
   DRIVER_FAILED,
   EVENTS_LOST,
   FOREIGN_SESSION,
+  FOREIGN_UNANSWERED,
+  IDLE_LINE,
   LIMIT_NOT_STOPPED,
   STATUS_LOST,
   OPENCODE_PLUGIN_REFUSAL,
@@ -1065,9 +1067,11 @@ describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
 
   it("the sentences are Rust's, verbatim", () => {
     const rust = readFileSync(join(here, "..", "..", "src-tauri", "src", "commands", "opencode_run.rs"), "utf8");
-    for (const s of [OPENCODE_PLUGIN_REFUSAL, BAD_REQUEST_ID, SESSION_GONE, EVENTS_LOST, DRIVER_FAILED, RULES_NOT_SET, FOREIGN_SESSION, LIMIT_NOT_STOPPED, STATUS_LOST]) {
+    for (const s of [OPENCODE_PLUGIN_REFUSAL, BAD_REQUEST_ID, SESSION_GONE, EVENTS_LOST, DRIVER_FAILED, RULES_NOT_SET, FOREIGN_SESSION, LIMIT_NOT_STOPPED, STATUS_LOST, FOREIGN_UNANSWERED]) {
       expect(rust).toContain(JSON.stringify(s));
     }
+    // the idle line, byte for byte
+    expect(rust).toContain(`const IDLE_LINE: &str = ${JSON.stringify(IDLE_LINE)};`);
   });
 
   it("versions, ids, titles, messages, auth and serve args follow Rust", () => {
@@ -1690,6 +1694,9 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
     // idle: the end went with the old stream
     let r = run({ turns: [[evt("session.execution.started"), { closeStreams: true }, evt("session.execution.succeeded")]] }, { followUpWaitMs: 300 });
     await until(() => r.requests().some((q) => q.path === "/api/session/active"), "the status");
+    // the view learns the turn is over: one idle line, read as the turn's end
+    await until(() => r.lines().some((l) => l.type === "gitwand/idle"), "the idle line");
+    expect(r.lines().filter((l) => l.type === "gitwand/idle")).toEqual([{ type: "gitwand/idle" }]);
     await until(async () => {
       try {
         await r.p.send("again");
@@ -1715,6 +1722,22 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
     expect(r.exits).toHaveLength(1);
   }, 20_000);
 
+  it("a stale idle status leaves a turn started while it was asked: busy stays, no idle line", async () => {
+    const r = run(
+      { staleIdleAfterPrompts: 2, turns: [[evt("session.execution.started"), evt("session.execution.succeeded"), { delayMs: 50 }, { closeStreams: true }], [evt("session.execution.started"), { delayMs: 4000 }]] },
+      { followUpWaitMs: 300 },
+    );
+    await until(() => r.lines().some((l) => l.type === "session.execution.succeeded"), "the first turn");
+    await until(() => r.requests().some((q) => q.path === "/api/session/active"), "the status");
+    await r.p.send("next");
+    await until(() => r.requests().filter((q) => q.path.endsWith("/prompt")).length === 2, "the second prompt");
+    await new Promise((x) => setTimeout(x, 300));
+    await expect(r.p.send("third")).rejects.toThrow("The run is still working on its turn.");
+    expect(r.lines().some((l) => l.type === "gitwand/idle")).toBe(false);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  }, 15_000);
+
   it("stop while the prompt is being sent: no error line, one exit", async () => {
     const r = run({ promptUntilInterrupt: true, promptStatus: 500, interruptDelayMs: 600 });
     await until(() => r.requests().some((q) => q.path.endsWith("/prompt")), "the prompt");
@@ -1729,17 +1752,28 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
     const hub = createDevPermissionHub(() => {});
     hub.attach();
     const child = { type: "permission.asked", data: { sessionID: "ses_Child0001", id: "per_Kid1", action: "edit", resources: ["b.txt"], source: { type: "tool", messageID: "msg_k", id: "call_k" } } };
-    const odd = { type: "permission.asked", data: { sessionID: "ses_../x", id: "per_Kid2", action: "edit" } };
-    const r = run({ turns: [[evt("session.execution.started"), child, odd, { delayMs: 300 }, evt("session.execution.succeeded")]] }, { hub });
+    const r = run({ turns: [[evt("session.execution.started"), child, { delayMs: 300 }, evt("session.execution.succeeded")]] }, { hub });
     await until(() => r.lines().some((l) => l.type === "session.execution.succeeded"), "the turn end");
-    await until(() => r.lines().filter((l) => l.type === "gitwand/denied").length === 2, "the denials");
+    await until(() => r.lines().some((l) => l.type === "gitwand/denied"), "the denial");
     expect(r.requests().find((q) => q.path === "/api/session/ses_Child0001/permission/per_Kid1/reply").body).toEqual({ decision: "reject", message: FOREIGN_SESSION });
-    expect(r.requests().some((q) => q.path.includes("ses_.."))).toBe(false);
-    expect(r.lines()).toContainEqual({ type: "gitwand/denied", toolId: "msg_k:call_k", tool: "edit", reason: FOREIGN_SESSION });
-    expect(r.lines()).toContainEqual({ type: "gitwand/denied", toolId: null, tool: "edit", reason: BAD_REQUEST_ID });
+    expect(r.lines().filter((l) => l.type === "gitwand/denied")).toEqual([{ type: "gitwand/denied", toolId: "msg_k:call_k", tool: "edit", reason: FOREIGN_SESSION }]);
     expect(hub.pending()).toEqual([]);
     await r.p.kill();
     await until(() => r.exits.length, "exit");
+  });
+
+  it("a permission of another session that cannot be answered (odd id) ends the run, visibly", async () => {
+    const hub = createDevPermissionHub(() => {});
+    hub.attach();
+    const odd = { type: "permission.asked", data: { sessionID: "ses_../x", id: "per_Kid2", action: "edit" } };
+    const r = run({ turns: [[evt("session.execution.started"), odd, { delayMs: 3000 }, evt("session.execution.succeeded")]] }, { hub });
+    await until(() => r.exits.length, "exit");
+    await new Promise((x) => setTimeout(x, 100));
+    expect(r.lines()).toContainEqual({ type: "gitwand/denied", toolId: null, tool: "edit", reason: BAD_REQUEST_ID });
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "permission", text: FOREIGN_UNANSWERED }]);
+    expect(r.requests().some((q) => q.path.includes("ses_.."))).toBe(false);
+    expect(hub.pending()).toEqual([]);
+    expect(r.exits).toHaveLength(1);
   });
 
   it("a permission.replied before its permission.asked: no card, no reply", async () => {

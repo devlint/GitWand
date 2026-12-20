@@ -171,6 +171,9 @@ export const readOpencodeLine: RunReader = (line, ctx) => {
       }
       case "gitwand/limit":
         return str(o.limit) === "turns" ? [endItem("limit-turns", "gitwand/limit", "")] : unknownItem(type, line);
+      case "gitwand/idle":
+        // After a reconnect OpenCode listed the session as idle: the turn's end went with the old stream.
+        return [endItem("done", "gitwand/idle", "")];
       case "gitwand/denied":
         return [{ op: "denied", toolId: str(o.toolId), tool: str(o.tool) ?? "", reason: showControls(str(o.reason) ?? "") }];
       case "gitwand/error":
