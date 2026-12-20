@@ -121,4 +121,48 @@ describe("resolveInstruction", () => {
     const d = deps({ taskChanges: vi.fn(async () => { throw new Error("nope"); }) });
     expect(await resolveInstruction("{diff}", TASK, d)).toEqual({ ok: false, refusal: "failed", detail: "nope" });
   });
+  it("reads no log of a lookalike host or a path with extra segments", async () => {
+    const mk = (n: string, u: string): CICheck => ({ name: n, state: "COMPLETED", conclusion: "FAILURE", detailsUrl: u });
+    const d = deps({
+      checks: vi.fn(async () => [
+        mk("a", "https://githuh.com/o/r/actions/runs/1/job/1"),
+        mk("b", "https://github.com:8443/o/r/actions/runs/1/job/2"),
+        mk("c", "https://github.com/o/r/x/actions/runs/1/job/3"),
+      ]),
+    });
+    await resolveInstruction("{failingChecks}", TASK, d);
+    expect(d.jobLogTail).not.toHaveBeenCalled();
+  });
+  it("works on a GitHub Enterprise host taken from the PR URL", async () => {
+    const d = deps({
+      branchPr: vi.fn(async () => ({ ...PR, url: "https://ghe.corp.example/o/r/pull/7" })),
+      checks: vi.fn(async () => [{ ...job("a", 5), detailsUrl: "https://GHE.corp.example/o/r/actions/runs/1/job/5" }]),
+    });
+    await resolveInstruction("{failingChecks}", TASK, d);
+    expect(d.jobLogTail).toHaveBeenCalledWith("/r/t", 5);
+  });
+  it("known failed checks without prUrl read no log and say nothing about it", async () => {
+    const d = deps();
+    const r = await resolveInstruction("{failingChecks}", TASK, d, {
+      prNumber: 7,
+      failed: [{ name: "a", conclusion: "FAILURE", url: "https://github.com/o/r/actions/runs/1/job/1" }],
+    });
+    expect(r.ok).toBe(true);
+    expect(d.jobLogTail).not.toHaveBeenCalled();
+    expect(r.ok && r.text).not.toContain("(log not readable)");
+  });
+  it("an empty log leaves the excerpt out instead of saying not readable", async () => {
+    const d = deps({ jobLogTail: vi.fn(async () => ({ text: "  \n", truncated: false })) });
+    const r = await resolveInstruction("{failingChecks}", TASK, d);
+    expect(d.jobLogTail).toHaveBeenCalled();
+    expect(r.ok && r.text).not.toContain("(log not readable)");
+  });
+  it("names a detached task by its short head and reads PR facts from the repo path", async () => {
+    const d = deps();
+    const t = { ...TASK, branch: "", head: "abcdef1234", name: null };
+    expect(await resolveInstruction("{taskName}", t, d)).toMatchObject({ text: "abcdef1" });
+    await resolveInstruction("{failingChecks}", TASK, d);
+    expect(d.branchPr).toHaveBeenCalledWith("/r", "feat/x", "open");
+    expect(d.checks).toHaveBeenCalledWith("/r", 7);
+  });
 });

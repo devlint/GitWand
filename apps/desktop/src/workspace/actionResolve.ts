@@ -10,6 +10,7 @@ import { taskChanges, type TaskChanges } from "../utils/backend-task-changes";
 import { gitRemoteInfo } from "../utils/backend";
 import { ghJobLogTail } from "../utils/backend-actions";
 import { sendableThreads } from "./agentReviewText";
+import { taskTitle } from "./taskLabel";
 import {
   INSTRUCTION_MAX,
   LOGS_MAX,
@@ -68,18 +69,28 @@ class Refuse extends Error {
   }
 }
 
-/** "owner/repo" (lowercase) of a GitHub-style URL, or null. */
-function repoOfUrl(url: string): string | null {
+/** Host and "owner/repo" (both lowercase) of a PR URL (`/owner/repo/pull/N`), or null. */
+function prOrigin(url: string): { host: string; repo: string } | null {
   try {
-    const parts = new URL(url).pathname.split("/").filter(Boolean);
-    return parts.length >= 2 ? `${parts[0]}/${parts[1]}`.toLowerCase() : null;
+    const u = new URL(url);
+    const parts = u.pathname.split("/").filter(Boolean);
+    return parts.length >= 2 ? { host: u.host.toLowerCase(), repo: `${parts[0]}/${parts[1]}`.toLowerCase() } : null;
   } catch {
     return null;
   }
 }
 
-function taskDisplayName(task: Task): string {
-  return task.name || task.branch || task.path.split(/[\\/]/).filter(Boolean).pop() || "";
+const JOB_PATH = /^\/([^/]+)\/([^/]+)\/actions\/runs\/\d+\/job\/\d+\/?$/;
+
+/** True when `url` is exactly a job URL of the PR's own host and base repository. */
+function isJobOfBase(url: string, base: { host: string; repo: string }): boolean {
+  try {
+    const u = new URL(url);
+    const m = JOB_PATH.exec(u.pathname);
+    return !!m && u.host.toLowerCase() === base.host && `${m[1]}/${m[2]}`.toLowerCase() === base.repo;
+  } catch {
+    return false;
+  }
 }
 
 export async function resolveInstruction(
@@ -96,7 +107,7 @@ export async function resolveInstruction(
       if (!task.branch) throw new Refuse("needsBranch");
     }
     if (used.has("branch")) values.branch = task.branch;
-    if (used.has("taskName")) values.taskName = taskDisplayName(task);
+    if (used.has("taskName")) values.taskName = taskTitle(task);
 
     if (needs("target", "diff")) {
       let changes: TaskChanges;
@@ -132,7 +143,7 @@ export async function resolveInstruction(
           if (!(await deps.isGithub(task.repoPath))) throw new Refuse("needsGithub");
         }
         if (needPr) {
-          const pr = await deps.branchPr(task.path, task.branch, "open");
+          const pr = await deps.branchPr(task.repoPath, task.branch, "open");
           if (!pr) throw new Refuse("needsPr");
           prNumber = pr.number;
           prUrl = pr.url;
@@ -142,7 +153,7 @@ export async function resolveInstruction(
         if (used.has("failingChecks")) {
           let failed = known.failed;
           if (failed === undefined) {
-            const roll = ciRollup(await deps.checks(task.path, number));
+            const roll = ciRollup(await deps.checks(task.repoPath, number));
             failed = roll.kind === "failing" ? roll.failed : [];
           }
           if (failed.length === 0) throw new Refuse("needsFailingChecks");
@@ -150,7 +161,7 @@ export async function resolveInstruction(
           values.failingChecks = failingChecksSection({ number, branch: task.branch, failed, excerpts });
         }
         if (used.has("prComments")) {
-          const comments = known.comments ?? (await deps.comments(task.path, number));
+          const comments = known.comments ?? (await deps.comments(task.repoPath, number));
           const threads = sendableThreads(comments);
           if (threads.length === 0) throw new Refuse("needsComments");
           values.prComments = prCommentsSection({ number, branch: task.branch, threads });
@@ -182,19 +193,21 @@ async function readExcerpts(
   deps: ResolveDeps,
 ): Promise<Map<string, string | null>> {
   const excerpts = new Map<string, string | null>();
-  const base = prUrl ? repoOfUrl(prUrl) : null;
+  const base = prUrl ? prOrigin(prUrl) : null;
   if (!base) return excerpts;
   const todo: Array<{ key: string; jobId: number }> = [];
   for (const c of failed) {
     if (todo.length >= LOGS_MAX) break;
     const jobId = c.url ? jobIdFromDetailsUrl(c.url) : null;
-    if (jobId === null || repoOfUrl(c.url) !== base) continue;
+    if (jobId === null || !isJobOfBase(c.url, base)) continue;
     todo.push({ key: c.url || c.name, jobId });
   }
   await Promise.all(
     todo.map(async ({ key, jobId }) => {
       try {
-        excerpts.set(key, ciLogExcerpt((await deps.jobLogTail(cwd, jobId)).text));
+        // A log read but empty has no excerpt to show: the key stays absent.
+        const ex = ciLogExcerpt((await deps.jobLogTail(cwd, jobId)).text);
+        if (ex !== null) excerpts.set(key, ex);
       } catch {
         excerpts.set(key, null);
       }
