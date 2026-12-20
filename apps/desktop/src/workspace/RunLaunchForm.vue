@@ -6,7 +6,7 @@
  * state is read when it opens (and again when the agent changes); until then
  * Start is disabled.
  */
-import { computed, onMounted, reactive, ref, useId, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, useId, watch } from "vue";
 import { defaultTabTitle } from "../composables/useTerminalSessions";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
@@ -41,13 +41,23 @@ const { settings } = useSettings();
 const id = useId();
 const info = ref<RunAgentInfo | null>(null);
 const infoError = ref<string | null>(null);
-const form = reactive(formDefaults(settings.value, null, props.resumeOf, undefined, props.preset));
+// The Action the form was opened with, pinned: the confirmation follows what is in the textarea, not a later prop.
+const preset = props.preset ?? null;
+const form = reactive(formDefaults(settings.value, null, props.resumeOf, undefined, preset));
 // The instruction comes from an Action, maybe somebody else's: hidden characters show as markers.
 form.prompt = markInvisible(form.prompt);
 /** The repository-write confirmation is showing in the footer. */
 const confirming = ref(false);
+/**
+ * A click on "Start and allow changes" within this long of the confirmation appearing is ignored: it is
+ * the second half of a double click on Start, which lands on the same spot.
+ */
+const CONFIRM_GUARD_MS = 400;
+let confirmShownAt = 0;
+const backButton = ref<HTMLButtonElement | null>(null);
+// The sentence was for this level and this agent: changing either asks again.
 watch(
-  () => form.level,
+  () => [form.level, form.agent],
   () => (confirming.value = false),
 );
 const input = ref<HTMLTextAreaElement | null>(null);
@@ -63,7 +73,7 @@ async function loadInfo(agent: RunAgentId) {
     if (form.agent !== agent) return;
     info.value = got;
     // The login decides the dollar limit's default.
-    form.useBudget = formDefaults(settings.value, got, props.resumeOf, agent, props.preset).useBudget;
+    form.useBudget = formDefaults(settings.value, got, props.resumeOf, agent, preset).useBudget;
   } catch (e) {
     if (form.agent !== agent) return;
     infoError.value = e instanceof Error ? e.message : String(e);
@@ -74,7 +84,7 @@ async function loadInfo(agent: RunAgentId) {
 
 function pickAgent(agent: RunAgentId) {
   if (props.resumeOf || form.agent === agent) return;
-  const d = formDefaults(settings.value, null, null, agent, props.preset);
+  const d = formDefaults(settings.value, null, null, agent, preset);
   form.agent = agent;
   form.useBudget = d.useBudget;
   void loadInfo(agent);
@@ -135,16 +145,25 @@ const loginLine = computed(() => {
 const shown = computed(() => (refusal.value === "emptyPrompt" ? null : refusal.value));
 
 const sourceLine = computed(() => {
-  const p = props.preset;
+  const p = preset;
   if (!p) return null;
   if (p.source === "repository") return tw("action.fromRepo", p.fileName ?? p.name);
   return p.source === "personal" ? tw("action.fromMine") : tw("action.fromBuiltin");
 });
 
+/** The confirm button: not within the guard of the sentence appearing. */
+function confirmStart() {
+  if (Date.now() - confirmShownAt < CONFIRM_GUARD_MS) return;
+  submit();
+}
+
 function submit() {
   if (refusal.value !== null) return;
-  if (!confirming.value && needsWriteConfirm(form, props.preset)) {
+  if (!confirming.value && needsWriteConfirm(form, preset)) {
     confirming.value = true;
+    confirmShownAt = Date.now();
+    // Focus Back: a held or repeated Enter then cannot pass the question.
+    void nextTick(() => backButton.value?.focus());
     return;
   }
   emit("start", formRequest(form, props.resumeOf ?? null));
@@ -155,6 +174,8 @@ function onKey(e: KeyboardEvent) {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
+    // A key held down repeats; and the shortcut never answers the confirmation.
+    if (e.repeat || confirming.value) return;
     submit();
   }
 }
@@ -247,8 +268,8 @@ function onKey(e: KeyboardEvent) {
     <template #footer>
       <template v-if="confirming">
         <p class="ws-run__confirm" role="alert">{{ tw("action.confirmWrite") }}</p>
-        <button type="button" class="bm-btn bm-btn--ghost" @click="confirming = false">{{ tw("action.back") }}</button>
-        <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="submit">
+        <button ref="backButton" type="button" class="bm-btn bm-btn--ghost" @click="confirming = false">{{ tw("action.back") }}</button>
+        <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="confirmStart">
           {{ tw("action.confirmWriteStart") }}
         </button>
       </template>
@@ -358,7 +379,7 @@ function onKey(e: KeyboardEvent) {
   margin: 0;
   font-size: var(--font-size-sm);
   line-height: 1.5;
-  color: var(--color-text);
+  color: var(--ws-text);
 }
 .ws-run__refusal--checking {
   color: var(--ws-text-muted);

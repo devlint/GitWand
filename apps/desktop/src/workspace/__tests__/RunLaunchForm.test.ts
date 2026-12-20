@@ -305,6 +305,56 @@ describe("RunLaunchForm", () => {
     const footerButtons = () => [...dlg().querySelectorAll<HTMLButtonElement>(".bm-btn")];
     const byText = (s: string) => footerButtons().find((b) => b.textContent?.trim() === s);
 
+    // The confirm button ignores clicks for a moment after it appears: move the clock past it.
+    const afterGuard = () => {
+      const now = Date.now();
+      vi.spyOn(Date, "now").mockReturnValue(now + 1000);
+    };
+    afterEach(() => vi.restoreAllMocks());
+    const mod = (o: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, ...o });
+
+    it("a double click on Start does not start at write; Back has the focus", async () => {
+      const { started } = await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      expect(document.activeElement).toBe(byText(tw("action.back")));
+      start().click();
+      await nextTick();
+      expect(started).toHaveLength(0);
+      expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+      afterGuard();
+      byText(tw("action.confirmWriteStart"))!.click();
+      expect(started).toHaveLength(1);
+    });
+
+    it("Cmd+Enter twice, or repeated, never passes the confirmation", async () => {
+      const { started } = await mount({ preset: P() });
+      prompt().dispatchEvent(mod());
+      await nextTick();
+      prompt().dispatchEvent(mod());
+      prompt().dispatchEvent(mod({ repeat: true }));
+      await nextTick();
+      expect(started).toHaveLength(0);
+      expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+    });
+
+    it("a repeated Cmd+Enter does not even open the confirmation", async () => {
+      await mount({ preset: P() });
+      prompt().dispatchEvent(mod({ repeat: true }));
+      await nextTick();
+      expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
+    });
+
+    it("changing the agent while confirming asks again", async () => {
+      await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      radio("vibe").click();
+      radio("vibe").dispatchEvent(new Event("change"));
+      await flush();
+      expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
+    });
+
     it("fills the instruction, names the Action and its file, and stays editable", async () => {
       await mount({ preset: P() });
       expect(prompt().value).toBe("Fix the CI");
@@ -332,6 +382,7 @@ describe("RunLaunchForm", () => {
       expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
       start().click();
       await nextTick();
+      afterGuard();
       byText(tw("action.confirmWriteStart"))!.click();
       expect(started).toHaveLength(1);
       expect(started[0]).toMatchObject({ level: "write", prompt: "Fix the CI" });
