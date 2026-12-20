@@ -1,5 +1,6 @@
 import { readClaudeLine } from "./claude";
 import { readCodexLine } from "./codex";
+import { readOpencodeLine } from "./opencode";
 import { readVibeLine } from "./vibe";
 import type { RunAgentId } from "../../utils/backend-runs";
 import type { RunReader, Tokens } from "./types";
@@ -11,8 +12,8 @@ export function readerFor(agent: RunAgentId): RunReader {
   switch (agent) {
     case "vibe":
       return readVibeLine;
-    // Temporary: OpenCode reads as Claude until its reader lands.
-    case "opencode": // replaced in Task 13
+    case "opencode":
+      return readOpencodeLine;
     case "claude":
       return readClaudeLine;
     case "codex":

@@ -155,6 +155,9 @@ function noticeText(code: NoticeCode, text: string): string {
     case "unbudgetedApiKey":
       return tw("run.noticeUnbudgetedApiKey");
     case "agentError":
+    case "serverStart": // worded by their own keys in Task 16
+    case "sessionGone":
+    case "retry":
       return tw("run.noticeAgentError", text);
     default:
       return tw(NOTICE_KEY[code]);

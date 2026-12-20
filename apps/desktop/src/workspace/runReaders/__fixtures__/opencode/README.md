@@ -33,3 +33,4 @@ a user's `permission` config (O3), the paths in `session.step.ended.files` (O1).
 The field names inside the `data` of the hand-written `session.tool.*`, `session.step.ended` and
 `session.usage.updated` events come from the OpenAPI document, not from a run: the QA compares them with a
 live write run.
+That usage is per session (cumulative): a follow-up turn reports the whole session so far, not the turn alone.

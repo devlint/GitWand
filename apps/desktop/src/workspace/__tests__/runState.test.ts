@@ -275,3 +275,58 @@ describe("applyItems: Codex", () => {
     expect(st.steps[0]).toMatchObject({ kind: "notice", code: "agentError", text: "boom" });
   });
 });
+
+describe("run usage", () => {
+  const end = (o: Partial<Extract<RunItem, { op: "end" }>> = {}): RunItem => ({
+    op: "end", outcome: "done", subtype: "succeeded", text: "", turns: null, durationMs: null, costUsd: null, denials: 0, tokens: null, ...o,
+  });
+  const tokens = { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 };
+
+  it("usage fills an end without tokens or cost", () => {
+    const st = fresh({ agent: "opencode" });
+    applyItems(st, [{ op: "usage", costUsd: 0.5, tokens }, end()]);
+    expect(st.lastEnd).toMatchObject({ tokens, costUsd: 0.5 });
+  });
+
+  it("an end with its own tokens and cost keeps them", () => {
+    const st = fresh({ agent: "opencode" });
+    const own = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
+    applyItems(st, [{ op: "usage", costUsd: 0.5, tokens }, end({ tokens: own, costUsd: 2 })]);
+    expect(st.lastEnd).toMatchObject({ tokens: own, costUsd: 2 });
+  });
+
+  it("lastUsage is kept across turns (cumulative per session)", () => {
+    const st = fresh({ agent: "opencode" });
+    applyItems(st, [{ op: "usage", costUsd: null, tokens }, end(), end()]);
+    expect(st.lastEnd?.tokens).toEqual(tokens);
+    expect(st.lastUsage).toEqual({ costUsd: null, tokens });
+  });
+
+  it("an end with no usage before it stays null", () => {
+    const st = fresh();
+    applyItems(st, [end()]);
+    expect(st.lastEnd).toMatchObject({ tokens: null, costUsd: null });
+  });
+
+  it("an OpenCode start adds no Claude notice", () => {
+    const st = fresh({ agent: "opencode" });
+    applyItems(st, [{ op: "start", sessionId: "s", model: null, permissionMode: null, apiKeySource: null, cwd: null, additionalDirs: [] }]);
+    expect(st.steps).toEqual([]);
+  });
+
+  it("a usage item adds no step", () => {
+    const st = fresh({ agent: "opencode" });
+    applyItems(st, [{ op: "usage", costUsd: 1, tokens: null }]);
+    expect(st.steps).toEqual([]);
+  });
+
+  it("a toolResult file resolves a relative path like a fileChange", () => {
+    const st = fresh();
+    applyItems(st, [
+      start({ cwd: "/repo" }),
+      { op: "tool", toolId: "t", name: "Write", summary: "x", path: null },
+      { op: "toolResult", toolId: "t", ok: true, output: "", outputTruncated: false, file: { path: "sub/../x.txt", change: "add" } },
+    ]);
+    expect(st.steps.find((s) => s.kind === "file")).toMatchObject({ path: "/repo/x.txt", rel: "x.txt" });
+  });
+});

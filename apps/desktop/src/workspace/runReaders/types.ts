@@ -1,6 +1,6 @@
 /**
  * What a run reader turns one line of an agent's stream into. The seam is per CLI:
- * Claude Code (`claude.ts`), Codex (`codex.ts`) and Vibe (`vibe.ts`).
+ * Claude Code (`claude.ts`), Codex (`codex.ts`), Vibe (`vibe.ts`) and OpenCode (`opencode.ts`).
  */
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
@@ -46,7 +46,7 @@ export type RunItem =
     }
   // A usage figure outside an end (OpenCode: its steps report it as they finish).
   | { op: "usage"; costUsd: number | null; tokens: Tokens | null }
-  | { op: "notice"; code: "stderr" | "stderr-cut" | "truncated" | "cut" | "agentError"; text: string }
+  | { op: "notice"; code: "stderr" | "stderr-cut" | "truncated" | "cut" | "agentError" | "serverStart" | "sessionGone" | "retry"; text: string }
   | { op: "unknown"; type: string | null; raw: string }; // raw capped at 2 KiB
 
 /**

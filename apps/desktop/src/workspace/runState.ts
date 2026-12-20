@@ -11,7 +11,7 @@ import type { RunItem, RunOutcome, Tokens } from "./runReaders/types";
 /** The view keeps this many steps; the oldest go first, with one "cut" notice at the head. */
 export const STEP_CAP = 3000;
 
-export type NoticeCode = "stderr" | "stderr-cut" | "truncated" | "cut" | "mode" | "extraDirs" | "unbudgetedApiKey" | "crashed" | "agentError";
+export type NoticeCode = "stderr" | "stderr-cut" | "truncated" | "cut" | "mode" | "extraDirs" | "unbudgetedApiKey" | "crashed" | "agentError" | "serverStart" | "sessionGone" | "retry";
 
 export type RunStep =
   | { kind: "message"; id: string; role: "assistant" | "user"; text: string }
@@ -58,6 +58,8 @@ export interface RunState {
   cwd: string | null;
   rateLimit: { window: string | null; utilization: number | null } | null;
   lastEnd: Extract<RunStep, { kind: "end" }> | null;
+  /** The last usage figure read (OpenCode's is cumulative for the session, so it outlives a turn). */
+  lastUsage: { costUsd: number | null; tokens: Tokens | null } | null;
   stopRequested: boolean;
   /** Next step number: ids of the steps the stream gives none. */
   seq: number;
@@ -79,6 +81,7 @@ export function newRunState(o: Pick<RunState, "agent" | "taskPath" | "level" | "
     cwd: null,
     rateLimit: null,
     lastEnd: null,
+    lastUsage: null,
     stopRequested: false,
     seq: 0,
     levelKnown: true,
@@ -204,7 +207,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         raise(onlyTools ? "toolCall" : "activity");
         break;
       }
-      case "fileChange":
+      case "fileChange": {
         const root = state.cwd ?? state.taskPath;
         const path = absolutePath(item.path, root);
         push(state, {
@@ -216,6 +219,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         });
         raise("toolDone");
         break;
+      }
       case "toolResult": {
         const step = toolStep(state, item.toolId);
         if (step) {
@@ -226,11 +230,12 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         }
         if (item.file) {
           const root = state.cwd ?? state.taskPath;
+          const path = absolutePath(item.file.path, root);
           push(state, {
             kind: "file",
             id: `file:${state.seq++}`,
-            path: item.file.path,
-            rel: relativeTo(item.file.path, root),
+            path,
+            rel: relativeTo(path, root),
             change: item.file.change,
           });
         }
@@ -244,6 +249,9 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         raise("toolDone");
         break;
       }
+      case "usage":
+        state.lastUsage = { costUsd: item.costUsd, tokens: item.tokens };
+        break;
       case "rateLimit":
         state.rateLimit = { window: item.window, utilization: item.utilization };
         break;
@@ -256,9 +264,9 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
           text: item.text,
           turns: item.turns,
           durationMs: item.durationMs,
-          costUsd: item.costUsd,
+          costUsd: item.costUsd ?? state.lastUsage?.costUsd ?? null,
           denials: item.denials,
-          tokens: item.tokens,
+          tokens: item.tokens ?? state.lastUsage?.tokens ?? null,
         };
         interruptOpenTools(state);
         push(state, end);
