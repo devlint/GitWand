@@ -171,6 +171,97 @@ describe("RunLaunchForm", () => {
     expect(start().disabled).toBe(true);
   });
 
+  it("lists the four agents with their icons and no longer says the others come later", async () => {
+    await mount();
+    for (const a of ["claude", "codex", "vibe", "opencode"]) expect(radio(a)).not.toBeNull();
+    expect(dlg().querySelectorAll(".ws-run__agent svg, .ws-run__agent img").length).toBeGreaterThanOrEqual(4);
+    expect(dlg().textContent).not.toContain("come later");
+  });
+
+  async function pick(a: string) {
+    radio(a).click();
+    radio(a).dispatchEvent(new Event("change"));
+    await flush();
+  }
+
+  it("choosing Vibe re-reads its state and shows the account line and the Vibe hints", async () => {
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
+    const { started } = await mount();
+    await pick("vibe");
+    expect(runAgentInfo).toHaveBeenLastCalledWith("vibe");
+    expect(dlg().textContent).toContain(tw("run.loginVibeAccount"));
+    expect(dlg().textContent).toContain(tw("run.levelWriteHintVibe"));
+    expect(dlg().textContent).not.toContain(tw("run.levelWriteHint"));
+    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[type="checkbox"]')).not.toBeNull();
+    await type(prompt(), "go");
+    start().click();
+    expect(started[0]).toMatchObject({ agent: "vibe", maxBudgetUsd: null });
+  });
+
+  it("Vibe with an API key shows the key line and the dollar field", async () => {
+    info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
+    await mount();
+    await pick("vibe");
+    expect(dlg().textContent).toContain(tw("run.loginVibeApiKey"));
+    expect(dlg().querySelector('input[step="0.5"]')).not.toBeNull();
+    info = { installed: true, supported: true, login: "unknown", platformRefused: false };
+    app?.unmount();
+    document.body.innerHTML = "";
+    await mount();
+    await pick("vibe");
+    expect(dlg().textContent).toContain(tw("run.loginVibeUnknown"));
+  });
+
+  it("an old Vibe or OpenCode gets its own update sentence", async () => {
+    info = { installed: true, supported: false, login: "unknown", platformRefused: false };
+    await mount();
+    await pick("vibe");
+    expect(dlg().querySelector('[role="alert"]')!.textContent).toBe(tw("run.notSupportedVibe"));
+    await pick("opencode");
+    expect(dlg().querySelector('[role="alert"]')!.textContent).toBe(tw("run.notSupportedOpencode"));
+  });
+
+  it("choosing OpenCode hides the dollar field and sends no limit", async () => {
+    info = { installed: true, supported: true, login: "unknown", platformRefused: false };
+    const { started } = await mount();
+    await pick("opencode");
+    expect(runAgentInfo).toHaveBeenLastCalledWith("opencode");
+    expect(dlg().textContent).toContain(tw("run.opencodeNoDollar"));
+    expect(dlg().textContent).toContain(tw("run.loginOpencode"));
+    expect(dlg().textContent).toContain(tw("run.levelWriteHintOpencode"));
+    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[type="checkbox"]')).toBeNull();
+    await type(prompt(), "go");
+    start().click();
+    expect(started).toEqual([{ agent: "opencode", prompt: "go", level: "write", maxTurns: 30, maxBudgetUsd: null, resumeOf: null }]);
+  });
+
+  it("continuing a Vibe run fixes the agent", async () => {
+    info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
+    const started: RunStartRequest[] = [];
+    app = createApp(
+      defineComponent({
+        render: () =>
+          h(RunLaunchForm, {
+            task,
+            resumeOf: { id: "r", taskPath: "/r/wt", agent: "vibe", title: "x", level: "write", maxTurns: 9, maxBudgetUsd: 1, startedAt: 1, agentSessionId: "s", endedAt: 2, outcome: "done", turns: 1, costUsd: null, dismissed: false },
+            onStart: (r: RunStartRequest) => started.push(r),
+          }),
+      }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    app.mount(host);
+    await flush();
+    expect(runAgentInfo).toHaveBeenLastCalledWith("vibe");
+    expect(radio("vibe").checked).toBe(true);
+    expect(radio("claude").disabled).toBe(true);
+    await type(prompt(), "more");
+    start().click();
+    expect(started[0]).toMatchObject({ agent: "vibe", maxTurns: 9, maxBudgetUsd: 1 });
+  });
+
   it("Cancel and Escape emit cancel", async () => {
     info = { installed: true, supported: true, login: "subscription", platformRefused: false };
     const m = await mount();

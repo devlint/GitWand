@@ -1,5 +1,6 @@
 /** The launch form's rules, pure: what it starts with and why Start is refused. */
 import type { LoginKind, RunAgentId, RunAgentInfo, RunLevel } from "../utils/backend-runs";
+import { agentCaps } from "./runAgents";
 import type { RunRecord } from "./runRecords";
 
 export const TURNS_MIN = 1;
@@ -34,8 +35,8 @@ export function formDefaults(
     level: resumeOf?.level ?? "write",
     maxTurns: resumeOf?.maxTurns ?? settings.runMaxTurns,
     // Subscription: no dollar limit, unless the run being continued had one.
-    // Codex has no dollar limit at all.
-    useBudget: agent === "codex" ? false : login === "subscription" ? budget !== null : true,
+    // An agent without a dollar limit (Codex, OpenCode) never has one.
+    useBudget: !agentCaps(agent).dollar ? false : login === "subscription" ? budget !== null : true,
     maxBudgetUsd: budget ?? settings.runMaxBudgetUsd,
   };
 }
@@ -53,8 +54,8 @@ export function formRefusal(form: RunFormState, info: RunAgentInfo | null): RunR
   if (!info.installed) return "notInstalled";
   if (!info.supported) return "notSupported";
   if (form.prompt.trim() === "") return "emptyPrompt";
-  if (!inRange(form.maxTurns, TURNS_MIN, TURNS_MAX, true)) return form.agent === "codex" ? "badSteps" : "badTurns";
-  if (form.agent === "claude" && form.useBudget && !inRange(form.maxBudgetUsd, BUDGET_MIN, BUDGET_MAX, false)) return "badBudget";
+  if (!inRange(form.maxTurns, TURNS_MIN, TURNS_MAX, true)) return agentCaps(form.agent).limitWord === "steps" ? "badSteps" : "badTurns";
+  if (agentCaps(form.agent).dollar && form.useBudget && !inRange(form.maxBudgetUsd, BUDGET_MIN, BUDGET_MAX, false)) return "badBudget";
   return null;
 }
 
@@ -74,7 +75,7 @@ export function formRequest(form: RunFormState, resumeOf: RunRecord | null): Run
     prompt: form.prompt.trim(),
     level: form.level,
     maxTurns: Number(form.maxTurns),
-    maxBudgetUsd: form.agent === "claude" && form.useBudget ? Math.round(Number(form.maxBudgetUsd) * 100) / 100 : null,
+    maxBudgetUsd: agentCaps(form.agent).dollar && form.useBudget ? Math.round(Number(form.maxBudgetUsd) * 100) / 100 : null,
     resumeOf,
   };
 }

@@ -42,6 +42,27 @@ describe("Codex", () => {
   });
 });
 
+describe("Vibe and OpenCode", () => {
+  it("defaults: Vibe follows the login like Claude, OpenCode never has a dollar limit", () => {
+    expect(formDefaults(settings, { login: "apiKey" }, null, "vibe").useBudget).toBe(true);
+    expect(formDefaults(settings, { login: "subscription" }, null, "vibe").useBudget).toBe(false);
+    expect(formDefaults(settings, { login: "unknown" }, null, "vibe").useBudget).toBe(true);
+    expect(formDefaults(settings, { login: "apiKey" }, null, "opencode")).toMatchObject({ agent: "opencode", useBudget: false });
+    expect(formDefaults(settings, { login: "apiKey" }, rec({ agent: "vibe", maxBudgetUsd: 1 }))).toMatchObject({ agent: "vibe", useBudget: true });
+  });
+  it("refusals: OpenCode never has a bad budget, Vibe does, both count turns", () => {
+    expect(formRefusal(form({ agent: "opencode", useBudget: true, maxBudgetUsd: 0 }), ok)).toBeNull();
+    expect(formRefusal(form({ agent: "vibe", useBudget: true, maxBudgetUsd: 0 }), ok)).toBe("badBudget");
+    expect(formRefusal(form({ agent: "vibe", maxTurns: 0 }), ok)).toBe("badTurns");
+    expect(formRefusal(form({ agent: "opencode", maxTurns: 0 }), ok)).toBe("badTurns");
+    expect(formRefusal(form({ agent: "vibe" }), { ...ok, platformRefused: true })).toBeNull();
+  });
+  it("requests: OpenCode carries no budget, Vibe carries it when ticked", () => {
+    expect(formRequest(form({ agent: "opencode", useBudget: true }), null).maxBudgetUsd).toBeNull();
+    expect(formRequest(form({ agent: "vibe", useBudget: true }), null).maxBudgetUsd).toBe(2);
+  });
+});
+
 describe("formRefusal", () => {
   it("each case", () => {
     expect(formRefusal(form(), null)).toBe("checking");

@@ -14,6 +14,7 @@ import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
 import { runAgentInfo, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
 import { tw } from "../utils/workspaceStrings";
+import { RUN_AGENTS, agentCaps } from "./runAgents";
 import type { RunRecord } from "./runRecords";
 import {
   BUDGET_MAX,
@@ -38,8 +39,9 @@ const info = ref<RunAgentInfo | null>(null);
 const infoError = ref<string | null>(null);
 const form = reactive(formDefaults(settings.value, null, props.resumeOf));
 const input = ref<HTMLTextAreaElement | null>(null);
-const AGENTS: RunAgentId[] = ["claude", "codex"];
+const AGENTS = RUN_AGENTS;
 const codex = computed(() => form.agent === "codex");
+const caps = computed(() => agentCaps(form.agent));
 const agentName = computed(() => defaultTabTitle(form.agent));
 
 /** Reads the agent's state; an answer for an agent left since is dropped. */
@@ -73,7 +75,7 @@ onMounted(() => {
   void loadInfo(form.agent);
 });
 
-const subscription = computed(() => !codex.value && info.value?.login === "subscription");
+const subscription = computed(() => caps.value.dollar && info.value?.login === "subscription");
 const refusal = computed<RunRefusal | null>(() => formRefusal(form, info.value));
 const REFUSAL_KEY = {
   checking: "run.checking",
@@ -87,14 +89,29 @@ const REFUSAL_KEY = {
 } as const;
 /** The refusal sentence; the agent's name fills the shared ones, Codex has its own "update" sentence. */
 function refusalText(r: RunRefusal): string {
-  if (r === "notSupported" && codex.value) return tw("run.notSupportedCodex");
+  if (r === "notSupported" && form.agent !== "claude") return tw(NOT_SUPPORTED_KEY[form.agent]);
   if (r === "checking" || r === "notInstalled") return tw(REFUSAL_KEY[r], agentName.value);
   return tw(REFUSAL_KEY[r]);
 }
+const NOT_SUPPORTED_KEY = {
+  codex: "run.notSupportedCodex",
+  vibe: "run.notSupportedVibe",
+  opencode: "run.notSupportedOpencode",
+} as const;
 const LOGIN_KEY = { chatgpt: "run.loginChatGpt", apiKey: "run.loginApiKeyCodex", unknown: "run.loginUnknownCodex" } as const;
+const VIBE_LOGIN_KEY = { subscription: "run.loginVibeAccount", apiKey: "run.loginVibeApiKey", unknown: "run.loginVibeUnknown" } as const;
+const HINT_KEY = {
+  claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
+  codex: { write: "run.levelWriteHintCodex", read: "run.levelReadHintCodex" },
+  vibe: { write: "run.levelWriteHintVibe", read: "run.levelReadHintVibe" },
+  opencode: { write: "run.levelWriteHintOpencode", read: "run.levelReadHintOpencode" },
+} as const;
 const loginLine = computed(() => {
   const l = info.value?.login;
-  if (!codex.value || !l) return null;
+  if (!l) return null;
+  if (form.agent === "opencode") return tw("run.loginOpencode");
+  if (form.agent === "vibe") return tw(VIBE_LOGIN_KEY[l]);
+  if (!codex.value) return null;
   return tw(l === "subscription" ? LOGIN_KEY.chatgpt : l === "apiKey" ? LOGIN_KEY.apiKey : LOGIN_KEY.unknown);
 });
 /** An empty instruction is not an error to shout about before anything was typed: Start is just off. */
@@ -149,7 +166,6 @@ function onKey(e: KeyboardEvent) {
           <span>{{ defaultTabTitle(a) }}</span>
         </label>
       </div>
-      <p class="ws-run__note">{{ tw("run.agentsLater") }}</p>
 
       <fieldset class="ws-run__fieldset">
         <legend class="ws-run__label">{{ tw("run.level") }}</legend>
@@ -157,21 +173,21 @@ function onKey(e: KeyboardEvent) {
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="write" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelWrite") }}</span>
-            <span class="ws-run__note">{{ codex ? tw("run.levelWriteHintCodex") : tw("run.levelWriteHint") }}</span>
+            <span class="ws-run__note">{{ tw(HINT_KEY[form.agent].write) }}</span>
           </span>
         </label>
         <label class="ws-run__choice">
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="read" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelRead") }}</span>
-            <span class="ws-run__note">{{ codex ? tw("run.levelReadHintCodex") : tw("run.levelReadHint") }}</span>
+            <span class="ws-run__note">{{ tw(HINT_KEY[form.agent].read) }}</span>
           </span>
         </label>
       </fieldset>
 
       <div class="ws-run__limits">
         <div class="ws-run__field">
-          <label class="ws-run__label" :for="`${id}-turns`">{{ codex ? tw("run.steps") : tw("run.turns") }}</label>
+          <label class="ws-run__label" :for="`${id}-turns`">{{ caps.limitWord === "steps" ? tw("run.steps") : tw("run.turns") }}</label>
           <input
             :id="`${id}-turns`"
             v-model="form.maxTurns"
@@ -181,7 +197,7 @@ function onKey(e: KeyboardEvent) {
             :max="TURNS_MAX"
             step="1"
           />
-          <p v-if="codex" class="ws-run__note">{{ tw("run.stepsHint") }}</p>
+          <p v-if="caps.limitWord === 'steps'" class="ws-run__note">{{ tw("run.stepsHint") }}</p>
         </div>
         <div v-if="subscription" class="ws-run__field ws-run__field--wide">
           <p class="ws-run__note">{{ tw("run.noDollarLimit") }}</p>
@@ -192,8 +208,9 @@ function onKey(e: KeyboardEvent) {
         </div>
       </div>
       <p v-if="codex" class="ws-run__note">{{ tw("run.codexNoDollar") }}</p>
+      <p v-if="form.agent === 'opencode'" class="ws-run__note">{{ tw("run.opencodeNoDollar") }}</p>
       <p v-if="loginLine" class="ws-run__note">{{ loginLine }}</p>
-      <div v-if="!codex && (!subscription || form.useBudget)" class="ws-run__field">
+      <div v-if="caps.dollar && (!subscription || form.useBudget)" class="ws-run__field">
         <label class="ws-run__label" :for="`${id}-budget`">{{ tw("run.budget") }}</label>
         <input
           :id="`${id}-budget`"
