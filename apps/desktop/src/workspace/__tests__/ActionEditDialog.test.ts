@@ -249,6 +249,16 @@ describe("ActionEditDialog", () => {
     expect(save().disabled).toBe(false);
   });
 
+  it("a whole dollar limit is a valid step (any cent is)", async () => {
+    await mount(null);
+    const budget = dlg().querySelectorAll<HTMLInputElement>("input[type=number]")[1];
+    expect(budget.getAttribute("step")).toBe("0.01");
+    budget.value = "3";
+    expect(budget.validity.stepMismatch).toBe(false);
+    budget.value = "2.37";
+    expect(budget.validity.stepMismatch).toBe(false);
+  });
+
   it("has no pill-shaped button", () => {
     const src = source;
     expect(src).not.toContain("--radius-pill");

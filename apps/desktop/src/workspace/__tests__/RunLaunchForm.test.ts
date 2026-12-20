@@ -114,11 +114,21 @@ describe("RunLaunchForm", () => {
   it("an API key shows the $2 field and sends it", async () => {
     info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
     const { started } = await mount();
-    const budget = dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.5"]')!;
+    const budget = dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.01"]')!;
     expect(budget.value).toBe("2");
     await type(prompt(), "go");
     start().click();
     expect(started[0].maxBudgetUsd).toBe(2);
+  });
+
+  it("the default whole dollar limit is a valid step (any cent is)", async () => {
+    info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
+    await mount();
+    const budget = dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.01"]')!;
+    budget.value = "3";
+    expect(budget.validity.stepMismatch).toBe(false);
+    budget.value = "2.37";
+    expect(budget.validity.stepMismatch).toBe(false);
   });
 
   it("a subscription can still set a dollar limit", async () => {
@@ -127,7 +137,7 @@ describe("RunLaunchForm", () => {
     const box = dlg().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     box.click();
     await nextTick();
-    expect(dlg().querySelector('input[step="0.5"]')).not.toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).not.toBeNull();
     await type(prompt(), "go");
     start().click();
     expect(started[0].maxBudgetUsd).toBe(2);
@@ -173,7 +183,7 @@ describe("RunLaunchForm", () => {
     expect(dlg().textContent).toContain(tw("run.codexNoDollar"));
     expect(dlg().textContent).toContain(tw("run.steps"));
     expect(dlg().querySelector('input[type="checkbox"]')).toBeNull();
-    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).toBeNull();
     await type(prompt(), "go");
     start().click();
     expect(started[0]).toMatchObject({ agent: "codex", maxBudgetUsd: null });
@@ -217,7 +227,7 @@ describe("RunLaunchForm", () => {
     expect(dlg().textContent).toContain(tw("run.loginVibeAccount"));
     expect(dlg().textContent).toContain(tw("run.levelWriteHintVibe"));
     expect(dlg().textContent).not.toContain(tw("run.levelWriteHint"));
-    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).toBeNull();
     expect(dlg().querySelector('input[type="checkbox"]')).not.toBeNull();
     await type(prompt(), "go");
     start().click();
@@ -229,7 +239,7 @@ describe("RunLaunchForm", () => {
     await mount();
     await pick("vibe");
     expect(dlg().textContent).toContain(tw("run.loginVibeApiKey"));
-    expect(dlg().querySelector('input[step="0.5"]')).not.toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).not.toBeNull();
   });
 
   it("Vibe with an unknown login says so", async () => {
@@ -256,7 +266,7 @@ describe("RunLaunchForm", () => {
     expect(dlg().textContent).toContain(tw("run.opencodeNoDollar"));
     expect(dlg().textContent).toContain(tw("run.loginOpencode"));
     expect(dlg().textContent).toContain(tw("run.levelWriteHintOpencode"));
-    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).toBeNull();
     expect(dlg().querySelector('input[type="checkbox"]')).toBeNull();
     await type(prompt(), "go");
     start().click();
@@ -479,7 +489,7 @@ describe("RunLaunchForm", () => {
 
     it("a subscription login keeps the preset's dollar limit", async () => {
       const { started } = await mount({ preset: P({ source: "personal", fileName: null, maxBudgetUsd: 3 }) });
-      expect(dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.5"]')!.value).toBe("3");
+      expect(dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.01"]')!.value).toBe("3");
       start().click();
       expect(started[0].maxBudgetUsd).toBe(3);
     });

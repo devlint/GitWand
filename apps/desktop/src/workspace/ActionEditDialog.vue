@@ -138,7 +138,7 @@ function submit(e?: MouseEvent) {
         </div>
         <div v-if="caps.dollar" class="ws-ae__field">
           <label class="ws-ae__label" :for="`${id}-budget`">{{ tw("run.budget") }}</label>
-          <input :id="`${id}-budget`" v-model="form.maxBudgetUsd" type="number" class="ws-ae__input ws-ae__num" :min="BUDGET_MIN" :max="BUDGET_MAX" step="0.5" @input="onNumber('budget', $event)" />
+          <input :id="`${id}-budget`" v-model="form.maxBudgetUsd" type="number" class="ws-ae__input ws-ae__num" :min="BUDGET_MIN" :max="BUDGET_MAX" step="0.01" @input="onNumber('budget', $event)" />
           <p class="ws-ae__note">{{ tw("action.noBudget") }}</p>
         </div>
       </div>

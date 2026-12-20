@@ -250,7 +250,7 @@ function onKey(e: KeyboardEvent) {
           class="ws-run__input ws-run__num"
           :min="BUDGET_MIN"
           :max="BUDGET_MAX"
-          step="0.5"
+          step="0.01"
         />
       </div>
 
