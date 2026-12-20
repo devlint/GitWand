@@ -772,7 +772,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.startWithoutAskingHint": "按这些设置立即开始。如果缺少内容，或指令包含他人撰写的文本，表单仍会打开。",
   "action.save": "保存",
   "action.badName": "请为操作命名，最多 60 个字符。",
-  "action.reservedName": "以 “personal-” 或 “Personal ”（带空格）开头的名称是保留的，请换一个名称。",
+  "action.reservedName": "名称不能以单词 “personal” 加空格、连字符或其他分隔符开头（不区分大小写），请换一个名称。",
   "action.nameTaken": "你已有同名的操作。",
   "action.badInstruction": "请填写指令，最多 16,000 个字符。",
   "action.badTurns": "轮数或步数限制必须是 1 到 200 的整数。",

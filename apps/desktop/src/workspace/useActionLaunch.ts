@@ -258,6 +258,8 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   /** Variables, then the form or a direct start. The entry has passed the trust check. */
   async function finish(req: LaunchReq, entry: CatalogEntry): Promise<string | null> {
     const { task, known } = req;
+    // Defence in depth: `notStartable` already refused this; the `?? "claude"` below must never run another agent.
+    if (entry.unknownAgent !== null) return tw("run.notInstalled", entry.unknownAgent.slice(0, 40));
     if (entry.source === "repository" && entry.state !== "ready") return tw("action.refuseNotTrusted"); // defence in depth
     const r = await resolveInstruction(entry.instruction, task, deps.resolve, known);
     if (stale(req)) return null;

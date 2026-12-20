@@ -315,6 +315,20 @@ describe("choose: personal and variables", () => {
     expect(deps.openForm).not.toHaveBeenCalled();
   });
 
+  it("finish refuses an unknown agent by itself, even if the earlier check was passed", async () => {
+    const p = mine({ startWithoutAsking: true });
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    const real = launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!;
+    // The first read (notStartable) sees a known agent, the next one (finish) an unknown one.
+    let reads = 0;
+    const sneaky = Object.defineProperty({ ...real }, "unknownAgent", { get: () => (reads++ === 0 ? null : "gemini"), enumerable: true });
+    await launch.choose(sneaky as CatalogEntry);
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(launch.picker.value!.refusal).toBe(en["run.notInstalled"].replace("{0}", "gemini"));
+  });
+
   it("with {prComments} the form opens with thirdParty true, nothing starts", async () => {
     const p = mine({ startWithoutAsking: true, instruction: "{prComments}" });
     const { launch, deps, resolve } = setup();
@@ -404,6 +418,18 @@ describe("runByKey", () => {
     expect(preset!.prompt).toContain("build");
     expect(preset!.prompt).toContain("PR #7");
     expect(deps.openForm.mock.calls[0][2]).toBe(true);
+  });
+
+  it("a kept personal Fix CI with an unknown agent does not hide the built-in", async () => {
+    saveSettings({
+      ...loadSettings(),
+      runActions: [{ id: "later", name: "Fix CI", instruction: "later", agent: "gemini", level: "write", maxTurns: null, maxBudgetUsd: null, startWithoutAsking: false }],
+    });
+    const { launch, deps } = setup();
+    const r = await launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url });
+    expect(r).toBeNull();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(deps.openForm.mock.calls[0][1]!.source).toBe("builtin");
   });
 
   it("an untrusted fix-ci.md of the repository opens the trust dialog and nothing else", async () => {

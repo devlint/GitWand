@@ -772,7 +772,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.startWithoutAskingHint": "Se inicia de inmediato con estos ajustes. El formulario se abre igualmente si falta algo o si la instrucción incluye texto escrito por otras personas.",
   "action.save": "Guardar",
   "action.badName": "Ponle un nombre a la Acción, 60 caracteres como máximo.",
-  "action.reservedName": "Los nombres que empiezan por «personal-» o «Personal » (con espacio) están reservados. Elige otro nombre.",
+  "action.reservedName": "Un nombre no puede empezar por la palabra «personal» seguida de un espacio, un guion o cualquier otro separador, en mayúsculas o minúsculas. Elige otro nombre.",
   "action.nameTaken": "Ya tienes una Acción con este nombre.",
   "action.badInstruction": "Escribe la instrucción, 16.000 caracteres como máximo.",
   "action.badTurns": "El límite de turnos o pasos debe ser un número entero de 1 a 200.",

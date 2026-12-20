@@ -200,7 +200,7 @@ export function buildCatalog(i: {
 
   // Same key: the winner (entryForKey) hides the others from the key.
   // Same display name under another key: a note only.
-  const live = out.filter((e) => e.state !== "error");
+  const live = out.filter((e) => e.state !== "error" && e.unknownAgent === null);
   const nameOf = (e: CatalogEntry) => e.name.trim().normalize("NFC").toLowerCase();
   for (const e of live) {
     const winner = entryForKey(out, e.key);
@@ -217,11 +217,11 @@ export function buildCatalog(i: {
   return out;
 }
 
-/** The winner for a key: repository > personal > built-in; null when none. An `error` entry never wins. */
+/** The winner for a key: repository > personal > built-in; null when none. An `error` entry or one with an unknown agent never wins. */
 export function entryForKey(catalog: readonly CatalogEntry[], key: string): CatalogEntry | null {
   let best: CatalogEntry | null = null;
   for (const e of catalog) {
-    if (e.key !== key || e.state === "error") continue;
+    if (e.key !== key || e.state === "error" || e.unknownAgent !== null) continue;
     if (best === null || RANK[e.source] < RANK[best.source]) best = e;
   }
   return best;

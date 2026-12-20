@@ -65,6 +65,13 @@ describe("buildCatalog", () => {
     expect(cat.find((e) => e.personalId === "p2")!.unknownAgent).toBeNull();
   });
 
+  it("an entry with an unknown agent never wins a key, and shadows nothing", () => {
+    const cat = buildCatalog({ ...none, personal: [{ ...personal("p1", "Fix CI"), agent: "gemini" }] });
+    expect(entryForKey(cat, "fix-ci")!.source).toBe("builtin");
+    expect(cat.find((e) => e.personalId === "p1")!.shadowedBy).toBeNull();
+    expect(cat.find((e) => e.source === "builtin" && e.key === "fix-ci")!.shadowedBy).toBeNull();
+  });
+
   it("a same display name under another key is a note, never a shadow", () => {
     const cat = buildCatalog({ ...none, listing: listing([file("zzz.md", "---\nname: RUN TESTS\n---\nx")]), personal: [personal("p1", "run tests")] });
     const p = cat.find((e) => e.source === "personal")!;
