@@ -345,6 +345,18 @@ describe("RunLaunchForm", () => {
       expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
     });
 
+    it("after the guard, the second click of a double click does not confirm; a single click does", async () => {
+      const { started } = await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      afterGuard();
+      byText(tw("action.confirmWriteStart"))!.dispatchEvent(new MouseEvent("click", { detail: 2, bubbles: true }));
+      await nextTick();
+      expect(started).toHaveLength(0);
+      byText(tw("action.confirmWriteStart"))!.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+      expect(started).toHaveLength(1);
+    });
+
     it("swapping the preset prop on a mounted form does not drop the write confirmation", async () => {
       const live = ref<ActionPreset | null>(P());
       const started: RunStartRequest[] = [];

@@ -152,7 +152,9 @@ const sourceLine = computed(() => {
 });
 
 /** The confirm button: not within the guard of the sentence appearing. */
-function confirmStart() {
+function confirmStart(e: MouseEvent) {
+  // The second click of a double click (slower than the guard) is not an answer either.
+  if (e.detail > 1) return;
   if (Date.now() - confirmShownAt < CONFIRM_GUARD_MS) return;
   submit();
 }
@@ -269,7 +271,7 @@ function onKey(e: KeyboardEvent) {
       <template v-if="confirming">
         <p class="ws-run__confirm" role="alert">{{ tw("action.confirmWrite") }}</p>
         <button ref="backButton" type="button" class="bm-btn bm-btn--ghost" @click="confirming = false">{{ tw("action.back") }}</button>
-        <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="confirmStart">
+        <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="confirmStart($event)">
           {{ tw("action.confirmWriteStart") }}
         </button>
       </template>
