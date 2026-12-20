@@ -881,6 +881,7 @@ export const DOMAINS = {
       "workspace/runReaders/*.ts",
       "workspace/runState.ts",
       "workspace/runAgents.ts",
+      "workspace/actionFile.ts",
       "workspace/runRecords.ts",
       "workspace/useRuns.ts",
       "workspace/runLaunch.ts",
