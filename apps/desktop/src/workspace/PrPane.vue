@@ -74,10 +74,10 @@ watch(actionContext, () => {
 async function runAction(key: BuiltinKey): Promise<void> {
   const st = props.standing;
   if (!actionRun || actionPending.value !== null || st.kind !== "pr" || actionRun.disabledReason(props.taskPath) !== null) return;
-  const known: KnownFacts = { prNumber: st.number };
+  // The PR's URL goes with its number on both paths: a replacing Action may also use {failingChecks}.
+  const known: KnownFacts = { prNumber: st.number, prUrl: st.url };
   if (key === "fix-ci") {
     if (!failingChecks.value) return;
-    known.prUrl = st.url;
     known.failed = failingChecks.value;
   } else {
     if (!props.panel || !hasThreads.value) return;

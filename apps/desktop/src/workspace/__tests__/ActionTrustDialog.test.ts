@@ -88,6 +88,36 @@ describe("ActionTrustDialog", () => {
     expect(dlg().querySelector(".ws-trust__note")).toBeNull();
   });
 
+  it("two files that differ only by case keep distinct list keys (no duplicate-key warning on update)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const upper = { ...entry("Fix.md"), key: "fix" };
+    const lower = { ...entry("fix.md"), key: "fix" };
+    const state = reactive({ busy: false });
+    app = createApp(
+      defineComponent({
+        render: () =>
+          h(ActionTrustDialog, {
+            entries: [
+              { entry: upper, text: "upper" },
+              { entry: lower, text: "lower" },
+            ],
+            busy: state.busy,
+            id: 1,
+          }),
+      }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    app.mount(host);
+    await nextTick();
+    expect([...dlg().querySelectorAll("pre")].map((p) => p.textContent)).toEqual(["upper", "lower"]);
+    state.busy = true;
+    await nextTick();
+    const duplicate = warn.mock.calls.some((c) => String(c[0]).includes("Duplicate keys"));
+    warn.mockRestore();
+    expect(duplicate).toBe(false);
+  });
+
   it("Trust emits trust with the shown {key, hash} pairs", async () => {
     const m = await mount([{ entry: entry("a.md"), text: "x" }]);
     await later();

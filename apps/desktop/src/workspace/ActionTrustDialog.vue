@@ -82,7 +82,7 @@ function onTrustKey(e: KeyboardEvent) {
     <div class="ws-trust">
       <p class="ws-trust__intro">{{ tw("action.trustIntro") }}</p>
       <p v-if="anyMarked" class="ws-trust__note">{{ tw("action.trustInvisible") }}</p>
-      <section v-for="s in shown" :key="s.key" class="ws-trust__file">
+      <section v-for="s in shown" :key="s.name" class="ws-trust__file">
         <h3 class="ws-trust__path">{{ s.path }} <span class="ws-trust__lines">· {{ s.lines === 1 ? tw("action.trustLinesOne") : tw("action.trustLinesOther", s.lines) }}</span></h3>
         <pre class="ws-trust__text">{{ s.text }}</pre>
       </section>

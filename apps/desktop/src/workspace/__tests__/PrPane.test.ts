@@ -308,7 +308,11 @@ describe("PrPane — contextual Actions", () => {
     expect(btn(tw("action.fixCiButton"))).toBeUndefined();
     btn(tw("action.addressReviewButton"))!.click();
     await settle();
-    expect(a.runByKey).toHaveBeenCalledWith("/task", "address-review-comments", { prNumber: 7, comments: panel.prComments.value });
+    expect(a.runByKey).toHaveBeenCalledWith("/task", "address-review-comments", {
+      prNumber: 7,
+      prUrl: "u",
+      comments: panel.prComments.value,
+    });
   });
 
   it("only resolved threads: no Address button", async () => {
