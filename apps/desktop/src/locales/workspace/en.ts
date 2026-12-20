@@ -768,6 +768,7 @@ const en = {
   "action.trustIntro": "These Actions come from the repository and can start agents. Read each one in full before you trust it. GitWand asks again if a file changes.",
   "action.trustInvisible": "Hidden or unusual characters are shown as ⟨U+XXXX⟩ markers so that nothing in the text stays invisible.",
   "action.trustButton": "Trust these Actions",
+  "action.trustLines": "{0} lines",
   "action.thirdParty": "This Action includes text written by others (review comments, CI logs): check it before starting.",
 } as const;
 

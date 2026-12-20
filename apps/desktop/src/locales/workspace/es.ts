@@ -759,6 +759,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.trustIntro": "Estas Acciones vienen del repositorio y pueden iniciar agentes. Lee cada una completa antes de confiar en ella. GitWand vuelve a preguntar si un archivo cambia.",
   "action.trustInvisible": "Los caracteres ocultos o inusuales se muestran como marcas ⟨U+XXXX⟩ para que nada del texto quede invisible.",
   "action.trustButton": "Confiar en estas Acciones",
+  "action.trustLines": "{0} líneas",
   "action.thirdParty": "Esta Acción incluye texto escrito por otras personas (comentarios de revisión, registros de CI): revísalo antes de iniciar.",
 };
 

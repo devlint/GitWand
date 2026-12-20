@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import type { CatalogEntry } from "../actionCatalog";
 import ActionTrustDialog from "../ActionTrustDialog.vue";
 import { CONFIRM_GUARD_MS } from "../runLaunch";
@@ -9,7 +9,7 @@ function entry(fileName: string): CatalogEntry {
   return {
     key: fileName, source: "repository", name: fileName, description: null, agent: null, level: null,
     maxTurns: null, maxBudgetUsd: null, instruction: "", startWithoutAsking: false, personalId: null,
-    file: { name: fileName, hash: "h" }, state: "untrusted", error: null, shadowedBy: null, sameNameAs: null,
+    file: { name: fileName, hash: `hash-${fileName}` }, state: "untrusted", error: null, shadowedBy: null, sameNameAs: null,
   };
 }
 
@@ -24,16 +24,27 @@ afterEach(() => {
 async function mount(items: { entry: CatalogEntry; text: string }[], busy = false) {
   let trusted = 0;
   let cancelled = 0;
+  const payloads: unknown[] = [];
+  const state = reactive({ items });
   app = createApp(
     defineComponent({
-      render: () => h(ActionTrustDialog, { entries: items, busy, onTrust: () => trusted++, onCancel: () => cancelled++ }),
+      render: () =>
+        h(ActionTrustDialog, {
+          entries: state.items,
+          busy,
+          onTrust: (p: unknown) => {
+            trusted++;
+            payloads.push(p);
+          },
+          onCancel: () => cancelled++,
+        }),
     }),
   );
   const host = document.createElement("div");
   document.body.appendChild(host);
   app.mount(host);
   await nextTick();
-  return { trusted: () => trusted, cancelled: () => cancelled };
+  return { trusted: () => trusted, cancelled: () => cancelled, payloads, state };
 }
 const dlg = () => document.querySelector<HTMLElement>(".base-modal")!;
 const trustBtn = () => dlg().querySelector<HTMLButtonElement>(".bm-btn--primary")!;
@@ -71,17 +82,43 @@ describe("ActionTrustDialog", () => {
     expect(dlg().querySelector(".ws-trust__note")).toBeNull();
   });
 
-  it("Trust emits trust, Cancel emits cancel, Escape cancels", async () => {
+  it("Trust emits trust with the shown {key, hash} pairs", async () => {
     const m = await mount([{ entry: entry("a.md"), text: "x" }]);
     await later();
     trustBtn().click();
     expect(m.trusted()).toBe(1);
+    expect(m.payloads[0]).toEqual([{ key: "a.md", name: "a.md", hash: "hash-a.md" }]);
+    expect(m.cancelled()).toBe(0);
+  });
+
+  it("Cancel emits exactly one cancel", async () => {
+    const m = await mount([{ entry: entry("a.md"), text: "x" }]);
     cancelBtn().click();
     expect(m.cancelled()).toBe(1);
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(m.trusted()).toBe(0);
+  });
+
+  it("Escape emits exactly one cancel", async () => {
+    const m = await mount([{ entry: entry("a.md"), text: "x" }]);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await nextTick();
-    expect(m.cancelled()).toBeGreaterThanOrEqual(2);
+    expect(m.cancelled()).toBe(1);
+    expect(m.trusted()).toBe(0);
+  });
+
+  it("pins what was shown: a props change while open changes neither text nor payload", async () => {
+    const m = await mount([{ entry: entry("a.md"), text: "original" }]);
+    m.state.items = [{ entry: { ...entry("a.md"), file: { name: "a.md", hash: "NEW" } }, text: "swapped" }];
+    await nextTick();
+    expect(dlg().querySelector("pre")!.textContent).toBe("original");
+    await later();
+    trustBtn().click();
+    expect(m.payloads[0]).toEqual([{ key: "a.md", name: "a.md", hash: "hash-a.md" }]);
+  });
+
+  it("shows each file's line count", async () => {
+    await mount([{ entry: entry("a.md"), text: "one\ntwo\nthree" }]);
+    expect(dlg().querySelector(".ws-trust__path")!.textContent).toContain("3");
   });
 
   it("ignores a click right after it appears (double click) and a later double click", async () => {

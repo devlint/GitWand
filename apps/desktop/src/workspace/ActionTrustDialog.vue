@@ -3,7 +3,7 @@
  * Asks once per repository before its Actions can start: each untrusted or changed Action's file, in full.
  * The text is shown as text, with hidden characters turned into markers, so nothing in it is invisible.
  */
-import { computed, nextTick, onMounted, ref } from "vue";
+import { nextTick, onMounted, ref } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { tw } from "../utils/workspaceStrings";
@@ -12,7 +12,13 @@ import type { CatalogEntry } from "./actionCatalog";
 import { CONFIRM_GUARD_MS } from "./runLaunch";
 
 const props = defineProps<{ entries: { entry: CatalogEntry; text: string }[]; busy?: boolean }>();
-const emit = defineEmits<{ trust: []; cancel: [] }>();
+/** What the user was shown, and so what a "trust" answers for. */
+export interface TrustedFile {
+  key: string;
+  name: string;
+  hash: string;
+}
+const emit = defineEmits<{ trust: [files: TrustedFile[]]; cancel: [] }>();
 
 const { t } = useI18n();
 const cancelButton = ref<HTMLButtonElement | null>(null);
@@ -24,20 +30,32 @@ onMounted(() => {
   void nextTick(() => cancelButton.value?.focus());
 });
 
-const shown = computed(() =>
-  props.entries.map(({ entry, text }) => {
-    const marked = markInvisible(text);
-    return { key: entry.key, path: `.gitwand/actions/${entry.file?.name ?? entry.name}`, text: marked, marked: marked !== text };
-  }),
-);
-const anyMarked = computed(() => shown.value.some((s) => s.marked));
+// Pinned when the dialog opens: a later change of the prop neither swaps the text under the reader's eyes
+// nor changes what "trust" answers for. A parent that wants to show other text mounts a new dialog.
+const shown = props.entries.map(({ entry, text }) => {
+  const marked = markInvisible(text);
+  const name = entry.file?.name ?? entry.name;
+  const lines = text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
+  return {
+    key: entry.key,
+    name,
+    hash: entry.file?.hash ?? null,
+    path: `.gitwand/actions/${name}`,
+    text: marked,
+    marked: marked !== text,
+    lines,
+  };
+});
+const anyMarked = shown.some((s) => s.marked);
 
 function trust(e: MouseEvent) {
   if (props.busy) return;
   // The second click of a double click, however slow, is not an answer; nor is one within the guard.
   if (e.detail > 1) return;
   if (Date.now() - shownAt < CONFIRM_GUARD_MS) return;
-  emit("trust");
+  const files: TrustedFile[] = [];
+  for (const s of shown) if (s.hash !== null) files.push({ key: s.key, name: s.name, hash: s.hash });
+  emit("trust", files);
 }
 
 /** A key held down on the button repeats: it never answers. */
@@ -52,7 +70,7 @@ function onTrustKey(e: KeyboardEvent) {
       <p class="ws-trust__intro">{{ tw("action.trustIntro") }}</p>
       <p v-if="anyMarked" class="ws-trust__note">{{ tw("action.trustInvisible") }}</p>
       <section v-for="s in shown" :key="s.key" class="ws-trust__file">
-        <h3 class="ws-trust__path">{{ s.path }}</h3>
+        <h3 class="ws-trust__path">{{ s.path }} <span class="ws-trust__lines">· {{ tw("action.trustLines", s.lines) }}</span></h3>
         <pre class="ws-trust__text">{{ s.text }}</pre>
       </section>
     </div>
@@ -88,10 +106,12 @@ function onTrustKey(e: KeyboardEvent) {
   font: 600 12px var(--font-mono);
   overflow-wrap: anywhere;
 }
+.ws-trust__lines {
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
 .ws-trust__text {
   margin: 0;
-  max-height: 220px;
-  overflow: auto;
   padding: 8px 10px;
   font: 12px/1.5 var(--font-mono);
   white-space: pre-wrap;
