@@ -25,6 +25,7 @@ async function mount(items: { entry: CatalogEntry; text: string }[], busy = fals
   let trusted = 0;
   let cancelled = 0;
   const payloads: unknown[] = [];
+  const ids: unknown[] = [];
   const state = reactive({ items });
   app = createApp(
     defineComponent({
@@ -32,11 +33,16 @@ async function mount(items: { entry: CatalogEntry; text: string }[], busy = fals
         h(ActionTrustDialog, {
           entries: state.items,
           busy,
-          onTrust: (p: unknown) => {
+          id: 7,
+          onTrust: (id: unknown, p: unknown) => {
             trusted++;
+            ids.push(["trust", id]);
             payloads.push(p);
           },
-          onCancel: () => cancelled++,
+          onCancel: (id: unknown) => {
+            cancelled++;
+            ids.push(["cancel", id]);
+          },
         }),
     }),
   );
@@ -44,7 +50,7 @@ async function mount(items: { entry: CatalogEntry; text: string }[], busy = fals
   document.body.appendChild(host);
   app.mount(host);
   await nextTick();
-  return { trusted: () => trusted, cancelled: () => cancelled, payloads, state };
+  return { trusted: () => trusted, cancelled: () => cancelled, payloads, ids, state, unmount: async () => { app?.unmount(); app = null; await nextTick(); } };
 }
 const dlg = () => document.querySelector<HTMLElement>(".base-modal")!;
 const trustBtn = () => dlg().querySelector<HTMLButtonElement>(".bm-btn--primary")!;
@@ -104,6 +110,34 @@ describe("ActionTrustDialog", () => {
     await nextTick();
     expect(m.cancelled()).toBe(1);
     expect(m.trusted()).toBe(0);
+  });
+
+  it("echoes its id in both answers", async () => {
+    const m = await mount([{ entry: entry("a.md"), text: "x" }]);
+    await later();
+    trustBtn().click();
+    expect(m.ids).toEqual([["trust", 7]]);
+    app?.unmount();
+    document.body.innerHTML = "";
+    const c = await mount([{ entry: entry("a.md"), text: "x" }]);
+    cancelBtn().click();
+    expect(c.ids).toEqual([["cancel", 7]]);
+  });
+
+  it("unmounted without an answer, it cancels with its id; an answered dialog does not cancel again", async () => {
+    const m = await mount([{ entry: entry("a.md"), text: "x" }]);
+    await m.unmount();
+    expect(m.ids).toEqual([["cancel", 7]]);
+    const n = await mount([{ entry: entry("a.md"), text: "x" }]);
+    await later();
+    trustBtn().click();
+    await n.unmount();
+    expect(n.ids).toEqual([["trust", 7]]);
+    document.body.innerHTML = "";
+    const c = await mount([{ entry: entry("a.md"), text: "x" }]);
+    cancelBtn().click();
+    await c.unmount();
+    expect(c.ids).toEqual([["cancel", 7]]);
   });
 
   it("pins what was shown: a props change while open changes neither text nor payload", async () => {

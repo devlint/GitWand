@@ -63,6 +63,7 @@ const emit = defineEmits<{
   activity: [];
   rename: [task: Task, name: string | null];
   archive: [task: Task];
+  "run-action": [task: Task];
   dismissPr: [task: Task, number: number];
   restore: [group: TaskGroup, archived: ArchivedTask];
   forget: [group: TaskGroup, archived: ArchivedTask];
@@ -216,6 +217,7 @@ function ordered(tasks: TaskGroup["tasks"]) {
               @rename="(name) => emit('rename', task, name)"
               :pr-merged="prHint?.(task) ?? null"
               @archive="emit('archive', task)"
+              @run-action="emit('run-action', task)"
               @dismiss-pr="(n) => emit('dismissPr', task, n)"
             />
           </li>

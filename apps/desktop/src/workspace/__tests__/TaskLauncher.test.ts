@@ -13,14 +13,16 @@ let host: HTMLElement;
 const launches: unknown[][] = [];
 
 const runs: number[] = [];
+const actions: number[] = [];
 async function mountLauncher(over: Partial<Task> = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
   launches.length = 0;
   runs.length = 0;
+  actions.length = 0;
   const task = { path: "/repo/wt", repoPath: "/repo", branch: "feat", isMain: false, ...over } as unknown as Task;
   app = createApp({
-    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a), onRun: () => runs.push(1) }),
+    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a), onRun: () => runs.push(1), onAction: () => actions.push(1) }),
   });
   app.mount(host);
   await nextTick();
@@ -79,7 +81,7 @@ describe("TaskLauncher background run", () => {
     expect(b.classList.contains("ws-btn--secondary")).toBe(true);
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
     const all = [...host.querySelectorAll("button")];
-    expect(all[all.length - 1]).toBe(b);
+    expect(all[all.length - 2]).toBe(b);
     b.click();
     expect(runs).toEqual([1]);
     expect(launches).toEqual([]);
@@ -89,6 +91,27 @@ describe("TaskLauncher background run", () => {
     await mountLauncher({ isMain: true });
     expect(host.querySelector('[data-launch="run"]')).toBeNull();
     expect(host.querySelector('[data-launch-hint="run"]')!.textContent).toBe(tw("run.mainTaskHint"));
+  });
+});
+
+describe("TaskLauncher Run an Action", () => {
+  it("a secondary button after the run button emits action", async () => {
+    await mountLauncher();
+    const b = host.querySelector<HTMLElement>('[data-launch="action"]')!;
+    expect(b.textContent!.trim()).toBe(tw("action.menuItem"));
+    expect(b.classList.contains("ws-btn--secondary")).toBe(true);
+    expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
+    const all = [...host.querySelectorAll("button")];
+    expect(all[all.length - 1]).toBe(b);
+    expect(all[all.length - 2]).toBe(host.querySelector('[data-launch="run"]'));
+    b.click();
+    expect(actions).toEqual([1]);
+    expect(runs).toEqual([]);
+  });
+
+  it("not offered on the main task", async () => {
+    await mountLauncher({ isMain: true });
+    expect(host.querySelector('[data-launch="action"]')).toBeNull();
   });
 });
 

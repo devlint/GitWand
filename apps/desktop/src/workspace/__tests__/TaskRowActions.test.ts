@@ -44,6 +44,7 @@ function render(t: Task) {
         onSelect: () => events.push(["select"]),
         onRename: (name: string | null) => events.push(["rename", name]),
         onArchive: () => events.push(["archive"]),
+        onRunAction: () => events.push(["runAction"]),
       } as never),
   });
   app.directive("tooltip", {
@@ -108,10 +109,11 @@ describe("TaskRow name and actions", () => {
     expect(more.getAttribute("aria-expanded")).toBe("true");
     const menu = q('[role="menu"]')!;
     expect(more.getAttribute("aria-controls")).toBe(menu.id);
-    expect(items().map((i) => i.textContent?.trim())).toEqual([tw("row.rename"), tw("row.archive")]);
+    expect(items().map((i) => i.textContent?.trim())).toEqual([tw("row.rename"), tw("action.menuItem"), tw("row.archive")]);
     expect(document.activeElement).toBe(items()[0]);
     key(menu, "ArrowDown");
     expect(document.activeElement).toBe(items()[1]);
+    key(menu, "ArrowDown");
     key(menu, "ArrowDown");
     expect(document.activeElement).toBe(items()[0]);
     key(menu, "Escape");
@@ -120,11 +122,29 @@ describe("TaskRow name and actions", () => {
     expect(document.activeElement).toBe(more);
   });
 
+  it("Run an Action sits after Rename, emits runAction and closes the menu", async () => {
+    const events = render(task());
+    await openMenu();
+    const item = q('[data-action="run-action"]')!;
+    expect(items()[1]).toBe(item);
+    expect(item.textContent!.trim()).toBe(tw("action.menuItem"));
+    item.click();
+    await nextTick();
+    expect(events).toEqual([["runAction"]]);
+    expect(q('[role="menu"]')).toBeNull();
+  });
+
+  it("the main task's menu has no Run an Action", async () => {
+    render(task({ isMain: true }));
+    await openMenu();
+    expect(q('[data-action="run-action"]')).toBeNull();
+  });
+
   it("opens the same menu on a right click", async () => {
     render(task());
     q(".ws-row")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await nextTick();
-    expect(items()).toHaveLength(2);
+    expect(items()).toHaveLength(3);
   });
 
   it("rename_saves_on_enter_cancels_on_escape_clears_when_empty", async () => {
@@ -226,7 +246,7 @@ describe("TaskRow name and actions", () => {
   it("archive emits archive", async () => {
     const events = render(task());
     await openMenu();
-    items()[1].click();
+    items()[2].click();
     await nextTick();
     expect(events).toEqual([["archive"]]);
     expect(q('[role="menu"]')).toBeNull();

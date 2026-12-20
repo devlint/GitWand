@@ -777,6 +777,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.badTurns": "El límite de turnos o pasos debe ser un número entero de 1 a 200.",
   "action.badBudget": "El límite en dólares debe estar entre 0,01 $ y 100 $.",
   "action.tooMany": "Puedes tener 50 Acciones como máximo.",
+  "action.menuItem": "Ejecutar una Acción…",
   "action.pickerTitle": "Ejecutar una Acción",
   "action.sectionRepo": "Este repositorio",
   "action.sectionRepoHint": "Desde .gitwand/actions en el worktree de esta tarea",

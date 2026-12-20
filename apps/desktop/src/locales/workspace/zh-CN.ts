@@ -777,6 +777,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.badTurns": "轮数或步数限制必须是 1 到 200 的整数。",
   "action.badBudget": "美元限制必须介于 $0.01 与 $100 之间。",
   "action.tooMany": "最多只能保留 50 个操作。",
+  "action.menuItem": "运行操作…",
   "action.pickerTitle": "运行操作",
   "action.sectionRepo": "此仓库",
   "action.sectionRepoHint": "来自此任务工作树中的 .gitwand/actions",

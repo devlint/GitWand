@@ -3,7 +3,7 @@
  * Asks once per repository before its Actions can start: each untrusted or changed Action's file, in full.
  * The text is shown as text, with hidden characters turned into markers, so nothing in it is invisible.
  */
-import { nextTick, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { tw } from "../utils/workspaceStrings";
@@ -11,18 +11,34 @@ import { markInvisible } from "./actionFile";
 import type { CatalogEntry } from "./actionCatalog";
 import { CONFIRM_GUARD_MS } from "./runLaunch";
 
-const props = defineProps<{ entries: { entry: CatalogEntry; text: string }[]; busy?: boolean }>();
+const props = defineProps<{
+  /** The question this dialog answers: echoed in both emits so the parent can tell a stale answer. */
+  id: number;
+  entries: { entry: CatalogEntry; text: string }[];
+  busy?: boolean;
+}>();
 /** What the user was shown, and so what a "trust" answers for. */
 export interface TrustedFile {
   key: string;
   name: string;
   hash: string;
 }
-const emit = defineEmits<{ trust: [files: TrustedFile[]]; cancel: [] }>();
+const emit = defineEmits<{ trust: [id: number, files: TrustedFile[]]; cancel: [id: number] }>();
 
 const { t } = useI18n();
 const cancelButton = ref<HTMLButtonElement | null>(null);
 let shownAt = 0;
+/** An answer was emitted: an unmount after it is not a cancel. */
+let answered = false;
+
+function cancel() {
+  answered = true;
+  emit("cancel", props.id);
+}
+// Closed without an answer (a parent that unmounts it): the launch must not stay locked.
+onBeforeUnmount(() => {
+  if (!answered) cancel();
+});
 
 onMounted(() => {
   shownAt = Date.now();
@@ -56,7 +72,8 @@ function trust(e: MouseEvent) {
   if (Date.now() - shownAt < CONFIRM_GUARD_MS) return;
   const files: TrustedFile[] = [];
   for (const s of shown) files.push({ key: s.key, name: s.name, hash: s.hash });
-  emit("trust", files);
+  answered = true;
+  emit("trust", props.id, files);
 }
 
 /** A key held down on the button repeats: it never answers. */
@@ -66,7 +83,7 @@ function onTrustKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <BaseModal :title="tw('action.trustTitle')" size="md" @close="emit('cancel')">
+  <BaseModal :title="tw('action.trustTitle')" size="md" @close="cancel">
     <div class="ws-trust">
       <p class="ws-trust__intro">{{ tw("action.trustIntro") }}</p>
       <p v-if="anyMarked" class="ws-trust__note">{{ tw("action.trustInvisible") }}</p>
@@ -76,7 +93,7 @@ function onTrustKey(e: KeyboardEvent) {
       </section>
     </div>
     <template #footer>
-      <button ref="cancelButton" type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
+      <button ref="cancelButton" type="button" class="bm-btn bm-btn--ghost" @click="cancel">{{ t("common.cancel") }}</button>
       <button
         type="button"
         class="bm-btn bm-btn--primary"

@@ -17,7 +17,12 @@ import RunAgentPicker from "./RunAgentPicker.vue";
 import { agentCaps, isRunAgent } from "./runAgents";
 import { BUDGET_MAX, BUDGET_MIN, TURNS_MAX, TURNS_MIN } from "./runLaunch";
 
-const props = defineProps<{ action: PersonalRunAction | null; others: PersonalRunAction[] }>();
+const props = defineProps<{
+  action: PersonalRunAction | null;
+  others: PersonalRunAction[];
+  /** The sentence of the last save the caller refused. */
+  error?: string | null;
+}>();
 const emit = defineEmits<{ save: [draft: PersonalDraft]; cancel: [] }>();
 
 const { t } = useI18n();
@@ -39,7 +44,7 @@ const caps = computed(() => agentCaps(form.agent));
 const badInput = reactive({ turns: false, budget: false });
 /** A save was emitted: a second one waits until the form or the list changes (the caller refused, say). */
 let sent = false;
-watch(() => props.others, () => (sent = false));
+watch(() => [props.others, props.error], () => (sent = false));
 watch(form, () => (sent = false), { deep: true });
 // The dollar field is unmounted (or remounted empty) with the agent: its half-typed text goes with it.
 watch(
@@ -145,6 +150,7 @@ function submit(e?: MouseEvent) {
       </label>
 
       <p v-if="shown" class="ws-ae__refusal" role="alert">{{ tw(REFUSAL_KEY[shown]) }}</p>
+      <p v-else-if="error" class="ws-ae__refusal" role="alert">{{ error }}</p>
     </div>
     <template #footer>
       <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>

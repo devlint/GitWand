@@ -786,6 +786,7 @@ const en = {
   "action.badTurns": "The step or turn limit must be a whole number from 1 to 200.",
   "action.badBudget": "The dollar limit must be between $0.01 and $100.",
   "action.tooMany": "You can keep 50 Actions at most.",
+  "action.menuItem": "Run an Action…",
   "action.pickerTitle": "Run an Action",
   "action.sectionRepo": "This repository",
   "action.sectionRepoHint": "From .gitwand/actions in this task's worktree",

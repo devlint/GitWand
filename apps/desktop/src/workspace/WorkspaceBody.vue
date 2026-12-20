@@ -33,7 +33,7 @@ import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
 import { osNotify } from "../composables/useOsNotification";
 import { createPrFeedSink } from "./prFeedSink";
-import { refreshSettings, useSettings } from "../composables/useSettings";
+import { loadSettings, refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
   useTerminalSessions,
@@ -106,7 +106,14 @@ import { useRuns } from "./useRuns";
 import { endSentence, exitText } from "./runChrome";
 import { exitOutcome } from "./runState";
 import type { RunRecord } from "./runRecords";
-import type { RunStartRequest } from "./runLaunch";
+import type { ActionPreset, RunStartRequest } from "./runLaunch";
+import { ACTION_RUN_KEY } from "./actionRun";
+import { defaultResolveDeps } from "./actionResolve";
+import { sharedActionTrust } from "./actionTrust";
+import { readPersonalActions } from "./personalActions";
+import { createActionLaunch } from "./useActionLaunch";
+import { runActionsList } from "../utils/backend-actions";
+import { runAgentInfo } from "../utils/backend-runs";
 import { waitFor } from "../utils/waitFor";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
 import { forgetTaskModesExcept, modeOf, setMode, watchedFolderFor, type TaskMode } from "./useTaskMode";
@@ -157,6 +164,9 @@ const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 const RunLaunchForm = defineAsyncComponent(() => import("./RunLaunchForm.vue"));
+const ActionPicker = defineAsyncComponent(() => import("./ActionPicker.vue"));
+const ActionTrustDialog = defineAsyncComponent(() => import("./ActionTrustDialog.vue"));
+const ActionEditDialog = defineAsyncComponent(() => import("./ActionEditDialog.vue"));
 const RunResumeStrip = defineAsyncComponent(() => import("./RunResumeStrip.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
@@ -281,7 +291,11 @@ function shellDialogOpen(): boolean {
     // A window in the pane is not a dialog: the palette and the new issue open beside it.
     toolWindows.open.value?.where === "modal" ||
     // The issue form in a task's pane is not a dialog either.
-    (createIssue.isOpen.value && issueHost.value === null)
+    (createIssue.isOpen.value && issueHost.value === null) ||
+    // The Actions picker, its trust question and its editor (set before their lazy chunks render).
+    actionPicker.value !== null ||
+    trustAsk.value !== null ||
+    actionEditor.value !== null
   );
 }
 /**
@@ -713,25 +727,62 @@ onBeforeUnmount(() => {
 // ─── Background runs ───────────────────────────────────────────
 const runs = useRuns();
 /** The launch form: for the selected task, or to continue an ended run. */
-const runForm = ref<{ task: Task; resumeOf: RunRecord | null } | null>(null);
+const runForm = ref<{ seq: number; task: Task; resumeOf: RunRecord | null; preset: ActionPreset | null; thirdParty: boolean } | null>(null);
+/** Bumped with every form: a form opened over another one (an Action chosen) is a new component, its preset pinned. */
+let runFormSeq = 0;
+function showRunForm(task: Task, resumeOf: RunRecord | null, preset: ActionPreset | null, thirdParty: boolean) {
+  runForm.value = { seq: ++runFormSeq, task, resumeOf, preset, thirdParty };
+}
 function openRunForm(resumeOf?: RunRecord | null) {
   const task = selected.value;
   // A run works in a task's own worktree, never in the main checkout.
   if (!task || task.isMain) return;
-  runForm.value = { task, resumeOf: resumeOf ?? null };
+  showRunForm(task, resumeOf ?? null, null, false);
+}
+/** Starts a run on `task`. Throws when it cannot start: the form reports it, an Action's direct start falls back to the form. */
+async function startRunOn(task: Task, req: RunStartRequest) {
+  await runs.startRun({ scope: task.path, taskPath: task.path, ...req, resumeOf: req.resumeOf ?? undefined });
+  // The run shows in Session mode.
+  setMode(task.path, "session");
 }
 async function startRunFromForm(req: RunStartRequest) {
   const form = runForm.value;
   runForm.value = null;
   if (!form) return;
   try {
-    await runs.startRun({ scope: form.task.path, taskPath: form.task.path, ...req, resumeOf: req.resumeOf ?? undefined });
-    // The run shows in Session mode.
-    setMode(form.task.path, "session");
+    await startRunOn(form.task, req);
   } catch (err) {
     console.error("Run failed to start:", err);
     reportError(errorText(err));
   }
+}
+
+// ─── Actions: a saved run form, started from the picker or a contextual button ──
+const actionLaunch = createActionLaunch({
+  task: (path) => taskAt(path) ?? null,
+  list: runActionsList,
+  trust: sharedActionTrust(),
+  personal: () => readPersonalActions(loadSettings()),
+  resolve: defaultResolveDeps(),
+  agentInfo: runAgentInfo,
+  settings: () => settings.value,
+  openForm: (task, preset, thirdParty) => showRunForm(task, null, preset, thirdParty),
+  start: startRunOn,
+  confirm,
+});
+provide(ACTION_RUN_KEY, actionLaunch.run);
+const { picker: actionPicker, trustAsk, editor: actionEditor } = actionLaunch;
+function openActionPicker(task: Task | null | undefined) {
+  // The main task never runs an Action (its buttons are hidden too).
+  if (!task || actionLaunch.run.disabledReason(task.path) !== null) return;
+  void actionLaunch.openPicker(task);
+}
+function closeActionEditor() {
+  actionEditor.value = null;
+}
+function runActionFromRow(task: Task) {
+  tasks.select(task.path, { repoPath: task.repoPath });
+  openActionPicker(task);
 }
 // Every run tab is fed whether or not it is shown (its status drives the task row), and after a reload.
 watchEffect(() => {
@@ -2089,6 +2140,7 @@ async function backToClassic() {
       @rename="(task, name) => tasks.rename(task, name)"
       @archive="archiver.archive"
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
+      @run-action="runActionFromRow"
       @restore="archiver.restore"
       @forget="archiver.forget"
     >
@@ -2210,7 +2262,7 @@ async function backToClassic() {
         <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
              before an agent starts. With tabs, the one bar sits in the terminal frame. -->
         <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" />
+          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" />
           <SessionStatusBar
             v-if="barShown"
             class="ws-launch__bar"
@@ -2274,6 +2326,7 @@ async function backToClassic() {
             :runs="taskAt(path)?.isMain === false"
             @launch-error="reportLaunchError"
             @new-run="openRunForm()"
+            @new-action-run="openActionPicker(taskAt(path))"
             @open-file="(rel: string) => void openRunFile(path, rel)"
             @continue="(r: RunRecord) => openRunForm(r)"
           />
@@ -2457,11 +2510,48 @@ async function backToClassic() {
     />
     <RunLaunchForm
       v-if="runForm"
-      :key="runForm.task.path + (runForm.resumeOf?.id ?? '')"
+      :key="runForm.seq"
       :task="runForm.task"
       :resume-of="runForm.resumeOf"
+      :preset="runForm.preset"
+      :third-party="runForm.thirdParty"
       @start="startRunFromForm"
       @cancel="runForm = null"
+    />
+    <ActionPicker
+      v-if="actionPicker"
+      :key="actionPicker.task.path"
+      :task="actionPicker.task"
+      :catalog="actionPicker.catalog"
+      :list-error="actionPicker.listError"
+      :truncated="actionPicker.listing?.truncated ?? false"
+      :refusal="actionPicker.refusal"
+      :busy="actionPicker.busy"
+      @run="actionLaunch.choose"
+      @trust="actionLaunch.reviewTrust"
+      @new="actionLaunch.openEditor(null)"
+      @edit="actionLaunch.openEditor"
+      @delete="actionLaunch.deleteAction"
+      @blank="actionLaunch.blank"
+      @cancel="actionLaunch.close"
+    />
+    <ActionTrustDialog
+      v-if="trustAsk"
+      :key="trustAsk.id"
+      :id="trustAsk.id"
+      :entries="trustAsk.entries"
+      :busy="trustAsk.busy"
+      @trust="(id, files) => void actionLaunch.answerTrust(true, id, files)"
+      @cancel="(id) => void actionLaunch.answerTrust(false, id)"
+    />
+    <ActionEditDialog
+      v-if="actionEditor"
+      :key="actionEditor.action?.id ?? 'new'"
+      :action="actionEditor.action"
+      :others="actionEditor.others"
+      :error="actionEditor.error"
+      @save="actionLaunch.saveEditor"
+      @cancel="closeActionEditor"
     />
     <WorktreeRemoveDialog
       v-if="removal"

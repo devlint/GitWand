@@ -53,6 +53,7 @@ const emit = defineEmits<{
   "new-ai-task": [];
   "tabs-mousedown": [e: MouseEvent];
   "new-run": [];
+  "new-action-run": [];
   /** A file a background run changed, relative to the task: Files mode shows it. */
   "open-file": [rel: string];
   /** Continue an ended run: asks the launch form for the next instruction. */
@@ -727,6 +728,12 @@ onBeforeUnmount(() => {
                 <polygon points="6 4 20 12 6 20 6 4"/>
               </svg>
               {{ tw('run.menuItem') }}
+            </button>
+            <button class="gw-menu__item tp__menu-item" role="menuitem" @click="selectDropdownItem(() => emit('new-action-run'))">
+              <svg class="tp__menu-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M13 2 4 14h7l-1 8 9-12h-7z"/>
+              </svg>
+              {{ tw('action.menuItem') }}
             </button>
           </template>
           <template v-if="classicMenu">

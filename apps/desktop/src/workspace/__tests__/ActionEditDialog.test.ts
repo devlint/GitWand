@@ -32,12 +32,12 @@ const mine = (over: Partial<PersonalRunAction> = {}): PersonalRunAction => ({
   ...over,
 });
 
-async function mount(action: PersonalRunAction | null, others: PersonalRunAction[] = []) {
+async function mount(action: PersonalRunAction | null, others: PersonalRunAction[] = [], error: string | null = null) {
   const saved: PersonalDraft[] = [];
   let cancelled = 0;
   app = createApp(
     defineComponent({
-      render: () => h(ActionEditDialog, { action, others, onSave: (d: PersonalDraft) => saved.push(d), onCancel: () => cancelled++ }),
+      render: () => h(ActionEditDialog, { action, others, error, onSave: (d: PersonalDraft) => saved.push(d), onCancel: () => cancelled++ }),
     }),
   );
   const host = document.createElement("div");
@@ -234,5 +234,15 @@ describe("ActionEditDialog", () => {
     const src = source;
     expect(src).not.toContain("--radius-pill");
     expect(src).not.toMatch(/border-radius:\s*9999/);
+  });
+
+  it("shows the sentence of a refused save as an alert", async () => {
+    await mount(null, [], "Could not save this Action.");
+    const alerts = [...dlg().querySelectorAll('[role="alert"]')].map((a) => a.textContent);
+    expect(alerts).toEqual(["Could not save this Action."]);
+    app?.unmount();
+    document.body.innerHTML = "";
+    await mount(null);
+    expect(dlg().querySelector('[role="alert"]')).toBeNull();
   });
 });
