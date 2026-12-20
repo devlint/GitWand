@@ -1,19 +1,31 @@
-//! The pure parts of OpenCode runs: `opencode serve` arguments, the session's
-//! permission rules, the event filter, the permission bridge and the lines
-//! GitWand writes itself. The driver (spawn, SSE, replies) lives elsewhere.
+//! OpenCode runs: `opencode serve` arguments, the session's permission
+//! rules, the event filter, the permission bridge and the lines GitWand
+//! writes itself (pure), then the driver: one private `opencode serve` per
+//! run on 127.0.0.1, its events, its permission requests and its turns.
 
-#![allow(dead_code)] // first caller: the OpenCode driver (Task 7)
-
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde_json::{json, Value};
 
 use super::agent_permissions::{
-    canonical, display_path, json_summary, plain, Decision, PermissionSummary,
+    canonical, display_path, global_hub, json_summary, plain, Decision, Outcome, PermissionHub,
+    PermissionSummary,
 };
-use super::agent_runs::RunLevel;
-use super::terminal::{truncated_marker, RUN_LINE_CAP};
+use super::agent_runs::{
+    agent_login_line, check_agent_session_id, run_command, user_echo_line, LoginKind, RunAgent,
+    RunLevel, StartSpec,
+};
+use super::opencode_http::Loopback;
+use super::terminal::{
+    self, truncated_marker, EventSink, LineWatch, PipeSpec, WatchAction, RUN_LINE_CAP,
+};
+use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 
 /// Flags `opencode serve --help` must list for a run to start.
 pub(crate) const OPENCODE_SERVE_FLAGS: [&str; 2] = ["--hostname", "--port"];
@@ -305,6 +317,747 @@ pub(crate) fn new_password() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the OS random source");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ── The run's process environment and worktree check ─────────────────────
+
+/// One change to the inherited environment of `opencode serve`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EnvOp {
+    Set(&'static str),
+    /// The run's password (only the driver knows it).
+    Password,
+    Remove,
+}
+
+/// What a run changes in the environment it inherits (Decision O10, as the
+/// maintainer ruled on 2026-12-20): the Claude keys and OpenCode's other
+/// password variable removed, the run's password set, and the worktree's
+/// project configuration off (a cloned repository's config is untrusted).
+/// The user's own configuration, `OPENCODE_CONFIG_CONTENT` included, is kept.
+pub(crate) fn opencode_run_env() -> Vec<(&'static str, EnvOp)> {
+    let mut env: Vec<(&'static str, EnvOp)> = CLAUDE_AUTH_OVERRIDE_ENV
+        .iter()
+        .map(|k| (*k, EnvOp::Remove))
+        .collect();
+    env.push(("OPENCODE_SERVER_PASSWORD", EnvOp::Remove));
+    env.push(("OPENCODE_PASSWORD", EnvOp::Password));
+    env.push(("OPENCODE_DISABLE_PROJECT_CONFIG", EnvOp::Set("1")));
+    env
+}
+
+/// Applies `opencode_run_env` after the inherited environment.
+pub(crate) fn apply_opencode_env(cmd: &mut Command, password: &str) {
+    for (name, op) in opencode_run_env() {
+        match op {
+            EnvOp::Set(v) => {
+                cmd.env(name, v);
+            }
+            EnvOp::Password => {
+                cmd.env(name, password);
+            }
+            EnvOp::Remove => {
+                cmd.env_remove(name);
+            }
+        }
+    }
+}
+
+/// `opencode_run_env` for the parity probe: `{env: [{name, value}]}`, a
+/// removal as `null`, the password as `"<password>"`.
+pub(crate) fn env_parity() -> Value {
+    let env: Vec<Value> = opencode_run_env()
+        .into_iter()
+        .map(|(name, op)| {
+            let value = match op {
+                EnvOp::Set(v) => json!(v),
+                EnvOp::Password => json!("<password>"),
+                EnvOp::Remove => Value::Null,
+            };
+            json!({ "name": name, "value": value })
+        })
+        .collect();
+    json!({ "env": env })
+}
+
+pub(crate) const OPENCODE_PLUGIN_REFUSAL: &str = "OpenCode cannot run in the background in this worktree: it has a `.opencode/plugin` or `.opencode/plugins` folder, and a repository's plugins run code on your machine.";
+
+/// A worktree that ships OpenCode plugins is refused: turning the project
+/// configuration off does not stop them (`ai.rs`, verified on 1.17.11). Any
+/// entry by those names counts, a file or a link included (fail closed).
+pub(crate) fn opencode_plugin_refusal(cwd: &Path) -> Option<&'static str> {
+    let dir = cwd.join(".opencode");
+    ["plugin", "plugins"]
+        .iter()
+        .any(|name| std::fs::symlink_metadata(dir.join(name)).is_ok())
+        .then_some(OPENCODE_PLUGIN_REFUSAL)
+}
+
+/// `GitWand: <the instruction's first non-blank line>`, 60 chars at most.
+pub(crate) fn opencode_title(prompt: &str) -> String {
+    let first = prompt
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let mut title: String = first.chars().take(TITLE_CAP).collect();
+    if first.chars().count() > TITLE_CAP {
+        title.push('…');
+    }
+    format!("GitWand: {title}")
+}
+
+const TITLE_CAP: usize = 60;
+const MESSAGE_CAP: usize = 500;
+
+/// OpenCode's error text in an answer body (`message`, `data.message` or
+/// `error.message`), capped. Never the request.
+pub(crate) fn server_message(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let found = [
+        v.get("message"),
+        v.get("data").and_then(|d| d.get("message")),
+        v.get("error").and_then(|d| d.get("message")),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(Value::as_str)?
+    .trim();
+    (!found.is_empty()).then(|| found.chars().take(MESSAGE_CAP).collect())
+}
+
+/// `per_` and 1 to 64 letters or digits: the only request ids put in a path.
+pub(crate) fn is_permission_id(id: &str) -> bool {
+    id.strip_prefix("per_").is_some_and(|t| {
+        (1..=64).contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
+// ── The driver ────────────────────────────────────────────────────────────
+
+/// What the driver uses that tests shorten or replace.
+pub(crate) struct OcOptions {
+    /// Where permission requests go; `None`: every request is refused.
+    pub hub: Option<&'static PermissionHub>,
+    /// How long the server has to print its port.
+    pub listen_timeout: Duration,
+    /// Connect / read bound of one request.
+    pub request_timeout: Duration,
+    /// How long the event stream may stay silent.
+    pub sse_idle: Duration,
+    /// How long a follow-up waits for the turn to end.
+    pub follow_up_wait: Duration,
+}
+
+impl OcOptions {
+    pub(crate) fn production() -> Self {
+        OcOptions {
+            hub: global_hub(),
+            listen_timeout: Duration::from_secs(20),
+            request_timeout: Duration::from_secs(5),
+            sse_idle: Duration::from_secs(120),
+            follow_up_wait: Duration::from_secs(3),
+        }
+    }
+}
+
+const STOP_INTERRUPT_TIMEOUT: Duration = Duration::from_secs(1);
+const RECONNECT_DELAY: Duration = Duration::from_millis(500);
+/// Events kept while the session id is not known yet.
+const EARLY_EVENTS_CAP: usize = 256;
+
+#[derive(Default)]
+struct Permissions {
+    /// OpenCode request id -> the hub's request id, while a card is up.
+    held: HashMap<String, String>,
+    /// Requests GitWand replied to: their `permission.replied` is ours.
+    answered: HashSet<String>,
+}
+
+/// One live OpenCode run. The password is not kept: only the two clients
+/// hold it, in their `Authorization` header.
+struct OcRun {
+    id: u64,
+    cwd: PathBuf,
+    max_turns: u32,
+    hub: Option<&'static PermissionHub>,
+    follow_up_wait: Duration,
+    client: OnceLock<Loopback>,
+    /// The same server with a 1 s bound, for Stop.
+    stop_client: OnceLock<Loopback>,
+    session: OnceLock<String>,
+    /// A turn is running (or the first prompt is not sent yet).
+    busy: AtomicBool,
+    /// The turn passed its step limit: its events are dropped until its end.
+    dropping: AtomicBool,
+    /// Stopped or ended: no reconnect, no new card.
+    closed: AtomicBool,
+    limit: Mutex<StepLimit>,
+    /// Events before the session id is known; the lock also orders handling.
+    events: Mutex<Vec<String>>,
+    perms: Mutex<Permissions>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn oc_runs() -> std::sync::MutexGuard<'static, HashMap<u64, Arc<OcRun>>> {
+    static RUNS: OnceLock<Mutex<HashMap<u64, Arc<OcRun>>>> = OnceLock::new();
+    lock(RUNS.get_or_init(|| Mutex::new(HashMap::new())))
+}
+
+fn oc_run(id: u64) -> Option<Arc<OcRun>> {
+    oc_runs().get(&id).cloned()
+}
+
+pub(crate) fn is_opencode_run(id: u64) -> bool {
+    oc_runs().contains_key(&id)
+}
+
+/// Sends the port of the server's startup line, once.
+struct ListenWatch {
+    tx: Option<mpsc::Sender<u16>>,
+}
+
+impl LineWatch for ListenWatch {
+    fn line(&mut self, line: &str) -> WatchAction {
+        if self.tx.is_some() {
+            if let Some(port) = parse_listening(line) {
+                if let Some(tx) = self.tx.take() {
+                    let _ = tx.send(port);
+                }
+            }
+        }
+        WatchAction::None
+    }
+
+    fn thread_id(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Starts `opencode serve` for a run as pipe session `id` (Decision O1), and
+/// the thread that drives it. `cwd` is already `run_cwd`'s, the floor passed.
+pub(crate) fn start_opencode(
+    id: u64,
+    cwd: PathBuf,
+    spec: StartSpec,
+    sink: EventSink,
+    opts: OcOptions,
+) -> Result<(), String> {
+    if let Some(why) = opencode_plugin_refusal(&cwd) {
+        return Err(why.to_string());
+    }
+    if let Some(r) = spec.resume.as_deref() {
+        check_agent_session_id(RunAgent::Opencode, r)?;
+    }
+    let password = new_password();
+    let (port_tx, port_rx) = mpsc::channel();
+    let mut cmd = run_command(RunAgent::Opencode, &spec.binary, id, &opencode_serve_args());
+    apply_opencode_env(&mut cmd, &password);
+    let run = Arc::new(OcRun {
+        id,
+        cwd: cwd.clone(),
+        max_turns: spec.limits.max_turns,
+        hub: opts.hub,
+        follow_up_wait: opts.follow_up_wait,
+        client: OnceLock::new(),
+        stop_client: OnceLock::new(),
+        session: OnceLock::new(),
+        busy: AtomicBool::new(true),
+        dropping: AtomicBool::new(false),
+        closed: AtomicBool::new(false),
+        limit: Mutex::new(StepLimit::new(spec.limits.max_turns)),
+        events: Mutex::new(Vec::new()),
+        perms: Mutex::new(Permissions::default()),
+    });
+    // In the registry before the process exists: a follow-up never finds the
+    // session without it, so it never reaches the server's stdin.
+    oc_runs().insert(id, Arc::clone(&run));
+    let spawned = terminal::spawn_pipe_session(
+        PipeSpec {
+            id,
+            cwd,
+            kind: RunAgent::Opencode.kind().to_string(),
+            cmd,
+            first_stdin: None,
+            preamble: Some(agent_login_line(LoginKind::Unknown)),
+            stdin_mode: terminal::StdinMode::KeepOpen,
+            watch: Some(Box::new(ListenWatch { tx: Some(port_tx) })),
+            turns: None,
+            // The server's own output is never shown: the driver writes the stream.
+            stdout_private: true,
+        },
+        sink,
+    );
+    if let Err(e) = spawned {
+        oc_runs().remove(&id);
+        return Err(e);
+    }
+    let first = FirstTurn {
+        level: spec.level,
+        prompt: spec.prompt,
+        resume: spec.resume,
+    };
+    std::thread::spawn(move || drive(run, port_rx, password, opts, first));
+    Ok(())
+}
+
+struct FirstTurn {
+    level: RunLevel,
+    prompt: String,
+    resume: Option<String>,
+}
+
+/// Waits for the port, subscribes to the events, opens the session and sends
+/// the first prompt. Any failure ends the session with one error line.
+fn drive(
+    run: Arc<OcRun>,
+    port_rx: mpsc::Receiver<u16>,
+    password: String,
+    opts: OcOptions,
+    first: FirstTurn,
+) {
+    let port = match port_rx.recv_timeout(opts.listen_timeout) {
+        Ok(p) => p,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let text = format!(
+                "OpenCode's server did not start within {} s.",
+                opts.listen_timeout.as_secs_f32().ceil() as u64
+            );
+            return fail(&run, "serverStart", &text);
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            return fail(
+                &run,
+                "serverStart",
+                "OpenCode's server stopped before it was ready.",
+            )
+        }
+    };
+    let _ = run
+        .client
+        .set(Loopback::new(port, &password).with_timeouts(opts.request_timeout, opts.sse_idle));
+    let _ = run
+        .stop_client
+        .set(Loopback::new(port, &password).with_timeouts(STOP_INTERRUPT_TIMEOUT, opts.sse_idle));
+    drop(password);
+    if run.closed.load(Ordering::SeqCst) {
+        return end(&run);
+    }
+    // Subscribed before anything else, so nothing of the session is missed.
+    let (open_tx, open_rx) = mpsc::channel();
+    {
+        let run = Arc::clone(&run);
+        std::thread::spawn(move || stream_events(run, open_tx));
+    }
+    if open_rx.recv().is_err() {
+        return fail(
+            &run,
+            "serverStart",
+            "GitWand could not follow OpenCode's events.",
+        );
+    }
+    let session = match open_session(&run, &first) {
+        Ok(s) => s,
+        Err((code, text)) => return fail(&run, code, &text),
+    };
+    terminal::deliver_line(run.id, session_line(&session));
+    {
+        let mut early = lock(&run.events);
+        let _ = run.session.set(session);
+        for data in std::mem::take(&mut *early) {
+            handle_event(&run, &data);
+        }
+    }
+    send_prompt(&run, &first.prompt);
+}
+
+/// Creates the session with the level's rules, or checks the one to continue.
+fn open_session(run: &OcRun, first: &FirstTurn) -> Result<String, (&'static str, String)> {
+    let client = run.client.get().ok_or(("serverStart", String::new()))?;
+    if let Some(id) = first.resume.as_deref() {
+        // Checked by `start_opencode`: letters and digits after `ses_`.
+        return match client.request("GET", &format!("/api/session/{id}"), None) {
+            Ok((200..=299, _)) => Ok(id.to_string()),
+            Ok((404, _)) => Err((
+                "sessionGone",
+                "OpenCode no longer has this session.".to_string(),
+            )),
+            Ok((status, body)) => Err((
+                "serverStart",
+                server_message(&body).unwrap_or_else(|| {
+                    format!("OpenCode could not open the session (HTTP {status}).")
+                }),
+            )),
+            Err(e) => Err(("serverStart", e)),
+        };
+    }
+    let body = create_session_body(&run.cwd, &opencode_title(&first.prompt), first.level);
+    match client.request("POST", "/api/session", Some(&body)) {
+        Ok((200..=299, text)) => {
+            let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            v.get("data")
+                .and_then(|d| d.get("id"))
+                .or_else(|| v.get("id"))
+                .and_then(Value::as_str)
+                .filter(|id| check_agent_session_id(RunAgent::Opencode, id).is_ok())
+                .map(String::from)
+                .ok_or((
+                    "serverStart",
+                    "OpenCode answered without a valid session id.".to_string(),
+                ))
+        }
+        Ok((status, text)) => Err((
+            "serverStart",
+            server_message(&text).unwrap_or_else(|| {
+                format!("OpenCode could not create the session (HTTP {status}).")
+            }),
+        )),
+        Err(e) => Err(("serverStart", e)),
+    }
+}
+
+/// One turn: the instruction in the stream, then `POST …/prompt`. The caller
+/// holds `busy`. A refusal is an error line, and the run waits at your turn.
+fn send_prompt(run: &OcRun, text: &str) {
+    run.dropping.store(false, Ordering::SeqCst);
+    *lock(&run.limit) = StepLimit::new(run.max_turns);
+    let (Some(client), Some(session)) = (run.client.get(), run.session.get()) else {
+        run.busy.store(false, Ordering::SeqCst);
+        return;
+    };
+    terminal::deliver_line(run.id, user_echo_line(text));
+    let sent = client.request(
+        "POST",
+        &format!("/api/session/{session}/prompt"),
+        Some(&json!({ "text": text })),
+    );
+    let refusal = match sent {
+        Ok((200..=299, _)) => return,
+        Ok((status, body)) => server_message(&body)
+            .unwrap_or_else(|| format!("OpenCode refused the instruction (HTTP {status}).")),
+        Err(e) => e,
+    };
+    terminal::deliver_line(run.id, error_line("prompt", &refusal));
+    run.busy.store(false, Ordering::SeqCst);
+}
+
+/// Reads `/api/event` until the server goes: one reconnect after 500 ms,
+/// then the driver ends. `open_tx` is told once the first stream is up; if
+/// none ever opens, `drive` reports it.
+fn stream_events(run: Arc<OcRun>, open_tx: mpsc::Sender<()>) {
+    let Some(client) = run.client.get() else {
+        return;
+    };
+    let mut open_tx = Some(open_tx);
+    for attempt in 0..2 {
+        if attempt > 0 {
+            std::thread::sleep(RECONNECT_DELAY);
+        }
+        if run.closed.load(Ordering::SeqCst) {
+            break;
+        }
+        let _ = client.sse_with_open(
+            "/api/event",
+            &mut || {
+                if let Some(tx) = open_tx.take() {
+                    let _ = tx.send(());
+                }
+            },
+            &mut |data| {
+                if run.closed.load(Ordering::SeqCst) {
+                    return false;
+                }
+                let mut early = lock(&run.events);
+                if run.session.get().is_none() {
+                    if early.len() < EARLY_EVENTS_CAP {
+                        early.push(data.to_string());
+                    }
+                } else {
+                    handle_event(&run, data);
+                }
+                true
+            },
+        );
+    }
+    if open_tx.is_some() {
+        return; // never opened: `drive` ends the run with its error line
+    }
+    end(&run);
+}
+
+/// One event of the stream (called under `run.events`, so in order).
+fn handle_event(run: &Arc<OcRun>, data: &str) {
+    let Some(session) = run.session.get() else {
+        return;
+    };
+    match classify_event(data, session) {
+        OcEvent::Deliver { line, end } => {
+            if run.dropping.load(Ordering::SeqCst) {
+                if end {
+                    run.dropping.store(false, Ordering::SeqCst);
+                    run.busy.store(false, Ordering::SeqCst);
+                }
+                return;
+            }
+            terminal::deliver_line(run.id, line);
+            if end {
+                run.busy.store(false, Ordering::SeqCst);
+            }
+        }
+        OcEvent::StepStarted => {
+            if run.dropping.load(Ordering::SeqCst) {
+                return;
+            }
+            let marker = lock(&run.limit).step_started();
+            if let Some(mut marker) = marker {
+                marker.push('\n');
+                run.dropping.store(true, Ordering::SeqCst);
+                terminal::deliver_line(run.id, marker);
+                let run = Arc::clone(run);
+                std::thread::spawn(move || interrupt(&run, run.client.get()));
+            }
+        }
+        OcEvent::Ask(ask) => {
+            let run = Arc::clone(run);
+            std::thread::spawn(move || answer_ask(&run, ask));
+        }
+        OcEvent::Replied { request_id } => replied(run, &request_id),
+        OcEvent::Drop => {}
+    }
+}
+
+/// `POST …/interrupt`, best effort.
+fn interrupt(run: &OcRun, client: Option<&Loopback>) {
+    if let (Some(client), Some(session)) = (client, run.session.get()) {
+        let _ = client.request("POST", &format!("/api/session/{session}/interrupt"), None);
+    }
+}
+
+/// A permission request of the run's session: the card, then OpenCode's
+/// reply. Only a click allows (`once`); anything else is a `reject`.
+fn answer_ask(run: &OcRun, ask: PermissionAsk) {
+    if !is_permission_id(&ask.id) {
+        return; // never put in a path
+    }
+    let (Some(client), Some(session)) = (run.client.get(), run.session.get()) else {
+        return;
+    };
+    let stopped = || run.closed.load(Ordering::SeqCst) || run.dropping.load(Ordering::SeqCst);
+    let mut decision = None;
+    if !stopped() {
+        let held = run.hub.and_then(|hub| {
+            hub.hold_verdict(
+                run.id,
+                &ask.action,
+                json!({ "resources": ask.resources, "metadata": ask.metadata }),
+                opencode_permission_summary(&ask, &run.cwd),
+                Instant::now(),
+            )
+            .map(|h| (hub, h))
+        });
+        if let Some((hub, (hub_id, rx))) = held {
+            lock(&run.perms).held.insert(ask.id.clone(), hub_id);
+            // Ended meanwhile: `end` may have released the session before
+            // this card existed.
+            if run.closed.load(Ordering::SeqCst) {
+                hub.session_exited(run.id);
+            }
+            let outcome = rx.recv();
+            let mut perms = lock(&run.perms);
+            if perms.held.remove(&ask.id).is_none() {
+                return; // answered by another client of OpenCode
+            }
+            perms.answered.insert(ask.id.clone());
+            drop(perms);
+            if let Ok(Outcome::Verdict(d)) = outcome {
+                decision = Some(d);
+            }
+        }
+    }
+    lock(&run.perms).answered.insert(ask.id.clone());
+    let body = reply_body(decision.as_ref());
+    let _ = client.request(
+        "POST",
+        &format!("/api/session/{session}/permission/{}/reply", ask.id),
+        Some(&body),
+    );
+    if body["decision"] == "reject" && !stopped() {
+        let reason = body["message"].as_str().unwrap_or(NOBODY_ANSWERED);
+        terminal::deliver_line(run.id, denied_line(&ask, reason));
+    }
+}
+
+/// `permission.replied`: ours is dropped; one GitWand still holds was
+/// answered elsewhere, and its card goes.
+fn replied(run: &OcRun, request_id: &str) {
+    let hub_id = {
+        let mut perms = lock(&run.perms);
+        if perms.answered.remove(request_id) {
+            return;
+        }
+        perms.held.remove(request_id)
+    };
+    if let (Some(hub), Some(hub_id)) = (run.hub, hub_id) {
+        hub.resolved_elsewhere(&hub_id);
+    }
+}
+
+/// An error line, then the end of the session.
+fn fail(run: &OcRun, code: &str, text: &str) {
+    terminal::deliver_line(run.id, error_line(code, text));
+    end(run);
+}
+
+/// The driver is done: the run leaves the registry, its cards go, and the
+/// session stops (its one exit comes from the terminal registry).
+fn end(run: &OcRun) {
+    run.closed.store(true, Ordering::SeqCst);
+    {
+        let mut runs = oc_runs();
+        if runs
+            .get(&run.id)
+            .is_some_and(|r| std::ptr::eq(Arc::as_ptr(r), run))
+        {
+            runs.remove(&run.id);
+        }
+    }
+    if let Some(hub) = run.hub {
+        hub.session_exited(run.id);
+    }
+    let _ = tauri::async_runtime::block_on(terminal::stop_session(run.id));
+}
+
+/// A follow-up on an OpenCode run (`None`: `id` is not one). Waits for the
+/// turn to end, then sends the next prompt.
+pub(crate) fn opencode_follow_up(id: u64, text: &str) -> Option<Result<(), String>> {
+    let run = oc_run(id)?;
+    let deadline = Instant::now() + run.follow_up_wait;
+    loop {
+        if run.closed.load(Ordering::SeqCst) {
+            return Some(Err("The run has ended.".to_string()));
+        }
+        if run
+            .busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Some(Err("The run is still working on its turn.".to_string()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    send_prompt(&run, text);
+    Some(Ok(()))
+}
+
+/// Stop, before the session itself is stopped: the run leaves the registry,
+/// OpenCode is asked to interrupt the turn (1 s, best effort), and the run's
+/// cards go (each is answered `reject`). Blocking.
+pub(crate) fn stop_opencode(id: u64) {
+    let Some(run) = oc_runs().remove(&id) else {
+        return;
+    };
+    run.closed.store(true, Ordering::SeqCst);
+    interrupt(&run, run.stop_client.get());
+    if let Some(hub) = run.hub {
+        hub.session_exited(id);
+    }
+}
+
+/// Parity entry for the OpenCode actions of `agent_runs::parity`.
+pub(crate) fn parity(action: &str, args: &Value) -> Result<Value, String> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str);
+    let level = || -> Result<RunLevel, String> {
+        super::agent_runs::parse_level(s("level").ok_or("missing level")?)
+    };
+    match action {
+        "opencode-rules" => Ok(json!({ "rules": opencode_rules(level()?) })),
+        "opencode-session" => {
+            let cwd = s("cwd").ok_or("missing cwd")?;
+            let prompt = s("prompt").ok_or("missing prompt")?;
+            Ok(
+                json!({ "body": create_session_body(Path::new(cwd), &opencode_title(prompt), level()?) }),
+            )
+        }
+        "opencode-event" => {
+            let data = s("data").ok_or("missing data")?;
+            let session = s("session").ok_or("missing session")?;
+            Ok(match classify_event(data, session) {
+                OcEvent::Deliver { line, end } => {
+                    json!({ "kind": "deliver", "line": line, "end": end })
+                }
+                OcEvent::Ask(a) => json!({
+                    "kind": "ask",
+                    "id": a.id,
+                    "action": a.action,
+                    "resources": a.resources,
+                    "metadata": a.metadata,
+                    "toolId": a.tool_id,
+                }),
+                OcEvent::Replied { request_id } => {
+                    json!({ "kind": "replied", "requestId": request_id })
+                }
+                OcEvent::StepStarted => json!({ "kind": "stepStarted" }),
+                OcEvent::Drop => json!({ "kind": "drop" }),
+            })
+        }
+        "opencode-reply" => {
+            let d = match s("decision") {
+                Some("allow") => Some(Decision::Allow),
+                Some("deny") => Some(Decision::Deny(s("reason").unwrap_or("").to_string())),
+                None => None,
+                Some(other) => return Err(format!("unknown decision: {other}")),
+            };
+            Ok(json!({ "body": reply_body(d.as_ref()) }))
+        }
+        "opencode-listening" => {
+            Ok(json!({ "port": parse_listening(s("line").ok_or("missing line")?) }))
+        }
+        "opencode-summary" => {
+            let strings = |k: &str| -> Vec<String> {
+                args.get(k)
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let ask = PermissionAsk {
+                id: String::new(),
+                action: s("action").ok_or("missing action")?.to_string(),
+                resources: strings("resources"),
+                metadata: args.get("metadata").cloned().unwrap_or_else(|| json!({})),
+                tool_id: None,
+            };
+            let cwd = s("cwd").ok_or("missing cwd")?;
+            Ok(json!({ "summary": opencode_permission_summary(&ask, Path::new(cwd)) }))
+        }
+        "opencode-steps" => {
+            let n = |k: &str| {
+                args.get(k)
+                    .and_then(Value::as_u64)
+                    .ok_or(format!("missing {k}"))
+            };
+            let mut limit = StepLimit::new(n("max")? as u32);
+            let markers: Vec<Option<String>> = (0..n("n")?.min(1000))
+                .map(|_| limit.step_started())
+                .collect();
+            Ok(json!({ "markers": markers }))
+        }
+        "opencode-env" => Ok(env_parity()),
+        "opencode-error" => Ok(json!({
+            "line": error_line(s("code").ok_or("missing code")?, s("text").ok_or("missing text")?)
+        })),
+        other => Err(format!("unknown action: {other}")),
+    }
 }
 
 #[cfg(test)]
@@ -658,5 +1411,1013 @@ mod tests {
     #[test]
     fn basic_auth_encodes_opencode_user() {
         assert_eq!(basic_auth("p"), "Basic b3BlbmNvZGU6cA==");
+    }
+}
+
+/// The driver against a fake `opencode serve`: an in-test HTTP server whose
+/// port a fake `sh` `opencode` prints.
+#[cfg(all(test, unix))]
+mod driver_tests {
+    use super::*;
+    use crate::commands::agent_permissions::{PermissionEvent, PermissionHub, ResolvedBy};
+    use crate::commands::agent_runs::tests::commands::{collecting, fake, ok, repo, Repo};
+    use crate::commands::agent_runs::{
+        run_stop, send_follow_up, start_run, start_run_opts, LoginKind, RunAgent, RunLimits,
+        StartSpec,
+    };
+    use crate::commands::terminal::{exit_deliveries, TerminalEvent};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::path::PathBuf;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    const SID: &str = "ses_TestSession0001";
+
+    #[derive(Clone, Debug)]
+    struct Req {
+        method: String,
+        path: String,
+        auth: Option<String>,
+        body: String,
+    }
+
+    type Reply = (u16, String, Vec<Value>);
+    type Script = dyn Fn(&Req) -> Option<Reply> + Send + Sync;
+
+    /// A scripted `opencode serve`: Basic auth checked against the password
+    /// the fake binary wrote, default routes, events pushed on every open
+    /// `/api/event` stream.
+    struct FakeServer {
+        port: u16,
+        log: Arc<Mutex<Vec<Req>>>,
+        streams: Arc<Mutex<Vec<TcpStream>>>,
+    }
+
+    fn event(typ: &str, data: Value) -> Value {
+        json!({"id":"evt_t","type":typ,"location":{"directory":"/x"},"data":data})
+    }
+
+    fn mine(typ: &str, mut data: Value) -> Value {
+        data["sessionID"] = json!(SID);
+        event(typ, data)
+    }
+
+    fn push_to(streams: &Mutex<Vec<TcpStream>>, ev: &Value) {
+        let payload = format!("data: {ev}\n\n");
+        let frame = format!("{:x}\r\n{payload}\r\n", payload.len());
+        for s in streams.lock().unwrap().iter_mut() {
+            let _ = s.write_all(frame.as_bytes());
+            let _ = s.flush();
+        }
+    }
+
+    fn read_req(s: &mut TcpStream) -> Option<(Req, String)> {
+        s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = s.read(&mut buf).ok()?;
+            if n == 0 {
+                return None;
+            }
+            got.extend_from_slice(&buf[..n]);
+            let t = String::from_utf8_lossy(&got).into_owned();
+            if let Some(i) = t.find("\r\n\r\n") {
+                let head = &t[..i];
+                let len = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("Content-Length: "))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if got.len() >= i + 4 + len {
+                    let mut first = head.lines().next()?.split(' ');
+                    let method = first.next()?.to_string();
+                    let path = first.next()?.to_string();
+                    let auth = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("Authorization: "))
+                        .map(String::from);
+                    let body = t[i + 4..].to_string();
+                    return Some((
+                        Req {
+                            method,
+                            path,
+                            auth,
+                            body,
+                        },
+                        t,
+                    ));
+                }
+            }
+        }
+    }
+
+    fn default_reply(req: &Req) -> Reply {
+        let session = format!("/api/session/{SID}");
+        match (req.method.as_str(), req.path.as_str()) {
+            ("POST", "/api/session") => (200, json!({"data":{"id":SID}}).to_string(), vec![]),
+            ("GET", p) if p == session => (200, json!({"data":{"id":SID}}).to_string(), vec![]),
+            ("GET", p) if p.starts_with("/api/session/") => (
+                404,
+                json!({"message":"Session not found"}).to_string(),
+                vec![],
+            ),
+            ("POST", p) if p.ends_with("/prompt") => (200, json!({"data":{}}).to_string(), vec![]),
+            ("POST", p) if p.ends_with("/interrupt") => (
+                200,
+                json!({"data":{"interrupted":true}}).to_string(),
+                vec![],
+            ),
+            ("POST", p) if p.ends_with("/reply") => (204, String::new(), vec![]),
+            _ => (404, String::new(), vec![]),
+        }
+    }
+
+    impl FakeServer {
+        fn start(
+            pwfile: PathBuf,
+            script: impl Fn(&Req) -> Option<Reply> + Send + Sync + 'static,
+        ) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let streams = Arc::new(Mutex::new(Vec::<TcpStream>::new()));
+            let script: Arc<Script> = Arc::new(script);
+            let (log2, streams2) = (Arc::clone(&log), Arc::clone(&streams));
+            std::thread::spawn(move || {
+                for conn in listener.incoming() {
+                    let Ok(mut s) = conn else { continue };
+                    let (log, streams, script, pwfile) = (
+                        Arc::clone(&log2),
+                        Arc::clone(&streams2),
+                        Arc::clone(&script),
+                        pwfile.clone(),
+                    );
+                    std::thread::spawn(move || {
+                        let Some((req, _)) = read_req(&mut s) else {
+                            return;
+                        };
+                        log.lock().unwrap().push(req.clone());
+                        let pw = std::fs::read_to_string(&pwfile).unwrap_or_default();
+                        if req.auth.as_deref() != Some(basic_auth(pw.trim()).as_str()) {
+                            let _ = s.write_all(
+                                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+                            );
+                            return;
+                        }
+                        if req.method == "GET" && req.path == "/api/event" {
+                            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+                            let _ = s.flush();
+                            streams.lock().unwrap().push(s);
+                            return;
+                        }
+                        let (status, body, after) =
+                            script(&req).unwrap_or_else(|| default_reply(&req));
+                        let head = format!(
+                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = s.write_all(head.as_bytes());
+                        let _ = s.write_all(body.as_bytes());
+                        let _ = s.flush();
+                        drop(s);
+                        for ev in after {
+                            push_to(&streams, &ev);
+                        }
+                    });
+                }
+            });
+            FakeServer { port, log, streams }
+        }
+
+        fn push(&self, ev: Value) {
+            push_to(&self.streams, &ev);
+        }
+
+        fn requests(&self) -> Vec<Req> {
+            self.log.lock().unwrap().clone()
+        }
+
+        fn wait_req(&self, what: &str, pred: impl Fn(&Req) -> bool) -> Req {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(r) = self.requests().into_iter().find(|r| pred(r)) {
+                    return r;
+                }
+                assert!(Instant::now() < deadline, "the server never saw {what}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    /// Files the fake `opencode` writes.
+    struct Files {
+        pw: PathBuf,
+        argv: PathBuf,
+        env: PathBuf,
+        stdin: PathBuf,
+    }
+
+    fn files(r: &Repo) -> Files {
+        Files {
+            pw: r.root.join("pw.txt"),
+            argv: r.root.join("argv.txt"),
+            env: r.root.join("env.txt"),
+            stdin: r.root.join("stdin.txt"),
+        }
+    }
+
+    /// `listen`: print the startup line (else nothing, and wait).
+    fn fake_opencode(r: &Repo, port: u16, listen: bool) -> String {
+        let f = files(r);
+        let listening = if listen {
+            format!("echo 'server listening on http://127.0.0.1:{port}'")
+        } else {
+            String::new()
+        };
+        fake(
+            &r.root,
+            "opencode",
+            &format!(
+                "printf '%s\\n' \"$@\" > '{argv}'\nprintf '%s' \"$OPENCODE_PASSWORD\" > '{pw}'\nprintf '%s' \"${{OPENCODE_DISABLE_PROJECT_CONFIG:-unset}}\" > '{env}'\n{listening}\ncat > '{stdin}'",
+                argv = f.argv.display(),
+                pw = f.pw.display(),
+                env = f.env.display(),
+                stdin = f.stdin.display(),
+            ),
+        )
+    }
+
+    fn oc_spec(binary: &str, task: &Path, prompt: &str, max_turns: u32) -> StartSpec {
+        StartSpec {
+            binary: binary.to_string(),
+            task_path: task.to_string_lossy().into_owned(),
+            agent: RunAgent::Opencode,
+            prompt: prompt.to_string(),
+            level: RunLevel::Write,
+            limits: RunLimits {
+                max_turns,
+                max_budget_usd: None,
+            },
+            resume: None,
+            settings: Vec::new(),
+            login: LoginKind::Unknown,
+        }
+    }
+
+    fn opts(hub: Option<&'static PermissionHub>) -> OcOptions {
+        OcOptions {
+            hub,
+            listen_timeout: Duration::from_secs(10),
+            request_timeout: Duration::from_secs(3),
+            sse_idle: Duration::from_secs(60),
+            follow_up_wait: Duration::from_secs(3),
+        }
+    }
+
+    /// A hub of its own (the global one is shared by every test), recording
+    /// its events.
+    fn test_hub(attached: bool) -> (&'static PermissionHub, Arc<Mutex<Vec<PermissionEvent>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let rec = Arc::clone(&events);
+        let hub: &'static PermissionHub = Box::leak(Box::new(PermissionHub::new(move |e| {
+            rec.lock().unwrap().push(e)
+        })));
+        if attached {
+            hub.attach();
+        }
+        (hub, events)
+    }
+
+    fn wait_until(what: &str, cond: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !cond() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Chunks until one contains `needle` (included).
+    fn lines_until(rx: &mpsc::Receiver<TerminalEvent>, needle: &str) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut out = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(TerminalEvent::Chunk { data }) | Ok(TerminalEvent::Replay { data }) => {
+                    let hit = data.contains(needle);
+                    out.push(data);
+                    if hit {
+                        return out;
+                    }
+                }
+                Ok(TerminalEvent::Exit { code }) => {
+                    panic!("exit {code:?} before {needle:?}: {out:?}")
+                }
+                Err(_) => panic!("no {needle:?} in {out:?}"),
+            }
+        }
+    }
+
+    /// Every chunk until the exit, and the exit count after a short grace.
+    fn rest_until_exit(rx: &mpsc::Receiver<TerminalEvent>) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut out = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left).expect("no exit") {
+                TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => out.push(data),
+                TerminalEvent::Exit { .. } => return out,
+            }
+        }
+    }
+
+    fn stop(id: u64) {
+        tauri::async_runtime::block_on(run_stop(id)).unwrap();
+    }
+
+    fn kind_of(line: &str) -> String {
+        serde_json::from_str::<Value>(line.trim_end())
+            .ok()
+            .and_then(|v| v.get("type").and_then(Value::as_str).map(String::from))
+            .unwrap_or_default()
+    }
+
+    fn prompt_count(server: &FakeServer) -> usize {
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.path.ends_with("/prompt"))
+            .count()
+    }
+
+    /// A server whose prompts answer with `events`.
+    fn server_with(r: &Repo, events: Vec<Value>) -> FakeServer {
+        FakeServer::start(files(r).pw, move |req| {
+            req.path
+                .ends_with("/prompt")
+                .then(|| (200, json!({"data":{}}).to_string(), events.clone()))
+        })
+    }
+
+    fn turn_end() -> Vec<Value> {
+        vec![
+            mine("session.text.ended", json!({"text":"hello there"})),
+            mine("session.execution.succeeded", json!({})),
+        ]
+    }
+
+    #[test]
+    fn opencode_start_creates_a_session_with_the_level_rules_and_sends_the_prompt() {
+        let r = repo("oc-start");
+        let server = server_with(&r, turn_end());
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let prompt = "Add a line to README\nand more";
+        let id = start_run_opts(oc_spec(&bin, &r.task, prompt, 5), &ok, sink, opts(None)).unwrap();
+        let lines = lines_until(&rx, "session.execution.succeeded");
+        let kinds: Vec<String> = lines.iter().map(|l| kind_of(l)).collect();
+        assert_eq!(
+            kinds,
+            [
+                "gitwand/agent",
+                "gitwand/session",
+                "gitwand/user",
+                "session.text.ended",
+                "session.execution.succeeded"
+            ],
+            "{lines:?}"
+        );
+        let agent: Value = serde_json::from_str(lines[0].trim_end()).unwrap();
+        assert_eq!(agent["login"], "unknown");
+        assert_eq!(lines[1], session_line(SID));
+        let user: Value = serde_json::from_str(lines[2].trim_end()).unwrap();
+        assert_eq!(user["text"], prompt);
+        assert!(lines.iter().all(|l| !l.contains("location")), "{lines:?}");
+        let create = server.wait_req("the session", |q| {
+            q.method == "POST" && q.path == "/api/session"
+        });
+        let body: Value = serde_json::from_str(&create.body).unwrap();
+        assert_eq!(
+            body["location"]["directory"],
+            r.task.to_string_lossy().as_ref()
+        );
+        assert_eq!(body["permissions"], opencode_rules(RunLevel::Write));
+        assert_eq!(body["title"], "GitWand: Add a line to README");
+        let sent = server.wait_req("the prompt", |q| {
+            q.path == format!("/api/session/{SID}/prompt")
+        });
+        assert_eq!(
+            serde_json::from_str::<Value>(&sent.body).unwrap(),
+            json!({"text": prompt})
+        );
+        // the stream was subscribed before the session was made
+        let reqs = server.requests();
+        let at = |p: &str| reqs.iter().position(|q| q.path == p).unwrap();
+        assert!(at("/api/event") < at("/api/session"));
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_password_stays_out_of_argv_and_lines() {
+        let r = repo("oc-password");
+        let server = server_with(&r, turn_end());
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+        let mut lines = lines_until(&rx, "session.execution.succeeded");
+        stop(id);
+        lines.extend(rest_until_exit(&rx));
+        let f = files(&r);
+        let pw = std::fs::read_to_string(&f.pw).unwrap();
+        assert_eq!(pw.len(), 64, "the fake got the password");
+        let argv = std::fs::read_to_string(&f.argv).unwrap();
+        assert_eq!(argv, "serve\n--hostname\n127.0.0.1\n--port\n0\n");
+        assert!(!argv.contains(&pw));
+        for l in &lines {
+            assert!(!l.contains(&pw), "{l}");
+        }
+        let reqs = server.requests();
+        assert!(reqs.len() >= 3, "{reqs:?}");
+        for q in reqs {
+            assert_eq!(
+                q.auth.as_deref(),
+                Some(basic_auth(&pw).as_str()),
+                "{}",
+                q.path
+            );
+            assert!(!q.body.contains(&pw));
+        }
+    }
+
+    #[test]
+    fn opencode_run_disables_project_config() {
+        let r = repo("oc-project-config");
+        let server = server_with(&r, turn_end());
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+        lines_until(&rx, "gitwand/session");
+        assert_eq!(std::fs::read_to_string(files(&r).env).unwrap(), "1");
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_other_sessions_are_dropped() {
+        let r = repo("oc-other");
+        let other = json!({"sessionID":"ses_OtherSession01","text":"not mine"});
+        let server = server_with(
+            &r,
+            vec![
+                event("session.text.ended", other),
+                event("session.text.ended", json!({"text":"no session"})),
+                mine("session.text.ended", json!({"text":"mine"})),
+                mine("session.execution.succeeded", json!({})),
+            ],
+        );
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+        let lines = lines_until(&rx, "session.execution.succeeded");
+        assert!(lines.iter().any(|l| l.contains("\"mine\"")), "{lines:?}");
+        assert!(!lines
+            .iter()
+            .any(|l| l.contains("not mine") || l.contains("no session")));
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    fn asked(per: &str) -> Value {
+        mine(
+            "permission.asked",
+            json!({"id":per,"action":"shell","resources":["ls"],"metadata":{"command":"ls -la"},
+                   "source":{"type":"tool","messageID":"msg_1","id":"call_1"}}),
+        )
+    }
+
+    fn reply_of(server: &FakeServer, per: &str) -> Value {
+        let path = format!("/api/session/{SID}/permission/{per}/reply");
+        let q = server.wait_req("the reply", |q| q.path == path);
+        assert_eq!(q.method, "POST");
+        serde_json::from_str(&q.body).unwrap()
+    }
+
+    #[test]
+    fn opencode_permission_allow_replies_once() {
+        let r = repo("oc-allow");
+        let (hub, _) = test_hub(true);
+        let server = server_with(&r, vec![asked("per_Allow0001")]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        wait_until("a card", || hub.has_pending(id));
+        let card = hub.pending().remove(0);
+        assert_eq!(card.session_id, id);
+        assert_eq!(card.tool_name, "shell");
+        assert_eq!(card.summary.text, "ls -la");
+        assert!(hub.answer(&card.request_id, Decision::Allow));
+        assert_eq!(
+            reply_of(&server, "per_Allow0001"),
+            json!({"decision":"once"})
+        );
+        // OpenCode then reports the reply GitWand sent: nothing more happens.
+        server.push(mine(
+            "permission.replied",
+            json!({"requestID":"per_Allow0001","reply":"once"}),
+        ));
+        server.push(mine("session.execution.succeeded", json!({})));
+        let lines = lines_until(&rx, "session.execution.succeeded");
+        assert!(
+            !lines.iter().any(|l| l.contains("gitwand/denied")),
+            "{lines:?}"
+        );
+        assert!(!server.requests().iter().any(|q| q.body.contains("always")));
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_permission_deny_replies_reject_and_draws_a_denial() {
+        let r = repo("oc-deny");
+        let (hub, _) = test_hub(true);
+        let server = server_with(&r, vec![asked("per_Deny0001")]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        wait_until("a card", || hub.has_pending(id));
+        let card = hub.pending().remove(0);
+        assert!(hub.answer(&card.request_id, Decision::Deny("not now".into())));
+        assert_eq!(
+            reply_of(&server, "per_Deny0001"),
+            json!({"decision":"reject","message":"not now"})
+        );
+        let lines = lines_until(&rx, "gitwand/denied");
+        let denied: Value = serde_json::from_str(lines.last().unwrap().trim_end()).unwrap();
+        assert_eq!(
+            denied,
+            json!({"type":"gitwand/denied","toolId":"call_1","tool":"shell","reason":"not now"})
+        );
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_permission_without_a_front_is_rejected() {
+        let r = repo("oc-nofront");
+        let (hub, events) = test_hub(false);
+        let server = server_with(&r, vec![asked("per_NoFront01")]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        assert_eq!(
+            reply_of(&server, "per_NoFront01"),
+            json!({"decision":"reject","message":"Nobody answered in GitWand."})
+        );
+        let lines = lines_until(&rx, "gitwand/denied");
+        assert!(lines
+            .last()
+            .unwrap()
+            .contains("Nobody answered in GitWand."));
+        assert!(events.lock().unwrap().is_empty(), "no card without a front");
+        stop(id);
+        rest_until_exit(&rx);
+        // No hub at all: the same.
+        let r = repo("oc-nohub");
+        let server = server_with(&r, vec![asked("per_NoHub0001")]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+        assert_eq!(reply_of(&server, "per_NoHub0001")["decision"], "reject");
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_permission_with_a_bad_request_id_gets_no_call() {
+        let r = repo("oc-badper");
+        let (hub, _) = test_hub(true);
+        let server = server_with(
+            &r,
+            vec![
+                asked("per_../../x"),
+                asked("nope_1"),
+                mine("session.execution.succeeded", json!({})),
+            ],
+        );
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        lines_until(&rx, "session.execution.succeeded");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!hub.has_pending(id));
+        assert!(!server
+            .requests()
+            .iter()
+            .any(|q| q.path.contains("/permission/")));
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_permission_replied_elsewhere_releases_the_card() {
+        let r = repo("oc-elsewhere");
+        let (hub, events) = test_hub(true);
+        let server = server_with(&r, vec![asked("per_Else00001")]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        wait_until("a card", || hub.has_pending(id));
+        let card = hub.pending().remove(0);
+        server.push(mine(
+            "permission.replied",
+            json!({"requestID":"per_Else00001","reply":"once"}),
+        ));
+        wait_until("the release", || !hub.has_pending(id));
+        assert!(events.lock().unwrap().contains(&PermissionEvent::Resolved {
+            request_id: card.request_id,
+            by: ResolvedBy::Terminal
+        }));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!server.requests().iter().any(|q| q.path.ends_with("/reply")));
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_permission_released_when_the_run_stops() {
+        let r = repo("oc-release");
+        let (hub, _) = test_hub(true);
+        let server = server_with(&r, vec![asked("per_Held00001")]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        wait_until("a card", || hub.has_pending(id));
+        stop(id);
+        rest_until_exit(&rx);
+        wait_until("the release", || !hub.has_pending(id));
+        assert!(hub.pending().is_empty());
+        for q in server.requests() {
+            if q.path.ends_with("/reply") {
+                assert_eq!(
+                    serde_json::from_str::<Value>(&q.body).unwrap()["decision"],
+                    "reject"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opencode_step_limit_interrupts_and_drops_the_rest() {
+        let r = repo("oc-limit");
+        let n = Arc::new(Mutex::new(0usize));
+        let server = FakeServer::start(files(&r).pw, move |req| {
+            if !req.path.ends_with("/prompt") {
+                return None;
+            }
+            let mut n = n.lock().unwrap();
+            *n += 1;
+            let events = if *n == 1 {
+                vec![
+                    mine("session.step.started", json!({})),
+                    mine("session.text.ended", json!({"text":"first step"})),
+                    mine("session.step.started", json!({})),
+                    mine("session.text.ended", json!({"text":"after the limit"})),
+                    mine("session.execution.interrupted", json!({})),
+                ]
+            } else {
+                vec![
+                    mine("session.text.ended", json!({"text":"second turn"})),
+                    mine("session.execution.succeeded", json!({})),
+                ]
+            };
+            Some((200, json!({"data":{}}).to_string(), events))
+        });
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 1), &ok, sink, opts(None)).unwrap();
+        let lines = lines_until(&rx, "gitwand/limit");
+        assert!(lines.iter().any(|l| l.contains("first step")));
+        assert_eq!(
+            lines.last().unwrap(),
+            "{\"type\":\"gitwand/limit\",\"limit\":\"turns\",\"max\":1}\n"
+        );
+        server.wait_req("the interrupt", |q| {
+            q.method == "POST" && q.path == format!("/api/session/{SID}/interrupt")
+        });
+        // The interrupted end clears the turn: a follow-up goes at once.
+        wait_until("the follow-up", || send_follow_up(id, "again").is_ok());
+        let lines = lines_until(&rx, "second turn");
+        assert!(
+            !lines.iter().any(|l| l.contains("after the limit")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("execution.interrupted")),
+            "{lines:?}"
+        );
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_follow_up_waits_for_the_turn() {
+        let r = repo("oc-follow");
+        let server = server_with(&r, vec![]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "first", 5), &ok, sink, opts(None)).unwrap();
+        lines_until(&rx, "gitwand/user");
+        wait_until("the first prompt", || prompt_count(&server) == 1);
+        let t = Instant::now();
+        let err = send_follow_up(id, "next").unwrap_err();
+        assert_eq!(err, "The run is still working on its turn.");
+        assert!(t.elapsed() >= Duration::from_millis(2500));
+        assert_eq!(prompt_count(&server), 1);
+        server.push(mine("session.execution.succeeded", json!({})));
+        lines_until(&rx, "session.execution.succeeded");
+        send_follow_up(id, "next").unwrap();
+        let lines = lines_until(&rx, "gitwand/user");
+        let user: Value = serde_json::from_str(lines.last().unwrap().trim_end()).unwrap();
+        assert_eq!(user["text"], "next");
+        let second = server.wait_req("the second prompt", |q| {
+            q.path.ends_with("/prompt") && q.body.contains("next")
+        });
+        assert_eq!(
+            serde_json::from_str::<Value>(&second.body).unwrap(),
+            json!({"text":"next"})
+        );
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_follow_up_never_writes_serve_stdin() {
+        let r = repo("oc-stdin");
+        let server = server_with(&r, turn_end());
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+        // At once, before the server is known: refused or posted, never on stdin.
+        let _ = send_follow_up(id, "early");
+        lines_until(&rx, "session.execution.succeeded");
+        send_follow_up(id, "later").unwrap();
+        server.wait_req("the later prompt", |q| q.body.contains("later"));
+        stop(id);
+        rest_until_exit(&rx);
+        // An ended run is not written to either.
+        assert!(send_follow_up(id, "after").is_err());
+        assert_eq!(
+            std::fs::read_to_string(files(&r).stdin).unwrap_or_default(),
+            ""
+        );
+    }
+
+    #[test]
+    fn opencode_resume_checks_the_session() {
+        let r = repo("oc-resume");
+        let server = server_with(&r, turn_end());
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let mut spec = oc_spec(&bin, &r.task, "go on", 5);
+        spec.resume = Some(SID.to_string());
+        let id = start_run_opts(spec, &ok, sink, opts(None)).unwrap();
+        let lines = lines_until(&rx, "session.execution.succeeded");
+        assert!(lines.contains(&session_line(SID)));
+        server.wait_req("the check", |q| {
+            q.method == "GET" && q.path == format!("/api/session/{SID}")
+        });
+        assert!(!server.requests().iter().any(|q| q.path == "/api/session"));
+        stop(id);
+        rest_until_exit(&rx);
+
+        let (sink, rx) = collecting();
+        let mut spec = oc_spec(&bin, &r.task, "go on", 5);
+        spec.resume = Some("ses_GoneSession01".to_string());
+        let id = start_run_opts(spec, &ok, sink, opts(None)).unwrap();
+        let lines = rest_until_exit(&rx);
+        let gone = lines
+            .iter()
+            .find(|l| l.contains("gitwand/error"))
+            .expect("an error line");
+        let v: Value = serde_json::from_str(gone.trim_end()).unwrap();
+        assert_eq!(v["code"], "sessionGone");
+        assert_eq!(v["text"], "OpenCode no longer has this session.");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(exit_deliveries::of(id), 1);
+    }
+
+    #[test]
+    fn opencode_resume_refuses_a_bad_session_id() {
+        let r = repo("oc-resume-bad");
+        let bin = fake(&r.root, "opencode", "exit 0");
+        let (sink, _rx) = collecting();
+        let mut spec = oc_spec(&bin, &r.task, "x", 5);
+        spec.resume = Some("0b1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d".to_string());
+        let err = start_run(spec, &ok, sink).unwrap_err();
+        assert!(err.contains("session id is not valid"), "{err}");
+    }
+
+    #[test]
+    fn opencode_server_that_never_listens_ends_the_run() {
+        let r = repo("oc-nolisten");
+        let bin = fake_opencode(&r, 1, false);
+        let (sink, rx) = collecting();
+        let mut o = opts(None);
+        o.listen_timeout = Duration::from_millis(500);
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, o).unwrap();
+        let lines = rest_until_exit(&rx);
+        let errors: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("gitwand/error"))
+            .collect();
+        assert_eq!(errors.len(), 1, "{lines:?}");
+        let v: Value = serde_json::from_str(errors[0].trim_end()).unwrap();
+        assert_eq!(v["code"], "serverStart");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(exit_deliveries::of(id), 1);
+    }
+
+    #[test]
+    fn opencode_stop_ends_once() {
+        let r = repo("oc-stop-once");
+        let server = server_with(&r, turn_end());
+        let bin = fake_opencode(&r, server.port, true);
+        let mut ids = Vec::new();
+        for _ in 0..20 {
+            let (sink, rx) = collecting();
+            let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+            stop(id);
+            rest_until_exit(&rx);
+            ids.push(id);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        for id in ids {
+            assert_eq!(exit_deliveries::of(id), 1, "session {id}");
+        }
+    }
+
+    #[test]
+    fn opencode_start_refuses_a_budget() {
+        let r = repo("oc-budget");
+        let bin = fake(&r.root, "opencode", "exit 0");
+        let (sink, _rx) = collecting();
+        let mut spec = oc_spec(&bin, &r.task, "x", 5);
+        spec.limits.max_budget_usd = Some(1.0);
+        assert_eq!(
+            start_run(spec, &ok, sink).unwrap_err(),
+            "OpenCode takes no dollar limit."
+        );
+    }
+
+    #[test]
+    fn opencode_start_refuses_the_main_checkout() {
+        let r = repo("oc-main");
+        let bin = fake(&r.root, "opencode", "exit 0");
+        let (sink, _rx) = collecting();
+        let err = start_run(oc_spec(&bin, &r.main, "x", 5), &ok, sink).unwrap_err();
+        assert!(err.contains("own worktree"), "{err}");
+    }
+
+    #[test]
+    fn opencode_start_refuses_an_old_cli() {
+        let r = repo("oc-old");
+        let bin = fake(&r.root, "opencode", "exit 0");
+        let (sink, _rx) = collecting();
+        let err = start_run(oc_spec(&bin, &r.task, "x", 5), &|_| Some(false), sink).unwrap_err();
+        assert_eq!(
+            err,
+            "Update OpenCode to run it in the background (`opencode upgrade`)."
+        );
+        let (sink, _rx) = collecting();
+        let err = start_run(oc_spec(&bin, &r.task, "x", 5), &|_| None, sink).unwrap_err();
+        assert_eq!(
+            err,
+            "GitWand could not check this OpenCode (`opencode --version` failed)."
+        );
+    }
+
+    #[test]
+    fn opencode_start_refuses_a_worktree_with_plugins() {
+        for dir in ["plugin", "plugins"] {
+            let r = repo(&format!("oc-plugins-{dir}"));
+            std::fs::create_dir_all(r.task.join(".opencode").join(dir)).unwrap();
+            let bin = fake(&r.root, "opencode", "exit 0");
+            let (sink, _rx) = collecting();
+            let err = start_run(oc_spec(&bin, &r.task, "x", 5), &ok, sink).unwrap_err();
+            assert_eq!(err, OPENCODE_PLUGIN_REFUSAL);
+        }
+    }
+
+    #[test]
+    fn plugin_refusal_reads_the_worktree() {
+        let r = repo("oc-plugin-fn");
+        assert_eq!(opencode_plugin_refusal(&r.task), None);
+        std::fs::create_dir_all(r.task.join(".opencode")).unwrap();
+        std::fs::write(r.task.join(".opencode/opencode.json"), "{}").unwrap();
+        assert_eq!(opencode_plugin_refusal(&r.task), None);
+        std::fs::write(r.task.join(".opencode/plugins"), "").unwrap();
+        assert_eq!(
+            opencode_plugin_refusal(&r.task),
+            Some(OPENCODE_PLUGIN_REFUSAL)
+        );
+        std::fs::remove_file(r.task.join(".opencode/plugins")).unwrap();
+        std::os::unix::fs::symlink(&r.root, r.task.join(".opencode/plugin")).unwrap();
+        assert_eq!(
+            opencode_plugin_refusal(&r.task),
+            Some(OPENCODE_PLUGIN_REFUSAL)
+        );
+    }
+}
+
+#[cfg(test)]
+mod run_parts_tests {
+    use super::*;
+
+    #[test]
+    fn run_env_disables_project_config_and_hides_the_password() {
+        let env = opencode_run_env();
+        let find = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, op)| op.clone());
+        assert_eq!(
+            find("OPENCODE_DISABLE_PROJECT_CONFIG"),
+            Some(EnvOp::Set("1"))
+        );
+        assert_eq!(find("OPENCODE_PASSWORD"), Some(EnvOp::Password));
+        assert_eq!(find("OPENCODE_SERVER_PASSWORD"), Some(EnvOp::Remove));
+        for k in crate::types::CLAUDE_AUTH_OVERRIDE_ENV {
+            assert_eq!(find(k), Some(EnvOp::Remove), "{k}");
+        }
+        // the user's own inline config is kept
+        assert_eq!(find("OPENCODE_CONFIG_CONTENT"), None);
+        let mut cmd = std::process::Command::new("true");
+        apply_opencode_env(&mut cmd, "pw-123");
+        let got: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(got.contains(&("OPENCODE_PASSWORD".into(), Some("pw-123".into()))));
+        assert!(got.contains(&("OPENCODE_DISABLE_PROJECT_CONFIG".into(), Some("1".into()))));
+        assert!(got.contains(&("OPENCODE_SERVER_PASSWORD".into(), None)));
+        let shown = env_parity();
+        assert!(!shown.to_string().contains("pw-123"));
+        assert!(shown.to_string().contains("<password>"));
+    }
+
+    #[test]
+    fn title_is_the_first_line_capped() {
+        assert_eq!(opencode_title("  \nFix it\nmore"), "GitWand: Fix it");
+        let long = "x".repeat(100);
+        let t = opencode_title(&long);
+        assert_eq!(t.chars().count(), "GitWand: ".len() + 60 + 1);
+        assert!(t.ends_with('…'));
+        assert_eq!(opencode_title(""), "GitWand: ");
+    }
+
+    #[test]
+    fn server_message_reads_opencode_errors() {
+        assert_eq!(
+            server_message(r#"{"message":"bad"}"#).as_deref(),
+            Some("bad")
+        );
+        assert_eq!(
+            server_message(r#"{"data":{"message":"inner"}}"#).as_deref(),
+            Some("inner")
+        );
+        assert_eq!(
+            server_message(r#"{"error":{"message":"err"}}"#).as_deref(),
+            Some("err")
+        );
+        assert_eq!(server_message("not json"), None);
+        assert_eq!(server_message(r#"{"message":"  "}"#), None);
+        let long = format!(r#"{{"message":"{}"}}"#, "y".repeat(900));
+        assert_eq!(server_message(&long).unwrap().chars().count(), 500);
+    }
+
+    #[test]
+    fn permission_ids_are_checked() {
+        assert!(is_permission_id("per_Abc123"));
+        for bad in [
+            "per_",
+            "per_a/b",
+            "per_../x",
+            "ses_abc",
+            "per_a b",
+            &format!("per_{}", "a".repeat(65)),
+        ] {
+            assert!(!is_permission_id(bad), "{bad}");
+        }
     }
 }

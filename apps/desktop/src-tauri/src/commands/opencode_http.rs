@@ -4,8 +4,6 @@
 //! lives only in the `Authorization` header: it is never in an error, in the
 //! `Debug` output or in argv.
 
-#![allow(dead_code)] // first caller: the OpenCode driver (Task 7)
-
 use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -151,9 +149,21 @@ impl Loopback {
 
     /// A clean EOF is `Ok`; an idle timeout, a broken chunk and a failed read
     /// are `Err`. For the caller all three mean "the server is gone".
+    #[cfg(test)]
     pub(crate) fn sse(
         &self,
         path: &str,
+        on_data: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<(), String> {
+        self.sse_with_open(path, &mut || {}, on_data)
+    }
+
+    /// As `sse`; `on_open` runs once the server accepted the stream (HTTP
+    /// 200), before any event: from then on nothing it emits is missed.
+    pub(crate) fn sse_with_open(
+        &self,
+        path: &str,
+        on_open: &mut dyn FnMut(),
         on_data: &mut dyn FnMut(&str) -> bool,
     ) -> Result<(), String> {
         let mut stream = self.connect("GET", path, self.sse_idle)?;
@@ -163,6 +173,7 @@ impl Loopback {
         if head.status != 200 {
             return Err(format!("the event stream answered HTTP {}", head.status));
         }
+        on_open();
         let mut body = BufReader::new(body_reader(reader, &head));
         let mut data = String::new();
         let mut has_data = false;
@@ -537,6 +548,32 @@ mod tests {
             })
             .unwrap();
         assert_eq!(seen, vec!["after"]);
+    }
+
+    #[test]
+    fn sse_with_open_reports_the_open_stream_once_and_not_a_refusal() {
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(SSE_HEAD);
+            chunk(s, b"data: one\n\n");
+            let _ = s.write_all(b"0\r\n\r\n");
+        });
+        let mut opened = 0;
+        let mut got = Vec::new();
+        lb(port)
+            .sse_with_open("/api/event", &mut || opened += 1, &mut |d| {
+                got.push(d.to_string());
+                true
+            })
+            .unwrap();
+        assert_eq!((opened, got), (1, vec!["one".to_string()]));
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n");
+        });
+        let mut opened = 0;
+        assert!(lb(port)
+            .sse_with_open("/api/event", &mut || opened += 1, &mut |_| true)
+            .is_err());
+        assert_eq!(opened, 0);
     }
 
     #[test]

@@ -589,7 +589,6 @@ impl PermissionHub {
 
     /// A request resolved outside GitWand (another client of the agent):
     /// released as `Terminal`, with nothing to write.
-    #[allow(dead_code)] // first caller: the OpenCode driver
     pub(crate) fn resolved_elsewhere(&self, request_id: &str) {
         let held = {
             let mut st = self.lock();
@@ -727,7 +726,6 @@ impl PermissionHub {
 pub(crate) static HUB: OnceLock<PermissionHub> = OnceLock::new();
 
 /// The installed hub, for the run drivers that hold requests themselves.
-#[allow(dead_code)] // first caller: the OpenCode driver
 pub(crate) fn global_hub() -> Option<&'static PermissionHub> {
     HUB.get()
 }

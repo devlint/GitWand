@@ -6,9 +6,11 @@
 //! written on stdin as stream-json user messages.
 
 use super::ai::{
-    ai_runs_base, binary_identity, help_mentions, output_within, resolve_claude_binary,
-    resolve_codex_binary, resolve_vibe_binary, stdout_within, AiCli, AiRunDir,
+    ai_cmd, ai_runs_base, binary_identity, help_mentions, output_within, resolve_claude_binary,
+    resolve_codex_binary, resolve_opencode_binary, resolve_vibe_binary, stdout_within, AiCli,
+    AiRunDir,
 };
+use super::opencode_run::{self, OcOptions};
 use super::terminal::{self, EventSink, PipeSpec, TerminalEvent};
 use crate::git::{hidden_cmd, safe_repo_path};
 use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
@@ -645,6 +647,10 @@ const CODEX_INSTALL_SENTENCE: &str =
 const VIBE_INSTALL_SENTENCE: &str =
     "Binaire `vibe` introuvable. Installez-le avec `curl -LsSf https://mistral.ai/vibe/install.sh | bash`.";
 
+/// The terminal's own sentence for a missing `opencode` (`terminal.rs`).
+const OPENCODE_INSTALL_SENTENCE: &str =
+    "Binaire `opencode` introuvable. Installez-le avec `npm install -g opencode-ai` ou via `curl -fsSL https://opencode.ai/install | bash`.";
+
 pub(crate) struct StartSpec {
     pub binary: String,
     pub task_path: String,
@@ -692,9 +698,15 @@ pub(crate) fn run_cwd(task_path: &str) -> Result<PathBuf, String> {
 
 /// The environment of a run's process: the user's own, without the API keys
 /// that would bypass the subscription login. Claude also gets the hook
-/// variables; Codex and Vibe get none (no GitWand hooks for them). Codex's own
-/// `OPENAI_API_KEY` / `CODEX_*` are left as the terminal leaves them.
-fn run_command(agent: RunAgent, binary: &str, id: u64, args: &[String]) -> std::process::Command {
+/// variables; Codex, Vibe and OpenCode get none (no GitWand hooks for them).
+/// Codex's own `OPENAI_API_KEY` / `CODEX_*` are left as the terminal leaves
+/// them. OpenCode's own variables are set by `opencode_run::apply_opencode_env`.
+pub(crate) fn run_command(
+    agent: RunAgent,
+    binary: &str,
+    id: u64,
+    args: &[String],
+) -> std::process::Command {
     let mut cmd = hidden_cmd(binary);
     for var in CLAUDE_AUTH_OVERRIDE_ENV {
         cmd.env_remove(var);
@@ -707,8 +719,6 @@ fn run_command(agent: RunAgent, binary: &str, id: u64, args: &[String]) -> std::
     cmd.args(args);
     cmd
 }
-
-const NOT_YET: &str = "This agent cannot run in the background yet.";
 
 /// The sentences of a failed capability check.
 fn floor_refusal(agent: RunAgent, floor: Option<bool>) -> Option<String> {
@@ -734,8 +744,12 @@ fn floor_refusal(agent: RunAgent, floor: Option<bool>) -> Option<String> {
         (RunAgent::Vibe, None) => {
             Some("GitWand could not check this Vibe (`vibe --help` failed).".to_string())
         }
-        // The driver of OpenCode arrives with its own start path.
-        (RunAgent::Opencode, _) => Some(NOT_YET.to_string()),
+        (RunAgent::Opencode, Some(false)) => {
+            Some("Update OpenCode to run it in the background (`opencode upgrade`).".to_string())
+        }
+        (RunAgent::Opencode, None) => Some(
+            "GitWand could not check this OpenCode (`opencode --version` failed).".to_string(),
+        ),
     }
 }
 
@@ -746,6 +760,23 @@ pub(crate) fn start_run(
     floor: &dyn Fn(&str) -> Option<bool>,
     sink: EventSink,
 ) -> Result<u64, String> {
+    start_run_opts(spec, floor, sink, OcOptions::production())
+}
+
+/// `start_run`, with the OpenCode driver's hub and timeouts given (tests).
+pub(crate) fn start_run_opts(
+    spec: StartSpec,
+    floor: &dyn Fn(&str) -> Option<bool>,
+    sink: EventSink,
+    oc: OcOptions,
+) -> Result<u64, String> {
+    if spec.agent == RunAgent::Opencode {
+        check_agent_limits(
+            RunAgent::Opencode,
+            spec.limits.max_turns,
+            spec.limits.max_budget_usd,
+        )?;
+    }
     if spec.agent == RunAgent::Codex {
         if let Some(why) = codex_platform_refusal(cfg!(windows)) {
             return Err(why.to_string());
@@ -842,7 +873,7 @@ pub(crate) fn start_run(
                 sink,
             )?;
         }
-        RunAgent::Opencode => return Err(NOT_YET.to_string()),
+        RunAgent::Opencode => opencode_run::start_opencode(id, cwd, spec, sink, oc)?,
     }
     Ok(id)
 }
@@ -946,6 +977,23 @@ fn vibe_floor(binary: &str) -> Option<bool> {
     help_mentions(binary, AiCli::Vibe, &["--help"], &VIBE_RUN_FLAGS)
 }
 
+/// OpenCode 2 or later (`opencode --version`, 10 s), whose `serve --help`
+/// lists the loopback flags. `None` when the version could not be read.
+fn opencode_floor(binary: &str) -> Option<bool> {
+    let mut cmd = ai_cmd(binary, AiCli::Opencode);
+    cmd.arg("--version");
+    let major = opencode_run::parse_opencode_major(&stdout_within(cmd, Duration::from_secs(10))?)?;
+    if major < 2 {
+        return Some(false);
+    }
+    help_mentions(
+        binary,
+        AiCli::Opencode,
+        &["serve", "--help"],
+        &opencode_run::OPENCODE_SERVE_FLAGS,
+    )
+}
+
 /// Both probes of the Codex floor: `exec` and `exec resume`.
 fn codex_floor(binary: &str) -> Option<bool> {
     let exec = help_mentions(binary, AiCli::Codex, &["exec", "--help"], &CODEX_EXEC_FLAGS);
@@ -1047,7 +1095,7 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
             RunAgent::Claude => resolve_claude_binary(),
             RunAgent::Codex => resolve_codex_binary(),
             RunAgent::Vibe => resolve_vibe_binary(),
-            RunAgent::Opencode => None,
+            RunAgent::Opencode => resolve_opencode_binary(),
         };
         let platform_refused =
             agent == RunAgent::Codex && codex_platform_refusal(cfg!(windows)).is_some();
@@ -1071,7 +1119,7 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
             RunAgent::Claude => claude_floor(&binary),
             RunAgent::Codex => codex_floor(&binary),
             RunAgent::Vibe => vibe_floor(&binary),
-            RunAgent::Opencode => None,
+            RunAgent::Opencode => opencode_floor(&binary),
         };
         RunAgentInfo {
             installed: true,
@@ -1134,7 +1182,11 @@ pub(crate) async fn run_start(
                 Vec::new(),
                 vibe_floor,
             ),
-            RunAgent::Opencode => return Err(NOT_YET.to_string()),
+            RunAgent::Opencode => (
+                resolve_opencode_binary().ok_or_else(|| OPENCODE_INSTALL_SENTENCE.to_string())?,
+                Vec::new(),
+                opencode_floor,
+            ),
         };
         let login = login_kind(agent, &binary);
         start_run(
@@ -1158,9 +1210,17 @@ pub(crate) async fn run_start(
 }
 
 /// A follow-up. A Claude run takes one stream-json user message on its
-/// stdin; a Codex run starts its next process on the same thread.
+/// stdin; a Codex or Vibe run starts its next process on the same thread; an
+/// OpenCode run gets another prompt on its server. OpenCode comes first: its
+/// server is a pipe session whose stdin must never receive a line.
 pub(crate) fn send_follow_up(id: u64, text: &str) -> Result<(), String> {
     let text = check_message(text)?;
+    if let Some(sent) = opencode_run::opencode_follow_up(id, &text) {
+        return sent;
+    }
+    if terminal::session_kind(id).as_deref() == Some(RunAgent::Opencode.kind()) {
+        return Err("The run has ended.".to_string());
+    }
     if terminal::is_per_turn(id) {
         // Vibe puts the instruction in the stream itself (a user entry).
         let echo = if terminal::session_kind(id).as_deref() == Some(RunAgent::Vibe.kind()) {
@@ -1184,9 +1244,15 @@ pub(crate) async fn run_send(id: u64, text: String) -> Result<(), String> {
 }
 
 /// Stops the run's whole process tree and keeps its record, so the exit
-/// reaches the tab.
+/// reaches the tab. An OpenCode run is first told to interrupt its turn (1 s,
+/// best effort, off the event loop), so OpenCode records it as interrupted.
 #[tauri::command]
 pub(crate) async fn run_stop(id: u64) -> Result<(), String> {
+    if opencode_run::is_opencode_run(id) {
+        tauri::async_runtime::spawn_blocking(move || opencode_run::stop_opencode(id))
+            .await
+            .map_err(|e| format!("run_stop failed: {e}"))?;
+    }
     terminal::stop_session(id).await
 }
 
@@ -1289,12 +1355,13 @@ pub(crate) fn parity(action: &str, args: Value) -> Result<Value, String> {
             }
             Ok(json!({ "threadId": terminal::LineWatch::thread_id(&w) }))
         }
+        action if action.starts_with("opencode-") => opencode_run::parity(action, &args),
         other => Err(format!("unknown action: {other}")),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn lim(budget: Option<f64>) -> RunLimits {
@@ -2004,13 +2071,13 @@ mod tests {
     }
 
     #[cfg(unix)]
-    mod commands {
+    pub(crate) mod commands {
         use super::super::*;
         use super::{SPIKE_FIRST_LINE, VIBE_OTHER_U, VIBE_U};
         use std::collections::HashMap;
         use std::process::Command;
 
-        fn git(dir: &Path, args: &[&str]) {
+        pub(crate) fn git(dir: &Path, args: &[&str]) {
             let st = Command::new("git")
                 .args(args)
                 .current_dir(dir)
@@ -2024,10 +2091,10 @@ mod tests {
         }
 
         /// A main checkout with one commit, and a linked worktree `task`.
-        struct Repo {
-            root: PathBuf,
-            main: PathBuf,
-            task: PathBuf,
+        pub(crate) struct Repo {
+            pub(crate) root: PathBuf,
+            pub(crate) main: PathBuf,
+            pub(crate) task: PathBuf,
         }
 
         impl Drop for Repo {
@@ -2036,7 +2103,7 @@ mod tests {
             }
         }
 
-        fn repo(name: &str) -> Repo {
+        pub(crate) fn repo(name: &str) -> Repo {
             let root = std::env::temp_dir()
                 .join(format!("gitwand-runs-{name}-{}", std::process::id()))
                 .canonicalize()
@@ -2071,7 +2138,7 @@ mod tests {
             }
         }
 
-        fn fake(dir: &Path, name: &str, body: &str) -> String {
+        pub(crate) fn fake(dir: &Path, name: &str, body: &str) -> String {
             use std::os::unix::fs::PermissionsExt;
             let p = dir.join(name);
             std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -2096,11 +2163,11 @@ mod tests {
             }
         }
 
-        fn ok(_: &str) -> Option<bool> {
+        pub(crate) fn ok(_: &str) -> Option<bool> {
             Some(true)
         }
 
-        fn collecting() -> (EventSink, std::sync::mpsc::Receiver<TerminalEvent>) {
+        pub(crate) fn collecting() -> (EventSink, std::sync::mpsc::Receiver<TerminalEvent>) {
             let (tx, rx) = std::sync::mpsc::channel();
             let sink: EventSink = Box::new(move |e| {
                 let _ = tx.send(e);
@@ -2109,7 +2176,9 @@ mod tests {
             (sink, rx)
         }
 
-        fn until_exit(rx: &std::sync::mpsc::Receiver<TerminalEvent>) -> (Vec<String>, Option<i32>) {
+        pub(crate) fn until_exit(
+            rx: &std::sync::mpsc::Receiver<TerminalEvent>,
+        ) -> (Vec<String>, Option<i32>) {
             let deadline = Instant::now() + Duration::from_secs(10);
             let mut lines = Vec::new();
             loop {
@@ -2932,5 +3001,116 @@ mod tests {
 
         const THREAD_STARTED: &str =
             r#"{"type":"thread.started","thread_id":"0000aaaa-0000-4000-8000-000000000001"}"#;
+    }
+
+    #[test]
+    fn runs_parity_opencode_pure_parts() {
+        use super::super::opencode_run as oc;
+        use std::path::Path;
+        assert_eq!(
+            parity("opencode-rules", json!({"level":"read"})).unwrap(),
+            json!({"rules": oc::opencode_rules(RunLevel::Read)})
+        );
+        let body = parity(
+            "opencode-session",
+            json!({"cwd":"/w","prompt":"Fix\nit","level":"write"}),
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({"body": oc::create_session_body(Path::new("/w"), "GitWand: Fix", RunLevel::Write)})
+        );
+        let s = "ses_Abc12345";
+        let text =
+            json!({"type":"session.text.ended","data":{"sessionID":s,"text":"hi"}}).to_string();
+        let line = match oc::classify_event(&text, s) {
+            oc::OcEvent::Deliver { line, .. } => line,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            parity("opencode-event", json!({"data":text,"session":s})).unwrap(),
+            json!({"kind":"deliver","line":line,"end":false})
+        );
+        let end = json!({"type":"session.execution.failed","data":{"sessionID":s}}).to_string();
+        assert_eq!(
+            parity("opencode-event", json!({"data":end,"session":s})).unwrap()["end"],
+            true
+        );
+        let ask =
+            json!({"type":"permission.asked","data":{"sessionID":s,"id":"per_1","action":"edit",
+            "resources":["a"],"metadata":{"k":1},"source":{"type":"tool","id":"call_1"}}})
+            .to_string();
+        assert_eq!(
+            parity("opencode-event", json!({"data":ask,"session":s})).unwrap(),
+            json!({"kind":"ask","id":"per_1","action":"edit","resources":["a"],"metadata":{"k":1},"toolId":"call_1"})
+        );
+        let replied =
+            json!({"type":"permission.replied","data":{"sessionID":s,"requestID":"per_1"}})
+                .to_string();
+        assert_eq!(
+            parity("opencode-event", json!({"data":replied,"session":s})).unwrap(),
+            json!({"kind":"replied","requestId":"per_1"})
+        );
+        let step = json!({"type":"session.step.started","data":{"sessionID":s}}).to_string();
+        assert_eq!(
+            parity("opencode-event", json!({"data":step,"session":s})).unwrap(),
+            json!({"kind":"stepStarted"})
+        );
+        assert_eq!(
+            parity("opencode-event", json!({"data":"x","session":s})).unwrap(),
+            json!({"kind":"drop"})
+        );
+        assert_eq!(
+            parity("opencode-reply", json!({"decision":"allow"})).unwrap(),
+            json!({"body":{"decision":"once"}})
+        );
+        assert_eq!(
+            parity("opencode-reply", json!({"decision":"deny","reason":"no"})).unwrap(),
+            json!({"body":{"decision":"reject","message":"no"}})
+        );
+        assert_eq!(
+            parity("opencode-reply", json!({})).unwrap(),
+            json!({"body": oc::reply_body(None)})
+        );
+        assert_eq!(
+            parity(
+                "opencode-listening",
+                json!({"line":"server listening on http://127.0.0.1:4242"})
+            )
+            .unwrap(),
+            json!({"port":4242})
+        );
+        assert_eq!(
+            parity("opencode-listening", json!({"line":"nope"})).unwrap(),
+            json!({"port":null})
+        );
+        let a = oc::PermissionAsk {
+            id: "per_1".into(),
+            action: "shell".into(),
+            resources: vec!["ls".into()],
+            metadata: json!({"command":"ls -la"}),
+            tool_id: None,
+        };
+        assert_eq!(
+            parity(
+                "opencode-summary",
+                json!({"action":"shell","resources":["ls"],"metadata":{"command":"ls -la"},"cwd":"/w"})
+            )
+            .unwrap(),
+            json!({"summary": oc::opencode_permission_summary(&a, Path::new("/w"))})
+        );
+        assert_eq!(
+            parity("opencode-steps", json!({"max":1,"n":3})).unwrap(),
+            json!({"markers":[null, r#"{"type":"gitwand/limit","limit":"turns","max":1}"#, null]})
+        );
+        let env = parity("opencode-env", json!({})).unwrap();
+        assert_eq!(env, oc::env_parity());
+        assert!(env
+            .to_string()
+            .contains("\"OPENCODE_DISABLE_PROJECT_CONFIG\""));
+        assert_eq!(
+            parity("opencode-error", json!({"code":"prompt","text":"boom"})).unwrap(),
+            json!({"line": oc::error_line("prompt", "boom")})
+        );
     }
 }
