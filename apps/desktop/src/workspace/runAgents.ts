@@ -45,3 +45,15 @@ export const LEVEL_HINT_KEY = {
   vibe: { write: "run.levelWriteHintVibe", read: "run.levelReadHintVibe" },
   opencode: { write: "run.levelWriteHintOpencode", read: "run.levelReadHintOpencode" },
 } as const satisfies Record<RunAgentId, { write: WorkspaceKey; read: WorkspaceKey }>;
+
+/**
+ * The sentence a subscription login shows instead of a dollar limit, by agent
+ * (what the run pays with). An agent with a dollar limit has one, the others
+ * none (they never show the row); the test checks it against the caps table.
+ */
+export const SUBSCRIPTION_KEY: Record<RunAgentId, WorkspaceKey | null> = {
+  claude: "run.noDollarLimit",
+  codex: null,
+  vibe: "run.noDollarLimitVibe",
+  opencode: null,
+};

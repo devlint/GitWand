@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { RUN_AGENTS, agentCaps, isRunAgent } from "../runAgents";
+import { RUN_AGENTS, SUBSCRIPTION_KEY, agentCaps, isRunAgent } from "../runAgents";
 
 describe("runAgents", () => {
   it("lists the four agents in the form's order", () => {
@@ -19,5 +19,16 @@ describe("runAgents", () => {
     expect(isRunAgent("gemini")).toBe(false);
     expect(isRunAgent(null)).toBe(false);
     expect(isRunAgent(3)).toBe(false);
+  });
+});
+
+describe("SUBSCRIPTION_KEY", () => {
+  it("every agent with a dollar limit has its subscription sentence; the others have none", () => {
+    for (const a of RUN_AGENTS) {
+      if (agentCaps(a).dollar) expect(SUBSCRIPTION_KEY[a], a).toMatch(/^run\.noDollarLimit/);
+      else expect(SUBSCRIPTION_KEY[a], a).toBeNull();
+    }
+    expect(SUBSCRIPTION_KEY.claude).toBe("run.noDollarLimit");
+    expect(SUBSCRIPTION_KEY.vibe).toBe("run.noDollarLimitVibe");
   });
 });
