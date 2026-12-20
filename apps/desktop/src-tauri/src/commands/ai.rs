@@ -3106,6 +3106,14 @@ mod env_isolation_tests {
     }
 
     #[test]
+    fn vibe_gets_its_home_and_no_key_or_forge_token() {
+        assert!(allowed(AiCli::Vibe, "VIBE_HOME"));
+        for k in ["MISTRAL_API_KEY", "GH_TOKEN", "ANTHROPIC_API_KEY"] {
+            assert!(!allowed(AiCli::Vibe, k), "{k} leaked");
+        }
+    }
+
+    #[test]
     fn claude_gets_its_own_config_families_but_never_the_api_key_overrides() {
         for k in [
             "ANTHROPIC_BASE_URL",

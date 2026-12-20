@@ -63,8 +63,10 @@ pub(crate) trait LineWatch: Send {
     /// The agent's thread id, once the stream named it.
     fn thread_id(&self) -> Option<String>;
     /// Lines to add to the turn's output once its process is gone, with its exit
-    /// code (`None` when unknown). They come before `gitwand/turn-exit` (or the
-    /// session's exit). A line is capped at `RUN_LINE_CAP`; `\n` is added.
+    /// code (`None` when unknown). Only per-turn sessions (`PipeSpec::turns`)
+    /// call it, and not when GitWand stopped the session. The lines come before
+    /// `gitwand/turn-exit` (or the session's exit). A line is capped at
+    /// `RUN_LINE_CAP`; `\n` is added.
     fn finish(&mut self, _code: Option<i32>) -> Vec<String> {
         Vec::new()
     }
@@ -1678,6 +1680,11 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
     Ok(())
 }
 
+/// The kind a session was started with (`run:vibe`, …), `None` when unknown.
+pub(crate) fn session_kind(id: u64) -> Option<String> {
+    find_record(id).map(|r| r.kind.clone())
+}
+
 /// Whether a session takes its follow-ups as new turns (one process per turn).
 pub(crate) fn is_per_turn(id: u64) -> bool {
     matches!(
@@ -1697,7 +1704,8 @@ fn release_turn(id: u64) {
 
 /// Starts the next turn of a per-turn session on its thread. `echo` is the
 /// line that puts the instruction in the stream (built by the caller, so this
-/// file stays agent-blind), `prompt` goes on the new process's stdin.
+/// file stays agent-blind; empty when the agent echoes the instruction itself),
+/// `prompt` goes on the new process's stdin.
 pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(), String> {
     // Wait for the phase to be Idle, claiming it atomically.
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -1759,7 +1767,9 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
             return Err(e);
         }
     };
-    deliver_chunk(&record, echo);
+    if !echo.is_empty() {
+        deliver_chunk(&record, echo);
+    }
     // The child goes in the handle before anything reads it, so a fast exit
     // finds it there.
     let orphan = {
@@ -3971,6 +3981,22 @@ mod per_turn_tests {
     }
 
     #[test]
+    fn start_next_turn_with_an_empty_echo_delivers_no_echo() {
+        let dir = scratch_dir("pt-empty-echo");
+        let script = format!("echo '{}'", thread_line());
+        let (id, rx) = start(&dir, &script, None, "", |_| {
+            "cat; echo '{\"type\":\"turn.started\"}'".to_string()
+        });
+        until(&rx, "gitwand/turn-exit");
+        start_next_turn(id, String::new(), "again\n".into()).unwrap();
+        let chunks = until(&rx, "gitwand/turn-exit");
+        // the prompt goes through cat first: no blank echo chunk before it
+        assert_eq!(chunks[0], "again\n", "{chunks:?}");
+        assert!(chunks.iter().all(|c| !c.trim().is_empty()), "{chunks:?}");
+        stop(id);
+    }
+
+    #[test]
     fn start_next_turn_refuses_while_working() {
         let dir = scratch_dir("pt-busy");
         let script = format!("echo '{}'; sleep 5", thread_line());
@@ -4288,7 +4314,9 @@ mod driver_seam_tests {
     fn finish_lines_come_before_the_turn_exit() {
         let dir = scratch_dir("seam-finish");
         let (w, _) = seam_watch(vec!["{\"type\":\"x\"}".into()]);
-        // The thread id arrives with the first line the watcher reads.
+        let code = Arc::clone(&w.finish_code);
+        // The seam watch names its thread up front, so the session stays a
+        // per-turn one and the turn ends with a marker, not an exit.
         let (id, s) = spec(&dir, "echo thread-line; exit 3", w, true, false);
         let (sink, _, rx) = tests::collecting_sink();
         spawn_pipe_session(s, sink).unwrap();
@@ -4301,6 +4329,7 @@ mod driver_seam_tests {
                 "{\"type\":\"gitwand/turn-exit\",\"code\":3}\n".to_string(),
             ]
         );
+        assert_eq!(*code.lock().unwrap(), Some(Some(3)));
         tauri::async_runtime::block_on(stop_session(id)).unwrap();
     }
 
@@ -4309,6 +4338,7 @@ mod driver_seam_tests {
         let dir = scratch_dir("seam-finish-plain");
         let (mut w, _) = seam_watch(vec!["{\"type\":\"x\"}".into()]);
         w.thread = None;
+        let code = Arc::clone(&w.finish_code);
         let (_, s) = spec(&dir, "echo plain; exit 3", w, true, false);
         let (sink, _, rx) = tests::collecting_sink();
         spawn_pipe_session(s, sink).unwrap();
@@ -4321,6 +4351,62 @@ mod driver_seam_tests {
                 "EXIT Some(3)".to_string(),
             ]
         );
+        assert_eq!(*code.lock().unwrap(), Some(Some(3)));
+    }
+
+    #[test]
+    fn a_second_turn_keeps_the_private_stdout_and_finishes_with_its_own_watch() {
+        let dir = scratch_dir("seam-turn2");
+        let (w, _) = seam_watch(Vec::new());
+        let second_seen = Arc::new(Mutex::new(Vec::new()));
+        let second_code = Arc::new(Mutex::new(None));
+        let (seen2, code2) = (Arc::clone(&second_seen), Arc::clone(&second_code));
+        let id = next_session_id();
+        let turns = PerTurn::new(
+            None,
+            Arc::new(|_: &str| sh("echo turn2-secret; exit 4")),
+            Arc::new(move |_| {
+                Box::new(SeamWatch {
+                    seen: Arc::clone(&seen2),
+                    thread: Some("0000aaaa-0000-4000-8000-000000000002".into()),
+                    finish_out: vec!["{\"type\":\"y\"}".into()],
+                    finish_code: Arc::clone(&code2),
+                })
+            }),
+        );
+        let (sink, _, rx) = tests::collecting_sink();
+        spawn_pipe_session(
+            PipeSpec {
+                id,
+                cwd: dir.clone(),
+                kind: "run:test".into(),
+                cmd: sh("echo turn1-secret"),
+                first_stdin: None,
+                preamble: None,
+                stdin_mode: StdinMode::CloseAfterFirst,
+                watch: Some(Box::new(w)),
+                turns: Some(turns),
+                stdout_private: true,
+            },
+            sink,
+        )
+        .unwrap();
+        events_until_end(&rx, "gitwand/turn-exit");
+        start_next_turn(id, String::new(), "p\n".into()).unwrap();
+        let chunks = events_until_end(&rx, "gitwand/turn-exit");
+        assert_eq!(
+            chunks,
+            vec![
+                "{\"type\":\"y\"}\n".to_string(),
+                "{\"type\":\"gitwand/turn-exit\",\"code\":4}\n".to_string(),
+            ]
+        );
+        assert_eq!(
+            *second_seen.lock().unwrap(),
+            vec!["turn2-secret".to_string()]
+        );
+        assert_eq!(*second_code.lock().unwrap(), Some(Some(4)));
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
     }
 
     #[test]

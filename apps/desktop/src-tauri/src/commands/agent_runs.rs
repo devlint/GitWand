@@ -6,8 +6,8 @@
 //! written on stdin as stream-json user messages.
 
 use super::ai::{
-    binary_identity, help_mentions, output_within, resolve_claude_binary, resolve_codex_binary,
-    stdout_within, AiCli,
+    ai_runs_base, binary_identity, help_mentions, output_within, resolve_claude_binary,
+    resolve_codex_binary, resolve_vibe_binary, stdout_within, AiCli, AiRunDir,
 };
 use super::terminal::{self, EventSink, PipeSpec, TerminalEvent};
 use crate::git::{hidden_cmd, safe_repo_path};
@@ -641,6 +641,10 @@ const INSTALL_SENTENCE: &str =
 const CODEX_INSTALL_SENTENCE: &str =
     "Binaire `codex` introuvable. Installez-le avec `npm install -g @openai/codex`.";
 
+/// The terminal's own sentence for a missing `vibe` (`terminal.rs`).
+const VIBE_INSTALL_SENTENCE: &str =
+    "Binaire `vibe` introuvable. Installez-le avec `curl -LsSf https://mistral.ai/vibe/install.sh | bash`.";
+
 pub(crate) struct StartSpec {
     pub binary: String,
     pub task_path: String,
@@ -652,6 +656,9 @@ pub(crate) struct StartSpec {
     pub resume: Option<String>,
     /// `terminal::agent_args`' result: the per-launch hooks file (Claude only).
     pub settings: Vec<String>,
+    /// How the CLI is logged in, written once in the stream (`gitwand/agent`)
+    /// by the agents that do not report it themselves (Vibe).
+    pub login: LoginKind,
 }
 
 /// The cwd a run may use: `safe_repo_path(task_path, ".")`, a directory, and a
@@ -685,7 +692,7 @@ pub(crate) fn run_cwd(task_path: &str) -> Result<PathBuf, String> {
 
 /// The environment of a run's process: the user's own, without the API keys
 /// that would bypass the subscription login. Claude also gets the hook
-/// variables; Codex gets none (no GitWand hooks for Codex runs). Codex's own
+/// variables; Codex and Vibe get none (no GitWand hooks for them). Codex's own
 /// `OPENAI_API_KEY` / `CODEX_*` are left as the terminal leaves them.
 fn run_command(agent: RunAgent, binary: &str, id: u64, args: &[String]) -> std::process::Command {
     let mut cmd = hidden_cmd(binary);
@@ -721,8 +728,14 @@ fn floor_refusal(agent: RunAgent, floor: Option<bool>) -> Option<String> {
         (RunAgent::Codex, None) => {
             Some("GitWand could not check this Codex (`codex exec --help` failed).".to_string())
         }
-        // The drivers of Vibe and OpenCode arrive with their own start path.
-        (RunAgent::Vibe | RunAgent::Opencode, _) => Some(NOT_YET.to_string()),
+        (RunAgent::Vibe, Some(false)) => {
+            Some("Update Vibe to run it in the background (`vibe update`).".to_string())
+        }
+        (RunAgent::Vibe, None) => {
+            Some("GitWand could not check this Vibe (`vibe --help` failed).".to_string())
+        }
+        // The driver of OpenCode arrives with its own start path.
+        (RunAgent::Opencode, _) => Some(NOT_YET.to_string()),
     }
 }
 
@@ -805,9 +818,114 @@ pub(crate) fn start_run(
                 sink,
             )?;
         }
-        RunAgent::Vibe | RunAgent::Opencode => return Err(NOT_YET.to_string()),
+        RunAgent::Vibe => {
+            if let Some(r) = spec.resume.as_deref() {
+                check_agent_session_id(RunAgent::Vibe, r)?;
+            }
+            let (cmd, first_watch, turns) = vibe_turns(id, &spec)?;
+            terminal::spawn_pipe_session(
+                PipeSpec {
+                    id,
+                    cwd,
+                    kind: RunAgent::Vibe.kind().to_string(),
+                    cmd,
+                    // The prompt goes on stdin, then EOF; never in argv.
+                    first_stdin: Some(spec.prompt.clone()),
+                    // Vibe echoes the instruction as a user entry; the login
+                    // kind is the only line GitWand adds.
+                    preamble: Some(agent_login_line(spec.login)),
+                    stdin_mode: terminal::StdinMode::CloseAfterFirst,
+                    watch: Some(first_watch),
+                    turns: Some(turns),
+                    stdout_private: false,
+                },
+                sink,
+            )?;
+        }
+        RunAgent::Opencode => return Err(NOT_YET.to_string()),
     }
     Ok(id)
+}
+
+/// What a Vibe run needs: the first turn's command and watcher, and the
+/// per-turn driver for the next ones. A private run directory holds one
+/// subdirectory per turn (Vibe's `--output-dir`); the closures own the
+/// directory, so it goes with the session handle.
+fn vibe_turns(
+    id: u64,
+    spec: &StartSpec,
+) -> Result<
+    (
+        std::process::Command,
+        Box<dyn terminal::LineWatch>,
+        terminal::PerTurn,
+    ),
+    String,
+> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let run_dir = Arc::new(AiRunDir::create(&ai_runs_base()?, false)?);
+    let counter = Arc::new(AtomicU32::new(0));
+    // The turn directory is made here and read by the watcher built just after.
+    let current = Arc::new(Mutex::new(PathBuf::new()));
+    let new_turn_dir = {
+        let (run_dir, counter, current) = (
+            Arc::clone(&run_dir),
+            Arc::clone(&counter),
+            Arc::clone(&current),
+        );
+        move || -> PathBuf {
+            let n = counter.fetch_add(1, Ordering::SeqCst) + 1;
+            let dir = run_dir.path().join(format!("turn-{n}"));
+            // Vibe makes the directory when it can; a failure here shows as
+            // a turn without an end line.
+            let _ = std::fs::create_dir(&dir);
+            *current.lock().unwrap_or_else(|e| e.into_inner()) = dir.clone();
+            dir
+        }
+    };
+    let uuid = spec
+        .resume
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let (level, limits, binary) = (spec.level, spec.limits.clone(), spec.binary.clone());
+    let first_dir = new_turn_dir();
+    let session = match spec.resume.as_deref() {
+        Some(r) => VibeSession::Resume(r),
+        None => VibeSession::New(&uuid),
+    };
+    let cmd = run_command(
+        RunAgent::Vibe,
+        &binary,
+        id,
+        &vibe_run_args(level, &limits, session, &first_dir),
+    );
+    let first_watch: Box<dyn terminal::LineWatch> =
+        Box::new(VibeWatch::new(uuid.clone(), first_dir));
+    let next: Arc<dyn Fn(&str) -> std::process::Command + Send + Sync> = {
+        let run_dir = Arc::clone(&run_dir);
+        Arc::new(move |thread: &str| {
+            let _keep = &run_dir;
+            let dir = new_turn_dir();
+            run_command(
+                RunAgent::Vibe,
+                &binary,
+                id,
+                &vibe_run_args(level, &limits, VibeSession::Resume(thread), &dir),
+            )
+        })
+    };
+    let watch: Arc<dyn Fn(Option<String>) -> Box<dyn terminal::LineWatch> + Send + Sync> = {
+        let (uuid, current) = (uuid.clone(), Arc::clone(&current));
+        Arc::new(move |_known| {
+            let dir = current.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            Box::new(VibeWatch::new(uuid.clone(), dir))
+        })
+    };
+    Ok((
+        cmd,
+        first_watch,
+        terminal::PerTurn::new(spec.resume.clone(), next, watch),
+    ))
 }
 
 #[derive(Serialize)]
@@ -822,6 +940,10 @@ pub(crate) struct RunAgentInfo {
 
 fn claude_floor(binary: &str) -> Option<bool> {
     help_mentions(binary, AiCli::Claude, &["--help"], &CLAUDE_RUN_FLAGS)
+}
+
+fn vibe_floor(binary: &str) -> Option<bool> {
+    help_mentions(binary, AiCli::Vibe, &["--help"], &VIBE_RUN_FLAGS)
 }
 
 /// Both probes of the Codex floor: `exec` and `exec resume`.
@@ -840,10 +962,37 @@ fn codex_floor(binary: &str) -> Option<bool> {
     }
 }
 
+/// Vibe's login, read from its own files and environment (no process): the
+/// `auth_mechanism.json` of `$VIBE_HOME` (`~/.vibe` by default), 64 KiB at most.
+fn vibe_login() -> LoginKind {
+    use std::io::Read;
+    let home = std::env::var_os("VIBE_HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|h| h.join(".vibe")));
+    let file = home.and_then(|h| {
+        let path = h.join("auth_mechanism.json");
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > 64 * 1024 {
+            return None;
+        }
+        let mut s = String::new();
+        std::fs::File::open(&path)
+            .ok()?
+            .take(64 * 1024)
+            .read_to_string(&mut s)
+            .ok()?;
+        Some(s)
+    });
+    let env = std::env::var("VIBE_AUTH_MECHANISM").ok();
+    parse_vibe_auth(file.as_deref(), env.as_deref())
+}
+
 /// How the CLI is logged in, with the run's environment, 10 s at most, cached
 /// 5 minutes per binary identity and agent. Only the kind leaves this
 /// function: Claude's `authMethod` and `apiProvider`, or the words of
 /// `codex login status` (whose text may hold a masked key, and is dropped).
+/// Vibe is read from its files, no process is spawned.
 fn login_kind(agent: RunAgent, binary: &str) -> LoginKind {
     type Key = (RunAgent, (String, u64, Option<std::time::SystemTime>));
     static CACHE: Mutex<Vec<(Key, LoginKind, Instant)>> = Mutex::new(Vec::new());
@@ -879,7 +1028,8 @@ fn login_kind(agent: RunAgent, binary: &str) -> LoginKind {
                 .map(|out| parse_codex_login(&out))
                 .unwrap_or(LoginKind::Unknown)
         }
-        RunAgent::Vibe | RunAgent::Opencode => LoginKind::Unknown,
+        RunAgent::Vibe => vibe_login(),
+        RunAgent::Opencode => LoginKind::Unknown,
     };
     CACHE
         .lock()
@@ -896,7 +1046,8 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
         let binary = match agent {
             RunAgent::Claude => resolve_claude_binary(),
             RunAgent::Codex => resolve_codex_binary(),
-            RunAgent::Vibe | RunAgent::Opencode => None,
+            RunAgent::Vibe => resolve_vibe_binary(),
+            RunAgent::Opencode => None,
         };
         let platform_refused =
             agent == RunAgent::Codex && codex_platform_refusal(cfg!(windows)).is_some();
@@ -919,7 +1070,8 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
         let floor = match agent {
             RunAgent::Claude => claude_floor(&binary),
             RunAgent::Codex => codex_floor(&binary),
-            RunAgent::Vibe | RunAgent::Opencode => None,
+            RunAgent::Vibe => vibe_floor(&binary),
+            RunAgent::Opencode => None,
         };
         RunAgentInfo {
             installed: true,
@@ -959,7 +1111,7 @@ pub(crate) async fn run_start(
     let limits = check_agent_limits(agent, max_turns, max_budget_usd)?;
     let prompt = check_message(&prompt)?;
     if let Some(r) = resume.as_deref() {
-        check_resume_id(r)?;
+        check_agent_session_id(agent, r)?;
     }
     tauri::async_runtime::spawn_blocking(move || {
         let (binary, settings, floor): AgentLaunch = match agent {
@@ -977,8 +1129,14 @@ pub(crate) async fn run_start(
                 Vec::new(),
                 codex_floor,
             ),
-            RunAgent::Vibe | RunAgent::Opencode => return Err(NOT_YET.to_string()),
+            RunAgent::Vibe => (
+                resolve_vibe_binary().ok_or_else(|| VIBE_INSTALL_SENTENCE.to_string())?,
+                Vec::new(),
+                vibe_floor,
+            ),
+            RunAgent::Opencode => return Err(NOT_YET.to_string()),
         };
+        let login = login_kind(agent, &binary);
         start_run(
             StartSpec {
                 binary,
@@ -989,6 +1147,7 @@ pub(crate) async fn run_start(
                 limits,
                 resume,
                 settings,
+                login,
             },
             &floor,
             Box::new(move |event| on_output.send(event).is_ok()),
@@ -1003,7 +1162,13 @@ pub(crate) async fn run_start(
 pub(crate) fn send_follow_up(id: u64, text: &str) -> Result<(), String> {
     let text = check_message(text)?;
     if terminal::is_per_turn(id) {
-        terminal::start_next_turn(id, user_echo_line(&text), text)
+        // Vibe puts the instruction in the stream itself (a user entry).
+        let echo = if terminal::session_kind(id).as_deref() == Some(RunAgent::Vibe.kind()) {
+            String::new()
+        } else {
+            user_echo_line(&text)
+        };
+        terminal::start_next_turn(id, echo, text)
     } else {
         terminal::write_pipe_stdin(id, &user_message_line(&text))
     }
@@ -1080,6 +1245,49 @@ pub(crate) fn parity(action: &str, args: Value) -> Result<Value, String> {
                 }
             }
             Ok(json!({ "threadId": terminal::LineWatch::thread_id(&w), "stops": stops }))
+        }
+        "vibe-args" => {
+            let level = parse_level(s("level").ok_or("missing level")?)?;
+            let limits = check_limits(
+                args.get("maxTurns")
+                    .and_then(Value::as_u64)
+                    .ok_or("missing maxTurns")? as u32,
+                args.get("maxBudgetUsd").and_then(Value::as_f64),
+            )?;
+            let session = args.get("session").ok_or("missing session")?;
+            let session = match (
+                session.get("new").and_then(Value::as_str),
+                session.get("resume").and_then(Value::as_str),
+            ) {
+                (Some(u), None) => VibeSession::New(u),
+                (None, Some(u)) => VibeSession::Resume(u),
+                _ => return Err("session needs `new` or `resume`".to_string()),
+            };
+            let out = s("outDir").ok_or("missing outDir")?;
+            Ok(json!({ "args": vibe_run_args(level, &limits, session, Path::new(out)) }))
+        }
+        "vibe-auth" => Ok(json!({ "login": parse_vibe_auth(s("file"), s("env")) })),
+        "vibe-end" => Ok(json!({ "line": vibe_end_line(s("export").ok_or("missing export")?) })),
+        "agent-login" => {
+            let login = match s("login").ok_or("missing login")? {
+                "subscription" => LoginKind::Subscription,
+                "apiKey" => LoginKind::ApiKey,
+                "unknown" => LoginKind::Unknown,
+                other => return Err(format!("unknown login: {other}")),
+            };
+            Ok(json!({ "line": agent_login_line(login) }))
+        }
+        "vibe-watch" => {
+            let expected = s("expected").ok_or("missing expected")?;
+            let lines = args
+                .get("lines")
+                .and_then(Value::as_array)
+                .ok_or("missing lines")?;
+            let mut w = VibeWatch::new(expected.to_string(), PathBuf::from("/nowhere"));
+            for l in lines {
+                terminal::LineWatch::line(&mut w, l.as_str().ok_or("lines must be strings")?);
+            }
+            Ok(json!({ "threadId": terminal::LineWatch::thread_id(&w) }))
         }
         other => Err(format!("unknown action: {other}")),
     }
@@ -1529,6 +1737,7 @@ mod tests {
     // ── Vibe and OpenCode (slice 4) ────────────────────────────────────────
 
     const VIBE_U: &str = "00000000-0000-4000-8000-000000000001";
+    const VIBE_OTHER_U: &str = "00000000-0000-4000-8000-000000000002";
     /// The first line of the spike's capture (trimmed: session id fixed, no user names).
     const SPIKE_FIRST_LINE: &str = r#"{"id":"message-5c4a7d2158dc40e967605add","sessionId":"00000000-0000-4000-8000-000000000001","turnId":"turn-9bef2dc305cb1d0280d55f35183eff23","inputEntryId":null,"createdAt":1797602627103,"updatedAt":1797602627103,"generationStatus":"completed","relatedEntryId":null,"type":"message","role":"user","content":[{"type":"text","text":"Lis le fichier hello.txt, puis crée world.txt contenant le même texte. Réponds en une phrase."}],"source":"turn_start","userDisplayContent":null,"outcome":null}"#;
 
@@ -1754,9 +1963,7 @@ mod tests {
         use terminal::LineWatch;
         let mut w = VibeWatch::new(VIBE_U.to_string(), PathBuf::from("/nowhere"));
         assert_eq!(w.thread_id(), None);
-        let other = SPIKE_FIRST_LINE
-            .replace("0000000000", "9999999999")
-            .replace(VIBE_U, "00000000-0000-4000-8000-000000000002");
+        let other = SPIKE_FIRST_LINE.replace(VIBE_U, VIBE_OTHER_U);
         w.line(&other);
         assert_eq!(w.thread_id(), None);
         w.line("not json");
@@ -1799,6 +2006,7 @@ mod tests {
     #[cfg(unix)]
     mod commands {
         use super::super::*;
+        use super::{SPIKE_FIRST_LINE, VIBE_OTHER_U, VIBE_U};
         use std::collections::HashMap;
         use std::process::Command;
 
@@ -1884,6 +2092,7 @@ mod tests {
                 },
                 resume: None,
                 settings: Vec::new(),
+                login: LoginKind::Unknown,
             }
         }
 
@@ -2381,6 +2590,344 @@ mod tests {
             ];
             let w = parity("codex-watch", json!({"maxSteps":1,"lines":lines})).unwrap();
             assert_eq!(w, json!({"threadId":THREAD,"stops":[3]}));
+        }
+
+        // ── Vibe runs ─────────────────────────────────────────────────────
+
+        fn vibe_spec(binary: &str, task: &Path, prompt: &str, level: RunLevel) -> StartSpec {
+            StartSpec {
+                agent: RunAgent::Vibe,
+                level,
+                limits: RunLimits {
+                    max_turns: 30,
+                    max_budget_usd: Some(2.0),
+                },
+                login: LoginKind::Subscription,
+                ..spec(binary, task, prompt)
+            }
+        }
+
+        /// A fake `vibe`: per turn the argv goes to `argv.txt`, the stdin to
+        /// `stdin.txt`, the output directory to `outdirs.txt`; it prints a user
+        /// entry carrying the session id it was given, and writes an export.
+        fn fake_vibe(r: &Repo, extra: &str) -> String {
+            let d = r.root.display();
+            fake(
+                &r.root,
+                "vibe",
+                &format!(
+                    "printf '%s\n' \"$@\" >> '{d}/argv.txt'; printf -- '--turn--\n' >> '{d}/argv.txt'; \
+                     OUT=; SID=; \
+                     while [ $# -gt 0 ]; do case \"$1\" in \
+                       --output-dir) OUT=\"$2\"; shift;; \
+                       --session-id|--resume) SID=\"$2\"; shift;; \
+                     esac; shift; done; \
+                     echo \"$OUT\" >> '{d}/outdirs.txt'; {extra}\
+                     cat >> '{d}/stdin.txt'; \
+                     echo \"{{\\\"type\\\":\\\"message\\\",\\\"role\\\":\\\"user\\\",\\\"sessionId\\\":\\\"$SID\\\"}}\"; \
+                     echo '{{\"outcome\":\"finished\",\"usage\":{{\"input_tokens\":3,\"output_tokens\":2,\"cached_input_tokens\":0}},\"cost_usd\":0.01}}' > \"$OUT/export.json\""
+                ),
+            )
+        }
+
+        fn outdirs(r: &Repo) -> Vec<PathBuf> {
+            std::fs::read_to_string(r.root.join("outdirs.txt"))
+                .unwrap()
+                .lines()
+                .map(PathBuf::from)
+                .collect()
+        }
+
+        fn wait_gone_path(p: &Path) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if !p.exists() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        }
+
+        #[test]
+        fn vibe_start_prompt_on_stdin_never_in_argv() {
+            let r = repo("vibe-stdin");
+            let bin = fake_vibe(&r, "");
+            let (sink, rx) = collecting();
+            let id = start_run(
+                vibe_spec(&bin, &r.task, "SECRET-PROMPT \"quoted\"", RunLevel::Write),
+                &ok,
+                sink,
+            )
+            .unwrap();
+            let lines = until_turn_exit(&rx);
+            assert_eq!(lines.len(), 4, "{lines:?}");
+            assert_eq!(lines[0], agent_login_line(LoginKind::Subscription));
+            let entry: Value = serde_json::from_str(lines[1].trim_end()).unwrap();
+            assert_eq!(entry["type"], "message");
+            let end: Value = serde_json::from_str(lines[2].trim_end()).unwrap();
+            assert_eq!(end["type"], "gitwand/vibe-end");
+            assert_eq!(end["outcome"], "finished");
+            assert_eq!(end["usage"]["input"], 3);
+            assert_eq!(
+                serde_json::from_str::<Value>(lines[3].trim_end()).unwrap(),
+                json!({"type":"gitwand/turn-exit","code":0})
+            );
+            let argv = std::fs::read_to_string(r.root.join("argv.txt")).unwrap();
+            assert!(!argv.contains("SECRET-PROMPT"), "{argv}");
+            let turns = argv_turns(&r.root.join("argv.txt"));
+            let uuid = entry["sessionId"].as_str().unwrap();
+            let dir = &outdirs(&r)[0];
+            assert_eq!(
+                turns[0],
+                vibe_run_args(
+                    RunLevel::Write,
+                    &RunLimits {
+                        max_turns: 30,
+                        max_budget_usd: Some(2.0)
+                    },
+                    VibeSession::New(uuid),
+                    dir
+                )
+            );
+            assert_eq!(turns[0].last().map(String::as_str), Some("-p"));
+            assert_eq!(
+                std::fs::read_to_string(r.root.join("stdin.txt")).unwrap(),
+                "SECRET-PROMPT \"quoted\""
+            );
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn vibe_follow_up_resumes_the_session() {
+            let r = repo("vibe-follow");
+            let bin = fake_vibe(&r, "");
+            let (sink, rx) = collecting();
+            let id = start_run(
+                vibe_spec(&bin, &r.task, "first", RunLevel::Write),
+                &ok,
+                sink,
+            )
+            .unwrap();
+            let first = until_turn_exit(&rx);
+            let uuid = serde_json::from_str::<Value>(first[1].trim_end()).unwrap()["sessionId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            send_follow_up(id, "next").unwrap();
+            let second = until_turn_exit(&rx);
+            assert!(
+                second.iter().all(|l| !l.contains("gitwand/user")),
+                "{second:?}"
+            );
+            assert!(second[0].contains("\"type\":\"message\""), "{second:?}");
+            let turns = argv_turns(&r.root.join("argv.txt"));
+            assert_eq!(turns.len(), 2);
+            let i = turns[1].iter().position(|a| a == "--resume").unwrap();
+            assert_eq!(turns[1][i + 1], uuid);
+            assert!(!turns[1].contains(&"--session-id".to_string()));
+            assert_eq!(
+                std::fs::read_to_string(r.root.join("stdin.txt")).unwrap(),
+                "firstnext"
+            );
+            // a private directory per turn
+            let dirs = outdirs(&r);
+            assert_ne!(dirs[0], dirs[1]);
+            assert_eq!(dirs[0].parent(), dirs[1].parent());
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn vibe_turn_dir_is_removed_after_the_turn() {
+            let r = repo("vibe-turndir");
+            let bin = fake_vibe(&r, "");
+            let (sink, rx) = collecting();
+            let id = start_run(vibe_spec(&bin, &r.task, "x", RunLevel::Write), &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            let dir = outdirs(&r)[0].clone();
+            assert!(!dir.exists(), "{dir:?}");
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn vibe_run_dir_is_removed_when_the_session_ends() {
+            let r = repo("vibe-rundir");
+            let bin = fake_vibe(&r, "");
+            let (sink, rx) = collecting();
+            let id = start_run(vibe_spec(&bin, &r.task, "x", RunLevel::Write), &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            let run_dir = outdirs(&r)[0].parent().unwrap().to_path_buf();
+            assert!(run_dir.is_dir(), "the run dir lives between turns");
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+            assert!(wait_gone_path(&run_dir), "{run_dir:?} still there");
+        }
+
+        #[test]
+        fn vibe_read_level_args() {
+            let r = repo("vibe-read");
+            let bin = fake_vibe(&r, "");
+            let (sink, rx) = collecting();
+            let id = start_run(vibe_spec(&bin, &r.task, "x", RunLevel::Read), &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            send_follow_up(id, "again").unwrap();
+            until_turn_exit(&rx);
+            for t in argv_turns(&r.root.join("argv.txt")) {
+                let i = t.iter().position(|a| a == "--approval-policy").unwrap();
+                assert_eq!(t[i + 1], "ask");
+                assert!(t
+                    .windows(2)
+                    .any(|w| w == ["--disabled-tools", "write_file"]));
+                assert!(t.windows(2).any(|w| w == ["--disabled-tools", "edit"]));
+            }
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn vibe_resume_start_uses_the_record_session() {
+            let r = repo("vibe-resume");
+            let bin = fake_vibe(&r, "");
+            let (sink, rx) = collecting();
+            let mut sp = vibe_spec(&bin, &r.task, "again", RunLevel::Write);
+            sp.resume = Some(VIBE_U.to_string());
+            let id = start_run(sp, &ok, sink).unwrap();
+            until_turn_exit(&rx);
+            let turns = argv_turns(&r.root.join("argv.txt"));
+            assert!(turns[0].windows(2).any(|w| w == ["--resume", VIBE_U]));
+            assert!(!turns[0].contains(&"--session-id".to_string()));
+            // the session is known from the start: a follow-up goes through
+            send_follow_up(id, "more").unwrap();
+            until_turn_exit(&rx);
+            tauri::async_runtime::block_on(run_stop(id)).unwrap();
+        }
+
+        #[test]
+        fn vibe_start_refuses_a_ses_id() {
+            let r = repo("vibe-ses");
+            let bin = fake_vibe(&r, "");
+            let (sink, _rx) = collecting();
+            let mut sp = vibe_spec(&bin, &r.task, "x", RunLevel::Write);
+            sp.resume = Some("ses_abc123".to_string());
+            assert!(start_run(sp, &ok, sink).is_err());
+            assert!(!r.root.join("argv.txt").exists(), "nothing was spawned");
+        }
+
+        #[test]
+        fn vibe_start_refuses_an_old_cli() {
+            let r = repo("vibe-old");
+            let bin = fake(&r.root, "vibe", "cat");
+            let (sink, _rx) = collecting();
+            let err = start_run(
+                vibe_spec(&bin, &r.task, "x", RunLevel::Write),
+                &|_| Some(false),
+                sink,
+            )
+            .unwrap_err();
+            assert!(err.contains("vibe update"), "{err}");
+            let (sink, _rx) = collecting();
+            let err = start_run(
+                vibe_spec(&bin, &r.task, "x", RunLevel::Write),
+                &|_| None,
+                sink,
+            )
+            .unwrap_err();
+            assert!(err.contains("could not check this Vibe"), "{err}");
+        }
+
+        #[test]
+        fn vibe_first_turn_without_entries_ends_the_session() {
+            let r = repo("vibe-noentries");
+            let bin = fake(&r.root, "vibe", "cat >/dev/null; exit 1");
+            let (sink, rx) = collecting();
+            start_run(vibe_spec(&bin, &r.task, "x", RunLevel::Write), &ok, sink).unwrap();
+            let (lines, code) = until_exit(&rx);
+            assert_eq!(code, Some(1));
+            assert_eq!(lines, vec![agent_login_line(LoginKind::Subscription)]);
+        }
+
+        #[test]
+        fn vibe_has_no_hook_env_and_no_claude_keys() {
+            std::env::set_var("ANTHROPIC_API_KEY", "x");
+            let r = repo("vibe-env");
+            let bin = fake(
+                &r.root,
+                "vibe",
+                "cat >/dev/null; printf '%s|%s\\n' \"${GITWAND_SESSION:-none}\" \"${ANTHROPIC_API_KEY:-none}\"",
+            );
+            let (sink, rx) = collecting();
+            start_run(vibe_spec(&bin, &r.task, "x", RunLevel::Read), &ok, sink).unwrap();
+            let (lines, _) = until_exit(&rx);
+            assert_eq!(lines[1], "none|none\n", "{lines:?}");
+        }
+
+        #[test]
+        fn runs_parity_vibe_args() {
+            for (level, budget, session) in [
+                ("write", Some(2.0), json!({"new": VIBE_U})),
+                ("read", None, json!({"resume": VIBE_U})),
+            ] {
+                let got = parity(
+                    "vibe-args",
+                    json!({"level":level,"maxTurns":30,"maxBudgetUsd":budget,"session":session,"outDir":"/D"}),
+                )
+                .unwrap();
+                let sess = if level == "write" {
+                    VibeSession::New(VIBE_U)
+                } else {
+                    VibeSession::Resume(VIBE_U)
+                };
+                let want = vibe_run_args(
+                    parse_level(level).unwrap(),
+                    &RunLimits {
+                        max_turns: 30,
+                        max_budget_usd: budget,
+                    },
+                    sess,
+                    Path::new("/D"),
+                );
+                assert_eq!(got, json!({ "args": want }));
+            }
+        }
+
+        #[test]
+        fn runs_parity_vibe_auth_end_login_watch() {
+            let oidc = r#"{"mechanism":"oidc"}"#;
+            assert_eq!(
+                parity("vibe-auth", json!({"file":oidc,"env":null})).unwrap(),
+                json!({"login":"subscription"})
+            );
+            assert_eq!(
+                parity("vibe-auth", json!({"file":oidc,"env":"api_key"})).unwrap(),
+                json!({"login":"apiKey"})
+            );
+            assert_eq!(
+                parity("vibe-auth", json!({"file":null,"env":null})).unwrap(),
+                json!({"login":"unknown"})
+            );
+            let export = r#"{"outcome":"finished","steps":2}"#;
+            assert_eq!(
+                parity("vibe-end", json!({"export":export})).unwrap(),
+                json!({"line": vibe_end_line(export)})
+            );
+            assert_eq!(
+                parity("vibe-end", json!({"export":"nope"})).unwrap(),
+                json!({"line": null})
+            );
+            assert_eq!(
+                parity("agent-login", json!({"login":"apiKey"})).unwrap(),
+                json!({"line": agent_login_line(LoginKind::ApiKey)})
+            );
+            let w = parity(
+                "vibe-watch",
+                json!({"expected":VIBE_U,"lines":["not json", SPIKE_FIRST_LINE]}),
+            )
+            .unwrap();
+            assert_eq!(w, json!({"threadId":VIBE_U}));
+            let w = parity(
+                "vibe-watch",
+                json!({"expected":VIBE_OTHER_U,"lines":[SPIKE_FIRST_LINE]}),
+            )
+            .unwrap();
+            assert_eq!(w, json!({"threadId":null}));
         }
 
         const THREAD_STARTED: &str =
