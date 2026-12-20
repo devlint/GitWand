@@ -1,0 +1,192 @@
+/**
+ * The Vibe stream reader: one line of `vibe -p --output streaming` (the session's JSONL entries),
+ * plus GitWand's own `gitwand/*` lines, in; the items the run view draws out. Pure, and it never
+ * throws. Entries repeat: an effect is written again each time its state changes (same id), so a
+ * `tool` item is an upsert and the entry id is the step id. Paths are left as the model wrote them
+ * (`runState` resolves a relative one against the cwd).
+ */
+import { showControls } from "../../utils/agentPermissions";
+import { capOutput, compactJson, isObj, markerNotice, num, oneLine, str, unknownItem, type Json } from "./shared";
+import type { RunItem, RunOutcome, RunReader } from "./types";
+
+const TOOL_PREFIX = "file_system.";
+
+function textOf(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((b) => (isObj(b) && b.type === "text" && typeof b.text === "string" ? b.text : ""))
+    .filter((t) => t !== "")
+    .join("\n");
+}
+
+function nameOf(kind: string | null, toolName: string): string {
+  switch (kind) {
+    case "file_read":
+      return "read";
+    case "file_write":
+    case "file_edit":
+      return "edit";
+    case "shell":
+      return "command";
+    case "file_search":
+      return "search";
+    case "web_search":
+      return "web search";
+    case "web_fetch":
+      return "web fetch";
+    case "todo":
+      return "plan";
+    case "subagent":
+      return "subagent";
+    default:
+      return toolName.startsWith(TOOL_PREFIX) ? toolName.slice(TOOL_PREFIX.length) : toolName;
+  }
+}
+
+function readMessage(o: Json): RunItem[] {
+  const role = str(o.role);
+  const text = textOf(o.content);
+  if (role === "user") {
+    const items: RunItem[] = [
+      { op: "start", sessionId: str(o.sessionId), model: null, permissionMode: null, apiKeySource: null, cwd: null, additionalDirs: [] },
+    ];
+    if (str(o.source) === "turn_start") items.push({ op: "turnStart" });
+    items.push({ op: "message", id: str(o.id) ?? "message:user", role: "user", text: showControls(text) });
+    return items;
+  }
+  if (role === "assistant") {
+    return text.trim() === "" ? [] : [{ op: "message", id: str(o.id) ?? "message:assistant", role: "assistant", text: showControls(text) }];
+  }
+  return [];
+}
+
+function outputOf(state: Json): { output: string; truncated: boolean } {
+  const text = str(state.outputText) ?? "";
+  if (text !== "") return capOutput(text);
+  const out = state.output;
+  if (isObj(out)) {
+    const direct = str(out.stdout) ?? str(out.content);
+    if (direct !== null && direct !== "") return capOutput(direct);
+    return capOutput(compactJson(out));
+  }
+  return { output: "", truncated: false };
+}
+
+function readEffect(o: Json): RunItem[] {
+  const toolId = str(o.id) ?? "effect:?";
+  const detail = isObj(o.detail) ? o.detail : {};
+  const display = isObj(detail.display) ? detail.display : {};
+  const input = isObj(detail.input) ? detail.input : {};
+  const state = isObj(o.state) ? o.state : {};
+  const title = str(o.title) ?? "";
+  const toolName = str(detail.toolName) ?? title;
+  const kind = str(detail.kind);
+  const tool: RunItem = {
+    op: "tool",
+    toolId,
+    name: nameOf(kind, toolName) || "tool",
+    summary: oneLine(str(display.summary) ?? title),
+    path: str(input.filePath),
+  };
+  const status = str(state.status);
+  const error = isObj(state.error) ? state.error : null;
+  const decision = str(state.decision);
+  switch (status) {
+    case "completed": {
+      const skipped = decision === "skip";
+      const { output, truncated } = outputOf(state);
+      const items: RunItem[] = [tool, { op: "toolResult", toolId, ok: !skipped, output, outputTruncated: truncated, file: null }];
+      if (!skipped && (kind === "file_write" || kind === "file_edit")) {
+        const out = isObj(state.output) ? state.output : {};
+        const path = str(out.filePath) ?? str(input.filePath);
+        if (path !== null) items.push({ op: "fileChange", toolId, path, change: out.fileExisted === false ? "add" : "modify" });
+      }
+      return items;
+    }
+    case "failed": {
+      const message = showControls(str(error?.message) ?? "");
+      if (decision === "skip" || str(error?.code) === "tool_denied") {
+        return [tool, { op: "denied", toolId, tool: toolName, reason: message }];
+      }
+      return [tool, { op: "toolResult", toolId, ok: false, output: message, outputTruncated: false, file: null }];
+    }
+    case "skipped":
+      return [tool, { op: "denied", toolId, tool: toolName, reason: showControls(str(state.reason) ?? "") }];
+    case "cancelled":
+      return [tool, { op: "toolResult", toolId, ok: false, output: showControls(str(state.reason) ?? ""), outputTruncated: false, file: null }];
+    default:
+      // pending, running, blocked (and anything unnamed): the tool is under way.
+      return [tool];
+  }
+}
+
+function outcomeOf(word: string | null): RunOutcome {
+  switch (word) {
+    case "finished":
+      return "done";
+    case "turn_limit":
+      return "limit-turns";
+    case "price_limit":
+      return "limit-budget";
+    default:
+      return "error";
+  }
+}
+
+function readEnd(o: Json): RunItem[] {
+  const word = str(o.outcome);
+  const outcome = outcomeOf(word);
+  const usage = isObj(o.usage) ? o.usage : null;
+  let tokens = null;
+  if (usage) {
+    const cached = num(usage.cachedInput) ?? 0;
+    tokens = { input: Math.max(0, (num(usage.input) ?? 0) - cached), output: num(usage.output) ?? 0, cacheRead: cached, cacheWrite: 0 };
+  }
+  return [
+    {
+      op: "end",
+      outcome,
+      subtype: word ?? "",
+      text: outcome === "error" ? showControls(str(o.error) ?? "") : "",
+      turns: num(o.steps),
+      durationMs: null,
+      costUsd: num(o.costUsd),
+      denials: 0,
+      tokens,
+    },
+  ];
+}
+
+export const readVibeLine: RunReader = (line, ctx) => {
+  try {
+    let o: unknown;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      return ctx.first ? [{ op: "notice", code: "cut", text: "" }] : unknownItem(null, line);
+    }
+    if (!isObj(o)) return unknownItem(null, line);
+    const type = str(o.type);
+    switch (type) {
+      case "gitwand/agent": {
+        const login = str(o.login);
+        const apiKeySource = login === "subscription" ? "none" : login === "apiKey" ? "apiKey" : null;
+        return [{ op: "start", sessionId: null, model: null, permissionMode: null, apiKeySource, cwd: null, additionalDirs: [] }];
+      }
+      case "message":
+        return readMessage(o);
+      case "reasoning":
+        return [];
+      case "effect":
+        return readEffect(o);
+      case "gitwand/vibe-end":
+        return readEnd(o);
+      case "gitwand/turn-exit":
+        return [{ op: "turnExit", code: num(o.code) }];
+      default:
+        return markerNotice(type, o) ?? unknownItem(type, line);
+    }
+  } catch {
+    return unknownItem(null, line);
+  }
+};

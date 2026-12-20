@@ -6,12 +6,10 @@
 import type { RunReading } from "../utils/agentStatus";
 import { isUnderPath } from "../utils/paths";
 import type { RunAgentId, RunLevel } from "../utils/backend-runs";
-import type { RunItem, RunOutcome } from "./runReaders/types";
+import type { RunItem, RunOutcome, Tokens } from "./runReaders/types";
 
 /** The view keeps this many steps; the oldest go first, with one "cut" notice at the head. */
 export const STEP_CAP = 3000;
-
-type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
 export type NoticeCode = "stderr" | "stderr-cut" | "truncated" | "cut" | "mode" | "extraDirs" | "unbudgetedApiKey" | "crashed" | "agentError";
 
@@ -112,6 +110,8 @@ export function interruptOpenTools(state: RunState): void {
 }
 
 function relativeTo(path: string, root: string): string | null {
+  // A relative path (Vibe reports the path as the model wrote it) is already relative to the cwd.
+  if (!/^(?:[\\/]|[A-Za-z]:[\\/])/.test(path)) return path === "" ? null : path;
   if (!isUnderPath(path, root)) return null;
   const rel = path.slice(root.replace(/[\\/]+$/, "").length).replace(/^[\\/]+/, "");
   return rel === "" ? null : rel;
