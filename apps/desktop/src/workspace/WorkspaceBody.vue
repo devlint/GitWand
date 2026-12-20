@@ -164,9 +164,27 @@ const WorktreeHookTrustModal = defineAsyncComponent(() => import("../components/
 const UpdateModal = defineAsyncComponent(() => import("../components/UpdateModal.vue"));
 const NewTaskDialog = defineAsyncComponent(() => import("./NewTaskDialog.vue"));
 const RunLaunchForm = defineAsyncComponent(() => import("./RunLaunchForm.vue"));
-const ActionPicker = defineAsyncComponent(() => import("./ActionPicker.vue"));
-const ActionTrustDialog = defineAsyncComponent(() => import("./ActionTrustDialog.vue"));
-const ActionEditDialog = defineAsyncComponent(() => import("./ActionEditDialog.vue"));
+// A chunk that fails to load must not leave its state set (the keymap stays held, a launch waits for ever).
+const releaseOnError = (release: () => void) => (error: unknown, _retry: () => void, fail: () => void) => {
+  console.error("[actions] a dialog failed to load:", error);
+  release();
+  fail();
+};
+const ActionPicker = defineAsyncComponent({
+  loader: () => import("./ActionPicker.vue"),
+  onError: releaseOnError(() => actionLaunch.close()),
+});
+const ActionTrustDialog = defineAsyncComponent({
+  loader: () => import("./ActionTrustDialog.vue"),
+  onError: releaseOnError(() => {
+    const ask = trustAsk.value;
+    if (ask) void actionLaunch.answerTrust(false, ask.id);
+  }),
+});
+const ActionEditDialog = defineAsyncComponent({
+  loader: () => import("./ActionEditDialog.vue"),
+  onError: releaseOnError(closeActionEditor),
+});
 const RunResumeStrip = defineAsyncComponent(() => import("./RunResumeStrip.vue"));
 const FilesMode = defineAsyncComponent(() => import("./FilesMode.vue"));
 const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue"));
@@ -779,6 +797,14 @@ function openActionPicker(task: Task | null | undefined) {
 }
 function closeActionEditor() {
   actionEditor.value = null;
+}
+/**
+ * Escape reaches every open modal's window listener at once: while a dialog sits over the picker
+ * (trust, editor, delete confirmation), its own Escape must not also close the picker.
+ */
+function cancelPicker() {
+  if (trustAsk.value !== null || actionEditor.value !== null || pendingConfirm.value !== null) return;
+  actionLaunch.close();
 }
 function runActionFromRow(task: Task) {
   tasks.select(task.path, { repoPath: task.repoPath });
@@ -2533,7 +2559,7 @@ async function backToClassic() {
       @edit="actionLaunch.openEditor"
       @delete="actionLaunch.deleteAction"
       @blank="actionLaunch.blank"
-      @cancel="actionLaunch.close"
+      @cancel="cancelPicker"
     />
     <ActionTrustDialog
       v-if="trustAsk"
@@ -2550,6 +2576,7 @@ async function backToClassic() {
       :action="actionEditor.action"
       :others="actionEditor.others"
       :error="actionEditor.error"
+      :refusals="actionEditor.refusals"
       @save="actionLaunch.saveEditor"
       @cancel="closeActionEditor"
     />

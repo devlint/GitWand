@@ -53,6 +53,7 @@ vi.mock("../../utils/focusVisible", async () => {
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
+import { IS_MAC } from "../../utils/platform";
 import { X, container, key, mountShell, settle, useShellHarness } from "./workspaceShellHarness";
 import { loadSettings, saveSettings } from "../../composables/useSettings";
 import { useTasks } from "../useTasks";
@@ -63,6 +64,8 @@ import { CONFIRM_GUARD_MS } from "../runLaunch";
 import { tw } from "../../utils/workspaceStrings";
 
 useShellHarness();
+const paletteKey = (): KeyboardEventInit => (IS_MAC ? { key: "k", metaKey: true } : { key: "k", ctrlKey: true });
+const later = () => new Promise((r) => setTimeout(r, 150));
 beforeEach(() => {
   fake.started = [];
   fake.listing = { repoRoot: "/main-root", files: [], truncated: false };
@@ -234,11 +237,54 @@ describe("WorkspaceShell: Actions", () => {
     expect(fake.started).toHaveLength(0);
   });
 
+  it("Escape on the editor closes only the editor; the picker stays", async () => {
+    await mountShell();
+    await openFromLauncher();
+    [...modal()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.includes(tw("action.newAction")))!.click();
+    const editor = () => document.querySelector<HTMLElement>(".ws-ae");
+    await vi.waitFor(() => expect(editor()).not.toBeNull(), { timeout: 5000 });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+    expect(editor()).toBeNull();
+    expect(picker()).not.toBeNull();
+  });
+
+  it("Escape on the trust dialog closes only the dialog; the picker stays", async () => {
+    fake.listing = {
+      repoRoot: "/main-root",
+      truncated: false,
+      files: [{ name: "fix.md", size: 20, hash: "ef".repeat(32), text: "---\nlevel: read\n---\nLook around", error: null }],
+    };
+    await mountShell();
+    await openFromLauncher();
+    const trustDialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("action.trustTitle")));
+    [...picker()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.includes(tw("action.reviewTrust")))!.click();
+    await vi.waitFor(() => expect(trustDialog()).toBeDefined(), { timeout: 5000 });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+    expect(trustDialog()).toBeUndefined();
+    expect(picker()).not.toBeNull();
+  });
+
+  it("Escape on the delete confirmation leaves the picker open", async () => {
+    seedPersonal();
+    await mountShell();
+    await openFromLauncher();
+    rowByName("Tidy").querySelector<HTMLButtonElement>("button[data-delete]")!.click();
+    const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+    await vi.waitFor(() => expect(confirmDialog()).not.toBeNull(), { timeout: 5000 });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+    expect(confirmDialog()).toBeNull();
+    expect(picker()).not.toBeNull();
+  });
+
   it("the keymap is held while the picker is open: Cmd/Ctrl+K opens no palette", async () => {
     await mountShell();
     await openFromLauncher();
-    key({ key: "k", metaKey: true, ctrlKey: true });
+    key(paletteKey());
     await settle();
+    await later();
     expect(document.querySelector(".palette-input")).toBeNull();
     expect(picker()).not.toBeNull();
   });

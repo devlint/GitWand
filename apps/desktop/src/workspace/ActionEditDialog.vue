@@ -22,6 +22,8 @@ const props = defineProps<{
   others: PersonalRunAction[];
   /** The sentence of the last save the caller refused. */
   error?: string | null;
+  /** The caller's count of refused saves: a change frees Save even when the sentence and the list are the same. */
+  refusals?: number;
 }>();
 const emit = defineEmits<{ save: [draft: PersonalDraft]; cancel: [] }>();
 
@@ -44,7 +46,7 @@ const caps = computed(() => agentCaps(form.agent));
 const badInput = reactive({ turns: false, budget: false });
 /** A save was emitted: a second one waits until the form or the list changes (the caller refused, say). */
 let sent = false;
-watch(() => [props.others, props.error], () => (sent = false));
+watch([() => props.others, () => props.error, () => props.refusals], () => (sent = false));
 watch(form, () => (sent = false), { deep: true });
 // The dollar field is unmounted (or remounted empty) with the agent: its half-typed text goes with it.
 watch(

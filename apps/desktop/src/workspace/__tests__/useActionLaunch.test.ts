@@ -667,6 +667,18 @@ describe("editor, save and delete", () => {
     expect(launch.editor.value!.error).toBe(en["action.saveFailed"]);
   });
 
+  it("counts every refused save, so the same refusal twice is still a change", () => {
+    const { launch } = setup();
+    launch.openEditor(null);
+    expect(launch.editor.value!.refusals).toBe(0);
+    vi.mocked(savePersonalAction).mockImplementationOnce(() => { throw new Error("x"); });
+    launch.saveEditor(draft({ name: "Zed" }));
+    expect(launch.editor.value!.refusals).toBe(1);
+    vi.mocked(savePersonalAction).mockImplementationOnce(() => { throw new Error("x"); });
+    launch.saveEditor(draft({ name: "Zed" }));
+    expect(launch.editor.value!.refusals).toBe(2);
+  });
+
   it("another refusal is mapped to its sentence and keeps the editor open", () => {
     const { launch } = setup();
     launch.openEditor(null);

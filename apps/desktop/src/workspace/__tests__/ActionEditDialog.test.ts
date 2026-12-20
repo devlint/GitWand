@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import type { PersonalRunAction } from "../../composables/useSettings";
 import type { PersonalDraft } from "../personalActions";
 import { tw } from "../../utils/workspaceStrings";
@@ -244,5 +244,35 @@ describe("ActionEditDialog", () => {
     document.body.innerHTML = "";
     await mount(null);
     expect(dlg().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("when the caller refuses the same save twice, Save stays usable", async () => {
+    const saved: PersonalDraft[] = [];
+    const state = reactive({ refusals: 0 });
+    const others: PersonalRunAction[] = [];
+    app = createApp(
+      defineComponent({
+        render: () =>
+          h(ActionEditDialog, { action: null, others, error: "Could not save this Action.", refusals: state.refusals, onSave: (d: PersonalDraft) => saved.push(d), onCancel: () => {} }),
+      }),
+    );
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    app.mount(host);
+    await flush();
+    await type(nameInput(), "Tidy up");
+    await type(prompt(), "Do it");
+    save().click();
+    await flush();
+    expect(saved).toHaveLength(1);
+    // Same sentence, same list: only the counter says it was refused again.
+    save().click();
+    await flush();
+    expect(saved).toHaveLength(1);
+    state.refusals++;
+    await flush();
+    save().click();
+    await flush();
+    expect(saved).toHaveLength(2);
   });
 });

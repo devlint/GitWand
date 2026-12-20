@@ -9,6 +9,7 @@ import { useI18n } from "../composables/useI18n";
 import { tw } from "../utils/workspaceStrings";
 import { markInvisible } from "./actionFile";
 import type { CatalogEntry } from "./actionCatalog";
+import type { TrustedFile } from "./useActionLaunch";
 import { CONFIRM_GUARD_MS } from "./runLaunch";
 
 const props = defineProps<{
@@ -17,12 +18,6 @@ const props = defineProps<{
   entries: { entry: CatalogEntry; text: string }[];
   busy?: boolean;
 }>();
-/** What the user was shown, and so what a "trust" answers for. */
-export interface TrustedFile {
-  key: string;
-  name: string;
-  hash: string;
-}
 const emit = defineEmits<{ trust: [id: number, files: TrustedFile[]]; cancel: [id: number] }>();
 
 const { t } = useI18n();

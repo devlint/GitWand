@@ -77,6 +77,8 @@ export interface EditorState {
   others: PersonalRunAction[];
   /** The sentence of the last refused save, null otherwise. */
   error: string | null;
+  /** How many saves were refused: the dialog watches it, so the same refusal twice still frees Save. */
+  refusals: number;
 }
 
 const RESOLVE_KEYS: Record<Exclude<ResolveRefusal, "failed">, WorkspaceKey> = {
@@ -402,7 +404,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   function openEditor(personalId: string | null): void {
     const action = personalId === null ? null : deps.personal().find((a) => a.id === personalId) ?? null;
     if (personalId !== null && !action) return;
-    editor.value = { action, others: othersOf(personalId), error: null };
+    editor.value = { action, others: othersOf(personalId), error: null, refusals: 0 };
   }
 
   function saveEditor(draft: PersonalDraft): void {
@@ -414,7 +416,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     } catch (e) {
       const name = message(e);
       const key = hasOwn(SAVE_KEYS, name) ? SAVE_KEYS[name] : undefined;
-      editor.value = { ...ed, others: name === "nameTaken" || name === "tooMany" ? othersOf(id) : ed.others, error: tw(key ?? "action.saveFailed") };
+      editor.value = { ...ed, others: name === "nameTaken" || name === "tooMany" ? othersOf(id) : ed.others, error: tw(key ?? "action.saveFailed"), refusals: ed.refusals + 1 };
       return;
     }
     editor.value = null;
