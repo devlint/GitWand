@@ -158,8 +158,8 @@ describe("claude reader", () => {
         expect(() => read(line, { first: false, turn: 0 })).not.toThrow();
         for (let k = 0; k < 10; k++) {
           const at = Math.floor(rnd() * (line.length + 1));
-          expect(() => read(line.slice(0, at), { first: k === 0 })).not.toThrow();
-          expect(() => read(line.slice(at), { first: k === 0 })).not.toThrow();
+          expect(() => read(line.slice(0, at), { first: k === 0, turn: 0 })).not.toThrow();
+          expect(() => read(line.slice(at), { first: k === 0, turn: 0 })).not.toThrow();
         }
       }
     }

@@ -236,7 +236,7 @@ describe("useRuns: Codex", () => {
     const { runs, applyStatus } = setup();
     const tab = await runs.startRun(copts);
     codexLines("limit-marker").forEach((l) => push(l + "\n"));
-    expect(applyStatus.mock.calls.at(-1)![2]).toBe("end");
+    expect(applyStatus.mock.calls[applyStatus.mock.calls.length - 1][2]).toBe("end");
     expect(tab.alive).toBe(true);
     expect(runs.stateOf("/t", tab).lastEnd).toMatchObject({ outcome: "limit-steps" });
   });

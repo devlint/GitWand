@@ -60,7 +60,7 @@ function feed(tab: TerminalTab, ...names: string[]) {
   st.taskPath = "/repo";
   st.cwd = "/repo";
   const read = readerFor("claude");
-  for (const name of names) lines(name).forEach((l, i) => applyItems(st, read(l, { first: i === 0 })));
+  for (const name of names) lines(name).forEach((l, i) => applyItems(st, read(l, { first: i === 0, turn: 0 })));
   return st;
 }
 

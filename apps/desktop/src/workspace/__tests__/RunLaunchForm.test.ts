@@ -6,7 +6,7 @@ import type { RunStartRequest } from "../runLaunch";
 import type { Task } from "../useTasks";
 import { tw } from "../../utils/workspaceStrings";
 
-let info: RunAgentInfo | Error = { installed: true, supported: true, login: "subscription" };
+let info: RunAgentInfo | Error = { installed: true, supported: true, login: "subscription", platformRefused: false };
 vi.mock("../../utils/backend-runs", () => ({
   runAgentInfo: vi.fn(async () => {
     if (info instanceof Error) throw info;
@@ -14,6 +14,7 @@ vi.mock("../../utils/backend-runs", () => ({
   }),
 }));
 
+import { runAgentInfo } from "../../utils/backend-runs";
 import RunLaunchForm from "../RunLaunchForm.vue";
 
 const task: Task = { repoPath: "/r", path: "/r/wt", branch: "task/x", head: "abc", isMain: false, isLocked: false, error: null, id: "1", name: null, owned: true, dismissedPr: null };
@@ -57,7 +58,7 @@ const radio = (v: string) => dlg().querySelector<HTMLInputElement>(`input[type="
 
 describe("RunLaunchForm", () => {
   it("a subscription: Start emits write, 30 turns and no dollar limit", async () => {
-    info = { installed: true, supported: true, login: "subscription" };
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
     const { started } = await mount();
     expect(start().disabled).toBe(true);
     expect(dlg().textContent).toContain(tw("run.noDollarLimit"));
@@ -65,7 +66,7 @@ describe("RunLaunchForm", () => {
     await type(prompt(), "Fix the tests");
     expect(start().disabled).toBe(false);
     start().click();
-    expect(started).toEqual([{ prompt: "Fix the tests", level: "write", maxTurns: 30, maxBudgetUsd: null, resumeOf: null }]);
+    expect(started).toEqual([{ agent: "claude", prompt: "Fix the tests", level: "write", maxTurns: 30, maxBudgetUsd: null, resumeOf: null }]);
   });
 
   it("Read only emits level read", async () => {
@@ -78,7 +79,7 @@ describe("RunLaunchForm", () => {
   });
 
   it("an API key shows the $2 field and sends it", async () => {
-    info = { installed: true, supported: true, login: "apiKey" };
+    info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
     const { started } = await mount();
     const budget = dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.5"]')!;
     expect(budget.value).toBe("2");
@@ -88,7 +89,7 @@ describe("RunLaunchForm", () => {
   });
 
   it("a subscription can still set a dollar limit", async () => {
-    info = { installed: true, supported: true, login: "subscription" };
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
     const { started } = await mount();
     const box = dlg().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     box.click();
@@ -100,19 +101,19 @@ describe("RunLaunchForm", () => {
   });
 
   it("refusals: not installed, not supported, out-of-range turns", async () => {
-    info = { installed: false, supported: false, login: "unknown" };
+    info = { installed: false, supported: false, login: "unknown", platformRefused: false };
     await mount();
     await type(prompt(), "go");
-    expect(dlg().querySelector('[role="alert"]')!.textContent).toBe(tw("run.notInstalled"));
+    expect(dlg().querySelector('[role="alert"]')!.textContent).toBe(tw("run.notInstalled", "Claude Code"));
     expect(start().disabled).toBe(true);
     app?.unmount();
     document.body.innerHTML = "";
-    info = { installed: true, supported: false, login: "unknown" };
+    info = { installed: true, supported: false, login: "unknown", platformRefused: false };
     await mount();
     expect(dlg().querySelector('[role="alert"]')!.textContent).toBe(tw("run.notSupported"));
     app?.unmount();
     document.body.innerHTML = "";
-    info = { installed: true, supported: true, login: "subscription" };
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
     await mount();
     await type(prompt(), "go");
     await type(dlg().querySelector<HTMLInputElement>('input[type="number"]')!, "500");
@@ -129,8 +130,35 @@ describe("RunLaunchForm", () => {
     expect(started[0].maxBudgetUsd).toBe(2);
   });
 
+  it("choosing Codex re-reads its state, hides the dollar limit and starts a Codex run", async () => {
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
+    const { started } = await mount();
+    radio("codex").click();
+    radio("codex").dispatchEvent(new Event("change"));
+    await flush();
+    expect(runAgentInfo).toHaveBeenLastCalledWith("codex");
+    expect(dlg().textContent).toContain(tw("run.codexNoDollar"));
+    expect(dlg().textContent).toContain(tw("run.steps"));
+    expect(dlg().querySelector('input[type="checkbox"]')).toBeNull();
+    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    await type(prompt(), "go");
+    start().click();
+    expect(started[0]).toMatchObject({ agent: "codex", maxBudgetUsd: null });
+  });
+
+  it("Codex on Windows is shown unavailable with the reason", async () => {
+    info = { installed: true, supported: true, login: "unknown", platformRefused: true };
+    await mount();
+    radio("codex").click();
+    radio("codex").dispatchEvent(new Event("change"));
+    await flush();
+    await type(prompt(), "go");
+    expect(dlg().querySelector('[role="alert"]')!.textContent).toBe(tw("run.platformRefusedCodex"));
+    expect(start().disabled).toBe(true);
+  });
+
   it("Cancel and Escape emit cancel", async () => {
-    info = { installed: true, supported: true, login: "subscription" };
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
     const m = await mount();
     dlg().querySelector<HTMLButtonElement>(".bm-btn--ghost")!.click();
     expect(m.cancelled()).toBe(1);

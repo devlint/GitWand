@@ -2,15 +2,17 @@
 /**
  * Starts, or continues, a background run in a task. Presentational: the
  * start is the shell's (`useRuns().startRun`). What it asks, top to bottom:
- * the instruction, the agent, what the run may do, its limits. Claude Code's
- * state is read when it opens; until then Start is disabled.
+ * the instruction, the agent, what the run may do, its limits. The agent's
+ * state is read when it opens (and again when the agent changes); until then
+ * Start is disabled.
  */
 import { computed, onMounted, reactive, ref, useId } from "vue";
+import { defaultTabTitle } from "../composables/useTerminalSessions";
 import AgentIcon from "../components/AgentIcon.vue";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
-import { runAgentInfo, type RunAgentInfo } from "../utils/backend-runs";
+import { runAgentInfo, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
 import { tw } from "../utils/workspaceStrings";
 import type { RunRecord } from "./runRecords";
 import {
@@ -36,23 +38,42 @@ const info = ref<RunAgentInfo | null>(null);
 const infoError = ref<string | null>(null);
 const form = reactive(formDefaults(settings.value, null, props.resumeOf));
 const input = ref<HTMLTextAreaElement | null>(null);
+const AGENTS: RunAgentId[] = ["claude", "codex"];
+const codex = computed(() => form.agent === "codex");
+const agentName = computed(() => defaultTabTitle(form.agent));
 
-onMounted(async () => {
-  input.value?.focus();
+/** Reads the agent's state; an answer for an agent left since is dropped. */
+async function loadInfo(agent: RunAgentId) {
+  info.value = null;
+  infoError.value = null;
   try {
-    const got = await runAgentInfo("claude");
+    const got = await runAgentInfo(agent);
+    if (form.agent !== agent) return;
     info.value = got;
     // The login decides the dollar limit's default.
-    const d = formDefaults(settings.value, got, props.resumeOf);
-    form.useBudget = d.useBudget;
+    form.useBudget = formDefaults(settings.value, got, props.resumeOf, agent).useBudget;
   } catch (e) {
+    if (form.agent !== agent) return;
     infoError.value = e instanceof Error ? e.message : String(e);
     // Unknown login: the form keeps the API-key shape, with the dollar limit on.
-    info.value = { installed: true, supported: true, login: "unknown" };
+    info.value = { installed: true, supported: true, login: "unknown", platformRefused: false };
   }
+}
+
+function pickAgent(agent: RunAgentId) {
+  if (props.resumeOf || form.agent === agent) return;
+  const d = formDefaults(settings.value, null, null, agent);
+  form.agent = agent;
+  form.useBudget = d.useBudget;
+  void loadInfo(agent);
+}
+
+onMounted(() => {
+  input.value?.focus();
+  void loadInfo(form.agent);
 });
 
-const subscription = computed(() => info.value?.login === "subscription");
+const subscription = computed(() => !codex.value && info.value?.login === "subscription");
 const refusal = computed<RunRefusal | null>(() => formRefusal(form, info.value));
 const REFUSAL_KEY = {
   checking: "run.checking",
@@ -60,8 +81,22 @@ const REFUSAL_KEY = {
   notSupported: "run.notSupported",
   emptyPrompt: "run.emptyPrompt",
   badTurns: "run.badTurns",
+  badSteps: "run.badSteps",
   badBudget: "run.badBudget",
+  platformRefused: "run.platformRefusedCodex",
 } as const;
+/** The refusal sentence; the agent's name fills the shared ones, Codex has its own "update" sentence. */
+function refusalText(r: RunRefusal): string {
+  if (r === "notSupported" && codex.value) return tw("run.notSupportedCodex");
+  if (r === "checking" || r === "notInstalled") return tw(REFUSAL_KEY[r], agentName.value);
+  return tw(REFUSAL_KEY[r]);
+}
+const LOGIN_KEY = { chatgpt: "run.loginChatGpt", apiKey: "run.loginApiKeyCodex", unknown: "run.loginUnknownCodex" } as const;
+const loginLine = computed(() => {
+  const l = info.value?.login;
+  if (!codex.value || !l) return null;
+  return tw(l === "subscription" ? LOGIN_KEY.chatgpt : l === "apiKey" ? LOGIN_KEY.apiKey : LOGIN_KEY.unknown);
+});
 /** An empty instruction is not an error to shout about before anything was typed: Start is just off. */
 const shown = computed(() => (refusal.value === "emptyPrompt" ? null : refusal.value));
 
@@ -95,14 +130,24 @@ function onKey(e: KeyboardEvent) {
         class="ws-run__input ws-run__prompt"
         rows="5"
         spellcheck="false"
-        :placeholder="resumeOf ? tw('run.placeholderContinue') : tw('run.placeholder')"
+        :placeholder="resumeOf ? tw('run.placeholderContinue') : tw('run.placeholder', agentName)"
         @keydown="onKey"
       />
 
       <span class="ws-run__label">{{ tw("run.agent") }}</span>
-      <div class="ws-run__agent">
-        <AgentIcon agent="claude" :size="16" />
-        <span>Claude Code</span>
+      <div class="ws-run__agents" role="radiogroup" :aria-label="tw('run.agent')">
+        <label v-for="a in AGENTS" :key="a" class="ws-run__agent" :class="{ 'ws-run__agent--off': resumeOf && form.agent !== a }">
+          <input
+            type="radio"
+            :name="`${id}-agent`"
+            :value="a"
+            :checked="form.agent === a"
+            :disabled="!!resumeOf"
+            @change="pickAgent(a)"
+          />
+          <AgentIcon :agent="a" :size="16" />
+          <span>{{ defaultTabTitle(a) }}</span>
+        </label>
       </div>
       <p class="ws-run__note">{{ tw("run.agentsLater") }}</p>
 
@@ -112,21 +157,21 @@ function onKey(e: KeyboardEvent) {
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="write" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelWrite") }}</span>
-            <span class="ws-run__note">{{ tw("run.levelWriteHint") }}</span>
+            <span class="ws-run__note">{{ codex ? tw("run.levelWriteHintCodex") : tw("run.levelWriteHint") }}</span>
           </span>
         </label>
         <label class="ws-run__choice">
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="read" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelRead") }}</span>
-            <span class="ws-run__note">{{ tw("run.levelReadHint") }}</span>
+            <span class="ws-run__note">{{ codex ? tw("run.levelReadHintCodex") : tw("run.levelReadHint") }}</span>
           </span>
         </label>
       </fieldset>
 
       <div class="ws-run__limits">
         <div class="ws-run__field">
-          <label class="ws-run__label" :for="`${id}-turns`">{{ tw("run.turns") }}</label>
+          <label class="ws-run__label" :for="`${id}-turns`">{{ codex ? tw("run.steps") : tw("run.turns") }}</label>
           <input
             :id="`${id}-turns`"
             v-model="form.maxTurns"
@@ -136,6 +181,7 @@ function onKey(e: KeyboardEvent) {
             :max="TURNS_MAX"
             step="1"
           />
+          <p v-if="codex" class="ws-run__note">{{ tw("run.stepsHint") }}</p>
         </div>
         <div v-if="subscription" class="ws-run__field ws-run__field--wide">
           <p class="ws-run__note">{{ tw("run.noDollarLimit") }}</p>
@@ -145,7 +191,9 @@ function onKey(e: KeyboardEvent) {
           </label>
         </div>
       </div>
-      <div v-if="!subscription || form.useBudget" class="ws-run__field">
+      <p v-if="codex" class="ws-run__note">{{ tw("run.codexNoDollar") }}</p>
+      <p v-if="loginLine" class="ws-run__note">{{ loginLine }}</p>
+      <div v-if="!codex && (!subscription || form.useBudget)" class="ws-run__field">
         <label class="ws-run__label" :for="`${id}-budget`">{{ tw("run.budget") }}</label>
         <input
           :id="`${id}-budget`"
@@ -158,7 +206,7 @@ function onKey(e: KeyboardEvent) {
         />
       </div>
 
-      <p v-if="shown" class="ws-run__refusal" role="alert">{{ tw(REFUSAL_KEY[shown]) }}</p>
+      <p v-if="shown" class="ws-run__refusal" role="alert">{{ refusalText(shown) }}</p>
     </div>
     <template #footer>
       <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
@@ -204,6 +252,13 @@ function onKey(e: KeyboardEvent) {
 .ws-run__num {
   width: 110px;
   font-family: var(--font-mono);
+}
+.ws-run__agents {
+  display: flex;
+  gap: var(--space-4);
+}
+.ws-run__agent--off {
+  opacity: 0.5;
 }
 .ws-run__agent {
   display: flex;

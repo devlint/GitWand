@@ -4,8 +4,8 @@ import type { RunAgentInfo } from "../../utils/backend-runs";
 import type { RunRecord } from "../runRecords";
 
 const settings = { runMaxTurns: 30, runMaxBudgetUsd: 2 };
-const ok: RunAgentInfo = { installed: true, supported: true, login: "subscription" };
-const form = (o: Partial<RunFormState> = {}): RunFormState => ({ prompt: "do it", level: "write", maxTurns: 30, useBudget: false, maxBudgetUsd: 2, ...o });
+const ok: RunAgentInfo = { installed: true, supported: true, login: "subscription", platformRefused: false };
+const form = (o: Partial<RunFormState> = {}): RunFormState => ({ agent: "claude", prompt: "do it", level: "write", maxTurns: 30, useBudget: false, maxBudgetUsd: 2, ...o });
 const rec = (o: Partial<RunRecord> = {}): RunRecord => ({
   id: "r", taskPath: "/t", agent: "claude", title: "x", level: "read", maxTurns: 7, maxBudgetUsd: null, startedAt: 1,
   agentSessionId: "abc-12345678", endedAt: 2, outcome: "done", turns: 1, costUsd: null, dismissed: false, ...o,
@@ -21,6 +21,24 @@ describe("formDefaults", () => {
   it("a continued run brings its level and limits", () => {
     expect(formDefaults(settings, { login: "subscription" }, rec())).toMatchObject({ level: "read", maxTurns: 7, useBudget: false });
     expect(formDefaults(settings, { login: "subscription" }, rec({ maxBudgetUsd: 1.5 }))).toMatchObject({ useBudget: true, maxBudgetUsd: 1.5 });
+  });
+});
+
+describe("Codex", () => {
+  it("defaults: no dollar limit, whatever the login; agent follows the continued run", () => {
+    expect(formDefaults(settings, { login: "apiKey" }, null, "codex")).toMatchObject({ agent: "codex", useBudget: false, maxTurns: 30 });
+    expect(formDefaults(settings, { login: "subscription" }, rec({ agent: "codex" }))).toMatchObject({ agent: "codex", useBudget: false });
+    expect(formDefaults(settings, null).agent).toBe("claude");
+  });
+  it("refusals: steps, Windows, and no budget check", () => {
+    expect(formRefusal(form({ agent: "codex", maxTurns: 0 }), ok)).toBe("badSteps");
+    expect(formRefusal(form({ agent: "codex", useBudget: true, maxBudgetUsd: 0 }), ok)).toBeNull();
+    expect(formRefusal(form({ agent: "codex" }), { ...ok, platformRefused: true })).toBe("platformRefused");
+    expect(formRefusal(form({ agent: "claude" }), { ...ok, platformRefused: true })).toBeNull();
+  });
+  it("the request carries the agent and never a budget", () => {
+    expect(formRequest(form({ agent: "codex", useBudget: true, maxBudgetUsd: 2 }), null)).toMatchObject({ agent: "codex", maxBudgetUsd: null });
+    expect(formRequest(form({ useBudget: true }), null)).toMatchObject({ agent: "claude", maxBudgetUsd: 2 });
   });
 });
 
@@ -49,7 +67,7 @@ describe("formRefusal", () => {
 
 describe("formRequest", () => {
   it("trims, converts and drops a switched-off budget", () => {
-    expect(formRequest(form({ prompt: "  go \n", maxTurns: "12" }), null)).toEqual({ prompt: "go", level: "write", maxTurns: 12, maxBudgetUsd: null, resumeOf: null });
+    expect(formRequest(form({ prompt: "  go \n", maxTurns: "12" }), null)).toEqual({ agent: "claude", prompt: "go", level: "write", maxTurns: 12, maxBudgetUsd: null, resumeOf: null });
     expect(formRequest(form({ useBudget: true, maxBudgetUsd: "1.239" }), null).maxBudgetUsd).toBe(1.24);
     const r = rec();
     expect(formRequest(form(), r).resumeOf).toBe(r);

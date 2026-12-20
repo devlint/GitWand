@@ -165,7 +165,7 @@ describe("applyItems: Codex", () => {
     expect(st.steps.filter((s) => s.kind === "end")).toHaveLength(1);
     expect(readings).toContain("activity");
     expect(readings).toContain("toolCall");
-    expect(readings.at(-1)).toBe("end");
+    expect(readings[readings.length - 1]).toBe("end");
     expect(st.sessionId).toBe("00000000-0000-4000-8000-000000000001");
     expect(st.turnOpen).toBe(false);
   });
@@ -231,7 +231,7 @@ describe("applyItems: Codex", () => {
     feed(st, "write-edit");
     expect(st.steps.find((s) => s.kind === "file")).toMatchObject({ rel: "hello.txt", change: "modify" });
     applyItems(st, [{ op: "fileChange", toolId: "t", path: "/repo/old.txt", change: "delete" }]);
-    expect(st.steps.filter((s) => s.kind === "file").at(-1)).toMatchObject({ rel: "old.txt", change: "delete" });
+    expect(st.steps.filter((s) => s.kind === "file").pop()).toMatchObject({ rel: "old.txt", change: "delete" });
   });
 
   it("an agent error notice is a step and no reading", () => {
