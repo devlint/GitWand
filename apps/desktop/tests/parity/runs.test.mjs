@@ -13,6 +13,37 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runProbe } from "./probe.mjs";
 import { startDevServer } from "./dev-server-runner.mjs";
+import {
+  BAD_REQUEST_ID,
+  DRIVER_FAILED,
+  EVENTS_LOST,
+  OPENCODE_PLUGIN_REFUSAL,
+  RULES_NOT_SET,
+  SESSION_GONE,
+  StepLimit,
+  basicAuth,
+  classifyEvent,
+  createSessionBody,
+  envParity,
+  errorLine,
+  helpHasFlag,
+  isPermissionId,
+  newPassword,
+  opencodePermissionSummary,
+  opencodePluginRefusal,
+  opencodeRules,
+  opencodeRunEnv,
+  opencodeServeArgs,
+  opencodeTitle,
+  applyOpencodeEnv,
+  parseListening,
+  parseOpencodeMajor,
+  replyBody,
+  serverMessage,
+  spawnServeRun,
+  updateSessionBody,
+} from "../../dev-runs.mjs";
+import { createDevPermissionHub } from "../../dev-agent-hooks.mjs";
 import { agentLoginLine, authKind, checkAgentLimits, checkAgentSessionId, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, userEchoLine, userMessageLine, lineSplitter, vibeAuthKind, vibeEndLine, vibeRunArgs, vibeWatch, RUN_LINE_CAP } from "../../dev-runs.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -578,7 +609,8 @@ describe("runs: Vibe arguments, login, end line and watcher (Rust probe vs dev-r
 
   it("the agents and limits and session ids follow Rust", () => {
     expect(parseAgent("vibe")).toBe("vibe");
-    expect(() => parseAgent("opencode")).toThrow("cannot run in the background yet");
+    expect(parseAgent("opencode")).toBe("opencode");
+    expect(() => parseAgent("gemini")).toThrow("cannot run in the background yet");
     expect(checkAgentLimits("vibe", 30, 2).maxBudgetUsd).toBe(2);
     expect(() => checkAgentLimits("codex", 30, 2)).toThrow("Codex takes no dollar limit.");
     expect(() => checkAgentSessionId("vibe", U)).not.toThrow();
@@ -833,5 +865,666 @@ describe.skipIf(!posix)("runs: dev-server Vibe routes", () => {
     expect(b.events.at(-1)).toEqual({ eof: true, code: 3 });
     expect(lines(b.events).some((l) => l.type === "gitwand/turn-exit")).toBe(false);
     await until(() => runDirs().length === 0, "the run directories removed");
+  });
+});
+
+describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
+  const probe = (args) => {
+    const r = runProbe("runs", args);
+    expect(r.ok, r.error).toBe(true);
+    return r.value;
+  };
+  const S = "ses_FixtureSession000000000001";
+  const fixtures = join(here, "..", "..", "src", "workspace", "runReaders", "__fixtures__", "opencode");
+  const observed = readdirSync(fixtures)
+    .filter((f) => f.endsWith(".jsonl"))
+    .flatMap((f) => readFileSync(join(fixtures, f), "utf8").split("\n").filter(Boolean));
+  const ev = (type, data) => JSON.stringify({ type, data: { sessionID: S, ...data } });
+
+  it.each(["read", "write"])("rules and the resume update %s", (level) => {
+    expect(probe({ action: "opencode-rules", level })).toEqual({ rules: opencodeRules(level) });
+    expect(probe({ action: "opencode-update", level })).toEqual({ body: updateSessionBody(level) });
+  });
+
+  it.each([
+    ["/w", "Fix\nit", "write"],
+    ["/w/t", "\n  \r\n  First line  \r\nsecond", "read"],
+    ["/w", "x".repeat(60), "write"],
+    ["/w", "y".repeat(61), "write"],
+    ["/w", "😀".repeat(70), "read"],
+    ["/w", "\u00a0\u3000trimmed\u2003", "write"],
+    ["/w", "   ", "read"],
+  ])("session body %#", (cwd, prompt, level) => {
+    expect(probe({ action: "opencode-session", cwd, prompt, level })).toEqual({ body: createSessionBody(cwd, opencodeTitle(prompt), level) });
+  });
+
+  const events = [
+    ...observed,
+    ev("session.text.ended", { text: "hi" }),
+    ev("session.text.ended", { text: "é 日本 \u{1F600} \u2028 \u0001 \" \\" }),
+    ev("session.usage.updated", { tokens: { input: 1.0, output: 1e2, cache: 12345678901234567890, neg: -0.0, small: 1.5e-7 } }),
+    '{"type":"session.step.ended","data":{"sessionID":"' + S + '","b":1,"a":2.50,"z":[1.0,{"y":null,"x":true}]}}',
+    ev("session.execution.started", {}),
+    ev("session.execution.succeeded", {}),
+    ev("session.execution.failed", { error: "boom" }),
+    ev("session.execution.interrupted", {}),
+    ev("session.tool.called", { tool: "read" }),
+    ev("session.retry.scheduled", {}),
+    ev("session.text.delta", { text: "h" }),
+    ev("session.step.started", {}),
+    ev("permission.replied", { requestID: "per_1" }),
+    ev("permission.replied", { requestID: 7 }),
+    ev("permission.replied", {}),
+    ev("permission.asked", { id: "per_1", action: "edit", resources: ["a", 3, "b"], metadata: { k: 1, f: 2.0 }, source: { type: "tool", id: "call_1" } }),
+    ev("permission.asked", { id: "per_2", action: "bash", metadata: null, source: { type: "agent", id: "x" } }),
+    ev("permission.asked", { id: "per_3", action: "webfetch", resources: "nope" }),
+    ev("permission.asked", { id: "bad id", action: "edit" }),
+    ev("permission.asked", { action: "edit" }),
+    ev("permission.asked", { id: "per_4", action: 5 }),
+    JSON.stringify({ type: "session.text.ended", data: { sessionID: "ses_Other", text: "x" } }),
+    JSON.stringify({ type: "session.text.ended", data: { text: "no session" } }),
+    JSON.stringify({ type: "session.text.ended", sessionID: S }),
+    JSON.stringify({ type: 3, data: { sessionID: S } }),
+    JSON.stringify({ data: { sessionID: S } }),
+    '{"type":"session.text.ended","data":{"sessionID":"' + S + '","t":"\\ud800"}}',
+    '{"type":"session.text.ended","data":{"sessionID":"' + S + '","n":1e400}}',
+    "x",
+    "[]",
+    "null",
+    "",
+    ev("session.text.ended", { text: "z".repeat(300 * 1024) }),
+  ];
+  it.each(events.map((e, i) => [i, e]))("event %i", (_, data) => {
+    for (const session of [S, "ses_Other"]) {
+      expect(probe({ action: "opencode-event", data, session })).toEqual(JSON.parse(JSON.stringify(classifyEvent(data, session))));
+    }
+  });
+
+  it("an event keeps serde_json's numbers and key order in its line", () => {
+    const data = '{"type":"session.step.ended","data":{"sessionID":"' + S + '","b":1,"a":2.50,"c":1e2}}';
+    const r = probe({ action: "opencode-event", data, session: S });
+    expect(r.line).toBe('{"type":"session.step.ended","data":{"sessionID":"' + S + '","b":1,"a":2.5,"c":100.0}}\n');
+    expect(classifyEvent(data, S).line).toBe(r.line);
+  });
+
+  it.each([
+    [{ decision: "allow" }, ["allow"]],
+    [{ decision: "deny", reason: "no" }, ["deny", "no"]],
+    [{ decision: "deny", reason: "" }, ["deny", ""]],
+    [{ decision: "deny", reason: " \u0085 " }, ["deny", " \u0085 "]],
+    [{ decision: "deny", reason: "\ufeffx" }, ["deny", "\ufeffx"]],
+    [{ decision: "deny", reason: "é".repeat(600) }, ["deny", "é".repeat(600)]],
+    [{}, [null]],
+  ])("reply body %#", (args, call) => {
+    expect(probe({ action: "opencode-reply", ...args })).toEqual({ body: replyBody(...call) });
+  });
+
+  it.each([
+    "server listening on http://127.0.0.1:4242",
+    "  server listening on http://127.0.0.1:50149\r",
+    "server listening on http://127.0.0.1:0",
+    "server listening on http://127.0.0.1:0050149",
+    "server listening on http://127.0.0.1:65536",
+    "server listening on http://127.0.0.1:",
+    "server listening on http://127.0.0.1:12a",
+    "server listening on http://0.0.0.0:4242",
+    "server listening on http://127.0.0.1:+42",
+    "nope",
+  ])("listening line %#", (line) => {
+    expect(probe({ action: "opencode-listening", line })).toEqual({ port: parseListening(line) });
+  });
+
+  it.each([
+    ["edit", ["/w/src/a.ts", "/w/b.ts"], {}, "/w"],
+    ["edit", ["/other/a.ts", "rel.ts"], {}, "/w"],
+    ["external_directory", ["/tmp/x"], {}, "/w"],
+    ["shell", ["ls"], { command: "ls -la" }, "/w"],
+    ["bash", ["a", "b"], {}, "/w"],
+    ["bash", [], { command: 3 }, "/w"],
+    ["webfetch", ["https://x.dev"], { url: "https://x.dev", n: 1.5 }, "/w"],
+    ["skill", [], { b: [2, 1], a: "é" }, "/w"],
+    ["shell", [], { command: "😀".repeat(16_385) }, "/w"],
+  ])("permission summary %#", (action, resources, metadata, cwd) => {
+    expect(probe({ action: "opencode-summary", permission: action, resources, metadata, cwd })).toEqual({
+      summary: opencodePermissionSummary({ id: "", action, resources, metadata, toolId: null }, cwd),
+    });
+  });
+
+  it.each([
+    [1, 5],
+    [3, 5],
+    [0, 2],
+  ])("step limit max %i n %i", (max, n) => {
+    const limit = new StepLimit(max);
+    expect(probe({ action: "opencode-steps", max, n })).toEqual({ markers: Array.from({ length: n }, () => limit.stepStarted()) });
+  });
+
+  it("the run's environment: project config off, the password set, the other keys removed", () => {
+    expect(probe({ action: "opencode-env" })).toEqual(envParity());
+    const env = applyOpencodeEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "k", CLAUDE_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "k", OPENCODE_SERVER_PASSWORD: "x", OPENCODE_CONFIG_CONTENT: "{}" }, "pw");
+    expect(env).toEqual({ PATH: "/bin", OPENCODE_CONFIG_CONTENT: "{}", OPENCODE_PASSWORD: "pw", OPENCODE_DISABLE_PROJECT_CONFIG: "1" });
+    expect(opencodeRunEnv().map(([n]) => n)).toContain("OPENCODE_DISABLE_PROJECT_CONFIG");
+  });
+
+  it.each([
+    ["prompt", "boom"],
+    ["serverStart", 'quotes " é \n'],
+    ["sessionGone", SESSION_GONE],
+  ])("error line %#", (code, text) => {
+    expect(probe({ action: "opencode-error", code, text })).toEqual({ line: errorLine(code, text) });
+  });
+
+  it("the sentences are Rust's, verbatim", () => {
+    const rust = readFileSync(join(here, "..", "..", "src-tauri", "src", "commands", "opencode_run.rs"), "utf8");
+    for (const s of [OPENCODE_PLUGIN_REFUSAL, BAD_REQUEST_ID, SESSION_GONE, EVENTS_LOST, DRIVER_FAILED, RULES_NOT_SET]) {
+      expect(rust).toContain(JSON.stringify(s));
+    }
+  });
+
+  it("versions, ids, titles, messages, auth and serve args follow Rust", () => {
+    expect(parseOpencodeMajor("opencode v2.4.4")).toBe(2);
+    expect(parseOpencodeMajor("1.17.11\n")).toBe(1);
+    expect(parseOpencodeMajor("v10")).toBe(10);
+    for (const bad of ["", "opencode", "v.1", "x2.0", "99999999999.0", "-1.0"]) expect(parseOpencodeMajor(bad)).toBeNull();
+    expect(isPermissionId("per_Abc123")).toBe(true);
+    for (const bad of ["per_", "per_a-b", "per_" + "a".repeat(65), "x_abc", "per_é"]) expect(isPermissionId(bad)).toBe(false);
+    expect(() => checkAgentSessionId("opencode", "ses_Abc12345")).not.toThrow();
+    for (const bad of ["ses_", "ses_a/b", "abc", "ses_" + "a".repeat(65)]) expect(() => checkAgentSessionId("opencode", bad)).toThrow("session id is not valid");
+    expect(opencodeTitle("  \nFix it\nmore")).toBe("GitWand: Fix it");
+    expect(opencodeTitle("a".repeat(61))).toBe("GitWand: " + "a".repeat(60) + "…");
+    expect(serverMessage('{"message":"  m  "}')).toBe("m");
+    expect(serverMessage('{"message":3,"data":{"message":"d"}}')).toBe("d");
+    expect(serverMessage('{"error":{"message":"e"}}')).toBe("e");
+    expect(serverMessage('{"message":"  ","data":{"message":"d"}}')).toBeNull();
+    expect(serverMessage("nope")).toBeNull();
+    expect(serverMessage(JSON.stringify({ message: "é".repeat(600) }))).toBe("é".repeat(500));
+    expect(basicAuth("pw")).toBe("Basic " + Buffer.from("opencode:pw").toString("base64"));
+    expect(newPassword()).toMatch(/^[0-9a-f]{64}$/);
+    expect(opencodeServeArgs()).toEqual(["serve", "--hostname", "127.0.0.1", "--port", "0"]);
+    expect(helpHasFlag("  --hostname h\n  --port p", "--port")).toBe(true);
+    expect(helpHasFlag("  --portal", "--port")).toBe(false);
+    expect(checkAgentLimits("opencode", 30, null).maxTurns).toBe(30);
+    expect(() => checkAgentLimits("opencode", 30, 2)).toThrow("OpenCode takes no dollar limit.");
+  });
+
+  it.skipIf(!posix)("refuses a worktree that ships plugins, a file or a link included", () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "gw-oc-plugins-")));
+    try {
+      expect(opencodePluginRefusal(d)).toBeNull();
+      mkdirSync(join(d, ".opencode"));
+      expect(opencodePluginRefusal(d)).toBeNull();
+      writeFileSync(join(d, ".opencode", "plugin"), "");
+      expect(opencodePluginRefusal(d)).toBe(OPENCODE_PLUGIN_REFUSAL);
+      rmSync(join(d, ".opencode", "plugin"));
+      symlinkSync(join(d, "nowhere"), join(d, ".opencode", "plugins"));
+      expect(opencodePluginRefusal(d)).toBe(OPENCODE_PLUGIN_REFUSAL);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+});
+
+describe.skipIf(!posix)("runs: dev-server OpenCode routes", () => {
+  let dev;
+  let root;
+  let main;
+  let task;
+  let logFile;
+  let scriptFile;
+  const streams = [];
+  const SID = "ses_Fake0001";
+
+  const git = (cwd, ...args) =>
+    execFileSync("git", args, {
+      cwd,
+      env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
+    });
+
+  const ask = { type: "permission.asked", data: { sessionID: "$SID", id: "per_Ask1", action: "bash", resources: ["rm x"], metadata: { command: "rm x" }, source: { type: "tool", id: "call_1" } } };
+  const evt = (type, extra = {}) => ({ type, data: { sessionID: "$SID", ...extra } });
+  const writeScript = (s) => writeFileSync(scriptFile, JSON.stringify({ session: SID, ...s }));
+
+  beforeAll(async () => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "gw-oc-runs-")));
+    main = join(root, "main");
+    task = join(root, "task");
+    logFile = join(root, "oc.jsonl");
+    scriptFile = join(root, "script.json");
+    mkdirSync(main);
+    git(main, "init", "-q", "-b", "main");
+    writeFileSync(join(main, "a.txt"), "a\n");
+    git(main, "add", ".");
+    git(main, "commit", "-q", "-m", "init");
+    git(main, "worktree", "add", "-q", "-b", "task/x", task);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    copyFileSync(join(here, "fixtures", "fake-opencode.mjs"), join(bin, "opencode"));
+    chmodSync(join(bin, "opencode"), 0o755);
+    writeScript({});
+    dev = await startDevServer({
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_OC_LOG: logFile,
+        FAKE_OC_SCRIPT: scriptFile,
+        OPENCODE_SERVER_PASSWORD: "outer",
+        ANTHROPIC_API_KEY: "outer-key",
+      },
+    });
+    await post("/api/agent-permissions-attach", {});
+  });
+
+  afterAll(async () => {
+    for (const s of streams) s.close();
+    const list = await dev?.fetch("/api/terminal-list").then((r) => r.json()).catch(() => []);
+    for (const s of list ?? []) await post("/api/terminal-close", { id: s.id }).catch(() => {});
+    await dev?.stop();
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  const post = (route, body) =>
+    dev.fetch(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const start = (taskPath, extra = {}) =>
+    post("/api/run-start", { taskPath, agent: "opencode", prompt: "do it", level: "write", maxTurns: 30, maxBudgetUsd: null, resume: null, ...extra });
+  const list = () => dev.fetch("/api/terminal-list").then((r) => r.json());
+  const ocLog = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const requests = () => ocLog().filter((e) => e.method);
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  async function until(fn, what, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const v = await fn();
+      if (v) return v;
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  }
+
+  function sse(pathAndQuery) {
+    const ac = new AbortController();
+    const events = [];
+    const ended = (async () => {
+      try {
+        const res = await dev.fetch(pathAndQuery, { signal: ac.signal });
+        let buf = "";
+        const dec = new TextDecoder();
+        for await (const c of res.body) {
+          buf += dec.decode(c, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n\n")) >= 0) {
+            events.push(JSON.parse(buf.slice(buf.indexOf("data: ") + 6, i)));
+            buf = buf.slice(i + 2);
+          }
+        }
+      } catch {
+        /* aborted */
+      }
+    })();
+    const s = { events, ended, close: () => ac.abort() };
+    streams.push(s);
+    return s;
+  }
+  const text = (events) => events.map((e) => e.replay ?? e.chunk ?? "").join("");
+  const lines = (events) => text(events).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
+  it("reports the agent: installed, supported, login unknown", async () => {
+    const info = await dev.fetch("/api/run-agent-info?agent=opencode").then((r) => r.json());
+    expect(info).toEqual({ installed: true, supported: true, login: "unknown", platformRefused: false });
+  });
+
+  it("refuses a dollar limit, the main checkout, a bad session id and a worktree with plugins", async () => {
+    const budget = await start(task, { maxBudgetUsd: 2 });
+    expect(budget.status).toBe(400);
+    expect((await budget.json()).error).toBe("OpenCode takes no dollar limit.");
+    const own = await start(main);
+    expect(own.status).toBe(400);
+    expect((await own.json()).error).toContain("own worktree");
+    expect((await start(task, { resume: "--settings" })).status).toBe(400);
+    mkdirSync(join(task, ".opencode", "plugins"), { recursive: true });
+    try {
+      const plugins = await start(task);
+      expect(plugins.status).toBe(400);
+      expect((await plugins.json()).error).toBe(OPENCODE_PLUGIN_REFUSAL);
+    } finally {
+      rmSync(join(task, ".opencode"), { recursive: true, force: true });
+    }
+  });
+
+  it("runs on a private serve: session with the rules, the prompt, a permission denied on the card, busy follow-up refused, a follow-up, then stop", async () => {
+    writeFileSync(logFile, "");
+    writeScript({
+      turns: [
+        [evt("session.execution.started"), evt("session.text.ended", { text: "working" }), ask, { waitReply: true }, evt("session.text.ended", { text: "after" }), evt("session.execution.succeeded")],
+        [evt("session.execution.started"), evt("session.text.ended", { text: "second" }), evt("session.execution.succeeded")],
+      ],
+    });
+    const res = await start(task, { prompt: "Fix the bug\nplease" });
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    expect(await until(async () => (await list()).find((s) => s.id === id), "listed")).toMatchObject({ kind: "run:opencode", alive: true, cwd: task });
+
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    const pending = await until(async () => {
+      const p = await dev.fetch("/api/agent-permissions-pending").then((r) => r.json());
+      return p.find((x) => x.sessionId === id);
+    }, "the card");
+    expect(pending.toolName).toBe("bash");
+    expect(pending.summary.text).toBe("rm x");
+
+    // The server: started with the project config off and the run's own password, nothing else.
+    const startLine = ocLog().find((e) => e.start);
+    expect(startLine).toMatchObject({ argv: ["serve", "--hostname", "127.0.0.1", "--port", "0"], disableProjectConfig: "1", hasPassword: true, serverPassword: false, anthropicKey: false });
+    const reqs = requests();
+    expect(reqs.every((r) => r.auth)).toBe(true);
+    const subscribe = reqs.findIndex((r) => r.path === "/api/event");
+    const create = reqs.findIndex((r) => r.method === "POST" && r.path === "/api/session");
+    expect(subscribe).toBeGreaterThanOrEqual(0);
+    expect(subscribe).toBeLessThan(create);
+    expect(reqs[create].body).toEqual(createSessionBody(task, "GitWand: Fix the bug", "write"));
+    expect(reqs.find((r) => r.path === `/api/session/${SID}/prompt`).body).toEqual({ text: "Fix the bug\nplease" });
+
+    // Busy: the follow-up waits 3 s, then is refused.
+    const busy = await post("/api/run-send", { id, text: "more" });
+    expect(busy.status).toBe(409);
+    expect((await busy.json()).error).toBe("The run is still working on its turn.");
+
+    // Deny on the card: OpenCode gets a reject, the stream a denial.
+    const answered = await post("/api/agent-permission-answer", { requestId: pending.requestId, decision: "deny", reason: "not that" });
+    expect(await answered.json()).toBe("answered");
+    await until(() => lines(a.events).some((l) => l.type === "session.execution.succeeded"), "the first turn end");
+    const reply = requests().find((r) => r.path === `/api/session/${SID}/permission/per_Ask1/reply`);
+    expect(reply.body).toEqual({ decision: "reject", message: "not that" });
+    const first = lines(a.events);
+    expect(first.slice(0, 3)).toEqual([{ type: "gitwand/agent", login: "unknown" }, { type: "gitwand/session", sessionId: SID }, { type: "gitwand/user", text: "Fix the bug\nplease" }]);
+    expect(first).toContainEqual({ type: "gitwand/denied", toolId: "call_1", tool: "bash", reason: "not that" });
+    expect(first.map((l) => l.type)).toContain("session.text.ended");
+    expect(first.some((l) => l.type === "permission.asked" || l.type === "permission.replied")).toBe(false);
+
+    // A follow-up at your turn.
+    expect((await post("/api/run-send", { id, text: "and more" })).status).toBe(200);
+    await until(() => lines(a.events).filter((l) => l.type === "session.execution.succeeded").length === 2, "the second turn");
+    expect(requests().filter((r) => r.path === `/api/session/${SID}/prompt`).map((r) => r.body.text)).toEqual(["Fix the bug\nplease", "and more"]);
+    expect(lines(a.events)).toContainEqual({ type: "gitwand/user", text: "and more" });
+    expect(ocLog().some((e) => e.stdin !== undefined)).toBe(false);
+
+    // Raw writes never reach a run.
+    expect((await post("/api/terminal-write", { id, data: "x\n" })).status).toBe(409);
+
+    // Stop: the interrupt, one exit with no code, no server left.
+    expect((await post("/api/run-stop", { id })).status).toBe(200);
+    await until(() => a.events.some((e) => e.eof), "eof");
+    expect(a.events.filter((e) => e.eof)).toEqual([{ eof: true, code: null }]);
+    expect(requests().some((r) => r.path === `/api/session/${SID}/interrupt`)).toBe(true);
+    await until(() => !alive(startLine.pid), "the server gone");
+    expect((await list()).find((s) => s.id === id)).toBeUndefined();
+    const after = await post("/api/run-send", { id, text: "late" });
+    expect(after.status).toBe(404);
+  }, 30_000);
+
+  it("a permission nobody answers is released at stop and rejected", async () => {
+    writeFileSync(logFile, "");
+    writeScript({ turns: [[evt("session.execution.started"), ask, { waitReply: true }, evt("session.execution.succeeded")]] });
+    const { id } = await (await start(task)).json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    await until(async () => (await dev.fetch("/api/agent-permissions-pending").then((r) => r.json())).some((x) => x.sessionId === id), "the card");
+    await post("/api/run-stop", { id });
+    await until(() => a.events.some((e) => e.eof), "eof");
+    await until(async () => !(await dev.fetch("/api/agent-permissions-pending").then((r) => r.json())).some((x) => x.sessionId === id), "the card released");
+    expect(lines(a.events).some((l) => l.type === "gitwand/denied")).toBe(false);
+  }, 20_000);
+
+  it("a reply from another client releases the card, and GitWand sends none", async () => {
+    writeFileSync(logFile, "");
+    writeScript({ turns: [[evt("session.execution.started"), ask, { delayMs: 600 }, { otherReplies: "per_Ask1" }, evt("session.execution.succeeded")]] });
+    const { id } = await (await start(task)).json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    await until(async () => (await dev.fetch("/api/agent-permissions-pending").then((r) => r.json())).some((x) => x.sessionId === id), "the card");
+    await until(() => lines(a.events).some((l) => l.type === "session.execution.succeeded"), "the turn end");
+    await until(async () => !(await dev.fetch("/api/agent-permissions-pending").then((r) => r.json())).some((x) => x.sessionId === id), "the card released");
+    expect(requests().some((r) => r.path.endsWith("/reply"))).toBe(false);
+    expect(lines(a.events).some((l) => l.type === "gitwand/denied")).toBe(false);
+    await post("/api/run-stop", { id });
+    await until(() => a.events.some((e) => e.eof), "eof");
+  }, 20_000);
+
+  it("a request id OpenCode would not accept gets no call, and a notice", async () => {
+    writeFileSync(logFile, "");
+    writeScript({ turns: [[evt("session.execution.started"), { ...ask, data: { ...ask.data, id: "per_bad-id" } }, evt("session.execution.succeeded")]] });
+    const { id } = await (await start(task)).json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    await until(() => lines(a.events).some((l) => l.type === "gitwand/denied"), "the notice");
+    expect(lines(a.events)).toContainEqual({ type: "gitwand/denied", toolId: "call_1", tool: "bash", reason: BAD_REQUEST_ID });
+    expect(requests().some((r) => r.path.endsWith("/reply"))).toBe(false);
+    await post("/api/run-stop", { id });
+    await until(() => a.events.some((e) => e.eof), "eof");
+  }, 20_000);
+
+  it("resumes: checks the session, sets the level's rules, then prompts; a gone session ends the run", async () => {
+    writeFileSync(logFile, "");
+    writeScript({ known: ["ses_Old0001"] });
+    const { id } = await (await start(task, { resume: "ses_Old0001", level: "read" })).json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    await until(() => lines(a.events).some((l) => l.type === "session.execution.succeeded"), "the turn");
+    const reqs = requests();
+    const get = reqs.findIndex((r) => r.method === "GET" && r.path === "/api/session/ses_Old0001");
+    const patch = reqs.findIndex((r) => r.method === "PATCH" && r.path === "/api/session/ses_Old0001");
+    const prompt = reqs.findIndex((r) => r.path === "/api/session/ses_Old0001/prompt");
+    expect(get).toBeGreaterThanOrEqual(0);
+    expect(patch).toBeGreaterThan(get);
+    expect(prompt).toBeGreaterThan(patch);
+    expect(reqs[patch].body).toEqual(updateSessionBody("read"));
+    expect(reqs.some((r) => r.method === "POST" && r.path === "/api/session")).toBe(false);
+    await post("/api/run-stop", { id });
+    await until(() => a.events.some((e) => e.eof), "eof");
+
+    writeFileSync(logFile, "");
+    const gone = await (await start(task, { resume: "ses_Gone0001" })).json();
+    const b = sse(`/api/terminal-attach?id=${gone.id}`);
+    await until(() => b.events.some((e) => e.eof), "eof");
+    expect(lines(b.events)).toContainEqual({ type: "gitwand/error", code: "sessionGone", text: SESSION_GONE });
+    expect(b.events.filter((e) => e.eof)).toHaveLength(1);
+    expect(requests().some((r) => r.path.endsWith("/prompt"))).toBe(false);
+  }, 20_000);
+
+  it("a refused PATCH does not continue the session", async () => {
+    writeFileSync(logFile, "");
+    writeScript({ known: ["ses_Old0002"], patch: 500 });
+    const { id } = await (await start(task, { resume: "ses_Old0002" })).json();
+    const b = sse(`/api/terminal-attach?id=${id}`);
+    await until(() => b.events.some((e) => e.eof), "eof");
+    expect(lines(b.events)).toContainEqual({ type: "gitwand/error", code: "serverStart", text: RULES_NOT_SET });
+    expect(requests().some((r) => r.path.endsWith("/prompt"))).toBe(false);
+  }, 20_000);
+
+  it("the step limit draws its marker, interrupts the turn and drops the rest", async () => {
+    writeFileSync(logFile, "");
+    writeScript({
+      turns: [[evt("session.execution.started"), evt("session.step.started"), evt("session.text.ended", { text: "one" }), evt("session.step.started"), evt("session.text.ended", { text: "dropped" }), { waitReply: true }, evt("session.execution.succeeded")]],
+    });
+    const { id } = await (await start(task, { maxTurns: 1 })).json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    await until(() => lines(a.events).some((l) => l.type === "gitwand/limit"), "the marker");
+    await until(() => requests().some((r) => r.path === `/api/session/${SID}/interrupt`), "the interrupt");
+    expect(lines(a.events)).toContainEqual({ type: "gitwand/limit", limit: "turns", max: 1 });
+    expect(lines(a.events).some((l) => l.data?.text === "dropped")).toBe(false);
+    // The interrupted end clears the turn: a follow-up goes through.
+    expect((await post("/api/run-send", { id, text: "next" })).status).toBe(200);
+    await post("/api/run-stop", { id });
+    await until(() => a.events.some((e) => e.eof), "eof");
+  }, 20_000);
+});
+
+describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)", () => {
+  let root;
+  let bin;
+  let n = 0;
+  const SID = "ses_Fake0001";
+  const evt = (type, extra = {}) => ({ type, data: { sessionID: "$SID", ...extra } });
+  const ask = { type: "permission.asked", data: { sessionID: "$SID", id: "per_Ask1", action: "edit", resources: ["a.txt"], metadata: {}, source: { type: "tool", id: "call_1" } } };
+
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "gw-oc-driver-")));
+    bin = join(root, "opencode");
+    copyFileSync(join(here, "fixtures", "fake-opencode.mjs"), bin);
+    chmodSync(bin, 0o755);
+  });
+  afterAll(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  /** A run on the fake with `script`; `lines()`, `exits`, the fake's `requests()`. */
+  function run(script, opts = {}) {
+    const k = ++n;
+    const log = join(root, `log-${k}.jsonl`);
+    const scriptFile = join(root, `script-${k}.json`);
+    writeFileSync(scriptFile, JSON.stringify({ session: SID, ...script }));
+    const out = [];
+    const exits = [];
+    const p = spawnServeRun({
+      id: 1000 + k,
+      program: bin,
+      cwd: root,
+      env: { PATH: process.env.PATH, FAKE_OC_LOG: log, FAKE_OC_SCRIPT: scriptFile },
+      prompt: "go",
+      level: "write",
+      maxTurns: 30,
+      hub: null,
+      ...opts,
+    });
+    p.onData((c) => out.push(c));
+    p.onExit((e) => exits.push(e));
+    const requests = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.method) : []);
+    return { p, exits, requests, lines: () => out.join("").split("\n").filter(Boolean).map((l) => JSON.parse(l)), start: () => (existsSync(log) ? JSON.parse(readFileSync(log, "utf8").split("\n")[0]) : null) };
+  }
+  async function until(fn, what, timeoutMs = 10_000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const v = await fn();
+      if (v) return v;
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+  const errors = (r) => r.lines().filter((l) => l.type === "gitwand/error");
+
+  it("a server that never listens ends the run with one error line and one exit", async () => {
+    const r = run({ listen: false }, { listenTimeoutMs: 300 });
+    await until(() => r.exits.length, "exit");
+    await new Promise((x) => setTimeout(x, 100));
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "serverStart", text: "OpenCode's server did not start within 1 s." }]);
+    expect(r.exits).toEqual([{ exitCode: null }]);
+  });
+
+  it("a server that exits first: stopped before it was ready", async () => {
+    const r = run({ exitEarly: true });
+    await until(() => r.exits.length, "exit");
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "serverStart", text: "OpenCode's server stopped before it was ready." }]);
+    expect(r.exits).toHaveLength(1);
+  });
+
+  it("a refused event stream: nothing created, one error line", async () => {
+    const r = run({ refuseEvents: true });
+    await until(() => r.exits.length, "exit", 5000);
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "serverStart", text: "GitWand could not follow OpenCode's events." }]);
+    expect(r.requests().some((q) => q.path === "/api/session")).toBe(false);
+    expect(r.exits).toHaveLength(1);
+  });
+
+  it.each([
+    [200, EVENTS_LOST],
+    [500, "boom"],
+  ])("the stream lost while the session opens (create %i): one error line, no prompt, one exit", async (createStatus, text) => {
+    const r = run({ dropEventsOnCreate: true, createDelayMs: 1500, ...(createStatus === 500 ? { createStatus } : {}) });
+    await until(() => r.exits.length, "exit", 6000);
+    await new Promise((x) => setTimeout(x, 100));
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "serverStart", text }]);
+    expect(r.requests().some((q) => q.path.endsWith("/prompt"))).toBe(false);
+    expect(r.exits).toHaveLength(1);
+  });
+
+  it("events before the session is known are replayed after the session line; other sessions are dropped", async () => {
+    const r = run({ onCreate: [evt("session.text.ended", { text: "early" }), { type: "session.text.ended", data: { sessionID: "ses_Other", text: "theirs" } }] });
+    await until(() => r.lines().some((l) => l.type === "session.execution.succeeded"), "the turn");
+    const types = r.lines().map((l) => l.data?.text ?? l.type);
+    expect(types.slice(0, 4)).toEqual(["gitwand/agent", "gitwand/session", "early", "gitwand/user"]);
+    expect(types).not.toContain("theirs");
+    expect(r.start()).toMatchObject({ disableProjectConfig: "1", hasPassword: true });
+    expect(JSON.stringify(r.lines())).not.toContain("Basic ");
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  });
+
+  it("the stream reconnects once, then a second end ends the run once", async () => {
+    const r = run({ turns: [[evt("session.execution.started"), { closeStreams: true }, { delayMs: 700 }, evt("session.text.ended", { text: "after reconnect" }), evt("session.execution.succeeded")], [{ closeStreams: true }]] });
+    await until(() => r.lines().some((l) => l.data?.text === "after reconnect"), "an event after the reconnect");
+    expect(r.requests().filter((q) => q.path === "/api/event")).toHaveLength(2);
+    // The next turn closes the stream again: the run ends, once.
+    await r.p.send("again");
+    await until(() => r.exits.length, "exit", 5000);
+    await new Promise((x) => setTimeout(x, 100));
+    expect(r.exits).toEqual([{ exitCode: null }]);
+  });
+
+  it("a refused prompt is an error line, and the run waits at your turn", async () => {
+    const r = run({ promptStatus: 500 });
+    await until(() => errors(r).length, "the error");
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "prompt", text: "refused" }]);
+    expect(r.exits).toHaveLength(0);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  });
+
+  it("without a hub, a permission is rejected: nobody answered", async () => {
+    const r = run({ turns: [[evt("session.execution.started"), ask, { waitReply: true }, evt("session.execution.succeeded")]] });
+    await until(() => r.lines().some((l) => l.type === "gitwand/denied"), "the denial");
+    expect(r.lines()).toContainEqual({ type: "gitwand/denied", toolId: "call_1", tool: "edit", reason: "Nobody answered in GitWand." });
+    expect(r.requests().find((q) => q.path.endsWith("/reply")).body).toEqual({ decision: "reject", message: "Nobody answered in GitWand." });
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  });
+
+  it("allow on the card replies once, never always; OpenCode's own replied event changes nothing", async () => {
+    const hub = createDevPermissionHub(() => {});
+    hub.attach();
+    const r = run({ turns: [[evt("session.execution.started"), ask, { waitReply: true }, evt("session.execution.succeeded")]] }, { hub });
+    const card = await until(() => hub.pending()[0], "the card");
+    expect(card.summary.text).toBe("a.txt");
+    expect(hub.answerCommand(card.requestId, "allow")).toBe("answered");
+    await until(() => r.lines().some((l) => l.type === "session.execution.succeeded"), "the turn end");
+    expect(r.requests().filter((q) => q.path.endsWith("/reply")).map((q) => q.body)).toEqual([{ decision: "once" }]);
+    expect(r.lines().some((l) => l.type === "gitwand/denied")).toBe(false);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  });
+
+  it("stop interrupts, releases the card and ends once; a follow-up after it is refused", async () => {
+    const hub = createDevPermissionHub(() => {});
+    hub.attach();
+    const r = run({ turns: [[evt("session.execution.started"), ask, { waitReply: true }, evt("session.execution.succeeded")]] }, { hub });
+    await until(() => hub.pending().length, "the card");
+    const pid = r.start().pid;
+    await r.p.kill();
+    expect(hub.pending()).toEqual([]);
+    expect(r.requests().some((q) => q.path === `/api/session/${SID}/interrupt`)).toBe(true);
+    await until(() => r.exits.length, "exit");
+    await new Promise((x) => setTimeout(x, 100));
+    expect(r.exits).toEqual([{ exitCode: null }]);
+    expect(errors(r)).toEqual([]);
+    await expect(r.p.send("late")).rejects.toThrow("The run has ended.");
+    await until(() => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    }, "the server gone");
   });
 });

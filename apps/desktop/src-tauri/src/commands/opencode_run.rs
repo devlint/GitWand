@@ -1125,7 +1125,8 @@ pub(crate) fn parity(action: &str, args: &Value) -> Result<Value, String> {
             };
             let ask = PermissionAsk {
                 id: String::new(),
-                action: s("action").ok_or("missing action")?.to_string(),
+                // Not `action`: the probe's own key names the parity action.
+                action: s("permission").ok_or("missing permission")?.to_string(),
                 resources: strings("resources"),
                 metadata: args.get("metadata").cloned().unwrap_or_else(|| json!({})),
                 tool_id: None,

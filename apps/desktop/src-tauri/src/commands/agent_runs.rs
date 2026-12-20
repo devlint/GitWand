@@ -3137,7 +3137,7 @@ pub(crate) mod tests {
         assert_eq!(
             parity(
                 "opencode-summary",
-                json!({"action":"shell","resources":["ls"],"metadata":{"command":"ls -la"},"cwd":"/w"})
+                json!({"permission":"shell","resources":["ls"],"metadata":{"command":"ls -la"},"cwd":"/w"})
             )
             .unwrap(),
             json!({"summary": oc::opencode_permission_summary(&a, Path::new("/w"))})

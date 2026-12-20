@@ -6,13 +6,18 @@
  * the Claude arguments, the stream-json user message, the validations and the
  * login kind. Process part: `spawnRun` gives a pipe child the `devPtyTrack`
  * interface (`onData` per line, `onExit`, `kill`), so the terminal routes
- * (list, attach, close) work on it unchanged.
+ * (list, attach, close) work on it unchanged. `spawnTurnRun` runs Codex and
+ * Vibe (one process per turn); `spawnServeRun` runs OpenCode (one private
+ * `opencode serve`, driven over loopback HTTP).
  *
  * The prompt and the follow-ups go on stdin only, never in argv.
  */
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { join } from "node:path";
+import { RUST_TRIM, RUST_WS, RustNumber, devCanonical, devDenyMessage, devParseJson, displayPath, jsonSummary, plainSummary } from "./dev-agent-hooks.mjs";
 
 export const MAX_PROMPT_BYTES = 256 * 1024;
 /** One stdout line is kept up to this; a longer one becomes a marker. */
@@ -32,7 +37,7 @@ export const CODEX_RESUME_FLAGS = ["--json", "--config"];
 export const VIBE_RUN_FLAGS = ["--output", "--approval-policy", "--max-turns", "--max-price", "--output-dir", "--session-id", "--resume", "--disabled-tools"];
 
 export function parseAgent(s) {
-  if (s === "claude" || s === "codex" || s === "vibe") return s;
+  if (s === "claude" || s === "codex" || s === "vibe" || s === "opencode") return s;
   throw new Error("This agent cannot run in the background yet.");
 }
 
@@ -43,9 +48,10 @@ export function codexPlatformRefusal(platform) {
     : null;
 }
 
-/** Codex takes no dollar limit; Claude and Vibe are `checkLimits`. */
+/** Codex and OpenCode take no dollar limit; Claude and Vibe are `checkLimits`. */
 export function checkAgentLimits(agent, maxTurns, budget) {
   if (agent === "codex" && budget !== null && budget !== undefined) throw new Error("Codex takes no dollar limit.");
+  if (agent === "opencode" && budget !== null && budget !== undefined) throw new Error("OpenCode takes no dollar limit.");
   return checkLimits(maxTurns, budget);
 }
 
@@ -73,8 +79,12 @@ export function checkResumeId(id) {
   throw new Error("That run cannot be continued: its session id is not valid.");
 }
 
-/** A session id as the agent names it: Vibe, a UUID; Claude and Codex, `checkResumeId`. */
+/** A session id as the agent names it: Vibe, a UUID; OpenCode, `ses_` and 1 to 64 letters or digits; Claude and Codex, `checkResumeId`. */
 export function checkAgentSessionId(agent, id) {
+  if (agent === "opencode") {
+    if (typeof id === "string" && /^ses_[A-Za-z0-9]{1,64}$/.test(id)) return;
+    throw new Error("That run cannot be continued: its session id is not valid.");
+  }
   if (agent === "vibe") {
     if (typeof id === "string" && /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(id)) return;
     throw new Error("That run cannot be continued: its session id is not valid.");
@@ -640,6 +650,768 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, k
       const line = echo(text);
       if (line) emit(line);
       startTurn(nextArgs(thread), text);
+    },
+  };
+}
+
+// ── OpenCode runs (mirror of commands/opencode_run.rs) ──────────────────────
+//
+// One private `opencode serve` per run on 127.0.0.1, a random password in its
+// environment only, driven over HTTP: the event stream, the session, the
+// prompts, the permission requests (on GitWand's card) and the interrupts.
+
+/** Flags `opencode serve --help` must list for a run to start. */
+export const OPENCODE_SERVE_FLAGS = ["--hostname", "--port"];
+
+const NOBODY_ANSWERED = "Nobody answered in GitWand.";
+export const OPENCODE_PLUGIN_REFUSAL =
+  "OpenCode cannot run in the background in this worktree: it has a `.opencode/plugin` or `.opencode/plugins` folder, and a repository's plugins run code on your machine.";
+export const BAD_REQUEST_ID = "GitWand could not answer this permission request: OpenCode sent an id it does not accept.";
+export const SESSION_GONE = "OpenCode no longer has this session.";
+export const EVENTS_LOST = "OpenCode's event stream ended before the run could start.";
+export const DRIVER_FAILED = "GitWand's OpenCode driver failed unexpectedly.";
+export const RULES_NOT_SET = "OpenCode did not accept this run's permission level for the session, so the session was not continued.";
+
+const rustTrim = (s) => s.replace(RUST_TRIM, "");
+const RUST_SPLIT_WS = new RegExp(`[${RUST_WS}]+`);
+const isPlain = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof RustNumber);
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/** Loopback only, a free port chosen by OpenCode. */
+export function opencodeServeArgs() {
+  return ["serve", "--hostname", "127.0.0.1", "--port", "0"];
+}
+
+/** `opencode --version` text (`opencode v2.4.4`, `1.17.11`) -> its major version, or null. */
+export function parseOpencodeMajor(text) {
+  const words = String(text).split(RUST_SPLIT_WS).filter(Boolean);
+  if (words.length === 0) return null;
+  let word = words.at(-1);
+  if (word.startsWith("v")) word = word.slice(1);
+  const major = word.split(".")[0];
+  if (!/^[0-9]+$/.test(major)) return null;
+  const n = Number(major);
+  return n <= 0xffffffff ? n : null;
+}
+
+/** `server listening on http://127.0.0.1:50149` -> 50149, or null. Any other host is refused. */
+export function parseListening(line) {
+  const t = rustTrim(String(line));
+  const prefix = "server listening on http://127.0.0.1:";
+  if (!t.startsWith(prefix)) return null;
+  const rest = t.slice(prefix.length);
+  if (!/^[0-9]+$/.test(rest)) return null;
+  const n = Number(rest);
+  return n <= 65535 ? n : null;
+}
+
+/** `opencode_floor`'s flag test: the flag, not inside a longer option name. */
+export function helpHasFlag(help, flag) {
+  const isName = (c) => c !== undefined && /[A-Za-z0-9_-]/.test(c);
+  for (let i = help.indexOf(flag); i !== -1; i = help.indexOf(flag, i + 1)) {
+    if (!isName(help[i - 1]) && !isName(help[i + flag.length])) return true;
+  }
+  return false;
+}
+
+/** Decision O3: the level as a session ruleset. Never an `allow` for a command, the outside of the worktree or the web. */
+export function opencodeRules(level) {
+  const rule = (action, effect) => ({ action, resource: "*", effect });
+  return [rule("edit", level === "write" ? "allow" : "deny"), rule("external_directory", "ask"), rule("shell", "ask"), rule("bash", "ask"), rule("webfetch", "ask")];
+}
+
+/** The body of `POST /api/session`. */
+export function createSessionBody(cwd, title, level) {
+  return { title, location: { directory: cwd }, permissions: opencodeRules(level) };
+}
+
+/** The body of `PATCH /api/session/<id>` on a resumed session: the requested level's rules. */
+export function updateSessionBody(level) {
+  return { permissions: opencodeRules(level) };
+}
+
+/**
+ * A parsed JSON value written back as serde_json (`preserve_order`) writes it:
+ * the keys in their order, every number as serde_json printed it. Known gaps:
+ * JS puts integer-like keys first in an object, serde_json keeps them where
+ * they were; serde_json refuses a document nested deeper than 128 levels
+ * (Rust drops the event), JS reads it.
+ */
+function rustJson(v) {
+  if (v === null || v === undefined) return "null";
+  if (v instanceof RustNumber) return v.text;
+  if (typeof v === "number") return devCanonical(v);
+  if (typeof v === "string" || typeof v === "boolean") return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(rustJson).join(",")}]`;
+  return `{${Object.keys(v)
+    .map((k) => `${JSON.stringify(k)}:${rustJson(v[k])}`)
+    .join(",")}}`;
+}
+
+const KEPT = new Set([
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.text.ended",
+  "session.tool.input.started",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.step.ended",
+  "session.step.failed",
+  "session.usage.updated",
+  "session.retry.scheduled",
+]);
+
+/** `session.execution.succeeded|failed|interrupted`: the turn is over. */
+export function isExecutionEnd(type) {
+  return type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted";
+}
+
+/**
+ * One SSE `data` payload, as `classify_event`: `{ kind: "deliver", line, end }`,
+ * `{ kind: "ask", id, action, resources, metadata, toolId }`,
+ * `{ kind: "replied", requestId }`, `{ kind: "stepStarted" }` or
+ * `{ kind: "drop" }`. Events of other sessions, unknown types, deltas,
+ * anything not JSON and an event without the run's `sessionID` are dropped.
+ * Numbers stay serde_json's (`RustNumber`) in `metadata`.
+ */
+export function classifyEvent(data, session) {
+  let v;
+  try {
+    v = devParseJson(data);
+  } catch {
+    return { kind: "drop" };
+  }
+  if (!isPlain(v) || typeof v.type !== "string") return { kind: "drop" };
+  const type = v.type;
+  const body = hasOwn(v, "data") ? v.data : null;
+  if (!isPlain(body) || body.sessionID !== session) return { kind: "drop" };
+  switch (type) {
+    case "permission.asked": {
+      if (typeof body.id !== "string" || typeof body.action !== "string") return { kind: "drop" };
+      const resources = Array.isArray(body.resources) ? body.resources.filter((r) => typeof r === "string") : [];
+      const src = body.source;
+      const toolId = isPlain(src) && src.type === "tool" && typeof src.id === "string" ? src.id : null;
+      return { kind: "ask", id: body.id, action: body.action, resources, metadata: hasOwn(body, "metadata") ? body.metadata : {}, toolId };
+    }
+    case "permission.replied":
+      return typeof body.requestID === "string" ? { kind: "replied", requestId: body.requestID } : { kind: "drop" };
+    case "session.step.started":
+      return { kind: "stepStarted" };
+    default: {
+      if (!KEPT.has(type)) return { kind: "drop" };
+      const raw = `{"type":${JSON.stringify(type)},"data":${rustJson(body)}}`;
+      const bytes = Buffer.byteLength(raw, "utf8");
+      return { kind: "deliver", line: bytes > RUN_LINE_CAP ? truncatedMarker(bytes) : raw + "\n", end: isExecutionEnd(type) };
+    }
+  }
+}
+
+/** The card's summary: paths for `edit` / `external_directory`, the command for `shell` / `bash`, canonical JSON otherwise. */
+export function opencodePermissionSummary(ask, cwd) {
+  switch (ask.action) {
+    case "edit":
+    case "external_directory":
+      return plainSummary(ask.resources.map((r) => displayPath(r, cwd)).join("\n"), null);
+    case "shell":
+    case "bash": {
+      const cmd = isPlain(ask.metadata) && typeof ask.metadata.command === "string" ? ask.metadata.command : null;
+      return plainSummary(cmd ?? ask.resources.join("\n"), null);
+    }
+    default:
+      return jsonSummary(devCanonical({ resources: ask.resources, metadata: ask.metadata }), null);
+  }
+}
+
+/** `{"decision":"once"}` or a `reject` with a message. Never `always`. `decision`: "allow" | "deny" | null (nobody answered). */
+export function replyBody(decision, reason) {
+  if (decision === "allow") return { decision: "once" };
+  if (decision === "deny") return { decision: "reject", message: devDenyMessage(reason) };
+  return { decision: "reject", message: NOBODY_ANSWERED };
+}
+
+export function deniedLine(ask, reason) {
+  return JSON.stringify({ type: "gitwand/denied", toolId: ask.toolId ?? null, tool: ask.action, reason }) + "\n";
+}
+
+export function sessionLine(id) {
+  return JSON.stringify({ type: "gitwand/session", sessionId: id }) + "\n";
+}
+
+/** `code`: `serverStart`, `sessionGone` or `prompt`. */
+export function errorLine(code, text) {
+  return JSON.stringify({ type: "gitwand/error", code, text }) + "\n";
+}
+
+/** The step limit of one turn (Decision O6). */
+export class StepLimit {
+  constructor(max) {
+    this.max = max;
+    this.started = 0;
+    this.stopped = false;
+  }
+
+  /** The marker (no newline) once, when the step past `max` starts; else null. */
+  stepStarted() {
+    this.started++;
+    if (this.started > this.max && !this.stopped) {
+      this.stopped = true;
+      return JSON.stringify({ type: "gitwand/limit", limit: "turns", max: this.max });
+    }
+    return null;
+  }
+}
+
+/** `Basic base64("opencode:" + password)`. */
+export function basicAuth(password) {
+  return "Basic " + Buffer.from(`opencode:${password}`, "utf8").toString("base64");
+}
+
+/** 32 random bytes, hex. Held by the driver, never logged. */
+export function newPassword() {
+  return randomBytes(32).toString("hex");
+}
+
+const CLAUDE_AUTH_OVERRIDE_ENV = ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+/**
+ * What a run changes in the environment it inherits (O10, as ruled on
+ * 2026-12-20): the Claude keys and OpenCode's other password variable
+ * removed, the run's password set, the worktree's project configuration off.
+ * `[name, { remove } | { password } | { set }]`.
+ */
+export function opencodeRunEnv() {
+  return [
+    ...CLAUDE_AUTH_OVERRIDE_ENV.map((k) => [k, { remove: true }]),
+    ["OPENCODE_SERVER_PASSWORD", { remove: true }],
+    ["OPENCODE_PASSWORD", { password: true }],
+    ["OPENCODE_DISABLE_PROJECT_CONFIG", { set: "1" }],
+  ];
+}
+
+/** `base` with `opencodeRunEnv` applied (a new object). */
+export function applyOpencodeEnv(base, password) {
+  const env = { ...base };
+  for (const [name, op] of opencodeRunEnv()) {
+    if (op.remove) delete env[name];
+    else if (op.password) env[name] = password;
+    else env[name] = op.set;
+  }
+  return env;
+}
+
+/** `opencodeRunEnv` as the parity probe answers it: a removal as null, the password as `"<password>"`. */
+export function envParity() {
+  return { env: opencodeRunEnv().map(([name, op]) => ({ name, value: op.remove ? null : op.password ? "<password>" : op.set })) };
+}
+
+/** A worktree that ships OpenCode plugins is refused: any entry by those names counts, a file or a link included. */
+export function opencodePluginRefusal(cwd) {
+  for (const name of ["plugin", "plugins"]) {
+    try {
+      lstatSync(join(cwd, ".opencode", name));
+      return OPENCODE_PLUGIN_REFUSAL;
+    } catch {
+      /* absent */
+    }
+  }
+  return null;
+}
+
+const TITLE_CAP = 60;
+const MESSAGE_CAP = 500;
+
+/** `GitWand: <the instruction's first non-blank line>`, 60 characters at most. */
+export function opencodeTitle(prompt) {
+  const first = String(prompt).split("\n").map(rustTrim).find((l) => l !== "") ?? "";
+  const chars = Array.from(first);
+  return `GitWand: ${chars.slice(0, TITLE_CAP).join("")}${chars.length > TITLE_CAP ? "…" : ""}`;
+}
+
+/** OpenCode's error text in an answer body (`message`, `data.message` or `error.message`), capped, or null. */
+export function serverMessage(body) {
+  let v;
+  try {
+    v = devParseJson(body);
+  } catch {
+    return null;
+  }
+  const get = (o, k) => (isPlain(o) && hasOwn(o, k) ? o[k] : undefined);
+  const found = [get(v, "message"), get(get(v, "data"), "message"), get(get(v, "error"), "message")].find((x) => typeof x === "string");
+  if (found === undefined) return null;
+  const t = rustTrim(found);
+  return t === "" ? null : Array.from(t).slice(0, MESSAGE_CAP).join("");
+}
+
+/** `per_` and 1 to 64 letters or digits: the only request ids put in a path. */
+export function isPermissionId(id) {
+  return typeof id === "string" && /^per_[A-Za-z0-9]{1,64}$/.test(id);
+}
+
+// ── The loopback client (mirror of opencode_http.rs) ───────────────────────
+
+const BODY_CAP = 4 * 1024 * 1024;
+const EVENT_CAP = 1024 * 1024;
+
+function checkLocalPath(method, path) {
+  if (!/^[A-Z]+$/.test(method)) throw new Error("refused: not an HTTP method");
+  if (!path.startsWith("/api/") || path.includes("..") || path.toLowerCase().includes("%2e") || /[^\x21-\x7e]/.test(path)) {
+    throw new Error("refused: not a local API path");
+  }
+}
+
+function openRequest(client, method, path, body, accept, timeoutMs) {
+  checkLocalPath(method, path);
+  const payload = body === null || body === undefined ? null : Buffer.from(JSON.stringify(body), "utf8");
+  const headers = { Authorization: client.auth, Accept: accept, Connection: "close" };
+  if (payload) {
+    headers["Content-Type"] = "application/json";
+    headers["Content-Length"] = String(payload.length);
+  } else if (method !== "GET") headers["Content-Length"] = "0";
+  const req = httpRequest({ host: "127.0.0.1", port: client.port, method, path, headers, agent: false });
+  req.setTimeout(timeoutMs, () => req.destroy(new Error("the local OpenCode server did not answer in time")));
+  req.end(payload ?? undefined);
+  return req;
+}
+
+/** One request: `{ status, text }`; rejects with a message that never holds the password or the request. */
+export function loopbackRequest(client, method, path, body = null, timeoutMs = client.requestTimeoutMs) {
+  return new Promise((resolve, reject) => {
+    let req;
+    try {
+      req = openRequest(client, method, path, body, "application/json", timeoutMs);
+    } catch (e) {
+      return reject(e);
+    }
+    req.on("error", (e) => reject(new Error(`cannot reach the local OpenCode server: ${e.message}`)));
+    req.on("response", (res) => {
+      const length = Number(res.headers["content-length"]);
+      if (Number.isFinite(length) && length > BODY_CAP) {
+        res.destroy();
+        return reject(new Error("the response is larger than 4 MiB"));
+      }
+      const chunks = [];
+      let size = 0;
+      res.on("data", (c) => {
+        size += c.length;
+        if (size > BODY_CAP) {
+          res.destroy();
+          reject(new Error("the response is larger than 4 MiB"));
+        } else chunks.push(c);
+      });
+      res.on("aborted", () => reject(new Error("the response was cut short")));
+      res.on("error", () => reject(new Error("the response was cut short")));
+      res.on("end", () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
+    });
+  });
+}
+
+/**
+ * The event stream: `onOpen()` once the server accepted it (HTTP 200), then
+ * `onData(data)` per event (`false` ends the stream). Returns
+ * `{ done, abort }`; `done` resolves when the stream is over, whatever the
+ * reason (a clean end, an idle timeout, a refusal).
+ */
+export function loopbackSse(client, path, { onOpen, onData }) {
+  let req = null;
+  const done = new Promise((resolve) => {
+    try {
+      req = openRequest(client, "GET", path, null, "text/event-stream", client.sseIdleMs);
+    } catch {
+      return resolve();
+    }
+    req.on("error", () => resolve());
+    req.on("close", () => resolve());
+    req.on("response", (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        req.destroy();
+        return resolve();
+      }
+      onOpen();
+      let data = "";
+      let hasData = false;
+      let skipped = false;
+      let stopped = false;
+      const split = lineSplitter(EVENT_CAP, (text, total) => {
+        if (stopped) return;
+        if (total > EVENT_CAP) skipped = true;
+        const line = text.replace(/[\r\n]+$/, "");
+        if (line === "") {
+          if (hasData && !skipped && onData(data) === false) {
+            stopped = true;
+            req.destroy();
+            return;
+          }
+          data = "";
+          hasData = false;
+          skipped = false;
+          return;
+        }
+        if (line[0] === ":" || skipped) return;
+        const i = line.indexOf(":");
+        const field = i === -1 ? line : line.slice(0, i);
+        let value = i === -1 ? "" : line.slice(i + 1);
+        if (value.startsWith(" ")) value = value.slice(1);
+        if (field === "data") {
+          if (hasData) data += "\n";
+          data += value;
+          hasData = true;
+          if (Buffer.byteLength(data, "utf8") > EVENT_CAP) {
+            skipped = true;
+            data = "";
+          }
+        }
+      });
+      res.on("data", (b) => split.push(b));
+      res.on("end", () => resolve());
+      res.on("error", () => resolve());
+      res.on("aborted", () => resolve());
+    });
+  });
+  return { done, abort: () => req?.destroy() };
+}
+
+// ── The driver ──────────────────────────────────────────────────────────────
+
+const STOP_INTERRUPT_TIMEOUT_MS = 1000;
+const RECONNECT_DELAY_MS = 500;
+const EARLY_EVENTS_CAP = 256;
+const UNMATCHED_CAP = 256;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * An OpenCode run (Decision O1): `opencode serve` in its own process group,
+ * driven over loopback HTTP. Its stdout is never shown (the driver writes the
+ * stream); stderr lines are, as `gitwand/stderr`. Returns the `devPtyTrack`
+ * adapter plus `run: true`, `serve: true`, `pid` and `send(text)` (a
+ * follow-up). `kill()` (Stop) asks OpenCode to interrupt the turn (1 s, best
+ * effort), releases the run's cards, then hangs up the group.
+ *
+ * `hub`: the dev permission hub (`hold(…, "verdict")`), or null: every request
+ * is refused. `id`: the session id the cards name.
+ */
+export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, resume = null, hub = null, listenTimeoutMs = 20_000, requestTimeoutMs = 5_000, sseIdleMs = 120_000, followUpWaitMs = 3_000 }) {
+  const password = newPassword();
+  const child = spawn(program, opencodeServeArgs(), { cwd, env: applyOpencodeEnv(env, password), detached: true, stdio: ["pipe", "pipe", "pipe"] });
+  const dataCbs = [];
+  const exitCbs = [];
+  const pending = [];
+  let exited = false;
+  let killed = false;
+  // `closed`: stopped or ended (no reconnect, no new card). `stopped`: Stop from GitWand (no error reported after it).
+  let closed = false;
+  let stopped = false;
+  let eventsEnded = false;
+  let busy = true;
+  let dropping = false;
+  let limit = new StepLimit(maxTurns);
+  let session = null;
+  let client = null;
+  let stopClient = null;
+  let stream = null;
+  const early = [];
+  const held = new Map(); // OpenCode request id -> hub request id
+  const answered = new Set();
+  const unmatched = new Set();
+
+  const emit = (chunk) => {
+    if (exited) return;
+    if (dataCbs.length === 0) pending.push(chunk);
+    else dataCbs.forEach((cb) => cb(chunk));
+  };
+
+  child.stdin.on("error", () => {});
+  // The port, from the first listening line; null when the server went first.
+  let portSettle;
+  const port = new Promise((r) => (portSettle = r));
+  const out = lineSplitter(RUN_LINE_CAP, (text) => {
+    const p = parseListening(text);
+    if (p !== null) portSettle(p);
+  });
+  child.stdout.on("data", (b) => out.push(b));
+  child.stdout.on("end", () => {
+    out.end();
+    portSettle(null);
+  });
+  let errLines = 0;
+  const err = lineSplitter(STDERR_LINE_CAP, (text) => {
+    errLines++;
+    if (errLines <= STDERR_MAX_LINES) emit(JSON.stringify({ type: "gitwand/stderr", line: text }) + "\n");
+    else if (errLines === STDERR_MAX_LINES + 1) emit('{"type":"gitwand/stderr-cut"}\n');
+  });
+  child.stderr.on("data", (b) => err.push(b));
+  child.stderr.on("end", () => err.end());
+  const exit = (code) => {
+    if (exited) return;
+    portSettle(null);
+    // After the driver's last lines (written in the same turn of the loop).
+    setImmediate(() => {
+      if (exited) return;
+      exited = true;
+      exitCbs.forEach((cb) => cb({ exitCode: killed ? null : code }));
+    });
+  };
+  child.on("error", (e) => {
+    emit(JSON.stringify({ type: "gitwand/stderr", line: String(e.message) }) + "\n");
+    exit(null);
+  });
+  child.on("close", (code) => exit(code));
+
+  const hangUp = () => {
+    if (killed || exited) return;
+    killed = true;
+    if (child.pid) hangUpTree(child.pid);
+  };
+
+  /** The driver is done: its cards go, the stream closes and the server stops (its one exit follows). */
+  const end = () => {
+    closed = true;
+    hub?.sessionExited(id);
+    stream?.abort();
+    // After a Stop, `kill` hangs up once its interrupt is out.
+    if (!stopped) hangUp();
+  };
+  /** An error line, then the end. After a Stop from GitWand there is nothing to report. */
+  const fail = (code, text) => {
+    if (!stopped) emit(errorLine(code, text));
+    end();
+  };
+
+  const interrupt = (c) => {
+    if (!c || !session) return Promise.resolve();
+    return loopbackRequest(c, "POST", `/api/session/${session}/interrupt`).catch(() => {});
+  };
+
+  async function sendPrompt(text) {
+    dropping = false;
+    limit = new StepLimit(maxTurns);
+    if (!client || !session) {
+      busy = false;
+      return;
+    }
+    emit(userEchoLine(text));
+    let refusal;
+    try {
+      const r = await loopbackRequest(client, "POST", `/api/session/${session}/prompt`, { text });
+      if (r.status >= 200 && r.status <= 299) return;
+      refusal = serverMessage(r.text) ?? `OpenCode refused the instruction (HTTP ${r.status}).`;
+    } catch (e) {
+      refusal = e.message;
+    }
+    emit(errorLine("prompt", refusal));
+    busy = false;
+  }
+
+  /** Creates the session with the level's rules, or checks the one to continue: `{ ok }` or `{ code, text }`. */
+  async function openSession() {
+    const ok2xx = (s) => s >= 200 && s <= 299;
+    if (resume) {
+      const path = `/api/session/${resume}`;
+      let got;
+      try {
+        got = await loopbackRequest(client, "GET", path);
+      } catch (e) {
+        return { code: "serverStart", text: e.message };
+      }
+      if (got.status === 404) return { code: "sessionGone", text: SESSION_GONE };
+      if (!ok2xx(got.status)) return { code: "serverStart", text: serverMessage(got.text) ?? `OpenCode could not open the session (HTTP ${got.status}).` };
+      // The session keeps the rules of its creation: set this run's level, or the run does not continue.
+      let patched;
+      try {
+        patched = await loopbackRequest(client, "PATCH", path, updateSessionBody(level));
+      } catch {
+        return { code: "serverStart", text: RULES_NOT_SET };
+      }
+      if (ok2xx(patched.status)) return { ok: resume };
+      if (patched.status === 404) return { code: "sessionGone", text: SESSION_GONE };
+      return { code: "serverStart", text: RULES_NOT_SET };
+    }
+    let r;
+    try {
+      r = await loopbackRequest(client, "POST", "/api/session", createSessionBody(cwd, opencodeTitle(prompt), level));
+    } catch (e) {
+      return { code: "serverStart", text: e.message };
+    }
+    if (!ok2xx(r.status)) return { code: "serverStart", text: serverMessage(r.text) ?? `OpenCode could not create the session (HTTP ${r.status}).` };
+    let v = null;
+    try {
+      v = devParseJson(r.text);
+    } catch {
+      /* not JSON */
+    }
+    const d = isPlain(v) && hasOwn(v, "data") ? v.data : undefined;
+    const sid = isPlain(d) && hasOwn(d, "id") ? d.id : isPlain(v) ? v.id : undefined;
+    if (typeof sid === "string" && /^ses_[A-Za-z0-9]{1,64}$/.test(sid)) return { ok: sid };
+    return { code: "serverStart", text: "OpenCode answered without a valid session id." };
+  }
+
+  /** `/api/event` until the server goes: one reconnect after 500 ms, then the run ends. */
+  async function streamEvents(opened) {
+    let open = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await sleep(RECONNECT_DELAY_MS);
+      if (closed) break;
+      stream = loopbackSse(client, "/api/event", {
+        onOpen: () => {
+          if (!open) {
+            open = true;
+            opened(true);
+          }
+        },
+        onData: (data) => {
+          if (closed) return false;
+          if (session === null) {
+            if (early.length < EARLY_EVENTS_CAP) early.push(data);
+          } else handleEvent(data);
+          return true;
+        },
+      });
+      await stream.done;
+    }
+    eventsEnded = true;
+    if (!open) return opened(false);
+    // Still starting: the driver ends the run with its own error line.
+    if (session === null) return;
+    end();
+  }
+
+  function handleEvent(data) {
+    if (session === null) return;
+    const e = classifyEvent(data, session);
+    switch (e.kind) {
+      case "deliver":
+        if (dropping) {
+          if (e.end) {
+            dropping = false;
+            busy = false;
+          }
+          return;
+        }
+        emit(e.line);
+        if (e.end) busy = false;
+        return;
+      case "stepStarted": {
+        if (dropping) return;
+        const marker = limit.stepStarted();
+        if (marker !== null) {
+          dropping = true;
+          emit(marker + "\n");
+          void interrupt(client);
+        }
+        return;
+      }
+      case "ask":
+        void answerAsk(e).catch(() => {});
+        return;
+      case "replied":
+        return replied(e.requestId);
+      default:
+    }
+  }
+
+  /** A permission request of the run's session: the card, then OpenCode's reply. Only a click allows (`once`). */
+  async function answerAsk(ask) {
+    const quiet = () => closed || dropping;
+    if (!isPermissionId(ask.id)) {
+      // Never put in a path, so never answered: the run says why it waits.
+      unmatched.delete(ask.id);
+      if (!quiet()) emit(deniedLine(ask, BAD_REQUEST_ID));
+      return;
+    }
+    if (!client || !session) return;
+    if (unmatched.delete(ask.id)) return; // already answered by another client of OpenCode
+    let decision = null;
+    let reason;
+    if (!quiet() && hub) {
+      const h = hub.hold(id, ask.action, { resources: ask.resources, metadata: ask.metadata }, opencodePermissionSummary(ask, cwd), Date.now(), "verdict");
+      if (h) {
+        held.set(ask.id, h.requestId);
+        if (closed) hub.sessionExited(id);
+        const outcome = await h.outcome;
+        if (!held.delete(ask.id)) return; // answered by another client of OpenCode
+        answered.add(ask.id);
+        if (outcome.kind === "verdict") {
+          decision = outcome.decision;
+          reason = outcome.reason;
+        }
+      }
+    }
+    answered.add(ask.id);
+    const body = replyBody(decision, reason);
+    await loopbackRequest(client, "POST", `/api/session/${session}/permission/${ask.id}/reply`, body).catch(() => {});
+    if (body.decision === "reject" && !quiet()) emit(deniedLine(ask, body.message ?? NOBODY_ANSWERED));
+  }
+
+  /** `permission.replied`: ours is dropped; one GitWand still holds was answered elsewhere, and its card goes. */
+  function replied(requestId) {
+    if (answered.delete(requestId)) return;
+    const hubId = held.get(requestId);
+    held.delete(requestId);
+    if (hubId === undefined && isPermissionId(requestId) && unmatched.size < UNMATCHED_CAP) unmatched.add(requestId);
+    if (hub && hubId !== undefined) hub.resolvedElsewhere(hubId);
+  }
+
+  async function drive() {
+    let timer;
+    const p = await Promise.race([port, new Promise((r) => (timer = setTimeout(() => r("timeout"), listenTimeoutMs)))]);
+    clearTimeout(timer);
+    if (p === "timeout") return fail("serverStart", `OpenCode's server did not start within ${Math.ceil(listenTimeoutMs / 1000)} s.`);
+    if (p === null) return fail("serverStart", "OpenCode's server stopped before it was ready.");
+    const auth = basicAuth(password);
+    client = { port: p, auth, requestTimeoutMs, sseIdleMs };
+    stopClient = { port: p, auth, requestTimeoutMs: STOP_INTERRUPT_TIMEOUT_MS, sseIdleMs };
+    if (closed) return end();
+    // Subscribed before anything else, so nothing of the session is missed.
+    const opened = await new Promise((r) => void streamEvents(r).catch(() => r(false)));
+    if (!opened) return fail("serverStart", "GitWand could not follow OpenCode's events.");
+    const s = await openSession();
+    if (s.code) return fail(s.code, s.text);
+    if (eventsEnded) return fail("serverStart", EVENTS_LOST);
+    emit(sessionLine(s.ok));
+    session = s.ok;
+    for (const data of early.splice(0)) handleEvent(data);
+    await sendPrompt(prompt);
+  }
+
+  emit(agentLoginLine("unknown"));
+  void drive().catch(() => {
+    if (!stopped && !closed) emit(errorLine("serverStart", DRIVER_FAILED));
+    end();
+  });
+
+  return {
+    run: true,
+    serve: true,
+    pid: child.pid,
+    onData(cb) {
+      dataCbs.push(cb);
+      if (dataCbs.length === 1) for (const c of pending.splice(0)) cb(c);
+    },
+    onExit: (cb) => exitCbs.push(cb),
+    /** Stop: the interrupt (1 s, best effort), the cards released, then the group hung up. */
+    async kill() {
+      if (exited || killed || stopped) return;
+      stopped = true;
+      closed = true;
+      hub?.sessionExited(id);
+      await interrupt(stopClient);
+      stream?.abort();
+      hangUp();
+    },
+    /** A follow-up: waits up to 3 s for the turn to end, then sends the next prompt. */
+    async send(text) {
+      const deadline = Date.now() + followUpWaitMs;
+      for (;;) {
+        if (closed) throw new Error("The run has ended.");
+        if (!busy) break;
+        if (Date.now() >= deadline) throw new Error("The run is still working on its turn.");
+        await sleep(10);
+      }
+      busy = true;
+      await sendPrompt(text);
     },
   };
 }

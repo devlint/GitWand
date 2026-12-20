@@ -675,7 +675,7 @@ function pathComponents(p) {
 }
 
 /** `path` relative to `cwd` as `Path::strip_prefix` gives it, else `path` itself. */
-function displayPath(path, cwd) {
+export function displayPath(path, cwd) {
   if (cwd) {
     const pc = pathComponents(path);
     const bc = pathComponents(cwd);
@@ -694,12 +694,12 @@ function lineCount(s) {
   return s.endsWith("\n") ? n - 1 : n;
 }
 
-function plainSummary(text, detail) {
+export function plainSummary(text, detail) {
   const [t, truncated] = capChars(text, TEXT_CAP);
   return { text: t, detail, truncated, lineCount: null };
 }
 
-function jsonSummary(text, detail) {
+export function jsonSummary(text, detail) {
   const [t, t1] = capChars(text, JSON_CAP);
   let d = null;
   let t2 = false;
@@ -757,11 +757,11 @@ export function devSummarize(toolName, input, cwd) {
 }
 
 /** Rust's `str::trim` (Unicode White_Space): not JS's, which also trims U+FEFF and keeps U+0085. */
-const RUST_WS = "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
-const RUST_TRIM = new RegExp(`^[${RUST_WS}]+|[${RUST_WS}]+$`, "g");
+export const RUST_WS = "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+export const RUST_TRIM = new RegExp(`^[${RUST_WS}]+|[${RUST_WS}]+$`, "g");
 
 /** The deny message sent to an agent: trimmed and capped, or the default (`deny_message`). */
-function devDenyMessage(reason) {
+export function devDenyMessage(reason) {
   const trimmed = String(reason ?? "").replace(RUST_TRIM, "");
   return trimmed === "" ? DEFAULT_DENY : capChars(trimmed, REASON_CAP)[0];
 }

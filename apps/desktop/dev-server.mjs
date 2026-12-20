@@ -21,7 +21,7 @@ import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
-import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
+import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -2578,6 +2578,61 @@ function devVibeLogin() {
     /* absent or unreadable */
   }
   return vibeAuthKind(file, process.env.VIBE_AUTH_MECHANISM ?? null);
+}
+
+const OPENCODE_INSTALL_SENTENCE = "Binaire `opencode` introuvable. Installez-le avec `npm install -g opencode-ai` ou via `curl -fsSL https://opencode.ai/install | bash`.";
+
+/**
+ * The `opencode` a run starts, as Rust's `resolve_opencode_binary`: the
+ * server's PATH first (so a stand-in wins in tests), then the usual install
+ * places in Rust's order, else null. Not `resolveBin`, whose Homebrew paths
+ * come before PATH.
+ */
+function devOpencodeBin() {
+  const sepChar = process.platform === "win32" ? ";" : ":";
+  const names = process.platform === "win32" ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode"];
+  const isFile = (p) => {
+    try {
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+  for (const dir of (process.env.PATH ?? "").split(sepChar)) {
+    if (!dir) continue;
+    for (const name of names) if (isFile(join(dir, name))) return join(dir, name);
+  }
+  const home = homedir();
+  const candidates = [
+    join(home, ".opencode", "bin", "opencode"),
+    join(home, ".local", "bin", "opencode"),
+    join(home, ".npm-global", "bin", "opencode"),
+    join(home, "AppData", "Roaming", "npm", "opencode.cmd"),
+    join(home, "AppData", "Roaming", "npm", "opencode"),
+    "/opt/homebrew/bin/opencode",
+    "/usr/local/bin/opencode",
+    "/usr/bin/opencode",
+  ];
+  return candidates.find(isFile) ?? null;
+}
+
+/**
+ * As Rust's `opencode_floor`: OpenCode 2 or later (`opencode --version`, 10 s)
+ * whose `serve --help` lists the loopback flags. `checked: false` when the
+ * version or the help could not be read.
+ */
+async function devOpencodeFloor() {
+  const bin = devOpencodeBin();
+  if (!bin) return { installed: false, supported: false, checked: true, bin };
+  const v = await spawnCapture(bin, ["--version"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
+  if (v.error?.code === "ENOENT") return { installed: false, supported: false, checked: true, bin };
+  const major = v.error ? null : parseOpencodeMajor(v.stdout);
+  if (major === null) return { installed: true, supported: false, checked: false, bin };
+  if (major < 2) return { installed: true, supported: false, checked: true, bin };
+  const h = await spawnCapture(bin, ["serve", "--help"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
+  if (h.error) return { installed: true, supported: false, checked: false, bin };
+  const help = h.stdout + h.stderr;
+  return { installed: true, supported: OPENCODE_SERVE_FLAGS.every((f) => helpHasFlag(help, f)), checked: true, bin };
 }
 
 /** The private directory a Vibe run keeps its per-turn export directories in (0700, random name). */
@@ -13181,7 +13236,7 @@ async function handleRequest(req, res) {
     }
 
     // ── v4 background runs (mirror of commands/agent_runs.rs) ──────────────────
-    // GET /api/run-agent-info?agent=claude|codex|vibe → { installed, supported, login, platformRefused }.
+    // GET /api/run-agent-info?agent=claude|codex|vibe|opencode → { installed, supported, login, platformRefused }.
     if (url.pathname === "/api/run-agent-info" && req.method === "GET") {
       if (rejectCrossOrigin(req, res)) return;
       let agent;
@@ -13202,6 +13257,11 @@ async function handleRequest(req, res) {
         const login = floor.installed ? devVibeLogin() : "unknown";
         return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
       }
+      if (agent === "opencode") {
+        // OpenCode does not say how it is logged in: no process is spawned for it.
+        const floor = await devOpencodeFloor();
+        return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login: "unknown", platformRefused: false });
+      }
       const floor = await devClaudeFloor();
       const login = floor.installed ? await devClaudeLogin() : "unknown";
       return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
@@ -13211,7 +13271,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/run-start" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt, agent, vibeBin;
+      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13236,6 +13296,15 @@ async function handleRequest(req, res) {
           if (floor.checked === false) throw new Error("GitWand could not check this Vibe (`vibe --help` failed).");
           if (!floor.supported) throw new Error("Update Vibe to run it in the background (`vibe update`).");
           vibeBin = floor.bin;
+        } else if (agent === "opencode") {
+          const floor = await devOpencodeFloor();
+          if (!floor.installed) throw new Error(OPENCODE_INSTALL_SENTENCE);
+          if (floor.checked === false) throw new Error("GitWand could not check this OpenCode (`opencode --version` failed).");
+          if (!floor.supported) throw new Error("Update OpenCode to run it in the background (`opencode upgrade`).");
+          // A repository's plugins run code even with the project config off.
+          const why = opencodePluginRefusal(cwd);
+          if (why) throw new Error(why);
+          opencodeBin = floor.bin;
         } else {
           const floor = await devClaudeFloor();
           if (!floor.installed) throw new Error("Binaire `claude` introuvable. Installez-le avec `npm install -g @anthropic-ai/claude-code`.");
@@ -13249,7 +13318,22 @@ async function handleRequest(req, res) {
       let proc;
       let vibeRunDir = null;
       try {
-        if (agent === "vibe") {
+        if (agent === "opencode") {
+          // The dev OpenCode terminal's environment without the Claude keys
+          // (`claudeSpawnEnv`); `spawnServeRun` removes OPENCODE_SERVER_PASSWORD,
+          // sets the run's OPENCODE_PASSWORD and turns the project config off.
+          proc = spawnServeRun({
+            id,
+            program: opencodeBin,
+            cwd,
+            env: { ...claudeSpawnEnv },
+            prompt,
+            level,
+            maxTurns: limits.maxTurns,
+            resume: body.resume || null,
+            hub: permissionHub,
+          });
+        } else if (agent === "vibe") {
           // One private directory per run, one subdirectory per turn (Vibe's `--output-dir`).
           vibeRunDir = devVibeRunDir();
           const uuid = body.resume || randomUUID();
@@ -13302,7 +13386,7 @@ async function handleRequest(req, res) {
       devPtyTrack(id, proc, { cwd: runCwd, kind: `run:${agent}`, cols: 0, rows: 0 }, null, null);
       return jsonResponse(req, res, { id });
     }
-    // POST /api/run-send { id, text }: a follow-up. Claude: one stream-json user message; Codex: the next turn.
+    // POST /api/run-send { id, text }: a follow-up. Claude: one stream-json user message; Codex and Vibe: the next turn; OpenCode: a prompt to its server.
     if (url.pathname === "/api/run-send" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const { id, text } = await readBody(req);
@@ -13316,7 +13400,9 @@ async function handleRequest(req, res) {
       if (!entry) return jsonResponse(req, res, { error: "session not found" }, 404);
       if (!entry.proc.run) return jsonResponse(req, res, { error: "not a run" }, 409);
       try {
-        if (entry.proc.turns) await entry.proc.sendTurn(clean);
+        // OpenCode first: its server's stdin must never receive a line.
+        if (entry.proc.serve) await entry.proc.send(clean);
+        else if (entry.proc.turns) await entry.proc.sendTurn(clean);
         else entry.proc.send(userMessageLine(clean));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 409);
