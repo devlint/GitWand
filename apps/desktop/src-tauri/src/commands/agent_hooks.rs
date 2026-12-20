@@ -388,7 +388,10 @@ fn permission_request(mut stream: TcpStream, ctx: &Ctx, req: Request, guard: Con
     drop(guard);
     match wait_held(&stream, &rx) {
         HeldEnd::Answer(Outcome::Decision(json)) => respond_json(&mut stream, &json),
-        HeldEnd::Answer(Outcome::NoDecision) => respond(&mut stream, "204 No Content"),
+        // A hook request is held in the hook format: a verdict is not for it.
+        HeldEnd::Answer(Outcome::NoDecision | Outcome::Verdict(_)) => {
+            respond(&mut stream, "204 No Content")
+        }
         HeldEnd::ClientGone => hub.client_gone(&request_id),
         // Closed by `client_gone`: nothing to write.
         HeldEnd::Released => {}

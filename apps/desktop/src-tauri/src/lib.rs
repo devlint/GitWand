@@ -351,6 +351,39 @@ pub fn agent_permissions_parity(
             };
             Ok(serde_json::Value::String(ap::decision_json(&d)))
         }
+        // Hold a request in the verdict format, answer it, and report what the
+        // holder receives: `{ kind: "verdict", decision, reason }`.
+        "verdict-answer" => {
+            let d = match s("decision").as_deref() {
+                Some("allow") => ap::Decision::Allow,
+                Some("deny") => ap::Decision::Deny(s("reason").unwrap_or_default()),
+                other => return Err(format!("unknown decision: {other:?}")),
+            };
+            let hub = ap::PermissionHub::new(|_| {});
+            hub.attach();
+            let summary = ap::summarize("bash", &serde_json::json!({}), None);
+            let (id, rx) = hub
+                .hold_verdict(
+                    1,
+                    "bash",
+                    serde_json::json!({}),
+                    summary,
+                    std::time::Instant::now(),
+                )
+                .ok_or("not held")?;
+            if !hub.answer(&id, d) {
+                return Err("not pending".into());
+            }
+            match rx.try_recv() {
+                Ok(ap::Outcome::Verdict(ap::Decision::Allow)) => {
+                    Ok(serde_json::json!({ "kind": "verdict", "decision": "allow", "reason": "" }))
+                }
+                Ok(ap::Outcome::Verdict(ap::Decision::Deny(reason))) => Ok(
+                    serde_json::json!({ "kind": "verdict", "decision": "deny", "reason": reason }),
+                ),
+                other => Err(format!("unexpected outcome: {other:?}")),
+            }
+        }
         "foreign" => {
             let cfg = s("configDir").map(std::path::PathBuf::from);
             let cwd = s("cwd").map(std::path::PathBuf::from);

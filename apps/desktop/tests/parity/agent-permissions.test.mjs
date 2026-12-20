@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createDevPermissionHub,
   devCanonical,
   devDecisionJson,
   devGitwandHooks,
@@ -109,6 +110,42 @@ describe("decision JSON parity", () => {
       expect(devDecisionJson(decision, reason ?? undefined)).toBe(probe({ action: "decision", decision, reason }));
     });
   }
+});
+
+describe("verdict answer parity", () => {
+  const cases = [
+    ["allow", null],
+    ["deny", "no"],
+    ["deny", null],
+    ["deny", ""],
+    ["deny", "  not now \n"],
+    ["deny", "\u0085x\uFEFF"],
+    ["deny", "😀".repeat(600)],
+  ];
+  for (const [decision, reason] of cases) {
+    it(`${decision} ${String(reason).slice(0, 30)}`, async () => {
+      const hub = createDevPermissionHub(() => {});
+      hub.attach();
+      const held = hub.hold(1, "bash", {}, { text: "x", detail: null, truncated: false, lineCount: null }, 0, "verdict");
+      expect(hub.answer(held.requestId, decision, reason ?? undefined)).toBe(true);
+      expect(await held.outcome).toEqual(probe({ action: "verdict-answer", decision, reason }));
+    });
+  }
+});
+
+describe("resolvedElsewhere", () => {
+  it("releases a held request as terminal with nothing to write", async () => {
+    const events = [];
+    const hub = createDevPermissionHub((e) => events.push(e));
+    hub.attach();
+    const held = hub.hold(1, "bash", {}, { text: "x", detail: null, truncated: false, lineCount: null }, 0, "verdict");
+    hub.resolvedElsewhere(held.requestId);
+    expect(await held.outcome).toEqual({ kind: "none" });
+    expect(events.at(-1)).toEqual({ kind: "resolved", requestId: held.requestId, by: "terminal" });
+    expect(hub.pending()).toEqual([]);
+    hub.resolvedElsewhere(held.requestId);
+    expect(events.filter((e) => e.kind === "resolved")).toHaveLength(1);
+  });
 });
 
 describe("hooks object parity", () => {

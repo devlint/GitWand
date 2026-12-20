@@ -760,13 +760,18 @@ export function devSummarize(toolName, input, cwd) {
 const RUST_WS = "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 const RUST_TRIM = new RegExp(`^[${RUST_WS}]+|[${RUST_WS}]+$`, "g");
 
+/** The deny message sent to an agent: trimmed and capped, or the default (`deny_message`). */
+function devDenyMessage(reason) {
+  const trimmed = String(reason ?? "").replace(RUST_TRIM, "");
+  return trimmed === "" ? DEFAULT_DENY : capChars(trimmed, REASON_CAP)[0];
+}
+
 /** The JSON a held hook prints to Claude. `decision`: "allow" | "deny". */
 export function devDecisionJson(decision, reason) {
   let d;
   if (decision === "allow") d = { behavior: "allow" };
   else if (decision === "deny") {
-    const trimmed = String(reason ?? "").replace(RUST_TRIM, "");
-    d = { behavior: "deny", message: trimmed === "" ? DEFAULT_DENY : capChars(trimmed, REASON_CAP)[0] };
+    d = { behavior: "deny", message: devDenyMessage(reason) };
   } else throw new Error(`unknown decision: ${decision}`);
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: d } });
 }
@@ -870,6 +875,8 @@ export const MAX_HELD = 16;
  * (write nothing).
  */
 export function createDevPermissionHub(sink) {
+  // `format` "verdict" (OpenCode runs): `answer` settles `{ kind: "verdict", decision, reason }`
+  // instead of the hook's JSON; `reason` is the deny message as `devDecisionJson` words it.
   let held = []; // oldest first
   let attached = false;
   let detachedSince = null;
@@ -907,7 +914,7 @@ export function createDevPermissionHub(sink) {
       if (detachedSince === null) detachedSince = now;
     },
     isAttached: () => attached,
-    hold(sessionId, toolName, toolInput, summary, now) {
+    hold(sessionId, toolName, toolInput, summary, now, format = "hook") {
       const input = devCanonical(toolInput);
       if (!attached || held.length >= MAX_HELD) return null;
       const info = {
@@ -920,7 +927,7 @@ export function createDevPermissionHub(sink) {
       let settle;
       const outcome = new Promise((r) => (settle = r));
       queue.push({ kind: "added", request: { ...info } });
-      held.push({ info, input, heldAt: now, settle });
+      held.push({ info, input, heldAt: now, settle, format });
       flush();
       return { requestId: info.requestId, outcome };
     },
@@ -931,9 +938,19 @@ export function createDevPermissionHub(sink) {
       if (i === -1) return false;
       const [h] = held.splice(i, 1);
       queueRelease(h, "gitwand");
-      h.settle({ kind: "decision", json });
+      h.settle(
+        h.format === "verdict"
+          ? { kind: "verdict", decision, reason: decision === "allow" ? "" : devDenyMessage(reason) }
+          : { kind: "decision", json },
+      );
       flush();
       return true;
+    },
+    /** A request resolved outside GitWand (another client of the agent): released as "terminal", nothing to write. */
+    resolvedElsewhere(requestId) {
+      const i = held.findIndex((h) => h.info.requestId === requestId);
+      if (i === -1) return;
+      releaseAll(held.splice(i, 1), "terminal", { kind: "none" });
     },
     /** `agent_permission_answer`: "answered" | "notPending"; throws on a decision neither allow nor deny. */
     answerCommand(requestId, decision, reason) {

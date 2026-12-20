@@ -32,6 +32,7 @@ pub(crate) struct PermissionSummary {
     pub line_count: Option<u32>,
 }
 
+#[derive(Debug, Clone)]
 pub(crate) enum Decision {
     Allow,
     Deny(String),
@@ -155,18 +156,20 @@ pub(crate) fn summarize(tool_name: &str, input: &Value, cwd: Option<&Path>) -> P
     json_summary(canonical(input), None)
 }
 
+/// The deny message sent to an agent: trimmed and capped, or the default.
+fn deny_message(reason: &str) -> String {
+    let trimmed = reason.trim();
+    if trimmed.is_empty() {
+        DEFAULT_DENY.to_string()
+    } else {
+        cap(trimmed, REASON_CAP).0
+    }
+}
+
 pub(crate) fn decision_json(d: &Decision) -> String {
     let decision = match d {
         Decision::Allow => json!({ "behavior": "allow" }),
-        Decision::Deny(reason) => {
-            let trimmed = reason.trim();
-            let message = if trimmed.is_empty() {
-                DEFAULT_DENY.to_string()
-            } else {
-                cap(trimmed, REASON_CAP).0
-            };
-            json!({ "behavior": "deny", "message": message })
-        }
+        Decision::Deny(reason) => json!({ "behavior": "deny", "message": deny_message(reason) }),
     };
     json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision } })
         .to_string()
@@ -322,9 +325,20 @@ pub(crate) enum Outcome {
     Decision(String),
     /// Nothing to write (HTTP 204): the terminal, a timeout, etc. took over.
     NoDecision,
+    /// The answer of an agent GitWand answers itself (OpenCode). A deny carries
+    /// the message as `decision_json` words it (trimmed, capped, never empty).
+    Verdict(Decision),
+}
+
+/// How a held request's answer is delivered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AnswerFormat {
+    ClaudeHook,
+    Verdict,
 }
 
 struct Held {
+    format: AnswerFormat,
     info: PermissionRequestInfo,
     /// `canonical(tool_input)`, compared with the later `PostToolUse` or
     /// `PostToolUseFailure`.
@@ -478,6 +492,44 @@ impl PermissionHub {
         summary: PermissionSummary,
         now: Instant,
     ) -> Option<(String, mpsc::Receiver<Outcome>)> {
+        self.hold_as(
+            AnswerFormat::ClaudeHook,
+            session_id,
+            tool_name,
+            tool_input,
+            summary,
+            now,
+        )
+    }
+
+    /// As `hold`, but `answer` sends `Outcome::Verdict` (OpenCode runs).
+    pub(crate) fn hold_verdict(
+        &self,
+        session_id: u64,
+        tool_name: &str,
+        tool_input: Value,
+        summary: PermissionSummary,
+        now: Instant,
+    ) -> Option<(String, mpsc::Receiver<Outcome>)> {
+        self.hold_as(
+            AnswerFormat::Verdict,
+            session_id,
+            tool_name,
+            tool_input,
+            summary,
+            now,
+        )
+    }
+
+    fn hold_as(
+        &self,
+        format: AnswerFormat,
+        session_id: u64,
+        tool_name: &str,
+        tool_input: Value,
+        summary: PermissionSummary,
+        now: Instant,
+    ) -> Option<(String, mpsc::Receiver<Outcome>)> {
         let input = canonical(&tool_input);
         let (tx, rx) = mpsc::channel();
         let id = {
@@ -500,6 +552,7 @@ impl PermissionHub {
                 request: info.clone(),
             });
             st.held.push(Held {
+                format,
                 info,
                 input,
                 held_at: now,
@@ -522,9 +575,33 @@ impl PermissionHub {
             Self::queue_release(&mut st, &h, ResolvedBy::Gitwand);
             h
         };
-        let _ = held.tx.send(Outcome::Decision(decision_json(&d)));
+        let outcome = match held.format {
+            AnswerFormat::ClaudeHook => Outcome::Decision(decision_json(&d)),
+            AnswerFormat::Verdict => Outcome::Verdict(match d {
+                Decision::Allow => Decision::Allow,
+                Decision::Deny(reason) => Decision::Deny(deny_message(&reason)),
+            }),
+        };
+        let _ = held.tx.send(outcome);
         self.flush();
         true
+    }
+
+    /// A request resolved outside GitWand (another client of the agent):
+    /// released as `Terminal`, with nothing to write.
+    #[allow(dead_code)] // first caller: the OpenCode driver
+    pub(crate) fn resolved_elsewhere(&self, request_id: &str) {
+        let held = {
+            let mut st = self.lock();
+            let Some(i) = st.held.iter().position(|h| h.info.request_id == request_id) else {
+                return;
+            };
+            let h = st.held.remove(i);
+            Self::queue_release(&mut st, &h, ResolvedBy::Terminal);
+            h
+        };
+        Self::send_no_decision(vec![held]);
+        self.flush();
     }
 
     /// A hook event of a session: the terminal answered, or moved on. A tool
@@ -648,6 +725,12 @@ impl PermissionHub {
 }
 
 pub(crate) static HUB: OnceLock<PermissionHub> = OnceLock::new();
+
+/// The installed hub, for the run drivers that hold requests themselves.
+#[allow(dead_code)] // first caller: the OpenCode driver
+pub(crate) fn global_hub() -> Option<&'static PermissionHub> {
+    HUB.get()
+}
 
 pub(crate) fn install_hub(hub: PermissionHub) {
     let _ = HUB.set(hub);
@@ -1101,6 +1184,72 @@ mod tests {
         }
         assert_eq!(resolved(&events), vec![(id, ResolvedBy::Gitwand)]);
         assert!(h.pending().is_empty());
+    }
+
+    fn hold_v(h: &PermissionHub, sid: u64, t: Instant) -> (String, mpsc::Receiver<Outcome>) {
+        h.hold_verdict(sid, "bash", json!({}), summ(), t)
+            .expect("held")
+    }
+
+    #[test]
+    fn verdict_hold_answers_a_decision() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold_v(&h, 1, Instant::now());
+        assert!(h.answer(&id, Decision::Allow));
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            Outcome::Verdict(Decision::Allow)
+        ));
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Gitwand)]);
+        let (id, rx) = hold_v(&h, 1, Instant::now());
+        assert!(h.answer(&id, Decision::Deny("no".into())));
+        match rx.try_recv().unwrap() {
+            Outcome::Verdict(Decision::Deny(r)) => assert_eq!(r, "no"),
+            other => panic!("expected a deny verdict, got {other:?}"),
+        }
+        let (id, rx) = hold_v(&h, 1, Instant::now());
+        assert!(h.answer(&id, Decision::Deny("  ".into())));
+        match rx.try_recv().unwrap() {
+            Outcome::Verdict(Decision::Deny(r)) => assert_eq!(r, DEFAULT_DENY),
+            other => panic!("expected a deny verdict, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn verdict_hold_times_out_to_no_decision() {
+        let (h, events) = hub();
+        h.attach();
+        let t = Instant::now();
+        let (id, rx) = hold_v(&h, 1, t);
+        h.tick(t + HOLD);
+        assert!(matches!(rx.try_recv().unwrap(), Outcome::NoDecision));
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Timeout)]);
+    }
+
+    #[test]
+    fn verdict_hold_released_when_the_session_exits() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold_v(&h, 4, Instant::now());
+        h.session_exited(4);
+        assert!(matches!(rx.try_recv().unwrap(), Outcome::NoDecision));
+        assert_eq!(resolved(&events), vec![(id, ResolvedBy::Exited)]);
+    }
+
+    #[test]
+    fn resolved_elsewhere_queues_terminal_and_releases() {
+        let (h, events) = hub();
+        h.attach();
+        let (id, rx) = hold_v(&h, 1, Instant::now());
+        h.resolved_elsewhere(&id);
+        assert!(matches!(rx.try_recv().unwrap(), Outcome::NoDecision));
+        assert_eq!(resolved(&events), vec![(id.clone(), ResolvedBy::Terminal)]);
+        assert!(h.pending().is_empty());
+        // Unknown or already resolved: nothing happens.
+        h.resolved_elsewhere(&id);
+        h.resolved_elsewhere("nope");
+        assert_eq!(resolved(&events).len(), 1);
     }
 
     #[test]
