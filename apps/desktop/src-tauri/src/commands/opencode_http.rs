@@ -23,6 +23,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// A stream is idle between events; OpenCode sends heartbeats well inside this.
 const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Timeouts bound each connect, write and read, not the whole exchange: a
+/// server that trickles one byte per read can keep a call alive. The caller
+/// (the run driver) owns the overall deadline by stopping the run.
 pub(crate) struct Loopback {
     port: u16,
     auth: String,
@@ -56,13 +59,22 @@ impl Loopback {
     }
 
     /// Shorter timeouts, for tests and for callers that want a tighter bound.
+    /// A zero duration is raised to 1 ms (std refuses zero timeouts).
     pub(crate) fn with_timeouts(mut self, timeout: Duration, sse_idle: Duration) -> Self {
-        self.timeout = timeout;
-        self.sse_idle = sse_idle;
+        let floor = Duration::from_millis(1);
+        self.timeout = timeout.max(floor);
+        self.sse_idle = sse_idle.max(floor);
         self
     }
 
-    fn connect(&self, read_timeout: Duration) -> Result<TcpStream, String> {
+    fn connect(
+        &self,
+        method: &str,
+        path: &str,
+        read_timeout: Duration,
+    ) -> Result<TcpStream, String> {
+        check_method(method)?;
+        check_path(path)?;
         let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.port);
         let stream = TcpStream::connect_timeout(&addr, self.timeout)
             .map_err(|e| format!("cannot reach the local OpenCode server: {e}"))?;
@@ -81,8 +93,6 @@ impl Loopback {
         body: Option<&Value>,
         accept: &str,
     ) -> Result<(), String> {
-        check_method(method)?;
-        check_path(path)?;
         let payload = match body {
             Some(v) => Some(serde_json::to_vec(v).map_err(|e| format!("bad request body: {e}"))?),
             None => None,
@@ -116,10 +126,13 @@ impl Loopback {
         path: &str,
         body: Option<&Value>,
     ) -> Result<(u16, String), String> {
-        let mut stream = self.connect(self.timeout)?;
+        let mut stream = self.connect(method, path, self.timeout)?;
         self.send(&mut stream, method, path, body, "application/json")?;
         let mut reader = BufReader::new(stream);
         let head = read_head(&mut reader)?;
+        if !head.chunked && head.length.is_some_and(|n| n > BODY_CAP) {
+            return Err("the response is larger than 4 MiB".into());
+        }
         let mut body_reader = body_reader(reader, &head);
         let mut data = Vec::new();
         body_reader
@@ -130,15 +143,20 @@ impl Loopback {
         if data.len() > BODY_CAP {
             return Err("the response is larger than 4 MiB".into());
         }
+        if head.length.is_some_and(|n| data.len() < n) {
+            return Err("the response was cut short".into());
+        }
         Ok((head.status, String::from_utf8_lossy(&data).into_owned()))
     }
 
+    /// A clean EOF is `Ok`; an idle timeout, a broken chunk and a failed read
+    /// are `Err`. For the caller all three mean "the server is gone".
     pub(crate) fn sse(
         &self,
         path: &str,
         on_data: &mut dyn FnMut(&str) -> bool,
     ) -> Result<(), String> {
-        let mut stream = self.connect(self.sse_idle)?;
+        let mut stream = self.connect("GET", path, self.sse_idle)?;
         self.send(&mut stream, "GET", path, None, "text/event-stream")?;
         let mut reader = BufReader::new(stream);
         let head = read_head(&mut reader)?;
@@ -204,12 +222,16 @@ fn check_method(method: &str) -> Result<(), String> {
     }
 }
 
+/// Callers pass only fixed, percent-encoded `/api/` paths (an id goes in a
+/// segment only after its own check). Refused: another prefix, whitespace,
+/// control or non-ASCII bytes, `..` and its encoded form `%2e`.
 fn check_path(path: &str) -> Result<(), String> {
     if !path.starts_with("/api/")
         || path.contains("..")
+        || path.to_ascii_lowercase().contains("%2e")
         || path
             .bytes()
-            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            .any(|b| !b.is_ascii() || b.is_ascii_whitespace() || b.is_ascii_control())
     {
         return Err("refused: not a local API path".into());
     }
@@ -332,6 +354,9 @@ impl<R: BufRead> Read for Chunked<R> {
             }
             let text = String::from_utf8_lossy(&line).into_owned();
             let size = text.trim().split(';').next().unwrap_or("");
+            if !size.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(Error::new(ErrorKind::InvalidData, "bad chunk size"));
+            }
             let size = usize::from_str_radix(size, 16)
                 .map_err(|_| Error::new(ErrorKind::InvalidData, "bad chunk size"))?;
             if size == 0 {
@@ -349,6 +374,12 @@ impl<R: BufRead> Read for Chunked<R> {
         if self.left == 0 {
             let mut crlf = Vec::new();
             read_line_capped(&mut self.r, &mut crlf, 8)?;
+            if crlf != b"\r\n" {
+                return Err(Error::new(
+                    ErrorKind::InvalidData,
+                    "chunk not closed by CRLF",
+                ));
+            }
         }
         Ok(n)
     }
@@ -525,32 +556,133 @@ mod tests {
         assert_eq!(seen, vec!["1", "2"]);
     }
 
+    /// A listener that must never be dialled: returns its port and a check.
+    fn untouched() -> (u16, impl FnOnce() -> bool) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        (
+            port,
+            move || matches!(l.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        )
+    }
+
     #[test]
     fn refuses_a_path_with_crlf_or_dotdot() {
-        let c = lb(1);
+        let (port, untouched_check) = untouched();
+        let c = lb(port);
         for p in [
             "/api/x\r\nHost: evil",
             "/api/../etc",
             "/other",
             "/api/a b",
             "/api/x\n",
+            "/api/%2e%2e/x",
+            "/api/%2E./x",
+            "/api/caf\u{e9}",
         ] {
             assert!(check_path(p).is_err(), "{p:?}");
             assert!(c.request("GET", p, None).is_err(), "{p:?}");
+            assert!(c.sse(p, &mut |_| true).is_err(), "{p:?}");
         }
+        assert!(c.request("GET\r\nX", "/api/x", None).is_err());
+        assert!(untouched_check(), "a refused request must not connect");
         assert!(check_path("/api/session/ses_1?directory=%2Ftmp").is_ok());
         assert!(check_method("GET\r\nX").is_err());
     }
 
     #[test]
+    fn a_truncated_content_length_body_is_an_error() {
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc");
+        });
+        let err = lb(port).request("GET", "/api/x", None).unwrap_err();
+        assert!(err.contains("cut short"), "{err}");
+    }
+
+    #[test]
+    fn a_body_over_the_cap_is_refused_in_both_framings() {
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5242880\r\n\r\nabc");
+        });
+        let err = lb(port).request("GET", "/api/x", None).unwrap_err();
+        assert!(err.contains("4 MiB"), "{err}");
+
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+            let part = vec![b'a'; 256 * 1024];
+            for _ in 0..20 {
+                chunk(s, &part);
+            }
+            let _ = s.write_all(b"0\r\n\r\n");
+        });
+        let err = lb(port)
+            .with_timeouts(Duration::from_secs(5), Duration::from_secs(5))
+            .request("GET", "/api/x", None)
+            .unwrap_err();
+        assert!(err.contains("4 MiB"), "{err}");
+    }
+
+    #[test]
+    fn sse_caps_an_event_made_of_many_small_lines() {
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(SSE_HEAD);
+            let mut ev = Vec::new();
+            for _ in 0..1200 {
+                ev.extend_from_slice(b"data: ");
+                ev.extend(std::iter::repeat_n(b'q', 1000));
+                ev.push(b'\n');
+            }
+            ev.push(b'\n');
+            for part in ev.chunks(64 * 1024) {
+                chunk(s, part);
+            }
+            chunk(s, b"data: after\n\n");
+            let _ = s.write_all(b"0\r\n\r\n");
+        });
+        let mut seen = Vec::new();
+        lb(port)
+            .with_timeouts(Duration::from_secs(5), Duration::from_secs(5))
+            .sse("/api/event", &mut |d| {
+                seen.push(d.to_string());
+                true
+            })
+            .unwrap();
+        assert_eq!(seen, vec!["after"]);
+    }
+
+    #[test]
+    fn a_chunk_needs_its_crlf_and_a_plain_hex_size() {
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+            let _ = s.write_all(b"3\r\nabcXY3\r\ndef\r\n0\r\n\r\n");
+        });
+        assert!(lb(port).request("GET", "/api/x", None).is_err());
+        let (port, _rx) = serve(|s| {
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+            let _ = s.write_all(b"+3\r\nabc\r\n0\r\n\r\n");
+        });
+        assert!(lb(port).request("GET", "/api/x", None).is_err());
+    }
+
+    #[test]
+    fn a_zero_timeout_does_not_panic() {
+        let (port, _rx) = serve(|_| {});
+        let c = Loopback::new(port, PASSWORD).with_timeouts(Duration::ZERO, Duration::ZERO);
+        let _ = c.request("GET", "/api/x", None);
+    }
+
+    #[test]
     fn an_error_never_contains_the_password() {
-        let c = lb(1);
+        let (lport, untouched_check) = untouched();
+        let c = lb(lport);
         let debug = format!("{c:?}");
         assert!(!debug.contains(PASSWORD) && !debug.contains(&basic_auth(PASSWORD)));
         let mut errs = vec![
-            c.request("GET", "/api/x", None).unwrap_err(),
             c.request("GET", "/bad", None).unwrap_err(),
+            lb(1).request("GET", "/api/x", None).unwrap_err(),
         ];
+        assert!(untouched_check());
         let (port, _rx) = serve(|s| {
             let _ = s.write_all(b"garbage\r\n\r\n");
         });
