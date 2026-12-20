@@ -405,4 +405,36 @@ describe("WorkspaceShell — OpenCode runs", () => {
     // answered from GitWand: the run goes on
     expect(tab.status).toBe("working");
   });
+
+  it.each([
+    ["a gitwand/denied line", '"type":"gitwand/denied"'],
+    ["a session.tool.failed line", '"type":"session.tool.failed"'],
+  ])("a request resolved without GitWand's answer leaves blocked when %s is fed", async (_name, marker) => {
+    vi.mocked(runAgentInfo).mockResolvedValue({ installed: true, supported: true, login: "unknown", platformRefused: false });
+    await mountShell();
+    await startFromMenu("opencode", "Run ls.");
+    const tab = runTabs()[0];
+    const lines = agentFixture("opencode", "permission-denied");
+    feedLines(through(lines, '"session.tool.called"'));
+    await settle();
+    await vi.waitFor(() => expect(perm.emit).not.toBeNull(), { timeout: 5000 });
+    const requestId = "f".repeat(32);
+    perm.emit!({
+      kind: "added",
+      // a tool name of its own: the hook deduper drops an identical event of the same session within 250 ms
+      request: { requestId, sessionId: tab.sessionId, toolName: marker.includes("denied") ? "shell" : "bash", summary: { text: "ls", detail: null, lineCount: null, truncated: false }, receivedAt: 1 },
+    });
+    await settle();
+    expect(tab.status).toBe("blocked");
+    // timed out or answered elsewhere: the card goes, the row still waits for the stream
+    perm.emit!({ kind: "resolved", requestId, by: "terminal" });
+    await settle();
+    expect(tab.status).toBe("blocked");
+    // the denial (or the failed tool) is what moves the run on
+    const next = lines.filter((l) => l.includes(marker));
+    expect(next).toHaveLength(1);
+    feedLines(next);
+    await settle();
+    expect(tab.status).toBe("working");
+  });
 });

@@ -65,7 +65,7 @@ export function startPermissionRequests(deps: {
   function noteRunAsked(info: PermissionRequestInfo): void {
     const found = useTerminalSessions().tabBySession(info.sessionId);
     if (!found || found.tab.type !== "run" || found.tab.agentSeen === "claude") return;
-    handleHookEvent({ sessionId: info.sessionId, event: "PermissionRequest", toolName: info.toolName, message: `${info.toolName}: ${info.summary.text}` });
+    handleHookEvent({ sessionId: info.sessionId, event: "PermissionRequest", toolName: info.toolName, message: info.summary.text ? `${info.toolName}: ${info.summary.text}` : info.toolName });
   }
   function onEvent(e: PermissionEvent): void {
     if (e.kind === "added") {
@@ -175,7 +175,8 @@ export function startPermissionRequests(deps: {
       }
       if (result === "answered") {
         remove(requestId);
-        if (info) noteAnswered(info.sessionId);
+        // The session goes on only when no other request of it still waits.
+        if (info && !raw.value.some((r) => r.sessionId === info.sessionId)) noteAnswered(info.sessionId);
       } else {
         await resync();
       }

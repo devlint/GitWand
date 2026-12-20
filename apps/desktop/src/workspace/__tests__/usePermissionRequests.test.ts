@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   off: vi.fn(),
   answer: vi.fn(async (..._args: unknown[]): Promise<string> => "answered"),
   noteAnswered: vi.fn(),
+  handleHookEvent: vi.fn(),
+  tabBySession: vi.fn((_id: number): unknown => null),
   pendingFn: vi.fn(async (): Promise<unknown[]> => {
     if (h.pendingFails) throw new Error("hub gone");
     return h.pendingGate ? h.pendingGate : h.pending;
@@ -30,7 +32,8 @@ vi.mock("../../utils/backend-agent", () => ({
     return h.subscribeGate ? h.subscribeGate : h.off;
   }),
 }));
-vi.mock("../../composables/useAgentStatus", () => ({ noteAnswered: h.noteAnswered }));
+vi.mock("../../composables/useAgentStatus", () => ({ noteAnswered: h.noteAnswered, handleHookEvent: h.handleHookEvent }));
+vi.mock("../../composables/useTerminalSessions", () => ({ useTerminalSessions: () => ({ tabBySession: h.tabBySession }) }));
 
 import { startPermissionRequests } from "../usePermissionRequests";
 
@@ -360,6 +363,75 @@ describe("usePermissionRequests", () => {
         ["a", 7],
         ["b", null],
       ]);
+      api.stop();
+    });
+  });
+
+  describe("a request of a run that GitWand holds itself", () => {
+    const withTab = (type: string, agentSeen: string | null) => h.tabBySession.mockImplementation((id) => (id === 3 ? { scope: "s", tab: { type, agentSeen } } : null));
+
+    it("an OpenCode run tab turns blocked through a PermissionRequest event naming the tool and its text", async () => {
+      withTab("run", "opencode");
+      const api = startPermissionRequests({ locate });
+      await flush();
+      emit({ kind: "added", request: { ...req("a", 3, 1), toolName: "shell", summary: { text: "ls", detail: null, lineCount: null, truncated: false } } });
+      expect(h.handleHookEvent).toHaveBeenCalledWith({ sessionId: 3, event: "PermissionRequest", toolName: "shell", message: "shell: ls" });
+      api.stop();
+    });
+
+    it("an empty summary text gives the tool name alone", async () => {
+      withTab("run", "vibe");
+      const api = startPermissionRequests({ locate });
+      await flush();
+      emit({ kind: "added", request: { ...req("a", 3, 1), toolName: "shell", summary: { text: "", detail: null, lineCount: null, truncated: false } } });
+      expect(h.handleHookEvent).toHaveBeenCalledWith(expect.objectContaining({ message: "shell" }));
+      api.stop();
+    });
+
+    it.each([
+      ["a Claude run tab", "run", "claude"],
+      ["a shell tab", "shell", null],
+      ["a Claude Code terminal tab", "claude", "claude"],
+      ["an OpenCode terminal tab", "opencode", "opencode"],
+    ])("%s is left to its own hooks", async (_n, type, seen) => {
+      withTab(type, seen);
+      const api = startPermissionRequests({ locate });
+      await flush();
+      emit({ kind: "added", request: req("a", 3, 1) });
+      expect(h.handleHookEvent).not.toHaveBeenCalled();
+      api.stop();
+    });
+
+    it("no tab for the session: nothing", async () => {
+      const api = startPermissionRequests({ locate });
+      await flush();
+      emit({ kind: "added", request: req("a", 3, 1) });
+      expect(h.handleHookEvent).not.toHaveBeenCalled();
+      api.stop();
+    });
+
+    it("answering one of two requests of a session keeps the row blocked; the last answer releases it", async () => {
+      const api = startPermissionRequests({ locate });
+      await flush();
+      emit({ kind: "added", request: req("a", 3, 1) });
+      emit({ kind: "added", request: req("b", 3, 2) });
+      await api.answer("a", "allow");
+      expect(h.noteAnswered).not.toHaveBeenCalled();
+      expect(api.list.value.map((r) => r.requestId)).toEqual(["b"]);
+      await api.answer("b", "allow");
+      expect(h.noteAnswered).toHaveBeenCalledTimes(1);
+      expect(h.noteAnswered).toHaveBeenCalledWith(3);
+      api.stop();
+    });
+
+    it("another session's request does not hold a session in blocked", async () => {
+      tabs[4] = { scope: "s", tabId: 8 };
+      const api = startPermissionRequests({ locate });
+      await flush();
+      emit({ kind: "added", request: req("a", 3, 1) });
+      emit({ kind: "added", request: req("b", 4, 2) });
+      await api.answer("a", "allow");
+      expect(h.noteAnswered).toHaveBeenCalledWith(3);
       api.stop();
     });
   });
