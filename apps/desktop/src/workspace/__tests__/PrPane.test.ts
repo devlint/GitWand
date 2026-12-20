@@ -316,6 +316,7 @@ describe("PrPane — contextual Actions", () => {
     expect(a.runByKey).toHaveBeenCalledWith("/task", "address-review-comments", {
       prNumber: 7,
       prUrl: "u",
+      headSha: "h",
       comments: panel.prComments.value,
     });
   });
@@ -334,6 +335,7 @@ describe("PrPane — contextual Actions", () => {
     expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
       prNumber: 7,
       prUrl: "https://github.com/o/r/pull/7",
+      headSha: "h",
     });
   });
 
@@ -432,6 +434,7 @@ describe("PrPane — contextual Actions", () => {
     expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
       prNumber: 7,
       prUrl: "https://github.com/o/r/pull/7",
+      headSha: "h",
     });
   });
 
@@ -457,7 +460,7 @@ describe("PrPane — contextual Actions", () => {
     btn(tw("action.fixCiButton"))!.click();
     await settle();
     const known = a.runByKey.mock.calls[0][2] as Record<string, unknown>;
-    expect(known).toEqual({ prNumber: 7, prUrl: "https://github.com/o/r/pull/7" });
+    expect(known).toEqual({ prNumber: 7, prUrl: "https://github.com/o/r/pull/7", headSha: "h" });
     expect("failed" in known).toBe(false);
   });
 

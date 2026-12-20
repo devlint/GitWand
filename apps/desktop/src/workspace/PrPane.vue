@@ -91,6 +91,9 @@ async function runAction(key: BuiltinKey): Promise<void> {
   if (!actionRun || actionPending.value !== null || st.kind !== "pr" || actionRun.disabledReason(props.taskPath) !== null) return;
   // The PR's URL goes with its number on both paths: a replacing Action may also use {failingChecks}.
   const known: KnownFacts = { prNumber: st.number, prUrl: st.url };
+  // The head the panel shows: the resolver counts only the checks run on it.
+  const head = panelShowsThisPr.value ? props.panel?.prDetail.value?.headSha : undefined;
+  if (head) known.headSha = head;
   if (key === "fix-ci") {
     // No `failed`: the panel's list may be stale, so the resolver reads the checks again (and refuses if CI passes now).
     if (!failingChecks.value) return;

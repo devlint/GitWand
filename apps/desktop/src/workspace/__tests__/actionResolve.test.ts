@@ -94,6 +94,37 @@ describe("resolveInstruction", () => {
     await resolveInstruction("{failingChecks}{prComments}", TASK, d);
     expect(d.branchPr).toHaveBeenCalledTimes(1);
   });
+  it("{failingChecks} lists only the PR head's failures (head from the PR lookup)", async () => {
+    const d = deps({
+      checks: vi.fn(async () => [
+        { ...job("old-unit", 1), commitSha: "old" },
+        { ...job("head-lint", 2), commitSha: "abc" },
+      ]),
+    });
+    const r = await resolveInstruction("{failingChecks}", TASK, d);
+    expect(r.ok).toBe(true);
+    const text = r.ok ? r.text : "";
+    expect(text).toContain("- head-lint (FAILURE)");
+    expect(text).not.toContain("old-unit");
+    expect(d.jobLogTail).toHaveBeenCalledTimes(1);
+  });
+  it("a failure only on an older commit is refused with needsFailingChecks", async () => {
+    const d = deps({ checks: vi.fn(async () => [{ ...job("old-unit", 1), commitSha: "old" }]) });
+    expect(await resolveInstruction("{failingChecks}", TASK, d)).toEqual({ ok: false, refusal: "needsFailingChecks" });
+  });
+  it("with a known PR, the caller's head sha filters the same way; without one, every check counts", async () => {
+    const checks = vi.fn(async () => [{ ...job("old-unit", 1), commitSha: "old" }]);
+    const a = deps({ checks });
+    expect(await resolveInstruction("{failingChecks}", TASK, a, { prNumber: 7, prUrl: PR.url, headSha: "abc" })).toEqual({
+      ok: false,
+      refusal: "needsFailingChecks",
+    });
+    expect(a.branchPr).not.toHaveBeenCalled();
+    const b = deps({ checks });
+    const r = await resolveInstruction("{failingChecks}", TASK, b, { prNumber: 7, prUrl: PR.url });
+    expect(r.ok && r.text).toContain("old-unit");
+    expect(b.branchPr).not.toHaveBeenCalled();
+  });
   it("known facts skip the reads", async () => {
     const d = deps();
     const r = await resolveInstruction("{failingChecks}{prComments}", TASK, d, {

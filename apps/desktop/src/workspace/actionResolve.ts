@@ -10,6 +10,7 @@ import { taskChanges, type TaskChanges } from "../utils/backend-task-changes";
 import { gitRemoteInfo } from "../utils/backend";
 import { ghJobLogTail } from "../utils/backend-actions";
 import { sendableThreads } from "./agentReviewText";
+import { isCheckOnOtherCommit } from "../utils/ciChecks";
 import { taskTitle } from "./taskLabel";
 import {
   INSTRUCTION_MAX,
@@ -44,6 +45,8 @@ export interface KnownFacts {
   prNumber?: number;
   /** The PR's URL: its owner/repo is the base repository a log may be read from. Without it no log is read. */
   prUrl?: string;
+  /** The PR's head commit, when the caller knows it: only checks on it count for {failingChecks}. */
+  headSha?: string;
   failed?: readonly FailedCheck[];
   comments?: readonly PrReviewComment[];
 }
@@ -135,6 +138,7 @@ export async function resolveInstruction(
     if (needs("failingChecks", "prComments")) {
       let prNumber = known.prNumber;
       let prUrl = known.prUrl ?? "";
+      let headSha = known.headSha ?? "";
       const needPr = prNumber === undefined;
       const needFailed = used.has("failingChecks") && known.failed === undefined;
       const needComments = used.has("prComments") && known.comments === undefined;
@@ -147,13 +151,17 @@ export async function resolveInstruction(
           if (!pr) throw new Refuse("needsPr");
           prNumber = pr.number;
           prUrl = pr.url;
+          headSha = pr.head_ref_oid;
         }
         const number = prNumber as number;
 
         if (used.has("failingChecks")) {
           let failed = known.failed;
           if (failed === undefined) {
-            const roll = ciRollup(await deps.checks(task.repoPath, number));
+            // Only the head's checks (as the PR pane counts them): a failure of an older commit is not this code's.
+            // The backends already read the head's check runs; with no head known, every check counts.
+            const checks = (await deps.checks(task.repoPath, number)).filter((c) => !isCheckOnOtherCommit(c, headSha));
+            const roll = ciRollup(checks);
             failed = roll.kind === "failing" ? roll.failed : [];
           }
           if (failed.length === 0) throw new Refuse("needsFailingChecks");
