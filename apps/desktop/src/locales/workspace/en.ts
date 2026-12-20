@@ -754,8 +754,8 @@ const en = {
   "action.fileError.emptyInstruction": "The instruction is empty.",
   "action.fileError.instructionTooLong": "The instruction is longer than 16,000 characters.",
   "action.fileError.invisibleChars": "Contains invisible or control characters.",
-  "action.fileError.invisibleChars.name": "Line {0}: the name contains an invisible or text-direction character.",
-  "action.fileError.invisibleChars.description": "Line {0}: the description contains an invisible or text-direction character.",
+  "action.fileError.invisibleChars.name": "Line {0}: the name contains an invisible or control character.",
+  "action.fileError.invisibleChars.description": "Line {0}: the description contains an invisible or control character.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

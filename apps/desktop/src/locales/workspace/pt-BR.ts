@@ -745,8 +745,8 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fileError.emptyInstruction": "A instrução está vazia.",
   "action.fileError.instructionTooLong": "A instrução tem mais de 16.000 caracteres.",
   "action.fileError.invisibleChars": "Contém caracteres invisíveis ou de controle.",
-  "action.fileError.invisibleChars.name": "Linha {0}: o nome contém um caractere invisível ou de direção do texto.",
-  "action.fileError.invisibleChars.description": "Linha {0}: a descrição contém um caractere invisível ou de direção do texto.",
+  "action.fileError.invisibleChars.name": "Linha {0}: o nome contém um caractere invisível ou de controle.",
+  "action.fileError.invisibleChars.description": "Linha {0}: a descrição contém um caractere invisível ou de controle.",
 };
 
 export default dict;
