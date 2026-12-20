@@ -27,6 +27,8 @@ const props = withDefaults(defineProps<{
   retrying: boolean;
   /** The send service is provided (v4 workspace): `reason` disables Send to agent; null: no button. */
   agent?: { reason: string | null } | null;
+  /** The Action service is provided: `reason` disables Fix the CI, `pending` while its launch is open; null: no button. */
+  actionRun?: { reason: string | null; pending?: boolean } | null;
   /** The last CI send's failure line ("" when none). */
   agentError?: string;
   /** The step's state on the rail (IntegrationMode's `stepStates`); open when mounted alone. */
@@ -43,6 +45,8 @@ const emit = defineEmits<{
   retry: [];
   /** Paste the failing checks into the task's agent. */
   "send-ci": [];
+  /** Run the Fix the CI Action in the background. */
+  "fix-ci-run": [];
 }>();
 
 const METHODS: readonly MergeMethod[] = ["merge", "squash", "rebase"];
@@ -121,6 +125,14 @@ watch(
               :title="agent.reason ?? tw('integration.ciSendTitle')"
               @click="emit('send-ci')"
             >{{ tw("integration.ciSend") }}</button>
+            <button
+              v-if="actionRun && pr.ci.kind === 'failing'"
+              type="button"
+              class="btn ws-btn--secondary ws-btn--sm"
+              :disabled="actionRun.reason !== null || actionRun.pending === true"
+              :title="actionRun.reason ?? tw('action.builtin.fixCiDescription')"
+              @click="emit('fix-ci-run')"
+            >{{ tw("action.fixCiButton") }}</button>
           </template>
           <!-- The checks read failed with no answer for this head: say so, with the link (it needs only the PR). -->
           <template v-else-if="pr.kind === 'pr' && pr.ciUnreadable">

@@ -32,6 +32,7 @@ type Props = {
   refusal: Refusal | null;
   retrying: boolean;
   agent?: { reason: string | null } | null;
+  actionRun?: { reason: string | null; pending?: boolean } | null;
   agentError?: string;
   step?: StepState;
 };
@@ -58,6 +59,7 @@ async function mount(over: Partial<Props> = {}) {
           onOpen: on("open"),
           onRetry: on("retry"),
           "onSend-ci": on("send-ci"),
+          "onFix-ci-run": on("fix-ci-run"),
         }),
     }),
   );
@@ -370,5 +372,43 @@ describe("IntegrationMerge — buttons and fields", () => {
     expect(rule(".im__select:focus-visible")).toContain("outline: 2px solid var(--ws-accent)");
     expect(scoped).not.toMatch(/--color-/);
     expect(scoped).not.toMatch(/transition\s*:|animation\s*:/);
+  });
+});
+
+describe("IntegrationMerge — Fix the CI in the background", () => {
+  const FAILING: PrStanding = {
+    ...OPEN,
+    ci: { kind: "failing", failing: 1, passing: 2, failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }] },
+  } as PrStanding;
+  const fixButton = () => button(tw("action.fixCiButton"));
+
+  it("failing CI with the service: the button emits fix-ci-run", async () => {
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, actionRun: { reason: null } });
+    const b = fixButton()!;
+    expect(b.className).toBe("btn ws-btn--secondary ws-btn--sm");
+    expect(b.disabled).toBe(false);
+    b.click();
+    expect(emitted).toEqual([["fix-ci-run"]]);
+  });
+
+  it("passing CI, or no service: no button", async () => {
+    await mount({ actionRun: { reason: null } });
+    expect(fixButton()).toBeUndefined();
+    app!.unmount();
+    app = null;
+    host.remove();
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, actionRun: null });
+    expect(fixButton()).toBeUndefined();
+  });
+
+  it("a reason disables it and titles it; a pending call disables it too", async () => {
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, actionRun: { reason: "Main task" } });
+    expect(fixButton()!.disabled).toBe(true);
+    expect(fixButton()!.title).toBe("Main task");
+    app!.unmount();
+    app = null;
+    host.remove();
+    await mount({ pr: FAILING, block: { kind: "ci-failing" }, actionRun: { reason: null, pending: true } });
+    expect(fixButton()!.disabled).toBe(true);
   });
 });

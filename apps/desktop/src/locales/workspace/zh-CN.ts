@@ -817,6 +817,8 @@ const dict: Record<WorkspaceKey, string> = {
   "action.needsPr": "此任务的分支没有打开的拉取请求。",
   "action.needsFailingChecks": "此任务的拉取请求没有失败的检查。",
   "action.needsComments": "此任务的拉取请求没有未解决的审查评论。",
+  "action.fixCiButton": "在后台修复 CI…",
+  "action.addressReviewButton": "在后台处理审查评论…",
   "action.tooLong": "加上它所填入的内容，此指令超过了 64,000 个字符。",
   "action.resolveFailed": "GitWand 无法读取此操作所需的内容：{0}",
   "action.changedSinceListed": "自读取列表以来，此操作已更改。请再看一遍。",

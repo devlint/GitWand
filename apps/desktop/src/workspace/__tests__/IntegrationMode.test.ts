@@ -167,6 +167,7 @@ import { ghBranchPr, ghMergePr, ghPrChecks, ghPrDetail, ghPrReady, openExternalU
 import { getGitStatus, gitExec, gitFetch, gitPush, gitRemoteInfo } from "../../utils/backend";
 import { mergeConfirmMessage } from "../prDraft";
 import type { AgentState } from "../integrationRefusal";
+import { ACTION_RUN_KEY, type ActionRun } from "../actionRun";
 import { AGENT_SEND_KEY, type AgentSend, type SendOutcome } from "../agentSend";
 import { ciFailureText, openPrText } from "../agentWorkText";
 import { ref, type Ref } from "vue";
@@ -202,6 +203,9 @@ async function settle(rounds = 10) {
 /** The send service WorkspaceBody provides; null: not provided (v3, or a mount without it). */
 let agentSendFake: null | { reason: Ref<string | null>; busy: Ref<boolean>; send: Mock<(path: string, text: string) => Promise<SendOutcome>> } = null;
 
+/** The Action service WorkspaceBody provides; null: not provided. */
+let actionRunFake: null | { reason: string | null; runByKey: Mock<ActionRun["runByKey"]> } = null;
+
 let confirmAnswer: boolean | null = null;
 const confirmAsked: Array<{ title: string; message: string }> = [];
 
@@ -234,6 +238,10 @@ async function mount(over: Partial<typeof hostProps> = {}) {
       send: (path: string, text: string) => f.send(path, text),
     } satisfies AgentSend);
   }
+  if (actionRunFake) {
+    const f = actionRunFake;
+    app.provide(ACTION_RUN_KEY, { disabledReason: () => f.reason, runByKey: (p, k, known) => f.runByKey(p, k, known) } satisfies ActionRun);
+  }
   if (confirmAnswer !== null) {
     const answer = confirmAnswer;
     app.provide("askConfirm", async (o: { title: string; message: string }) => (confirmAsked.push(o), answer));
@@ -262,6 +270,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   agentSendFake = null;
+  actionRunFake = null;
   confirmAnswer = null;
   confirmAsked.length = 0;
   fakes.aiOn = false;
@@ -1445,5 +1454,94 @@ describe("IntegrationMode — where the branch stands", () => {
     await mount();
     await setState(snapshot({ target: null, plan: null, standing: null }));
     expect(host.querySelector(".ist")).toBeNull();
+  });
+});
+
+describe("IntegrationMode — Fix the CI in the background", () => {
+  const OPEN_PR = { number: 412, url: PR_URL, base: "main", head_ref_oid: "h", merged_at: null, merge_commit_oid: null, is_draft: false };
+  const PUBLISHED = { branch: "feat", remote: "origin/feat", pushRemote: null, ahead: 0, behind: 0, aheadPush: 0, remoteBranchExists: true, staged: [], unstaged: [], untracked: [], conflicted: [] };
+  const FAILED = [
+    { name: "test", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://ci/test" },
+    { name: "lint", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "" },
+    { name: "build", state: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "" },
+  ];
+  const fix = () => button(tw("action.fixCiButton"));
+  function failingPr() {
+    vi.mocked(ghBranchPr).mockImplementation(async (_c, _b, s) => (s === "open" ? (OPEN_PR as never) : null));
+    vi.mocked(ghPrDetail).mockResolvedValue({ state: "OPEN", draft: false, headSha: "h", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", canMerge: true } as never);
+    vi.mocked(ghPrChecks).mockResolvedValue(FAILED as never);
+  }
+  function provideRun(result: string | null = null) {
+    actionRunFake = { reason: null, runByKey: vi.fn(async () => result) };
+    return actionRunFake;
+  }
+
+  it("not provided: no button", async () => {
+    failingPr();
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    expect(fix()).toBeUndefined();
+  });
+
+  it("a click runs fix-ci with the PR number, its URL and the failed checks", async () => {
+    failingPr();
+    const a = provideRun();
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    fix()!.click();
+    await settle();
+    expect(a.runByKey).toHaveBeenCalledTimes(1);
+    expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
+      prNumber: 412,
+      prUrl: PR_URL,
+      failed: [
+        { name: "lint", conclusion: "FAILURE", url: "" },
+        { name: "test", conclusion: "FAILURE", url: "https://ci/test" },
+      ],
+    });
+  });
+
+  it("a refusal shows in step 3's alert line; a null result shows nothing", async () => {
+    failingPr();
+    const a = provideRun("No can do.");
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    fix()!.click();
+    await settle();
+    expect(host.querySelector('[aria-labelledby="im-step3"]')!.textContent).toContain("No can do.");
+    a.runByKey.mockResolvedValue(null);
+    fix()!.click();
+    await settle();
+    expect(text()).not.toContain("No can do.");
+  });
+
+  it("a double click makes one call; the button re-enables afterwards", async () => {
+    failingPr();
+    const a = provideRun();
+    let finish!: (v: string | null) => void;
+    a.runByKey.mockImplementation(() => new Promise((r) => (finish = r)));
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    fix()!.click();
+    fix()!.click();
+    await settle();
+    expect(a.runByKey).toHaveBeenCalledTimes(1);
+    expect(fix()!.disabled).toBe(true);
+    finish(null);
+    await settle();
+    expect(fix()!.disabled).toBe(false);
+  });
+
+  it("the main task: disabled with the reason, and never calls", async () => {
+    failingPr();
+    const a = provideRun();
+    a.reason = "Main task";
+    await mount();
+    await setState(snapshot({ status: PUBLISHED as never }));
+    expect(fix()!.disabled).toBe(true);
+    expect(fix()!.title).toBe("Main task");
+    fix()!.click();
+    await settle();
+    expect(a.runByKey).not.toHaveBeenCalled();
   });
 });

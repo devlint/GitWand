@@ -4,8 +4,9 @@
  * a stub that shows what it was given (its `pane` prop, the panel injected
  * under PR_PANEL_KEY) and hands its events to the test.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { createApp, h, nextTick, ref, shallowRef, type App } from "vue";
+import { ACTION_RUN_KEY } from "../actionRun";
 
 const stubs = vi.hoisted(() => ({
   props: null as null | Record<string, unknown>,
@@ -68,6 +69,8 @@ async function settle() {
   }
 }
 
+let actionRun: null | { reason: string | null; runByKey: Mock<(p: string, k: string, known?: unknown) => Promise<string | null>> } = null;
+
 async function mount(state: { standing: PrStanding; panel: unknown; error: string | null; sendError?: string | null }) {
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -78,9 +81,14 @@ async function mount(state: { standing: PrStanding; panel: unknown; error: strin
         panel: state.panel as never,
         error: state.error,
         sendError: state.sendError ?? null,
+        taskPath: "/task",
         onClose, "onOpen-integration": onOpenIntegration, onRetry,
       }),
   });
+  if (actionRun) {
+    const f = actionRun;
+    app.provide(ACTION_RUN_KEY, { disabledReason: () => f.reason, runByKey: (p: string, k: string, known?: unknown) => f.runByKey(p, k, known) } as never);
+  }
   app.mount(host);
   await settle();
 }
@@ -89,6 +97,7 @@ afterEach(() => {
   app?.unmount();
   host?.remove();
   app = null;
+  actionRun = null;
   stubs.props = null;
   stubs.injected = null;
   stubs.mounts = 0;
@@ -242,7 +251,7 @@ describe("PrPane", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     app = createApp({
-      render: () => h(PrPane, { standing: PR_STANDING, panel: cur.value as never, error: null }),
+      render: () => h(PrPane, { standing: PR_STANDING, panel: cur.value as never, error: null, taskPath: "/task" }),
     });
     app.mount(host);
     await settle();
@@ -261,5 +270,84 @@ describe("PrPane empty-state layout", () => {
     expect(selectors(css).length).toBeGreaterThan(5);
     const body = ruleBodies(css, ".ws-pr__state");
     for (const d of ["gap", "padding", "align-items"]) expect(body).not.toContain(d + ":");
+  });
+});
+
+describe("PrPane — contextual Actions", () => {
+  const FAILING: PrStanding = {
+    ...PR_STANDING,
+    url: "https://github.com/o/r/pull/7",
+    ci: { kind: "failing", failing: 1, passing: 0, failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }] },
+  } as PrStanding;
+  const THREADS = [
+    { id: 1, body: "a", resolved: false, path: "a.ts", line: 1, user: "x", created_at: "", in_reply_to_id: null },
+    { id: 2, body: "b", resolved: false, path: "b.ts", line: 2, user: "x", created_at: "", in_reply_to_id: null },
+  ];
+  const btn = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+  const provide = (result: string | null = null) => {
+    const f = { reason: null as string | null, runByKey: vi.fn(async (_p: string, _k: string, _known?: unknown): Promise<string | null> => result) };
+    actionRun = f;
+    return f;
+  };
+
+  it("without the provider: no strip", async () => {
+    await mount({ standing: FAILING, panel: fakePanel(THREADS), error: null });
+    expect(host.querySelector(".ws-pr__actions")).toBeNull();
+  });
+
+  it("unresolved threads: Address calls runByKey with the comments and the PR number", async () => {
+    const a = provide();
+    const panel = fakePanel(THREADS);
+    await mount({ standing: PR_STANDING, panel, error: null });
+    expect(btn(tw("action.fixCiButton"))).toBeUndefined();
+    btn(tw("action.addressReviewButton"))!.click();
+    await settle();
+    expect(a.runByKey).toHaveBeenCalledWith("/task", "address-review-comments", { prNumber: 7, comments: panel.prComments.value });
+  });
+
+  it("only resolved threads: no Address button", async () => {
+    provide();
+    await mount({ standing: PR_STANDING, panel: fakePanel([{ ...THREADS[0], resolved: true }]), error: null });
+    expect(btn(tw("action.addressReviewButton"))).toBeUndefined();
+  });
+
+  it("failing CI: Fix calls runByKey with the failed checks and the PR URL", async () => {
+    const a = provide();
+    await mount({ standing: FAILING, panel: fakePanel(), error: null });
+    btn(tw("action.fixCiButton"))!.click();
+    await settle();
+    expect(a.runByKey).toHaveBeenCalledWith("/task", "fix-ci", {
+      prNumber: 7,
+      prUrl: "https://github.com/o/r/pull/7",
+      failed: [{ name: "lint", conclusion: "FAILURE", url: "https://ci/1" }],
+    });
+  });
+
+  it("a refusal shows as an alert; a double click makes one call", async () => {
+    const a = provide("Refused.");
+    let finish!: (v: string | null) => void;
+    a.runByKey.mockImplementation(() => new Promise((r) => (finish = r)));
+    await mount({ standing: FAILING, panel: fakePanel(), error: null });
+    btn(tw("action.fixCiButton"))!.click();
+    btn(tw("action.fixCiButton"))!.click();
+    await settle();
+    expect(a.runByKey).toHaveBeenCalledTimes(1);
+    expect(btn(tw("action.fixCiButton"))!.disabled).toBe(true);
+    finish("Refused.");
+    await settle();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")!.textContent).toContain("Refused.");
+    expect(btn(tw("action.fixCiButton"))!.disabled).toBe(false);
+  });
+
+  it("the main task: disabled with the reason, no call", async () => {
+    const a = provide();
+    a.reason = "Main task";
+    await mount({ standing: FAILING, panel: fakePanel(THREADS), error: null });
+    const b = btn(tw("action.fixCiButton"))!;
+    expect(b.disabled).toBe(true);
+    expect(b.title).toBe("Main task");
+    b.click();
+    await settle();
+    expect(a.runByKey).not.toHaveBeenCalled();
   });
 });

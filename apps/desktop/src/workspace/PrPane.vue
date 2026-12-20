@@ -21,9 +21,13 @@
  * reader has to answer), else Info. Chosen once per opened PR, only if the
  * tab is still on Info when the detail has loaded.
  */
-import { defineAsyncComponent, defineComponent, provide, watch, type PropType } from "vue";
+import { computed, defineAsyncComponent, defineComponent, inject, provide, ref, watch, type PropType } from "vue";
 import { PR_PANEL_KEY, type PrPanelState } from "../composables/usePrPanel";
 import { tw } from "../utils/workspaceStrings";
+import { ACTION_RUN_KEY } from "./actionRun";
+import { sendableThreads } from "./agentReviewText";
+import type { BuiltinKey } from "./actionCatalog";
+import type { KnownFacts } from "./actionResolve";
 import ToolIcon from "../components/icons/ToolIcon.vue";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { RAIL_VIEW_ICON } from "./toolRail";
@@ -39,6 +43,8 @@ const props = defineProps<{
   error: string | null;
   /** A "Send to agent" that pasted nothing (the workspace's `usePrSendToAgent`). */
   sendError?: string | null;
+  /** The task whose PR this is (the Actions run on it). */
+  taskPath: string;
 }>();
 
 const emit = defineEmits<{
@@ -46,6 +52,35 @@ const emit = defineEmits<{
   "open-integration": [];
   retry: [];
 }>();
+
+// ── Contextual Actions (the service opens the form; a refusal shows in a line above the view).
+const actionRun = inject(ACTION_RUN_KEY, null);
+const actionReason = computed(() => (actionRun ? actionRun.disabledReason(props.taskPath) : null));
+const actionPending = ref<BuiltinKey | null>(null);
+const actionError = ref("");
+const failingChecks = computed(() => (props.standing.kind === "pr" && props.standing.ci?.kind === "failing" ? props.standing.ci.failed : null));
+const hasThreads = computed(() => (props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
+
+async function runAction(key: BuiltinKey): Promise<void> {
+  const st = props.standing;
+  if (!actionRun || actionPending.value !== null || st.kind !== "pr" || actionRun.disabledReason(props.taskPath) !== null) return;
+  const known: KnownFacts = { prNumber: st.number };
+  if (key === "fix-ci") {
+    if (!failingChecks.value) return;
+    known.prUrl = st.url;
+    known.failed = failingChecks.value;
+  } else {
+    if (!props.panel) return;
+    known.comments = props.panel.prComments.value;
+  }
+  actionPending.value = key;
+  actionError.value = "";
+  try {
+    actionError.value = (await actionRun.runByKey(props.taskPath, key, known)) ?? "";
+  } finally {
+    actionPending.value = null;
+  }
+}
 
 /** Provides the panel the wrapper is given to the view under it. */
 const PanelProvider = defineComponent({
@@ -103,6 +138,25 @@ watch(
     <WorkspaceEmpty v-else-if="standing.kind === 'unavailable'" class="ws-pr__state" icon="pr" :line="tw('pr.githubOnly')" />
     <div v-else-if="standing.kind === 'pr' && panel" class="ws-pr__body">
       <p v-if="sendError" class="ws-pr__line ws-pr__line--error ws-pr__send-error" role="alert">{{ sendError }}</p>
+      <div v-if="actionRun && (failingChecks || hasThreads)" class="ws-pr__actions">
+        <button
+          v-if="failingChecks"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm"
+          :disabled="actionReason !== null || actionPending !== null"
+          :title="actionReason ?? tw('action.builtin.fixCiDescription')"
+          @click="void runAction('fix-ci')"
+        >{{ tw("action.fixCiButton") }}</button>
+        <button
+          v-if="hasThreads"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm"
+          :disabled="actionReason !== null || actionPending !== null"
+          :title="actionReason ?? tw('action.builtin.addressReviewDescription')"
+          @click="void runAction('address-review-comments')"
+        >{{ tw("action.addressReviewButton") }}</button>
+        <p v-if="actionError" class="ws-pr__line ws-pr__line--error ws-pr__action-error" role="alert">{{ actionError }}</p>
+      </div>
       <PanelProvider :key="panelKey(panel)" :panel="panel">
         <PrDetailView pane @refresh="emit('retry')" @open-help="() => {}" />
       </PanelProvider>
@@ -152,6 +206,17 @@ watch(
 .ws-pr__body > .ws-pr__send-error {
   flex: none;
   padding: var(--space-2) var(--space-5);
+}
+.ws-pr__actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-5);
+}
+.ws-pr__action-error {
+  flex-basis: 100%;
 }
 .ws-pr__body > :deep(*) {
   min-width: 0;

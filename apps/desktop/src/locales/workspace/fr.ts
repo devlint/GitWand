@@ -817,6 +817,8 @@ const dict: Record<WorkspaceKey, string> = {
   "action.needsPr": "La branche de cette tâche n'a aucune pull request ouverte.",
   "action.needsFailingChecks": "La pull request de cette tâche n'a aucune vérification en échec.",
   "action.needsComments": "La pull request de cette tâche n'a aucun commentaire de review non résolu.",
+  "action.fixCiButton": "Corriger la CI en arrière-plan…",
+  "action.addressReviewButton": "Traiter les commentaires de review en arrière-plan…",
   "action.tooLong": "Avec ce qu'elle remplit, cette instruction dépasse 64 000 caractères.",
   "action.resolveFailed": "GitWand n'a pas pu lire ce dont cette Action a besoin : {0}",
   "action.changedSinceListed": "Cette Action a changé depuis la lecture de la liste. Regardez-la de nouveau.",

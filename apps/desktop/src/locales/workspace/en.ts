@@ -826,6 +826,8 @@ const en = {
   "action.needsPr": "This task's branch has no open pull request.",
   "action.needsFailingChecks": "This task's pull request has no failing check.",
   "action.needsComments": "This task's pull request has no unresolved review comment.",
+  "action.fixCiButton": "Fix the CI in the background…",
+  "action.addressReviewButton": "Address the review comments in the background…",
   "action.tooLong": "With what it fills in, this instruction is longer than 64,000 characters.",
   "action.resolveFailed": "GitWand could not read what this Action needs: {0}",
   "action.changedSinceListed": "This Action changed since the list was read. Look at it again.",

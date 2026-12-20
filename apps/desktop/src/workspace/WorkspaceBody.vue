@@ -2456,6 +2456,7 @@ async function backToClassic() {
         :panel="prRepo.panel.value"
         :error="prRepo.error.value"
         :send-error="prSend.error.value"
+        :task-path="panePath"
         @close="closePane"
         @open-integration="setMode(panePath, 'integration')"
         @retry="refreshPrPane"
