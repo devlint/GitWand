@@ -60,14 +60,32 @@ fn failed(name: &str, size: u64, error: &'static str) -> RepoActionFile {
     }
 }
 
-fn read_action(cwd_str: &str, name: &str, len: u64) -> RepoActionFile {
-    let Ok(path) = safe_repo_path(cwd_str, &format!("{ACTIONS_DIR}/{name}")) else {
+fn read_action(cwd: &Path, name: &str, meta: &std::fs::Metadata) -> RepoActionFile {
+    read_action_with(cwd, name, meta, || {})
+}
+
+/// `between` runs after the caller's lstat (`meta`) and before the open: a test
+/// seam for a swap in that window.
+fn read_action_with(
+    cwd: &Path,
+    name: &str,
+    meta: &std::fs::Metadata,
+    between: impl FnOnce(),
+) -> RepoActionFile {
+    let len = meta.len();
+    let cwd_str = cwd.to_string_lossy();
+    // Validation only (containment); the open below uses the path as written.
+    if safe_repo_path(&cwd_str, &format!("{ACTIONS_DIR}/{name}")).is_err() {
         return failed(name, len, "unreadable");
-    };
-    // The entry was checked with lstat a moment ago; the open must not follow
-    // a link swapped in since (O_NOFOLLOW) nor block on a FIFO (O_NONBLOCK).
-    // Off unix there is no such flag: the window between the lstat and this
-    // open remains, narrowed by the regular-file check on the handle below.
+    }
+    between();
+    let path = cwd.join(ACTIONS_DIR).join(name);
+    // The entry was checked with lstat a moment ago. The open must not follow
+    // a link swapped in since (O_NOFOLLOW, on the un-canonicalised path), nor
+    // block on a FIFO (O_NONBLOCK); then the handle must be the very file that
+    // was checked (same device and inode). Off unix there is no such flag or
+    // identity: the lstat-to-open window remains, narrowed by the
+    // regular-file check on the handle.
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -75,11 +93,22 @@ fn read_action(cwd_str: &str, name: &str, len: u64) -> RepoActionFile {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let Ok(file) = opts.open(&path) else {
-        return failed(name, len, "unreadable");
+    let file = match opts.open(&path) {
+        Ok(f) => f,
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return failed(name, len, "symlink"),
+        Err(_) => return failed(name, len, "unreadable"),
     };
     match file.metadata() {
-        Ok(m) if m.is_file() => {}
+        Ok(m) if m.is_file() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if (m.dev(), m.ino()) != (meta.dev(), meta.ino()) {
+                    return failed(name, len, "unreadable");
+                }
+            }
+        }
         _ => return failed(name, len, "unreadable"),
     }
     let mut bytes = Vec::new();
@@ -168,7 +197,7 @@ pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
         } else if meta.len() > MAX_ACTION_BYTES {
             failed(&name, meta.len(), "tooLarge")
         } else {
-            read_action(&cwd_str, &name, meta.len())
+            read_action(cwd, &name, &meta)
         };
         files.push(file);
     }
@@ -428,6 +457,65 @@ mod tests {
         let l = list(&r);
         assert_eq!(l.files.len(), 1);
         assert_eq!(l.files[0].name, "ok.md");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reading_a_fifo_is_refused_without_blocking() {
+        let r = repo("act-fifo-read");
+        let d = actions(&r);
+        let fifo = d.join("pipe.md");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        // The loop would skip it; ask the open path directly, with the
+        // metadata of a regular file standing in for the checked entry.
+        fs::write(d.join("real.md"), "x").unwrap();
+        let meta = fs::symlink_metadata(d.join("real.md")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cwd = r.task.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_action(&cwd, "pipe.md", &meta));
+        });
+        let f = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the read blocked on a FIFO");
+        assert_eq!(f.error, Some("unreadable"));
+        assert!(f.text.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_in_after_the_check_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let r = repo("act-swap-link");
+        let d = actions(&r);
+        fs::write(d.join("a.md"), "mine").unwrap();
+        fs::write(r.task.join("secret.txt"), "secret").unwrap();
+        let meta = fs::symlink_metadata(d.join("a.md")).unwrap();
+        let f = read_action_with(&r.task, "a.md", &meta, || {
+            fs::remove_file(d.join("a.md")).unwrap();
+            symlink(r.task.join("secret.txt"), d.join("a.md")).unwrap();
+        });
+        assert_eq!(f.error, Some("symlink"));
+        assert!(f.text.is_none() && f.hash.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_different_file_swapped_in_after_the_check_is_refused() {
+        let r = repo("act-swap-file");
+        let d = actions(&r);
+        fs::write(d.join("a.md"), "mine").unwrap();
+        let meta = fs::symlink_metadata(d.join("a.md")).unwrap();
+        let f = read_action_with(&r.task, "a.md", &meta, || {
+            fs::write(d.join("other"), "other").unwrap();
+            fs::rename(d.join("other"), d.join("a.md")).unwrap();
+        });
+        assert_eq!(f.error, Some("unreadable"));
+        assert!(f.text.is_none());
     }
 
     #[test]
