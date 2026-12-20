@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"something.new","x":1}
+{"type":"item.completed","item":{"id":"item_0","type":"hologram","text":"?"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"no id","phase":"final_answer"}}
+{"type":"turn.completed"}
+this line is not json

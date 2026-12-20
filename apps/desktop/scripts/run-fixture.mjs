@@ -3,9 +3,10 @@
  * Fixtures for the background-run reader: records a real Claude Code run in a
  * throwaway repository and trims it, or trims a raw capture.
  *
- *   node scripts/run-fixture.mjs trim <raw.jsonl> <out.jsonl>
+ *   node scripts/run-fixture.mjs trim <raw.jsonl> <out.jsonl> [--agent claude|codex]
  *   node scripts/run-fixture.mjs record <name> --prompt <text> [--level write|read]
- *        [--max-turns n] [--follow-up <text>] [--allow-edits]
+ *        [--max-turns n] [--follow-up <text>] [--allow-edits] [--agent claude|codex]
+ *        [--max-steps n]   (codex: the step limit)
  *
  * A recording USES THE SUBSCRIPTION OR API BUDGET of the `claude` it runs: keep
  * prompts tiny. It runs `claude` with `claudeRunArgs` from `dev-runs.mjs`, so
@@ -26,10 +27,12 @@ import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, readFileSync } fro
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { claudeRunArgs, userMessageLine } from "../dev-runs.mjs";
+import { claudeRunArgs, codexRunArgs, codexWatch, userEchoLine, userMessageLine } from "../dev-runs.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const FIXTURE_DIR = resolve(here, "../src/workspace/runReaders/__fixtures__/claude");
+const FIXTURE_ROOT = resolve(here, "../src/workspace/runReaders/__fixtures__");
+const FIXTURE_DIR = resolve(FIXTURE_ROOT, "claude");
+const CODEX_FIXTURE_DIR = resolve(FIXTURE_ROOT, "codex");
 
 const BUILTIN_TOOLS = new Set([
   "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "Glob", "Grep", "LS", "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite",
@@ -177,6 +180,90 @@ export function trimRun(lines, ctx) {
   return out;
 }
 
+/**
+ * The table names of `[mcp_servers.*]` and `[profiles.*]` in Codex's
+ * `config.toml`: the names a trimmed capture must not hold. Only table names
+ * are read, never a value.
+ */
+export function codexSensitiveNames(toml) {
+  const out = new Set();
+  for (const m of toml.matchAll(/^\s*\[(?:mcp_servers|profiles)\.("?)([^\]."]+)\1[.\]]/gm)) if (m[2].length >= 3) out.add(m[2]);
+  return [...out];
+}
+
+/**
+ * Trims a Codex run's lines (as the session buffer holds them) for a committed
+ * fixture. `ctx = { cwd, home, user, sensitive: string[] }`. Paths become
+ * `/repo` and `/home`, every UUID a fixed one (first seen = ...0001, so the
+ * thread id stays the same across turns), stderr lines are cut (they name MCP
+ * servers and carry log lines), MCP servers and tools get numbered names. THROWS,
+ * without printing the name, if the result still holds the home path, the user
+ * name, the working directory or a name of `ctx.sensitive`.
+ */
+export function trimCodexRun(lines, ctx) {
+  const cwds = new Set([ctx.cwd]);
+  try {
+    cwds.add(realpathSync(ctx.cwd));
+  } catch {
+    /* not on disk */
+  }
+  for (const c of [...cwds]) if (c.startsWith("/private/")) cwds.add(c.slice("/private".length));
+  const cwdList = [...cwds].sort((a, b) => b.length - a.length);
+  const uuidMap = new Map();
+  const servers = new Map();
+  const tools = new Map();
+  const numbered = (map, prefix, v) => {
+    if (!map.has(v)) map.set(v, `${prefix}-${map.size + 1}`);
+    return map.get(v);
+  };
+  const mapText = (str) => {
+    let t = str;
+    for (const c of cwdList) t = t.split(c).join("/repo");
+    if (ctx.home) t = t.split(ctx.home).join("/home");
+    return t.replace(UUID_RE, (u) => {
+      const k = u.toLowerCase();
+      if (!uuidMap.has(k)) uuidMap.set(k, `00000000-0000-4000-8000-${String(uuidMap.size + 1).padStart(12, "0")}`);
+      return uuidMap.get(k);
+    });
+  };
+  const walk = (v) => {
+    if (typeof v === "string") return mapText(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") {
+      const o = {};
+      for (const [k, x] of Object.entries(v)) o[mapText(k)] = walk(x);
+      return o;
+    }
+    return v;
+  };
+  const out = lines.map((l) => {
+    let o;
+    try {
+      o = JSON.parse(l);
+    } catch {
+      return mapText(l);
+    }
+    if (o && typeof o === "object") {
+      if (o.type === "gitwand/stderr") o = { ...o, line: "<cut: stderr>" };
+      else if (o.item && o.item.type === "mcp_tool_call") {
+        o = { ...o, item: { ...o.item } };
+        if (typeof o.item.server === "string") o.item.server = numbered(servers, "server", o.item.server);
+        if (typeof o.item.tool === "string") o.item.tool = numbered(tools, "tool", o.item.tool);
+      }
+    }
+    return JSON.stringify(walk(o));
+  });
+  const blob = out.join("\n");
+  const leaks = [
+    ["the home path", ctx.home],
+    ["the user name", ctx.user && ctx.user.length >= 3 ? ctx.user : null],
+    ...cwdList.map((c) => ["the working directory", c]),
+  ];
+  for (const [kind, needle] of leaks) if (needle && blob.includes(needle)) throw new Error(`trimmed output still contains ${kind}`);
+  for (const n of ctx.sensitive ?? []) if (blob.includes(n)) throw new Error("trimmed output still contains a configured MCP server or profile name");
+  return out;
+}
+
 // ── record ──────────────────────────────────────────────────────────────────
 
 function git(cwd, ...args) {
@@ -249,6 +336,85 @@ async function recordRaw({ prompt, level, maxTurns, followUp, allowEdits }) {
   return { lines, task, root };
 }
 
+/** Reads only the table names of Codex's config, to guard the trim. */
+function codexSensitiveFromConfig() {
+  const home = process.env.CODEX_HOME || join(homedir(), ".codex");
+  try {
+    return codexSensitiveNames(readFileSync(join(home, "config.toml"), "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Runs `codex` as GitWand does (`codexRunArgs`, the prompt on stdin, the step
+ * limit through `codexWatch`) and assembles the lines as the session buffer
+ * would hold them: a `gitwand/user` line, the stdout lines, stderr as JSON
+ * lines, `gitwand/turn-exit`; then the follow-up as a second turn.
+ */
+async function recordCodexRaw({ prompt, level, maxSteps, followUp }) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "gw-run-fixture-")));
+  const main = join(root, "main");
+  const task = join(root, "task");
+  mkdirSync(main);
+  git(main, "init", "-q", "-b", "main");
+  writeFileSync(join(main, "hello.txt"), "hello\n");
+  git(main, "add", ".");
+  git(main, "commit", "-q", "-m", "init");
+  git(main, "worktree", "add", "-q", "-b", "task/x", task);
+  const env = { ...process.env };
+  for (const k of ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) delete env[k];
+  const lines = [];
+  let thread = null;
+  const turn = (text, resume) =>
+    new Promise((resolveTurn, reject) => {
+      lines.push(userEchoLine(text).trimEnd());
+      const child = spawn("codex", codexRunArgs({ level, resume }), { cwd: task, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      const watch = codexWatch(maxSteps, resume);
+      child.stdin.end(text);
+      let buf = "";
+      child.stdout.on("data", (d) => {
+        buf += d.toString("utf8");
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          if (!line.trim()) continue;
+          lines.push(line);
+          const action = watch.line(line);
+          thread ??= watch.threadId();
+          if (action) {
+            lines.push(action.marker.trimEnd());
+            try {
+              process.kill(-child.pid, "SIGHUP");
+            } catch {
+              /* gone */
+            }
+          }
+        }
+      });
+      child.stderr.on("data", (d) => {
+        for (const l of d.toString("utf8").split("\n")) if (l.trim()) lines.push(JSON.stringify({ type: "gitwand/stderr", line: l }));
+      });
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        reject(new Error("the recording took more than 4 minutes"));
+      }, 240_000);
+      child.on("error", reject);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        lines.push(JSON.stringify({ type: "gitwand/turn-exit", code: code ?? null }));
+        resolveTurn();
+      });
+    });
+  await turn(prompt, null);
+  if (followUp) {
+    if (!thread) throw new Error("the first turn named no thread: no follow-up");
+    await turn(followUp, thread);
+  }
+  return { lines, task, root };
+}
+
 function arg(argv, name, fallback) {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : fallback;
@@ -261,6 +427,10 @@ export async function main(argv) {
     const [rawPath, outPath] = rest;
     if (!rawPath || !outPath) throw new Error("usage: trim <raw.jsonl> <out.jsonl>");
     const lines = readFileSync(rawPath, "utf8").split("\n").filter((l) => l.trim());
+    if (arg(rest, "--agent", "claude") === "codex") {
+      writeFileSync(outPath, trimCodexRun(lines, { ...ctxFor(arg(rest, "--cwd", "/nonexistent")), sensitive: codexSensitiveFromConfig() }).join("\n") + "\n");
+      return;
+    }
     const init = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((o) => o?.type === "system" && o.subtype === "init");
     const cwd = init?.cwd ?? "/nonexistent";
     writeFileSync(outPath, trimRun(lines, ctxFor(cwd)).join("\n") + "\n");
@@ -274,6 +444,19 @@ export async function main(argv) {
     const maxTurns = Number(arg(rest, "--max-turns", "10"));
     const followUp = arg(rest, "--follow-up", null);
     const allowEdits = rest.includes("--allow-edits");
+    if (arg(rest, "--agent", "claude") === "codex") {
+      console.error("A RECORDING USES YOUR CODEX PLAN OR API BUDGET. Keep prompts tiny.");
+      const maxSteps = Number(arg(rest, "--max-steps", "30"));
+      const { lines, task, root } = await recordCodexRaw({ prompt, level, maxSteps, followUp });
+      const rawPath = join(root, `raw-${name}.jsonl`);
+      writeFileSync(rawPath, lines.join("\n") + "\n");
+      console.error(`raw capture (never commit it): ${rawPath}`);
+      mkdirSync(CODEX_FIXTURE_DIR, { recursive: true });
+      const trimmed = trimCodexRun(lines, { ...ctxFor(task), sensitive: codexSensitiveFromConfig() });
+      writeFileSync(join(CODEX_FIXTURE_DIR, `${name}.jsonl`), trimmed.join("\n") + "\n");
+      console.error(`fixture written: ${join(CODEX_FIXTURE_DIR, `${name}.jsonl`)} (${trimmed.length} lines)`);
+      return;
+    }
     console.error("This recording uses your Claude subscription or API budget.");
     const { lines, task, root } = await recordRaw({ prompt, level, maxTurns, followUp, allowEdits });
     const rawPath = join(root, `raw-${name}.jsonl`);

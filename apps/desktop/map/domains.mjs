@@ -870,6 +870,8 @@ export const DOMAINS = {
       // "Start from" in the New task dialog: default base, branch or PR.
       // Trimmed Claude run streams the reader's tests read (see their README).
       "workspace/runReaders/__fixtures__/claude/*.jsonl",
+      // The Codex ones: the 2026-12-18 spike trimmed, and hand-written streams (their README says which).
+      "workspace/runReaders/__fixtures__/codex/*.jsonl",
       "workspace/runReaders/*.ts",
       "workspace/runState.ts",
       "workspace/runRecords.ts",
