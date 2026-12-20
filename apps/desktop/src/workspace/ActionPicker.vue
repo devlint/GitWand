@@ -59,7 +59,7 @@ function rowKey(e: CatalogEntry, i: number): string {
 function shadowNote(e: CatalogEntry): string | null {
   if (e.shadowedBy === null) return null;
   if (e.source === "repository") return tw("action.pickerShadowedRepo");
-  if (e.source === "personal") return tw("action.shadowedByRepo");
+  if (e.source === "personal") return tw(e.shadowedBy === "repository" ? "action.shadowedByRepo" : "action.pickerSameNameMine");
   return tw(e.shadowedBy === "repository" ? "action.builtinReplacedRepo" : "action.builtinReplacedMine");
 }
 function sameNameNote(e: CatalogEntry): string | null {

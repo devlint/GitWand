@@ -115,6 +115,15 @@ describe("ActionPicker", () => {
     expect(runBtn(r).disabled).toBe(false);
   });
 
+  it("a personal row shadowed by another personal Action does not claim the repository", async () => {
+    // Only later-version data reaches this: a kept unknown-agent entry sharing a key with a known one.
+    await mount({ catalog: catalog([], [{ ...personal("p1", "Tests"), agent: "gemini" }, personal("p2", "Tests")]) });
+    const later = rows().find((x) => x.textContent!.includes(en["run.notInstalled"].replace("{0}", "gemini")))!;
+    expect(later).toBeTruthy();
+    expect(later.textContent).not.toContain(en["action.shadowedByRepo"]);
+    expect(later.textContent).toContain(en["action.pickerSameNameMine"]);
+  });
+
   it("a repository file shadowed by another file shows its note and cannot run", async () => {
     await mount({ catalog: catalog([file("a.md", "x"), file("A.md", "y")], [], { "a.md": "trusted", "A.md": "trusted" }) });
     const r = rows().find((x) => x.textContent!.includes(en["action.pickerShadowedRepo"]))!;
