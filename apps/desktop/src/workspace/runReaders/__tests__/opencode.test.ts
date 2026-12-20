@@ -29,16 +29,16 @@ describe("opencode reader", () => {
     const items = readAll("write-run");
     expect(of(items, "start")[0]).toMatchObject({ apiKeySource: null });
     expect(of(items, "start")[1]).toMatchObject({ sessionId: "ses_FixtureSession000000000001" });
-    expect(of(items, "message").map((m) => [m.role, m.id])).toEqual([
-      ["user", "u0"],
-      ["assistant", "msg_Fixture0000000000000001:0"],
-    ]);
+    expect(of(items, "message").map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(of(items, "message")[0].id).toMatch(/^u0:/);
+    expect(of(items, "message")[1].id).toBe("msg_Fixture0000000000000001:0");
     expect(of(items, "turnStart")).toHaveLength(1);
     const tools = of(items, "tool");
-    expect(tools[0]).toEqual({ op: "tool", toolId: "call_1", name: "edit", summary: "edit", path: null });
-    expect(tools[1]).toEqual({ op: "tool", toolId: "call_1", name: "", summary: "/repo/a.txt", path: "/repo/a.txt" });
+    const T = "msg_Fixture0000000000000001:call_1";
+    expect(tools[0]).toEqual({ op: "tool", toolId: T, name: "edit", summary: "edit", path: null });
+    expect(tools[1]).toEqual({ op: "tool", toolId: T, name: "", summary: "/repo/a.txt", path: "/repo/a.txt" });
     expect(of(items, "toolResult")).toEqual([
-      { op: "toolResult", toolId: "call_1", ok: true, output: "Edit applied successfully.", outputTruncated: false, file: null },
+      { op: "toolResult", toolId: T, ok: true, output: "Edit applied successfully.", outputTruncated: false, file: null },
     ]);
     expect(of(items, "fileChange")).toEqual([{ op: "fileChange", toolId: "msg_Fixture0000000000000001", path: "a.txt", change: "modify" }]);
     expect(of(items, "usage")).toEqual([{ op: "usage", costUsd: 0, tokens: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0 } }]);
@@ -50,7 +50,10 @@ describe("opencode reader", () => {
 
   it("permission-denied: a denied item with the tool id", () => {
     const items = readAll("permission-denied");
-    expect(of(items, "denied")).toEqual([{ op: "denied", toolId: "call_1", tool: "shell", reason: "Not allowed in this run." }]);
+    // the backend scopes the denied tool id as the reader scopes the tool's steps
+    const T = "msg_Fixture0000000000000001:call_1";
+    expect(of(items, "denied")).toEqual([{ op: "denied", toolId: T, tool: "shell", reason: "Not allowed in this run." }]);
+    expect(of(items, "tool").every((x) => x.toolId === T)).toBe(true);
     expect(of(items, "tool")[1].summary).toBe("ls");
     expect(of(items, "toolResult")[0]).toMatchObject({ ok: false, output: "The user rejected permission to use this specific tool call." });
   });
@@ -63,7 +66,23 @@ describe("opencode reader", () => {
     expect(new Set(ids).size).toBe(4);
   });
 
+  it("tool ids are scoped by their message: one call id in two messages is two steps", () => {
+    const called = (data: object) => of(one({ type: "session.tool.called", data: { input: {}, executed: false, ...data } }), "tool")[0].toolId;
+    expect(called({ assistantMessageID: "m1", id: "call_0" })).toBe("m1:call_0");
+    expect(called({ assistantMessageID: "m2", id: "call_0" })).toBe("m2:call_0");
+    expect(called({ id: "call_0" })).toBe("call_0");
+    expect(called({})).toBe("tool:?");
+  });
+
+  it("user messages: distinct texts in one turn have distinct ids, the same line keeps its id", () => {
+    const user = (text: string) => of(one({ type: "gitwand/user", text }), "message")[0].id;
+    expect(user("first")).not.toBe(user("second"));
+    expect(user("first")).toBe(user("first"));
+    expect(user("first")).toMatch(/^u1:/);
+  });
+
   it("limit: limit-turns", () => {
+    expect(of(readAll("limit"), "message").map((m) => m.id)).toContain("msg_Fixture0000000000000001:0");
     expect(of(readAll("limit"), "end")).toEqual([
       { op: "end", outcome: "limit-turns", subtype: "gitwand/limit", text: "", turns: null, durationMs: null, costUsd: null, denials: 0, tokens: null },
     ]);

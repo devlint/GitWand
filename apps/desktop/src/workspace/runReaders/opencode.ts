@@ -46,8 +46,17 @@ function outputText(v: unknown): string {
   return "";
 }
 
-/** A tool event's call id is its `id` (every `session.tool.*` event has one). */
-const callId = (d: Json) => str(d.id) ?? "tool:?";
+/**
+ * A tool event's step id: `<assistantMessageID>:<id>`, as a call id is only unique within its
+ * message (the backend scopes `gitwand/denied.toolId` the same way); the `id` alone when the message
+ * is not named.
+ */
+function callId(d: Json): string {
+  const id = str(d.id);
+  if (id === null) return "tool:?";
+  const message = str(d.assistantMessageID);
+  return message === null ? id : `${message}:${id}`;
+}
 
 /** `reasoning` tokens are dropped by design: the run view's `Tokens` has no such field. */
 function readUsage(d: Json): RunItem[] {
@@ -157,7 +166,8 @@ export const readOpencodeLine: RunReader = (line, ctx) => {
       case "gitwand/user": {
         const text = str(o.text);
         // Written before the turn's `session.execution.started`: `ctx.turn` is still the previous turn's.
-        return text === null || text.trim() === "" ? [] : [{ op: "message", id: `u${ctx.turn}`, role: "user", text: showControls(text) }];
+        // A refused prompt starts no turn, so the text tells two instructions of one turn apart.
+        return text === null || text.trim() === "" ? [] : [{ op: "message", id: `u${ctx.turn}:${hash(text)}`, role: "user", text: showControls(text) }];
       }
       case "gitwand/limit":
         return str(o.limit) === "turns" ? [endItem("limit-turns", "gitwand/limit", "")] : unknownItem(type, line);

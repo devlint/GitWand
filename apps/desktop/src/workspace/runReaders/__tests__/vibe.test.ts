@@ -63,6 +63,39 @@ describe("vibe reader", () => {
     expect(of(readAll("turn-limit"), "turnExit")).toEqual([{ op: "turnExit", code: 3 }]);
   });
 
+  it("in-progress: an entry written in progress then completed is one step, one turn start", () => {
+    const items = readAll("in-progress");
+    expect(of(items, "turnStart")).toHaveLength(1);
+    const messages = of(items, "message");
+    expect(messages.map((m) => [m.role, m.id])).toEqual([
+      ["user", "message-userP"],
+      ["assistant", "assistant-fixtureP1"],
+    ]);
+    // the completed text, its blocks joined as Vibe joins them
+    expect(messages[1].text).toBe("Hello.\n\nDone.");
+    expect(messages.some((m) => m.text === "Hel")).toBe(false);
+  });
+
+  it("a harness message is not the user's: no message, no turn start", () => {
+    const ctx = { first: false, turn: 1 };
+    const msg = (source: string | null) =>
+      read(JSON.stringify({ id: "m-x", sessionId: "s", type: "message", role: "user", generationStatus: "completed", source, content: [{ type: "text", text: "context" }] }), ctx);
+    expect(of(msg("harness"), "message")).toHaveLength(0);
+    expect(of(msg("harness"), "turnStart")).toHaveLength(0);
+    expect(of(msg("turn_steer"), "message")).toHaveLength(1);
+    expect(of(msg(null), "message")).toHaveLength(1);
+    expect(of(msg("turn_start"), "turnStart")).toHaveLength(1);
+  });
+
+  it("id-less effects get a distinct id per line", () => {
+    const ctx = { first: false, turn: 2 };
+    const eff = (cmd: string) =>
+      of(read(JSON.stringify({ type: "effect", title: "shell", detail: { kind: "shell", toolName: "shell", input: { command: cmd } }, state: { status: "running" } }), ctx), "tool")[0].toolId;
+    expect(eff("ls")).not.toBe(eff("pwd"));
+    expect(eff("ls")).toBe(eff("ls"));
+    expect(eff("ls")).not.toBe("effect:?");
+  });
+
   it("no-export: a turn exit and no end", () => {
     const items = readAll("no-export");
     expect(of(items, "end")).toHaveLength(0);

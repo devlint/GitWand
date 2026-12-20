@@ -342,7 +342,7 @@ describe("committed Vibe fixtures", () => {
 
   it("has the expected set", () => {
     expect(files.sort()).toEqual([
-      "ask-denied.jsonl", "cut-start.jsonl", "follow-up.jsonl", "infra-failure.jsonl", "no-export.jsonl",
+      "ask-denied.jsonl", "cut-start.jsonl", "follow-up.jsonl", "in-progress.jsonl", "infra-failure.jsonl", "no-export.jsonl",
       "other-effects.jsonl", "price-limit.jsonl", "spike-accept-edits.jsonl", "turn-limit.jsonl",
       "unknown-and-missing.jsonl", "write-run.jsonl",
     ]);

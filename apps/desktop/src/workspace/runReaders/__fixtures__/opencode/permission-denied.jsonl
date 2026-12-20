@@ -4,7 +4,7 @@
 {"type":"session.execution.started","data":{"sessionID":"ses_FixtureSession000000000001"}}
 {"type":"session.tool.input.started","data":{"sessionID":"ses_FixtureSession000000000001","name":"shell","assistantMessageID":"msg_Fixture0000000000000001","id":"call_1"}}
 {"type":"session.tool.called","data":{"sessionID":"ses_FixtureSession000000000001","input":{"command":"ls"},"assistantMessageID":"msg_Fixture0000000000000001","id":"call_1","executed":false}}
-{"type":"gitwand/denied","toolId":"call_1","tool":"shell","reason":"Not allowed in this run."}
+{"type":"gitwand/denied","toolId":"msg_Fixture0000000000000001:call_1","tool":"shell","reason":"Not allowed in this run."}
 {"type":"session.tool.failed","data":{"sessionID":"ses_FixtureSession000000000001","error":{"type":"PermissionRejected","message":"The user rejected permission to use this specific tool call."},"assistantMessageID":"msg_Fixture0000000000000001","id":"call_1","executed":false}}
 {"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","text":"The command was refused.","assistantMessageID":"msg_Fixture0000000000000001","ordinal":0}}
 {"type":"session.execution.succeeded","data":{"sessionID":"ses_FixtureSession000000000001"}}

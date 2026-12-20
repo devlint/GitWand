@@ -2,5 +2,5 @@
 {"type":"gitwand/session","sessionId":"ses_FixtureSession000000000001"}
 {"type":"gitwand/user","text":"Keep going."}
 {"type":"session.execution.started","data":{"sessionID":"ses_FixtureSession000000000001"}}
-{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","text":"Step one."}}
+{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","assistantMessageID":"msg_Fixture0000000000000001","ordinal":0,"text":"Step one."}}
 {"type":"gitwand/limit","limit":"turns","max":1}

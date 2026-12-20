@@ -11,12 +11,13 @@ import type { RunItem, RunOutcome, RunReader } from "./types";
 
 const TOOL_PREFIX = "file_system.";
 
+/** A message's text blocks, joined as Vibe joins them (`PublicMessageEntry.text`). */
 function textOf(content: unknown): string {
   if (!Array.isArray(content)) return "";
   return content
     .map((b) => (isObj(b) && b.type === "text" && typeof b.text === "string" ? b.text : ""))
     .filter((t) => t !== "")
-    .join("\n");
+    .join("\n\n");
 }
 
 function nameOf(kind: string | null, toolName: string): string {
@@ -44,20 +45,28 @@ function nameOf(kind: string | null, toolName: string): string {
 }
 
 /** A fallback id for an entry with none: stable for the same line in the same turn, distinct otherwise. */
-function fallbackId(role: string, turn: number, line: string): string {
+function fallbackId(kind: "user" | "assistant" | "effect", turn: number, line: string): string {
   let h = 5381;
   for (let i = 0; i < line.length; i++) h = ((h * 33) ^ line.charCodeAt(i)) >>> 0;
-  return `message:t${turn}:${role}:${h.toString(36)}`;
+  return kind === "effect" ? `effect:t${turn}:${h.toString(36)}` : `message:t${turn}:${kind}:${h.toString(36)}`;
 }
 
+/** The sources of a message the user typed: a turn's instruction, a steer, or none named. */
+const USER_SOURCES = new Set([null, "turn_start", "turn_steer"]);
+
 function readMessage(o: Json, turn: number, line: string): RunItem[] {
+  // An entry still being written is written again, complete, under the same id: only that one counts.
+  if (str(o.generationStatus) === "in_progress") return [];
   const role = str(o.role);
   const text = textOf(o.content);
   if (role === "user") {
     const items: RunItem[] = [
       { op: "start", sessionId: str(o.sessionId), model: null, permissionMode: null, apiKeySource: null, cwd: null, additionalDirs: [] },
     ];
-    if (str(o.source) === "turn_start") items.push({ op: "turnStart" });
+    const source = str(o.source);
+    // `harness`: context Vibe added itself (an auto-fix event…), not something the user typed.
+    if (!USER_SOURCES.has(source)) return items;
+    if (source === "turn_start") items.push({ op: "turnStart" });
     if (text.trim() !== "") items.push({ op: "message", id: str(o.id) ?? fallbackId("user", turn, line), role: "user", text: showControls(text) });
     return items;
   }
@@ -94,8 +103,9 @@ function outputOf(state: Json): { output: string; truncated: boolean } {
   return Object.keys(out).length === 0 ? { output: "", truncated: false } : capOutput(compactJson(out));
 }
 
-function readEffect(o: Json): RunItem[] {
-  const toolId = str(o.id) ?? "effect:?";
+function readEffect(o: Json, turn: number, line: string): RunItem[] {
+  // An effect is written again under its id as its state changes; one with no id stands alone.
+  const toolId = str(o.id) ?? fallbackId("effect", turn, line);
   const detail = isObj(o.detail) ? o.detail : {};
   const display = isObj(detail.display) ? detail.display : {};
   const input = isObj(detail.input) ? detail.input : {};
@@ -200,7 +210,7 @@ export const readVibeLine: RunReader = (line, ctx) => {
       case "reasoning":
         return [];
       case "effect":
-        return readEffect(o);
+        return readEffect(o, ctx.turn, line);
       case "gitwand/vibe-end":
         return readEnd(o);
       case "gitwand/turn-exit":

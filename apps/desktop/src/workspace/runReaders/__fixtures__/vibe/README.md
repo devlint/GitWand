@@ -23,6 +23,7 @@ committed. Trimming: `apps/desktop/scripts/run-fixture.mjs trim --agent vibe` (n
 | `other-effects.jsonl` | hand-written, not a capture | `running`, `pending`, `blocked`, `cancelled` states; `todo`, `web_search`, `file_search`, `subagent` kinds; one effect id written three times. |
 | `unknown-and-missing.jsonl` | hand-written, not a capture | an unknown entry type, a line with no `type`, entries with no id, an effect with no `detail`, an end of all nulls, a line that is not JSON. |
 | `cut-start.jsonl` | hand-written, not a capture | the first line is the tail of a longer JSON line. |
+| `in-progress.jsonl` | hand-written, not a capture | a user and an assistant message each written first `in_progress`, then `completed` under the same id; an assistant message of two text blocks; a `harness` user message (context Vibe adds, not typed by the user). |
 
 ## Checked against Vibe's source (3.2.4)
 
