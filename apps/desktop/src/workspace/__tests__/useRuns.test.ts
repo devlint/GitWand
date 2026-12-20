@@ -202,6 +202,18 @@ describe("useRuns", () => {
     await sessions.closeTab("/t", tab.id);
     expect(() => push(lines("max-turns")[0] + "\n")).not.toThrow();
   });
+
+  it("closing a live run's tab records it as stopped", async () => {
+    const { runs, sessions, records } = setup();
+    const tab = await runs.startRun(opts);
+    runs.ensureFed("/t", tab);
+    feed("allow-deny");
+    const sid = tab.sessionId;
+    expect(records.recordForSession(sid)!.endedAt).toBeNull();
+    await sessions.closeTab("/t", tab.id);
+    expect(records.recordForSession(sid)).toMatchObject({ outcome: "stopped" });
+    expect(records.recordForSession(sid)!.endedAt).not.toBeNull();
+  });
 });
 
 describe("useRuns: Codex", () => {

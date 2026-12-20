@@ -9,7 +9,7 @@
 import { reactive } from "vue";
 import { applyRunToTab } from "../composables/useAgentStatus";
 import { attachTerminal, routeOutput } from "../composables/terminalOutput";
-import { onTabExit, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
+import { onTabExit, onTabRemoved, useTerminalSessions, type TerminalTab } from "../composables/useTerminalSessions";
 import { runSend, runStart, runStop, type RunAgentId, type RunLevel } from "../utils/backend-runs";
 import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunRecord, type RunRecords } from "./runRecords";
 import { endSentence } from "./runChrome";
@@ -46,6 +46,13 @@ const feeds = new Map<number, { carry: string; first: boolean; reader: RunReader
  * defaults ("read", 30) until the record is found, and takes the record's level and limits then.
  */
 const beforeRecord = new Set<number>();
+/**
+ * What to do when a fed run tab leaves its list (closed, its repo closed, its
+ * worktree removed): GitWand ended the run, so a record still open reads
+ * stopped, not "GitWand closed". A page reload removes no tab.
+ */
+const onRemoved = new Map<number, () => void>();
+let removedHooked = false;
 
 /** Tests only. */
 export function __resetRunsForTests(): void {
@@ -54,6 +61,8 @@ export function __resetRunsForTests(): void {
     f.offExit();
   }
   feeds.clear();
+  onRemoved.clear();
+  removedHooked = false;
   states.clear();
   beforeRecord.clear();
   __resetRunRecordsForTests();
@@ -168,6 +177,21 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     const st = stateOf(scope, tab);
     const feed = { carry: "", first: true, reader: readerFor(st.agent), off: () => {}, offExit: () => {} };
     feeds.set(tab.id, feed);
+    if (!removedHooked) {
+      removedHooked = true;
+      onTabRemoved((id) => onRemoved.get(id)?.());
+    }
+    onRemoved.set(tab.id, () => {
+      onRemoved.delete(tab.id);
+      feeds.delete(tab.id);
+      feed.off();
+      feed.offExit();
+      const rec = recordOf(tab);
+      if (rec && rec.endedAt === null) {
+        interruptOpenTools(st);
+        deps.records.update(rec.id, { endedAt: Date.now(), outcome: "stopped" });
+      }
+    });
     feed.off = attachTerminal(tab.id, (chunk, replay) => {
       const text = feed.carry + chunk;
       const parts = text.split("\n");
