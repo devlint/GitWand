@@ -9,7 +9,7 @@ const lines = (name: string) => readFileSync(join(dir, `${name}.jsonl`), "utf8")
 const read = readerFor("claude");
 
 function readAll(name: string): RunItem[] {
-  return lines(name).flatMap((l, i) => read(l, { first: i === 0 }));
+  return lines(name).flatMap((l, i) => read(l, { first: i === 0, turn: 0 }));
 }
 const ops = (items: RunItem[]) => items.map((i) => i.op);
 const of = <T extends RunItem["op"]>(items: RunItem[], op: T) =>
@@ -105,11 +105,11 @@ describe("claude reader", () => {
   });
 
   it("the stderr cut marker is a notice", () => {
-    expect(read('{"type":"gitwand/stderr-cut"}', { first: false })).toEqual([{ op: "notice", code: "stderr-cut", text: "" }]);
+    expect(read('{"type":"gitwand/stderr-cut"}', { first: false, turn: 0 })).toEqual([{ op: "notice", code: "stderr-cut", text: "" }]);
   });
 
   it("outcomes by subtype", () => {
-    const end = (o: object) => of(read(JSON.stringify({ type: "result", ...o }), { first: false }), "end")[0].outcome;
+    const end = (o: object) => of(read(JSON.stringify({ type: "result", ...o }), { first: false, turn: 0 }), "end")[0].outcome;
     expect(end({ subtype: "success", is_error: false })).toBe("done");
     expect(end({ subtype: "success", is_error: true })).toBe("error");
     expect(end({ subtype: "error_max_budget_usd" })).toBe("limit-budget");
@@ -118,7 +118,7 @@ describe("claude reader", () => {
 
   it("summaries by tool", () => {
     const tool = (name: string, input: object) =>
-      of(read(JSON.stringify({ type: "assistant", message: { id: "m", content: [{ type: "tool_use", id: "t", name, input }] } }), { first: false }), "tool")[0];
+      of(read(JSON.stringify({ type: "assistant", message: { id: "m", content: [{ type: "tool_use", id: "t", name, input }] } }), { first: false, turn: 0 }), "tool")[0];
     expect(tool("Bash", { command: "echo a\necho b" }).summary).toBe("echo a");
     expect(tool("Bash", { command: "x".repeat(500) }).summary.length).toBeLessThanOrEqual(200);
     expect(tool("Glob", { pattern: "**/*.ts" }).summary).toBe("**/*.ts");
@@ -134,18 +134,18 @@ describe("claude reader", () => {
 
   it("caps a tool output at 64 KiB", () => {
     const line = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "a".repeat(70_000) }] } });
-    const r = of(read(line, { first: false }), "toolResult")[0];
+    const r = of(read(line, { first: false, turn: 0 }), "toolResult")[0];
     expect(r.output).toHaveLength(64 * 1024);
     expect(r.outputTruncated).toBe(true);
   });
 
   it("joins array tool output", () => {
     const line = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] }] } });
-    expect(of(read(line, { first: false }), "toolResult")[0].output).toBe("a\nb");
+    expect(of(read(line, { first: false, turn: 0 }), "toolResult")[0].output).toBe("a\nb");
   });
 
   it("caps an unknown line's raw text at 2 KiB", () => {
-    const item = read(JSON.stringify({ type: "mystery", pad: "x".repeat(5000) }), { first: false })[0];
+    const item = read(JSON.stringify({ type: "mystery", pad: "x".repeat(5000) }), { first: false, turn: 0 })[0];
     expect(item.op).toBe("unknown");
     expect((item as Extract<RunItem, { op: "unknown" }>).raw.length).toBe(2048);
   });
@@ -155,7 +155,7 @@ describe("claude reader", () => {
     const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
     for (const f of readdirSync(dir).filter((x) => x.endsWith(".jsonl"))) {
       for (const line of lines(f.replace(/\.jsonl$/, ""))) {
-        expect(() => read(line, { first: false })).not.toThrow();
+        expect(() => read(line, { first: false, turn: 0 })).not.toThrow();
         for (let k = 0; k < 10; k++) {
           const at = Math.floor(rnd() * (line.length + 1));
           expect(() => read(line.slice(0, at), { first: k === 0 })).not.toThrow();
@@ -164,7 +164,7 @@ describe("claude reader", () => {
       }
     }
     for (const weird of ["", "null", "[]", "123", '"s"', "{", '{"type":5}', '{"type":"assistant","message":{"content":"x"}}']) {
-      expect(Array.isArray(read(weird, { first: false }))).toBe(true);
+      expect(Array.isArray(read(weird, { first: false, turn: 0 }))).toBe(true);
     }
   });
 });
