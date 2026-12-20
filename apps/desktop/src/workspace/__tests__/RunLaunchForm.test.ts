@@ -171,11 +171,17 @@ describe("RunLaunchForm", () => {
     expect(start().disabled).toBe(true);
   });
 
-  it("lists the four agents with their icons and no longer says the others come later", async () => {
+  it("lists the four agents with their icons", async () => {
     await mount();
     for (const a of ["claude", "codex", "vibe", "opencode"]) expect(radio(a)).not.toBeNull();
     expect(dlg().querySelectorAll(".ws-run__agent svg, .ws-run__agent img").length).toBeGreaterThanOrEqual(4);
-    expect(dlg().textContent).not.toContain("come later");
+  });
+
+  it("no workspace dictionary defines run.agentsLater any more", async () => {
+    const dicts = await Promise.all(
+      ["en", "fr", "es", "pt-BR", "zh-CN"].map((c) => import(`../../locales/workspace/${c}.ts`).then((m) => m.default as Record<string, string>)),
+    );
+    for (const d of dicts) expect(Object.keys(d)).not.toContain("run.agentsLater");
   });
 
   async function pick(a: string) {
@@ -205,9 +211,10 @@ describe("RunLaunchForm", () => {
     await pick("vibe");
     expect(dlg().textContent).toContain(tw("run.loginVibeApiKey"));
     expect(dlg().querySelector('input[step="0.5"]')).not.toBeNull();
+  });
+
+  it("Vibe with an unknown login says so", async () => {
     info = { installed: true, supported: true, login: "unknown", platformRefused: false };
-    app?.unmount();
-    document.body.innerHTML = "";
     await mount();
     await pick("vibe");
     expect(dlg().textContent).toContain(tw("run.loginVibeUnknown"));

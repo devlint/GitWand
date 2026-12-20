@@ -99,6 +99,8 @@ const NOT_SUPPORTED_KEY = {
   opencode: "run.notSupportedOpencode",
 } as const;
 const LOGIN_KEY = { chatgpt: "run.loginChatGpt", apiKey: "run.loginApiKeyCodex", unknown: "run.loginUnknownCodex" } as const;
+const NO_DOLLAR_KEY = { codex: "run.codexNoDollar", opencode: "run.opencodeNoDollar" } as const;
+const noDollarKey = computed(() => (form.agent === "codex" || form.agent === "opencode" ? NO_DOLLAR_KEY[form.agent] : null));
 const VIBE_LOGIN_KEY = { subscription: "run.loginVibeAccount", apiKey: "run.loginVibeApiKey", unknown: "run.loginVibeUnknown" } as const;
 const HINT_KEY = {
   claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
@@ -207,8 +209,7 @@ function onKey(e: KeyboardEvent) {
           </label>
         </div>
       </div>
-      <p v-if="codex" class="ws-run__note">{{ tw("run.codexNoDollar") }}</p>
-      <p v-if="form.agent === 'opencode'" class="ws-run__note">{{ tw("run.opencodeNoDollar") }}</p>
+      <p v-if="noDollarKey" class="ws-run__note">{{ tw(noDollarKey) }}</p>
       <p v-if="loginLine" class="ws-run__note">{{ loginLine }}</p>
       <div v-if="caps.dollar && (!subscription || form.useBudget)" class="ws-run__field">
         <label class="ws-run__label" :for="`${id}-budget`">{{ tw("run.budget") }}</label>
