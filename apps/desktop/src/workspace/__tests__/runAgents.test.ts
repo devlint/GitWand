@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { RUN_AGENTS, SUBSCRIPTION_KEY, agentCaps, isRunAgent } from "../runAgents";
+import { RUN_AGENTS, SUBSCRIPTION_KEY, agentCaps, isRunAgent, subscriptionKey } from "../runAgents";
 
 describe("runAgents", () => {
   it("lists the four agents in the form's order", () => {
@@ -25,10 +25,18 @@ describe("runAgents", () => {
 describe("SUBSCRIPTION_KEY", () => {
   it("every agent with a dollar limit has its subscription sentence; the others have none", () => {
     for (const a of RUN_AGENTS) {
-      if (agentCaps(a).dollar) expect(SUBSCRIPTION_KEY[a], a).toMatch(/^run\.noDollarLimit/);
-      else expect(SUBSCRIPTION_KEY[a], a).toBeNull();
+      if (agentCaps(a).dollar) expect(subscriptionKey(a), a).toMatch(/^run\.noDollarLimit/);
+      else expect(subscriptionKey(a), a).toBeNull();
     }
     expect(SUBSCRIPTION_KEY.claude).toBe("run.noDollarLimit");
     expect(SUBSCRIPTION_KEY.vibe).toBe("run.noDollarLimitVibe");
+    expect(Object.keys(SUBSCRIPTION_KEY).sort()).toEqual(RUN_AGENTS.filter((a) => agentCaps(a).dollar).sort());
+  });
+
+  it("the table is typed over the dollar agents only (vue-tsc checks these lines)", () => {
+    // @ts-expect-error Codex has no dollar limit, so no subscription sentence.
+    expect(SUBSCRIPTION_KEY.codex).toBeUndefined();
+    // @ts-expect-error OpenCode has no dollar limit either.
+    expect(SUBSCRIPTION_KEY.opencode).toBeUndefined();
   });
 });

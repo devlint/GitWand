@@ -23,12 +23,19 @@ export interface AgentCaps {
   usageEstimated: boolean;
 }
 
-const CAPS: Record<RunAgentId, AgentCaps> = {
+const CAPS = {
   claude: { dollar: true, limitWord: "turns", canAsk: true, perTurn: false, hooksReportAsks: true, usageEstimated: false },
   codex: { dollar: false, limitWord: "steps", canAsk: false, perTurn: true, hooksReportAsks: false, usageEstimated: false },
   vibe: { dollar: true, limitWord: "turns", canAsk: false, perTurn: true, hooksReportAsks: false, usageEstimated: false },
   opencode: { dollar: false, limitWord: "turns", canAsk: true, perTurn: false, hooksReportAsks: false, usageEstimated: true },
-};
+} as const satisfies Record<RunAgentId, AgentCaps>;
+
+/** The agents that take a dollar limit, read from the table. */
+export type DollarAgent = { [K in RunAgentId]: (typeof CAPS)[K]["dollar"] extends true ? K : never }[RunAgentId];
+
+export function isDollarAgent(agent: RunAgentId): agent is DollarAgent {
+  return CAPS[agent].dollar;
+}
 
 export function agentCaps(agent: RunAgentId): AgentCaps {
   return CAPS[agent];
@@ -48,12 +55,14 @@ export const LEVEL_HINT_KEY = {
 
 /**
  * The sentence a subscription login shows instead of a dollar limit, by agent
- * (what the run pays with). An agent with a dollar limit has one, the others
- * none (they never show the row); the test checks it against the caps table.
+ * (what the run pays with). Keyed by the dollar agents, so one added to CAPS
+ * does not compile without its sentence; the others never show the row.
  */
-export const SUBSCRIPTION_KEY: Record<RunAgentId, WorkspaceKey | null> = {
+export const SUBSCRIPTION_KEY: Record<DollarAgent, WorkspaceKey> = {
   claude: "run.noDollarLimit",
-  codex: null,
   vibe: "run.noDollarLimitVibe",
-  opencode: null,
 };
+
+export function subscriptionKey(agent: RunAgentId): WorkspaceKey | null {
+  return isDollarAgent(agent) ? SUBSCRIPTION_KEY[agent] : null;
+}

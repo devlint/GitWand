@@ -16,7 +16,7 @@ import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
 import { markInvisible } from "./actionFile";
 import RunAgentPicker from "./RunAgentPicker.vue";
-import { LEVEL_HINT_KEY, SUBSCRIPTION_KEY, agentCaps } from "./runAgents";
+import { LEVEL_HINT_KEY, agentCaps, subscriptionKey as subscriptionKeyOf } from "./runAgents";
 import type { RunRecord } from "./runRecords";
 import {
   BUDGET_MAX,
@@ -119,7 +119,7 @@ const NOT_SUPPORTED_KEY: Record<RunAgentId, WorkspaceKey> = {
 /** Why the form has no dollar limit (null: it has one). */
 const NO_DOLLAR_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: null, codex: "run.codexNoDollar", vibe: null, opencode: "run.opencodeNoDollar" };
 const noDollarKey = computed(() => NO_DOLLAR_KEY[form.agent]);
-const subscriptionKey = computed(() => SUBSCRIPTION_KEY[form.agent]);
+const subscriptionKey = computed(() => subscriptionKeyOf(form.agent));
 /** The login line by agent and login (null: none shown; Claude Code's login shows through the dollar limit). */
 const LOGIN_LINE_KEY: Record<RunAgentId, Record<LoginKind, WorkspaceKey> | null> = {
   claude: null,
