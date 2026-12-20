@@ -33,11 +33,16 @@ export function usedVariables(text: string): Set<ActionVariable> {
   return out;
 }
 
-/** One pass: a value that looks like a variable is not expanded again. */
+/**
+ * One pass: a value that looks like a variable is not expanded again. Every
+ * value is marked as well as sanitised: a branch name can come from a fork's
+ * PR, so a hidden character in it must show. Marking is idempotent, so the
+ * sections (already marked) pass through unchanged.
+ */
 export function expandVariables(text: string, values: Partial<Record<ActionVariable, string>>): string {
   return text.replace(VARIABLE_RE, (whole, name: ActionVariable) => {
     const v = values[name];
-    return v === undefined ? whole : sanitizeForPaste(v);
+    return v === undefined ? whole : sanitizeForPaste(markInvisible(v));
   });
 }
 
@@ -53,7 +58,12 @@ function blockMarked(s: string): string {
   return sanitizeForPaste(markInvisible(s.replace(/\r\n/g, "\n")));
 }
 
-/** The job id of a GitHub Actions job URL (`.../actions/runs/<run>/job/<id>`), on any host. */
+/**
+ * The job id of a GitHub Actions job URL (`.../actions/runs/<run>/job/<id>`), on
+ * any host. The owner/repo of the URL is not compared with the base repository
+ * here: the caller reads the log through the base repository's own job id, so a
+ * crafted URL can only attach another job log of that repository (still marked).
+ */
 export function jobIdFromDetailsUrl(url: string): number | null {
   let path: string;
   try {
@@ -66,20 +76,46 @@ export function jobIdFromDetailsUrl(url: string): number | null {
   const m = /\/actions\/runs\/\d+\/job\/(\d+)\/?$/.exec(path);
   if (!m) return null;
   const id = Number(m[1]);
-  return Number.isSafeInteger(id) ? id : null;
+  return id > 0 && Number.isSafeInteger(id) ? id : null;
 }
 
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]/g; // eslint-disable-line no-control-regex
 const LOG_TIMESTAMP = /^\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
+const GROUP_LINE = /^##\[(end)?group\]/;
+/** Lines before the last error, the error line included; and lines kept after it. */
 const EXCERPT_LINES = 40;
 const AFTER_ERROR_LINES = 5;
+/** A line longer than this keeps its head (the error class, `file:line`) and says what was cut. */
+export const LOG_LINE_MAX = 1_000;
 
-/** The part of a job log tail worth showing: around the last `##[error]`, or its last lines. */
+function lineText(raw: string): string {
+  // A progress line overwritten with \r shows its last segment, as in a terminal.
+  const segs = raw.split("\r");
+  let l = "";
+  for (let i = segs.length - 1; i >= 0; i--) {
+    if (segs[i] !== "") {
+      l = segs[i];
+      break;
+    }
+  }
+  l = l.replace(ANSI, "").replace(LOG_TIMESTAMP, "").trimEnd();
+  const c = cps(l);
+  return c.length > LOG_LINE_MAX ? `${c.slice(0, LOG_LINE_MAX).join("")} … (${c.length - LOG_LINE_MAX} characters cut)` : l;
+}
+
+/**
+ * The part of a job log tail worth showing: the lines up to the last
+ * `##[error]` and 5 after it, or the last 40 lines. Whole lines only: when the
+ * 4,000-code-point cap is hit (counted on this text, before marking and
+ * indentation) lines go from the top, never past the first error line of the
+ * window, then from the bottom. Dropped lines are said at the top or bottom.
+ */
 export function ciLogExcerpt(tail: string): string | null {
   const lines = tail
     .replace(/\r\n/g, "\n")
     .split("\n")
-    .map((l) => l.replace(ANSI, "").replace(LOG_TIMESTAMP, "").trimEnd());
+    .filter((l) => !GROUP_LINE.test(l.replace(ANSI, "").replace(LOG_TIMESTAMP, "")))
+    .map(lineText);
   while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   while (lines.length > 0 && lines[0].trim() === "") lines.shift();
   if (lines.length === 0) return null;
@@ -90,14 +126,27 @@ export function ciLogExcerpt(tail: string): string | null {
       break;
     }
   }
-  const end = lastError >= 0 ? Math.min(lines.length, lastError + AFTER_ERROR_LINES + 1) : lines.length;
-  const window = lines.slice(Math.max(0, end - EXCERPT_LINES), end).map((l) => {
-    const c = cps(l);
-    return c.length > LOG_EXCERPT_MAX ? c.slice(0, LOG_EXCERPT_MAX).join("") : l;
-  });
-  let text = window.join("\n");
-  const all = cps(text);
-  if (all.length > LOG_EXCERPT_MAX) text = all.slice(all.length - LOG_EXCERPT_MAX).join("");
+  let end = lastError >= 0 ? Math.min(lines.length, lastError + AFTER_ERROR_LINES + 1) : lines.length;
+  let start = Math.max(0, (lastError >= 0 ? lastError + 1 : end) - EXCERPT_LINES);
+  const render = () => {
+    const out: string[] = [];
+    if (start > 0) out.push(`… (${start} earlier lines left out)`);
+    out.push(...lines.slice(start, end));
+    if (end < lines.length) out.push(`… (${lines.length - end} later lines left out)`);
+    return out.join("\n");
+  };
+  // Never drop the first error line of the window.
+  let anchor = -1;
+  for (let i = start; i < end; i++) {
+    if (lines[i].includes("##[error]")) {
+      anchor = i;
+      break;
+    }
+  }
+  const floor = anchor >= 0 ? anchor : end - 1;
+  while (cps(render()).length > LOG_EXCERPT_MAX && start < floor) start++;
+  while (cps(render()).length > LOG_EXCERPT_MAX && end - 1 > floor) end--;
+  const text = render();
   return text.trim() === "" ? null : text;
 }
 
@@ -114,13 +163,22 @@ export function diffSection(i: {
     const name = f.status === "R" && f.oldPath ? `${inlineMarked(f.oldPath)} -> ${inlineMarked(f.path)}` : inlineMarked(f.path);
     out.push(`- ${f.status} ${name} ${f.binary ? "(binary)" : `(+${f.additions} -${f.deletions})`}`);
   }
-  if (i.files.length > DIFF_FILES_MAX) out.push(`(${i.files.length - DIFF_FILES_MAX} more files not listed)`);
+  if (i.files.length > DIFF_FILES_MAX) {
+    const rest = i.files.length - DIFF_FILES_MAX;
+    out.push(`(${rest} more file${rest === 1 ? "" : "s"} not listed)`);
+  }
   if (i.truncated) out.push("(the file list is truncated)");
   out.push(`Read the full diff with: git diff ${sanitizeForPaste(i.mergeBase)}`);
   return out.join("\n");
 }
 
-/** `excerpts` is keyed by the check's details url, or its name when it has none. */
+const EXCERPT_LEFT_OUT = "  (log excerpt left out: too long)";
+
+/**
+ * `excerpts` is keyed by the check's details url, or its name when it has none.
+ * Over the cap, excerpts go first (from the last check backwards), and only
+ * then check lines, so the cheap lines survive.
+ */
 export function failingChecksSection(i: {
   number: number;
   branch: string;
@@ -131,25 +189,49 @@ export function failingChecksSection(i: {
   const foot = "Read the failure logs (`gh run view --log-failed`, or the links above), fix the cause, and commit. Do not push.";
   const blocks = i.failed.map((c) => {
     const marked: FailedCheck = { name: inlineMarked(c.name), conclusion: inlineMarked(c.conclusion), url: inlineMarked(c.url) };
-    const block = [ciCheckLines([marked])[0]];
     const key = c.url || c.name;
-    if (i.excerpts.has(key)) {
-      const ex = i.excerpts.get(key);
-      if (ex == null) block.push("  (log not readable)");
-      else block.push("  Log excerpt:", ...blockMarked(ex).split("\n").map((l) => (l === "" ? "" : `    ${l}`)));
-    }
-    return block.join("\n");
+    const ex = i.excerpts.has(key) ? i.excerpts.get(key) : undefined;
+    return {
+      line: ciCheckLines([marked])[0],
+      ex,
+      keep: typeof ex === "string",
+    };
   });
+  const render = (b: (typeof blocks)[number]) => {
+    const out = [b.line];
+    if (b.ex === null) out.push("  (log not readable)");
+    else if (typeof b.ex === "string") {
+      if (b.keep) out.push("  Log excerpt:", ...blockMarked(b.ex).split("\n").map((l) => (l === "" ? "" : `    ${l}`)));
+      else out.push(EXCERPT_LEFT_OUT);
+    }
+    return out.join("\n");
+  };
   const build = (n: number) => {
     const rest = blocks.length - n;
-    return [head, ...blocks.slice(0, n), ...(rest > 0 ? [`(${rest} more failing checks not listed)`] : []), foot].join("\n");
+    return [
+      head,
+      ...blocks.slice(0, n).map(render),
+      ...(rest > 0 ? [`(${rest} more failing check${rest === 1 ? "" : "s"} not listed)`] : []),
+      foot,
+    ].join("\n");
   };
   let n = blocks.length;
-  while (n > 0 && cps(build(n)).length > FAILING_CHECKS_MAX) n--;
+  while (cps(build(n)).length > FAILING_CHECKS_MAX) {
+    let last = -1;
+    for (let k = n - 1; k >= 0; k--) {
+      if (blocks[k].keep) {
+        last = k;
+        break;
+      }
+    }
+    if (last >= 0) blocks[last].keep = false;
+    else if (n > 0) n--;
+    else break;
+  }
   return build(n);
 }
 
-/** `formatReviewForAgent`, cut at whole threads. */
+/** `formatReviewForAgent`, cut at whole threads: a thread that does not fit is skipped and later ones are tried. */
 export function prCommentsSection(i: { number: number; branch: string; threads: PrReviewComment[][] }): string {
   const mark = (r: PrReviewComment): PrReviewComment => ({
     ...r,
@@ -159,12 +241,14 @@ export function prCommentsSection(i: { number: number; branch: string; threads: 
   });
   const threads = i.threads.map((t) => t.map(mark));
   const branch = inlineMarked(i.branch);
-  const build = (n: number) => {
-    const rest = threads.length - n;
-    const text = formatReviewForAgent({ number: i.number, branch, threads: threads.slice(0, n) });
-    return rest > 0 ? `${text}\n(${rest} more thread${rest === 1 ? "" : "s"} not included)` : text;
-  };
-  let n = threads.length;
-  while (n > 0 && cps(build(n)).length > PR_COMMENTS_MAX) n--;
-  return build(n);
+  const note = (rest: number) => `\n(${rest} more thread${rest === 1 ? "" : "s"} not included)`;
+  const text = (chosen: PrReviewComment[][]) => formatReviewForAgent({ number: i.number, branch, threads: chosen });
+  const all = text(threads);
+  if (cps(all).length <= PR_COMMENTS_MAX) return all;
+  const reserve = cps(note(threads.length)).length;
+  const chosen: PrReviewComment[][] = [];
+  for (const t of threads) {
+    if (cps(text([...chosen, t])).length + reserve <= PR_COMMENTS_MAX) chosen.push(t);
+  }
+  return text(chosen) + note(threads.length - chosen.length);
 }
