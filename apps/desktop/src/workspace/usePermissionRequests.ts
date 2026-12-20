@@ -10,7 +10,8 @@ import {
   onAgentPermission,
 } from "../utils/backend-agent";
 import type { PermissionEvent, PermissionRequestInfo } from "../utils/agentPermissions";
-import { noteAnswered } from "../composables/useAgentStatus";
+import { handleHookEvent, noteAnswered } from "../composables/useAgentStatus";
+import { useTerminalSessions } from "../composables/useTerminalSessions";
 
 export type PendingRequest = PermissionRequestInfo & { scope: string | null; tabId: number | null };
 
@@ -56,8 +57,19 @@ export function startPermissionRequests(deps: {
     if (!raw.value.some((r) => r.requestId === requestId)) return;
     raw.value = raw.value.filter((r) => r.requestId !== requestId);
   }
+  /**
+   * A request of a background run that is not Claude's (OpenCode's: GitWand holds it itself, no hook
+   * reports it): the run's row reads blocked, as a Claude run's does through its PermissionRequest
+   * hook. A Claude run's own hook event does that, so it is left alone.
+   */
+  function noteRunAsked(info: PermissionRequestInfo): void {
+    const found = useTerminalSessions().tabBySession(info.sessionId);
+    if (!found || found.tab.type !== "run" || found.tab.agentSeen === "claude") return;
+    handleHookEvent({ sessionId: info.sessionId, event: "PermissionRequest", toolName: info.toolName, message: `${info.toolName}: ${info.summary.text}` });
+  }
   function onEvent(e: PermissionEvent): void {
     if (e.kind === "added") {
+      noteRunAsked(e.request);
       if (inflight > 0) {
         resolvedMeanwhile.delete(e.request.requestId);
         addedMeanwhile.set(e.request.requestId, e.request);

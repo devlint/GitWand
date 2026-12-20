@@ -47,16 +47,20 @@ vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).
 vi.mock("../workspaceMenu", async (importOriginal) =>
   (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
 );
-vi.mock("../../utils/backend-agent", async (importOriginal) =>
-  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
-);
+vi.mock("../../utils/backend-agent", async (importOriginal) => ({
+  ...(await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+  agentPermissionAnswer: vi.fn(async () => "answered"),
+}));
 vi.mock("../../utils/focusVisible", async () => {
   const { focusState } = await import("./workspaceShellMocks");
   return { focusIsVisible: () => focusState.visible };
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
-import { fakeFiles } from "./workspaceShellMocks";
+import { fakeFiles, perm } from "./workspaceShellMocks";
+import { runAgentInfo, runSend } from "../../utils/backend-runs";
+import { agentPermissionAnswer } from "../../utils/backend-agent";
+import { ALLOW_ARM_MS } from "../permissionAnswers";
 import { X, container, mountShell, radio, settle, useShellHarness } from "./workspaceShellHarness";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
@@ -259,5 +263,146 @@ describe("WorkspaceShell — background runs", () => {
     container.querySelector<HTMLElement>('[data-resume="dismiss"]')!.click();
     await settle();
     expect(container.querySelector(".ws-resume")).toBeNull();
+  });
+});
+
+// ─── Vibe and OpenCode runs, end to end in the shell ─────────────────
+
+const agentFixture = (agent: string, name: string) =>
+  readFileSync(join(__dirname, "..", "runReaders", "__fixtures__", agent, name + ".jsonl"), "utf8").split("\n").filter(Boolean);
+const feedLines = (lines: string[]) => lines.forEach((l) => fake.onOutput!(l + "\n"));
+/** The lines up to and including the first one that contains `marker`. */
+const through = (lines: string[], marker: string) => lines.slice(0, lines.findIndex((l) => l.includes(marker)) + 1);
+const after = (lines: string[], marker: string) => lines.slice(lines.findIndex((l) => l.includes(marker)) + 1);
+const runTabs = () => tabs(X).filter((t) => t.type === "run");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** "+" menu, "Run in background…", pick the agent, type, Start. */
+async function startFromMenu(agent: "vibe" | "opencode", prompt = "Create a.txt with one line.") {
+  useTasks().select(X);
+  await settle();
+  launcher("shell")!.click();
+  await settle();
+  container.querySelector<HTMLButtonElement>(".tp__new")!.click();
+  await settle();
+  [...container.querySelectorAll<HTMLButtonElement>('.tp__menu [role="menuitem"]')].find((b) => b.textContent!.includes(tw("run.menuItem")))!.click();
+  await vi.waitFor(() => expect(form()).not.toBeNull(), { timeout: 5000 });
+  await settle();
+  const pick = form()!.querySelector<HTMLInputElement>(`input[type="radio"][value="${agent}"]`)!;
+  pick.click();
+  pick.dispatchEvent(new Event("change"));
+  await settle();
+  await type(prompt);
+  form()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+  await settle();
+}
+async function followUp(text: string) {
+  const area = container.querySelector<HTMLTextAreaElement>(".ws-runview__input")!;
+  area.value = text;
+  area.dispatchEvent(new Event("input"));
+  await settle();
+  [...container.querySelectorAll<HTMLButtonElement>(".ws-runview__btn--primary")].find((b) => b.textContent!.trim() === tw("run.send"))!.click();
+  await settle();
+}
+
+describe("WorkspaceShell — Vibe runs", () => {
+  it("'+' > Run in background > Vibe > Start: a Vibe Run tab, the limits sent, the tab alive through the turn exit, a follow-up in the same tab", async () => {
+    vi.mocked(runAgentInfo).mockResolvedValue({ installed: true, supported: true, login: "apiKey", platformRefused: false });
+    await mountShell();
+    await startFromMenu("vibe");
+    expect(fake.started).toHaveLength(1);
+    expect(fake.started[0]).toMatchObject({ taskPath: X, agent: "vibe", level: "write", maxTurns: 30, maxBudgetUsd: expect.any(Number), resume: null });
+    const t = runTabs();
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ type: "run", agentSeen: "vibe", readOnly: true });
+    await vi.waitFor(() => expect(container.querySelector(".ws-runview")).not.toBeNull(), { timeout: 5000 });
+    expect(container.querySelector(".ws-runview__head")!.textContent).toContain("Vibe · background run");
+
+    const lines = agentFixture("vibe", "follow-up");
+    feedLines(through(lines, '"type":"gitwand/vibe-end"'));
+    await settle();
+    expect(t[0].status).toBe("yourTurn");
+    expect(summarizeSessions(tabs(X)).status).toBe("yourTurn");
+    // the per-turn process exits: the tab stays alive and waiting
+    feedLines(through(after(lines, '"type":"gitwand/vibe-end"'), '"type":"gitwand/turn-exit"'));
+    await settle();
+    expect(t[0].alive).toBe(true);
+    expect(t[0].status).toBe("yourTurn");
+    expect(container.querySelector(".ws-runview__end")).not.toBeNull();
+
+    await followUp("Now add a second line.");
+    expect(runSend).toHaveBeenCalledWith(t[0].sessionId, "Now add a second line.");
+    // the second turn lands in the same tab
+    feedLines(after(lines, '"type":"gitwand/turn-exit"'));
+    await settle();
+    expect(runTabs()).toHaveLength(1);
+    expect(container.querySelector(".ws-runview")!.textContent).toContain("Added the second line.");
+    expect(t[0].status).toBe("yourTurn");
+    expect(t[0].alive).toBe(true);
+  });
+});
+
+describe("WorkspaceShell — OpenCode runs", () => {
+  it("Start sends agent opencode with no dollar limit; the stream drives the row; a follow-up goes to the same run", async () => {
+    vi.mocked(runAgentInfo).mockResolvedValue({ installed: true, supported: true, login: "unknown", platformRefused: false });
+    await mountShell();
+    await startFromMenu("opencode", "Create a.txt.");
+    expect(fake.started[0]).toMatchObject({ taskPath: X, agent: "opencode", level: "write", maxBudgetUsd: null, resume: null });
+    const t = runTabs();
+    expect(t[0]).toMatchObject({ type: "run", agentSeen: "opencode", readOnly: true });
+    await vi.waitFor(() => expect(container.querySelector(".ws-runview")).not.toBeNull(), { timeout: 5000 });
+    expect(container.querySelector(".ws-runview__head")!.textContent).toContain("OpenCode · background run");
+
+    const lines = agentFixture("opencode", "follow-up");
+    const firstEnd = lines.findIndex((l) => l.includes("session.execution.succeeded"));
+    feedLines(lines.slice(0, firstEnd - 1));
+    await settle();
+    expect(t[0].status).toBe("working");
+    feedLines(lines.slice(firstEnd - 1, firstEnd + 1));
+    await settle();
+    expect(t[0].status).toBe("yourTurn");
+    expect(t[0].alive).toBe(true);
+
+    await followUp("Now add a second line.");
+    expect(runSend).toHaveBeenCalledWith(t[0].sessionId, "Now add a second line.");
+    feedLines(lines.slice(firstEnd + 1));
+    await settle();
+    expect(runTabs()).toHaveLength(1);
+    expect(container.querySelector(".ws-runview")!.textContent).toContain("Added it.");
+    expect(t[0].status).toBe("yourTurn");
+  });
+
+  it("a permission request for the run's session shows the card in the task, the row reads blocked, and Allow answers through the existing wrapper", async () => {
+    vi.mocked(runAgentInfo).mockResolvedValue({ installed: true, supported: true, login: "unknown", platformRefused: false });
+    await mountShell();
+    await startFromMenu("opencode", "Run ls.");
+    const tab = runTabs()[0];
+    const lines = agentFixture("opencode", "permission-denied");
+    feedLines(through(lines, '"session.tool.called"'));
+    await settle();
+    expect(tab.status).toBe("working");
+    await vi.waitFor(() => expect(perm.emit).not.toBeNull(), { timeout: 5000 });
+    const requestId = "e".repeat(32);
+    perm.emit!({
+      kind: "added",
+      request: {
+        requestId,
+        sessionId: tab.sessionId,
+        toolName: "shell",
+        summary: { text: "ls", detail: null, lineCount: null, truncated: false },
+        receivedAt: 1,
+      },
+    });
+    await settle();
+    const card = container.querySelector(".ws-frame-perms .ws-perm");
+    expect(card).not.toBeNull();
+    expect(tab.status).toBe("blocked");
+    expect(summarizeSessions(tabs(X)).status).toBe("blocked");
+    await sleep(ALLOW_ARM_MS + 20);
+    [...card!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === tw("perm.allow"))!.click();
+    await settle();
+    expect(agentPermissionAnswer).toHaveBeenCalledWith(requestId, "allow", undefined);
+    // answered from GitWand: the run goes on
+    expect(tab.status).toBe("working");
   });
 });

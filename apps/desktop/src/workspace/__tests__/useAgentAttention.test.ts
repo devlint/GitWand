@@ -55,7 +55,7 @@ function setup(
   const stop = startAgentNotifications({
     label: (s) => (s === "/wt" ? "fix-login" : null),
     repoOf: (s) => (s === "/wt" ? "/repo" : null),
-    agentName: (_scope, t) => (t.agentSeen === "codex" ? "Codex" : "Claude Code"),
+    agentName: (_scope, t) => ({ codex: "Codex", vibe: "Vibe", opencode: "OpenCode" })[t.agentSeen as string] ?? "Claude Code",
     record,
     shownScope: () => over.shown ?? null,
     activeTabId: (scope) => (scope === over.shown ? (over.activeTab ?? 1) : null),
@@ -597,6 +597,48 @@ describe("background runs (tab type run)", () => {
     expect(record).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: "agent-finished", title: tw("feed.runEnded", "Claude Code", "Stopped at the 30-turn limit") }),
     );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("a Vibe run's turn end reads 'Vibe run: Done', at each turn", () => {
+    const { record } = setup();
+    const t = { ...runTab(), agentSeen: "vibe" };
+    runChange(t, "yourTurn", "working", "Done");
+    runChange(t, "working", "yourTurn");
+    runChange(t, "yourTurn", "working", "Done");
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "your-turn", title: "Vibe run: Done", sessionId: 97 }));
+  });
+
+  it("an OpenCode run that hit its limit reads 'OpenCode run: Stopped at the 1-turn limit'; Stop reads 'OpenCode run stopped'; neither notifies", () => {
+    const outcomes: Record<string, { outcome: string; sentence: string }> = {
+      "0": { outcome: "limit-turns", sentence: "Stopped at the 1-turn limit" },
+      "1": { outcome: "stopped", sentence: "you stopped it" },
+    };
+    const { record, notify } = setup({ focused: false, runExit: (_s, _t, code) => outcomes[String(code)] });
+    const t = { ...runTab(), agentSeen: "opencode" };
+    exitListener!("/wt", t, 0);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-finished", title: "OpenCode run: Stopped at the 1-turn limit" }));
+    exitListener!("/wt", t, 1);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: "OpenCode run stopped" }));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("a blocked OpenCode run records a blocked entry naming OpenCode", () => {
+    const { record } = setup();
+    const t = { ...runTab(), agentSeen: "opencode" };
+    change(t, "blocked", "working", { event: "PermissionRequest", message: "shell: ls" });
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "blocked", title: "OpenCode run needs an answer" }));
+  });
+
+  it("a replayed Vibe or OpenCode end records nothing, and the same state seen live next neither", () => {
+    const { record, notify } = setup({ focused: false });
+    for (const agent of ["vibe", "opencode"]) {
+      const t = { ...runTab("working", agent === "vibe" ? 7 : 8), agentSeen: agent };
+      runChange(t, "yourTurn", "unknown", "Done", true);
+      runChange(t, "yourTurn", "yourTurn", "Done");
+    }
+    expect(record).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
 });
