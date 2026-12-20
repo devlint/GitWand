@@ -274,6 +274,12 @@ describe("PrPane empty-state layout", () => {
 });
 
 describe("PrPane — contextual Actions", () => {
+  it("the strip's rule beats `.ws-pr__body > *` (flex: none at the same shape as the send error)", () => {
+    const css = strip(styleOf(readFileSync(resolve(__dirname, "../PrPane.vue"), "utf8")));
+    expect(ruleBodies(css, ".ws-pr__body > .ws-pr__actions")).toContain("flex: none");
+    expect(ruleBodies(css, ".ws-pr__actions")).toBe("");
+  });
+
   const FAILING: PrStanding = {
     ...PR_STANDING,
     url: "https://github.com/o/r/pull/7",
@@ -349,5 +355,55 @@ describe("PrPane — contextual Actions", () => {
     b.click();
     await settle();
     expect(a.runByKey).not.toHaveBeenCalled();
+  });
+
+  it("a null result shows nothing", async () => {
+    const a = provide(null);
+    await mount({ standing: FAILING, panel: fakePanel(), error: null });
+    btn(tw("action.fixCiButton"))!.click();
+    await settle();
+    expect(a.runByKey).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
+  });
+
+  it("Address is absent while the panel loads or holds another PR's comments", async () => {
+    provide();
+    await mount({ standing: PR_STANDING, panel: fakePanel(THREADS, true), error: null });
+    expect(btn(tw("action.addressReviewButton"))).toBeUndefined();
+    app!.unmount();
+    host.remove();
+    const other = fakePanel(THREADS);
+    other.selectedPr.value = { number: 6 };
+    await mount({ standing: PR_STANDING, panel: other, error: null });
+    expect(btn(tw("action.addressReviewButton"))).toBeUndefined();
+  });
+
+  it("a refusal is dropped when the PR changed meanwhile, and cleared when the CI stops failing", async () => {
+    const a = provide("Refused.");
+    const cur = shallowRef<PrStanding>(FAILING);
+    let finish!: (v: string | null) => void;
+    a.runByKey.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    const panel = fakePanel(THREADS);
+    app = createApp({ render: () => h(PrPane, { standing: cur.value, panel: panel as never, error: null, taskPath: "/task" }) });
+    app.provide(ACTION_RUN_KEY, { disabledReason: () => null, runByKey: (p: string, k: string, known?: unknown) => a.runByKey(p, k, known) } as never);
+    app.mount(host);
+    await settle();
+    btn(tw("action.fixCiButton"))!.click();
+    cur.value = { ...FAILING, ci: null } as PrStanding; // the CI stopped failing meanwhile
+    await settle();
+    finish("Refused.");
+    await settle();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
+    // A refusal that shows is cleared once the CI stops failing.
+    cur.value = FAILING;
+    await settle();
+    btn(tw("action.fixCiButton"))!.click();
+    await settle();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")!.textContent).toContain("Refused.");
+    cur.value = { ...FAILING, ci: null } as PrStanding;
+    await settle();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
   });
 });

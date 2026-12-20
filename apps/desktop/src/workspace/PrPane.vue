@@ -59,7 +59,17 @@ const actionReason = computed(() => (actionRun ? actionRun.disabledReason(props.
 const actionPending = ref<BuiltinKey | null>(null);
 const actionError = ref("");
 const failingChecks = computed(() => (props.standing.kind === "pr" && props.standing.ci?.kind === "failing" ? props.standing.ci.failed : null));
-const hasThreads = computed(() => (props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
+/** The panel's comments belong to the PR on screen: it is not loading and has selected this PR's number. */
+const commentsOfThisPr = computed(() => {
+  const p = props.panel;
+  return p !== null && props.standing.kind === "pr" && !p.detailLoading.value && p.selectedPr.value?.number === props.standing.number;
+});
+const hasThreads = computed(() => (commentsOfThisPr.value && props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
+/** What a refusal was about: it is dropped once the task, the PR or the condition changes. */
+const actionContext = computed(() => `${props.taskPath}:${props.standing.kind === "pr" ? props.standing.number : ""}:${failingChecks.value !== null}:${hasThreads.value}`);
+watch(actionContext, () => {
+  actionError.value = "";
+});
 
 async function runAction(key: BuiltinKey): Promise<void> {
   const st = props.standing;
@@ -70,13 +80,15 @@ async function runAction(key: BuiltinKey): Promise<void> {
     known.prUrl = st.url;
     known.failed = failingChecks.value;
   } else {
-    if (!props.panel) return;
+    if (!props.panel || !hasThreads.value) return;
     known.comments = props.panel.prComments.value;
   }
   actionPending.value = key;
   actionError.value = "";
+  const context = actionContext.value;
   try {
-    actionError.value = (await actionRun.runByKey(props.taskPath, key, known)) ?? "";
+    const refusal = await actionRun.runByKey(props.taskPath, key, known);
+    if (actionContext.value === context) actionError.value = refusal ?? "";
   } finally {
     actionPending.value = null;
   }
@@ -207,7 +219,7 @@ watch(
   flex: none;
   padding: var(--space-2) var(--space-5);
 }
-.ws-pr__actions {
+.ws-pr__body > .ws-pr__actions {
   flex: none;
   display: flex;
   flex-wrap: wrap;
