@@ -753,7 +753,7 @@ const en = {
   "action.fileError.startWithoutAsking": "Line {0}: only your own Actions can start without asking.",
   "action.fileError.emptyInstruction": "The instruction is empty.",
   "action.fileError.instructionTooLong": "The instruction is longer than 16,000 characters.",
-  "action.fileError.invisibleChars": "Contains invisible text-direction characters.",
+  "action.fileError.invisibleChars": "Contains invisible or control characters.",
   "action.fileError.invisibleChars.name": "Line {0}: the name contains an invisible or text-direction character.",
   "action.fileError.invisibleChars.description": "Line {0}: the description contains an invisible or text-direction character.",
 } as const;

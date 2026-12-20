@@ -733,7 +733,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fileError.unclosedFrontMatter": "L'en-tête n'a pas de ligne --- de fermeture.",
   "action.fileError.badLine": "Ligne {0} : écrivez clé: valeur.",
   "action.fileError.unknownKey": "Ligne {0} : clé {1} inconnue.",
-  "action.fileError.duplicateKey": "Ligne {0} : {1} est donné deux fois.",
+  "action.fileError.duplicateKey": "Ligne {0} : {1} est indiqué deux fois.",
   "action.fileError.unsupportedValue": "Ligne {0} : seules les valeurs simples sont autorisées.",
   "action.fileError.badDisplayName": "Ligne {0} : le nom doit faire de 1 à 60 caractères.",
   "action.fileError.badDescription": "Ligne {0} : la description doit faire 200 caractères au plus.",
@@ -744,7 +744,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fileError.startWithoutAsking": "Ligne {0} : seules vos propres Actions peuvent démarrer sans confirmation.",
   "action.fileError.emptyInstruction": "L'instruction est vide.",
   "action.fileError.instructionTooLong": "L'instruction dépasse 16 000 caractères.",
-  "action.fileError.invisibleChars": "Contient des caractères invisibles ou de direction du texte.",
+  "action.fileError.invisibleChars": "Contient des caractères invisibles ou de contrôle.",
   "action.fileError.invisibleChars.name": "Ligne {0} : le nom contient un caractère invisible ou de direction du texte.",
   "action.fileError.invisibleChars.description": "Ligne {0} : la description contient un caractère invisible ou de direction du texte.",
 };

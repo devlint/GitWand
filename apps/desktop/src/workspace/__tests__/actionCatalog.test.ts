@@ -73,6 +73,13 @@ describe("buildCatalog", () => {
     expect(entryForKey(cat, "fix-ci")).toBe(b);
   });
 
+  it("two repository files with one display name under different keys: the later one is noted", () => {
+    const cat = buildCatalog({ ...none, listing: listing([file("a.md", "---\nname: Same\n---\nx"), file("b.md", "---\nname: same\n---\ny")]) });
+    expect(cat[0].sameNameAs).toBeNull();
+    expect(cat[1].sameNameAs).toBe("repository");
+    expect(cat[1].shadowedBy).toBeNull();
+  });
+
   it("names are compared in NFC", () => {
     const cat = buildCatalog({ ...none, listing: listing([file("zzz.md", "---\nname: \u00c9crire\n---\nx")]), personal: [personal("p1", "E\u0301crire")] });
     expect(cat.find((e) => e.source === "personal")!.sameNameAs).toBe("repository");

@@ -726,7 +726,7 @@ const dict: Record<WorkspaceKey, string> = {
   "action.builtin.addressReviewDescription": "向智能体提供拉取请求中未解决的评审意见。",
   "action.fileError.tooLarge": "超过 32 KB。",
   "action.fileError.notText": "不是文本文件（UTF-8）。",
-  "action.fileError.badName": "文件名不允许：只能使用字母、数字、- 和 _，然后是 .md。",
+  "action.fileError.badName": "不允许此文件名：只能使用字母、数字、- 和 _，然后是 .md。",
   "action.fileError.reservedName": "以 personal- 开头的名称是保留的。",
   "action.fileError.symlink": "这是链接，GitWand 不会跟随它。",
   "action.fileError.unreadable": "无法读取。",
@@ -744,9 +744,9 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fileError.startWithoutAsking": "第 {0} 行：只有你自己的操作可以不经询问直接启动。",
   "action.fileError.emptyInstruction": "指令为空。",
   "action.fileError.instructionTooLong": "指令超过 16,000 个字符。",
-  "action.fileError.invisibleChars": "含有不可见字符或文字方向字符。",
-  "action.fileError.invisibleChars.name": "第 {0} 行：名称含有不可见字符或文字方向字符。",
-  "action.fileError.invisibleChars.description": "第 {0} 行：描述含有不可见字符或文字方向字符。",
+  "action.fileError.invisibleChars": "含有不可见字符或控制字符。",
+  "action.fileError.invisibleChars.name": "第 {0} 行：名称含有不可见字符或控制字符。",
+  "action.fileError.invisibleChars.description": "第 {0} 行：描述含有不可见字符或控制字符。",
 };
 
 export default dict;

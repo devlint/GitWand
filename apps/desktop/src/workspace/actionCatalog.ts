@@ -204,7 +204,9 @@ export function buildCatalog(i: {
     e.shadowedBy = winner && winner !== e ? (winner.source as "repository" | "personal") : null;
     let best: ActionSource | null = null;
     for (const o of live) {
-      if (RANK[o.source] >= RANK[e.source] || o.key === e.key || nameOf(o) !== nameOf(e)) continue;
+      if (o === e || o.key === e.key || nameOf(o) !== nameOf(e)) continue;
+      // A higher source always counts; the same source counts for the later entry only.
+      if (RANK[o.source] > RANK[e.source] || (o.source === e.source && live.indexOf(o) > live.indexOf(e))) continue;
       if (best === null || RANK[o.source] < RANK[best]) best = o.source;
     }
     e.sameNameAs = best as "repository" | "personal" | null;
