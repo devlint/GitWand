@@ -1,0 +1,7 @@
+{"id":"x-1","sessionId":"00000000-0000-4000-8000-000000000001","type":"hologram","turnId":"turn-fixture0009","text":"?"}
+{"type":"something.new","x":1}
+{"sessionId":"00000000-0000-4000-8000-000000000001","type":"message","role":"assistant","content":[{"type":"text","text":"no id"}]}
+{"id":"effect-fixtureU","sessionId":"00000000-0000-4000-8000-000000000001","type":"effect","title":"mystery"}
+{"type":"gitwand/vibe-end","outcome":"finished","stopReason":null,"error":null,"sessionId":null,"usage":null,"costUsd":null,"steps":null}
+this line is not json
+{"type":"gitwand/turn-exit","code":0}

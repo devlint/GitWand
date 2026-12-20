@@ -1,0 +1,4 @@
+{"type":"gitwand/agent","login":"unknown"}
+{"id":"message-userI","sessionId":"00000000-0000-4000-8000-000000000001","turnId":"turn-fixture0007","inputEntryId":null,"createdAt":1797602627103,"updatedAt":1797602627103,"generationStatus":"completed","relatedEntryId":null,"type":"message","role":"user","content":[{"type":"text","text":"Hello."}],"source":"turn_start","userDisplayContent":null,"outcome":null}
+{"type":"gitwand/stderr","line":"Traceback: the process was killed"}
+{"type":"gitwand/turn-exit","code":1}

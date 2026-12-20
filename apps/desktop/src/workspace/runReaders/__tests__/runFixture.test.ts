@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 // @ts-ignore: a plain .mjs script, no declaration file
-import { trimRun, trimCodexRun, codexSensitiveNames } from "../../../../scripts/run-fixture.mjs";
+import { trimRun, trimCodexRun, codexSensitiveNames, trimVibeRun, vibeSensitiveNames, trimOpencodeRun, opencodeSensitiveNames } from "../../../../scripts/run-fixture.mjs";
 
 const ctx = { cwd: "/Users/someone/work/repo", home: "/Users/someone", user: "someone" };
 const TS = "2026-12-18T12:00:00.000Z";
@@ -191,6 +191,213 @@ describe("committed Codex fixtures", () => {
       if (notJson.has(f)) return;
       for (const line of text.split("\n").filter(Boolean)) {
         expect(() => JSON.parse(line), line.slice(0, 80)).not.toThrow();
+      }
+    });
+  }
+});
+
+describe("trimVibeRun", () => {
+  const U1 = "0b1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+  const U2 = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+  const vibeRun = (extra: string[] = []) => [
+    raw({ type: "gitwand/agent", login: "subscription" }),
+    raw({ id: "message-1", sessionId: U1, type: "message", role: "user", content: [{ type: "text", text: "go" }] }),
+    raw({ id: "reasoning-1", sessionId: U1, type: "reasoning", text: "thinking about /Users/someone/work/repo/x", summary: [] }),
+    raw({ id: "effect-1", sessionId: U1, type: "effect", state: { output: { filePath: "/Users/someone/work/repo/a.txt", other: U2 } } }),
+    raw({ type: "gitwand/stderr", line: "warn from private-srv under /Users/someone" }),
+    raw({ type: "gitwand/turn-exit", code: 0 }),
+    ...extra,
+  ];
+  const vctx = { ...ctx, sensitive: ["private-srv"] };
+
+  it("maps paths, UUIDs in first-seen order, reasoning and stderr", () => {
+    const out = trimVibeRun(vibeRun(), { ...vctx, sensitive: [] }) as string[];
+    const blob = out.join("\n");
+    expect(blob).not.toContain("someone");
+    const lines = out.map((l) => JSON.parse(l));
+    expect(lines[1].sessionId).toBe("00000000-0000-4000-8000-000000000001");
+    expect(lines[3].state.output.other).toBe("00000000-0000-4000-8000-000000000002");
+    expect(lines[3].state.output.filePath).toBe("/repo/a.txt");
+    expect(lines[2].text).toBe("<trimmed: reasoning>");
+    expect(lines[4].line).toBe("<cut: stderr>");
+    expect(lines[5]).toEqual({ type: "gitwand/turn-exit", code: 0 });
+  });
+
+  it("keeps the reasoning text with keepReasoning (paths still mapped)", () => {
+    const out = trimVibeRun(vibeRun(), { ...vctx, sensitive: [], keepReasoning: true }) as string[];
+    expect(JSON.parse(out[2]).text).toBe("thinking about /repo/x");
+  });
+
+  it("refuses a configured MCP server name, without printing it", () => {
+    const run = vibeRun([raw({ type: "message", role: "assistant", content: [{ type: "text", text: "I asked private-srv" }] })]);
+    let message = "";
+    try {
+      trimVibeRun(run, vctx);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain("trimmed output still contains");
+    expect(message).not.toContain("private-srv");
+  });
+
+  it("refuses output that still holds the user name", () => {
+    expect(() => trimVibeRun(vibeRun([raw({ type: "message", text: "hi someone" })]), { ...vctx, sensitive: [] })).toThrow(/user name/);
+  });
+
+  it("reads only the table names of Vibe's config", () => {
+    const names = vibeSensitiveNames('active_model = "x"\n[mcp_servers.private-srv]\ncommand = "secret-value"\n[[mcp_servers]]\n[mcp_servers."quoted-one".env]\n');
+    expect(names.sort()).toEqual(["private-srv", "quoted-one"]);
+    expect(names.join(" ")).not.toContain("secret-value");
+  });
+});
+
+describe("trimOpencodeRun", () => {
+  const S = "ses_01KABCDEF";
+  const ocRun = (extra: string[] = []) => [
+    raw({ type: "gitwand/session", sessionId: S }),
+    raw({ type: "session.tool.called", data: { sessionID: S, messageID: "msg_01AAA", filePath: "/Users/someone/work/repo/a.txt" } }),
+    raw({ id: "evt_01X", type: "permission.asked", location: { directory: "/Users/someone/work/repo" }, data: { id: "per_01BBB", sessionID: S, action: "edit", resources: ["a.txt"] } }),
+    raw({ type: "permission.replied", data: { sessionID: S, requestID: "per_01BBB" } }),
+    raw({ type: "session.created", data: { sessionID: S, projectID: "abc123real", model: { id: "some-private-model", providerID: "acme" } } }),
+    raw({ type: "session.tool.success", data: { sessionID: S, messageID: "msg_01CCC", evt: "evt_01X" } }),
+    ...extra,
+  ];
+  const octx = { ...ctx, sensitive: ["acme-corp"] };
+
+  it("maps ids per kind consistently, the directory and the project", () => {
+    const out = trimOpencodeRun(ocRun(), octx) as string[];
+    const blob = out.join("\n");
+    for (const needle of ["someone", "01KABCDEF", "01AAA", "01BBB", "01CCC", "01X", "abc123real", "some-private-model", "acme"]) expect(blob, needle).not.toContain(needle);
+    const lines = out.map((l) => JSON.parse(l));
+    const ses = lines[0].sessionId;
+    expect(ses).toMatch(/^ses_/);
+    expect(lines[1].data.sessionID).toBe(ses);
+    expect(lines[4].data.sessionID).toBe(ses);
+    expect(lines[1].data.filePath).toBe("/repo/a.txt");
+    expect(lines[2].location.directory).toBe("/repo");
+    // the permission id is mapped once and cross-referenced
+    expect(lines[2].data.id).toBe(lines[3].data.requestID);
+    expect(lines[2].data.id).toMatch(/^per_/);
+    expect(lines[2].id).toMatch(/^evt_/);
+    expect(lines[1].data.messageID).toMatch(/^msg_/);
+    expect(lines[1].data.messageID).not.toBe(lines[5].data.messageID);
+    expect(lines[4].data.projectID).toBe("project-1");
+    expect(lines[4].data.model).toEqual({ id: "model-1", providerID: "provider-1" });
+  });
+
+  it("refuses a configured provider or MCP name, without printing it", () => {
+    const run = ocRun([raw({ type: "session.text.ended", data: { sessionID: S, text: "via acme-corp" } })]);
+    let message = "";
+    try {
+      trimOpencodeRun(run, octx);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toContain("trimmed output still contains");
+    expect(message).not.toContain("acme-corp");
+  });
+
+  it("refuses output that still holds the home path", () => {
+    expect(() => trimOpencodeRun(ocRun([raw({ type: "x", note: "/Users/someone/.config" })]), { ...ctx, home: "/opt/h", user: "someone", sensitive: [] })).toThrow(/user name|home path/);
+  });
+
+  it("reads only the mcp and provider key names of a config", () => {
+    const text = `{
+      // a comment
+      "model": "x", "mcp": { "private-srv": { "command": ["secret-value"] } },
+      "provider": { "acme-corp": { "options": { "apiKey": "secret-key" } } }
+    }`;
+    const names = opencodeSensitiveNames(text);
+    expect(names.sort()).toEqual(["acme-corp", "private-srv"]);
+    expect(names.join(" ")).not.toContain("secret");
+  });
+});
+
+function checkSafe(dir: string, f: string, notJson: Set<string>) {
+  const text = readFileSync(join(dir, f), "utf8");
+  expect(text).not.toContain("/Users/");
+  expect(text).not.toMatch(/\/home\/(?!["\s])/);
+  expect(text).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
+  expect(text).not.toContain("/private/");
+  expect(text).not.toContain("/var/folders");
+  expect(text).not.toMatch(/\bsk-/);
+  expect(text).not.toContain("Bearer");
+  expect(text).not.toContain("Basic ");
+  if (notJson.has(f)) return;
+  for (const line of text.split("\n").filter(Boolean)) {
+    expect(() => JSON.parse(line), line.slice(0, 80)).not.toThrow();
+  }
+}
+
+const gitwandLines = (dir: string, f: string) =>
+  readFileSync(join(dir, f), "utf8")
+    .split("\n")
+    .filter((l) => l.startsWith('{"type":"gitwand/'))
+    .map((l) => JSON.parse(l));
+
+describe("committed Vibe fixtures", () => {
+  const dir = join(__dirname, "..", "__fixtures__", "vibe");
+  const notJson = new Set(["cut-start.jsonl", "unknown-and-missing.jsonl"]);
+  const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+
+  it("has the expected set", () => {
+    expect(files.sort()).toEqual([
+      "ask-denied.jsonl", "cut-start.jsonl", "follow-up.jsonl", "infra-failure.jsonl", "no-export.jsonl",
+      "other-effects.jsonl", "price-limit.jsonl", "spike-accept-edits.jsonl", "turn-limit.jsonl",
+      "unknown-and-missing.jsonl", "write-run.jsonl",
+    ]);
+  });
+
+  for (const f of files) {
+    it(`${f} is safe to publish`, () => checkSafe(dir, f, notJson));
+    it(`${f}: GitWand's own lines have the backend's shape`, () => {
+      for (const l of gitwandLines(dir, f)) {
+        if (l.type === "gitwand/agent") expect(Object.keys(l)).toEqual(["type", "login"]);
+        else if (l.type === "gitwand/turn-exit") expect(Object.keys(l)).toEqual(["type", "code"]);
+        else if (l.type === "gitwand/vibe-end") {
+          expect(Object.keys(l)).toEqual(["type", "outcome", "stopReason", "error", "sessionId", "usage", "costUsd", "steps"]);
+          if (l.usage) expect(Object.keys(l.usage)).toEqual(["input", "output", "cachedInput"]);
+        } else if (l.type !== "gitwand/stderr") throw new Error(`unexpected ${l.type}`);
+      }
+    });
+  }
+});
+
+describe("committed OpenCode fixtures", () => {
+  const dir = join(__dirname, "..", "__fixtures__", "opencode");
+  const notJson = new Set(["cut-start.jsonl", "unknown-and-missing.jsonl"]);
+  const files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+
+  it("has the expected set", () => {
+    expect(files.sort()).toEqual([
+      "cut-start.jsonl", "execution-failed.jsonl", "follow-up.jsonl", "limit.jsonl", "observed-permission-asked.jsonl",
+      "observed-session-created.jsonl", "permission-denied.jsonl", "server-error.jsonl", "unknown-and-missing.jsonl",
+      "write-run.jsonl",
+    ]);
+  });
+
+  for (const f of files) {
+    it(`${f} is safe to publish`, () => checkSafe(dir, f, notJson));
+    if (f.startsWith("observed-")) continue;
+    it(`${f}: GitWand's own lines have the backend's shape`, () => {
+      for (const l of gitwandLines(dir, f)) {
+        if (l.type === "gitwand/agent") expect(Object.keys(l)).toEqual(["type", "login"]);
+        else if (l.type === "gitwand/session") expect(Object.keys(l)).toEqual(["type", "sessionId"]);
+        else if (l.type === "gitwand/user") expect(Object.keys(l)).toEqual(["type", "text"]);
+        else if (l.type === "gitwand/denied") expect(Object.keys(l)).toEqual(["type", "toolId", "tool", "reason"]);
+        else if (l.type === "gitwand/limit") expect(l).toEqual({ type: "gitwand/limit", limit: "turns", max: l.max });
+        else if (l.type === "gitwand/error") {
+          expect(Object.keys(l)).toEqual(["type", "code", "text"]);
+          expect(["serverStart", "sessionGone", "prompt"]).toContain(l.code);
+        } else throw new Error(`unexpected ${l.type}`);
+      }
+      // delivered events are `{type, data}` with no `location`
+      if (notJson.has(f)) return;
+      for (const line of readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean)) {
+        const o = JSON.parse(line);
+        if (typeof o.type === "string" && o.type.startsWith("session.")) {
+          expect(Object.keys(o)).toEqual(["type", "data"]);
+        }
       }
     });
   }

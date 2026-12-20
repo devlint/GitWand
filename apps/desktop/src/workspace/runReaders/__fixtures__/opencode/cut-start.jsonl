@@ -1,0 +1,3 @@
+sionID":"ses_FixtureSession000000000001","text":"tail of a longer line"}}
+{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","text":"Done after the cut."}}
+{"type":"session.execution.succeeded","data":{"sessionID":"ses_FixtureSession000000000001"}}

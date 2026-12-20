@@ -3,7 +3,8 @@
  * Fixtures for the background-run reader: records a real Claude Code run in a
  * throwaway repository and trims it, or trims a raw capture.
  *
- *   node scripts/run-fixture.mjs trim <raw.jsonl> <out.jsonl> [--agent claude|codex]
+ *   node scripts/run-fixture.mjs trim <raw.jsonl> <out.jsonl> [--agent claude|codex|vibe|opencode]
+ *        [--cwd <dir>] [--keep-reasoning]   (vibe/opencode: the capture's working directory)
  *   node scripts/run-fixture.mjs record <name> --prompt <text> [--level write|read]
  *        [--max-turns n] [--follow-up <text>] [--allow-edits] [--agent claude|codex]
  *        [--max-steps n]   (codex: the step limit)
@@ -264,6 +265,182 @@ export function trimCodexRun(lines, ctx) {
   return out;
 }
 
+/** `ctx.cwd`, its realpath and their `/private`-less forms, longest first. */
+function cwdVariants(cwd) {
+  const cwds = new Set([cwd]);
+  try {
+    cwds.add(realpathSync(cwd));
+  } catch {
+    /* not on disk */
+  }
+  for (const c of [...cwds]) if (c.startsWith("/private/")) cwds.add(c.slice("/private".length));
+  return [...cwds].sort((a, b) => b.length - a.length);
+}
+
+/** Throws, without printing what it found, if `out` still holds the home path, the user name, the cwd or a sensitive name. */
+function refuseLeaks(out, ctx, cwdList, kindOfNames) {
+  const blob = out.join("\n");
+  const leaks = [
+    ["the home path", ctx.home],
+    ["the user name", ctx.user && ctx.user.length >= 3 ? ctx.user : null],
+    ...cwdList.map((c) => ["the working directory", c]),
+  ];
+  for (const [kind, needle] of leaks) if (needle && blob.includes(needle)) throw new Error(`trimmed output still contains ${kind}`);
+  for (const n of ctx.sensitive ?? []) if (blob.includes(n)) throw new Error(`trimmed output still contains a configured ${kindOfNames} name`);
+}
+
+/** The keys of the `[mcp_servers.*]` tables of Vibe's `config.toml`: names only, never a value. */
+export function vibeSensitiveNames(toml) {
+  const out = new Set();
+  for (const m of toml.matchAll(/^\s*\[mcp_servers\.("?)([^\]."]+)\1[.\]]/gm)) if (m[2].length >= 3) out.add(m[2]);
+  return [...out];
+}
+
+/**
+ * Trims a Vibe run's lines (as the session buffer holds them). `ctx = { cwd,
+ * home, user, sensitive, keepReasoning }`. Paths become `/repo` and `/home`,
+ * UUIDs fixed ones in first-seen order (the session id is usually ...0001),
+ * `reasoning` text `<trimmed: reasoning>` unless `keepReasoning`, stderr lines
+ * `<cut: stderr>`. THROWS, without printing the name, on a leak.
+ */
+export function trimVibeRun(lines, ctx) {
+  const cwdList = cwdVariants(ctx.cwd);
+  const uuidMap = new Map();
+  const mapText = (str) => {
+    let t = str;
+    for (const c of cwdList) t = t.split(c).join("/repo");
+    if (ctx.home) t = t.split(ctx.home).join("/home");
+    return t.replace(UUID_RE, (u) => {
+      const k = u.toLowerCase();
+      if (!uuidMap.has(k)) uuidMap.set(k, `00000000-0000-4000-8000-${String(uuidMap.size + 1).padStart(12, "0")}`);
+      return uuidMap.get(k);
+    });
+  };
+  const walk = (v) => {
+    if (typeof v === "string") return mapText(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") {
+      const o = {};
+      for (const [k, x] of Object.entries(v)) o[mapText(k)] = walk(x);
+      return o;
+    }
+    return v;
+  };
+  const out = lines.map((l) => {
+    let o;
+    try {
+      o = JSON.parse(l);
+    } catch {
+      return mapText(l);
+    }
+    if (o && typeof o === "object") {
+      if (o.type === "gitwand/stderr") o = { ...o, line: "<cut: stderr>" };
+      else if (o.type === "reasoning" && !ctx.keepReasoning && "text" in o) o = { ...o, text: "<trimmed: reasoning>" };
+    }
+    return JSON.stringify(walk(o));
+  });
+  refuseLeaks(out, ctx, cwdList, "MCP server");
+  return out;
+}
+
+/** The keys of `mcp` and `provider` in an `opencode.json(c)`: names only, never a value. */
+export function opencodeSensitiveNames(text) {
+  let v;
+  try {
+    // JSONC: drop whole-line and trailing `//` comments (not inside a string), then trailing commas.
+    const clean = text
+      .replace(/^\s*\/\/.*$/gm, "")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/,(\s*[}\]])/g, "$1");
+    v = JSON.parse(clean);
+  } catch {
+    return [];
+  }
+  const out = new Set();
+  for (const k of ["mcp", "provider"]) {
+    const t = v?.[k];
+    if (t && typeof t === "object") for (const n of Object.keys(t)) if (n.length >= 3) out.add(n);
+  }
+  return [...out];
+}
+
+const OC_ID_RE = /\b(ses|per|msg|evt)_[0-9A-Za-z]+\b/g;
+
+/**
+ * Trims an OpenCode run's lines. `ctx = { cwd, home, user, sensitive }`. Paths
+ * become `/repo` and `/home`; `ses_`, `per_`, `msg_` and `evt_` ids fixed ids
+ * per kind in first-seen order; `projectID` `project-1`; `model.id` and
+ * `providerID` `model-1` and `provider-1`. THROWS, without printing the name, on a leak.
+ */
+export function trimOpencodeRun(lines, ctx) {
+  const cwdList = cwdVariants(ctx.cwd);
+  const maps = { ses: new Map(), per: new Map(), msg: new Map(), evt: new Map() };
+  const fixedId = (kind, m) => {
+    const map = maps[kind];
+    if (!map.has(m)) {
+      const n = String(map.size + 1);
+      map.set(m, kind === "ses" ? `ses_FixtureSession${n.padStart(12, "0")}` : `${kind}_Fixture${n.padStart(16, "0")}`);
+    }
+    return map.get(m);
+  };
+  const mapText = (str) => {
+    let t = str;
+    for (const c of cwdList) t = t.split(c).join("/repo");
+    if (ctx.home) t = t.split(ctx.home).join("/home");
+    return t.replace(OC_ID_RE, (m, kind) => fixedId(kind, m));
+  };
+  const names = { projectID: "project-1", providerID: "provider-1" };
+  const walk = (v, key, parent) => {
+    if (typeof v === "string") {
+      if (names[key]) return names[key];
+      if (key === "id" && parent === "model") return "model-1";
+      return mapText(v);
+    }
+    if (Array.isArray(v)) return v.map((x) => walk(x, key, parent));
+    if (v && typeof v === "object") {
+      const o = {};
+      for (const [k, x] of Object.entries(v)) o[mapText(k)] = walk(x, k, key);
+      return o;
+    }
+    return v;
+  };
+  const out = lines.map((l) => {
+    let o;
+    try {
+      o = JSON.parse(l);
+    } catch {
+      return mapText(l);
+    }
+    return JSON.stringify(walk(o, "", ""));
+  });
+  refuseLeaks(out, ctx, cwdList, "provider or MCP");
+  return out;
+}
+
+/** Reads only the key names of Vibe's config, to guard the trim. */
+function vibeSensitiveFromConfig() {
+  const home = process.env.VIBE_HOME || join(homedir(), ".vibe");
+  try {
+    return vibeSensitiveNames(readFileSync(join(home, "config.toml"), "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+/** Reads only the `mcp` and `provider` key names of the user's OpenCode config, to guard the trim. */
+function opencodeSensitiveFromConfig() {
+  const out = new Set();
+  const base = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+  for (const f of ["opencode.json", "opencode.jsonc"]) {
+    try {
+      for (const n of opencodeSensitiveNames(readFileSync(join(base, "opencode", f), "utf8"))) out.add(n);
+    } catch {
+      /* no such file */
+    }
+  }
+  return [...out];
+}
+
 // ── record ──────────────────────────────────────────────────────────────────
 
 function git(cwd, ...args) {
@@ -427,7 +604,17 @@ export async function main(argv) {
     const [rawPath, outPath] = rest;
     if (!rawPath || !outPath) throw new Error("usage: trim <raw.jsonl> <out.jsonl>");
     const lines = readFileSync(rawPath, "utf8").split("\n").filter((l) => l.trim());
-    if (arg(rest, "--agent", "claude") === "codex") {
+    const agent = arg(rest, "--agent", "claude");
+    if (agent === "vibe") {
+      const ctx = { ...ctxFor(arg(rest, "--cwd", "/nonexistent")), sensitive: vibeSensitiveFromConfig(), keepReasoning: rest.includes("--keep-reasoning") };
+      writeFileSync(outPath, trimVibeRun(lines, ctx).join("\n") + "\n");
+      return;
+    }
+    if (agent === "opencode") {
+      writeFileSync(outPath, trimOpencodeRun(lines, { ...ctxFor(arg(rest, "--cwd", "/nonexistent")), sensitive: opencodeSensitiveFromConfig() }).join("\n") + "\n");
+      return;
+    }
+    if (agent === "codex") {
       writeFileSync(outPath, trimCodexRun(lines, { ...ctxFor(arg(rest, "--cwd", "/nonexistent")), sensitive: codexSensitiveFromConfig() }).join("\n") + "\n");
       return;
     }
@@ -438,6 +625,7 @@ export async function main(argv) {
   }
   if (mode === "record") {
     const name = rest[0];
+    if (["vibe", "opencode"].includes(arg(rest, "--agent", "claude"))) throw new Error("no recording for vibe or opencode (no paid recording): hand-write, or trim a raw capture");
     const prompt = arg(rest, "--prompt");
     if (!name || !prompt) throw new Error("usage: record <name> --prompt <text> [--level write|read] [--max-turns n] [--follow-up <text>] [--allow-edits]");
     const level = arg(rest, "--level", "write");

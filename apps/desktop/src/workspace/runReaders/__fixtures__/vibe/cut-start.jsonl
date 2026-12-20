@@ -1,0 +1,4 @@
+text":"tail of a longer line"}],"source":"harness","userDisplayContent":null,"outcome":{"type":"committed"}}
+{"id":"assistant-fixtureK","sessionId":"00000000-0000-4000-8000-000000000001","turnId":"turn-fixture0010","inputEntryId":"message-userK","createdAt":1797602627103,"updatedAt":1797602627103,"generationStatus":"completed","relatedEntryId":null,"type":"message","role":"assistant","content":[{"type":"text","text":"Done after the cut."}],"source":"harness","userDisplayContent":null,"outcome":{"type":"committed"}}
+{"type":"gitwand/vibe-end","outcome":"finished","stopReason":null,"error":null,"sessionId":"00000000-0000-4000-8000-000000000001","usage":{"input":1200,"output":80,"cachedInput":0},"costUsd":null,"steps":1}
+{"type":"gitwand/turn-exit","code":0}

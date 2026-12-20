@@ -872,7 +872,9 @@ export const DOMAINS = {
       "workspace/runReaders/__fixtures__/claude/*.jsonl",
       // The Codex ones: the 2026-12-18 spike trimmed, and hand-written streams (their README says which).
       "workspace/runReaders/__fixtures__/codex/*.jsonl",
-      // The OpenCode ones: two trimmed real events (see their README); Task 11 adds the rest.
+      // The Vibe ones: the 2026-12-18 spike trimmed, and hand-written streams (their README says which).
+      "workspace/runReaders/__fixtures__/vibe/*.jsonl",
+      // The OpenCode ones: two trimmed real events and hand-written streams (their README says which).
       "workspace/runReaders/__fixtures__/opencode/*.jsonl",
       "workspace/runReaders/*.ts",
       "workspace/runState.ts",

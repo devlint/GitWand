@@ -1,0 +1,11 @@
+{"type":"gitwand/agent","login":"unknown"}
+{"type":"gitwand/session","sessionId":"ses_FixtureSession000000000001"}
+{"type":"gitwand/user","text":"Add a line to a.txt."}
+{"type":"session.execution.started","data":{"sessionID":"ses_FixtureSession000000000001"}}
+{"type":"session.text.ended","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","text":"I will edit a.txt."}}
+{"type":"session.tool.input.started","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","callID":"call_1","name":"edit"}}
+{"type":"session.tool.called","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","callID":"call_1","name":"edit","input":{"filePath":"/repo/a.txt","oldString":"one","newString":"one\ntwo"}}}
+{"type":"session.tool.success","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","callID":"call_1","name":"edit","output":"Edit applied successfully."}}
+{"type":"session.step.ended","data":{"sessionID":"ses_FixtureSession000000000001","messageID":"msg_Fixture0000000000000001","reason":"stop","files":["a.txt"]}}
+{"type":"session.usage.updated","data":{"sessionID":"ses_FixtureSession000000000001","tokens":{"input":1200,"output":80,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}
+{"type":"session.execution.succeeded","data":{"sessionID":"ses_FixtureSession000000000001"}}

@@ -1,0 +1,6 @@
+{"type":"gitwand/agent","login":"unknown"}
+{"type":"gitwand/session","sessionId":"ses_FixtureSession000000000001"}
+{"type":"gitwand/user","text":"Hello."}
+{"type":"session.execution.started","data":{"sessionID":"ses_FixtureSession000000000001"}}
+{"type":"session.retry.scheduled","data":{"sessionID":"ses_FixtureSession000000000001","attempt":1,"message":"Provider is overloaded","next":1797732700000}}
+{"type":"session.execution.failed","data":{"sessionID":"ses_FixtureSession000000000001","error":{"name":"ProviderError","message":"Provider is overloaded"}}}
