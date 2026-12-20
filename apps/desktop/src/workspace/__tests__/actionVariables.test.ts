@@ -223,7 +223,7 @@ describe("failingChecksSection", () => {
   });
   it("ends with a data-only line about the logs, no orders", () => {
     const out = failingChecksSection({ number: 7, branch: "feat", failed, excerpts: new Map() });
-    expect(out.split("\n").at(-1)).toBe("Read the failure logs with `gh run view --log-failed`, or at the links above.");
+    expect(out.split("\n").pop()).toBe("Read the failure logs with `gh run view --log-failed`, or at the links above.");
     expect(out).not.toContain("Do not push");
     expect(out).not.toContain("commit");
   });
