@@ -3169,6 +3169,430 @@ fn gh_check_annotations_inner(cwd: String, number: i64) -> Result<Vec<CIAnnotati
     Ok(annotations)
 }
 
+/// How much of a job log's end `gh_job_log_tail` returns.
+pub(crate) const JOB_LOG_TAIL_BYTES: usize = 64 * 1024;
+/// A log bigger than this is refused rather than read to its end.
+const JOB_LOG_READ_MAX: u64 = 32 << 20;
+/// The whole `gh api` call, spawn to exit.
+const JOB_LOG_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The end of a GitHub Actions job log.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JobLogTail {
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// The last `cap` bytes of `bytes`, from the first full line, as text.
+///
+/// `bytes` may be just the last `cap + 1` bytes of a longer log: the extra one
+/// is how a cut that falls exactly on a line start is told from one inside a
+/// line. A tail with no newline (one huge line) is kept as is, and a cut
+/// inside a multi-byte character decodes lossily. Mirrored by `devLogTail` in
+/// `dev-actions.mjs`.
+pub(crate) fn log_tail(bytes: &[u8], cap: usize) -> (String, bool) {
+    if bytes.len() <= cap {
+        return (String::from_utf8_lossy(bytes).into_owned(), false);
+    }
+    let start = bytes.len() - cap;
+    let mut tail = &bytes[start..];
+    if bytes[start - 1] != b'\n' {
+        // The last byte is not searched: a tail whose only newline ends it
+        // would otherwise come back empty.
+        if let Some(i) = tail[..tail.len() - 1].iter().position(|b| *b == b'\n') {
+            tail = &tail[i + 1..];
+        }
+    }
+    (String::from_utf8_lossy(tail).into_owned(), true)
+}
+
+/// Reads `r` to its end, keeping only the last `cap + 1` bytes (a ring, so a
+/// 50 MB log never sits in memory). Refuses past `max_bytes` read, and past
+/// `deadline` between two reads (a read that never returns is the caller's
+/// watchdog's business).
+pub(crate) fn read_tail<R: std::io::Read>(
+    r: &mut R,
+    cap: usize,
+    max_bytes: u64,
+    deadline: Instant,
+) -> Result<Vec<u8>, String> {
+    let keep = cap + 1;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        if Instant::now() >= deadline {
+            return Err(JOB_LOG_TIMED_OUT.to_string());
+        }
+        let n = match r.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("Reading the job log failed: {e}")),
+        };
+        total += n as u64;
+        if total > max_bytes {
+            return Err("The job log is too large to read.".to_string());
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > keep * 2 {
+            buf.drain(..buf.len() - keep);
+        }
+    }
+    if buf.len() > keep {
+        buf.drain(..buf.len() - keep);
+    }
+    Ok(buf)
+}
+
+const JOB_LOG_TIMED_OUT: &str = "Reading the job log timed out.";
+
+/// Runs `cmd` and returns the tail of its stdout. stdout is read as it comes
+/// (`read_tail`), stderr is drained on a thread so a chatty child cannot fill
+/// its pipe and stall, and a watchdog kills the child after `timeout`.
+fn run_job_log_tail(
+    mut cmd: std::process::Command,
+    cap: usize,
+    max_bytes: u64,
+    timeout: Duration,
+) -> Result<JobLogTail, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+
+    let deadline = Instant::now() + timeout;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("gh api job log: {e}"))?;
+    let mut stdout = child.stdout.take().ok_or("gh api job log: no stdout")?;
+    let mut stderr = child.stderr.take().ok_or("gh api job log: no stderr")?;
+
+    let err_thread = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let _ = (&mut stderr).take(16 * 1024).read_to_end(&mut kept);
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+        kept
+    });
+
+    let child = Arc::new(Mutex::new(child));
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let watchdog = {
+        let child = Arc::clone(&child);
+        let timed_out = Arc::clone(&timed_out);
+        std::thread::spawn(move || {
+            if let Err(mpsc::RecvTimeoutError::Timeout) = done_rx.recv_timeout(timeout) {
+                timed_out.store(true, Ordering::SeqCst);
+                if let Ok(mut c) = child.lock() {
+                    let _ = c.kill();
+                }
+            }
+        })
+    };
+
+    let read = read_tail(&mut stdout, cap, max_bytes, deadline);
+    drop(done_tx);
+    let _ = watchdog.join();
+    drop(stdout);
+    if read.is_err() {
+        if let Ok(mut c) = child.lock() {
+            let _ = c.kill();
+        }
+    }
+    // Poll rather than `wait()`: the lock is never held across a blocking
+    // call, and a child that closed stdout but runs on is killed at the deadline.
+    let status = loop {
+        let mut c = child.lock().map_err(|_| "gh api job log: lock poisoned")?;
+        match c.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out.store(true, Ordering::SeqCst);
+                    let _ = c.kill();
+                }
+            }
+            Err(e) => return Err(format!("gh api job log: {e}")),
+        }
+        drop(c);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let stderr_text = String::from_utf8_lossy(&err_thread.join().unwrap_or_default()).into_owned();
+
+    if timed_out.load(Ordering::SeqCst) {
+        return Err(JOB_LOG_TIMED_OUT.to_string());
+    }
+    let bytes = read?;
+    if !status.success() {
+        // `gh api` prints GitHub's error JSON on stdout (a 404, or the 410 of an
+        // expired log): `gh_api_failure` words it like the other gh commands.
+        return Err(gh_api_failure(
+            "gh api job log",
+            &stderr_text,
+            &String::from_utf8_lossy(&bytes),
+        ));
+    }
+    let (text, truncated) = log_tail(&bytes, cap);
+    Ok(JobLogTail { text, truncated })
+}
+
+/// The `gh` arguments that fetch a job's log (the redirect to the archive is
+/// followed by `gh api`).
+fn job_log_args(nwo: &str, job_id: i64) -> Vec<String> {
+    vec![
+        "api".to_string(),
+        format!("repos/{nwo}/actions/jobs/{job_id}/logs"),
+    ]
+}
+
+/// The last 64 KiB of a GitHub Actions job's log, for the CI excerpt a run
+/// instruction can carry. `{nwo}` is the base repo (`gh_base_target`), as for
+/// `gh_check_annotations`.
+#[tauri::command]
+pub(crate) async fn gh_job_log_tail(cwd: String, job_id: i64) -> Result<JobLogTail, String> {
+    tauri::async_runtime::spawn_blocking(move || gh_job_log_tail_inner(cwd, job_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn gh_job_log_tail_inner(cwd: String, job_id: i64) -> Result<JobLogTail, String> {
+    if job_id <= 0 {
+        return Err("Invalid job id.".to_string());
+    }
+    let (base, nwo) = gh_base_target(&cwd)?;
+    let mut cmd = gh_host_cmd(base.as_ref());
+    cmd.args(job_log_args(&nwo, job_id)).current_dir(&cwd);
+    run_job_log_tail(cmd, JOB_LOG_TAIL_BYTES, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT)
+}
+
+#[cfg(test)]
+mod job_log_tail_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn log_tail_shorter_than_the_cap_is_whole() {
+        assert_eq!(log_tail(b"a\nb\n", 10), ("a\nb\n".to_string(), false));
+        assert_eq!(log_tail(b"abcd", 4), ("abcd".to_string(), false));
+    }
+
+    #[test]
+    fn log_tail_starts_at_the_first_full_line() {
+        // cut inside "line2": its remains are dropped
+        assert_eq!(
+            log_tail(b"line1\nline2\nline3\n", 9),
+            ("line3\n".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn log_tail_cut_on_a_line_start_keeps_that_line() {
+        // the byte before the tail is a newline: the first line is whole
+        assert_eq!(
+            log_tail(b"aa\nbbb\ncc\n", 7),
+            ("bbb\ncc\n".to_string(), true)
+        );
+        assert_eq!(log_tail(b"aa\nbbb\ncc\n", 6), ("cc\n".to_string(), true));
+    }
+
+    #[test]
+    fn log_tail_a_cut_in_a_multibyte_char_does_not_panic() {
+        let s = "é".repeat(10); // 20 bytes
+        let (t, truncated) = log_tail(s.as_bytes(), 5);
+        assert!(truncated);
+        assert!(t.starts_with('\u{FFFD}'));
+        assert!(t.ends_with('é'));
+    }
+
+    #[test]
+    fn log_tail_without_a_newline_keeps_the_tail() {
+        assert_eq!(log_tail(b"abcdefghij", 4), ("ghij".to_string(), true));
+    }
+
+    #[test]
+    fn log_tail_a_lone_trailing_newline_is_not_dropped() {
+        assert_eq!(log_tail(b"abcdefgh\n", 4), ("fgh\n".to_string(), true));
+    }
+
+    #[test]
+    fn log_tail_keeps_crlf() {
+        assert_eq!(
+            log_tail(b"one\r\ntwo\r\nthree\r\n", 10),
+            ("three\r\n".to_string(), true)
+        );
+    }
+
+    #[test]
+    fn read_tail_keeps_the_end_of_a_big_stream() {
+        let mut data = Vec::new();
+        for i in 0..50_000 {
+            data.extend_from_slice(format!("line {i}\n").as_bytes());
+        }
+        let bytes = read_tail(&mut Cursor::new(data.clone()), 1000, 1 << 30, far()).unwrap();
+        assert_eq!(bytes.len(), 1001);
+        assert_eq!(&bytes[..], &data[data.len() - 1001..]);
+        let (text, truncated) = log_tail(&bytes, 1000);
+        assert!(truncated);
+        assert!(text.starts_with("line "));
+        assert!(text.ends_with("line 49999\n"));
+    }
+
+    #[test]
+    fn read_tail_gives_the_same_cut_as_the_whole_log() {
+        let data = b"line1\nline2\nline3\n".to_vec();
+        for cap in 1..data.len() + 2 {
+            let ring = read_tail(&mut Cursor::new(data.clone()), cap, 1 << 20, far()).unwrap();
+            assert_eq!(log_tail(&ring, cap), log_tail(&data, cap), "cap {cap}");
+        }
+    }
+
+    #[test]
+    fn read_tail_refuses_past_the_read_max() {
+        let err = read_tail(&mut Cursor::new(vec![b'a'; 5000]), 10, 4999, far()).unwrap_err();
+        assert_eq!(err, "The job log is too large to read.");
+        assert!(read_tail(&mut Cursor::new(vec![b'a'; 5000]), 10, 5000, far()).is_ok());
+    }
+
+    #[test]
+    fn read_tail_refuses_past_the_deadline() {
+        let err = read_tail(&mut Cursor::new(b"x".to_vec()), 10, 100, Instant::now()).unwrap_err();
+        assert_eq!(err, JOB_LOG_TIMED_OUT);
+    }
+
+    #[test]
+    fn job_log_args_are_exactly_the_api_path() {
+        assert_eq!(
+            job_log_args("octo/repo", 42),
+            vec![
+                "api".to_string(),
+                "repos/octo/repo/actions/jobs/42/logs".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_job_ids_are_refused_before_anything_is_spawned() {
+        for id in [0, -1, i64::MIN] {
+            // a cwd that does not exist: reaching gh_base_target would fail differently
+            assert_eq!(
+                gh_job_log_tail_inner("/nonexistent-gitwand-cwd".into(), id).unwrap_err(),
+                "Invalid job id."
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    fn sh(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_printing_200_kib_gives_the_last_64_kib() {
+        let cmd = sh("i=0; while [ $i -lt 4000 ]; do echo \"0123456789012345678901234567890123456789012345 $i\"; i=$((i+1)); done");
+        let out = run_job_log_tail(
+            cmd,
+            JOB_LOG_TAIL_BYTES,
+            JOB_LOG_READ_MAX,
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert!(out.truncated);
+        assert!(out.text.len() <= JOB_LOG_TAIL_BYTES);
+        assert!(out.text.len() > JOB_LOG_TAIL_BYTES - 200);
+        assert!(out.text.ends_with(" 3999\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chatty_stderr_does_not_stall_the_child() {
+        // 1 MiB on stderr: the pipe (64 KiB) would fill if nobody drained it.
+        let cmd = sh("head -c 1048576 /dev/zero >&2; printf done");
+        let out = run_job_log_tail(cmd, 100, 1 << 20, Duration::from_secs(20)).unwrap();
+        assert_eq!(
+            out,
+            JobLogTail {
+                text: "done".into(),
+                truncated: false
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_watchdog_kills_a_child_past_the_limit() {
+        let started = Instant::now();
+        let err = run_job_log_tail(
+            sh("exec sleep 30"),
+            100,
+            1 << 20,
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert_eq!(err, JOB_LOG_TIMED_OUT);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_closes_stdout_but_runs_on_is_killed_at_the_deadline() {
+        let started = Instant::now();
+        let err = run_job_log_tail(
+            sh("exec 1>&-; exec sleep 30"),
+            100,
+            1 << 20,
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert_eq!(err, JOB_LOG_TIMED_OUT);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_child_reports_its_stderr() {
+        let err = run_job_log_tail(
+            sh("echo 'gh: Not Found (HTTP 404)' >&2; exit 1"),
+            100,
+            1 << 20,
+            Duration::from_secs(20),
+        )
+        .unwrap_err();
+        assert!(err.contains("Not Found (HTTP 404)"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_child_with_githubs_json_gets_the_mapped_sentence() {
+        let body = r#"{"message":"Not Found"}"#;
+        let script = format!("echo 'gh: Not Found (HTTP 404)' >&2; printf '%s' '{body}'; exit 1");
+        let err = run_job_log_tail(sh(&script), 100, 1 << 20, Duration::from_secs(20)).unwrap_err();
+        assert_eq!(err, github_api::map_api_error(404, body));
+        assert!(!err.starts_with("gh api job log"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_over_the_read_max_is_refused() {
+        let err = run_job_log_tail(
+            sh("head -c 100000 /dev/zero"),
+            100,
+            50_000,
+            Duration::from_secs(20),
+        )
+        .unwrap_err();
+        assert_eq!(err, "The job log is too large to read.");
+    }
+}
+
 fn gh_list_issues_inner(
     cwd: String,
     filter: String,

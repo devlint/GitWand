@@ -21,13 +21,18 @@
  * reader has to answer), else Info. Chosen once per opened PR, only if the
  * tab is still on Info when the detail has loaded.
  */
-import { defineAsyncComponent, defineComponent, provide, watch, type PropType } from "vue";
+import { computed, defineAsyncComponent, defineComponent, inject, provide, ref, watch, type PropType } from "vue";
 import { PR_PANEL_KEY, type PrPanelState } from "../composables/usePrPanel";
 import { tw } from "../utils/workspaceStrings";
+import { ACTION_RUN_KEY } from "./actionRun";
+import { sendableThreads } from "./agentReviewText";
+import type { BuiltinKey } from "./actionCatalog";
+import type { KnownFacts } from "./actionResolve";
 import ToolIcon from "../components/icons/ToolIcon.vue";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 import { RAIL_VIEW_ICON } from "./toolRail";
-import type { PrStanding } from "./usePrStanding";
+import { ciRollup, type PrStanding } from "./usePrStanding";
+import { isCheckOnOtherCommit } from "../utils/ciChecks";
 
 const PrDetailView = defineAsyncComponent(() => import("../components/PrDetailView.vue"));
 
@@ -39,6 +44,8 @@ const props = defineProps<{
   error: string | null;
   /** A "Send to agent" that pasted nothing (the workspace's `usePrSendToAgent`). */
   sendError?: string | null;
+  /** The task whose PR this is (the Actions run on it). */
+  taskPath: string;
 }>();
 
 const emit = defineEmits<{
@@ -46,6 +53,67 @@ const emit = defineEmits<{
   "open-integration": [];
   retry: [];
 }>();
+
+// ── Contextual Actions (the service opens the form; a refusal shows in a line above the view).
+const actionRun = inject(ACTION_RUN_KEY, null);
+const actionReason = computed(() => (actionRun ? actionRun.disabledReason(props.taskPath) : null));
+const actionPending = ref<BuiltinKey | null>(null);
+const actionError = ref("");
+/** The panel's comments and checks belong to the PR on screen: it has selected this PR's number (the diff loading is no reason to hide them). */
+const panelShowsThisPr = computed(() => {
+  const p = props.panel;
+  return p !== null && props.standing.kind === "pr" && p.selectedPr.value?.number === props.standing.number;
+});
+/**
+ * The panel's checks, not the standing's: the pane's standing reads no checks
+ * (`usePrPaneStanding`). Only the PR head's count: a check another commit ran
+ * on says nothing about the code the agent would fix. With no head there is no
+ * button: checks that arrive before the detail when nothing was cached
+ * (`prDetail` null), and a forge that reports an empty head sha ("" is
+ * unknown), fail closed. A cache hit restores the detail and its checks
+ * together, so stale cached failures are not caught here: the resolver re-reads
+ * the checks at launch (head only) and refuses when none fails.
+ */
+const failingChecks = computed(() => {
+  const p = props.panel;
+  if (!panelShowsThisPr.value || !p) return null;
+  const head = p.prDetail.value?.headSha;
+  if (!head) return null;
+  const ci = ciRollup(p.prChecks.value.filter((c) => !isCheckOnOtherCommit(c, head)));
+  return ci.kind === "failing" ? ci.failed : null;
+});
+const hasThreads = computed(() => (panelShowsThisPr.value && props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
+/** What a refusal was about: it is dropped once the task, the PR or the condition changes. */
+const actionContext = computed(() => `${props.taskPath}:${props.standing.kind === "pr" ? props.standing.number : ""}:${failingChecks.value !== null}:${hasThreads.value}`);
+watch(actionContext, () => {
+  actionError.value = "";
+});
+
+async function runAction(key: BuiltinKey): Promise<void> {
+  const st = props.standing;
+  if (!actionRun || actionPending.value !== null || st.kind !== "pr" || actionRun.disabledReason(props.taskPath) !== null) return;
+  // The PR's URL goes with its number on both paths: a replacing Action may also use {failingChecks}.
+  const known: KnownFacts = { prNumber: st.number, prUrl: st.url };
+  // The head the panel shows: the resolver counts only the checks run on it.
+  const head = panelShowsThisPr.value ? props.panel?.prDetail.value?.headSha : undefined;
+  if (head) known.headSha = head;
+  if (key === "fix-ci") {
+    // No `failed`: the panel's list may be stale, so the resolver reads the checks again (and refuses if CI passes now).
+    if (!failingChecks.value) return;
+  } else {
+    if (!props.panel || !hasThreads.value) return;
+    known.comments = props.panel.prComments.value;
+  }
+  actionPending.value = key;
+  actionError.value = "";
+  const context = actionContext.value;
+  try {
+    const refusal = await actionRun.runByKey(props.taskPath, key, known);
+    if (actionContext.value === context) actionError.value = refusal ?? "";
+  } finally {
+    actionPending.value = null;
+  }
+}
 
 /** Provides the panel the wrapper is given to the view under it. */
 const PanelProvider = defineComponent({
@@ -63,6 +131,25 @@ function panelKey(p: PrPanelState): number {
   if (id === undefined) ids.set(p, (id = ++nextId));
   return id;
 }
+
+/**
+ * The panel loads checks lazily (Diff and Checks tabs), and a PR with no open
+ * thread opens on Info: with the Actions strip on, the pane asks for this PR's
+ * checks itself so that Fix the CI can show. Keyed on the panel and the PR, so
+ * it asks once per PR opened (again only after the panel reset them);
+ * `loadChecks` is itself a no-op while loaded or in flight.
+ */
+watch(
+  () => {
+    const p = props.panel;
+    if (!actionRun || !p || !panelShowsThisPr.value || p.checksLoaded.value) return null;
+    return `${panelKey(p)}:${p.selectedPr.value?.number}`;
+  },
+  (key) => {
+    if (key !== null) void props.panel?.loadChecks();
+  },
+  { immediate: true },
+);
 
 const tabChosen = new WeakMap<object, number>();
 watch(
@@ -103,6 +190,25 @@ watch(
     <WorkspaceEmpty v-else-if="standing.kind === 'unavailable'" class="ws-pr__state" icon="pr" :line="tw('pr.githubOnly')" />
     <div v-else-if="standing.kind === 'pr' && panel" class="ws-pr__body">
       <p v-if="sendError" class="ws-pr__line ws-pr__line--error ws-pr__send-error" role="alert">{{ sendError }}</p>
+      <div v-if="actionRun && (failingChecks || hasThreads)" class="ws-pr__actions">
+        <button
+          v-if="failingChecks"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm"
+          :disabled="actionReason !== null || actionPending !== null"
+          :title="actionReason ?? tw('action.builtin.fixCiDescription')"
+          @click="void runAction('fix-ci')"
+        >{{ tw("action.fixCiButton") }}</button>
+        <button
+          v-if="hasThreads"
+          type="button"
+          class="btn ws-btn--secondary ws-btn--sm"
+          :disabled="actionReason !== null || actionPending !== null"
+          :title="actionReason ?? tw('action.builtin.addressReviewDescription')"
+          @click="void runAction('address-review-comments')"
+        >{{ tw("action.addressReviewButton") }}</button>
+        <p v-if="actionError" class="ws-pr__line ws-pr__line--error ws-pr__action-error" role="alert">{{ actionError }}</p>
+      </div>
       <PanelProvider :key="panelKey(panel)" :panel="panel">
         <PrDetailView pane @refresh="emit('retry')" @open-help="() => {}" />
       </PanelProvider>
@@ -152,6 +258,17 @@ watch(
 .ws-pr__body > .ws-pr__send-error {
   flex: none;
   padding: var(--space-2) var(--space-5);
+}
+.ws-pr__body > .ws-pr__actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-5);
+}
+.ws-pr__action-error {
+  flex-basis: 100%;
 }
 .ws-pr__body > :deep(*) {
   min-width: 0;

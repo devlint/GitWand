@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formDefaults, formRefusal, formRequest, type RunFormState } from "../runLaunch";
+import { PROMPT_MAX_BYTES, formDefaults, formRefusal, formRequest, needsWriteConfirm, type ActionPreset, type RunFormState } from "../runLaunch";
 import type { RunAgentInfo } from "../../utils/backend-runs";
 import type { RunRecord } from "../runRecords";
 
@@ -81,6 +81,12 @@ describe("formRefusal", () => {
     expect(formRefusal(form({ useBudget: true, maxBudgetUsd: 0.01 }), ok)).toBeNull();
     expect(formRefusal(form(), ok)).toBeNull();
   });
+  it("a prompt over Rust's byte limit is refused, counted in UTF-8 bytes", () => {
+    expect(formRefusal(form({ prompt: "a".repeat(PROMPT_MAX_BYTES) }), ok)).toBeNull();
+    expect(formRefusal(form({ prompt: "a".repeat(PROMPT_MAX_BYTES + 1) }), ok)).toBe("tooLong");
+    // 3 bytes each: under the limit in characters, over it in bytes
+    expect(formRefusal(form({ prompt: "汉".repeat(PROMPT_MAX_BYTES / 3 + 1) }), ok)).toBe("tooLong");
+  });
   it("not installed wins over an empty instruction", () => {
     expect(formRefusal(form({ prompt: "" }), { ...ok, installed: false })).toBe("notInstalled");
   });
@@ -92,5 +98,40 @@ describe("formRequest", () => {
     expect(formRequest(form({ useBudget: true, maxBudgetUsd: "1.239" }), null).maxBudgetUsd).toBe(1.24);
     const r = rec();
     expect(formRequest(form(), r).resumeOf).toBe(r);
+  });
+});
+
+const preset = (o: Partial<ActionPreset> = {}): ActionPreset => ({
+  prompt: "Fix it", agent: null, level: null, maxTurns: null, maxBudgetUsd: null, source: "repository", name: "Fix", fileName: "fix.md", ...o,
+});
+
+describe("formDefaults with a preset", () => {
+  it("takes agent, level, turns and the dollar limit from the preset", () => {
+    const f = formDefaults(settings, { login: "subscription" }, null, undefined, preset({ agent: "vibe", level: "read", maxTurns: 12, maxBudgetUsd: 3 }));
+    expect(f).toMatchObject({ agent: "vibe", prompt: "Fix it", level: "read", maxTurns: 12, useBudget: true, maxBudgetUsd: 3 });
+  });
+  it("a null level is write, a null agent is claude, null limits are the settings'", () => {
+    expect(formDefaults(settings, null, null, undefined, preset())).toMatchObject({ agent: "claude", level: "write", maxTurns: 30, maxBudgetUsd: 2 });
+  });
+  it("a subscription without a preset budget has no dollar limit", () => {
+    expect(formDefaults(settings, { login: "subscription" }, null, undefined, preset()).useBudget).toBe(false);
+  });
+  it("resumeOf wins over the preset's agent, an explicit agent over both", () => {
+    expect(formDefaults(settings, null, rec({ agent: "codex" }), undefined, preset({ agent: "vibe" })).agent).toBe("codex");
+    expect(formDefaults(settings, null, null, "opencode", preset({ agent: "vibe" })).agent).toBe("opencode");
+  });
+  it("a budget on an agent without a dollar limit is ignored", () => {
+    expect(formDefaults(settings, null, null, undefined, preset({ agent: "codex", maxBudgetUsd: 3 })).useBudget).toBe(false);
+  });
+});
+
+describe("needsWriteConfirm", () => {
+  it("only a repository Action at write level", () => {
+    expect(needsWriteConfirm(form({ level: "write" }), preset())).toBe(true);
+    expect(needsWriteConfirm(form({ level: "read" }), preset())).toBe(false);
+    expect(needsWriteConfirm(form({ level: "write" }), preset({ source: "personal" }))).toBe(false);
+    expect(needsWriteConfirm(form({ level: "write" }), preset({ source: "builtin" }))).toBe(false);
+    expect(needsWriteConfirm(form({ level: "write" }), null)).toBe(false);
+    expect(needsWriteConfirm(form({ level: "write" }), undefined)).toBe(false);
   });
 });

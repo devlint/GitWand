@@ -47,6 +47,7 @@ import { createPrStanding } from "./usePrStanding";
 import { branchPublished } from "./pushStanding";
 import { notifyPrChanged } from "./prPaneSignal";
 import { AGENT_SEND_KEY } from "./agentSend";
+import { ACTION_RUN_KEY } from "./actionRun";
 import { ciFailureText, openPrText } from "./agentWorkText";
 import { backendResidualDeps, createResidual } from "./useResidual";
 import { backendTaskUpdateDeps, createTaskUpdate, type UpdateResult } from "./useTaskUpdate";
@@ -390,6 +391,10 @@ const askAgent = computed(() =>
     ? { reason: agent.value.reason ?? (prBase.value !== null && prBase.value === props.branch ? tw("integration.askAgentSameBase") : null) }
     : null,
 );
+// ── Run an Action from the contextual button (the service opens the form, never starts directly).
+const actionRun = inject(ACTION_RUN_KEY, null);
+const fixCiPending = ref(false);
+const actionRunState = computed(() => (actionRun ? { reason: actionRun.disabledReason(props.taskPath), pending: fixCiPending.value } : null));
 /** The CI rollup on screen is failing. */
 const ciFailing = () => standing.value.kind === "pr" && standing.value.ci?.kind === "failing";
 
@@ -422,6 +427,20 @@ function onSendCi(): void {
   const p = standing.value;
   if (p.kind !== "pr" || p.ci?.kind !== "failing") return;
   void sendToAgent(ciFailureText({ number: p.number, branch: props.branch, failed: p.ci.failed }), ciSendError, ciFailing);
+}
+
+async function onFixCiRun(): Promise<void> {
+  const p = standing.value;
+  if (!actionRun || fixCiPending.value || p.kind !== "pr" || p.ci?.kind !== "failing") return;
+  if (actionRun.disabledReason(props.taskPath) !== null) return;
+  fixCiPending.value = true;
+  ciSendError.value = "";
+  try {
+    const refusal = await actionRun.runByKey(props.taskPath, "fix-ci", { prNumber: p.number, prUrl: p.url, failed: p.ci.failed });
+    if (refusal && ciFailing()) ciSendError.value = refusal;
+  } finally {
+    fixCiPending.value = false;
+  }
 }
 
 function onAskPr(): void {
@@ -576,7 +595,9 @@ defineExpose({
           :refusal="mergeRefused"
           :agent="agent"
           :agent-error="ciSendError"
+          :action-run="actionRunState"
           @send-ci="onSendCi"
+          @fix-ci-run="void onFixCiRun()"
           @merge="flow.onMerge(false)"
           @merge-anyway="flow.onMerge(true)"
           @archive="emit('archive')"

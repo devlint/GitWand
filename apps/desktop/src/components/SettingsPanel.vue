@@ -117,7 +117,7 @@ import {
   type AiTemplateKind,
 } from "../composables/useAiTemplates";
 import { DEFAULT_TEMPLATE_ID } from "../composables/aiTemplateDefaults";
-import type { IdentityProfile, CommitTemplate, AiPromptPreset, DockEntryId, ReleaseNoteTemplate } from "../composables/useSettings";
+import type { IdentityProfile, CommitTemplate, AiPromptPreset, DockEntryId, ReleaseNoteTemplate, PersonalRunAction } from "../composables/useSettings";
 import {
   DEFAULT_DOCK_ORDER,
   normalizeDockOrder,
@@ -298,6 +298,8 @@ interface Settings {
   /** Background runs: turn limit (1-200) and dollar limit with an API key (0.01-100). */
   runMaxTurns: number;
   runMaxBudgetUsd: number;
+  /** Personal Actions: edited in the workspace, only mirrored here so a save never writes a stale list. */
+  runActions: PersonalRunAction[];
 }
 
 const defaultSettings: Settings = {
@@ -406,6 +408,7 @@ const defaultSettings: Settings = {
   workspacePreview: false,
   runMaxTurns: 30,
   runMaxBudgetUsd: 2,
+  runActions: [],
 };
 
 function loadSettings(): Settings {
@@ -499,6 +502,8 @@ function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   const fresh = loadSettings();
   syncIdentityFields(fresh);
   syncAiTemplateSettings(fresh);
+  // Personal Actions are saved from the workspace, never from this panel.
+  settings.value.runActions = fresh.runActions;
   saveSettings(settings.value);
   // Keep the shared reactive settings (read by AppDock and friends) in sync so
   // changes like dock order / position apply live, not only on panel close.
@@ -2052,10 +2057,14 @@ function openAiTemplateKind(kind: AiTemplateKind) {
           </div>
           <div class="sp-row">
             <label class="sp-label" for="setting-run-max-budget">{{ tw('settings.runMaxBudget') }}</label>
-            <input id="setting-run-max-budget" class="sp-input mono" type="number" min="0.01" max="100" step="0.5"
+            <input id="setting-run-max-budget" class="sp-input mono" type="number" min="0.01" max="100" step="0.01"
               :value="settings.runMaxBudgetUsd"
               @change="setRunLimit('runMaxBudgetUsd', $event, 0.01, 100, 2, false)" />
             <span class="sp-hint">{{ tw('settings.runMaxBudgetHint') }}</span>
+          </div>
+          <div class="sp-row">
+            <span class="sp-label">{{ tw('settings.runActions') }}</span>
+            <span class="sp-hint">{{ tw('settings.runActionsHint') }}</span>
           </div>
         </template>
 

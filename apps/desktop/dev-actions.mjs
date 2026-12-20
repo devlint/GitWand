@@ -1,0 +1,162 @@
+// v4 Actions — dev-server mirror of `src-tauri/src/commands/run_actions.rs`.
+//
+// The `.gitwand/actions/*.md` files of a task's worktree: read only, never
+// through a link, bounded in size and count. Kept in its own module so the
+// parity test can import it without starting the dev-server.
+
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+export const ACTIONS_DIR = ".gitwand/actions";
+export const MAX_ACTION_FILES = 50;
+export const MAX_ACTION_BYTES = 32 * 1024;
+
+const FOLDER_LINK = "The .gitwand/actions folder is a link: GitWand does not follow it.";
+const NOT_A_FOLDER = "The .gitwand/actions path is not a folder.";
+
+/** `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.md$` */
+export function validActionFileName(name) {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.md$/.test(name);
+}
+
+const failed = (name, size, error) => ({ name, size, hash: null, text: null, error });
+
+// `fatal` rejects invalid UTF-8; `ignoreBOM` keeps a BOM in the text, as Rust's `String::from_utf8`.
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** Reads one entry the caller checked with `lstatSync(.., { bigint: true })` (`meta`). */
+function readAction(cwd, name, meta, safeRepoPath) {
+  const len = Number(meta.size);
+  // Validation only (containment); the open below uses the path as written.
+  try {
+    safeRepoPath(cwd, `${ACTIONS_DIR}/${name}`);
+  } catch {
+    return failed(name, len, "unreadable");
+  }
+  const path = join(cwd, ACTIONS_DIR, name);
+  // The open must not follow a link swapped in since the lstat (O_NOFOLLOW, on the
+  // un-canonicalised path), nor block on a FIFO (O_NONBLOCK); the handle must then be
+  // the very file that was checked (same device and inode, where the platform has them).
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  let fd;
+  try {
+    fd = openSync(path, flags);
+  } catch (e) {
+    return failed(name, len, e.code === "ELOOP" ? "symlink" : "unreadable");
+  }
+  try {
+    const m = fstatSync(fd, { bigint: true });
+    if (!m.isFile()) return failed(name, len, "unreadable");
+    if (process.platform !== "win32" && (m.dev !== meta.dev || m.ino !== meta.ino)) return failed(name, len, "unreadable");
+    const cap = MAX_ACTION_BYTES + 1;
+    const buf = Buffer.alloc(cap);
+    let got = 0;
+    try {
+      while (got < cap) {
+        const n = readSync(fd, buf, got, cap - got, null);
+        if (n === 0) break;
+        got += n;
+      }
+    } catch {
+      return failed(name, len, "unreadable");
+    }
+    if (got > MAX_ACTION_BYTES) return failed(name, Math.max(len, got), "tooLarge");
+    const bytes = buf.subarray(0, got);
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    let text;
+    try {
+      text = decoder.decode(bytes);
+    } catch {
+      return failed(name, got, "notText");
+    }
+    return { name, size: got, hash, text, error: null };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** A link is checked on the path as written. `false`: the path does not exist. */
+function folderState(path, label) {
+  let m;
+  try {
+    m = lstatSync(path);
+  } catch (e) {
+    if (e.code === "ENOENT") return false;
+    throw new Error(`Cannot read the ${label} folder: ${e.message}`);
+  }
+  if (m.isSymbolicLink()) throw new Error(FOLDER_LINK);
+  if (!m.isDirectory()) throw new Error(label === ACTIONS_DIR ? NOT_A_FOLDER : `The ${label} path is not a folder.`);
+  return true;
+}
+
+/** Byte-wise order of the UTF-8 names, as Rust's `String` sort. */
+const byBytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+
+/**
+ * The listing of a task worktree's actions. `cwd` is the checked worktree root;
+ * `deps` carries `safeRepoPath` and `mainWorktreeRoot`.
+ */
+export function devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }) {
+  const repoRoot = mainWorktreeRoot(cwd);
+  if (!folderState(join(cwd, ".gitwand"), ".gitwand") || !folderState(join(cwd, ACTIONS_DIR), ACTIONS_DIR)) {
+    return { repoRoot, files: [], truncated: false };
+  }
+  const dir = safeRepoPath(cwd, ACTIONS_DIR);
+  let entries;
+  try {
+    entries = readdirSync(dir);
+  } catch (e) {
+    throw new Error(`Cannot read ${ACTIONS_DIR}: ${e.message}`);
+  }
+  const names = entries.filter((n) => n.endsWith(".md")).sort(byBytes);
+  const files = [];
+  let truncated = false;
+  for (const name of names) {
+    let meta;
+    try {
+      meta = lstatSync(join(cwd, ACTIONS_DIR, name), { bigint: true });
+    } catch {
+      continue;
+    }
+    if (!meta.isSymbolicLink() && !meta.isFile()) continue;
+    if (files.length >= MAX_ACTION_FILES) {
+      truncated = true;
+      break;
+    }
+    const size = Number(meta.size);
+    if (meta.isSymbolicLink()) files.push(failed(name, 0, "symlink"));
+    else if (!validActionFileName(name)) files.push(failed(name, size, "badName"));
+    else if (size > MAX_ACTION_BYTES) files.push(failed(name, size, "tooLarge"));
+    else files.push(readAction(cwd, name, meta, safeRepoPath));
+  }
+  return { repoRoot, files, truncated };
+}
+
+/** What `gh_job_log_tail` returns (the last 64 KiB). */
+export const JOB_LOG_TAIL_BYTES = 64 * 1024;
+/** A log bigger than this is refused (`JOB_LOG_READ_MAX`). */
+export const JOB_LOG_READ_MAX = 32 << 20;
+/** The whole job log request (`JOB_LOG_TIMEOUT`). */
+export const JOB_LOG_TIMEOUT_MS = 30_000;
+
+/**
+ * Mirror of `log_tail` (commands/gh.rs): the last `cap` bytes of `buf`, from the
+ * first full line. A tail with no newline is kept as is; a cut inside a
+ * multi-byte character decodes lossily.
+ * @param {Uint8Array} buf
+ * @param {number} cap
+ * @returns {{ text: string, truncated: boolean }}
+ */
+export function devLogTail(buf, cap) {
+  const decode = (b) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
+  if (buf.length <= cap) return { text: decode(buf), truncated: false };
+  const start = buf.length - cap;
+  let tail = buf.subarray(start);
+  if (buf[start - 1] !== 0x0a) {
+    // The last byte is not searched: a tail whose only newline ends it stays whole.
+    const i = tail.subarray(0, tail.length - 1).indexOf(0x0a);
+    if (i >= 0) tail = tail.subarray(i + 1);
+  }
+  return { text: decode(tail), truncated: true };
+}

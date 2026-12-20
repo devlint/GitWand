@@ -42,13 +42,14 @@ use gitwand_desktop_lib::{
     git_operation_action_parity, git_rebase_onto_parity, git_remote_info_parity, git_show_parity,
     git_stash_list_parity, git_status_libgit2_parity, git_status_parity,
     git_submodule_branches_parity, gl_disable_auto_merge_parity, gl_enable_auto_merge_parity,
-    list_repo_dir_parity, preview_cherry_pick_parity, preview_merge_parity, preview_rebase_parity,
-    read_commit_template_parity, read_file_parity, runs_parity, scan_secrets_parity,
-    snapshot_capture_turn_parity, snapshot_compare_many_parity, snapshot_compare_parity,
-    snapshot_create_parity, snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity,
-    task_changes_parity, task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity,
-    terminal_parity, worktree_agent_lock_parity, worktree_guard_parity,
-    worktree_merge_back_check_parity, worktree_resolve_base_parity,
+    job_log_tail_cut_parity, list_repo_dir_parity, preview_cherry_pick_parity,
+    preview_merge_parity, preview_rebase_parity, read_commit_template_parity, read_file_parity,
+    run_actions_list_parity, runs_parity, scan_secrets_parity, snapshot_capture_turn_parity,
+    snapshot_compare_many_parity, snapshot_compare_parity, snapshot_create_parity,
+    snapshot_list_parity, snapshot_prune_parity, snapshot_restore_parity, task_changes_parity,
+    task_file_diff_parity, tasks_mutation_parity, tasks_sync_parity, terminal_parity,
+    worktree_agent_lock_parity, worktree_guard_parity, worktree_merge_back_check_parity,
+    worktree_resolve_base_parity,
 };
 use serde_json::{json, Value};
 use std::io::{self, Read};
@@ -446,6 +447,24 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             to_json(task_changes_parity(cwd))
+        }
+        "job-log-tail-cut" => {
+            let text = match must_str("text") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            let cap = match must_i64("cap") {
+                Ok(v) => v.max(0) as usize,
+                Err(code) => return code,
+            };
+            to_json(Ok::<_, String>(job_log_tail_cut_parity(text, cap)))
+        }
+        "run-actions-list" => {
+            let task_path = match must_str("taskPath") {
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            to_json(run_actions_list_parity(task_path))
         }
         "git-ahead-behind" => {
             let cwd = match must_str("cwd") {

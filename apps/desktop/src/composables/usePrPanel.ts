@@ -2104,7 +2104,7 @@ export function usePrPanel(cwd: Ref<string>, opts: PrPanelOptions = {}) {
     showCreateForm, newPrTitle, newPrBody, newPrBase, newPrDraft, newPrReviewers, isCreating,
     forkInfo, newPrBaseRepo,
     mergingPr, mergeMethod,
-    selectedPr, prDetail, prChecks, checksWithConflict, checksError, checksOtherCommit, setDetailVisible, prDiffFiles, permalinkHeadSha, prComments, prIssueComments, prReviews,
+    selectedPr, prDetail, prChecks, checksLoaded, checksWithConflict, checksError, checksOtherCommit, setDetailVisible, prDiffFiles, permalinkHeadSha, prComments, prIssueComments, prReviews,
     detailLoading, detailRefreshing, detailError, detailTab, selectedDiffFile, diffMode,
     // Viewed-file state (B2)
     viewedPaths, viewedCount, hideViewed, visibleDiffFiles, toggleViewed,

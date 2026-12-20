@@ -18,6 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
+import { devListRunActions, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
@@ -8922,6 +8923,48 @@ async function handleRequest(req, res) {
       }
     }
 
+    // GET /api/gh-job-log-tail?cwd=<path>&jobId=<n>  — mirrors `gh_job_log_tail`:
+    // the last 64 KiB of a GitHub Actions job log, from the first full line.
+    if (url.pathname === "/api/gh-job-log-tail" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
+      const cwd = url.searchParams.get("cwd");
+      const rawId = url.searchParams.get("jobId");
+      if (!cwd || !rawId) return jsonResponse(req, res, { error: "Missing cwd or jobId" }, 400);
+      const jobId = /^[0-9]{1,15}$/.test(rawId) ? Number(rawId) : 0;
+      if (jobId <= 0) return jsonResponse(req, res, { error: "Invalid job id." }, 400);
+      try {
+        const token = await getGithubToken();
+        if (!token) return jsonResponse(req, res, { error: "No GitHub token" }, 401);
+        // The base repo, as the annotations route resolves it (`gh_base_target`).
+        const nwo = await devRestBaseNwo(resolve(cwd), token);
+        if (!nwo) return jsonResponse(req, res, { error: "Could not determine GitHub repo" }, 400);
+        // The 30 s of the Rust command (`JOB_LOG_TIMEOUT`), over the whole download.
+        const resp = await githubFetch(`/repos/${nwo}/actions/jobs/${jobId}/logs`, token, undefined, {
+          signal: AbortSignal.timeout(JOB_LOG_TIMEOUT_MS),
+        });
+        if (!resp.ok) return jsonResponse(req, res, { error: `GitHub API ${resp.status}` }, 500);
+        const declared = Number(resp.headers.get("content-length") ?? 0);
+        if (declared > JOB_LOG_READ_MAX) return jsonResponse(req, res, { error: "The job log is too large to read." }, 500);
+        // Read as it comes, keeping the last cap + 1 bytes (a 50 MB log never sits in memory).
+        const keep = JOB_LOG_TAIL_BYTES + 1;
+        let ring = Buffer.alloc(0);
+        let total = 0;
+        for await (const chunk of resp.body ?? []) {
+          total += chunk.length;
+          if (total > JOB_LOG_READ_MAX) return jsonResponse(req, res, { error: "The job log is too large to read." }, 500);
+          ring = Buffer.concat([ring, chunk]);
+          if (ring.length > keep * 2) ring = ring.subarray(ring.length - keep);
+        }
+        if (ring.length > keep) ring = ring.subarray(ring.length - keep);
+        return jsonResponse(req, res, devLogTail(ring, JOB_LOG_TAIL_BYTES));
+      } catch (e) {
+        if (e?.name === "TimeoutError" || e?.name === "AbortError") {
+          return jsonResponse(req, res, { error: "Reading the job log timed out." }, 500);
+        }
+        return jsonResponse(req, res, { error: e?.message ?? String(e) }, 500);
+      }
+    }
+
     // GET /api/gh-check-annotations?cwd=<path>&number=<n>  (v2.18)
     if (url.pathname === "/api/gh-check-annotations" && req.method === "GET") {
       const cwd = url.searchParams.get("cwd");
@@ -13245,6 +13288,23 @@ async function handleRequest(req, res) {
       const login = floor.installed ? await devClaudeLogin() : "unknown";
       return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
     }
+    // GET /api/run-actions-list?taskPath=<path> → { repoRoot, files, truncated }: the task's .gitwand/actions/*.md (mirror of run_actions_list).
+    if (url.pathname === "/api/run-actions-list" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
+      try {
+        let cwd;
+        try {
+          cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
+        } catch (e) {
+          throw new Error(`invalid task path: ${e.message}`);
+        }
+        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+        if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
+        return jsonResponse(req, res, devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
+    }
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.
     if (url.pathname === "/api/run-start" && req.method === "POST") {
@@ -13737,6 +13797,7 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`    GET  /api/gh-pr-diff?cwd=<path>&number=<n>`);
   console.log(`    GET  /api/gh-pr-checks?cwd=<path>&number=<n>`);
   console.log(`    GET  /api/gh-check-annotations?cwd=<path>&number=<n>`);
+  console.log(`    GET  /api/gh-job-log-tail?cwd=<path>&jobId=<n>`);
   console.log(`    GET  /api/pr-files?repo=<path>&pr=<n>`);
   console.log(`    GET  /api/git-remote-info?cwd=<path>`);
   console.log(`    GET  /api/git-merge-base?cwd=<path>&ref1=<ref>&ref2=<ref>`);

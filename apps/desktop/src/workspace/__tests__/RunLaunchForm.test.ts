@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
 import type { RunAgentInfo } from "../../utils/backend-runs";
-import type { RunStartRequest } from "../runLaunch";
+import type { ActionPreset, RunStartRequest } from "../runLaunch";
 import type { Task } from "../useTasks";
 import { tw } from "../../utils/workspaceStrings";
 
@@ -16,6 +16,8 @@ vi.mock("../../utils/backend-runs", () => ({
 
 import { runAgentInfo } from "../../utils/backend-runs";
 import RunLaunchForm from "../RunLaunchForm.vue";
+import formSource from "../RunLaunchForm.vue?raw";
+import { ruleBodies, strip, styleOf } from "./cssRules";
 
 const task: Task = { repoPath: "/r", path: "/r/wt", branch: "task/x", head: "abc", isMain: false, isLocked: false, error: null, id: "1", name: null, owned: true, dismissedPr: null };
 let app: App | null = null;
@@ -32,12 +34,12 @@ const flush = async () => {
   }
 };
 
-async function mount() {
+async function mount(extra: { preset?: ActionPreset | null; thirdParty?: boolean } = {}) {
   const started: RunStartRequest[] = [];
   let cancelled = 0;
   app = createApp(
     defineComponent({
-      render: () => h(RunLaunchForm, { task, onStart: (r: RunStartRequest) => started.push(r), onCancel: () => cancelled++ }),
+      render: () => h(RunLaunchForm, { task, ...extra, onStart: (r: RunStartRequest) => started.push(r), onCancel: () => cancelled++ }),
     }),
   );
   const host = document.createElement("div");
@@ -83,6 +85,25 @@ describe("RunLaunchForm", () => {
     expect(started).toEqual([{ agent: "claude", prompt: "Fix the tests", level: "write", maxTurns: 30, maxBudgetUsd: null, resumeOf: null }]);
   });
 
+  it("a preset with a hidden character is sent marked, the bytes a direct start sends", async () => {
+    const preset: ActionPreset = {
+      prompt: "a\u200Db", agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
+    };
+    const { started } = await mount({ preset });
+    start().click();
+    expect(started[0].prompt).toBe("a⟨U+200D⟩b");
+  });
+
+  it("a prompt over Rust's byte limit shows the prompt-too-long sentence, not the 64,000 one, and Start is off", async () => {
+    const preset: ActionPreset = {
+      prompt: "汉".repeat(90_000), agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
+    };
+    await mount({ preset });
+    expect(dlg().textContent).toContain(tw("action.promptTooLong"));
+    expect(dlg().textContent).not.toContain("64,000");
+    expect(start().disabled).toBe(true);
+  });
+
   it("Read only emits level read", async () => {
     const { started } = await mount();
     radio("read").click();
@@ -95,11 +116,21 @@ describe("RunLaunchForm", () => {
   it("an API key shows the $2 field and sends it", async () => {
     info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
     const { started } = await mount();
-    const budget = dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.5"]')!;
+    const budget = dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.01"]')!;
     expect(budget.value).toBe("2");
     await type(prompt(), "go");
     start().click();
     expect(started[0].maxBudgetUsd).toBe(2);
+  });
+
+  it("the default whole dollar limit is a valid step (any cent is)", async () => {
+    info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
+    await mount();
+    const budget = dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.01"]')!;
+    budget.value = "3";
+    expect(budget.validity.stepMismatch).toBe(false);
+    budget.value = "2.37";
+    expect(budget.validity.stepMismatch).toBe(false);
   });
 
   it("a subscription can still set a dollar limit", async () => {
@@ -108,7 +139,7 @@ describe("RunLaunchForm", () => {
     const box = dlg().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     box.click();
     await nextTick();
-    expect(dlg().querySelector('input[step="0.5"]')).not.toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).not.toBeNull();
     await type(prompt(), "go");
     start().click();
     expect(started[0].maxBudgetUsd).toBe(2);
@@ -154,7 +185,7 @@ describe("RunLaunchForm", () => {
     expect(dlg().textContent).toContain(tw("run.codexNoDollar"));
     expect(dlg().textContent).toContain(tw("run.steps"));
     expect(dlg().querySelector('input[type="checkbox"]')).toBeNull();
-    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).toBeNull();
     await type(prompt(), "go");
     start().click();
     expect(started[0]).toMatchObject({ agent: "codex", maxBudgetUsd: null });
@@ -198,11 +229,20 @@ describe("RunLaunchForm", () => {
     expect(dlg().textContent).toContain(tw("run.loginVibeAccount"));
     expect(dlg().textContent).toContain(tw("run.levelWriteHintVibe"));
     expect(dlg().textContent).not.toContain(tw("run.levelWriteHint"));
-    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).toBeNull();
     expect(dlg().querySelector('input[type="checkbox"]')).not.toBeNull();
     await type(prompt(), "go");
     start().click();
     expect(started[0]).toMatchObject({ agent: "vibe", maxBudgetUsd: null });
+  });
+
+  it("Vibe on its account says the Mistral account, not the Claude subscription", async () => {
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
+    await mount();
+    await pick("vibe");
+    expect(dlg().textContent).toContain(tw("run.noDollarLimitVibe"));
+    expect(dlg().textContent).toContain("Mistral account");
+    expect(dlg().textContent).not.toContain(tw("run.noDollarLimit"));
   });
 
   it("Vibe with an API key shows the key line and the dollar field", async () => {
@@ -210,7 +250,7 @@ describe("RunLaunchForm", () => {
     await mount();
     await pick("vibe");
     expect(dlg().textContent).toContain(tw("run.loginVibeApiKey"));
-    expect(dlg().querySelector('input[step="0.5"]')).not.toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).not.toBeNull();
   });
 
   it("Vibe with an unknown login says so", async () => {
@@ -237,7 +277,7 @@ describe("RunLaunchForm", () => {
     expect(dlg().textContent).toContain(tw("run.opencodeNoDollar"));
     expect(dlg().textContent).toContain(tw("run.loginOpencode"));
     expect(dlg().textContent).toContain(tw("run.levelWriteHintOpencode"));
-    expect(dlg().querySelector('input[step="0.5"]')).toBeNull();
+    expect(dlg().querySelector('input[step="0.01"]')).toBeNull();
     expect(dlg().querySelector('input[type="checkbox"]')).toBeNull();
     await type(prompt(), "go");
     start().click();
@@ -293,5 +333,221 @@ describe("RunLaunchForm", () => {
       expect(b.className).not.toMatch(/pill/);
       expect(b.getAttribute("style") ?? "").not.toMatch(/9999px|radius-pill/);
     }
+  });
+
+  describe("with an Action's preset", () => {
+    const P = (o: Partial<ActionPreset> = {}): ActionPreset => ({
+      prompt: "Fix the CI", agent: null, level: null, maxTurns: null, maxBudgetUsd: null, source: "repository", name: "Fix CI", fileName: "fix-ci.md", ...o,
+    });
+    beforeEach(() => {
+      info = { installed: true, supported: true, login: "subscription", platformRefused: false };
+    });
+    const footerButtons = () => [...dlg().querySelectorAll<HTMLButtonElement>(".bm-btn")];
+    const byText = (s: string) => footerButtons().find((b) => b.textContent?.trim() === s);
+
+    // The confirm button ignores clicks for a moment after it appears: move the clock past it.
+    const afterGuard = () => {
+      const now = Date.now();
+      vi.spyOn(Date, "now").mockReturnValue(now + 1000);
+    };
+    afterEach(() => vi.restoreAllMocks());
+    const mod = (o: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, ...o });
+
+    it("the confirmation sentence keeps a readable width: it wraps above the buttons rather than squeeze beside them", () => {
+      const css = strip(styleOf(formSource));
+      // The footer is BaseModal's: it wraps only while it holds the sentence.
+      expect(ruleBodies(css, ":global(.base-modal__footer:has(> .ws-run__confirm))")).toContain("flex-wrap: wrap");
+      const body = ruleBodies(css, ".ws-run__confirm");
+      expect(body).toContain("flex: 1 1 16rem");
+      expect(body).toContain("min-width: 0");
+      // .bm-btn stays untouched (AGENTS.md): no rule of this form names it.
+      expect(css).not.toContain(".bm-btn");
+    });
+
+    it("the confirmation keeps its alert role", async () => {
+      await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      expect(dlg().querySelector(".ws-run__confirm")!.getAttribute("role")).toBe("alert");
+    });
+
+    it("a double click on Start does not start at write; Back has the focus", async () => {
+      const { started } = await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      expect(document.activeElement).toBe(byText(tw("action.back")));
+      start().click();
+      await nextTick();
+      expect(started).toHaveLength(0);
+      expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+      afterGuard();
+      byText(tw("action.confirmWriteStart"))!.click();
+      expect(started).toHaveLength(1);
+    });
+
+    it("Cmd+Enter twice, or repeated, never passes the confirmation", async () => {
+      const { started } = await mount({ preset: P() });
+      prompt().dispatchEvent(mod());
+      await nextTick();
+      prompt().dispatchEvent(mod());
+      prompt().dispatchEvent(mod({ repeat: true }));
+      await nextTick();
+      expect(started).toHaveLength(0);
+      expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+    });
+
+    it("a repeated Cmd+Enter does not even open the confirmation", async () => {
+      await mount({ preset: P() });
+      prompt().dispatchEvent(mod({ repeat: true }));
+      await nextTick();
+      expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
+    });
+
+    it("after the guard, the second click of a double click does not confirm; a single click does", async () => {
+      const { started } = await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      afterGuard();
+      byText(tw("action.confirmWriteStart"))!.dispatchEvent(new MouseEvent("click", { detail: 2, bubbles: true }));
+      await nextTick();
+      expect(started).toHaveLength(0);
+      byText(tw("action.confirmWriteStart"))!.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+      expect(started).toHaveLength(1);
+    });
+
+    it("swapping the preset prop on a mounted form does not drop the write confirmation", async () => {
+      const live = ref<ActionPreset | null>(P());
+      const started: RunStartRequest[] = [];
+      app = createApp(defineComponent({ render: () => h(RunLaunchForm, { task, preset: live.value, onStart: (r: RunStartRequest) => started.push(r), onCancel: () => {} }) }));
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      app.mount(host);
+      await flush();
+      for (const swapped of [null, P({ source: "personal", fileName: null })]) {
+        live.value = swapped;
+        await flush();
+        start().click();
+        await nextTick();
+        expect(started).toHaveLength(0);
+        expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+        byText(tw("action.back"))!.click();
+        await nextTick();
+      }
+    });
+
+    it("changing the agent while confirming asks again", async () => {
+      await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      radio("vibe").click();
+      radio("vibe").dispatchEvent(new Event("change"));
+      await flush();
+      expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
+    });
+
+    it("fills the instruction, names the Action and its file, and stays editable", async () => {
+      await mount({ preset: P() });
+      expect(prompt().value).toBe("Fix the CI");
+      await type(prompt(), "Fix the CI, carefully");
+      expect(prompt().value).toBe("Fix the CI, carefully");
+      expect(dlg().textContent).toContain(tw("action.formTitle", "Fix CI"));
+      expect(dlg().textContent).toContain(tw("action.fromRepo", "fix-ci.md"));
+      expect(dlg().textContent).toContain(tw("action.suggestedLevel"));
+    });
+
+    it("a personal or built-in Action has its source line and no suggestion", async () => {
+      await mount({ preset: P({ source: "personal", fileName: null }) });
+      expect(dlg().textContent).toContain(tw("action.fromMine"));
+      expect(dlg().textContent).not.toContain(tw("action.suggestedLevel"));
+    });
+
+    it("a repository write asks before starting; Back returns; confirming emits write", async () => {
+      const { started } = await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      expect(started).toHaveLength(0);
+      expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+      byText(tw("action.back"))!.click();
+      await nextTick();
+      expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
+      start().click();
+      await nextTick();
+      afterGuard();
+      byText(tw("action.confirmWriteStart"))!.click();
+      expect(started).toHaveLength(1);
+      expect(started[0]).toMatchObject({ level: "write", prompt: "Fix the CI" });
+    });
+
+    it("switching to read removes the confirmation and Start emits at once", async () => {
+      const { started } = await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      radio("read").click();
+      radio("read").dispatchEvent(new Event("change"));
+      await nextTick();
+      expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
+      start().click();
+      expect(started).toHaveLength(1);
+      expect(started[0].level).toBe("read");
+    });
+
+    it("Cmd+Enter at write level shows the confirmation", async () => {
+      const { started } = await mount({ preset: P() });
+      prompt().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+      await nextTick();
+      expect(started).toHaveLength(0);
+      expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+    });
+
+    it("a personal preset at write level starts at once", async () => {
+      const { started } = await mount({ preset: P({ source: "personal", fileName: null }) });
+      start().click();
+      expect(started).toHaveLength(1);
+    });
+
+    it("a preset naming Codex on a refused platform shows the refusal; Claude clears it", async () => {
+      info = { installed: true, supported: true, login: "subscription", platformRefused: true };
+      await mount({ preset: P({ agent: "codex" }) });
+      expect(dlg().textContent).toContain(tw("run.platformRefusedCodex"));
+      info = { installed: true, supported: true, login: "subscription", platformRefused: false };
+      radio("claude").click();
+      radio("claude").dispatchEvent(new Event("change"));
+      await flush();
+      expect(dlg().textContent).not.toContain(tw("run.platformRefusedCodex"));
+    });
+
+    it("a subscription login keeps the preset's dollar limit", async () => {
+      const { started } = await mount({ preset: P({ source: "personal", fileName: null, maxBudgetUsd: 3 }) });
+      expect(dlg().querySelector<HTMLInputElement>('input[type="number"][step="0.01"]')!.value).toBe("3");
+      start().click();
+      expect(started[0].maxBudgetUsd).toBe(3);
+    });
+
+    it("picking another agent keeps the preset's prompt, level and turns", async () => {
+      await mount({ preset: P({ level: "read", maxTurns: 9 }) });
+      radio("vibe").click();
+      radio("vibe").dispatchEvent(new Event("change"));
+      await flush();
+      expect(prompt().value).toBe("Fix the CI");
+      expect(radio("read").checked).toBe(true);
+      expect(dlg().querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe("9");
+    });
+
+    it("shows invisible characters in the instruction as markers", async () => {
+      await mount({ preset: P({ prompt: "a\u200Bb" }) });
+      expect(prompt().value).toBe("a\u27E8U+200B\u27E9b");
+    });
+
+    it("shows the third-party sentence when asked", async () => {
+      await mount({ preset: P(), thirdParty: true });
+      expect(dlg().textContent).toContain(tw("action.thirdParty"));
+    });
+
+    it("no pill-shaped button while confirming", async () => {
+      await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      for (const b of dlg().querySelectorAll("button")) expect(b.className).not.toMatch(/pill/);
+    });
   });
 });

@@ -35,6 +35,8 @@ const emit = defineEmits<{
   /** The new name; null clears it (an empty field). */
   rename: [name: string | null];
   archive: [];
+  /** Opens the Actions picker for this task. */
+  runAction: [];
   /** Hides the merged-PR hint for this PR number. */
   dismissPr: [number: number];
 }>();
@@ -217,6 +219,11 @@ function onContextMenu(e: MouseEvent) {
   void openMenu("first");
 }
 
+function chooseRunAction() {
+  closeMenu(true);
+  emit("runAction");
+}
+
 function chooseArchive() {
   closeMenu(true);
   emit("archive");
@@ -353,6 +360,11 @@ function onRenameKey(e: KeyboardEvent) {
       <li role="none">
         <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="rename" @click="startRename">
           {{ tw("row.rename") }}
+        </button>
+      </li>
+      <li v-if="canArchive" role="none">
+        <button type="button" role="menuitem" tabindex="-1" class="btn btn--ghost btn--sm ws-row__item" data-action="run-action" @click="chooseRunAction">
+          {{ tw("action.menuItem") }}
         </button>
       </li>
       <li v-if="canArchive" role="none">

@@ -3,6 +3,12 @@ import type { LoginKind, RunAgentId, RunAgentInfo, RunLevel } from "../utils/bac
 import { agentCaps } from "./runAgents";
 import type { RunRecord } from "./runRecords";
 
+/**
+ * A click on a confirmation button within this long of it appearing is ignored: it is the second half of a
+ * double click on the button that opened it, which lands on the same spot.
+ */
+export const CONFIRM_GUARD_MS = 400;
+
 export const TURNS_MIN = 1;
 export const TURNS_MAX = 200;
 export const BUDGET_MIN = 0.01;
@@ -19,26 +25,56 @@ export interface RunFormState {
   maxBudgetUsd: number | string;
 }
 
-export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "badTurns" | "badSteps" | "badBudget" | "platformRefused";
+/** Rust's `MAX_PROMPT_BYTES` (`agent_runs.rs`): `run_start` refuses a longer prompt, counted in UTF-8 bytes. */
+export const PROMPT_MAX_BYTES = 256 * 1024;
+const encoder = new TextEncoder();
+/** The prompt as Rust counts it: what is sent (trimmed), in bytes. */
+export const promptBytes = (prompt: string): number => encoder.encode(prompt.trim()).length;
+
+export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "tooLong" | "badTurns" | "badSteps" | "badBudget" | "platformRefused";
+
+/** What an Action fills the form with; everything stays editable. */
+export interface ActionPreset {
+  /** The expanded instruction. */
+  prompt: string;
+  /** null: the form's default. */
+  agent: RunAgentId | null;
+  /** null: "write" (the run default). */
+  level: RunLevel | null;
+  maxTurns: number | null;
+  maxBudgetUsd: number | null;
+  source: "repository" | "personal" | "builtin";
+  /** Shown in the title. */
+  name: string;
+  /** Repository: "<name>.md". */
+  fileName: string | null;
+}
 
 export function formDefaults(
   settings: { runMaxTurns: number; runMaxBudgetUsd: number },
   info: Pick<RunAgentInfo, "login"> | null,
   resumeOf?: RunRecord | null,
-  agent: RunAgentId = resumeOf?.agent ?? "claude",
+  agent?: RunAgentId,
+  preset?: ActionPreset | null,
 ): RunFormState {
+  const a: RunAgentId = agent ?? resumeOf?.agent ?? preset?.agent ?? "claude";
   const login: LoginKind | null = info ? info.login : null;
-  const budget = resumeOf?.maxBudgetUsd ?? null;
+  const budget = resumeOf?.maxBudgetUsd ?? preset?.maxBudgetUsd ?? null;
   return {
-    agent,
-    prompt: "",
-    level: resumeOf?.level ?? "write",
-    maxTurns: resumeOf?.maxTurns ?? settings.runMaxTurns,
-    // Subscription: no dollar limit, unless the run being continued had one.
+    agent: a,
+    prompt: preset?.prompt ?? "",
+    level: resumeOf?.level ?? preset?.level ?? "write",
+    maxTurns: resumeOf?.maxTurns ?? preset?.maxTurns ?? settings.runMaxTurns,
+    // Subscription: no dollar limit, unless the run being continued (or the Action) had one.
     // An agent without a dollar limit (Codex, OpenCode) never has one.
-    useBudget: !agentCaps(agent).dollar ? false : login === "subscription" ? budget !== null : true,
+    useBudget: !agentCaps(a).dollar ? false : login === "subscription" ? budget !== null : true,
     maxBudgetUsd: budget ?? settings.runMaxBudgetUsd,
   };
+}
+
+/** A repository instruction only suggests its level: starting it at write always asks. */
+export function needsWriteConfirm(form: RunFormState, preset: ActionPreset | null | undefined): boolean {
+  return preset?.source === "repository" && form.level === "write";
 }
 
 function inRange(v: number | string, min: number, max: number, whole: boolean): v is number {
@@ -54,6 +90,7 @@ export function formRefusal(form: RunFormState, info: RunAgentInfo | null): RunR
   if (!info.installed) return "notInstalled";
   if (!info.supported) return "notSupported";
   if (form.prompt.trim() === "") return "emptyPrompt";
+  if (promptBytes(form.prompt) > PROMPT_MAX_BYTES) return "tooLong";
   if (!inRange(form.maxTurns, TURNS_MIN, TURNS_MAX, true)) return agentCaps(form.agent).limitWord === "steps" ? "badSteps" : "badTurns";
   if (agentCaps(form.agent).dollar && form.useBudget && !inRange(form.maxBudgetUsd, BUDGET_MIN, BUDGET_MAX, false)) return "badBudget";
   return null;

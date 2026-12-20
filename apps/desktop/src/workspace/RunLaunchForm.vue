@@ -6,31 +6,35 @@
  * state is read when it opens (and again when the agent changes); until then
  * Start is disabled.
  */
-import { computed, onMounted, reactive, ref, useId } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, useId, watch } from "vue";
 import { defaultTabTitle } from "../composables/useTerminalSessions";
-import AgentIcon from "../components/AgentIcon.vue";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
 import { runAgentInfo, type LoginKind, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
-import { RUN_AGENTS, agentCaps } from "./runAgents";
+import { markInvisible } from "./actionFile";
+import RunAgentPicker from "./RunAgentPicker.vue";
+import { LEVEL_HINT_KEY, agentCaps, subscriptionKey as subscriptionKeyOf } from "./runAgents";
 import type { RunRecord } from "./runRecords";
 import {
   BUDGET_MAX,
   BUDGET_MIN,
+  CONFIRM_GUARD_MS,
   TURNS_MAX,
   TURNS_MIN,
   formDefaults,
   formRefusal,
   formRequest,
+  needsWriteConfirm,
+  type ActionPreset,
   type RunRefusal,
   type RunStartRequest,
 } from "./runLaunch";
 import type { Task } from "./useTasks";
 
-const props = defineProps<{ task: Task; resumeOf?: RunRecord | null }>();
+const props = defineProps<{ task: Task; resumeOf?: RunRecord | null; preset?: ActionPreset | null; thirdParty?: boolean }>();
 const emit = defineEmits<{ start: [request: RunStartRequest]; cancel: [] }>();
 
 const { t } = useI18n();
@@ -38,9 +42,21 @@ const { settings } = useSettings();
 const id = useId();
 const info = ref<RunAgentInfo | null>(null);
 const infoError = ref<string | null>(null);
-const form = reactive(formDefaults(settings.value, null, props.resumeOf));
+// The Action the form was opened with, pinned: the confirmation follows what is in the textarea, not a later prop.
+const preset = props.preset ?? null;
+const form = reactive(formDefaults(settings.value, null, props.resumeOf, undefined, preset));
+// The instruction comes from an Action, maybe somebody else's: hidden characters show as markers.
+form.prompt = markInvisible(form.prompt);
+/** The repository-write confirmation is showing in the footer. */
+const confirming = ref(false);
+let confirmShownAt = 0;
+const backButton = ref<HTMLButtonElement | null>(null);
+// The sentence was for this level and this agent: changing either asks again.
+watch(
+  () => [form.level, form.agent],
+  () => (confirming.value = false),
+);
 const input = ref<HTMLTextAreaElement | null>(null);
-const AGENTS = RUN_AGENTS;
 const caps = computed(() => agentCaps(form.agent));
 const agentName = computed(() => defaultTabTitle(form.agent));
 
@@ -53,7 +69,7 @@ async function loadInfo(agent: RunAgentId) {
     if (form.agent !== agent) return;
     info.value = got;
     // The login decides the dollar limit's default.
-    form.useBudget = formDefaults(settings.value, got, props.resumeOf, agent).useBudget;
+    form.useBudget = formDefaults(settings.value, got, props.resumeOf, agent, preset).useBudget;
   } catch (e) {
     if (form.agent !== agent) return;
     infoError.value = e instanceof Error ? e.message : String(e);
@@ -64,7 +80,7 @@ async function loadInfo(agent: RunAgentId) {
 
 function pickAgent(agent: RunAgentId) {
   if (props.resumeOf || form.agent === agent) return;
-  const d = formDefaults(settings.value, null, null, agent);
+  const d = formDefaults(settings.value, null, null, agent, preset);
   form.agent = agent;
   form.useBudget = d.useBudget;
   void loadInfo(agent);
@@ -82,6 +98,7 @@ const REFUSAL_KEY = {
   notInstalled: "run.notInstalled",
   notSupported: "run.notSupported",
   emptyPrompt: "run.emptyPrompt",
+  tooLong: "action.promptTooLong",
   badTurns: "run.badTurns",
   badSteps: "run.badSteps",
   badBudget: "run.badBudget",
@@ -102,6 +119,7 @@ const NOT_SUPPORTED_KEY: Record<RunAgentId, WorkspaceKey> = {
 /** Why the form has no dollar limit (null: it has one). */
 const NO_DOLLAR_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: null, codex: "run.codexNoDollar", vibe: null, opencode: "run.opencodeNoDollar" };
 const noDollarKey = computed(() => NO_DOLLAR_KEY[form.agent]);
+const subscriptionKey = computed(() => subscriptionKeyOf(form.agent));
 /** The login line by agent and login (null: none shown; Claude Code's login shows through the dollar limit). */
 const LOGIN_LINE_KEY: Record<RunAgentId, Record<LoginKind, WorkspaceKey> | null> = {
   claude: null,
@@ -109,12 +127,6 @@ const LOGIN_LINE_KEY: Record<RunAgentId, Record<LoginKind, WorkspaceKey> | null>
   vibe: { subscription: "run.loginVibeAccount", apiKey: "run.loginVibeApiKey", unknown: "run.loginVibeUnknown" },
   opencode: { subscription: "run.loginOpencode", apiKey: "run.loginOpencode", unknown: "run.loginOpencode" },
 };
-const HINT_KEY = {
-  claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
-  codex: { write: "run.levelWriteHintCodex", read: "run.levelReadHintCodex" },
-  vibe: { write: "run.levelWriteHintVibe", read: "run.levelReadHintVibe" },
-  opencode: { write: "run.levelWriteHintOpencode", read: "run.levelReadHintOpencode" },
-} as const;
 const loginLine = computed(() => {
   const l = info.value?.login;
   if (!l) return null;
@@ -124,8 +136,30 @@ const loginLine = computed(() => {
 /** An empty instruction is not an error to shout about before anything was typed: Start is just off. */
 const shown = computed(() => (refusal.value === "emptyPrompt" ? null : refusal.value));
 
+const sourceLine = computed(() => {
+  const p = preset;
+  if (!p) return null;
+  if (p.source === "repository") return tw("action.fromRepo", p.fileName ?? p.name);
+  return p.source === "personal" ? tw("action.fromMine") : tw("action.fromBuiltin");
+});
+
+/** The confirm button: not within the guard of the sentence appearing. */
+function confirmStart(e: MouseEvent) {
+  // The second click of a double click (slower than the guard) is not an answer either.
+  if (e.detail > 1) return;
+  if (Date.now() - confirmShownAt < CONFIRM_GUARD_MS) return;
+  submit();
+}
+
 function submit() {
   if (refusal.value !== null) return;
+  if (!confirming.value && needsWriteConfirm(form, preset)) {
+    confirming.value = true;
+    confirmShownAt = Date.now();
+    // Focus Back: a held or repeated Enter then cannot pass the question.
+    void nextTick(() => backButton.value?.focus());
+    return;
+  }
   emit("start", formRequest(form, props.resumeOf ?? null));
 }
 
@@ -134,6 +168,8 @@ function onKey(e: KeyboardEvent) {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
     e.preventDefault();
+    // A key held down repeats; and the shortcut never answers the confirmation.
+    if (e.repeat || confirming.value) return;
     submit();
   }
 }
@@ -141,11 +177,13 @@ function onKey(e: KeyboardEvent) {
 
 <template>
   <BaseModal
-    :title="resumeOf ? tw('run.formTitleContinue') : tw('run.formTitle')"
+    :title="resumeOf ? tw('run.formTitleContinue') : preset ? tw('action.formTitle', preset.name) : tw('run.formTitle')"
     size="md"
     @close="emit('cancel')"
   >
     <div class="ws-run">
+      <p v-if="sourceLine" class="ws-run__note">{{ sourceLine }}</p>
+      <p v-if="thirdParty" class="ws-run__note">{{ tw("action.thirdParty") }}</p>
       <label class="ws-run__label" :for="`${id}-prompt`">{{ tw("run.instruction") }}</label>
       <textarea
         :id="`${id}-prompt`"
@@ -159,20 +197,7 @@ function onKey(e: KeyboardEvent) {
       />
 
       <span class="ws-run__label">{{ tw("run.agent") }}</span>
-      <div class="ws-run__agents" role="radiogroup" :aria-label="tw('run.agent')">
-        <label v-for="a in AGENTS" :key="a" class="ws-run__agent" :class="{ 'ws-run__agent--off': resumeOf && form.agent !== a }">
-          <input
-            type="radio"
-            :name="`${id}-agent`"
-            :value="a"
-            :checked="form.agent === a"
-            :disabled="!!resumeOf"
-            @change="pickAgent(a)"
-          />
-          <AgentIcon :agent="a" :size="16" />
-          <span>{{ defaultTabTitle(a) }}</span>
-        </label>
-      </div>
+      <RunAgentPicker :model-value="form.agent" :disabled="!!resumeOf" @update:model-value="pickAgent" />
 
       <fieldset class="ws-run__fieldset">
         <legend class="ws-run__label">{{ tw("run.level") }}</legend>
@@ -180,16 +205,17 @@ function onKey(e: KeyboardEvent) {
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="write" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelWrite") }}</span>
-            <span class="ws-run__note">{{ tw(HINT_KEY[form.agent].write) }}</span>
+            <span class="ws-run__note">{{ tw(LEVEL_HINT_KEY[form.agent].write) }}</span>
           </span>
         </label>
         <label class="ws-run__choice">
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="read" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelRead") }}</span>
-            <span class="ws-run__note">{{ tw(HINT_KEY[form.agent].read) }}</span>
+            <span class="ws-run__note">{{ tw(LEVEL_HINT_KEY[form.agent].read) }}</span>
           </span>
         </label>
+        <p v-if="preset?.source === 'repository'" class="ws-run__note">{{ tw("action.suggestedLevel") }}</p>
       </fieldset>
 
       <div class="ws-run__limits">
@@ -207,7 +233,7 @@ function onKey(e: KeyboardEvent) {
           <p v-if="caps.limitWord === 'steps'" class="ws-run__note">{{ tw("run.stepsHint") }}</p>
         </div>
         <div v-if="subscription" class="ws-run__field ws-run__field--wide">
-          <p class="ws-run__note">{{ tw("run.noDollarLimit") }}</p>
+          <p v-if="subscriptionKey" class="ws-run__note">{{ tw(subscriptionKey) }}</p>
           <label class="ws-run__check">
             <input v-model="form.useBudget" type="checkbox" />
             <span>{{ tw("run.setDollarLimit") }}</span>
@@ -225,7 +251,7 @@ function onKey(e: KeyboardEvent) {
           class="ws-run__input ws-run__num"
           :min="BUDGET_MIN"
           :max="BUDGET_MAX"
-          step="0.5"
+          step="0.01"
         />
       </div>
 
@@ -234,10 +260,19 @@ function onKey(e: KeyboardEvent) {
       <p v-else-if="shown" class="ws-run__refusal" role="alert">{{ refusalText(shown) }}</p>
     </div>
     <template #footer>
-      <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
-      <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="submit">
-        {{ tw("run.start") }}
-      </button>
+      <template v-if="confirming">
+        <p class="ws-run__confirm" role="alert">{{ tw("action.confirmWrite") }}</p>
+        <button ref="backButton" type="button" class="bm-btn bm-btn--ghost" @click="confirming = false">{{ tw("action.back") }}</button>
+        <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="confirmStart($event)">
+          {{ tw("action.confirmWriteStart") }}
+        </button>
+      </template>
+      <template v-else>
+        <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
+        <button type="button" class="bm-btn bm-btn--primary" :disabled="refusal !== null" @click="submit">
+          {{ tw("run.start") }}
+        </button>
+      </template>
     </template>
   </BaseModal>
 </template>
@@ -277,20 +312,6 @@ function onKey(e: KeyboardEvent) {
 .ws-run__num {
   width: 110px;
   font-family: var(--font-mono);
-}
-.ws-run__agents {
-  display: flex;
-  gap: var(--space-4);
-}
-.ws-run__agent--off {
-  opacity: 0.5;
-}
-.ws-run__agent {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-md);
-  color: var(--ws-text);
 }
 .ws-run__note {
   display: block;
@@ -346,6 +367,24 @@ function onKey(e: KeyboardEvent) {
   font-size: var(--font-size-sm);
   color: var(--color-danger);
   line-height: 1.5;
+}
+/*
+ * The write confirmation sits in BaseModal's footer, beside Back and "Start and
+ * allow changes". At the md width only ~180px are left beside them, so the
+ * sentence takes at least 16rem: when that does not fit, the footer (which
+ * wraps only while it holds the sentence) puts it on its own row above the
+ * buttons, at full width. The buttons are not restyled here.
+ */
+:global(.base-modal__footer:has(> .ws-run__confirm)) {
+  flex-wrap: wrap;
+}
+.ws-run__confirm {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--ws-text);
 }
 .ws-run__refusal--checking {
   color: var(--ws-text-muted);
