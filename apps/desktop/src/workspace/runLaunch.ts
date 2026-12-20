@@ -3,6 +3,12 @@ import type { LoginKind, RunAgentId, RunAgentInfo, RunLevel } from "../utils/bac
 import { agentCaps } from "./runAgents";
 import type { RunRecord } from "./runRecords";
 
+/**
+ * A click on a confirmation button within this long of it appearing is ignored: it is the second half of a
+ * double click on the button that opened it, which lands on the same spot.
+ */
+export const CONFIRM_GUARD_MS = 400;
+
 export const TURNS_MIN = 1;
 export const TURNS_MAX = 200;
 export const BUDGET_MIN = 0.01;

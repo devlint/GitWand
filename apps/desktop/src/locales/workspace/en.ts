@@ -764,6 +764,10 @@ const en = {
   "action.confirmWrite": "This instruction comes from the repository. It will change files in this task. Start it?",
   "action.confirmWriteStart": "Start and allow changes",
   "action.back": "Back",
+  "action.trustTitle": "Trust these Actions?",
+  "action.trustIntro": "These Actions come from the repository and can start agents. Read each one in full before you trust it. GitWand asks again if a file changes.",
+  "action.trustInvisible": "Hidden or unusual characters are shown as ⟨U+XXXX⟩ markers so that nothing in the text stays invisible.",
+  "action.trustButton": "Trust these Actions",
   "action.thirdParty": "This Action includes text written by others (review comments, CI logs): check it before starting.",
 } as const;
 

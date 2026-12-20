@@ -21,6 +21,7 @@ import type { RunRecord } from "./runRecords";
 import {
   BUDGET_MAX,
   BUDGET_MIN,
+  CONFIRM_GUARD_MS,
   TURNS_MAX,
   TURNS_MIN,
   formDefaults,
@@ -48,11 +49,6 @@ const form = reactive(formDefaults(settings.value, null, props.resumeOf, undefin
 form.prompt = markInvisible(form.prompt);
 /** The repository-write confirmation is showing in the footer. */
 const confirming = ref(false);
-/**
- * A click on "Start and allow changes" within this long of the confirmation appearing is ignored: it is
- * the second half of a double click on Start, which lands on the same spot.
- */
-const CONFIRM_GUARD_MS = 400;
 let confirmShownAt = 0;
 const backButton = ref<HTMLButtonElement | null>(null);
 // The sentence was for this level and this agent: changing either asks again.

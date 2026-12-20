@@ -755,6 +755,10 @@ const dict: Record<WorkspaceKey, string> = {
   "action.confirmWrite": "此指令来自仓库，将修改此任务中的文件。要开始吗？",
   "action.confirmWriteStart": "开始并允许修改",
   "action.back": "返回",
+  "action.trustTitle": "信任这些操作？",
+  "action.trustIntro": "这些操作来自仓库，可以启动代理。信任之前请完整阅读每一个。文件一旦变化，GitWand 会再次询问。",
+  "action.trustInvisible": "隐藏或不常见的字符会显示为 ⟨U+XXXX⟩ 标记，使文本中没有任何内容不可见。",
+  "action.trustButton": "信任这些操作",
   "action.thirdParty": "此操作包含他人撰写的文本（评审评论、CI 日志）：开始前请先检查。",
 };
 

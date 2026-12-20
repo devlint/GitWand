@@ -755,6 +755,10 @@ const dict: Record<WorkspaceKey, string> = {
   "action.confirmWrite": "Esta instrução vem do repositório. Ela vai alterar arquivos nesta tarefa. Iniciar?",
   "action.confirmWriteStart": "Iniciar e permitir alterações",
   "action.back": "Voltar",
+  "action.trustTitle": "Confiar nestas Ações?",
+  "action.trustIntro": "Estas Ações vêm do repositório e podem iniciar agentes. Leia cada uma por inteiro antes de confiar nela. O GitWand pergunta de novo se um arquivo mudar.",
+  "action.trustInvisible": "Caracteres ocultos ou incomuns aparecem como marcas ⟨U+XXXX⟩ para que nada do texto fique invisível.",
+  "action.trustButton": "Confiar nestas Ações",
   "action.thirdParty": "Esta Ação inclui texto escrito por outras pessoas (comentários de revisão, logs de CI): confira antes de iniciar.",
 };
 
