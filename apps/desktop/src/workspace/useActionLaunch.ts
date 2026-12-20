@@ -66,6 +66,8 @@ export interface PickerState {
   busy: boolean;
 }
 export interface TrustAskState {
+  /** Increases with every question: the dialog is keyed by it, and an answer carries it back. */
+  id: number;
   entries: { entry: CatalogEntry; text: string }[];
   busy: boolean;
 }
@@ -119,6 +121,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   let current: Promise<unknown> | null = null;
   let gen = 0;
   /** The open trust question: the listing it was read from and who waits for the answer. */
+  let questionId = 0;
   let ask: { listing: RepoActionListing; waiter: ((ok: boolean) => void) | null; answering: boolean } | null = null;
 
   const catalogOf = (listing: RepoActionListing | null): CatalogEntry[] =>
@@ -274,13 +277,15 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
         const form = formDefaults(deps.settings(), info, null, agent, preset);
         if (formRefusal(form, info) === null) {
           await deps.start(task, formRequest(form, null));
-          if (req.viaPicker) closePicker();
+          // The run started as chosen; a picker the user reopened meanwhile stays.
+          if (!stale(req)) closePicker();
           return null;
         }
       } catch {
         // Falls through to the form.
       }
     }
+    if (stale(req)) return null;
     deps.openForm(task, preset, r.thirdParty);
     // A contextual button never touches a picker the user may have open.
     if (req.viaPicker) closePicker();
@@ -304,11 +309,12 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   function askTrust(listing: RepoActionListing, catalog: CatalogEntry[], wait: boolean): Promise<"trusted" | "cancel" | "nothing"> {
     const entries = shownEntries(listing, catalog);
     if (entries.length === 0) return Promise.resolve("nothing");
-    // One question at a time: an open one is cancelled, so the dialog mounts again on the new entries.
+    // One question at a time: an open one is cancelled. The new `id` makes the dialog mount again
+    // (the caller keys it by `id`) and makes an answer meant for the old question ignored.
     settleTrust(false);
     return new Promise((resolve) => {
       ask = { listing, waiter: wait ? (ok) => resolve(ok ? "trusted" : "cancel") : null, answering: false };
-      trustAsk.value = { entries, busy: false };
+      trustAsk.value = { id: ++questionId, entries, busy: false };
       if (!wait) resolve("cancel");
     });
   }
@@ -327,12 +333,13 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   }
 
   /** `files` are the pairs the dialog emitted: required to trust, so only what was shown is trusted. */
-  function answerTrust(ok: false, files?: readonly TrustedFile[]): Promise<void>;
-  function answerTrust(ok: true, files: readonly TrustedFile[]): Promise<void>;
-  async function answerTrust(ok: boolean, files: readonly TrustedFile[] = []): Promise<void> {
+  function answerTrust(ok: false, id: number, files?: readonly TrustedFile[]): Promise<void>;
+  function answerTrust(ok: true, id: number, files: readonly TrustedFile[]): Promise<void>;
+  async function answerTrust(ok: boolean, id: number, files: readonly TrustedFile[] = []): Promise<void> {
     const open = ask;
     const shown = trustAsk.value;
-    if (!open || !shown || open.answering) return;
+    // An answer for another question (a dialog the user had open before a new one) is not an answer.
+    if (!open || !shown || open.answering || shown.id !== id) return;
     const inFlight = open.waiter ? current : null;
     if (!ok) {
       settleTrust(false);
@@ -352,7 +359,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     }
     deps.trust.trust(open.listing.repoRoot, pairs.map(({ name, hash }) => ({ name, hash })));
     const p = picker.value;
-    if (p && p.listing === open.listing) refreshPickerCatalog();
+    if (p && p.listing?.repoRoot === open.listing.repoRoot) refreshPickerCatalog();
     settleTrust(true);
     await inFlight;
   }

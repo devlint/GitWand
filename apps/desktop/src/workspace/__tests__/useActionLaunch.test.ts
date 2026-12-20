@@ -74,6 +74,9 @@ const draft = (over: Partial<PersonalDraft> = {}): PersonalDraft => ({
   name: "Mine", instruction: "do it", agent: "claude", level: "write", maxTurns: "", maxBudgetUsd: "", startWithoutAsking: false, ...over,
 });
 const mine = (over: Partial<PersonalDraft> = {}): PersonalRunAction => savePersonalAction(draft(over), null);
+/** Answers the open question, as its dialog would. */
+const answer = (launch: ReturnType<typeof setup>["launch"], ok: boolean, files: { key: string; name: string; hash: string }[] = []) =>
+  ok ? launch.answerTrust(true, launch.trustAsk.value!.id, files) : launch.answerTrust(false, launch.trustAsk.value!.id);
 const until = async (f: () => unknown) => {
   for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 0));
   expect(f()).toBeTruthy();
@@ -118,7 +121,7 @@ describe("choose: trust", () => {
     expect(deps.resolve.taskChanges).not.toHaveBeenCalled();
     const shown = launch.trustAsk.value!.entries;
     expect(shown.map((s) => s.text)).toEqual([f.text]);
-    await launch.answerTrust(true, [{ key: "t", name: "t.md", hash: f.hash! }]);
+    await answer(launch, true, [{ key: "t", name: "t.md", hash: f.hash! }]);
     await p;
     expect(trust.state("/main-root", "t.md", f.hash!)).toBe("trusted");
     expect(deps.openForm).toHaveBeenCalledTimes(1);
@@ -137,7 +140,7 @@ describe("choose: trust", () => {
     await launch.openPicker(TASK);
     const p = launch.choose(repoEntry(launch, "a"));
     await until(() => launch.trustAsk.value);
-    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }, { key: "x", name: "x.md", hash: "forged" }, { key: "b", name: "b.md", hash: "wrong" }]);
+    await answer(launch, true, [{ key: "a", name: "a.md", hash: a.hash! }, { key: "x", name: "x.md", hash: "forged" }, { key: "b", name: "b.md", hash: "wrong" }]);
     await p;
     expect(trust.state("/main-root", "a.md", a.hash!)).toBe("trusted");
     expect(trust.state("/main-root", "b.md", b.hash!)).toBe("untrusted");
@@ -150,7 +153,7 @@ describe("choose: trust", () => {
     await launch.openPicker(TASK);
     const p = launch.choose(repoEntry(launch, "a"));
     await until(() => launch.trustAsk.value);
-    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }]);
+    await answer(launch, true, [{ key: "a", name: "a.md", hash: a.hash! }]);
     await p;
     expect(trust.state("/main-root", "a.md", a.hash!)).toBe("trusted");
     expect(deps.openForm).toHaveBeenCalledTimes(1);
@@ -162,7 +165,7 @@ describe("choose: trust", () => {
     await launch.openPicker(TASK);
     const p = launch.choose(repoEntry(launch, "a"));
     await until(() => launch.trustAsk.value);
-    await launch.answerTrust(false);
+    await answer(launch, false);
     await p;
     expect(launch.trustAsk.value).toBeNull();
     expect(deps.openForm).not.toHaveBeenCalled();
@@ -183,7 +186,7 @@ describe("choose: trust", () => {
     expect(deps.resolve.taskChanges).not.toHaveBeenCalled();
     expect(deps.openForm).not.toHaveBeenCalled();
     expect(deps.start).not.toHaveBeenCalled();
-    await launch.answerTrust(false);
+    await answer(launch, false);
     await p;
   });
 
@@ -361,7 +364,7 @@ describe("runByKey", () => {
     await until(() => launch.trustAsk.value);
     expect(launch.trustAsk.value!.entries.map((e) => e.entry.key)).toEqual(["fix-ci"]);
     expect(deps.openForm).not.toHaveBeenCalled();
-    await launch.answerTrust(true, [{ key: "fix-ci", name: "fix-ci.md", hash: f.hash! }]);
+    await answer(launch, true, [{ key: "fix-ci", name: "fix-ci.md", hash: f.hash! }]);
     expect(await p).toBeNull();
     expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", prompt: "my own fix" });
   });
@@ -371,7 +374,7 @@ describe("runByKey", () => {
     const { launch, deps } = setup({ listings: [listing([f])] });
     const p = launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url });
     await until(() => launch.trustAsk.value);
-    await launch.answerTrust(false);
+    await answer(launch, false);
     expect(await p).toBeNull();
     expect(deps.openForm).not.toHaveBeenCalled();
   });
@@ -474,6 +477,28 @@ describe("stale launches (m-3)", () => {
   });
 });
 
+describe("question ids (N-1)", () => {
+  it("an answer for another question is ignored", async () => {
+    const a = file("a.md", "do a");
+    const fix = file("fix-ci.md", "mine");
+    const { launch, trust, deps } = setup({ listings: [listing([a, fix])] });
+    await launch.openPicker(TASK);
+    launch.reviewTrust();
+    const oldId = launch.trustAsk.value!.id;
+    const p = launch.run.runByKey(TASK.path, "fix-ci", { failed: [{ name: "b", conclusion: "FAILURE", url: "" }], prNumber: 7, prUrl: PR.url });
+    await until(() => launch.trustAsk.value && launch.trustAsk.value.id !== oldId);
+    expect(launch.trustAsk.value!.id).toBeGreaterThan(oldId);
+    await launch.answerTrust(true, oldId, [{ key: "fix-ci", name: "fix-ci.md", hash: fix.hash! }]);
+    expect(trust.state("/main-root", "fix-ci.md", fix.hash!)).toBe("untrusted");
+    expect(launch.trustAsk.value).not.toBeNull();
+    await launch.answerTrust(false, oldId);
+    expect(launch.trustAsk.value).not.toBeNull();
+    await answer(launch, false);
+    expect(await p).toBeNull();
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+});
+
 describe("one trust question at a time (m-2)", () => {
   it("a new question settles the open one; pairs of the old dialog trust nothing in the new one", async () => {
     const a = file("a.md", "do a");
@@ -485,11 +510,64 @@ describe("one trust question at a time (m-2)", () => {
     const p = launch.run.runByKey(TASK.path, "fix-ci", { failed: [{ name: "b", conclusion: "FAILURE", url: "" }], prNumber: 7, prUrl: PR.url });
     await until(() => launch.trustAsk.value && launch.trustAsk.value !== old);
     expect(launch.trustAsk.value!.entries.map((e) => e.entry.key)).toEqual(["fix-ci"]);
-    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }]);
+    await answer(launch, true, [{ key: "a", name: "a.md", hash: a.hash! }]);
     expect(await p).toBeNull();
     expect(trust.state("/main-root", "a.md", a.hash!)).toBe("untrusted");
     expect(trust.state("/main-root", "fix-ci.md", fix.hash!)).toBe("untrusted");
     expect(deps.openForm).not.toHaveBeenCalled();
+  });
+});
+
+describe("start and the stale check (N-2)", () => {
+  const gate = () => {
+    let release!: () => void;
+    let fail!: () => void;
+    const p = new Promise<void>((res, rej) => { release = res; fail = () => rej(new Error("spawn")); });
+    return { p, release, fail };
+  };
+
+  it("a start that finishes after the picker was reopened leaves the new picker open", async () => {
+    const m = mine({ startWithoutAsking: true });
+    const { launch, deps } = setup();
+    const g = gate();
+    deps.start.mockImplementation(() => g.p);
+    await launch.openPicker(TASK);
+    const run = launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === m.id)!);
+    await until(() => deps.start.mock.calls.length > 0);
+    await launch.openPicker(TASK);
+    g.release();
+    await run;
+    expect(launch.picker.value).not.toBeNull();
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
+  it("a start that throws after the picker was closed opens no form", async () => {
+    const m = mine({ startWithoutAsking: true });
+    const { launch, deps } = setup();
+    const g = gate();
+    deps.start.mockImplementation(() => g.p);
+    await launch.openPicker(TASK);
+    const run = launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === m.id)!);
+    await until(() => deps.start.mock.calls.length > 0);
+    launch.close();
+    g.fail();
+    await run;
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+});
+
+describe("the picker after a runByKey trust (N-3)", () => {
+  it("shows the entry as trusted", async () => {
+    const a = file("a.md", "do a");
+    const fix = file("fix-ci.md", "mine");
+    const { launch } = setup({ listings: [listing([a]), listing([a, fix])] });
+    await launch.openPicker(TASK);
+    expect(launch.picker.value!.catalog!.some((e) => e.key === "fix-ci" && e.source === "repository")).toBe(false);
+    const p = launch.run.runByKey(TASK.path, "fix-ci", { failed: [{ name: "b", conclusion: "FAILURE", url: "" }], prNumber: 7, prUrl: PR.url });
+    await until(() => launch.trustAsk.value);
+    await answer(launch, true, launch.trustAsk.value!.entries.map(({ entry }) => ({ key: entry.key, name: entry.file!.name, hash: entry.file!.hash })));
+    await p;
+    expect(repoEntry(launch, "a").state).toBe("ready");
   });
 });
 
@@ -515,7 +593,7 @@ describe("reviewTrust (M5)", () => {
     launch.reviewTrust();
     expect(launch.trustAsk.value!.entries.map((e) => e.entry.key)).toEqual(["a"]);
     expect(launch.trustAsk.value!.entries[0].text).toBe(a.text);
-    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }]);
+    await answer(launch, true, [{ key: "a", name: "a.md", hash: a.hash! }]);
     expect(trust.state("/main-root", "a.md", a.hash!)).toBe("trusted");
     expect(launch.trustAsk.value).toBeNull();
     expect(repoEntry(launch, "a").state).toBe("ready");
