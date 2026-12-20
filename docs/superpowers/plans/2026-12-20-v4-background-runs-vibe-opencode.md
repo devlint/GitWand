@@ -56,6 +56,26 @@ Run by the planner. **No model was called and no paid task was run.** No API key
 
 What could **not** be verified without a model call, and is checked by the QA: that `vibe -p` reads a non-empty prompt from stdin (V1); the `--disabled-tools` names for the read level (V3); that `--resume` continues a `-p` session (V2); the exact effect lines of a headless denial (V3); that OpenCode asks (rather than denies) a tool's permission while GitWand is subscribed (O2); the permission action name of OpenCode's shell tool (O2); that session rules beat a user's `permission` config (O3); `session.step.ended.files` paths (O1).
 
+## Decided by the maintainer (2026-12-20)
+
+The maintainer ruled on the ten open points at the end of this plan. These rulings override anything below that says otherwise.
+
+1. **Vibe's prompt goes on stdin**, with `--prompt-file` (a private file per turn) as the fallback if QA V1 shows stdin is not read. The plan's order stands.
+2. **A Vibe account sign-in (OIDC) counts as a subscription.** There is no dollar limit by default (it can be ticked), and the end block shows tokens, not dollars, as the plan has it.
+3. **User-defined Vibe policies are left to the user's configuration** (no refusal, no warning), as the plan has it.
+4. **Vibe stays on `-p`.** `vibe-app-server` and real approvals for Vibe are a later slice; add them to the ROADMAP follow-ups in Task 18 (or wherever the roadmap task is).
+5. **OpenCode runs do NOT load the worktree's project configuration.** This changes O10:
+   - set `OPENCODE_DISABLE_PROJECT_CONFIG=1` on the `opencode serve` of a run, as the one-shot provider does;
+   - the user's own OpenCode configuration is still loaded;
+   - a test pins the variable in the run's environment (Rust and dev-server alike);
+   - parity covers it where the environment is compared.
+   Reason: a cloned repository's `.opencode/plugin/*` runs code. This matches the one-shot provider and the spec's rule that repository content stays untrusted.
+6. **OpenCode's session list:** each run's session is created normally, titled "GitWand: …", and stays visible in OpenCode's own UI. It is not archived.
+7. **OpenCode cost is shown when it is above zero, marked as OpenCode's estimate.** The end block shows tokens and, when `costUsd > 0`, the cost with a workspace string meaning "estimated by OpenCode" (new key in all five dictionaries, in the Strings table). At zero or null, tokens only.
+8. **No dollar limit for OpenCode** in this slice.
+9. **A user's OpenCode rule that allows `bash`/`shell` is accepted**, as a user's allow rule already is for Claude. QA O3 checks what actually happens. If the user rule wins, the QA notes it and the ROADMAP follow-ups record it. GitWand does not refuse the run.
+10. **Windows: Vibe and OpenCode runs are allowed.** The packaged Windows QA for both is added to the real-machine checklist in the ROADMAP. Codex stays refused.
+
 ## Established before this plan (kept as they are)
 
 - Maintainer decisions of 2026-12-18 / 19 (spec "Decisions", Codex plan "Decided by the maintainer"): a Run tab in Session; a run writes in the task by default; **one limit setting `runMaxTurns` (30) for every agent**, and the existing `runMaxBudgetUsd` (2) where a dollar limit applies, no new setting; a run loads the user's full CLI configuration; nothing irreversible; fixtures hand-written from documented or observed shapes, no new paid recording, marked so in the fixtures README; Codex refused on Windows.
