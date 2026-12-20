@@ -116,9 +116,29 @@ describe("ActionTrustDialog", () => {
     expect(m.payloads[0]).toEqual([{ key: "a.md", name: "a.md", hash: "hash-a.md" }]);
   });
 
-  it("shows each file's line count", async () => {
-    await mount([{ entry: entry("a.md"), text: "one\ntwo\nthree" }]);
-    expect(dlg().querySelector(".ws-trust__path")!.textContent).toContain("3");
+  it("shows the line count, singular and plural, 0 for an empty text", async () => {
+    await mount([
+      { entry: entry("a.md"), text: "" },
+      { entry: entry("b.md"), text: "one" },
+      { entry: entry("c.md"), text: "one\ntwo\n" },
+    ]);
+    const heads = [...dlg().querySelectorAll(".ws-trust__path")].map((h) => h.textContent);
+    expect(heads[0]).toContain("0 lines");
+    expect(heads[1]).toContain("1 line");
+    expect(heads[1]).not.toContain("1 lines");
+    expect(heads[2]).toContain("2 lines");
+  });
+
+  it("an entry with no file hash is neither shown nor emitted", async () => {
+    const m = await mount([
+      { entry: { ...entry("a.md"), file: null }, text: "unhashed" },
+      { entry: entry("b.md"), text: "hashed" },
+    ]);
+    expect(dlg().textContent).not.toContain("unhashed");
+    expect(dlg().querySelectorAll("pre")).toHaveLength(1);
+    await later();
+    trustBtn().click();
+    expect(m.payloads[0]).toEqual([{ key: "b.md", name: "b.md", hash: "hash-b.md" }]);
   });
 
   it("ignores a click right after it appears (double click) and a later double click", async () => {

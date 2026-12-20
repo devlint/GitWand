@@ -32,14 +32,15 @@ onMounted(() => {
 
 // Pinned when the dialog opens: a later change of the prop neither swaps the text under the reader's eyes
 // nor changes what "trust" answers for. A parent that wants to show other text mounts a new dialog.
-const shown = props.entries.map(({ entry, text }) => {
+// An entry with no file hash cannot be trusted: it is neither shown nor answered for.
+const shown = props.entries.filter(({ entry }) => entry.file !== null).map(({ entry, text }) => {
   const marked = markInvisible(text);
-  const name = entry.file?.name ?? entry.name;
-  const lines = text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
+  const name = entry.file!.name;
+  const lines = text === "" ? 0 : text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
   return {
     key: entry.key,
     name,
-    hash: entry.file?.hash ?? null,
+    hash: entry.file!.hash,
     path: `.gitwand/actions/${name}`,
     text: marked,
     marked: marked !== text,
@@ -54,7 +55,7 @@ function trust(e: MouseEvent) {
   if (e.detail > 1) return;
   if (Date.now() - shownAt < CONFIRM_GUARD_MS) return;
   const files: TrustedFile[] = [];
-  for (const s of shown) if (s.hash !== null) files.push({ key: s.key, name: s.name, hash: s.hash });
+  for (const s of shown) files.push({ key: s.key, name: s.name, hash: s.hash });
   emit("trust", files);
 }
 
@@ -70,7 +71,7 @@ function onTrustKey(e: KeyboardEvent) {
       <p class="ws-trust__intro">{{ tw("action.trustIntro") }}</p>
       <p v-if="anyMarked" class="ws-trust__note">{{ tw("action.trustInvisible") }}</p>
       <section v-for="s in shown" :key="s.key" class="ws-trust__file">
-        <h3 class="ws-trust__path">{{ s.path }} <span class="ws-trust__lines">· {{ tw("action.trustLines", s.lines) }}</span></h3>
+        <h3 class="ws-trust__path">{{ s.path }} <span class="ws-trust__lines">· {{ s.lines === 1 ? tw("action.trustLinesOne") : tw("action.trustLinesOther", s.lines) }}</span></h3>
         <pre class="ws-trust__text">{{ s.text }}</pre>
       </section>
     </div>
