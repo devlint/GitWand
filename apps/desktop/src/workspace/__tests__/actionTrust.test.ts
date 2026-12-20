@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ACTION_TRUST_KEY, createActionTrust } from "../actionTrust";
 
 function memStore(initial?: string) {
@@ -10,9 +10,13 @@ function memStore(initial?: string) {
     setItem: (k: string, v: string) => void m.set(k, v),
   };
 }
-let clock = 0;
-const make = (store: ReturnType<typeof memStore> | { getItem(k: string): string | null; setItem(k: string, v: string): void }) =>
-  createActionTrust({ store, now: () => ++clock });
+const make = (
+  store: { getItem(k: string): string | null; setItem(k: string, v: string): void },
+  start = 0,
+) => {
+  let clock = start;
+  return createActionTrust({ store, now: () => ++clock });
+};
 
 describe("actionTrust", () => {
   it("an unknown repository is untrusted", () => {
@@ -97,5 +101,56 @@ describe("actionTrust", () => {
     t.trust("/r", [{ name: "a.md", hash: "h6" }]);
     expect(t.state("/r", "a.md", "h1")).toBe("trusted");
     expect(t.state("/r", "a.md", "h2")).toBe("changed");
+  });
+
+  it("never evicts the repository being written, even against future stored times", () => {
+    const repos: Record<string, unknown> = {};
+    for (let i = 0; i < 205; i++) repos[`/f${i}`] = { at: 1e12 + i, files: { "a.md": ["h"] } };
+    const s = memStore(JSON.stringify({ v: 1, repos }));
+    const t = make(s);
+    t.trust("/new", [{ name: "a.md", hash: "h" }]);
+    expect(t.state("/new", "a.md", "h")).toBe("trusted");
+    expect(Object.keys(JSON.parse(s.m.get(ACTION_TRUST_KEY)!).repos)).toHaveLength(200);
+    expect(t.state("/f0", "a.md", "h")).toBe("untrusted");
+    expect(t.state("/f204", "a.md", "h")).toBe("trusted");
+  });
+
+  it("sees another window's write, and parses an unchanged value once", () => {
+    const s = memStore();
+    const t = make(s);
+    expect(t.state("/r", "a.md", "h")).toBe("untrusted");
+    make(s).trust("/r", [{ name: "a.md", hash: "h" }]);
+    expect(t.state("/r", "a.md", "h")).toBe("trusted");
+    const spy = vi.spyOn(JSON, "parse");
+    t.state("/r", "a.md", "h");
+    t.state("/r", "b.md", "h");
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    s.m.set(ACTION_TRUST_KEY, "garbage");
+    expect(t.state("/r", "a.md", "h")).toBe("untrusted");
+  });
+});
+
+describe("sharedActionTrust without localStorage", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("trusts for the page when reading localStorage throws", async () => {
+    vi.resetModules();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() { throw new Error("denied"); },
+    });
+    try {
+      const mod = await import("../actionTrust");
+      const t = mod.sharedActionTrust();
+      expect(t.state("/r", "a.md", "h")).toBe("untrusted");
+      expect(() => t.trust("/r", [{ name: "a.md", hash: "h" }])).not.toThrow();
+      expect(t.state("/r", "a.md", "h")).toBe("trusted");
+    } finally {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
   });
 });

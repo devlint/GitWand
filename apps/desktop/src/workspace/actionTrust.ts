@@ -54,11 +54,19 @@ export function createActionTrust(deps: {
   // The last value this page wrote: used when the store cannot be read or written.
   let mem: Repos | null = null;
   let memWins = false;
+  // The last raw string read or written and what it parsed to: `state` does not
+  // re-parse an unchanged value, and another window's write changes the string.
+  let lastRaw: string | null | undefined;
+  let lastParsed: Repos | null = null;
 
   function load(): Repos {
     if (memWins && mem) return mem;
     try {
-      return parse(deps.store.getItem(ACTION_TRUST_KEY));
+      const raw = deps.store.getItem(ACTION_TRUST_KEY);
+      if (lastParsed && raw === lastRaw) return lastParsed;
+      lastRaw = raw;
+      lastParsed = parse(raw);
+      return lastParsed;
     } catch {
       return mem ?? parse(null);
     }
@@ -80,14 +88,18 @@ export function createActionTrust(deps: {
         entry.files[name] = kept.slice(-HASHES_PER_FILE);
       }
       repos[repoRoot] = entry;
-      const roots = Object.keys(repos);
-      if (roots.length > REPOS_MAX) {
-        roots.sort((a, b) => repos[a].at - repos[b].at);
-        for (const r of roots.slice(0, roots.length - REPOS_MAX)) delete repos[r];
+      // The repository being written is never the one evicted, whatever the stored `at` values say.
+      const others = Object.keys(repos).filter((r) => r !== repoRoot);
+      if (others.length + 1 > REPOS_MAX) {
+        others.sort((a, b) => repos[a].at - repos[b].at);
+        for (const r of others.slice(0, others.length + 1 - REPOS_MAX)) delete repos[r];
       }
       mem = repos;
       try {
-        deps.store.setItem(ACTION_TRUST_KEY, JSON.stringify({ v: 1, repos }));
+        const raw = JSON.stringify({ v: 1, repos });
+        deps.store.setItem(ACTION_TRUST_KEY, raw);
+        lastRaw = raw;
+        lastParsed = repos;
         memWins = false;
       } catch {
         memWins = true;
