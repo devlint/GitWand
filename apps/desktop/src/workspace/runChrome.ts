@@ -5,20 +5,52 @@
  * dollar figure; with an API key it gives the cost.
  */
 import { tw, twCount } from "../utils/workspaceStrings";
+import type { WorkspaceKey } from "../locales/workspace/en";
+import type { RunAgentId } from "../utils/backend-runs";
 import type { RunOutcome } from "./runReaders/types";
 import type { RunState, RunStep } from "./runState";
 import { agentCaps } from "./runAgents";
 
-const VIBE_STOP_KEY = {
-  token_limit: "run.vibeStop.token_limit",
-  deadline: "run.vibeStop.deadline",
-  terminated: "run.vibeStop.terminated",
-  length: "run.vibeStop.length",
-  refusal: "run.vibeStop.refusal",
-} as const;
+type Words = Readonly<Record<string, WorkspaceKey>>;
 
-function vibeStopKey(subtype: string): (typeof VIBE_STOP_KEY)[keyof typeof VIBE_STOP_KEY] | null {
-  return Object.prototype.hasOwnProperty.call(VIBE_STOP_KEY, subtype) ? VIBE_STOP_KEY[subtype as keyof typeof VIBE_STOP_KEY] : null;
+/** The error ends an agent writes when its run was stopped (GitWand's Stop): they read "you stopped it". */
+const STOPPED_END: Record<RunAgentId, (subtype: string) => boolean> = {
+  claude: () => false,
+  codex: () => false,
+  // Vibe's `aborted`: the run stops as it does on SIGTERM.
+  vibe: (s) => s === "aborted",
+  // OpenCode's "interrupted" or "interrupted:<reason>".
+  opencode: (s) => s === "interrupted" || s.startsWith("interrupted:"),
+};
+
+/** An agent's own limits that end a run in error: "Stopped: <words>". */
+const LIMIT_WORDS: Record<RunAgentId, Words> = {
+  claude: {},
+  codex: {},
+  vibe: {
+    token_limit: "run.vibeStop.token_limit",
+    deadline: "run.vibeStop.deadline",
+    terminated: "run.vibeStop.terminated",
+    length: "run.vibeStop.length",
+    refusal: "run.vibeStop.refusal",
+  },
+  opencode: {},
+};
+
+/** An agent's error codes put in words: "Ended with an error: <words>" (the code itself otherwise). */
+const ERROR_WORDS: Record<RunAgentId, Words> = {
+  claude: {},
+  codex: {},
+  vibe: {
+    usage_error: "run.vibeError.usage_error",
+    config_error: "run.vibeError.config_error",
+    infrastructure_failure: "run.vibeError.infrastructure_failure",
+  },
+  opencode: {},
+};
+
+function wordsFor(words: Words, subtype: string): WorkspaceKey | null {
+  return Object.prototype.hasOwnProperty.call(words, subtype) ? words[subtype] : null;
 }
 
 type End = Extract<RunStep, { kind: "end" }>;
@@ -73,15 +105,12 @@ export function endSentence(end: End, state: Pick<RunState, "maxTurns" | "maxBud
     case "error":
       // A Codex turn whose process ended with no result (the synthetic end of `turnExit`).
       if (end.subtype === "turn-exit") return tw("run.endTurnExit");
-      // An OpenCode interrupted end ("interrupted" or "interrupted:<reason>") reads as a stop.
-      if (state.agent === "opencode" && (end.subtype === "interrupted" || end.subtype.startsWith("interrupted:"))) {
-        return tw("run.exitStopped");
-      }
-      if (state.agent === "vibe") {
-        const key = vibeStopKey(end.subtype);
-        if (key) return tw("run.endVibeLimit", tw(key));
-      }
-      return tw("run.endError", end.subtype || "error");
+      const agent = state.agent ?? "claude";
+      if (STOPPED_END[agent](end.subtype)) return tw("run.exitStopped");
+      const limit = wordsFor(LIMIT_WORDS[agent], end.subtype);
+      if (limit) return tw("run.endVibeLimit", tw(limit));
+      const error = wordsFor(ERROR_WORDS[agent], end.subtype);
+      return tw("run.endError", error ? tw(error) : end.subtype || "error");
   }
 }
 
@@ -122,7 +151,7 @@ export function usageText(
   rateLimit: { window: string | null; utilization: number | null } | null,
   agent?: RunState["agent"],
 ): string | null {
-  if (agent === "opencode") {
+  if (agent && agentCaps(agent).usageEstimated) {
     if (!end.tokens) return null;
     const t = end.tokens;
     const parts = [tw("run.usageTokens", compactTokens(t.input + t.output + t.cacheRead + t.cacheWrite))];

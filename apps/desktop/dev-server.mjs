@@ -13273,7 +13273,7 @@ async function handleRequest(req, res) {
           const floor = await devVibeFloor();
           if (!floor.installed) throw new Error(VIBE_INSTALL_SENTENCE);
           if (floor.checked === false) throw new Error("GitWand could not check this Vibe (`vibe --help` failed).");
-          if (!floor.supported) throw new Error("Update Vibe to run it in the background (`vibe update`).");
+          if (!floor.supported) throw new Error("Update Vibe to run it in the background (`uv tool upgrade mistral-vibe`).");
           vibeBin = floor.bin;
         } else if (agent === "opencode") {
           const floor = await devOpencodeFloor();

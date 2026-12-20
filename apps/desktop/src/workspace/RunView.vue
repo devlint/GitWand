@@ -10,6 +10,8 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import AgentIcon from "../components/AgentIcon.vue";
 import { defaultTabTitle, type TerminalTab } from "../composables/useTerminalSessions";
 import { tw } from "../utils/workspaceStrings";
+import type { WorkspaceKey } from "../locales/workspace/en";
+import type { RunAgentId } from "../utils/backend-runs";
 import { deniedText, durationText, endSentence, exitText, limitText, stepIcon, usageText, type StepIcon } from "./runChrome";
 import type { RunRecord } from "./runRecords";
 import { agentCaps } from "./runAgents";
@@ -36,12 +38,26 @@ const record = computed<RunRecord | null>(() => {
 });
 const endedOutcome = computed(() => record.value?.outcome ?? exitOutcome(state.value, props.tab.exitCode));
 const caps = computed(() => agentCaps(state.value.agent));
-const noAskNote = computed(() => (state.value.agent === "vibe" ? tw("run.vibeNoAsk") : tw("run.codexNoAsk")));
-const levelChip = computed(() => {
-  const w = state.value.level === "write";
-  if (state.value.agent === "codex") return w ? tw("run.sandboxWrite") : tw("run.sandboxRead");
-  return w ? tw("run.levelWrite") : tw("run.levelRead");
+/** What the run says when its agent cannot ask (null: it can). */
+const NO_ASK_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: null, codex: "run.codexNoAsk", vibe: "run.vibeNoAsk", opencode: null };
+/** The note under the follow-up box when the run waits between processes (null: one process). */
+const FOLLOW_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: null, codex: "run.followNoteCodex", vibe: "run.followHintVibe", opencode: null };
+/** The head's level chip: Codex's is its sandbox. */
+const LEVEL_KEY: Record<RunAgentId, { write: WorkspaceKey; read: WorkspaceKey }> = {
+  claude: { write: "run.levelWrite", read: "run.levelRead" },
+  codex: { write: "run.sandboxWrite", read: "run.sandboxRead" },
+  vibe: { write: "run.levelWrite", read: "run.levelRead" },
+  opencode: { write: "run.levelWrite", read: "run.levelRead" },
+};
+const noAskNote = computed(() => {
+  const key = NO_ASK_KEY[state.value.agent];
+  return key ? tw(key) : "";
 });
+const followNote = computed(() => {
+  const key = FOLLOW_KEY[state.value.agent];
+  return key ? tw(key) : "";
+});
+const levelChip = computed(() => tw(LEVEL_KEY[state.value.agent][state.value.level === "write" ? "write" : "read"]));
 const canContinue = computed(() => !props.tab.alive && record.value !== null && record.value.agentSessionId !== null);
 
 // ── Follow-up ─────────────────────────────────────────────
@@ -268,7 +284,7 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
     </div>
     <button v-if="!pinned" type="button" class="ws-runview__jump" @click="jump">{{ tw("run.jumpLatest") }}</button>
 
-    <p v-if="!caps.canAsk" class="ws-runview__muted ws-runview__note ws-runview__codex-no-ask">{{ noAskNote }}</p>
+    <p v-if="!caps.canAsk && noAskNote" class="ws-runview__muted ws-runview__note ws-runview__codex-no-ask">{{ noAskNote }}</p>
     <p v-if="blocked && caps.canAsk" class="ws-runview__blocked" role="status">{{ tw("run.blockedLine") }}</p>
 
     <footer class="ws-runview__foot">
@@ -289,7 +305,7 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
           </button>
         </div>
         <p v-if="!idle && (!blocked || !caps.canAsk)" class="ws-runview__muted ws-runview__note">{{ caps.perTurn ? tw("run.workingLineCodex") : tw("run.workingLine") }}</p>
-        <p v-else-if="idle && caps.perTurn" class="ws-runview__muted ws-runview__note">{{ state.agent === "vibe" ? tw("run.followHintVibe") : tw("run.followNoteCodex") }}</p>
+        <p v-else-if="idle && caps.perTurn && followNote" class="ws-runview__muted ws-runview__note">{{ followNote }}</p>
       </template>
       <div v-else class="ws-runview__ended">
         <span>{{ tw("run.endedLine", exitText(endedOutcome)) }}</span>

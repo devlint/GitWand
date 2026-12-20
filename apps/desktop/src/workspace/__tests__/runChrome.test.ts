@@ -111,7 +111,13 @@ describe("Vibe and OpenCode wording", () => {
     const e = (subtype: string) => ({ ...end({ outcome: "error" }), subtype }) as End;
     expect(endSentence(e("deadline"), { ...st, agent: "vibe" })).toBe("Stopped: the time limit");
     expect(endSentence(e("refusal"), { ...st, agent: "vibe" })).toBe("Stopped: the model refused");
-    expect(endSentence(e("aborted"), { ...st, agent: "vibe" })).toBe("Ended with an error: aborted");
+    // Vibe ends `aborted` as on SIGTERM: GitWand's Stop
+    expect(endSentence(e("aborted"), { ...st, agent: "vibe" })).toBe(exitText("stopped"));
+    expect(endSentence(e("aborted"), { ...st, agent: "codex" })).toBe("Ended with an error: aborted");
+    expect(endSentence(e("usage_error"), { ...st, agent: "vibe" })).toBe("Ended with an error: Vibe rejected the request");
+    expect(endSentence(e("config_error"), { ...st, agent: "vibe" })).toBe("Ended with an error: Vibe's configuration has a problem");
+    expect(endSentence(e("infrastructure_failure"), { ...st, agent: "vibe" })).toBe("Ended with an error: Vibe could not reach its service");
+    expect(endSentence(e("usage_error"), { ...st, agent: "opencode" })).toBe("Ended with an error: usage_error");
     const oc = { ...st, agent: "opencode" as const };
     expect(endSentence(e("interrupted"), oc)).toBe(endSentence(e("interrupted:user"), oc));
     expect(endSentence(e("interrupted:inactivity"), oc)).not.toContain("interrupted");

@@ -743,7 +743,7 @@ fn floor_refusal(agent: RunAgent, floor: Option<bool>) -> Option<String> {
             Some("GitWand could not check this Codex (`codex exec --help` failed).".to_string())
         }
         (RunAgent::Vibe, Some(false)) => {
-            Some("Update Vibe to run it in the background (`vibe update`).".to_string())
+            Some("Update Vibe to run it in the background (`uv tool upgrade mistral-vibe`).".to_string())
         }
         (RunAgent::Vibe, None) => {
             Some("GitWand could not check this Vibe (`vibe --help` failed).".to_string())
@@ -2983,7 +2983,7 @@ pub(crate) mod tests {
                 sink,
             )
             .unwrap_err();
-            assert!(err.contains("vibe update"), "{err}");
+            assert!(err.contains("uv tool upgrade mistral-vibe"), "{err}");
             let (sink, _rx) = collecting();
             let err = start_run(
                 vibe_spec(&bin, &r.task, "x", RunLevel::Write),

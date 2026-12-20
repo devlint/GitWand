@@ -12,6 +12,7 @@ import {
 import type { PermissionEvent, PermissionRequestInfo } from "../utils/agentPermissions";
 import { handleHookEvent, noteAnswered } from "../composables/useAgentStatus";
 import { useTerminalSessions } from "../composables/useTerminalSessions";
+import { agentCaps, isRunAgent } from "./runAgents";
 
 export type PendingRequest = PermissionRequestInfo & { scope: string | null; tabId: number | null };
 
@@ -77,7 +78,9 @@ export function startPermissionRequests(deps: {
    */
   function noteRunAsked(info: PermissionRequestInfo): void {
     const found = useTerminalSessions().tabBySession(info.sessionId);
-    if (!found || found.tab.type !== "run" || found.tab.agentSeen === "claude") return;
+    if (!found || found.tab.type !== "run") return;
+    const agent = found.tab.agentSeen;
+    if (isRunAgent(agent) && agentCaps(agent).hooksReportAsks) return;
     handleHookEvent({ sessionId: info.sessionId, event: "PermissionRequest", toolName: info.toolName, message: info.summary.text ? `${info.toolName}: ${info.summary.text}` : info.toolName });
   }
   function onEvent(e: PermissionEvent): void {

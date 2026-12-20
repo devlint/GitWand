@@ -12,7 +12,8 @@ import AgentIcon from "../components/AgentIcon.vue";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
 import { useSettings } from "../composables/useSettings";
-import { runAgentInfo, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
+import { runAgentInfo, type LoginKind, type RunAgentId, type RunAgentInfo } from "../utils/backend-runs";
+import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
 import { RUN_AGENTS, agentCaps } from "./runAgents";
 import type { RunRecord } from "./runRecords";
@@ -40,7 +41,6 @@ const infoError = ref<string | null>(null);
 const form = reactive(formDefaults(settings.value, null, props.resumeOf));
 const input = ref<HTMLTextAreaElement | null>(null);
 const AGENTS = RUN_AGENTS;
-const codex = computed(() => form.agent === "codex");
 const caps = computed(() => agentCaps(form.agent));
 const agentName = computed(() => defaultTabTitle(form.agent));
 
@@ -89,19 +89,26 @@ const REFUSAL_KEY = {
 } as const;
 /** The refusal sentence; the agent's name fills the shared ones, Codex has its own "update" sentence. */
 function refusalText(r: RunRefusal): string {
-  if (r === "notSupported" && form.agent !== "claude") return tw(NOT_SUPPORTED_KEY[form.agent]);
+  if (r === "notSupported") return tw(NOT_SUPPORTED_KEY[form.agent]);
   if (r === "checking" || r === "notInstalled") return tw(REFUSAL_KEY[r], agentName.value);
   return tw(REFUSAL_KEY[r]);
 }
-const NOT_SUPPORTED_KEY = {
+const NOT_SUPPORTED_KEY: Record<RunAgentId, WorkspaceKey> = {
+  claude: "run.notSupported",
   codex: "run.notSupportedCodex",
   vibe: "run.notSupportedVibe",
   opencode: "run.notSupportedOpencode",
-} as const;
-const LOGIN_KEY = { chatgpt: "run.loginChatGpt", apiKey: "run.loginApiKeyCodex", unknown: "run.loginUnknownCodex" } as const;
-const NO_DOLLAR_KEY = { codex: "run.codexNoDollar", opencode: "run.opencodeNoDollar" } as const;
-const noDollarKey = computed(() => (form.agent === "codex" || form.agent === "opencode" ? NO_DOLLAR_KEY[form.agent] : null));
-const VIBE_LOGIN_KEY = { subscription: "run.loginVibeAccount", apiKey: "run.loginVibeApiKey", unknown: "run.loginVibeUnknown" } as const;
+};
+/** Why the form has no dollar limit (null: it has one). */
+const NO_DOLLAR_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: null, codex: "run.codexNoDollar", vibe: null, opencode: "run.opencodeNoDollar" };
+const noDollarKey = computed(() => NO_DOLLAR_KEY[form.agent]);
+/** The login line by agent and login (null: none shown; Claude Code's login shows through the dollar limit). */
+const LOGIN_LINE_KEY: Record<RunAgentId, Record<LoginKind, WorkspaceKey> | null> = {
+  claude: null,
+  codex: { subscription: "run.loginChatGpt", apiKey: "run.loginApiKeyCodex", unknown: "run.loginUnknownCodex" },
+  vibe: { subscription: "run.loginVibeAccount", apiKey: "run.loginVibeApiKey", unknown: "run.loginVibeUnknown" },
+  opencode: { subscription: "run.loginOpencode", apiKey: "run.loginOpencode", unknown: "run.loginOpencode" },
+};
 const HINT_KEY = {
   claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
   codex: { write: "run.levelWriteHintCodex", read: "run.levelReadHintCodex" },
@@ -111,10 +118,8 @@ const HINT_KEY = {
 const loginLine = computed(() => {
   const l = info.value?.login;
   if (!l) return null;
-  if (form.agent === "opencode") return tw("run.loginOpencode");
-  if (form.agent === "vibe") return tw(VIBE_LOGIN_KEY[l]);
-  if (!codex.value) return null;
-  return tw(l === "subscription" ? LOGIN_KEY.chatgpt : l === "apiKey" ? LOGIN_KEY.apiKey : LOGIN_KEY.unknown);
+  const keys = LOGIN_LINE_KEY[form.agent];
+  return keys ? tw(keys[l]) : null;
 });
 /** An empty instruction is not an error to shout about before anything was typed: Start is just off. */
 const shown = computed(() => (refusal.value === "emptyPrompt" ? null : refusal.value));

@@ -16,13 +16,17 @@ export interface AgentCaps {
   canAsk: boolean;
   /** A follow-up starts a new process per turn (the run is between processes at your turn). */
   perTurn: boolean;
+  /** The agent's own hooks report its permission asks to GitWand (Claude Code's PermissionRequest). */
+  hooksReportAsks: boolean;
+  /** The usage is the agent's estimate, per session (cumulative over follow-ups), not a bill. */
+  usageEstimated: boolean;
 }
 
 const CAPS: Record<RunAgentId, AgentCaps> = {
-  claude: { dollar: true, limitWord: "turns", canAsk: true, perTurn: false },
-  codex: { dollar: false, limitWord: "steps", canAsk: false, perTurn: true },
-  vibe: { dollar: true, limitWord: "turns", canAsk: false, perTurn: true },
-  opencode: { dollar: false, limitWord: "turns", canAsk: true, perTurn: false },
+  claude: { dollar: true, limitWord: "turns", canAsk: true, perTurn: false, hooksReportAsks: true, usageEstimated: false },
+  codex: { dollar: false, limitWord: "steps", canAsk: false, perTurn: true, hooksReportAsks: false, usageEstimated: false },
+  vibe: { dollar: true, limitWord: "turns", canAsk: false, perTurn: true, hooksReportAsks: false, usageEstimated: false },
+  opencode: { dollar: false, limitWord: "turns", canAsk: true, perTurn: false, hooksReportAsks: false, usageEstimated: true },
 };
 
 export function agentCaps(agent: RunAgentId): AgentCaps {
