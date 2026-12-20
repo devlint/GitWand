@@ -11,6 +11,8 @@
  * The prompt and the follow-ups go on stdin only, never in argv.
  */
 import { execFileSync, spawn } from "node:child_process";
+import { closeSync, fstatSync, lstatSync, openSync, readSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 export const MAX_PROMPT_BYTES = 256 * 1024;
 /** One stdout line is kept up to this; a longer one becomes a marker. */
@@ -26,8 +28,11 @@ export const OWN_WORKTREE_SENTENCE = "Background runs work in a task's own workt
 export const CODEX_EXEC_FLAGS = ["--json", "--sandbox", "--config"];
 export const CODEX_RESUME_FLAGS = ["--json", "--config"];
 
+/** The flags a Vibe run needs from `vibe --help` (the capability floor). */
+export const VIBE_RUN_FLAGS = ["--output", "--approval-policy", "--max-turns", "--max-price", "--output-dir", "--session-id", "--resume", "--disabled-tools"];
+
 export function parseAgent(s) {
-  if (s === "claude" || s === "codex") return s;
+  if (s === "claude" || s === "codex" || s === "vibe") return s;
   throw new Error("This agent cannot run in the background yet.");
 }
 
@@ -38,7 +43,7 @@ export function codexPlatformRefusal(platform) {
     : null;
 }
 
-/** Codex takes no dollar limit; Claude is `checkLimits`. */
+/** Codex takes no dollar limit; Claude and Vibe are `checkLimits`. */
 export function checkAgentLimits(agent, maxTurns, budget) {
   if (agent === "codex" && budget !== null && budget !== undefined) throw new Error("Codex takes no dollar limit.");
   return checkLimits(maxTurns, budget);
@@ -66,6 +71,15 @@ export function checkLimits(maxTurns, budget) {
 export function checkResumeId(id) {
   if (typeof id === "string" && /^[0-9A-Fa-f-]{8,64}$/.test(id) && !id.startsWith("-")) return;
   throw new Error("That run cannot be continued: its session id is not valid.");
+}
+
+/** A session id as the agent names it: Vibe, a UUID; Claude and Codex, `checkResumeId`. */
+export function checkAgentSessionId(agent, id) {
+  if (agent === "vibe") {
+    if (typeof id === "string" && /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(id)) return;
+    throw new Error("That run cannot be continued: its session id is not valid.");
+  }
+  checkResumeId(id);
 }
 
 /** NULs stripped, non-blank, bounded. */
@@ -195,6 +209,134 @@ export function codexWatch(maxSteps, knownThread = null) {
       return null;
     },
     threadId: () => thread,
+  };
+}
+
+/**
+ * Every argument after the binary, in `vibe_run_args`' order. The prompt is
+ * never in argv: it goes on stdin, so `-p` (which takes an optional text) is
+ * last. The approval policy is explicit on every turn (never `--auto-approve`,
+ * `--smart-approve` or `--trust`); the read level also removes the edit tools.
+ * `session` is `{ new: uuid }` or `{ resume: uuid }`.
+ */
+export function vibeRunArgs({ level, maxTurns, maxBudgetUsd = null, session, outDir }) {
+  const a = ["--output", "streaming", "--approval-policy", level === "write" ? "accept-edits" : "ask", "--max-turns", String(maxTurns)];
+  if (maxBudgetUsd !== null && maxBudgetUsd !== undefined) a.push("--max-price", maxBudgetUsd.toFixed(2));
+  a.push("--output-dir", outDir);
+  if (session.new) a.push("--session-id", session.new);
+  else a.push("--resume", session.resume);
+  if (level === "read") a.push("--disabled-tools", "write_file", "--disabled-tools", "edit");
+  a.push("-p");
+  return a;
+}
+
+/**
+ * How Vibe is logged in, from the text of `$VIBE_HOME/auth_mechanism.json`
+ * (null when absent) and `VIBE_AUTH_MECHANISM`. Only `mechanism` is read; an
+ * account sign-in (`oidc`) counts as a subscription.
+ */
+export function vibeAuthKind(fileText, envOverride = null) {
+  if (envOverride === "api_key") return "apiKey";
+  let mechanism = null;
+  try {
+    const v = JSON.parse(fileText ?? "");
+    if (v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.mechanism === "string") mechanism = v.mechanism;
+  } catch {
+    /* no file, or not JSON */
+  }
+  if (mechanism === "oidc") return "subscription";
+  if (mechanism === "api_key") return "apiKey";
+  return "unknown";
+}
+
+/** `{"type":"gitwand/agent","login":…}\n`: the login kind, once per session. */
+export function agentLoginLine(login) {
+  return JSON.stringify({ type: "gitwand/agent", login }) + "\n";
+}
+
+const VIBE_ERROR_CAP = 500;
+
+/**
+ * A turn's `export.json` as the one `gitwand/vibe-end` line (no newline), or
+ * `null` when it is not a JSON object with a text `outcome`. Only the named
+ * fields leave: never `config`, `warnings`, `subagents` or paths.
+ */
+export function vibeEndLine(exportJson) {
+  let v;
+  try {
+    v = JSON.parse(exportJson);
+  } catch {
+    return null;
+  }
+  if (v === null || typeof v !== "object" || Array.isArray(v) || typeof v.outcome !== "string") return null;
+  const text = (x) => (typeof x === "string" ? x : null);
+  const num = (x) => (typeof x === "number" ? x : null);
+  const message = v.error !== null && typeof v.error === "object" ? v.error.message : undefined;
+  const u = v.usage !== null && typeof v.usage === "object" && !Array.isArray(v.usage) ? v.usage : null;
+  return JSON.stringify({
+    type: "gitwand/vibe-end",
+    outcome: v.outcome,
+    stopReason: text(v.stop_reason),
+    error: typeof message === "string" ? Array.from(message).slice(0, VIBE_ERROR_CAP).join("") : null,
+    sessionId: text(v.session_id),
+    usage: u ? { input: num(u.input_tokens), output: num(u.output_tokens), cachedInput: num(u.cached_input_tokens) } : null,
+    costUsd: num(v.cost_usd),
+    steps: num(v.steps),
+  });
+}
+
+const VIBE_EXPORT_CAP = 1024 * 1024;
+
+/** `export.json` of a turn's directory: a regular file of at most 1 MiB holding UTF-8, else null. */
+function readVibeExport(outDir) {
+  const path = join(outDir, "export.json");
+  let fd = null;
+  try {
+    if (!lstatSync(path).isFile()) return null;
+    fd = openSync(path, "r");
+    const { size } = fstatSync(fd);
+    if (size > VIBE_EXPORT_CAP) return null;
+    const buf = Buffer.alloc(size);
+    let n = 0;
+    while (n < size) {
+      const r = readSync(fd, buf, n, size - n, n);
+      if (r === 0) break;
+      n += r;
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(0, n));
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+/**
+ * Watches one Vibe turn, as `VibeWatch`: the session's id (GitWand named it;
+ * it is confirmed when a line carries it), and, once the process is gone, the
+ * end line built from `export.json` in the turn's private directory, which it
+ * removes. `line(text)` never stops a turn.
+ */
+export function vibeWatch(expected, outDir) {
+  let seen = false;
+  return {
+    line(text) {
+      if (seen || !text.startsWith("{") || Buffer.byteLength(text, "utf8") > WATCH_LINE_CAP) return null;
+      try {
+        const v = JSON.parse(text);
+        if (v !== null && typeof v === "object" && v.sessionId === expected) seen = true;
+      } catch {
+        /* not JSON */
+      }
+      return null;
+    },
+    threadId: () => (seen ? expected : null),
+    finish() {
+      const exported = readVibeExport(outDir);
+      rmSync(outDir, { recursive: true, force: true });
+      const line = exported === null ? null : vibeEndLine(exported);
+      return line === null ? [] : [line];
+    },
   };
 }
 
@@ -375,11 +517,16 @@ export function spawnRun({ program, args, cwd, env, firstStdin }) {
  * pipe sessions). Same adapter interface as `spawnRun`, plus `turns: true`
  * and `sendTurn(text)`.
  *
+ * `watchFor(thread)` gives each turn's watcher (`line`, `threadId`, and an
+ * optional `finish(code)` whose lines go before the turn's end); `echo(text)`
+ * is the user line a turn starts with, or null; `preamble` is a line emitted
+ * once, first.
+ *
  * A turn's end with a thread id keeps the session: a `gitwand/turn-exit`
  * marker, then idle. The session ends on `kill()`, or on a turn that exited
  * before naming its thread. `onExit` fires once.
  */
-export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, maxSteps, knownThread = null }) {
+export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, knownThread = null, watchFor, echo, preamble = null }) {
   const dataCbs = [];
   const exitCbs = [];
   const pending = [];
@@ -407,7 +554,7 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, m
     phase = "running";
     const c = spawn(program, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
     child = c;
-    turnWatch = codexWatch(maxSteps, thread);
+    turnWatch = watchFor(thread);
     const watch = turnWatch;
     c.stdin.on("error", () => {});
     // The whole prompt, then EOF.
@@ -445,6 +592,8 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, m
       if (closed) return;
       closed = true;
       if (child === c) child = null;
+      // A stopped session has no closing lines; any other turn's come first.
+      if (!killed) for (const l of watch.finish?.(code ?? null) ?? []) emit(l + "\n");
       if (killed || thread === null) return endSession(code);
       emit(JSON.stringify({ type: "gitwand/turn-exit", code: code ?? null }) + "\n");
       phase = "idle";
@@ -458,7 +607,9 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, m
     c.on("close", (code) => closeTurn(code));
   }
 
-  emit(userEchoLine(prompt));
+  if (preamble) emit(preamble);
+  const first = echo(prompt);
+  if (first) emit(first);
   startTurn(firstArgs, prompt);
 
   return {
@@ -486,7 +637,8 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, m
       if (phase !== "idle") throw new Error("The run is still working on its turn.");
       if (thread === null) throw new Error("This run cannot take a follow-up: Codex gave no thread id.");
       phase = "running";
-      emit(userEchoLine(text));
+      const line = echo(text);
+      if (line) emit(line);
       startTurn(nextArgs(thread), text);
     },
   };

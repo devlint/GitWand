@@ -14,14 +14,14 @@ import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync, existsSy
 import { resolve, join, dirname, basename, sep, isAbsolute, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { Socket } from "node:net";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
-import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OWN_WORKTREE_SENTENCE, authKind, checkAgentLimits, checkMessage, checkResumeId, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, parseAgent, parseLevel, spawnRun, spawnTurnRun, userMessageLine } from "./dev-runs.mjs";
+import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
 import { resolveBin } from "./dev-bin.mjs";
@@ -2524,6 +2524,69 @@ async function devCodexLogin() {
   const kind = r.error ? "unknown" : codexLoginKind(r.stdout + r.stderr);
   devCodexLoginCache = { kind, at: Date.now() };
   return kind;
+}
+
+const VIBE_INSTALL_SENTENCE = "Binaire `vibe` introuvable. Installez-le avec `curl -LsSf https://mistral.ai/vibe/install.sh | bash`.";
+
+/**
+ * The `vibe` a run starts, as the dev terminal does: on the server's PATH
+ * (so a stand-in wins in tests), else `~/.local/bin/vibe` (where `uv tool
+ * install` puts its shim), else the bare name.
+ */
+function devVibeBin() {
+  const exe = process.platform === "win32" ? ["vibe.exe", "vibe.cmd", "vibe"] : ["vibe"];
+  for (const dir of (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":")) {
+    if (!dir) continue;
+    for (const name of exe) {
+      try {
+        if (statSync(join(dir, name)).isFile()) return join(dir, name);
+      } catch {
+        /* not here */
+      }
+    }
+  }
+  for (const name of exe) {
+    const p = join(homedir(), ".local", "bin", name);
+    try {
+      if (statSync(p).isFile()) return p;
+    } catch {
+      /* not here */
+    }
+  }
+  return "vibe";
+}
+
+/** `vibe --help` against the floor of `VIBE_RUN_FLAGS`, as Rust's `vibe_floor`. */
+async function devVibeFloor() {
+  const bin = devVibeBin();
+  const r = await spawnCapture(bin, ["--help"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
+  if (r.error?.code === "ENOENT") return { installed: false, supported: false, checked: true, bin };
+  if (r.error || r.code !== 0) return { installed: true, supported: false, checked: false, bin };
+  const help = r.stdout + r.stderr;
+  return { installed: true, supported: VIBE_RUN_FLAGS.every((f) => help.includes(f)), checked: true, bin };
+}
+
+/** Vibe's login from `$VIBE_HOME/auth_mechanism.json` (`~/.vibe` by default, 64 KiB at most) and `VIBE_AUTH_MECHANISM`: no process. */
+function devVibeLogin() {
+  const home = process.env.VIBE_HOME ? process.env.VIBE_HOME : join(homedir(), ".vibe");
+  let file = null;
+  try {
+    const path = join(home, "auth_mechanism.json");
+    const st = statSync(path);
+    if (st.isFile() && st.size <= 64 * 1024) file = readFileSync(path, "utf8");
+  } catch {
+    /* absent or unreadable */
+  }
+  return vibeAuthKind(file, process.env.VIBE_AUTH_MECHANISM ?? null);
+}
+
+/** The private directory a Vibe run keeps its per-turn export directories in (0700, random name). */
+function devVibeRunDir() {
+  const base = join(tmpdir(), "gitwand-dev-runs");
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const dir = join(base, `run-${randomBytes(12).toString("hex")}`);
+  mkdirSync(dir, { mode: 0o700 });
+  return dir;
 }
 
 // ── Terminal PTY state (dev:web only) ────────────────────────────────────────
@@ -13118,7 +13181,7 @@ async function handleRequest(req, res) {
     }
 
     // ── v4 background runs (mirror of commands/agent_runs.rs) ──────────────────
-    // GET /api/run-agent-info?agent=claude|codex → { installed, supported, login, platformRefused }.
+    // GET /api/run-agent-info?agent=claude|codex|vibe → { installed, supported, login, platformRefused }.
     if (url.pathname === "/api/run-agent-info" && req.method === "GET") {
       if (rejectCrossOrigin(req, res)) return;
       let agent;
@@ -13134,6 +13197,11 @@ async function handleRequest(req, res) {
         const login = floor.installed ? await devCodexLogin() : "unknown";
         return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused });
       }
+      if (agent === "vibe") {
+        const floor = await devVibeFloor();
+        const login = floor.installed ? devVibeLogin() : "unknown";
+        return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
+      }
       const floor = await devClaudeFloor();
       const login = floor.installed ? await devClaudeLogin() : "unknown";
       return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
@@ -13143,7 +13211,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/run-start" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt, agent;
+      let cwd, level, limits, prompt, agent, vibeBin;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13153,7 +13221,7 @@ async function handleRequest(req, res) {
         level = parseLevel(body.level);
         limits = checkAgentLimits(agent, body.maxTurns, body.maxBudgetUsd ?? null);
         prompt = checkMessage(body.prompt);
-        if (body.resume) checkResumeId(body.resume);
+        if (body.resume) checkAgentSessionId(agent, body.resume);
         cwd = safeRepoPath(String(body.taskPath ?? "").trim(), ".");
         if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
         if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
@@ -13162,6 +13230,12 @@ async function handleRequest(req, res) {
           if (!floor.installed) throw new Error(CODEX_INSTALL_SENTENCE);
           if (floor.checked === false) throw new Error("GitWand could not check this Codex (`codex exec --help` failed).");
           if (!floor.supported) throw new Error("Update Codex to run it in the background (`codex update`, or your package manager).");
+        } else if (agent === "vibe") {
+          const floor = await devVibeFloor();
+          if (!floor.installed) throw new Error(VIBE_INSTALL_SENTENCE);
+          if (floor.checked === false) throw new Error("GitWand could not check this Vibe (`vibe --help` failed).");
+          if (!floor.supported) throw new Error("Update Vibe to run it in the background (`vibe update`).");
+          vibeBin = floor.bin;
         } else {
           const floor = await devClaudeFloor();
           if (!floor.installed) throw new Error("Binaire `claude` introuvable. Installez-le avec `npm install -g @anthropic-ai/claude-code`.");
@@ -13173,8 +13247,36 @@ async function handleRequest(req, res) {
       }
       const id = devPtyNextId++;
       let proc;
+      let vibeRunDir = null;
       try {
-        if (agent === "codex") {
+        if (agent === "vibe") {
+          // One private directory per run, one subdirectory per turn (Vibe's `--output-dir`).
+          vibeRunDir = devVibeRunDir();
+          const uuid = body.resume || randomUUID();
+          let turn = 0;
+          let current = "";
+          const newTurnDir = () => {
+            current = join(vibeRunDir, `turn-${++turn}`);
+            mkdirSync(current, { mode: 0o700 });
+            return current;
+          };
+          const args = (session) => vibeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, session, outDir: newTurnDir() });
+          proc = spawnTurnRun({
+            program: vibeBin,
+            firstArgs: args(body.resume ? { resume: body.resume } : { new: uuid }),
+            nextArgs: (thread) => args({ resume: thread }),
+            cwd,
+            env: { ...claudeSpawnEnv },
+            prompt,
+            knownThread: body.resume || null,
+            watchFor: () => vibeWatch(uuid, current),
+            // Vibe echoes the instruction as a user entry; the login kind is the only line GitWand adds.
+            echo: () => null,
+            preamble: agentLoginLine(devVibeLogin()),
+          });
+          const dir = vibeRunDir;
+          proc.onExit(() => rmSync(dir, { recursive: true, force: true }));
+        } else if (agent === "codex") {
           // No GitWand hooks for a Codex run, and no Claude API keys (`claudeSpawnEnv`).
           proc = spawnTurnRun({
             program: CODEX_BIN,
@@ -13183,14 +13285,16 @@ async function handleRequest(req, res) {
             cwd,
             env: { ...claudeSpawnEnv },
             prompt,
-            maxSteps: limits.maxTurns,
             knownThread: body.resume || null,
+            watchFor: (thread) => codexWatch(limits.maxTurns, thread),
+            echo: userEchoLine,
           });
         } else {
           const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings: claudeLaunchArgs() });
           proc = spawnRun({ program: "claude", args, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
         }
       } catch (e) {
+        if (vibeRunDir) rmSync(vibeRunDir, { recursive: true, force: true });
         return jsonResponse(req, res, { error: String(e.message ?? e) }, 500);
       }
       let runCwd = cwd;
