@@ -45,6 +45,23 @@ describe("runActions setting", () => {
     expect(panel).toContain("settings.value.runActions = fresh.runActions");
   });
 
+  it("the default dollar limit accepts whole numbers and any cent (step 0.01)", async () => {
+    const SettingsPanel = (await import("../../components/SettingsPanel.vue")).default;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp(SettingsPanel);
+    app.mount(host);
+    await nextTick();
+    const input = document.querySelector("#setting-run-max-budget") as HTMLInputElement;
+    expect(input.getAttribute("step")).toBe("0.01");
+    for (const v of ["2", "3", "2.37"]) {
+      input.value = v;
+      expect(input.validity.stepMismatch, v).toBe(false);
+    }
+    app.unmount();
+    host.remove();
+  });
+
   it("the panel keeps a list written from outside when another setting is saved", async () => {
     const SettingsPanel = (await import("../../components/SettingsPanel.vue")).default;
     saveSettings({ ...loadSettings(), runActions: [] });
