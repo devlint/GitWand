@@ -7,8 +7,13 @@
 import type { SecretFinding } from "../utils/backend";
 import type { FailedCheck } from "./usePrStanding";
 
+/** The `- name (conclusion) url` line of each failed check. */
+export function ciCheckLines(failed: readonly FailedCheck[]): string[] {
+  return failed.map((c) => `- ${c.name} (${c.conclusion})${c.url ? ` ${c.url}` : ""}`);
+}
+
 export function ciFailureText(i: { number: number; branch: string; failed: readonly FailedCheck[] }): string {
-  const lines = i.failed.map((c) => `- ${c.name} (${c.conclusion})${c.url ? ` ${c.url}` : ""}`);
+  const lines = ciCheckLines(i.failed);
   return [
     `CI is failing on PR #${i.number} (${i.branch}):`,
     ...lines,

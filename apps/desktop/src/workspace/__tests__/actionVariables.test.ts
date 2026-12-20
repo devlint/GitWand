@@ -1,0 +1,213 @@
+import { describe, it, expect } from "vitest";
+import type { PrReviewComment } from "../../utils/backend-pr";
+import type { TaskChangedFile } from "../../utils/backend-task-changes";
+import { ciCheckLines, ciFailureText } from "../agentWorkText";
+import { formatReviewForAgent } from "../agentReviewText";
+import {
+  ACTION_VARIABLES,
+  DIFF_FILES_MAX,
+  FAILING_CHECKS_MAX,
+  LOG_EXCERPT_MAX,
+  PR_COMMENTS_MAX,
+  THIRD_PARTY_VARIABLES,
+  ciLogExcerpt,
+  diffSection,
+  expandVariables,
+  failingChecksSection,
+  jobIdFromDetailsUrl,
+  prCommentsSection,
+  usedVariables,
+} from "../actionVariables";
+
+const len = (s: string) => [...s].length;
+
+let seq = 0;
+function c(o: Partial<PrReviewComment>): PrReviewComment {
+  seq += 1;
+  return {
+    id: seq, body: "b", author: "devlint", created_at: `2026-12-09T10:00:${String(seq % 60).padStart(2, "0")}Z`,
+    updated_at: "", path: "a.txt", line: 1, original_line: 1, side: "RIGHT", start_line: null, start_side: null,
+    in_reply_to_id: null, ...o,
+  } as PrReviewComment;
+}
+function file(o: Partial<TaskChangedFile>): TaskChangedFile {
+  return { path: "src/a.ts", oldPath: null, status: "M", additions: 1, deletions: 0, binary: false, uncommitted: false, conflicted: false, ...o };
+}
+
+describe("constants", () => {
+  it("lists the six variables, two of them third-party", () => {
+    expect([...ACTION_VARIABLES]).toEqual(["branch", "target", "taskName", "diff", "failingChecks", "prComments"]);
+    expect([...THIRD_PARTY_VARIABLES]).toEqual(["failingChecks", "prComments"]);
+    expect(DIFF_FILES_MAX).toBe(200);
+  });
+});
+
+describe("usedVariables / expandVariables", () => {
+  it("finds only the six names", () => {
+    const used = usedVariables("{branch} {foo} { branch } {diff} {{target}}");
+    expect([...used].sort()).toEqual(["branch", "diff", "target"]);
+  });
+  it("leaves outer braces of {{branch}} literal", () => {
+    expect(expandVariables("{{branch}}", { branch: "main" })).toBe("{main}");
+  });
+  it("does not re-expand a value", () => {
+    expect(expandVariables("{branch} {diff}", { branch: "{diff}", diff: "D" })).toBe("{diff} D");
+  });
+  it("leaves a variable with no value literal", () => {
+    expect(expandVariables("{branch}", {})).toBe("{branch}");
+  });
+  it("sanitizes the inserted value for paste", () => {
+    expect(expandVariables("x{branch}", { branch: "a\x1b[31mb\r\x07c" })).toBe("xabc");
+  });
+});
+
+describe("jobIdFromDetailsUrl", () => {
+  it("reads the job id", () => {
+    expect(jobIdFromDetailsUrl("https://github.com/o/r/actions/runs/1/job/42")).toBe(42);
+    expect(jobIdFromDetailsUrl("https://github.com/o/r/actions/runs/1/job/42?pr=3")).toBe(42);
+    expect(jobIdFromDetailsUrl("https://ghe.corp.example/o/r/actions/runs/1/job/42")).toBe(42);
+  });
+  it("refuses other shapes", () => {
+    expect(jobIdFromDetailsUrl("https://github.com/o/r/actions/runs/1/jobs/42")).toBeNull();
+    expect(jobIdFromDetailsUrl("https://github.com/o/r/runs/42")).toBeNull();
+    expect(jobIdFromDetailsUrl("https://github.com/o/r/actions/runs/1/job/42x")).toBeNull();
+    expect(jobIdFromDetailsUrl("not a url")).toBeNull();
+    expect(jobIdFromDetailsUrl("")).toBeNull();
+  });
+});
+
+describe("ciLogExcerpt", () => {
+  const ts = (s: string) => `2026-12-20T10:00:00.1234567Z ${s}`;
+  it("strips timestamps and ANSI", () => {
+    const out = ciLogExcerpt([ts("\x1b[31mhello\x1b[0m"), ts("world")].join("\n"))!;
+    expect(out).toBe("hello\nworld");
+  });
+  it("ends 5 lines after the last error", () => {
+    const lines = Array.from({ length: 100 }, (_, i) => ts(`l${i}`));
+    lines[50] = ts("##[error]boom");
+    const out = ciLogExcerpt(lines.join("\n"))!.split("\n");
+    expect(out[out.length - 1]).toBe("l55");
+    expect(out).toContain("##[error]boom");
+    expect(out.length).toBeLessThanOrEqual(40);
+  });
+  it("takes the last 40 lines when there is no error", () => {
+    const lines = Array.from({ length: 100 }, (_, i) => ts(`l${i}`));
+    const out = ciLogExcerpt(lines.join("\n"))!.split("\n");
+    expect(out).toHaveLength(40);
+    expect(out[0]).toBe("l60");
+    expect(out[39]).toBe("l99");
+  });
+  it("cuts a very long line to 4000 characters", () => {
+    const out = ciLogExcerpt(ts("x".repeat(10_000)))!;
+    expect(len(out)).toBe(LOG_EXCERPT_MAX);
+  });
+  it("returns null for an empty tail", () => {
+    expect(ciLogExcerpt("")).toBeNull();
+    expect(ciLogExcerpt("\n\n  \n")).toBeNull();
+  });
+});
+
+describe("failingChecksSection", () => {
+  const failed = [
+    { name: "build", conclusion: "FAILURE", url: "https://github.com/o/r/actions/runs/1/job/1" },
+    { name: "lint", conclusion: "FAILURE", url: "" },
+  ];
+  it("shows the line only when there is no excerpt entry", () => {
+    const out = failingChecksSection({ number: 7, branch: "feat", failed, excerpts: new Map() });
+    expect(out).toContain("PR #7 (feat)");
+    expect(out).toContain("- build (FAILURE) https://github.com/o/r/actions/runs/1/job/1");
+    expect(out).toContain("- lint (FAILURE)");
+    expect(out).not.toContain("log not readable");
+  });
+  it("says so for a null excerpt, and keys by url then name", () => {
+    const excerpts = new Map<string, string | null>([
+      ["https://github.com/o/r/actions/runs/1/job/1", null],
+      ["lint", "lint failed here"],
+    ]);
+    const out = failingChecksSection({ number: 7, branch: "feat", failed, excerpts });
+    expect(out).toContain("(log not readable)");
+    expect(out).toContain("lint failed here");
+  });
+  it("marks hidden characters in a log excerpt", () => {
+    const tags = String.fromCodePoint(0xe0041, 0xe0042);
+    const excerpts = new Map<string, string | null>([["lint", `a${tags}b\u200Bc`]]);
+    const out = failingChecksSection({ number: 1, branch: "f", failed, excerpts });
+    expect(out).toContain("a⟨U+E0041⟩⟨U+E0042⟩b⟨U+200B⟩c");
+    expect(out).not.toContain(String.fromCodePoint(0xe0041));
+    expect(out).not.toContain("\u200B");
+  });
+  it("keeps whole checks under the cap", () => {
+    const many = Array.from({ length: 10 }, (_, i) => ({ name: `job${i}`, conclusion: "FAILURE", url: `https://x/${i}` }));
+    const excerpts = new Map<string, string | null>(many.map((m) => [m.url, "y".repeat(3_900)]));
+    const out = failingChecksSection({ number: 1, branch: "f", failed: many, excerpts });
+    expect(len(out)).toBeLessThanOrEqual(FAILING_CHECKS_MAX);
+    const shown = many.filter((m) => out.includes(`- ${m.name} (`)).length;
+    expect(shown).toBeGreaterThan(0);
+    expect(shown).toBeLessThan(10);
+    expect(out).toContain(`(${10 - shown} more failing checks not listed)`);
+    // each shown check is whole
+    expect((out.match(/y{3900}/g) ?? []).length).toBe(shown);
+  });
+});
+
+describe("diffSection", () => {
+  it("formats modified, renamed and binary files", () => {
+    const out = diffSection({
+      branch: "feat", target: "main", mergeBase: "abc123", truncated: false,
+      files: [
+        file({ additions: 10, deletions: 2 }),
+        file({ status: "R", path: "new", oldPath: "old", additions: 0, deletions: 0 }),
+        file({ status: "A", path: "img.png", binary: true }),
+      ],
+    });
+    expect(out).toContain("- M src/a.ts (+10 -2)");
+    expect(out).toContain("- R old -> new (+0 -0)");
+    expect(out).toContain("- A img.png (binary)");
+    expect(out.split("\n").pop()).toBe("Read the full diff with: git diff abc123");
+  });
+  it("lists 200 files then counts the rest", () => {
+    const files = Array.from({ length: 201 }, (_, i) => file({ path: `f${i}` }));
+    const out = diffSection({ branch: "b", target: "t", mergeBase: "m", files, truncated: false });
+    expect(out).toContain("- M f199 (+1 -0)");
+    expect(out).not.toContain("- M f200 ");
+    expect(out).toContain("(1 more files not listed)");
+  });
+  it("marks hidden characters in a path", () => {
+    const out = diffSection({ branch: "b", target: "t", mergeBase: "m", truncated: false, files: [file({ path: "a\u200Bb" })] });
+    expect(out).toContain("a⟨U+200B⟩b");
+  });
+});
+
+describe("prCommentsSection", () => {
+  const threads = [
+    [c({ id: 101, path: "a.ts", line: 1, body: "one" })],
+    [c({ id: 102, path: "a.ts", line: 2, body: "two" }), c({ id: 103, in_reply_to_id: 102, body: "re" })],
+    [c({ id: 104, path: "b.ts", line: 3, body: "three" })],
+  ];
+  it("equals formatReviewForAgent on three threads", () => {
+    expect(prCommentsSection({ number: 4, branch: "feat", threads })).toBe(formatReviewForAgent({ number: 4, branch: "feat", threads }));
+  });
+  it("cuts at whole threads past the cap and says how many are left", () => {
+    const big = Array.from({ length: 4 }, (_, i) => [c({ id: 200 + i, path: "a.ts", line: i + 1, body: "z".repeat(10_000) })]);
+    const out = prCommentsSection({ number: 4, branch: "feat", threads: big });
+    expect(len(out)).toBeLessThanOrEqual(PR_COMMENTS_MAX);
+    expect(out.endsWith("(2 more threads not included)")).toBe(true);
+    expect((out.match(/z{10000}/g) ?? []).length).toBe(2);
+  });
+  it("marks hidden characters in a comment", () => {
+    const tags = String.fromCodePoint(0xe0041);
+    const out = prCommentsSection({ number: 1, branch: "f", threads: [[c({ body: `hi${tags}\u200Bthere` })]] });
+    expect(out).toContain("hi⟨U+E0041⟩⟨U+200B⟩there");
+    expect(out).not.toContain("\u200B");
+  });
+});
+
+describe("ciFailureText", () => {
+  it("is unchanged and built on ciCheckLines", () => {
+    const failed = [{ name: "build", conclusion: "FAILURE", url: "https://x/1" }, { name: "lint", conclusion: "TIMED_OUT", url: "" }];
+    expect(ciCheckLines(failed)).toEqual(["- build (FAILURE) https://x/1", "- lint (TIMED_OUT)"]);
+    expect(ciFailureText({ number: 3, branch: "f", failed })).toBe(
+      "CI is failing on PR #3 (f):\n- build (FAILURE) https://x/1\n- lint (TIMED_OUT)\nRead the failure logs (`gh run view --log-failed`, or the links above), fix the cause, and commit. Do not push.",
+    );
+  });
+});
