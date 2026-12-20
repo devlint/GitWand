@@ -11,6 +11,8 @@ const dict: Record<WorkspaceKey, string> = {
   "settings.runMaxTurnsHint": "Quantos turnos uma execução do Claude Code, do Vibe ou do OpenCode pode fazer, ou quantas etapas (comandos, edições, chamadas de ferramentas) uma execução do Codex pode fazer por instrução, antes de parar. Cada execução pode alterá-lo.",
   "settings.runMaxBudget": "Limite em dólares com uma chave de API",
   "settings.runMaxBudgetHint": "Oferecido para execuções cobradas em uma chave de API (Claude Code, Vibe). Execuções com uma assinatura ou com o login de uma conta não têm limite em dólares, a menos que você defina um no formulário.",
+  "settings.runActions": "Suas Ações",
+  "settings.runActionsHint": "Crie, edite e exclua suas próprias Ações a partir de uma tarefa, com Executar uma Ação. Elas ficam salvas neste computador e não são editadas aqui.",
   "leave.unsavedOne": "1 aba de arquivo tem alterações não salvas.",
   "leave.unsavedOther": "{0} abas de arquivo têm alterações não salvas.",
   "leave.discardReload": "Descartar as alterações e recarregar",

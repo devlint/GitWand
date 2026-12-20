@@ -1,0 +1,121 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { describe, it, expect, beforeEach } from "vitest";
+import { defaultAppSettings, loadSettings, saveSettings, type PersonalRunAction } from "../../composables/useSettings";
+import {
+  PERSONAL_ACTIONS_MAX, deletePersonalAction, personalKey, personalRefusal, readPersonalActions,
+  savePersonalAction, type PersonalDraft,
+} from "../personalActions";
+
+const draft = (over: Partial<PersonalDraft> = {}): PersonalDraft => ({
+  name: "Fix CI", instruction: "Fix the build", agent: "claude", level: "write",
+  maxTurns: "", maxBudgetUsd: "", startWithoutAsking: false, ...over,
+});
+const act = (over: Partial<PersonalRunAction> = {}): PersonalRunAction => ({
+  id: "a1", name: "Fix CI", instruction: "x", agent: "claude", level: "write",
+  maxTurns: null, maxBudgetUsd: null, startWithoutAsking: false, ...over,
+});
+
+describe("readPersonalActions", () => {
+  it("drops invalid entries and maps an unknown agent to claude", () => {
+    const runActions = [
+      act({ id: "ok" }),
+      act({ id: "noname", name: "" }),
+      act({ id: "noinstr", instruction: "" }),
+      act({ id: "badlevel", level: "admin" as never }),
+      act({ id: "odd", name: "Odd", agent: "gemini" }),
+      null as never,
+    ];
+    const r = readPersonalActions({ runActions });
+    expect(r.map((a) => a.id)).toEqual(["ok", "odd"]);
+    expect(r[1].agent).toBe("claude");
+  });
+  it("a missing field reads as an empty list", () => {
+    expect(readPersonalActions({ runActions: undefined as never })).toEqual([]);
+  });
+});
+
+describe("personalRefusal", () => {
+  it("refuses names", () => {
+    expect(personalRefusal(draft({ name: "x".repeat(61) }), [], null)).toBe("badName");
+    expect(personalRefusal(draft({ name: "x".repeat(60) }), [], null)).toBeNull();
+    expect(personalRefusal(draft({ name: "  " }), [], null)).toBe("badName");
+    expect(personalRefusal(draft({ name: "a\u200Bb" }), [], null)).toBe("badName");
+  });
+  it("a name taken in another case, but not by itself", () => {
+    const others = [act({ id: "a1", name: "Fix CI" })];
+    expect(personalRefusal(draft({ name: "fix ci" }), others, null)).toBe("nameTaken");
+    expect(personalRefusal(draft({ name: "fix ci" }), others, "a1")).toBeNull();
+  });
+  it("refuses instructions", () => {
+    expect(personalRefusal(draft({ instruction: "x".repeat(16_001) }), [], null)).toBe("badInstruction");
+    expect(personalRefusal(draft({ instruction: "x".repeat(16_000) }), [], null)).toBeNull();
+    expect(personalRefusal(draft({ instruction: " " }), [], null)).toBe("badInstruction");
+    expect(personalRefusal(draft({ instruction: "a\u202Eb" }), [], null)).toBe("badInstruction");
+  });
+  it("refuses limits, an empty field being fine", () => {
+    expect(personalRefusal(draft({ maxTurns: 0 }), [], null)).toBe("badTurns");
+    expect(personalRefusal(draft({ maxTurns: "201" }), [], null)).toBe("badTurns");
+    expect(personalRefusal(draft({ maxTurns: "1.5" }), [], null)).toBe("badTurns");
+    expect(personalRefusal(draft({ maxTurns: 30 }), [], null)).toBeNull();
+    expect(personalRefusal(draft({ maxBudgetUsd: 200 }), [], null)).toBe("badBudget");
+    expect(personalRefusal(draft({ maxBudgetUsd: "0" }), [], null)).toBe("badBudget");
+    expect(personalRefusal(draft({ maxBudgetUsd: "2.5" }), [], null)).toBeNull();
+  });
+  it("refuses the 51st but allows editing at the cap", () => {
+    const fifty = Array.from({ length: PERSONAL_ACTIONS_MAX }, (_, i) => act({ id: `i${i}`, name: `n${i}` }));
+    expect(personalRefusal(draft({ name: "new" }), fifty, null)).toBe("tooMany");
+    expect(personalRefusal(draft({ name: "n0b" }), fifty.slice(1), "i0")).toBeNull();
+  });
+});
+
+describe("save and delete", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("round-trips through the settings", () => {
+    const a = savePersonalAction(draft({ maxTurns: "12", maxBudgetUsd: "1.5", startWithoutAsking: true }), null);
+    expect(a.id).toBeTruthy();
+    expect(loadSettings().runActions).toEqual([a]);
+    expect(a.maxTurns).toBe(12);
+    expect(a.maxBudgetUsd).toBe(1.5);
+    expect(savePersonalAction(draft({ name: "Fix CI 2" }), null).id).not.toBe(a.id);
+    const edited = savePersonalAction(draft({ name: "Renamed" }), a.id);
+    expect(edited.id).toBe(a.id);
+    expect(loadSettings().runActions.map((x) => x.name)).toEqual(["Renamed", "Fix CI 2"]);
+    deletePersonalAction(a.id);
+    expect(loadSettings().runActions.map((x) => x.name)).toEqual(["Fix CI 2"]);
+  });
+
+  it("empty limits save null", () => {
+    const a = savePersonalAction(draft(), null);
+    expect(a.maxTurns).toBeNull();
+    expect(a.maxBudgetUsd).toBeNull();
+  });
+
+  it("never mutates the default list", () => {
+    savePersonalAction(draft(), null);
+    expect(defaultAppSettings.runActions).toEqual([]);
+    deletePersonalAction("nope");
+    expect(defaultAppSettings.runActions).toEqual([]);
+  });
+
+  it("does not overwrite an identity written meanwhile", () => {
+    const stale = loadSettings();
+    const fresh = loadSettings();
+    saveSettings({ ...fresh, identities: [{ id: "i1", name: "Me", email: "m@x.y" } as never] });
+    expect(stale.identities).toEqual([]);
+    savePersonalAction(draft(), null);
+    expect(loadSettings().identities).toHaveLength(1);
+    deletePersonalAction(loadSettings().runActions[0].id);
+    expect(loadSettings().identities).toHaveLength(1);
+  });
+});
+
+describe("personalKey", () => {
+  it("slugs the name, or falls back to the id", () => {
+    expect(personalKey({ id: "u1", name: "Fix CI" })).toBe("fix-ci");
+    expect(personalKey({ id: "u1", name: "  Écrire des tests!! " })).toBe("ecrire-des-tests");
+    expect(personalKey({ id: "u1", name: "修复" })).toBe("personal-u1");
+  });
+});

@@ -18,6 +18,8 @@ const en = {
   "settings.runMaxTurnsHint": "How many agent turns a Claude Code, Vibe or OpenCode run may take, or how many steps (commands, edits, tool calls) a Codex run may take per instruction, before it stops. Each run can change it.",
   "settings.runMaxBudget": "Dollar limit with an API key",
   "settings.runMaxBudgetHint": "Offered for runs billed to an API key (Claude Code, Vibe). Runs on a subscription or an account sign-in have no dollar limit unless you set one in the run form.",
+  "settings.runActions": "Your Actions",
+  "settings.runActionsHint": "Create, edit and delete your own Actions from a task, with Run an Action. They are saved on this computer and are not edited here.",
   "leave.unsavedOne": "1 file tab has unsaved changes.",
   "leave.unsavedOther": "{0} file tabs have unsaved changes.",
   "leave.discardReload": "Discard changes and reload",

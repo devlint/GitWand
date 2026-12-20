@@ -11,6 +11,8 @@ const dict: Record<WorkspaceKey, string> = {
   "settings.runMaxTurnsHint": "Claude Code、Vibe 或 OpenCode 运行在停止前最多可进行多少回合，或 Codex 运行每条指令最多可执行多少步骤（命令、编辑、工具调用）。每次运行都可以修改它。",
   "settings.runMaxBudget": "使用 API 密钥时的美元上限",
   "settings.runMaxBudgetHint": "适用于按 API 密钥计费的运行（Claude Code、Vibe）。使用订阅或账号登录的运行没有美元上限，除非你在运行表单中设置。",
+  "settings.runActions": "你的操作",
+  "settings.runActionsHint": "在任务中通过“运行操作”创建、编辑和删除你自己的操作。它们保存在这台电脑上，不在此处编辑。",
   "leave.unsavedOne": "1 个文件标签页有未保存的更改。",
   "leave.unsavedOther": "{0} 个文件标签页有未保存的更改。",
   "leave.discardReload": "放弃更改并重新加载",

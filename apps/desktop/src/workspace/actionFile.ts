@@ -30,7 +30,7 @@ export interface ParsedAction {
 
 export const INSTRUCTION_FILE_MAX = 16_000;
 export const FRONT_MATTER_MAX_LINES = 50;
-const NAME_MAX = 60;
+export const NAME_MAX = 60;
 const DESCRIPTION_MAX = 200;
 
 /**
