@@ -1017,11 +1017,16 @@ fn codex_floor(binary: &str) -> Option<bool> {
 /// Vibe's login, read from its own files and environment (no process): the
 /// `auth_mechanism.json` of `$VIBE_HOME` (`~/.vibe` by default), 64 KiB at most.
 fn vibe_login() -> LoginKind {
-    use std::io::Read;
     let home = std::env::var_os("VIBE_HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".vibe")));
+    vibe_login_in(home, std::env::var("VIBE_AUTH_MECHANISM").ok())
+}
+
+/// `vibe_login` for a given Vibe home and `VIBE_AUTH_MECHANISM` value.
+fn vibe_login_in(home: Option<PathBuf>, env: Option<String>) -> LoginKind {
+    use std::io::Read;
     let file = home.and_then(|h| {
         let path = h.join("auth_mechanism.json");
         let meta = std::fs::metadata(&path).ok()?;
@@ -1036,7 +1041,6 @@ fn vibe_login() -> LoginKind {
             .ok()?;
         Some(s)
     });
-    let env = std::env::var("VIBE_AUTH_MECHANISM").ok();
     parse_vibe_auth(file.as_deref(), env.as_deref())
 }
 
@@ -1342,6 +1346,11 @@ pub(crate) fn parity(action: &str, args: Value) -> Result<Value, String> {
             Ok(json!({ "args": vibe_run_args(level, &limits, session, Path::new(out)) }))
         }
         "vibe-auth" => Ok(json!({ "login": parse_vibe_auth(s("file"), s("env")) })),
+        "agent-session-id" => {
+            let agent = parse_agent(s("agent").ok_or("missing agent")?)?;
+            let id = s("id").ok_or("missing id")?;
+            Ok(json!({ "ok": check_agent_session_id(agent, id).is_ok() }))
+        }
         "vibe-end" => Ok(json!({ "line": vibe_end_line(s("export").ok_or("missing export")?) })),
         "agent-login" => {
             let login = match s("login").ok_or("missing login")? {
@@ -1825,6 +1834,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn vibe_login_reads_the_vibe_home() {
+        let home = scratch("login");
+        let file = home.join("auth_mechanism.json");
+        // missing file: unknown
+        assert_eq!(vibe_login_in(Some(home.clone()), None), LoginKind::Unknown);
+        std::fs::write(&file, r#"{"version":1,"mechanism":"oidc"}"#).unwrap();
+        assert_eq!(
+            vibe_login_in(Some(home.clone()), None),
+            LoginKind::Subscription
+        );
+        assert_eq!(
+            vibe_login_in(Some(home.clone()), Some("api_key".into())),
+            LoginKind::ApiKey
+        );
+        std::fs::write(&file, r#"{"mechanism":"api_key"}"#).unwrap();
+        assert_eq!(vibe_login_in(Some(home.clone()), None), LoginKind::ApiKey);
+        // over 64 KiB: not read
+        let big = format!(
+            r#"{{"mechanism":"oidc","pad":"{}"}}"#,
+            "x".repeat(64 * 1024)
+        );
+        std::fs::write(&file, big).unwrap();
+        assert_eq!(vibe_login_in(Some(home.clone()), None), LoginKind::Unknown);
+        // a directory by that name: not read
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(vibe_login_in(Some(home.clone()), None), LoginKind::Unknown);
+        // no home at all
+        assert_eq!(vibe_login_in(None, None), LoginKind::Unknown);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn vibe_args_vectors() {
         let d = Path::new("/D");
         assert_eq!(
@@ -2085,6 +2127,47 @@ pub(crate) mod tests {
         use super::{SPIKE_FIRST_LINE, VIBE_OTHER_U, VIBE_U};
         use std::collections::HashMap;
         use std::process::Command;
+
+        /// Sets a variable of the test process and puts back what was there
+        /// when dropped, so no later test inherits it.
+        pub(crate) struct EnvGuard {
+            key: &'static str,
+            old: Option<std::ffi::OsString>,
+        }
+
+        impl EnvGuard {
+            pub(crate) fn set(key: &'static str, value: &str) -> Self {
+                let old = std::env::var_os(key);
+                std::env::set_var(key, value);
+                EnvGuard { key, old }
+            }
+        }
+
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.old.take() {
+                    Some(v) => std::env::set_var(self.key, v),
+                    None => std::env::remove_var(self.key),
+                }
+            }
+        }
+
+        #[test]
+        fn env_guard_puts_the_variable_back() {
+            let key = "GITWAND_TEST_ENV_GUARD";
+            std::env::remove_var(key);
+            {
+                let _g = EnvGuard::set(key, "x");
+                assert_eq!(std::env::var(key).as_deref(), Ok("x"));
+            }
+            assert!(std::env::var_os(key).is_none());
+            std::env::set_var(key, "before");
+            {
+                let _g = EnvGuard::set(key, "x");
+            }
+            assert_eq!(std::env::var(key).as_deref(), Ok("before"));
+            std::env::remove_var(key);
+        }
 
         pub(crate) fn git(dir: &Path, args: &[&str]) {
             let st = Command::new("git")
@@ -2472,7 +2555,7 @@ pub(crate) mod tests {
 
         #[test]
         fn codex_start_has_no_hook_env_and_no_claude_keys() {
-            std::env::set_var("ANTHROPIC_API_KEY", "x");
+            let _key = EnvGuard::set("ANTHROPIC_API_KEY", "x");
             let r = repo("codex-env");
             let bin = fake(
                 &r.root,
@@ -2924,7 +3007,7 @@ pub(crate) mod tests {
 
         #[test]
         fn vibe_has_no_hook_env_and_no_claude_keys() {
-            std::env::set_var("ANTHROPIC_API_KEY", "x");
+            let _key = EnvGuard::set("ANTHROPIC_API_KEY", "x");
             let r = repo("vibe-env");
             let bin = fake(
                 &r.root,

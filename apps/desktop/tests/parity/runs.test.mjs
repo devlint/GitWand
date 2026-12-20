@@ -622,6 +622,34 @@ describe("runs: Vibe arguments, login, end line and watcher (Rust probe vs dev-r
     }
     expect(() => checkAgentSessionId("codex", "abcdef12")).not.toThrow();
   });
+
+  it.each([
+    ["vibe", U],
+    ["vibe", U.toUpperCase()],
+    ["vibe", "--resume"],
+    ["vibe", "0b1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4dd"],
+    ["vibe", "0b1f2c3d4e5f-4a6b-8c7d-9e0f1a2b3c4d"],
+    ["vibe", ""],
+    ["opencode", "ses_Abc123"],
+    ["opencode", "ses_"],
+    ["opencode", "ses_a/b"],
+    ["opencode", "ses_" + "a".repeat(64)],
+    ["opencode", "ses_" + "a".repeat(65)],
+    ["opencode", "ses_é"],
+    ["opencode", U],
+    ["codex", "abcdef12"],
+    ["claude", "--x"],
+  ])("the session id check of %s %s follows Rust", (agent, id) => {
+    let ok = true;
+    try {
+      checkAgentSessionId(agent, id);
+    } catch {
+      ok = false;
+    }
+    const r = runProbe("runs", { action: "agent-session-id", agent, id });
+    expect(r.ok, r.error).toBe(true);
+    expect(r.value).toEqual({ ok });
+  });
 });
 
 describe.skipIf(!posix)("runs: the Vibe watcher finish", () => {
