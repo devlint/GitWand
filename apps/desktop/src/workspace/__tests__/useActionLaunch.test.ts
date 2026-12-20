@@ -1,0 +1,531 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { PersonalRunAction } from "../../composables/useSettings";
+import { loadSettings, saveSettings } from "../../composables/useSettings";
+import type { RepoActionFile, RepoActionListing } from "../../utils/backend-actions";
+import { createActionTrust } from "../actionTrust";
+import { entryForKey, type CatalogEntry } from "../actionCatalog";
+import type { ResolveDeps } from "../actionResolve";
+import { personalKey, readPersonalActions, savePersonalAction, type PersonalDraft } from "../personalActions";
+import { createActionLaunch, type ActionLaunchDeps } from "../useActionLaunch";
+import type { Task } from "../useTasks";
+import type { ActionPreset } from "../runLaunch";
+import type { RunAgentInfo } from "../../utils/backend-runs";
+import en from "../../locales/workspace/en";
+
+const TASK: Task = {
+  repoPath: "/r", path: "/r/t", branch: "feat/x", head: "abc", isMain: false, isLocked: false,
+  error: null, id: "t1", name: "My task", owned: true, dismissedPr: null,
+};
+const MAIN: Task = { ...TASK, path: "/r", isMain: true, id: null };
+const PR = { number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null, is_draft: false };
+const CHANGES = {
+  target: { ref: "main", source: "default-branch" }, mergeBase: "dead", diffBase: "dead",
+  files: [{ path: "a.ts", oldPath: null, status: "M", additions: 1, deletions: 0, binary: false, uncommitted: false, conflicted: false }],
+  truncated: false, uncommittedOnly: false, reason: null,
+};
+const INFO: RunAgentInfo = { installed: true, supported: true, login: "subscription", platformRefused: false };
+
+const file = (name: string, text: string, hash = `h-${name}-${text.length}`): RepoActionFile => ({ name, size: text.length, hash, text, error: null });
+const listing = (files: RepoActionFile[]): RepoActionListing => ({ repoRoot: "/main-root", files, truncated: false });
+
+function memStore() {
+  const m = new Map<string, string>();
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+}
+
+function setup(opts: { listings?: RepoActionListing[]; listError?: Error; info?: RunAgentInfo } = {}) {
+  const lists = [...(opts.listings ?? [listing([])])];
+  const trust = createActionTrust({ store: memStore(), now: () => 1 });
+  const resolve = {
+    taskChanges: vi.fn(async () => CHANGES),
+    isGithub: vi.fn(async () => true),
+    branchPr: vi.fn(async () => PR),
+    checks: vi.fn(async () => []),
+    comments: vi.fn(async () => []),
+    jobLogTail: vi.fn(async () => ({ text: "", truncated: false })),
+  };
+  const deps = {
+    task: vi.fn((p: string) => (p === TASK.path ? TASK : p === MAIN.path ? MAIN : null)),
+    list: vi.fn(async () => {
+      if (opts.listError) throw opts.listError;
+      return lists.length > 1 ? lists.shift()! : lists[0];
+    }),
+    trust,
+    personal: vi.fn(() => readPersonalActions(loadSettings())),
+    resolve: resolve as unknown as ResolveDeps,
+    agentInfo: vi.fn(async () => opts.info ?? INFO),
+    settings: vi.fn(() => ({ runMaxTurns: 30, runMaxBudgetUsd: 5 })),
+    openForm: vi.fn((_t: Task, _p: ActionPreset | null, _tp: boolean) => {}),
+    start: vi.fn(async (_t: Task, _r: unknown) => {}),
+    confirm: vi.fn(async () => true),
+  };
+  const launch = createActionLaunch(deps as unknown as ActionLaunchDeps);
+  return { deps, resolve, trust, launch };
+}
+
+const draft = (over: Partial<PersonalDraft> = {}): PersonalDraft => ({
+  name: "Mine", instruction: "do it", agent: "claude", level: "write", maxTurns: "", maxBudgetUsd: "", startWithoutAsking: false, ...over,
+});
+const mine = (over: Partial<PersonalDraft> = {}): PersonalRunAction => savePersonalAction(draft(over), null);
+const until = async (f: () => unknown) => {
+  for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 0));
+  expect(f()).toBeTruthy();
+};
+const repoEntry = (launch: ReturnType<typeof setup>["launch"], key: string): CatalogEntry =>
+  launch.picker.value!.catalog!.find((e) => e.source === "repository" && e.key === key)!;
+
+beforeEach(() => {
+  localStorage.clear();
+  saveSettings({ ...loadSettings(), runActions: [] });
+});
+
+describe("openPicker", () => {
+  it("lists and builds the catalog", async () => {
+    const { launch, deps } = setup({ listings: [listing([file("a.md", "do a")])] });
+    await launch.openPicker(TASK);
+    expect(deps.list).toHaveBeenCalledWith(TASK.path);
+    const p = launch.picker.value!;
+    expect(p.listError).toBeNull();
+    expect(p.catalog!.map((e) => e.source)).toEqual(["repository", "builtin", "builtin"]);
+    expect(p.listing!.repoRoot).toBe("/main-root");
+  });
+
+  it("a list error is kept and the personal and built-in entries are still listed", async () => {
+    mine();
+    const { launch } = setup({ listError: new Error("boom") });
+    await launch.openPicker(TASK);
+    const p = launch.picker.value!;
+    expect(p.listError).toBe("boom");
+    expect(p.catalog!.map((e) => e.source)).toEqual(["personal", "builtin", "builtin"]);
+  });
+});
+
+describe("choose: trust", () => {
+  it("an untrusted repository entry opens trustAsk; trusting exactly the shown hashes then opens the form with the expanded text", async () => {
+    const f = file("t.md", "---\nlevel: read\n---\nwork on {target}");
+    const { launch, deps, trust } = setup({ listings: [listing([f])] });
+    await launch.openPicker(TASK);
+    const p = launch.choose(repoEntry(launch, "t"));
+    await until(() => launch.trustAsk.value);
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.resolve.taskChanges).not.toHaveBeenCalled();
+    const shown = launch.trustAsk.value!.entries;
+    expect(shown.map((s) => s.text)).toEqual([f.text]);
+    await launch.answerTrust(true, [{ key: "t", name: "t.md", hash: f.hash! }]);
+    await p;
+    expect(trust.state("/main-root", "t.md", f.hash!)).toBe("trusted");
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    const [task, preset, thirdParty] = deps.openForm.mock.calls[0];
+    expect(task).toBe(TASK);
+    expect(preset).toMatchObject({ prompt: "work on main", source: "repository", level: "read", fileName: "t.md", name: "T" });
+    expect(thirdParty).toBe(false);
+    expect(launch.trustAsk.value).toBeNull();
+    expect(launch.picker.value).toBeNull();
+  });
+
+  it("trusts only what the dialog showed: a pair it did not show is ignored", async () => {
+    const a = file("a.md", "do a");
+    const b = file("b.md", "do b");
+    const { launch, trust } = setup({ listings: [listing([a, b])] });
+    await launch.openPicker(TASK);
+    const p = launch.choose(repoEntry(launch, "a"));
+    await until(() => launch.trustAsk.value);
+    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }, { key: "x", name: "x.md", hash: "forged" }, { key: "b", name: "b.md", hash: "wrong" }]);
+    await p;
+    expect(trust.state("/main-root", "a.md", a.hash!)).toBe("trusted");
+    expect(trust.state("/main-root", "b.md", b.hash!)).toBe("untrusted");
+    expect(trust.state("/main-root", "x.md", "forged")).toBe("untrusted");
+  });
+
+  it("answerTrust(true) without files trusts the shown entries, with the listing's repoRoot", async () => {
+    const a = file("a.md", "do a");
+    const { launch, trust, deps } = setup({ listings: [listing([a])] });
+    await launch.openPicker(TASK);
+    const p = launch.choose(repoEntry(launch, "a"));
+    await until(() => launch.trustAsk.value);
+    await launch.answerTrust(true);
+    await p;
+    expect(trust.state("/main-root", "a.md", a.hash!)).toBe("trusted");
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+  });
+
+  it("answerTrust(false) opens nothing and trusts nothing", async () => {
+    const a = file("a.md", "do a");
+    const { launch, deps, trust } = setup({ listings: [listing([a])] });
+    await launch.openPicker(TASK);
+    const p = launch.choose(repoEntry(launch, "a"));
+    await until(() => launch.trustAsk.value);
+    await launch.answerTrust(false);
+    await p;
+    expect(launch.trustAsk.value).toBeNull();
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(trust.state("/main-root", "a.md", a.hash!)).toBe("untrusted");
+    expect(launch.picker.value).not.toBeNull();
+    expect(launch.picker.value!.busy).toBe(false);
+  });
+
+  it("never reaches resolve, start or the form for an untrusted or changed entry without trust", async () => {
+    const a = file("a.md", "do {target}");
+    const { launch, deps, trust } = setup({ listings: [listing([a])] });
+    trust.trust("/main-root", [{ name: "a.md", hash: "older" }]); // changed
+    await launch.openPicker(TASK);
+    expect(repoEntry(launch, "a").state).toBe("changed");
+    const p = launch.choose(repoEntry(launch, "a"));
+    await until(() => launch.trustAsk.value);
+    expect(deps.resolve.taskChanges).not.toHaveBeenCalled();
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+    await launch.answerTrust(false);
+    await p;
+  });
+
+  it("a file whose hash changed between the list and the choice: changedSinceListed, no trust asked, no form", async () => {
+    const before = file("a.md", "do a", "h1");
+    const after = file("a.md", "do evil", "h2");
+    const { launch, deps } = setup({ listings: [listing([before]), listing([after])] });
+    await launch.openPicker(TASK);
+    await launch.choose(repoEntry(launch, "a"));
+    expect(launch.picker.value!.refusal).toBe(en["action.changedSinceListed"]);
+    expect(launch.trustAsk.value).toBeNull();
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(repoEntry(launch, "a").file!.hash).toBe("h2");
+    expect(launch.picker.value!.busy).toBe(false);
+  });
+
+  it("a file removed between the list and the choice: changedSinceListed", async () => {
+    const { launch, deps } = setup({ listings: [listing([file("a.md", "do a")]), listing([])] });
+    await launch.openPicker(TASK);
+    await launch.choose(repoEntry(launch, "a"));
+    expect(launch.picker.value!.refusal).toBe(en["action.changedSinceListed"]);
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
+  it("a trusted repository Action at read opens the form with source repository and level read", async () => {
+    const a = file("a.md", "---\nlevel: read\n---\ndo a");
+    const { launch, deps, trust } = setup({ listings: [listing([a])] });
+    trust.trust("/main-root", [{ name: "a.md", hash: a.hash! }]);
+    await launch.openPicker(TASK);
+    await launch.choose(repoEntry(launch, "a"));
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", level: "read", prompt: "do a" });
+    expect(launch.trustAsk.value).toBeNull();
+  });
+
+  it("a repository entry never starts directly, whatever its text says", async () => {
+    const a = file("a.md", "do a");
+    const { launch, deps, trust } = setup({ listings: [listing([a])] });
+    trust.trust("/main-root", [{ name: "a.md", hash: a.hash! }]);
+    await launch.openPicker(TASK);
+    await launch.choose(repoEntry(launch, "a"));
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an error entry and a repository entry shadowed by another file", async () => {
+    const a = file("Dup.md", "do a");
+    const b = file("dup.md", "do b");
+    const bad: RepoActionFile = { name: "big.md", size: 99999, hash: null, text: null, error: "tooLarge" };
+    const { launch, deps, trust } = setup({ listings: [listing([a, b, bad])] });
+    trust.trust("/main-root", [{ name: "Dup.md", hash: a.hash! }, { name: "dup.md", hash: b.hash! }]);
+    await launch.openPicker(TASK);
+    const cat = launch.picker.value!.catalog!;
+    const shadowed = cat.find((e) => e.shadowedBy === "repository")!;
+    expect(shadowed).toBeTruthy();
+    await launch.choose(shadowed);
+    expect(launch.picker.value!.refusal).toBe(en["action.pickerShadowedRepo"]);
+    await launch.choose(cat.find((e) => e.state === "error")!);
+    expect(launch.picker.value!.refusal).toBe(en["action.fileError.tooLarge"]);
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.resolve.taskChanges).not.toHaveBeenCalled();
+  });
+});
+
+describe("choose: personal and variables", () => {
+  it("start-without-asking with an installed agent starts directly and opens no form", async () => {
+    const p = mine({ startWithoutAsking: true, level: "read", maxTurns: 12 });
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.start).toHaveBeenCalledTimes(1);
+    expect(deps.start.mock.calls[0][0]).toBe(TASK);
+    expect(deps.start.mock.calls[0][1]).toEqual({
+      agent: "claude", prompt: "do it", level: "read", maxTurns: 12, maxBudgetUsd: null, resumeOf: null,
+    });
+    expect(launch.picker.value).toBeNull();
+  });
+
+  it("with {prComments} the form opens with thirdParty true, nothing starts", async () => {
+    const p = mine({ startWithoutAsking: true, instruction: "{prComments}" });
+    const { launch, deps, resolve } = setup();
+    resolve.comments.mockResolvedValue([
+      { id: 1, in_reply_to_id: null, resolved: false, path: "a.ts", line: 3, original_line: 3, body: "fix this", author: "bob", created_at: "2026-01-01T00:00:00Z" },
+    ] as never);
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(deps.openForm.mock.calls[0][2]).toBe(true);
+  });
+
+  it("with the agent not installed the form opens", async () => {
+    const p = mine({ startWithoutAsking: true });
+    const { launch, deps } = setup({ info: { ...INFO, installed: false } });
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+  });
+
+  it("a throw on the direct start falls through to the form (L16)", async () => {
+    const p = mine({ startWithoutAsking: true });
+    const { launch, deps } = setup();
+    deps.start.mockRejectedValue(new Error("spawn failed"));
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+  });
+
+  it("a personal entry without start-without-asking opens the form", async () => {
+    const p = mine();
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "personal", prompt: "do it", name: "Mine", fileName: null });
+  });
+
+  it("a variable with nothing to fill is a sentence in the picker, never a form (M2)", async () => {
+    const p = mine({ instruction: "{failingChecks}" });
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+    expect(launch.picker.value!.refusal).toBe(en["action.needsFailingChecks"]);
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(launch.picker.value!.busy).toBe(false);
+  });
+
+  it("a double choose makes one resolve", async () => {
+    const p = mine({ instruction: "{target}" });
+    const { launch, resolve } = setup();
+    await launch.openPicker(TASK);
+    const e = launch.picker.value!.catalog!.find((x) => x.personalId === p.id)!;
+    await Promise.all([launch.choose(e), launch.choose(e)]);
+    expect(resolve.taskChanges).toHaveBeenCalledTimes(1);
+  });
+
+  it("busy resets after a throw", async () => {
+    const p = mine({ instruction: "{target}" });
+    const { launch, resolve } = setup();
+    resolve.taskChanges.mockRejectedValueOnce(new Error("nope"));
+    await launch.openPicker(TASK);
+    const e = launch.picker.value!.catalog!.find((x) => x.personalId === p.id)!;
+    await launch.choose(e);
+    expect(launch.picker.value!.refusal).toBe(en["action.resolveFailed"].replace("{0}", "nope"));
+    expect(launch.picker.value!.busy).toBe(false);
+    await launch.choose(e);
+    expect(resolve.taskChanges).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("runByKey", () => {
+  const FAILED = [{ name: "build", conclusion: "FAILURE", url: "https://github.com/o/r/actions/runs/1/job/9" }];
+
+  it("fix-ci with known failed and prNumber makes no branchPr or checks call and opens the form with the failing checks", async () => {
+    const { launch, deps, resolve } = setup();
+    const r = await launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url });
+    expect(r).toBeNull();
+    expect(resolve.branchPr).not.toHaveBeenCalled();
+    expect(resolve.checks).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    const [, preset] = deps.openForm.mock.calls[0];
+    expect(preset!.source).toBe("builtin");
+    expect(preset!.prompt).toContain("build");
+    expect(preset!.prompt).toContain("PR #7");
+    expect(deps.openForm.mock.calls[0][2]).toBe(true);
+  });
+
+  it("an untrusted fix-ci.md of the repository opens the trust dialog and nothing else", async () => {
+    const f = file("fix-ci.md", "my own fix");
+    const { launch, deps } = setup({ listings: [listing([f])] });
+    const p = launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url });
+    await until(() => launch.trustAsk.value);
+    expect(launch.trustAsk.value!.entries.map((e) => e.entry.key)).toEqual(["fix-ci"]);
+    expect(deps.openForm).not.toHaveBeenCalled();
+    await launch.answerTrust(true);
+    expect(await p).toBeNull();
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", prompt: "my own fix" });
+  });
+
+  it("a cancelled trust resolves to null and opens nothing", async () => {
+    const f = file("fix-ci.md", "my own fix");
+    const { launch, deps } = setup({ listings: [listing([f])] });
+    const p = launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url });
+    await until(() => launch.trustAsk.value);
+    await launch.answerTrust(false);
+    expect(await p).toBeNull();
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
+  it("a task with no failing check resolves to the needsFailingChecks sentence", async () => {
+    const { launch, deps } = setup();
+    const r = await launch.run.runByKey(TASK.path, "fix-ci", { prNumber: 7, prUrl: PR.url });
+    expect(r).toBe(en["action.needsFailingChecks"]);
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
+  it("a list error still lets the built-in run", async () => {
+    const { launch, deps } = setup({ listError: new Error("no listing") });
+    await launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url });
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+  });
+
+  it("the main task is refused with action.mainTask", async () => {
+    const { launch, deps } = setup();
+    expect(launch.run.disabledReason(MAIN.path)).toBe(en["action.mainTask"]);
+    expect(launch.run.disabledReason(TASK.path)).toBeNull();
+    expect(await launch.run.runByKey(MAIN.path, "fix-ci")).toBe(en["action.mainTask"]);
+    expect(deps.list).not.toHaveBeenCalled();
+  });
+
+  it("a second runByKey while one runs is ignored", async () => {
+    const { launch, deps } = setup();
+    const known = { failed: FAILED, prNumber: 7, prUrl: PR.url };
+    const a = launch.run.runByKey(TASK.path, "fix-ci", known);
+    const b = launch.run.runByKey(TASK.path, "fix-ci", known);
+    expect(await b).toBeNull();
+    await a;
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reviewTrust (M5)", () => {
+  it("opens the picker's untrusted entries; trusting rebuilds the catalog and continues no launch", async () => {
+    const a = file("a.md", "do a");
+    const b = file("b.md", "do b");
+    const { launch, deps, trust } = setup({ listings: [listing([a, b])] });
+    trust.trust("/main-root", [{ name: "b.md", hash: b.hash! }]);
+    await launch.openPicker(TASK);
+    launch.reviewTrust();
+    expect(launch.trustAsk.value!.entries.map((e) => e.entry.key)).toEqual(["a"]);
+    expect(launch.trustAsk.value!.entries[0].text).toBe(a.text);
+    await launch.answerTrust(true, [{ key: "a", name: "a.md", hash: a.hash! }]);
+    expect(trust.state("/main-root", "a.md", a.hash!)).toBe("trusted");
+    expect(launch.trustAsk.value).toBeNull();
+    expect(repoEntry(launch, "a").state).toBe("ready");
+    expect(deps.openForm).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.resolve.taskChanges).not.toHaveBeenCalled();
+    expect(launch.picker.value).not.toBeNull();
+  });
+
+  it("does nothing when nothing is untrusted", async () => {
+    const { launch } = setup();
+    await launch.openPicker(TASK);
+    launch.reviewTrust();
+    expect(launch.trustAsk.value).toBeNull();
+  });
+});
+
+describe("editor, save and delete", () => {
+  it("openEditor carries the other Actions and the edited one (L14)", () => {
+    const a = mine({ name: "One" });
+    const b = mine({ name: "Two" });
+    const { launch } = setup();
+    launch.openEditor(a.id);
+    expect(launch.editor.value!.action!.id).toBe(a.id);
+    expect(launch.editor.value!.others.map((o) => o.id)).toEqual([b.id]);
+    launch.openEditor(null);
+    expect(launch.editor.value!.action).toBeNull();
+    expect(launch.editor.value!.others).toHaveLength(2);
+  });
+
+  it("saveEditor saves, closes the editor and refreshes the open picker's catalog", async () => {
+    const { launch } = setup();
+    await launch.openPicker(TASK);
+    launch.openEditor(null);
+    launch.saveEditor(draft({ name: "Fresh" }));
+    expect(launch.editor.value).toBeNull();
+    expect(readPersonalActions(loadSettings()).map((a) => a.name)).toEqual(["Fresh"]);
+    expect(launch.picker.value!.catalog!.some((e) => e.source === "personal" && e.name === "Fresh")).toBe(true);
+  });
+
+  it("saveEditor of an edit passes the edited id", async () => {
+    const a = mine({ name: "One" });
+    const { launch } = setup();
+    launch.openEditor(a.id);
+    launch.saveEditor(draft({ name: "One renamed" }));
+    const list = readPersonalActions(loadSettings());
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: a.id, name: "One renamed" });
+  });
+
+  it("a nameTaken keeps the editor open and refreshes others", () => {
+    const a = mine({ name: "One" });
+    const { launch } = setup();
+    launch.openEditor(null);
+    launch.saveEditor(draft({ name: "one" }));
+    expect(launch.editor.value).not.toBeNull();
+    expect(launch.editor.value!.error).toBe(en["action.nameTaken"]);
+    expect(launch.editor.value!.others.map((o) => o.id)).toEqual([a.id]);
+    expect(readPersonalActions(loadSettings())).toHaveLength(1);
+  });
+
+  it("another refusal is mapped to its sentence and keeps the editor open", () => {
+    const { launch } = setup();
+    launch.openEditor(null);
+    launch.saveEditor(draft({ name: "" }));
+    expect(launch.editor.value!.error).toBe(en["action.badName"]);
+  });
+
+  it("deleteAction asks confirm with the strings and deletes only on yes", async () => {
+    const a = mine({ name: "Gone" });
+    const { launch, deps } = setup();
+    deps.confirm.mockResolvedValueOnce(false);
+    await launch.deleteAction(a.id);
+    expect(deps.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: en["action.deleteTitle"], message: en["action.deleteMessage"].replace("{0}", "Gone"),
+    }));
+    expect(readPersonalActions(loadSettings())).toHaveLength(1);
+    deps.confirm.mockResolvedValueOnce(true);
+    await launch.openPicker(TASK);
+    await launch.deleteAction(a.id);
+    expect(readPersonalActions(loadSettings())).toHaveLength(0);
+    expect(launch.picker.value!.catalog!.some((e) => e.source === "personal")).toBe(false);
+  });
+});
+
+describe("blank and close", () => {
+  it("blank opens the form with no preset and closes the picker", async () => {
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    launch.blank();
+    expect(deps.openForm).toHaveBeenCalledWith(TASK, null, false);
+    expect(launch.picker.value).toBeNull();
+  });
+
+  it("close closes the picker and settles a waiting trust as a cancel", async () => {
+    const a = file("a.md", "do a");
+    const { launch, deps } = setup({ listings: [listing([a])] });
+    await launch.openPicker(TASK);
+    const p = launch.choose(repoEntry(launch, "a"));
+    await until(() => launch.trustAsk.value);
+    launch.close();
+    await p;
+    expect(launch.picker.value).toBeNull();
+    expect(launch.trustAsk.value).toBeNull();
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+});
+
+describe("keys", () => {
+  it("personalKey stays the catalog key", async () => {
+    const p = mine({ name: "Fix CI" });
+    const { launch } = setup();
+    await launch.openPicker(TASK);
+    expect(entryForKey(launch.picker.value!.catalog!, personalKey(p))!.personalId).toBe(p.id);
+  });
+});

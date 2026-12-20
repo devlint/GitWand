@@ -809,6 +809,19 @@ const dict: Record<WorkspaceKey, string> = {
   "action.runNamed": "Ejecutar {0}",
   "action.editNamed": "Editar {0}",
   "action.deleteNamed": "Eliminar {0}",
+  "action.needsBranch": "Esta Acción necesita la rama de la tarea, y el worktree está en HEAD desacoplado.",
+  "action.needsTarget": "Esta Acción necesita la rama de destino de la tarea, y GitWand no encontró ninguna.",
+  "action.needsChanges": "Esta tarea no tiene cambios respecto a su destino.",
+  "action.needsGithub": "Esta Acción necesita una pull request en GitHub.",
+  "action.needsPr": "La rama de esta tarea no tiene ninguna pull request abierta.",
+  "action.needsFailingChecks": "La pull request de esta tarea no tiene ninguna comprobación fallida.",
+  "action.needsComments": "La pull request de esta tarea no tiene ningún comentario de revisión sin resolver.",
+  "action.tooLong": "Con lo que rellena, esta instrucción supera los 64 000 caracteres.",
+  "action.resolveFailed": "GitWand no pudo leer lo que necesita esta Acción: {0}",
+  "action.changedSinceListed": "Esta Acción cambió desde que se leyó la lista. Vuelve a mirarla.",
+  "action.mainTask": "Las Acciones se ejecutan en el worktree propio de una tarea.",
+  "action.deleteTitle": "¿Eliminar esta Acción?",
+  "action.deleteMessage": "«{0}» se quitará de tus Acciones.",
 };
 
 export default dict;

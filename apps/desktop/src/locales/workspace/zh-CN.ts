@@ -809,6 +809,19 @@ const dict: Record<WorkspaceKey, string> = {
   "action.runNamed": "运行 {0}",
   "action.editNamed": "编辑 {0}",
   "action.deleteNamed": "删除 {0}",
+  "action.needsBranch": "此操作需要任务的分支，而该工作树处于分离 HEAD 状态。",
+  "action.needsTarget": "此操作需要任务的目标分支，但 GitWand 没有找到。",
+  "action.needsChanges": "此任务相对于目标没有任何更改。",
+  "action.needsGithub": "此操作需要 GitHub 上的拉取请求。",
+  "action.needsPr": "此任务的分支没有打开的拉取请求。",
+  "action.needsFailingChecks": "此任务的拉取请求没有失败的检查。",
+  "action.needsComments": "此任务的拉取请求没有未解决的审查评论。",
+  "action.tooLong": "加上它所填入的内容，此指令超过了 64,000 个字符。",
+  "action.resolveFailed": "GitWand 无法读取此操作所需的内容：{0}",
+  "action.changedSinceListed": "自读取列表以来，此操作已更改。请再看一遍。",
+  "action.mainTask": "操作在任务自己的工作树中运行。",
+  "action.deleteTitle": "删除此操作？",
+  "action.deleteMessage": "“{0}”将从你的操作中移除。",
 };
 
 export default dict;

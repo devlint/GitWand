@@ -818,6 +818,19 @@ const en = {
   "action.runNamed": "Run {0}",
   "action.editNamed": "Edit {0}",
   "action.deleteNamed": "Delete {0}",
+  "action.needsBranch": "This Action needs the task's branch, and the worktree is detached.",
+  "action.needsTarget": "This Action needs the task's target branch, and GitWand found none.",
+  "action.needsChanges": "This task has no changes against its target.",
+  "action.needsGithub": "This Action needs a pull request on GitHub.",
+  "action.needsPr": "This task's branch has no open pull request.",
+  "action.needsFailingChecks": "This task's pull request has no failing check.",
+  "action.needsComments": "This task's pull request has no unresolved review comment.",
+  "action.tooLong": "With what it fills in, this instruction is longer than 64,000 characters.",
+  "action.resolveFailed": "GitWand could not read what this Action needs: {0}",
+  "action.changedSinceListed": "This Action changed since the list was read. Look at it again.",
+  "action.mainTask": "Actions run in a task's own worktree.",
+  "action.deleteTitle": "Delete this Action?",
+  "action.deleteMessage": "\"{0}\" will be removed from your Actions.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;
