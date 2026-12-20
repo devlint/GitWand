@@ -5,38 +5,13 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const fake = vi.hoisted(() => ({
-  started: [] as Array<Record<string, unknown>>,
-  listing: { repoRoot: "/main-root", files: [] as unknown[], truncated: false },
-}));
 vi.mock("../ActionPicker.vue", () => new Promise(() => {}));
-vi.mock("../../utils/backend-runs", () => ({
-  runAgentInfo: vi.fn(async () => ({ installed: true, supported: true, login: "subscription", platformRefused: false })),
-  runStart: vi.fn(async (o: Record<string, unknown>) => {
-    fake.started.push(o);
-    return 800 + fake.started.length;
-  }),
-  runSend: vi.fn(async () => {}),
-  runStop: vi.fn(async () => {}),
-}));
-vi.mock("../../utils/backend-actions", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../utils/backend-actions")>()),
-  runActionsList: vi.fn(async () => fake.listing),
-}));
-
+vi.mock("../../utils/backend-runs", async () => (await import("./workspaceActionsMocks")).runsBackendMock());
+vi.mock("../../utils/backend-actions", async (importOriginal) =>
+  (await import("./workspaceActionsMocks")).actionsBackendMock(await importOriginal<typeof import("../../utils/backend-actions")>()),
+);
 vi.mock("../../utils/backend", async (importOriginal) =>
-  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
-    listDir: vi.fn(async () => {
-      throw new Error("no listing in tests");
-    }),
-    clipboardReadText: vi.fn(async () => ""),
-    clipboardWriteText: vi.fn(async () => true),
-    openExternalUrl: vi.fn(async () => {}),
-    worktreeHooksTrust: vi.fn(),
-    worktreeRunHook: vi.fn(),
-    worktreeUrl: vi.fn(async () => null),
-    worktreeGuard: vi.fn(),
-  }),
+  (await import("./workspaceActionsMocks")).shellBackendMock(await importOriginal<typeof import("../../utils/backend")>()),
 );
 vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
 vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
@@ -52,29 +27,17 @@ vi.mock("../../utils/focusVisible", async () => {
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
-import { IS_MAC } from "../../utils/platform";
 import { container, key, mountShell, settle, useShellHarness } from "./workspaceShellHarness";
-import { useTasks } from "../useTasks";
-import { X } from "./workspaceShellHarness";
+import { escape, openPickerFromLauncher, palette, paletteKey, picker, warmPalette } from "./workspaceActionsHarness";
+import { resetActionsFake } from "./workspaceActionsMocks";
 import { __resetRunsForTests } from "../useRuns";
-import { tw } from "../../utils/workspaceStrings";
 
 useShellHarness();
-const paletteKey = (): KeyboardEventInit => (IS_MAC ? { key: "k", metaKey: true } : { key: "k", ctrlKey: true });
-const later = () => new Promise((r) => setTimeout(r, 150));
 beforeEach(() => {
+  resetActionsFake();
   __resetRunsForTests();
   sessionStorage.clear();
 });
-const picker = () => document.querySelector<HTMLElement>(".ws-picker");
-const palette = () => document.querySelector(".palette-input");
-const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-async function openFromLauncher() {
-  useTasks().select(X);
-  await settle();
-  container.querySelector<HTMLElement>('.ws-launcher [data-launch="action"]')!.click();
-  await settle();
-}
 
 describe("WorkspaceShell: Actions, the picker chunk still loading", () => {
   it("control: with nothing open, Cmd/Ctrl+K opens the palette", async () => {
@@ -85,12 +48,13 @@ describe("WorkspaceShell: Actions, the picker chunk still loading", () => {
 
   it("with the picker's state set and its chunk pending, Cmd/Ctrl+K opens no palette", async () => {
     await mountShell();
-    await openFromLauncher();
+    // The palette's own chunk is loaded first: its absence below cannot be a slow load.
+    await warmPalette();
+    await openPickerFromLauncher(false);
     expect(picker()).toBeNull();
     expect(document.querySelector("[role=dialog]")).toBeNull();
     key(paletteKey());
     await settle();
-    await later();
     expect(palette()).toBeNull();
   });
 });

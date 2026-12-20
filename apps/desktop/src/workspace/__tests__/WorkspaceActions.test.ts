@@ -7,37 +7,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const fake = vi.hoisted(() => ({
-  started: [] as Array<Record<string, unknown>>,
-  listing: { repoRoot: "/main-root", files: [] as unknown[], truncated: false },
-}));
-vi.mock("../../utils/backend-runs", () => ({
-  runAgentInfo: vi.fn(async () => ({ installed: true, supported: true, login: "subscription", platformRefused: false })),
-  runStart: vi.fn(async (o: Record<string, unknown>) => {
-    fake.started.push(o);
-    return 800 + fake.started.length;
-  }),
-  runSend: vi.fn(async () => {}),
-  runStop: vi.fn(async () => {}),
-}));
-vi.mock("../../utils/backend-actions", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../utils/backend-actions")>()),
-  runActionsList: vi.fn(async () => fake.listing),
-}));
-
+vi.mock("../../utils/backend-runs", async () => (await import("./workspaceActionsMocks")).runsBackendMock());
+vi.mock("../../utils/backend-actions", async (importOriginal) =>
+  (await import("./workspaceActionsMocks")).actionsBackendMock(await importOriginal<typeof import("../../utils/backend-actions")>()),
+);
 vi.mock("../../utils/backend", async (importOriginal) =>
-  (await import("./workspaceShellMocks")).backendMock(await importOriginal<typeof import("../../utils/backend")>(), {
-    listDir: vi.fn(async () => {
-      throw new Error("no listing in tests");
-    }),
-    clipboardReadText: vi.fn(async () => ""),
-    clipboardWriteText: vi.fn(async () => true),
-    openExternalUrl: vi.fn(async () => {}),
-    worktreeHooksTrust: vi.fn(),
-    worktreeRunHook: vi.fn(),
-    worktreeUrl: vi.fn(async () => null),
-    worktreeGuard: vi.fn(),
-  }),
+  (await import("./workspaceActionsMocks")).shellBackendMock(await importOriginal<typeof import("../../utils/backend")>()),
 );
 vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
 vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
@@ -53,28 +28,25 @@ vi.mock("../../utils/focusVisible", async () => {
 });
 vi.mock("../../utils/interfaceSwitchAction", () => ({ switchInterface: vi.fn(async () => {}), onBeforeInterfaceSwitch: vi.fn(() => () => {}) }));
 
-import { IS_MAC } from "../../utils/platform";
 import { X, container, key, mountShell, settle, useShellHarness } from "./workspaceShellHarness";
 import { loadSettings, saveSettings } from "../../composables/useSettings";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { __resetRunsForTests } from "../useRuns";
+import { escape, palette, paletteKey, picker, warmPalette } from "./workspaceActionsHarness";
+import { actionsFake as fake, resetActionsFake } from "./workspaceActionsMocks";
 import { sharedActionTrust } from "../actionTrust";
 import { CONFIRM_GUARD_MS } from "../runLaunch";
 import { tw } from "../../utils/workspaceStrings";
 
 useShellHarness();
-const paletteKey = (): KeyboardEventInit => (IS_MAC ? { key: "k", metaKey: true } : { key: "k", ctrlKey: true });
-const later = () => new Promise((r) => setTimeout(r, 150));
 beforeEach(() => {
-  fake.started = [];
-  fake.listing = { repoRoot: "/main-root", files: [], truncated: false };
+  resetActionsFake();
   __resetRunsForTests();
   sessionStorage.clear();
 });
 
 const modal = () => document.querySelector<HTMLElement>(".base-modal");
-const picker = () => document.querySelector<HTMLElement>(".ws-picker");
 const launcher = (what: string) => container.querySelector<HTMLElement>(`.ws-launcher [data-launch="${what}"]`);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -243,7 +215,7 @@ describe("WorkspaceShell: Actions", () => {
     [...modal()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.includes(tw("action.newAction")))!.click();
     const editor = () => document.querySelector<HTMLElement>(".ws-ae");
     await vi.waitFor(() => expect(editor()).not.toBeNull(), { timeout: 5000 });
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    escape();
     await settle();
     expect(editor()).toBeNull();
     expect(picker()).not.toBeNull();
@@ -260,7 +232,7 @@ describe("WorkspaceShell: Actions", () => {
     const trustDialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("action.trustTitle")));
     [...picker()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.includes(tw("action.reviewTrust")))!.click();
     await vi.waitFor(() => expect(trustDialog()).toBeDefined(), { timeout: 5000 });
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    escape();
     await settle();
     expect(trustDialog()).toBeUndefined();
     expect(picker()).not.toBeNull();
@@ -273,7 +245,7 @@ describe("WorkspaceShell: Actions", () => {
     rowByName("Tidy").querySelector<HTMLButtonElement>("button[data-delete]")!.click();
     const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
     await vi.waitFor(() => expect(confirmDialog()).not.toBeNull(), { timeout: 5000 });
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    escape();
     await settle();
     expect(confirmDialog()).toBeNull();
     expect(picker()).not.toBeNull();
@@ -281,11 +253,12 @@ describe("WorkspaceShell: Actions", () => {
 
   it("the keymap is held while the picker is open: Cmd/Ctrl+K opens no palette", async () => {
     await mountShell();
+    // The palette's own chunk is loaded first: its absence below cannot be a slow load.
+    await warmPalette();
     await openFromLauncher();
     key(paletteKey());
     await settle();
-    await later();
-    expect(document.querySelector(".palette-input")).toBeNull();
+    expect(palette()).toBeNull();
     expect(picker()).not.toBeNull();
   });
 });
