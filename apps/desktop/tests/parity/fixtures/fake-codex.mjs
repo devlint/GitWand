@@ -11,8 +11,11 @@
  *    (a fixed id; none on `exec resume`, which has it already),
  *    turn.started, an agent_message echoing the prompt, a command_execution
  *    pair (two when the prompt says "two steps") and turn.completed.
- *    `FAKE_CODEX_SLOW=1` waits 1 s before the end.
+ *    `FAKE_CODEX_SLOW=1` waits 1 s before the end. A prompt that says
+ *    "own session" starts a `sleep` in a session of its own (as Codex starts
+ *    its commands), says its pid in an agent_message and stays in the turn.
  */
+import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -37,6 +40,11 @@ process.stdin.on("end", async () => {
   const out = (o) => console.log(JSON.stringify(o));
   if (args[1] !== "resume") out({ type: "thread.started", thread_id: THREAD });
   out({ type: "turn.started" });
+  if (prompt.includes("own session")) {
+    const c = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
+    out({ type: "item.completed", item: { id: "item_s", type: "agent_message", text: `pid ${c.pid}` } });
+    await new Promise(() => {});
+  }
   out({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: `echo: ${prompt}`, phase: "final_answer" } });
   out({ type: "item.started", item: { id: "item_1", type: "command_execution", command: "/bin/sh -lc 'ls'", aggregated_output: "", exit_code: null, status: "in_progress" } });
   out({ type: "item.completed", item: { id: "item_1", type: "command_execution", command: "/bin/sh -lc 'ls'", aggregated_output: "a.txt\n", exit_code: 0, status: "completed" } });

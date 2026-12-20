@@ -445,4 +445,28 @@ describe.skipIf(!posix)("runs: dev-server Codex routes", () => {
     expect(types.slice(at + 1)).toEqual(["gitwand/turn-exit"]);
     expect((await post("/api/run-stop", { id })).status).toBe(200);
   });
+
+  it("stop also ends a command Codex started in a session of its own", async () => {
+    const res = await start(task, { prompt: "own session" });
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    let pid = 0;
+    await until(() => {
+      const m = text(a.events).match(/"pid (\d+)"/);
+      if (m) pid = Number(m[1]);
+      return pid > 0;
+    }, "the child's pid");
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(alive()).toBe(true);
+    expect((await post("/api/run-stop", { id })).status).toBe(200);
+    await until(() => !alive(), "the own-session child gone");
+  });
 });

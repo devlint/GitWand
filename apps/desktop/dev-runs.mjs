@@ -10,7 +10,7 @@
  *
  * The prompt and the follow-ups go on stdin only, never in argv.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 export const MAX_PROMPT_BYTES = 256 * 1024;
 /** One stdout line is kept up to this; a longer one becomes a marker. */
@@ -252,9 +252,66 @@ export function truncatedMarker(bytes) {
 }
 
 /**
+ * The descendants of `root` through the parent chain, read before any signal
+ * while the chain is whole: an agent may start its commands in sessions of
+ * their own (Codex does, with `setsid`), which a group signal misses. As
+ * Rust's `descendants_of`. Never pid ≤ 1 or this process.
+ */
+export function descendantsOf(root) {
+  let out;
+  try {
+    out = execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" });
+  } catch {
+    return [];
+  }
+  const children = new Map();
+  for (const line of out.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!pid || !Number.isFinite(ppid)) continue;
+    if (!children.has(ppid)) children.set(ppid, []);
+    children.get(ppid).push(pid);
+  }
+  const found = [];
+  const queue = [root];
+  const seen = new Set(queue);
+  while (queue.length) {
+    for (const c of children.get(queue.shift()) ?? []) {
+      if (seen.has(c)) continue;
+      seen.add(c);
+      queue.push(c);
+      if (c > 1 && c !== process.pid) found.push(c);
+    }
+  }
+  return found;
+}
+
+/** SIGHUP to `pid`'s group and its descendants, SIGKILL to what is left after 500 ms. */
+function hangUpTree(pid) {
+  const pids = descendantsOf(pid);
+  const signal = (sig) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      /* gone */
+    }
+    for (const p of pids) {
+      try {
+        process.kill(p, sig);
+      } catch {
+        /* gone */
+      }
+    }
+  };
+  signal("SIGHUP");
+  const t = setTimeout(() => signal("SIGKILL"), 500);
+  t.unref?.();
+}
+
+/**
  * Spawns a run: own process group, three pipes. Returns an adapter with the
  * `devPtyTrack` interface plus `run: true`, `pid` and `send(line)`.
- * `kill()` is SIGHUP to the group, then SIGKILL after 500 ms; an exit after a
+ * `kill()` is SIGHUP to the group and its descendants, then SIGKILL after
+ * 500 ms; an exit after a
  * kill reports no code, like Rust's stop.
  */
 export function spawnRun({ program, args, cwd, env, firstStdin }) {
@@ -296,13 +353,6 @@ export function spawnRun({ program, args, cwd, env, firstStdin }) {
     exitCbs.forEach((cb) => cb({ exitCode: killed ? null : code }));
   });
 
-  const killGroup = (signal) => {
-    try {
-      process.kill(-child.pid, signal);
-    } catch {
-      /* gone */
-    }
-  };
   return {
     run: true,
     pid: child.pid,
@@ -311,9 +361,7 @@ export function spawnRun({ program, args, cwd, env, firstStdin }) {
     kill() {
       if (exited || killed) return;
       killed = true;
-      killGroup("SIGHUP");
-      const t = setTimeout(() => killGroup("SIGKILL"), 500);
-      t.unref?.();
+      hangUpTree(child.pid);
     },
     send(line) {
       if (exited || child.stdin.destroyed) throw new Error("the run has ended");
@@ -352,19 +400,8 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, m
     ended = true;
     exitCbs.forEach((cb) => cb({ exitCode: killed ? null : code }));
   };
-  const killGroup = (c, signal) => {
-    try {
-      process.kill(-c.pid, signal);
-    } catch {
-      /* gone */
-    }
-  };
-  /** SIGHUP to the turn's group, then SIGKILL after 500 ms. */
-  const killTurn = (c) => {
-    killGroup(c, "SIGHUP");
-    const t = setTimeout(() => killGroup(c, "SIGKILL"), 500);
-    t.unref?.();
-  };
+  /** SIGHUP to the turn's group and its descendants, then SIGKILL after 500 ms. */
+  const killTurn = (c) => hangUpTree(c.pid);
 
   function startTurn(args, text) {
     phase = "running";

@@ -683,6 +683,9 @@ pub(crate) async fn run_agent_info(agent: String) -> Result<RunAgentInfo, String
 
 /// Starts a background run in a task's worktree. Every value is checked
 /// here; the instruction travels on stdin.
+/// The agent's binary, its settings arguments and its version floor check.
+type AgentLaunch = (String, Vec<String>, fn(&str) -> Option<bool>);
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_start(
@@ -708,8 +711,7 @@ pub(crate) async fn run_start(
         check_resume_id(r)?;
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let (binary, settings, floor): (String, Vec<String>, fn(&str) -> Option<bool>) = match agent
-        {
+        let (binary, settings, floor): AgentLaunch = match agent {
             RunAgent::Claude => (
                 resolve_claude_binary().ok_or_else(|| INSTALL_SENTENCE.to_string())?,
                 terminal::agent_args(

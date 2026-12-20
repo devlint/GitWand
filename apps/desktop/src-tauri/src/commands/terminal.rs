@@ -1323,7 +1323,8 @@ fn kill_turn(id: u64, kill: &TurnKill) {
     {
         let groups = [kill.pid as libc::pid_t];
         let leaders: std::collections::HashSet<u32> = [kill.pid].into_iter().collect();
-        let members = members_of_leaders(&leaders);
+        let mut members = members_of_leaders(&leaders);
+        members.extend(descendants_of(&leaders, &members));
         stop_groups(&groups, &members, Duration::from_millis(500), || {
             // Reap the leader, so a zombie does not keep its group alive.
             if let Some(h) = lock_sessions().get_mut(&id) {
@@ -2129,7 +2130,16 @@ fn close_sessions(mut handles: Vec<SessionHandle>, wait_leaders: bool) {
     #[cfg(unix)]
     {
         let groups: Vec<libc::pid_t> = handles.iter().flat_map(session_groups).collect();
-        let members = session_members(&handles);
+        let mut members = session_members(&handles);
+        // A run's agent may start its commands in sessions of their own (Codex
+        // does, with `setsid`): those are reached through the parent chain. A
+        // terminal is left as it was: a job its user detached there may stay.
+        let run_leaders: std::collections::HashSet<u32> = handles
+            .iter()
+            .filter(|h| matches!(h.io, SessionIo::Pipe { .. }))
+            .filter_map(|h| h.leader)
+            .collect();
+        members.extend(descendants_of(&run_leaders, &members));
         let grace = Duration::from_millis(if wait_leaders { 500 } else { 100 });
         stop_groups(&groups, &members, grace, || {
             // Reap the leaders, so a zombie doesn't keep its group alive.
@@ -2209,6 +2219,34 @@ fn members_of_leaders(leaders: &std::collections::HashSet<u32>) -> Vec<libc::pid
             crate::process_tree::session_of(pid).is_some_and(|sid| leaders.contains(&sid))
         })
         .filter_map(|pid| libc::pid_t::try_from(pid).ok())
+        // SAFETY: plain syscall.
+        .filter(|&pid| unsafe { libc::getpgid(pid) } != own_group)
+        .collect()
+}
+
+/// The descendants of `leaders` (through the parent chain), leaders and
+/// `already` excluded: an agent's commands started in sessions of their own,
+/// which `members_of_leaders` does not see. Read before any signal, while the
+/// chain is whole. Never pid ≤ 1, GitWand itself or a member of its group.
+#[cfg(unix)]
+fn descendants_of(
+    leaders: &std::collections::HashSet<u32>,
+    already: &[libc::pid_t],
+) -> Vec<libc::pid_t> {
+    if leaders.is_empty() {
+        return Vec::new();
+    }
+    let own = std::process::id();
+    // SAFETY: plain syscall.
+    let own_group = unsafe { libc::getpgrp() };
+    let procs = crate::process_tree::list_processes();
+    procs
+        .iter()
+        .map(|p| p.pid)
+        .filter(|&pid| pid > 1 && pid != own && !leaders.contains(&pid))
+        .filter(|&pid| crate::process_tree::is_descendant(pid, leaders, &procs))
+        .filter_map(|pid| libc::pid_t::try_from(pid).ok())
+        .filter(|pid| !already.contains(pid))
         // SAFETY: plain syscall.
         .filter(|&pid| unsafe { libc::getpgid(pid) } != own_group)
         .collect()
@@ -3914,6 +3952,49 @@ mod per_turn_tests {
         start_next_turn(id, "e\n".into(), "x".into()).unwrap();
         until(&rx, "turn.started");
         stop(id);
+    }
+
+    /// A child that puts itself in a session of its own, as Codex does for each
+    /// command, and prints its pid.
+    fn setsid_child() -> &'static str {
+        "python3 -c 'import os,sys,time\nif os.fork()==0:\n os.setsid(); print(os.getpid(), flush=True); time.sleep(300)\nelse:\n time.sleep(300)' &"
+    }
+
+    #[test]
+    fn limit_kills_a_command_in_a_session_of_its_own() {
+        let dir = scratch_dir("pt-limit-setsid");
+        let script = format!(
+            "echo '{}'; {} sleep 1; echo STOP; wait",
+            thread_line(),
+            setsid_child()
+        );
+        let (id, rx) = start(&dir, &script, None, "STOP", quick_turn);
+        let chunks = until(&rx, "gitwand/turn-exit");
+        let pid: libc::pid_t = chunks
+            .iter()
+            .find_map(|c| c.trim().parse().ok())
+            .expect("the child's pid");
+        assert!(wait_gone(pid), "the setsid child survived");
+        stop(id);
+    }
+
+    #[test]
+    fn stop_kills_a_command_in_a_session_of_its_own() {
+        let dir = scratch_dir("pt-stop-setsid");
+        let script = format!("echo '{}'; {} wait", thread_line(), setsid_child());
+        let (id, rx) = start(&dir, &script, None, "", quick_turn);
+        let pid: libc::pid_t = loop {
+            match rx.recv_timeout(Duration::from_secs(10)).expect("event") {
+                TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
+                    if let Some(p) = data.lines().find_map(|l| l.trim().parse().ok()) {
+                        break p;
+                    }
+                }
+                e => panic!("{e:?}"),
+            }
+        };
+        stop(id);
+        assert!(wait_gone(pid), "the setsid child survived the stop");
     }
 
     #[test]
