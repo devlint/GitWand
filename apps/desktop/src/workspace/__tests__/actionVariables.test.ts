@@ -3,6 +3,7 @@ import type { PrReviewComment } from "../../utils/backend-pr";
 import type { TaskChangedFile } from "../../utils/backend-task-changes";
 import { ciCheckLines, ciFailureText } from "../agentWorkText";
 import { formatReviewForAgent } from "../agentReviewText";
+import { BUILTIN_ACTIONS } from "../actionCatalog";
 import {
   ACTION_VARIABLES,
   DIFF_FILES_MAX,
@@ -219,6 +220,21 @@ describe("failingChecksSection", () => {
     expect(len(out)).toBeLessThanOrEqual(FAILING_CHECKS_MAX);
     expect(out).toMatch(/\(\d+ more failing checks not listed\)/);
     expect(out).toContain("- job0");
+  });
+  it("ends with a data-only line about the logs, no orders", () => {
+    const out = failingChecksSection({ number: 7, branch: "feat", failed, excerpts: new Map() });
+    expect(out.split("\n").at(-1)).toBe("Read the failure logs with `gh run view --log-failed`, or at the links above.");
+    expect(out).not.toContain("Do not push");
+    expect(out).not.toContain("commit");
+  });
+  it("expanded into the built-in fix-ci instruction, says each thing once", () => {
+    const fixCi = BUILTIN_ACTIONS.find((b) => b.key === "fix-ci")!;
+    const section = failingChecksSection({ number: 16, branch: "task/qa-actions", failed, excerpts: new Map([["lint", "boom"]]) });
+    const out = expandVariables(fixCi.instruction, { failingChecks: section });
+    const count = (needle: string) => out.split(needle).length - 1;
+    expect(count("CI is failing on PR #")).toBe(1);
+    expect(count("Do not push.")).toBe(1);
+    expect(out).not.toContain("CI is failing on this task's pull request.");
   });
   it("uses the singular for one left-out check", () => {
     const two = [

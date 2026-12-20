@@ -191,7 +191,8 @@ export function failingChecksSection(i: {
   excerpts: ReadonlyMap<string, string | null>;
 }): string {
   const head = `CI is failing on PR #${i.number} (${inlineMarked(i.branch)}):`;
-  const foot = "Read the failure logs (`gh run view --log-failed`, or the links above), fix the cause, and commit. Do not push.";
+  // Data only: the Action's instruction gives the orders (the agent-work text, agentWorkText.ts, keeps its own).
+  const foot = "Read the failure logs with `gh run view --log-failed`, or at the links above.";
   const blocks = i.failed.map((c) => {
     const marked: FailedCheck = { name: inlineMarked(c.name), conclusion: inlineMarked(c.conclusion), url: inlineMarked(c.url) };
     const key = c.url || c.name;
