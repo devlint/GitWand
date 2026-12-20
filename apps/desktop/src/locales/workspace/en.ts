@@ -598,6 +598,7 @@ const en = {
   "run.turns": "Turn limit",
   "run.budget": "Dollar limit",
   "run.noDollarLimit": "No dollar limit: this run uses your Claude subscription.",
+  "run.noDollarLimitVibe": "No dollar limit: this run uses your Mistral account.",
   "run.setDollarLimit": "Set a dollar limit",
   "run.checking": "Checking {0}…",
   "run.notInstalled": "{0} is not installed. Install it, then try again.",

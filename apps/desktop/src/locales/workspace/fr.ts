@@ -589,6 +589,7 @@ const dict: Record<WorkspaceKey, string> = {
   "run.turns": "Limite de tours",
   "run.budget": "Limite en dollars",
   "run.noDollarLimit": "Pas de limite en dollars : cette exécution utilise votre abonnement Claude.",
+  "run.noDollarLimitVibe": "Pas de limite en dollars : cette exécution utilise votre compte Mistral.",
   "run.setDollarLimit": "Fixer une limite en dollars",
   "run.checking": "Vérification de {0}…",
   "run.notInstalled": "{0} n'est pas installé. Installez-le, puis réessayez.",

@@ -589,6 +589,7 @@ const dict: Record<WorkspaceKey, string> = {
   "run.turns": "轮次上限",
   "run.budget": "美元上限",
   "run.noDollarLimit": "没有美元上限：此次运行使用你的 Claude 订阅。",
+  "run.noDollarLimitVibe": "没有美元上限：此次运行使用你的 Mistral 账号。",
   "run.setDollarLimit": "设置美元上限",
   "run.checking": "正在检查 {0}…",
   "run.notInstalled": "未安装 {0}。请先安装，然后重试。",

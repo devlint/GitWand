@@ -119,6 +119,9 @@ const NOT_SUPPORTED_KEY: Record<RunAgentId, WorkspaceKey> = {
 /** Why the form has no dollar limit (null: it has one). */
 const NO_DOLLAR_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: null, codex: "run.codexNoDollar", vibe: null, opencode: "run.opencodeNoDollar" };
 const noDollarKey = computed(() => NO_DOLLAR_KEY[form.agent]);
+/** What a subscription login pays with, by agent (null: an agent with no dollar limit, which never shows the row). */
+const SUBSCRIPTION_KEY: Record<RunAgentId, WorkspaceKey | null> = { claude: "run.noDollarLimit", codex: null, vibe: "run.noDollarLimitVibe", opencode: null };
+const subscriptionKey = computed(() => SUBSCRIPTION_KEY[form.agent]);
 /** The login line by agent and login (null: none shown; Claude Code's login shows through the dollar limit). */
 const LOGIN_LINE_KEY: Record<RunAgentId, Record<LoginKind, WorkspaceKey> | null> = {
   claude: null,
@@ -232,7 +235,7 @@ function onKey(e: KeyboardEvent) {
           <p v-if="caps.limitWord === 'steps'" class="ws-run__note">{{ tw("run.stepsHint") }}</p>
         </div>
         <div v-if="subscription" class="ws-run__field ws-run__field--wide">
-          <p class="ws-run__note">{{ tw("run.noDollarLimit") }}</p>
+          <p v-if="subscriptionKey" class="ws-run__note">{{ tw(subscriptionKey) }}</p>
           <label class="ws-run__check">
             <input v-model="form.useBudget" type="checkbox" />
             <span>{{ tw("run.setDollarLimit") }}</span>

@@ -234,6 +234,15 @@ describe("RunLaunchForm", () => {
     expect(started[0]).toMatchObject({ agent: "vibe", maxBudgetUsd: null });
   });
 
+  it("Vibe on its account says the Mistral account, not the Claude subscription", async () => {
+    info = { installed: true, supported: true, login: "subscription", platformRefused: false };
+    await mount();
+    await pick("vibe");
+    expect(dlg().textContent).toContain(tw("run.noDollarLimitVibe"));
+    expect(dlg().textContent).toContain("Mistral account");
+    expect(dlg().textContent).not.toContain(tw("run.noDollarLimit"));
+  });
+
   it("Vibe with an API key shows the key line and the dollar field", async () => {
     info = { installed: true, supported: true, login: "apiKey", platformRefused: false };
     await mount();
