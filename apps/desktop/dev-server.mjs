@@ -18,6 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
+import { devListRunActions } from "./dev-actions.mjs";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
@@ -13244,6 +13245,23 @@ async function handleRequest(req, res) {
       const floor = await devClaudeFloor();
       const login = floor.installed ? await devClaudeLogin() : "unknown";
       return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
+    }
+    // GET /api/run-actions-list?taskPath=<path> → { repoRoot, files, truncated }: the task's .gitwand/actions/*.md (mirror of run_actions_list).
+    if (url.pathname === "/api/run-actions-list" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
+      try {
+        let cwd;
+        try {
+          cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
+        } catch (e) {
+          throw new Error(`invalid task path: ${e.message}`);
+        }
+        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+        if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
+        return jsonResponse(req, res, devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
     }
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.

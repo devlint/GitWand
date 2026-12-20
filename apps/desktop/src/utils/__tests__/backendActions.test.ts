@@ -1,0 +1,54 @@
+/** v4 Actions: the argument name Tauri receives and the dev-server request. */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const devFetch = vi.fn();
+const tauriInvoke = vi.fn();
+let tauri = false;
+
+vi.mock("../backend-core", () => ({
+  isTauri: () => tauri,
+  devFetch: (...args: unknown[]) => devFetch(...args),
+  tauriInvoke: (...args: unknown[]) => tauriInvoke(...args),
+  DEV_SERVER: "http://localhost:3001",
+}));
+
+const okRes = (json: unknown) => ({ ok: true, status: 200, json: async () => json });
+const errRes = (status: number, json: unknown) => ({ ok: false, status, json: async () => json });
+const listing = { repoRoot: "/r", files: [], truncated: false };
+
+describe("runActionsList", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    devFetch.mockReset();
+    tauriInvoke.mockReset();
+    tauri = false;
+  });
+
+  it("dev: GETs /api/run-actions-list with the task path encoded", async () => {
+    devFetch.mockResolvedValue(okRes(listing));
+    const { runActionsList } = await import("../backend-actions");
+    await expect(runActionsList("/a b/wt&x")).resolves.toEqual(listing);
+    expect(devFetch).toHaveBeenCalledWith("http://localhost:3001/api/run-actions-list?taskPath=%2Fa+b%2Fwt%26x");
+  });
+
+  it("dev: a 400 {error} becomes a thrown Error with that sentence", async () => {
+    devFetch.mockResolvedValue(errRes(400, { error: "The .gitwand/actions folder is a link: GitWand does not follow it." }));
+    const { runActionsList } = await import("../backend-actions");
+    await expect(runActionsList("/wt")).rejects.toThrow("The .gitwand/actions folder is a link: GitWand does not follow it.");
+  });
+
+  it("dev: an error without a body falls back to the status", async () => {
+    devFetch.mockResolvedValue(errRes(500, null));
+    const { runActionsList } = await import("../backend-actions");
+    await expect(runActionsList("/wt")).rejects.toThrow("run actions list failed: 500");
+  });
+
+  it("tauri: invokes run_actions_list with taskPath", async () => {
+    tauri = true;
+    tauriInvoke.mockResolvedValue(listing);
+    const { runActionsList } = await import("../backend-actions");
+    await expect(runActionsList("/wt")).resolves.toEqual(listing);
+    expect(tauriInvoke).toHaveBeenCalledWith("run_actions_list", { taskPath: "/wt" });
+    expect(devFetch).not.toHaveBeenCalled();
+  });
+});

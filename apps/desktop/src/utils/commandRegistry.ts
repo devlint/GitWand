@@ -342,6 +342,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
       "Sends an analytics event; dev:web sends no telemetry, so the wrapper returns before any call and there is nothing for a route to stand in for.",
   },
   run_agent_info: { route: "/api/run-agent-info" },
+  run_actions_list: { route: "/api/run-actions-list" },
   run_send: { route: "/api/run-send" },
   run_start: { route: "/api/run-start" },
   run_stop: { route: "/api/run-stop" },

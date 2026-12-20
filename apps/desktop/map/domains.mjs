@@ -569,6 +569,7 @@ export const DOMAINS = {
       // Agent status (v4): Claude hooks wrappers and the hook event stream.
       "utils/backend-agent.ts",
       "utils/backend-runs.ts",
+      "utils/backend-actions.ts",
       "utils/backend-integration.ts",
       "utils/backend-task-changes.ts",
       "utils/backend-tasks.ts",
@@ -604,7 +605,7 @@ export const DOMAINS = {
     ],
     tests: {
       unit: "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring; background runs: backendRuns, and the Rust agent_runs, opencode_run, opencode_http and per-turn terminal tests (cargo test --lib agent_runs, opencode, terminal).",
-      parity: "worktree-guard, worktree-merge-back-check, worktree-resolve-base, runs (claude, codex, vibe and opencode arguments and environment, user message line, auth kind, the Codex step watcher, the run routes against a fake claude, a fake codex, a fake vibe and a fake opencode server); the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
+      parity: "worktree-guard, worktree-merge-back-check, worktree-resolve-base, run-actions (the listing of .gitwand/actions), runs (claude, codex, vibe and opencode arguments and environment, user message line, auth kind, the Codex step watcher, the run routes against a fake claude, a fake codex, a fake vibe and a fake opencode server); the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
       devWeb: "Creation, hook trust, merge-back, removal with teardown and restore as worktree on real repositories (QA 2026-11-07).",
       devWebCannot: "scratch_worktree_discard and scratch_worktree_merge_back have no route; process teardown is the dev-server's, not the Job Object / process-group code of Rust.",
       packagedOnly: "Windows: hook commands through cmd /D /C, %VAR% expansion, Job Object teardown (Real-machine checklist).",
