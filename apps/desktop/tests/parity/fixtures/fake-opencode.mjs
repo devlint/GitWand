@@ -15,6 +15,7 @@
  *      POST  /api/session/<id>/prompt                204, then plays a turn
  *      POST  /api/session/<id>/interrupt             204, ends a waiting turn
  *      POST  /api/session/<id>/permission/<pid>/reply 204, wakes a waiting turn
+ *      GET   /api/session/active                     the session while a turn plays
  *    A turn is `script.turns[n]` (the last one is reused): events, each sent
  *    as one `data:` frame with `$SID` replaced by the prompted session's id,
  *    ended by an interrupt (`session.execution.interrupted`), and
@@ -33,7 +34,11 @@
  *    ends the event streams and refuses new ones, then answers),
  *    `createDelayMs` and `createStatus` (with `{"message": "boom"}`), `onCreate`
  *    (events sent before the create call answers), `promptStatus` (with
- *    `{"message": "refused"}`).
+ *    `{"message": "refused"}`), `activeStatus` (the status route answers it, `{}`),
+ *    `ignoreInterrupt` (an interrupt is answered and changes nothing),
+ *    `interruptStatus` (an interrupt answers it and changes nothing),
+ *    `interruptDelayMs` (an interrupt is answered that much later),
+ *    `promptUntilInterrupt` (a prompt is answered only once an interrupt came).
  *    Every request is logged to `$FAKE_OC_LOG` (one JSON line:
  *    method, path, body, whether the auth was right); the first line names
  *    the process (pid, argv, `OPENCODE_DISABLE_PROJECT_CONFIG`, whether a
@@ -101,6 +106,8 @@ let wake = null; // the waiting turn's resume function
 let interrupted = false; // the playing turn was interrupted
 let earlyReplies = 0; // replies that came before the turn waited for one
 let current = SID; // the session of the last prompt
+let playing = false; // a turn is being played
+let interruptSeen = false; // an interrupt request came in
 
 const send = (event) => {
   const frame = `data: ${JSON.stringify(event).replaceAll('"$SID"', JSON.stringify(current))}\n\n`;
@@ -108,6 +115,15 @@ const send = (event) => {
 };
 
 async function play(turn) {
+  playing = true;
+  try {
+    await playSteps(turn);
+  } finally {
+    playing = false;
+  }
+}
+
+async function playSteps(turn) {
   interrupted = false;
   earlyReplies = 0;
   for (const step of turn) {
@@ -192,14 +208,26 @@ const server = createServer((req, res) => {
       setTimeout(answer, script.createDelayMs ?? (script.onCreate ? 50 : 0));
       return;
     }
+    if (req.method === "GET" && path === "/api/session/active") {
+      if (script.activeStatus) return json(script.activeStatus, {});
+      return json(200, { data: playing ? { [current]: { status: "busy" } } : {} });
+    }
     let m = /^\/api\/session\/([A-Za-z0-9_]+)$/.exec(path);
     if (m && req.method === "GET" && script.getStatus) return json(script.getStatus, {});
     if (m && req.method === "GET") return known.has(m[1]) ? json(200, { data: { id: m[1] } }) : json(404, { message: "not found" });
     if (m && req.method === "PATCH") return known.has(m[1]) ? json(script.patch || 204) : json(404, { message: "not found" });
     m = /^\/api\/session\/([A-Za-z0-9_]+)\/(prompt|interrupt)$/.exec(path);
     if (m && req.method === "POST") {
+      if (m[2] === "interrupt") interruptSeen = true;
+      if (m[2] === "prompt" && script.promptUntilInterrupt) {
+        const answer = () => (interruptSeen ? json(script.promptStatus || 500, { message: "late" }) : setTimeout(answer, 5));
+        return answer();
+      }
       if (m[2] === "prompt" && script.promptStatus) return json(script.promptStatus, { message: "refused" });
+      if (m[2] === "interrupt" && script.interruptStatus) return json(script.interruptStatus, { message: "no" });
+      if (m[2] === "interrupt" && script.interruptDelayMs) return void setTimeout(() => json(204), script.interruptDelayMs);
       json(204);
+      if (m[2] === "interrupt" && script.ignoreInterrupt) return;
       if (m[2] === "prompt") {
         current = m[1];
         const turn = turns[Math.min(prompts, turns.length - 1)];

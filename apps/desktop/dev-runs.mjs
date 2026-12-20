@@ -671,6 +671,8 @@ export const SESSION_GONE = "OpenCode no longer has this session.";
 export const EVENTS_LOST = "OpenCode's event stream ended before the run could start.";
 export const DRIVER_FAILED = "GitWand's OpenCode driver failed unexpectedly.";
 export const RULES_NOT_SET = "OpenCode did not accept this run's permission level for the session, so the session was not continued.";
+export const LIMIT_NOT_STOPPED = "OpenCode did not stop the turn at the step limit, so GitWand ended the run.";
+export const STATUS_LOST = "GitWand lost track of OpenCode's turn when its event stream reconnected, so the run was ended.";
 export const FOREIGN_SESSION = "GitWand refused this request: it came from another OpenCode session (a subagent), and a background run only answers its own session.";
 
 const rustTrim = (s) => s.replace(RUST_TRIM, "");
@@ -768,6 +770,16 @@ const KEPT = new Set([
   "session.usage.updated",
   "session.retry.scheduled",
 ]);
+
+/** `session.usage.updated`, the one event a dropped turn still delivers. */
+function isUsage(data) {
+  try {
+    const v = devParseJson(data);
+    return isPlain(v) && v.type === "session.usage.updated";
+  } catch {
+    return false;
+  }
+}
 
 /** `session.execution.succeeded|failed|interrupted`: the turn is over. */
 export function isExecutionEnd(type) {
@@ -1114,6 +1126,8 @@ export function loopbackSse(client, path, { onOpen, onData }) {
 // ── The driver ──────────────────────────────────────────────────────────────
 
 const STOP_INTERRUPT_TIMEOUT_MS = 1000;
+/** As Rust's `LIMIT_END_WAIT`: how long a turn stopped at its limit has to end once its interrupt was accepted. */
+const LIMIT_END_WAIT_MS = 5000;
 const RECONNECT_DELAY_MS = 500;
 const EARLY_EVENTS_CAP = 256;
 const UNMATCHED_CAP = 256;
@@ -1132,7 +1146,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * (tests only) runs before each event is handled, so a test can make the
  * driver fail.
  */
-export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, resume = null, hub = null, listenTimeoutMs = 20_000, requestTimeoutMs = 5_000, sseIdleMs = 120_000, followUpWaitMs = 3_000, testHooks = null }) {
+export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, resume = null, hub = null, listenTimeoutMs = 20_000, requestTimeoutMs = 5_000, sseIdleMs = 120_000, followUpWaitMs = 3_000, limitEndWaitMs = LIMIT_END_WAIT_MS, testHooks = null }) {
   const password = newPassword();
   const child = spawn(program, opencodeServeArgs(), { cwd, env: applyOpencodeEnv(env, password), detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const dataCbs = [];
@@ -1146,6 +1160,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
   let eventsEnded = false;
   let busy = true;
   let dropping = false;
+  let turn = 0; // prompts sent: tells a turn's limit watch from the next turn's
   let limit = new StepLimit(maxTurns);
   let session = null;
   let client = null;
@@ -1229,10 +1244,12 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
     return loopbackRequest(c, "POST", `/api/session/${session}/interrupt`).catch(() => {});
   };
 
+  /** One turn; after a Stop from GitWand nothing is sent or reported. */
   async function sendPrompt(text) {
     dropping = false;
+    turn++;
     limit = new StepLimit(maxTurns);
-    if (!client || !session) {
+    if (!client || !session || closed) {
       busy = false;
       return;
     }
@@ -1245,8 +1262,50 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
     } catch (e) {
       refusal = e.message;
     }
-    emit(errorLine("prompt", refusal));
+    if (!stopped) emit(errorLine("prompt", refusal));
     busy = false;
+  }
+
+  /** As `stop_at_limit`: the interrupt; refused, or no end `limitEndWaitMs` later, the run ends with one error line. */
+  async function stopAtLimit(t) {
+    const still = () => !closed && dropping && turn === t;
+    let accepted = false;
+    if (client && session) {
+      try {
+        const r = await loopbackRequest(client, "POST", `/api/session/${session}/interrupt`);
+        accepted = r.status >= 200 && r.status <= 299;
+      } catch {
+        /* not accepted */
+      }
+    }
+    if (accepted) {
+      const deadline = Date.now() + limitEndWaitMs;
+      while (still() && Date.now() < deadline) await sleep(20);
+    }
+    if (still()) fail("limit", LIMIT_NOT_STOPPED);
+  }
+
+  /** As `resync`: after a reconnect, OpenCode's running sessions say whether the turn is still on; unreadable ends the run. */
+  async function resync() {
+    if (session === null) return;
+    let running = null;
+    try {
+      const r = await loopbackRequest(client, "GET", "/api/session/active");
+      if (r.status >= 200 && r.status <= 299) {
+        const v = devParseJson(r.text);
+        const d = isPlain(v) && hasOwn(v, "data") ? v.data : undefined;
+        if (isPlain(d)) running = hasOwn(d, session);
+      }
+    } catch {
+      /* unreadable */
+    }
+    if (running === true) return;
+    if (running === false) {
+      dropping = false;
+      busy = false;
+      return;
+    }
+    if (!closed) fail("events", STATUS_LOST);
   }
 
   /** Creates the session with the level's rules, or checks the one to continue: `{ ok }` or `{ code, text }`. */
@@ -1303,6 +1362,8 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
           if (!open) {
             open = true;
             opened(true);
+          } else {
+            void resync().catch(driverFailed);
           }
         },
         onData: (data) => {
@@ -1339,6 +1400,9 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
           if (e.end) {
             dropping = false;
             busy = false;
+          } else if (isUsage(data)) {
+            // the turn's cost still reaches the end block
+            emit(e.line);
           }
           return;
         }
@@ -1351,7 +1415,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
         if (marker !== null) {
           dropping = true;
           emit(marker + "\n");
-          void interrupt(client);
+          void stopAtLimit(turn).catch(driverFailed);
         }
         return;
       }

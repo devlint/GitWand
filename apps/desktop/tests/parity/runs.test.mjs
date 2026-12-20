@@ -18,6 +18,8 @@ import {
   DRIVER_FAILED,
   EVENTS_LOST,
   FOREIGN_SESSION,
+  LIMIT_NOT_STOPPED,
+  STATUS_LOST,
   OPENCODE_PLUGIN_REFUSAL,
   RULES_NOT_SET,
   SESSION_GONE,
@@ -1035,7 +1037,7 @@ describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
 
   it("the sentences are Rust's, verbatim", () => {
     const rust = readFileSync(join(here, "..", "..", "src-tauri", "src", "commands", "opencode_run.rs"), "utf8");
-    for (const s of [OPENCODE_PLUGIN_REFUSAL, BAD_REQUEST_ID, SESSION_GONE, EVENTS_LOST, DRIVER_FAILED, RULES_NOT_SET, FOREIGN_SESSION]) {
+    for (const s of [OPENCODE_PLUGIN_REFUSAL, BAD_REQUEST_ID, SESSION_GONE, EVENTS_LOST, DRIVER_FAILED, RULES_NOT_SET, FOREIGN_SESSION, LIMIT_NOT_STOPPED, STATUS_LOST]) {
       expect(rust).toContain(JSON.stringify(s));
     }
   });
@@ -1628,6 +1630,71 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
     expect(thrown).toBe(1);
     expect(errors(r)).toEqual([{ type: "gitwand/error", code: "serverStart", text: DRIVER_FAILED }]);
     expect(r.exits).toEqual([{ exitCode: null }]);
+  });
+
+  it.each([
+    ["ignored", { ignoreInterrupt: true }],
+    ["refused", { interruptStatus: 500 }],
+  ])("a turn past its limit whose interrupt is %s ends the run: one error line, one exit", async (_, script) => {
+    const r = run({ ...script, turns: [[evt("session.execution.started"), evt("session.step.started"), evt("session.step.started"), { delayMs: 4000 }, evt("session.execution.succeeded")]] }, { maxTurns: 1, limitEndWaitMs: 500 });
+    await until(() => r.exits.length, "exit", 3000);
+    await new Promise((x) => setTimeout(x, 100));
+    expect(r.requests().some((q) => q.path === `/api/session/${SID}/interrupt`)).toBe(true);
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "limit", text: LIMIT_NOT_STOPPED }]);
+    expect(r.exits).toHaveLength(1);
+    await expect(r.p.send("more")).rejects.toThrow("The run has ended.");
+  });
+
+  it("after the limit marker, the turn's usage still passes; its other events do not", async () => {
+    const r = run({ turns: [[evt("session.execution.started"), evt("session.step.started"), { batch: [evt("session.step.started"), evt("session.text.ended", { text: "dropped" }), evt("session.usage.updated", { cost: 0.5, tokens: { input: 7 } })] }, { delayMs: 200 }, evt("session.text.ended", { text: "never" })]] }, { maxTurns: 1 });
+    await until(() => r.requests().some((q) => q.path.endsWith("/interrupt")), "the interrupt");
+    await until(() => r.lines().some((l) => l.type === "session.usage.updated"), "the usage");
+    await new Promise((x) => setTimeout(x, 300));
+    expect(r.lines().some((l) => l.data?.text === "dropped" || l.data?.text === "never")).toBe(false);
+    expect(errors(r)).toEqual([]);
+    // the interrupted end cleared the turn
+    await r.p.send("next");
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  });
+
+  it("after a reconnect the session status decides: idle frees the turn, busy keeps it, unreadable ends the run", async () => {
+    // idle: the end went with the old stream
+    let r = run({ turns: [[evt("session.execution.started"), { closeStreams: true }, evt("session.execution.succeeded")]] }, { followUpWaitMs: 300 });
+    await until(() => r.requests().some((q) => q.path === "/api/session/active"), "the status");
+    await until(async () => {
+      try {
+        await r.p.send("again");
+        return true;
+      } catch {
+        return false;
+      }
+    }, "the follow-up", 3000);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+    // busy: still working
+    r = run({ turns: [[evt("session.execution.started"), { closeStreams: true }, { delayMs: 3000 }, evt("session.execution.succeeded")]] }, { followUpWaitMs: 300 });
+    await until(() => r.requests().some((q) => q.path === "/api/session/active"), "the status");
+    await new Promise((x) => setTimeout(x, 100));
+    await expect(r.p.send("again")).rejects.toThrow("The run is still working on its turn.");
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+    // unreadable: the run ends rather than wait forever
+    r = run({ activeStatus: 500, turns: [[evt("session.execution.started"), { closeStreams: true }, { delayMs: 3000 }]] });
+    await until(() => r.exits.length, "exit");
+    await new Promise((x) => setTimeout(x, 100));
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "events", text: STATUS_LOST }]);
+    expect(r.exits).toHaveLength(1);
+  }, 20_000);
+
+  it("stop while the prompt is being sent: no error line, one exit", async () => {
+    const r = run({ promptUntilInterrupt: true, promptStatus: 500, interruptDelayMs: 600 });
+    await until(() => r.requests().some((q) => q.path.endsWith("/prompt")), "the prompt");
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+    await new Promise((x) => setTimeout(x, 200));
+    expect(errors(r)).toEqual([]);
+    expect(r.exits).toHaveLength(1);
   });
 
   it("a permission of another session (a subagent's) is rejected at once: no card, a denied line", async () => {
