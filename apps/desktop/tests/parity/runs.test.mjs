@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import {
   BAD_REQUEST_ID,
   DRIVER_FAILED,
   EVENTS_LOST,
+  FOREIGN_SESSION,
   OPENCODE_PLUGIN_REFUSAL,
   RULES_NOT_SET,
   SESSION_GONE,
@@ -921,6 +922,13 @@ describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
     ev("permission.asked", { id: "bad id", action: "edit" }),
     ev("permission.asked", { action: "edit" }),
     ev("permission.asked", { id: "per_4", action: 5 }),
+    ev("permission.asked", { id: "per_5", action: "edit", source: { type: "tool", messageID: "msg_1", id: "call_2" } }),
+    ev("permission.asked", { id: "per_7", action: "edit", source: { type: "tool", messageID: 3, id: "call_3" } }),
+    JSON.stringify({ type: "permission.asked", data: { sessionID: "ses_Child", id: "per_6", action: "edit", resources: ["a"], source: { type: "tool", messageID: "m", id: "c" } } }),
+    JSON.stringify({ type: "permission.asked", data: { sessionID: "ses_Child", action: "edit" } }),
+    JSON.stringify({ type: "permission.asked", data: { sessionID: 7, id: "per_8", action: "edit" } }),
+    JSON.stringify({ type: "permission.asked", data: { id: "per_9", action: "edit" } }),
+    JSON.stringify({ type: "permission.replied", data: { sessionID: "ses_Child", requestID: "per_6" } }),
     JSON.stringify({ type: "session.text.ended", data: { sessionID: "ses_Other", text: "x" } }),
     JSON.stringify({ type: "session.text.ended", data: { text: "no session" } }),
     JSON.stringify({ type: "session.text.ended", sessionID: S }),
@@ -1012,7 +1020,8 @@ describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
   it("the run's environment: project config off, the password set, the other keys removed", () => {
     expect(probe({ action: "opencode-env" })).toEqual(envParity());
     const env = applyOpencodeEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "k", CLAUDE_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "k", OPENCODE_SERVER_PASSWORD: "x", OPENCODE_CONFIG_CONTENT: "{}" }, "pw");
-    expect(env).toEqual({ PATH: "/bin", OPENCODE_CONFIG_CONTENT: "{}", OPENCODE_PASSWORD: "pw", OPENCODE_DISABLE_PROJECT_CONFIG: "1" });
+    // R-F1: the Anthropic keys are an ordinary provider credential for OpenCode: kept.
+    expect(env).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "k", CLAUDE_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "k", OPENCODE_CONFIG_CONTENT: "{}", OPENCODE_PASSWORD: "pw", OPENCODE_DISABLE_PROJECT_CONFIG: "1" });
     expect(opencodeRunEnv().map(([n]) => n)).toContain("OPENCODE_DISABLE_PROJECT_CONFIG");
   });
 
@@ -1026,7 +1035,7 @@ describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
 
   it("the sentences are Rust's, verbatim", () => {
     const rust = readFileSync(join(here, "..", "..", "src-tauri", "src", "commands", "opencode_run.rs"), "utf8");
-    for (const s of [OPENCODE_PLUGIN_REFUSAL, BAD_REQUEST_ID, SESSION_GONE, EVENTS_LOST, DRIVER_FAILED, RULES_NOT_SET]) {
+    for (const s of [OPENCODE_PLUGIN_REFUSAL, BAD_REQUEST_ID, SESSION_GONE, EVENTS_LOST, DRIVER_FAILED, RULES_NOT_SET, FOREIGN_SESSION]) {
       expect(rust).toContain(JSON.stringify(s));
     }
   });
@@ -1067,6 +1076,13 @@ describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
       expect(opencodePluginRefusal(d)).toBe(OPENCODE_PLUGIN_REFUSAL);
       rmSync(join(d, ".opencode", "plugin"));
       symlinkSync(join(d, "nowhere"), join(d, ".opencode", "plugins"));
+      expect(opencodePluginRefusal(d)).toBe(OPENCODE_PLUGIN_REFUSAL);
+      unlinkSync(join(d, ".opencode", "plugins"));
+      expect(opencodePluginRefusal(d)).toBeNull();
+      writeFileSync(join(d, ".opencode", "tool"), "");
+      expect(opencodePluginRefusal(d)).toBe(OPENCODE_PLUGIN_REFUSAL);
+      rmSync(join(d, ".opencode", "tool"));
+      mkdirSync(join(d, ".opencode", "tools"));
       expect(opencodePluginRefusal(d)).toBe(OPENCODE_PLUGIN_REFUSAL);
     } finally {
       rmSync(d, { recursive: true, force: true });
@@ -1212,13 +1228,15 @@ describe.skipIf(!posix)("runs: dev-server OpenCode routes", () => {
     expect(own.status).toBe(400);
     expect((await own.json()).error).toContain("own worktree");
     expect((await start(task, { resume: "--settings" })).status).toBe(400);
-    mkdirSync(join(task, ".opencode", "plugins"), { recursive: true });
-    try {
-      const plugins = await start(task);
-      expect(plugins.status).toBe(400);
-      expect((await plugins.json()).error).toBe(OPENCODE_PLUGIN_REFUSAL);
-    } finally {
-      rmSync(join(task, ".opencode"), { recursive: true, force: true });
+    for (const dir of ["plugins", "tool"]) {
+      mkdirSync(join(task, ".opencode", dir), { recursive: true });
+      try {
+        const plugins = await start(task);
+        expect(plugins.status).toBe(400);
+        expect((await plugins.json()).error).toBe(OPENCODE_PLUGIN_REFUSAL);
+      } finally {
+        rmSync(join(task, ".opencode"), { recursive: true, force: true });
+      }
     }
   });
 
@@ -1245,7 +1263,7 @@ describe.skipIf(!posix)("runs: dev-server OpenCode routes", () => {
 
     // The server: started with the project config off and the run's own password, nothing else.
     const startLine = ocLog().find((e) => e.start);
-    expect(startLine).toMatchObject({ argv: ["serve", "--hostname", "127.0.0.1", "--port", "0"], disableProjectConfig: "1", hasPassword: true, serverPassword: false, anthropicKey: false });
+    expect(startLine).toMatchObject({ argv: ["serve", "--hostname", "127.0.0.1", "--port", "0"], disableProjectConfig: "1", hasPassword: true, serverPassword: false, anthropicKey: true });
     const reqs = requests();
     expect(reqs.every((r) => r.auth)).toBe(true);
     const subscribe = reqs.findIndex((r) => r.path === "/api/event");
@@ -1610,6 +1628,23 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
     expect(thrown).toBe(1);
     expect(errors(r)).toEqual([{ type: "gitwand/error", code: "serverStart", text: DRIVER_FAILED }]);
     expect(r.exits).toEqual([{ exitCode: null }]);
+  });
+
+  it("a permission of another session (a subagent's) is rejected at once: no card, a denied line", async () => {
+    const hub = createDevPermissionHub(() => {});
+    hub.attach();
+    const child = { type: "permission.asked", data: { sessionID: "ses_Child0001", id: "per_Kid1", action: "edit", resources: ["b.txt"], source: { type: "tool", messageID: "msg_k", id: "call_k" } } };
+    const odd = { type: "permission.asked", data: { sessionID: "ses_../x", id: "per_Kid2", action: "edit" } };
+    const r = run({ turns: [[evt("session.execution.started"), child, odd, { delayMs: 300 }, evt("session.execution.succeeded")]] }, { hub });
+    await until(() => r.lines().some((l) => l.type === "session.execution.succeeded"), "the turn end");
+    await until(() => r.lines().filter((l) => l.type === "gitwand/denied").length === 2, "the denials");
+    expect(r.requests().find((q) => q.path === "/api/session/ses_Child0001/permission/per_Kid1/reply").body).toEqual({ decision: "reject", message: FOREIGN_SESSION });
+    expect(r.requests().some((q) => q.path.includes("ses_.."))).toBe(false);
+    expect(r.lines()).toContainEqual({ type: "gitwand/denied", toolId: "msg_k:call_k", tool: "edit", reason: FOREIGN_SESSION });
+    expect(r.lines()).toContainEqual({ type: "gitwand/denied", toolId: null, tool: "edit", reason: BAD_REQUEST_ID });
+    expect(hub.pending()).toEqual([]);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
   });
 
   it("a permission.replied before its permission.asked: no card, no reply", async () => {

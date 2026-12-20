@@ -13280,7 +13280,7 @@ async function handleRequest(req, res) {
           if (!floor.installed) throw new Error(OPENCODE_INSTALL_SENTENCE);
           if (floor.checked === false) throw new Error("GitWand could not check this OpenCode (`opencode --version` failed).");
           if (!floor.supported) throw new Error("Update OpenCode to run it in the background (`opencode upgrade`).");
-          // A repository's plugins run code even with the project config off.
+          // A repository's plugins and custom tools run code even with the project config off.
           const why = opencodePluginRefusal(cwd);
           if (why) throw new Error(why);
           opencodeBin = floor.bin;
@@ -13298,14 +13298,15 @@ async function handleRequest(req, res) {
       let vibeRunDir = null;
       try {
         if (agent === "opencode") {
-          // The dev OpenCode terminal's environment without the Claude keys
-          // (`claudeSpawnEnv`); `spawnServeRun` removes OPENCODE_SERVER_PASSWORD,
-          // sets the run's OPENCODE_PASSWORD and turns the project config off.
+          // This server's environment without an outer GitWand's hook
+          // variables; the Anthropic keys stay (a provider credential for
+          // OpenCode). `spawnServeRun` removes OPENCODE_SERVER_PASSWORD, sets
+          // the run's OPENCODE_PASSWORD and turns the project config off.
           proc = spawnServeRun({
             id,
             program: opencodeBin,
             cwd,
-            env: { ...claudeSpawnEnv },
+            env: withoutHookEnv(process.env),
             prompt,
             level,
             maxTurns: limits.maxTurns,

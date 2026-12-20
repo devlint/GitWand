@@ -25,7 +25,6 @@ use super::opencode_http::Loopback;
 use super::terminal::{
     self, truncated_marker, EventSink, LineWatch, PipeSpec, WatchAction, RUN_LINE_CAP,
 };
-use crate::types::CLAUDE_AUTH_OVERRIDE_ENV;
 
 /// Flags `opencode serve --help` must list for a run to start.
 pub(crate) const OPENCODE_SERVE_FLAGS: [&str; 2] = ["--hostname", "--port"];
@@ -65,7 +64,11 @@ pub(crate) fn parse_listening(line: &str) -> Option<u16> {
 }
 
 /// Decision O3: the level as a session ruleset. Never an `allow` for a command,
-/// the outside of the worktree or the web.
+/// the outside of the worktree or the web. Subagents are denied at both
+/// levels: a child session does not inherit these rules, and its requests
+/// would not reach GitWand's card (`subagent` is OpenCode 2.x's action for its
+/// subagent tool, read from the 2.4.4 binary: its own built-in agents deny it
+/// the same way).
 pub(crate) fn opencode_rules(level: RunLevel) -> Value {
     let edit = match level {
         RunLevel::Write => "allow",
@@ -79,6 +82,7 @@ pub(crate) fn opencode_rules(level: RunLevel) -> Value {
         rule("shell", "ask"),
         rule("bash", "ask"),
         rule("webfetch", "ask"),
+        rule("subagent", "deny"),
     ])
 }
 
@@ -116,6 +120,12 @@ pub(crate) enum OcEvent {
         end: bool,
     },
     Ask(PermissionAsk),
+    /// A permission request of another session of the run's private server
+    /// (a subagent's): rejected at once, never shown as a card.
+    ForeignAsk {
+        session: String,
+        ask: PermissionAsk,
+    },
     Replied {
         request_id: String,
     },
@@ -149,9 +159,48 @@ pub(crate) fn is_execution_end(typ: &str) -> bool {
     )
 }
 
+/// The tool call a request comes from, as the run view names its steps:
+/// `<messageID>:<id>` (a call id is only unique within its message), or the
+/// `id` alone when the message is not named.
+fn source_tool_id(body: &Value) -> Option<String> {
+    let source = body
+        .get("source")
+        .filter(|s| s.get("type").and_then(Value::as_str) == Some("tool"))?;
+    let id = source.get("id").and_then(Value::as_str)?;
+    Some(match source.get("messageID").and_then(Value::as_str) {
+        Some(message) => format!("{message}:{id}"),
+        None => id.to_string(),
+    })
+}
+
+/// The `data` of a `permission.asked`, or `None` without an id or action.
+fn parse_ask(body: &Value) -> Option<PermissionAsk> {
+    let id = body.get("id").and_then(Value::as_str)?;
+    let action = body.get("action").and_then(Value::as_str)?;
+    let resources = body
+        .get("resources")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(PermissionAsk {
+        id: id.to_string(),
+        action: action.to_string(),
+        resources,
+        metadata: body.get("metadata").cloned().unwrap_or_else(|| json!({})),
+        tool_id: source_tool_id(body),
+    })
+}
+
 /// Events of other sessions (subagents included), unknown types, deltas and
 /// anything not JSON are dropped. An event without the run's `sessionID` is
-/// dropped too (fail closed).
+/// dropped too (fail closed). The one exception is a permission request of
+/// another session: the server is private to the run, so it is answered (a
+/// `reject`), never left waiting.
 pub(crate) fn classify_event(data: &str, session: &str) -> OcEvent {
     let Ok(v) = serde_json::from_str::<Value>(data) else {
         return OcEvent::Drop;
@@ -160,41 +209,21 @@ pub(crate) fn classify_event(data: &str, session: &str) -> OcEvent {
         return OcEvent::Drop;
     };
     let body = v.get("data").unwrap_or(&Value::Null);
-    if body.get("sessionID").and_then(Value::as_str) != Some(session) {
-        return OcEvent::Drop;
+    let of = body.get("sessionID").and_then(Value::as_str);
+    if of != Some(session) {
+        return match (typ, of, parse_ask(body)) {
+            ("permission.asked", Some(other), Some(ask)) => OcEvent::ForeignAsk {
+                session: other.to_string(),
+                ask,
+            },
+            _ => OcEvent::Drop,
+        };
     }
     match typ {
-        "permission.asked" => {
-            let (Some(id), Some(action)) = (
-                body.get("id").and_then(Value::as_str),
-                body.get("action").and_then(Value::as_str),
-            ) else {
-                return OcEvent::Drop;
-            };
-            let resources = body
-                .get("resources")
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(String::from)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let tool_id = body
-                .get("source")
-                .filter(|s| s.get("type").and_then(Value::as_str) == Some("tool"))
-                .and_then(|s| s.get("id"))
-                .and_then(Value::as_str)
-                .map(String::from);
-            OcEvent::Ask(PermissionAsk {
-                id: id.to_string(),
-                action: action.to_string(),
-                resources,
-                metadata: body.get("metadata").cloned().unwrap_or_else(|| json!({})),
-                tool_id,
-            })
-        }
+        "permission.asked" => match parse_ask(body) {
+            Some(ask) => OcEvent::Ask(ask),
+            None => OcEvent::Drop,
+        },
         "permission.replied" => match body.get("requestID").and_then(Value::as_str) {
             Some(id) => OcEvent::Replied {
                 request_id: id.to_string(),
@@ -338,19 +367,18 @@ pub(crate) enum EnvOp {
 }
 
 /// What a run changes in the environment it inherits (Decision O10, as the
-/// maintainer ruled on 2026-12-20): the Claude keys and OpenCode's other
-/// password variable removed, the run's password set, and the worktree's
-/// project configuration off (a cloned repository's config is untrusted).
-/// The user's own configuration, `OPENCODE_CONFIG_CONTENT` included, is kept.
+/// maintainer ruled on 2026-12-20): OpenCode's other password variable
+/// removed, the run's password set, and the worktree's project configuration
+/// off (a cloned repository's config is untrusted). The user's own
+/// configuration, `OPENCODE_CONFIG_CONTENT` included, is kept, and so are the
+/// Anthropic keys: for OpenCode they are an ordinary provider credential (the
+/// strip that keeps a Claude run on its subscription does not apply).
 pub(crate) fn opencode_run_env() -> Vec<(&'static str, EnvOp)> {
-    let mut env: Vec<(&'static str, EnvOp)> = CLAUDE_AUTH_OVERRIDE_ENV
-        .iter()
-        .map(|k| (*k, EnvOp::Remove))
-        .collect();
-    env.push(("OPENCODE_SERVER_PASSWORD", EnvOp::Remove));
-    env.push(("OPENCODE_PASSWORD", EnvOp::Password));
-    env.push(("OPENCODE_DISABLE_PROJECT_CONFIG", EnvOp::Set("1")));
-    env
+    vec![
+        ("OPENCODE_SERVER_PASSWORD", EnvOp::Remove),
+        ("OPENCODE_PASSWORD", EnvOp::Password),
+        ("OPENCODE_DISABLE_PROJECT_CONFIG", EnvOp::Set("1")),
+    ]
 }
 
 /// Applies `opencode_run_env` after the inherited environment.
@@ -387,14 +415,16 @@ pub(crate) fn env_parity() -> Value {
     json!({ "env": env })
 }
 
-pub(crate) const OPENCODE_PLUGIN_REFUSAL: &str = "OpenCode cannot run in the background in this worktree: it has a `.opencode/plugin` or `.opencode/plugins` folder, and a repository's plugins run code on your machine.";
+pub(crate) const OPENCODE_PLUGIN_REFUSAL: &str = "OpenCode cannot run in the background in this worktree: it has a `.opencode/plugin`, `.opencode/plugins`, `.opencode/tool` or `.opencode/tools` folder, and a repository's plugins and custom tools run code on your machine.";
 
-/// A worktree that ships OpenCode plugins is refused: turning the project
-/// configuration off does not stop them (`ai.rs`, verified on 1.17.11). Any
-/// entry by those names counts, a file or a link included (fail closed).
+/// A worktree that ships OpenCode plugins or custom tools is refused:
+/// turning the project configuration off does not stop plugins (`ai.rs`,
+/// verified on 1.17.11), and a custom tool runs the repository's code without
+/// a card. Any entry by those names counts, a file or a link included (fail
+/// closed).
 pub(crate) fn opencode_plugin_refusal(cwd: &Path) -> Option<&'static str> {
     let dir = cwd.join(".opencode");
-    ["plugin", "plugins"]
+    ["plugin", "plugins", "tool", "tools"]
         .iter()
         .any(|name| std::fs::symlink_metadata(dir.join(name)).is_ok())
         .then_some(OPENCODE_PLUGIN_REFUSAL)
@@ -468,6 +498,8 @@ impl OcOptions {
     }
 }
 
+/// The answer to a permission request of another session (a subagent's).
+pub(crate) const FOREIGN_SESSION: &str = "GitWand refused this request: it came from another OpenCode session (a subagent), and a background run only answers its own session.";
 /// The notice of a permission request whose id cannot be put in a path.
 pub(crate) const BAD_REQUEST_ID: &str =
     "GitWand could not answer this permission request: OpenCode sent an id it does not accept.";
@@ -883,8 +915,38 @@ fn handle_event(run: &Arc<OcRun>, data: &str) {
             let run = Arc::clone(run);
             std::thread::spawn(move || answer_ask(&run, ask));
         }
+        OcEvent::ForeignAsk { session, ask } => {
+            let run = Arc::clone(run);
+            std::thread::spawn(move || answer_foreign(&run, &session, &ask));
+        }
         OcEvent::Replied { request_id } => replied(run, &request_id),
         OcEvent::Drop => {}
+    }
+}
+
+/// A request of another session of the run's server: `reject` at once, and
+/// the run says so. An id that cannot be put in a path gets no call (the
+/// notice says why it waits).
+fn answer_foreign(run: &OcRun, session: &str, ask: &PermissionAsk) {
+    let quiet = run.closed.load(Ordering::SeqCst) || run.dropping.load(Ordering::SeqCst);
+    let addressable =
+        is_permission_id(&ask.id) && check_agent_session_id(RunAgent::Opencode, session).is_ok();
+    if addressable {
+        if let Some(client) = run.client.get() {
+            let _ = client.request(
+                "POST",
+                &format!("/api/session/{session}/permission/{}/reply", ask.id),
+                Some(&json!({ "decision": "reject", "message": FOREIGN_SESSION })),
+            );
+        }
+    }
+    if !quiet {
+        let reason = if addressable {
+            FOREIGN_SESSION
+        } else {
+            BAD_REQUEST_ID
+        };
+        terminal::deliver_line(run.id, denied_line(ask, reason));
     }
 }
 
@@ -1096,6 +1158,15 @@ pub(crate) fn parity(action: &str, args: &Value) -> Result<Value, String> {
                     "metadata": a.metadata,
                     "toolId": a.tool_id,
                 }),
+                OcEvent::ForeignAsk { session, ask: a } => json!({
+                    "kind": "foreignAsk",
+                    "session": session,
+                    "id": a.id,
+                    "action": a.action,
+                    "resources": a.resources,
+                    "metadata": a.metadata,
+                    "toolId": a.tool_id,
+                }),
                 OcEvent::Replied { request_id } => {
                     json!({ "kind": "replied", "requestId": request_id })
                 }
@@ -1243,6 +1314,7 @@ mod tests {
                 {"action":"shell","resource":"*","effect":"ask"},
                 {"action":"bash","resource":"*","effect":"ask"},
                 {"action":"webfetch","resource":"*","effect":"ask"},
+                {"action":"subagent","resource":"*","effect":"deny"},
             ])
         );
         assert_eq!(
@@ -1253,6 +1325,7 @@ mod tests {
                 {"action":"shell","resource":"*","effect":"ask"},
                 {"action":"bash","resource":"*","effect":"ask"},
                 {"action":"webfetch","resource":"*","effect":"ask"},
+                {"action":"subagent","resource":"*","effect":"deny"},
             ])
         );
         for level in [RunLevel::Read, RunLevel::Write] {
@@ -1291,7 +1364,11 @@ mod tests {
             }
             _ => panic!("expected an ask"),
         }
-        assert!(matches!(classify_event(&data, "ses_other"), OcEvent::Drop));
+        // seen by a run of another session: answered as a foreign ask
+        assert!(matches!(
+            classify_event(&data, "ses_other"),
+            OcEvent::ForeignAsk { .. }
+        ));
     }
 
     #[test]
@@ -1302,9 +1379,49 @@ mod tests {
                    "source":{"type":"tool","messageID":"msg_1","id":"call_9"}}),
         );
         match classify_event(&data, SESSION) {
+            OcEvent::Ask(a) => assert_eq!(a.tool_id.as_deref(), Some("msg_1:call_9")),
+            _ => panic!("expected an ask"),
+        }
+    }
+
+    #[test]
+    fn ask_tool_id_is_scoped_by_its_message() {
+        let data = ev(
+            "permission.asked",
+            json!({"id":"per_2","sessionID":SESSION,"action":"shell","resources":["ls"],
+                   "source":{"type":"tool","id":"call_9"}}),
+        );
+        match classify_event(&data, SESSION) {
             OcEvent::Ask(a) => assert_eq!(a.tool_id.as_deref(), Some("call_9")),
             _ => panic!("expected an ask"),
         }
+    }
+
+    #[test]
+    fn an_ask_of_another_session_is_a_foreign_ask() {
+        let data = ev(
+            "permission.asked",
+            json!({"id":"per_3","sessionID":"ses_Child01","action":"edit","resources":["/r/a"],
+                   "source":{"type":"tool","messageID":"msg_c","id":"call_c"}}),
+        );
+        match classify_event(&data, SESSION) {
+            OcEvent::ForeignAsk { session, ask } => {
+                assert_eq!(session, "ses_Child01");
+                assert_eq!(ask.id, "per_3");
+                assert_eq!(ask.action, "edit");
+                assert_eq!(ask.tool_id.as_deref(), Some("msg_c:call_c"));
+            }
+            other => panic!("expected a foreign ask, got {other:?}"),
+        }
+        // without a session it cannot be answered: dropped
+        let none = ev("permission.asked", json!({"id":"per_4","action":"edit"}));
+        assert!(matches!(classify_event(&none, SESSION), OcEvent::Drop));
+        // other foreign events stay dropped
+        let replied = ev(
+            "permission.replied",
+            json!({"sessionID":"ses_Child01","requestID":"per_3"}),
+        );
+        assert!(matches!(classify_event(&replied, SESSION), OcEvent::Drop));
     }
 
     #[test]
@@ -2110,8 +2227,51 @@ mod driver_tests {
         let denied: Value = serde_json::from_str(lines.last().unwrap().trim_end()).unwrap();
         assert_eq!(
             denied,
-            json!({"type":"gitwand/denied","toolId":"call_1","tool":"shell","reason":"not now"})
+            json!({"type":"gitwand/denied","toolId":"msg_1:call_1","tool":"shell","reason":"not now"})
         );
+        stop(id);
+        rest_until_exit(&rx);
+    }
+
+    #[test]
+    fn opencode_permission_of_another_session_is_rejected_at_once() {
+        let r = repo("oc-foreign");
+        let (hub, events) = test_hub(true);
+        let child = "ses_ChildSession01";
+        let foreign = event(
+            "permission.asked",
+            json!({"sessionID":child,"id":"per_Child0001","action":"edit","resources":["/x/a"],
+                   "source":{"type":"tool","messageID":"msg_c","id":"call_c"}}),
+        );
+        let bad = event(
+            "permission.asked",
+            json!({"sessionID":"ses_../x","id":"per_Child0002","action":"edit"}),
+        );
+        let server = server_with(&r, vec![foreign, bad]);
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id =
+            start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(Some(hub))).unwrap();
+        let path = format!("/api/session/{child}/permission/per_Child0001/reply");
+        let q = server.wait_req("the reply", |q| q.path == path);
+        assert_eq!(
+            serde_json::from_str::<Value>(&q.body).unwrap(),
+            json!({"decision":"reject","message":FOREIGN_SESSION})
+        );
+        let mut denied = Vec::new();
+        for _ in 0..2 {
+            let lines = lines_until(&rx, "gitwand/denied");
+            denied.push(serde_json::from_str::<Value>(lines.last().unwrap().trim_end()).unwrap());
+        }
+        assert!(denied.contains(&json!({"type":"gitwand/denied","toolId":"msg_c:call_c","tool":"edit","reason":FOREIGN_SESSION})), "{denied:?}");
+        assert!(
+            denied.iter().any(|d| d["reason"] == BAD_REQUEST_ID),
+            "{denied:?}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        // no card, and never a path built from the odd session id
+        assert!(events.lock().unwrap().is_empty());
+        assert!(!server.requests().iter().any(|q| q.path.contains("ses_..")));
         stop(id);
         rest_until_exit(&rx);
     }
@@ -2835,7 +2995,7 @@ mod driver_tests {
 
     #[test]
     fn opencode_start_refuses_a_worktree_with_plugins() {
-        for dir in ["plugin", "plugins"] {
+        for dir in ["plugin", "plugins", "tool", "tools"] {
             let r = repo(&format!("oc-plugins-{dir}"));
             std::fs::create_dir_all(r.task.join(".opencode").join(dir)).unwrap();
             let bin = fake(&r.root, "opencode", "exit 0");
@@ -2863,6 +3023,21 @@ mod driver_tests {
             opencode_plugin_refusal(&r.task),
             Some(OPENCODE_PLUGIN_REFUSAL)
         );
+        std::fs::remove_file(r.task.join(".opencode/plugin")).unwrap();
+        assert_eq!(opencode_plugin_refusal(&r.task), None);
+        // custom tools run the repository's code too
+        std::fs::write(r.task.join(".opencode/tool"), "").unwrap();
+        assert_eq!(
+            opencode_plugin_refusal(&r.task),
+            Some(OPENCODE_PLUGIN_REFUSAL)
+        );
+        std::fs::remove_file(r.task.join(".opencode/tool")).unwrap();
+        std::fs::create_dir(r.task.join(".opencode/tools")).unwrap();
+        assert_eq!(
+            opencode_plugin_refusal(&r.task),
+            Some(OPENCODE_PLUGIN_REFUSAL)
+        );
+        assert!(OPENCODE_PLUGIN_REFUSAL.contains(".opencode/tool"));
     }
 }
 
@@ -2880,8 +3055,9 @@ mod run_parts_tests {
         );
         assert_eq!(find("OPENCODE_PASSWORD"), Some(EnvOp::Password));
         assert_eq!(find("OPENCODE_SERVER_PASSWORD"), Some(EnvOp::Remove));
+        // R-F1: for OpenCode an Anthropic key is an ordinary provider credential
         for k in crate::types::CLAUDE_AUTH_OVERRIDE_ENV {
-            assert_eq!(find(k), Some(EnvOp::Remove), "{k}");
+            assert_eq!(find(k), None, "{k}");
         }
         // the user's own inline config is kept
         assert_eq!(find("OPENCODE_CONFIG_CONTENT"), None);
@@ -2899,6 +3075,22 @@ mod run_parts_tests {
         assert!(got.contains(&("OPENCODE_PASSWORD".into(), Some("pw-123".into()))));
         assert!(got.contains(&("OPENCODE_DISABLE_PROJECT_CONFIG".into(), Some("1".into()))));
         assert!(got.contains(&("OPENCODE_SERVER_PASSWORD".into(), None)));
+        // The whole command of a run, as `start_opencode` builds it: the
+        // Claude keys are inherited, not removed.
+        let mut run = super::super::agent_runs::run_command(
+            RunAgent::Opencode,
+            "true",
+            7,
+            &opencode_serve_args(),
+        );
+        apply_opencode_env(&mut run, "pw-123");
+        let names: Vec<String> = run
+            .get_envs()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for k in crate::types::CLAUDE_AUTH_OVERRIDE_ENV {
+            assert!(!names.iter().any(|n| n == k), "{k} must be inherited");
+        }
         let shown = env_parity();
         assert!(!shown.to_string().contains("pw-123"));
         assert!(shown.to_string().contains("<password>"));

@@ -665,12 +665,13 @@ export const OPENCODE_SERVE_FLAGS = ["--hostname", "--port"];
 
 const NOBODY_ANSWERED = "Nobody answered in GitWand.";
 export const OPENCODE_PLUGIN_REFUSAL =
-  "OpenCode cannot run in the background in this worktree: it has a `.opencode/plugin` or `.opencode/plugins` folder, and a repository's plugins run code on your machine.";
+  "OpenCode cannot run in the background in this worktree: it has a `.opencode/plugin`, `.opencode/plugins`, `.opencode/tool` or `.opencode/tools` folder, and a repository's plugins and custom tools run code on your machine.";
 export const BAD_REQUEST_ID = "GitWand could not answer this permission request: OpenCode sent an id it does not accept.";
 export const SESSION_GONE = "OpenCode no longer has this session.";
 export const EVENTS_LOST = "OpenCode's event stream ended before the run could start.";
 export const DRIVER_FAILED = "GitWand's OpenCode driver failed unexpectedly.";
 export const RULES_NOT_SET = "OpenCode did not accept this run's permission level for the session, so the session was not continued.";
+export const FOREIGN_SESSION = "GitWand refused this request: it came from another OpenCode session (a subagent), and a background run only answers its own session.";
 
 const rustTrim = (s) => s.replace(RUST_TRIM, "");
 const RUST_SPLIT_WS = new RegExp(`[${RUST_WS}]+`);
@@ -714,10 +715,14 @@ export function helpHasFlag(help, flag) {
   return false;
 }
 
-/** Decision O3: the level as a session ruleset. Never an `allow` for a command, the outside of the worktree or the web. */
+/**
+ * Decision O3: the level as a session ruleset. Never an `allow` for a command, the outside of the
+ * worktree or the web. Subagents (`subagent`, OpenCode 2.x's action) are denied at both levels: a
+ * child session does not inherit these rules.
+ */
 export function opencodeRules(level) {
   const rule = (action, effect) => ({ action, resource: "*", effect });
-  return [rule("edit", level === "write" ? "allow" : "deny"), rule("external_directory", "ask"), rule("shell", "ask"), rule("bash", "ask"), rule("webfetch", "ask")];
+  return [rule("edit", level === "write" ? "allow" : "deny"), rule("external_directory", "ask"), rule("shell", "ask"), rule("bash", "ask"), rule("webfetch", "ask"), rule("subagent", "deny")];
 }
 
 /** The body of `POST /api/session`. */
@@ -784,12 +789,29 @@ function tooDeep(v) {
   return false;
 }
 
+/** The tool call a request comes from, as the run view names its steps: `<messageID>:<id>`, or the `id` alone. */
+function sourceToolId(body) {
+  const src = body.source;
+  if (!isPlain(src) || src.type !== "tool" || typeof src.id !== "string") return null;
+  return typeof src.messageID === "string" ? `${src.messageID}:${src.id}` : src.id;
+}
+
+/** The `data` of a `permission.asked` (`{ id, action, resources, metadata, toolId }`), or null without an id or action. */
+function parseAsk(body) {
+  if (typeof body.id !== "string" || typeof body.action !== "string") return null;
+  const resources = Array.isArray(body.resources) ? body.resources.filter((r) => typeof r === "string") : [];
+  return { id: body.id, action: body.action, resources, metadata: hasOwn(body, "metadata") ? body.metadata : {}, toolId: sourceToolId(body) };
+}
+
 /**
  * One SSE `data` payload, as `classify_event`: `{ kind: "deliver", line, end }`,
  * `{ kind: "ask", id, action, resources, metadata, toolId }`,
+ * `{ kind: "foreignAsk", session, id, action, resources, metadata, toolId }`,
  * `{ kind: "replied", requestId }`, `{ kind: "stepStarted" }` or
  * `{ kind: "drop" }`. Events of other sessions, unknown types, deltas,
- * anything not JSON and an event without the run's `sessionID` are dropped.
+ * anything not JSON and an event without the run's `sessionID` are dropped,
+ * except a permission request of another session (the server is private to
+ * the run): a `foreignAsk`, answered `reject`.
  * Numbers stay serde_json's (`RustNumber`) in `metadata`.
  */
 export function classifyEvent(data, session) {
@@ -803,14 +825,15 @@ export function classifyEvent(data, session) {
   if (!isPlain(v) || typeof v.type !== "string") return { kind: "drop" };
   const type = v.type;
   const body = hasOwn(v, "data") ? v.data : null;
-  if (!isPlain(body) || body.sessionID !== session) return { kind: "drop" };
+  if (!isPlain(body)) return { kind: "drop" };
+  if (body.sessionID !== session) {
+    const ask = type === "permission.asked" && typeof body.sessionID === "string" ? parseAsk(body) : null;
+    return ask ? { kind: "foreignAsk", session: body.sessionID, ...ask } : { kind: "drop" };
+  }
   switch (type) {
     case "permission.asked": {
-      if (typeof body.id !== "string" || typeof body.action !== "string") return { kind: "drop" };
-      const resources = Array.isArray(body.resources) ? body.resources.filter((r) => typeof r === "string") : [];
-      const src = body.source;
-      const toolId = isPlain(src) && src.type === "tool" && typeof src.id === "string" ? src.id : null;
-      return { kind: "ask", id: body.id, action: body.action, resources, metadata: hasOwn(body, "metadata") ? body.metadata : {}, toolId };
+      const ask = parseAsk(body);
+      return ask ? { kind: "ask", ...ask } : { kind: "drop" };
     }
     case "permission.replied":
       return typeof body.requestID === "string" ? { kind: "replied", requestId: body.requestID } : { kind: "drop" };
@@ -890,17 +913,15 @@ export function newPassword() {
   return randomBytes(32).toString("hex");
 }
 
-const CLAUDE_AUTH_OVERRIDE_ENV = ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
-
 /**
  * What a run changes in the environment it inherits (O10, as ruled on
- * 2026-12-20): the Claude keys and OpenCode's other password variable
- * removed, the run's password set, the worktree's project configuration off.
+ * 2026-12-20): OpenCode's other password variable removed, the run's password
+ * set, the worktree's project configuration off. The Anthropic keys are kept:
+ * for OpenCode they are an ordinary provider credential.
  * `[name, { remove } | { password } | { set }]`.
  */
 export function opencodeRunEnv() {
   return [
-    ...CLAUDE_AUTH_OVERRIDE_ENV.map((k) => [k, { remove: true }]),
     ["OPENCODE_SERVER_PASSWORD", { remove: true }],
     ["OPENCODE_PASSWORD", { password: true }],
     ["OPENCODE_DISABLE_PROJECT_CONFIG", { set: "1" }],
@@ -923,9 +944,9 @@ export function envParity() {
   return { env: opencodeRunEnv().map(([name, op]) => ({ name, value: op.remove ? null : op.password ? "<password>" : op.set })) };
 }
 
-/** A worktree that ships OpenCode plugins is refused: any entry by those names counts, a file or a link included. */
+/** A worktree that ships OpenCode plugins or custom tools is refused: any entry by those names counts, a file or a link included. */
 export function opencodePluginRefusal(cwd) {
-  for (const name of ["plugin", "plugins"]) {
+  for (const name of ["plugin", "plugins", "tool", "tools"]) {
     try {
       lstatSync(join(cwd, ".opencode", name));
       return OPENCODE_PLUGIN_REFUSAL;
@@ -1337,6 +1358,9 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
       case "ask":
         void answerAsk(e).catch(() => {});
         return;
+      case "foreignAsk":
+        void answerForeign(e).catch(() => {});
+        return;
       case "replied":
         return replied(e.requestId);
       default:
@@ -1374,6 +1398,16 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
     const body = replyBody(decision, reason);
     await loopbackRequest(client, "POST", `/api/session/${session}/permission/${ask.id}/reply`, body).catch(() => {});
     if (body.decision === "reject" && !quiet()) emit(deniedLine(ask, body.message ?? NOBODY_ANSWERED));
+  }
+
+  /** A request of another session of the run's server: `reject` at once, and the run says so. An id that cannot be put in a path gets no call. */
+  async function answerForeign(ask) {
+    const quiet = closed || dropping;
+    const addressable = isPermissionId(ask.id) && /^ses_[A-Za-z0-9]{1,64}$/.test(ask.session);
+    if (addressable && client) {
+      await loopbackRequest(client, "POST", `/api/session/${ask.session}/permission/${ask.id}/reply`, { decision: "reject", message: FOREIGN_SESSION }).catch(() => {});
+    }
+    if (!quiet) emit(deniedLine(ask, addressable ? FOREIGN_SESSION : BAD_REQUEST_ID));
   }
 
   /** `permission.replied`: ours is dropped; one GitWand still holds was answered elsewhere, and its card goes. */

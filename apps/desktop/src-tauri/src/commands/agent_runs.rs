@@ -696,11 +696,13 @@ pub(crate) fn run_cwd(task_path: &str) -> Result<PathBuf, String> {
     Ok(cwd)
 }
 
-/// The environment of a run's process: the user's own, without the API keys
-/// that would bypass the subscription login. Claude also gets the hook
-/// variables; Codex, Vibe and OpenCode get none (no GitWand hooks for them).
-/// Codex's own `OPENAI_API_KEY` / `CODEX_*` are left as the terminal leaves
-/// them. OpenCode's own variables are set by `opencode_run::apply_opencode_env`.
+/// The environment of a run's process: the user's own, without the Anthropic
+/// keys that would bypass the subscription login (Claude, Codex, Vibe; not
+/// OpenCode, for which they are an ordinary provider credential). Claude also
+/// gets the hook variables; Codex, Vibe and OpenCode get none (no GitWand
+/// hooks for them). Codex's own `OPENAI_API_KEY` / `CODEX_*` are left as the
+/// terminal leaves them. OpenCode's own variables are set by
+/// `opencode_run::apply_opencode_env`.
 pub(crate) fn run_command(
     agent: RunAgent,
     binary: &str,
@@ -708,8 +710,10 @@ pub(crate) fn run_command(
     args: &[String],
 ) -> std::process::Command {
     let mut cmd = hidden_cmd(binary);
-    for var in CLAUDE_AUTH_OVERRIDE_ENV {
-        cmd.env_remove(var);
+    if agent != RunAgent::Opencode {
+        for var in CLAUDE_AUTH_OVERRIDE_ENV {
+            cmd.env_remove(var);
+        }
     }
     if agent == RunAgent::Claude {
         for (k, v) in super::agent_hooks::hook_env(id) {
