@@ -14,7 +14,7 @@ import { tw } from "../utils/workspaceStrings";
 import { NAME_MAX } from "./actionFile";
 import { personalRefusal, type PersonalDraft, type PersonalRefusal } from "./personalActions";
 import RunAgentPicker from "./RunAgentPicker.vue";
-import { agentCaps, isRunAgent } from "./runAgents";
+import { LEVEL_HINT_KEY, agentCaps, isRunAgent } from "./runAgents";
 import { BUDGET_MAX, BUDGET_MIN, TURNS_MAX, TURNS_MIN } from "./runLaunch";
 
 const props = defineProps<{
@@ -57,14 +57,9 @@ function onNumber(which: "turns" | "budget", e: Event) {
   badInput[which] = (e.target as HTMLInputElement).validity?.badInput === true;
 }
 
-const HINT_KEY = {
-  claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
-  codex: { write: "run.levelWriteHintCodex", read: "run.levelReadHintCodex" },
-  vibe: { write: "run.levelWriteHintVibe", read: "run.levelReadHintVibe" },
-  opencode: { write: "run.levelWriteHintOpencode", read: "run.levelReadHintOpencode" },
-} as const;
 const REFUSAL_KEY: Record<PersonalRefusal, WorkspaceKey> = {
   badName: "action.badName",
+  reservedName: "action.reservedName",
   nameTaken: "action.nameTaken",
   badInstruction: "action.badInstruction",
   badTurns: "action.badTurns",
@@ -117,14 +112,14 @@ function submit(e?: MouseEvent) {
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="write" />
           <span>
             <span>{{ tw("run.levelWrite") }}</span>
-            <span class="ws-ae__note">{{ tw(HINT_KEY[form.agent].write) }}</span>
+            <span class="ws-ae__note">{{ tw(LEVEL_HINT_KEY[form.agent].write) }}</span>
           </span>
         </label>
         <label class="ws-ae__choice">
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="read" />
           <span>
             <span>{{ tw("run.levelRead") }}</span>
-            <span class="ws-ae__note">{{ tw(HINT_KEY[form.agent].read) }}</span>
+            <span class="ws-ae__note">{{ tw(LEVEL_HINT_KEY[form.agent].read) }}</span>
           </span>
         </label>
       </fieldset>

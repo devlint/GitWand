@@ -57,6 +57,14 @@ describe("buildCatalog", () => {
     expect(entryForKey(cat, "tests")!.source).toBe("repository");
   });
 
+  it("a personal Action with an agent this version does not know keeps it as unknownAgent, never claude", () => {
+    const cat = buildCatalog({ ...none, personal: [{ ...personal("p1", "Later"), agent: "gemini" }, personal("p2", "Now")] });
+    const later = cat.find((e) => e.personalId === "p1")!;
+    expect(later.agent).toBeNull();
+    expect(later.unknownAgent).toBe("gemini");
+    expect(cat.find((e) => e.personalId === "p2")!.unknownAgent).toBeNull();
+  });
+
   it("a same display name under another key is a note, never a shadow", () => {
     const cat = buildCatalog({ ...none, listing: listing([file("zzz.md", "---\nname: RUN TESTS\n---\nx")]), personal: [personal("p1", "run tests")] });
     const p = cat.find((e) => e.source === "personal")!;
@@ -107,11 +115,6 @@ describe("buildCatalog", () => {
   it("an error entry's name has invisible characters marked", () => {
     const cat = buildCatalog({ ...none, listing: listing([file("a\u202Eb.md", null, { error: "badName" })]) });
     expect(cat[0].name).toBe("a⟨U+202E⟩b");
-  });
-
-  it("a personal agent that is not a run agent reads as claude", () => {
-    const cat = buildCatalog({ ...none, personal: [{ ...personal("p1", "X"), agent: "nope" }] });
-    expect(cat.find((e) => e.source === "personal")!.agent).toBe("claude");
   });
 
   it("a personal Fix CI shadows the built-in; a repository fix-ci.md wins over both", () => {

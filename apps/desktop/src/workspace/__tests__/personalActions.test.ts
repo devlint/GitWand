@@ -17,8 +17,25 @@ const act = (over: Partial<PersonalRunAction> = {}): PersonalRunAction => ({
   maxTurns: null, maxBudgetUsd: null, startWithoutAsking: false, ...over,
 });
 
+describe("personalRefusal: the personal- prefix", () => {
+  it("refuses a name whose key would start with personal-", () => {
+    expect(personalRefusal(draft({ name: "Personal fix" }), [], null)).toBe("reservedName");
+    expect(personalRefusal(draft({ name: "personal-x" }), [], null)).toBe("reservedName");
+    expect(personalRefusal(draft({ name: "  PERSONAL_x" }), [], null)).toBe("reservedName");
+  });
+  it("accepts a name that only contains it, or starts with a longer word", () => {
+    expect(personalRefusal(draft({ name: "Personal" }), [], null)).toBeNull();
+    expect(personalRefusal(draft({ name: "Personalise fix" }), [], null)).toBeNull();
+    expect(personalRefusal(draft({ name: "My personal fix" }), [], null)).toBeNull();
+    expect(personalRefusal(draft({ name: "个人" }), [], null)).toBeNull();
+  });
+  it("savePersonalAction throws it", () => {
+    expect(() => savePersonalAction(draft({ name: "Personal fix" }), null)).toThrow("reservedName");
+  });
+});
+
 describe("readPersonalActions", () => {
-  it("drops invalid entries and maps an unknown agent to claude", () => {
+  it("drops invalid entries and keeps an unknown agent as it was stored", () => {
     const runActions = [
       act({ id: "ok" }),
       act({ id: "noname", name: "" }),
@@ -29,7 +46,17 @@ describe("readPersonalActions", () => {
     ];
     const r = readPersonalActions({ runActions });
     expect(r.map((a) => a.id)).toEqual(["ok", "odd"]);
-    expect(r[1].agent).toBe("claude");
+    expect(r[1].agent).toBe("gemini");
+  });
+  it("a stored entry with no agent at all reads as claude", () => {
+    expect(readPersonalActions({ runActions: [act({ agent: undefined as never })] })[0].agent).toBe("claude");
+  });
+  it("an entry of a later version (unknown agent) survives a save of another Action", () => {
+    saveSettings({ ...loadSettings(), runActions: [act({ id: "later", name: "Later", agent: "gemini" })] });
+    savePersonalAction(draft({ name: "Other" }), null);
+    const saved = loadSettings().runActions;
+    expect(saved.find((x) => x.id === "later")?.agent).toBe("gemini");
+    expect(saved.map((x) => x.name)).toEqual(["Later", "Other"]);
   });
   it("an emoji instruction survives a read and a save", () => {
     const instruction = "Ship it \u2764\uFE0F 👨\u200D👩\u200D👧";

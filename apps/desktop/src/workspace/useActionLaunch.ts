@@ -25,11 +25,12 @@ import { tw } from "../utils/workspaceStrings";
 import {
   actionErrorText, buildCatalog, entryForKey, untrustedEntries, type CatalogEntry,
 } from "./actionCatalog";
+import { markInvisible } from "./actionFile";
 import { resolveInstruction, type KnownFacts, type ResolveDeps, type ResolveRefusal } from "./actionResolve";
 import type { ActionRun } from "./actionRun";
 import type { ActionTrust } from "./actionTrust";
 import { deletePersonalAction, savePersonalAction, type PersonalDraft } from "./personalActions";
-import { formDefaults, formRefusal, formRequest, type ActionPreset, type RunStartRequest } from "./runLaunch";
+import { PROMPT_MAX_BYTES, formDefaults, formRefusal, formRequest, promptBytes, type ActionPreset, type RunStartRequest } from "./runLaunch";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { Task } from "./useTasks";
 
@@ -93,6 +94,7 @@ const RESOLVE_KEYS: Record<Exclude<ResolveRefusal, "failed">, WorkspaceKey> = {
 };
 const SAVE_KEYS: Record<string, WorkspaceKey> = {
   badName: "action.badName",
+  reservedName: "action.reservedName",
   nameTaken: "action.nameTaken",
   badInstruction: "action.badInstruction",
   badTurns: "action.badTurns",
@@ -183,6 +185,8 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
 
   /** Why an entry cannot start, or null. Not left to the picker's disabled button. */
   function notStartable(e: CatalogEntry): string | null {
+    // An agent this version does not know: never run as another one.
+    if (e.unknownAgent !== null) return tw("run.notInstalled", e.unknownAgent.slice(0, 40));
     if (e.state === "error" && e.error) return actionErrorText(e.error, tw);
     if (e.source === "repository" && e.shadowedBy !== null) return tw("action.pickerShadowedRepo");
     if (e.source === "builtin" && e.shadowedBy !== null) {
@@ -260,8 +264,12 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     if (!r.ok) {
       return r.refusal === "failed" ? tw("action.resolveFailed", r.detail ?? "") : tw(RESOLVE_KEYS[r.refusal]);
     }
+    // Both paths send these bytes: the form marks the same way (idempotently), and a direct start sends them as they are.
+    const prompt = markInvisible(r.text);
+    // Marking grows the text (one character becomes up to 12 bytes): Rust's limit is checked on what is sent.
+    if (promptBytes(prompt) > PROMPT_MAX_BYTES) return tw("action.tooLong");
     const preset: ActionPreset = {
-      prompt: r.text,
+      prompt,
       agent: entry.agent,
       level: entry.level,
       maxTurns: entry.maxTurns,

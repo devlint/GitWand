@@ -2,6 +2,7 @@
  * What differs between the agents a background run can use, in one pure table
  * (Decision S1), so no file tests `agent === "codex"`.
  */
+import type { WorkspaceKey } from "../locales/workspace/en";
 import type { RunAgentId } from "../utils/backend-runs";
 
 /** The form's order. */
@@ -36,3 +37,11 @@ export function agentCaps(agent: RunAgentId): AgentCaps {
 export function isRunAgent(x: unknown): x is RunAgentId {
   return typeof x === "string" && (RUN_AGENTS as readonly string[]).includes(x);
 }
+
+/** The sentence under each level choice, by agent (what "write" and "read only" mean for that agent). */
+export const LEVEL_HINT_KEY = {
+  claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
+  codex: { write: "run.levelWriteHintCodex", read: "run.levelReadHintCodex" },
+  vibe: { write: "run.levelWriteHintVibe", read: "run.levelReadHintVibe" },
+  opencode: { write: "run.levelWriteHintOpencode", read: "run.levelReadHintOpencode" },
+} as const satisfies Record<RunAgentId, { write: WorkspaceKey; read: WorkspaceKey }>;

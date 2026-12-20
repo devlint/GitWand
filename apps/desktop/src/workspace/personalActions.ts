@@ -10,7 +10,6 @@ import { loadSettings, saveSettings, type AppSettings, type PersonalRunAction } 
 import type { RunAgentId, RunLevel } from "../utils/backend-runs";
 import { INSTRUCTION_FILE_MAX, NAME_MAX, hasRefusedChars, markInvisible } from "./actionFile";
 import { BUDGET_MAX, BUDGET_MIN, TURNS_MAX, TURNS_MIN } from "./runLaunch";
-import { isRunAgent } from "./runAgents";
 
 export const PERSONAL_ACTIONS_MAX = 50;
 
@@ -24,7 +23,7 @@ export interface PersonalDraft {
   startWithoutAsking: boolean;
 }
 
-export type PersonalRefusal = "badName" | "nameTaken" | "badInstruction" | "badTurns" | "badBudget" | "tooMany";
+export type PersonalRefusal = "badName" | "reservedName" | "nameTaken" | "badInstruction" | "badTurns" | "badBudget" | "tooMany";
 
 const len = (s: string): number => [...s].length;
 /** True when the text holds a character no reader can see (the parser's rule). */
@@ -50,7 +49,7 @@ function readLimit(v: unknown, integer: boolean, min: number, max: number): numb
   return n >= min && n <= max ? n : undefined;
 }
 
-/** The stored list, validated: an invalid entry is dropped (the stored list is not rewritten). */
+/** The stored list, validated: an invalid entry is dropped (it is dropped from the list a save writes back, F12). */
 export function readPersonalActions(s: Pick<AppSettings, "runActions">): PersonalRunAction[] {
   const list = Array.isArray(s.runActions) ? s.runActions : [];
   const out: PersonalRunAction[] = [];
@@ -65,7 +64,9 @@ export function readPersonalActions(s: Pick<AppSettings, "runActions">): Persona
       id: a.id,
       name: a.name.trim(),
       instruction: a.instruction,
-      agent: typeof a.agent === "string" && isRunAgent(a.agent) ? a.agent : "claude",
+      // An agent this version does not know (an entry of a later version) is kept as stored, so a save of
+      // another Action does not rewrite it. The catalog shows it as not startable; it is never run as claude.
+      agent: typeof a.agent === "string" && a.agent !== "" ? a.agent : "claude",
       level: a.level,
       maxTurns: readLimit(a.maxTurns, true, TURNS_MIN, TURNS_MAX) ?? null,
       maxBudgetUsd: readLimit(a.maxBudgetUsd, false, BUDGET_MIN, BUDGET_MAX) ?? null,
@@ -83,6 +84,8 @@ export function personalRefusal(
   editingId: string | null,
 ): PersonalRefusal | null {
   if (!nameOk(d.name)) return "badName";
+  // `personal-<id>` is the key of a personal Action with no slug: a slug of that shape would collide with it.
+  if (slugOf(d.name).startsWith("personal-")) return "reservedName";
   const rest = others.filter((o) => o.id !== editingId);
   // Two names clash when they give the same key ("Fix CI", "Fix-CI").
   // A name with no slug (Chinese) has an id-based key, which never clashes.

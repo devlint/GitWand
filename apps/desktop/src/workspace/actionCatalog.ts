@@ -55,6 +55,8 @@ export interface CatalogEntry {
   name: string;
   description: string | null;
   agent: RunAgentId | null;
+  /** A personal Action stored with an agent this version does not know (kept as stored): it cannot start. */
+  unknownAgent: string | null;
   level: RunLevel | null;
   maxTurns: number | null;
   maxBudgetUsd: number | null;
@@ -120,7 +122,7 @@ const RANK: Record<ActionSource, number> = { repository: 0, personal: 1, builtin
 
 function blank(): Omit<CatalogEntry, "key" | "source" | "name" | "instruction"> {
   return {
-    description: null, agent: null, level: null, maxTurns: null, maxBudgetUsd: null,
+    description: null, agent: null, unknownAgent: null, level: null, maxTurns: null, maxBudgetUsd: null,
     startWithoutAsking: false, personalId: null, file: null, state: "ready", error: null, shadowedBy: null, sameNameAs: null,
   };
 }
@@ -173,7 +175,8 @@ export function buildCatalog(i: {
       key: personalKey(p),
       source: "personal",
       name: p.name,
-      agent: isRunAgent(p.agent) ? p.agent : "claude",
+      agent: isRunAgent(p.agent) ? p.agent : null,
+      unknownAgent: isRunAgent(p.agent) ? null : p.agent,
       level: p.level,
       maxTurns: p.maxTurns,
       maxBudgetUsd: p.maxBudgetUsd,

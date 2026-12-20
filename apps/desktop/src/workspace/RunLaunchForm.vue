@@ -16,7 +16,7 @@ import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
 import { markInvisible } from "./actionFile";
 import RunAgentPicker from "./RunAgentPicker.vue";
-import { agentCaps } from "./runAgents";
+import { LEVEL_HINT_KEY, agentCaps } from "./runAgents";
 import type { RunRecord } from "./runRecords";
 import {
   BUDGET_MAX,
@@ -98,6 +98,7 @@ const REFUSAL_KEY = {
   notInstalled: "run.notInstalled",
   notSupported: "run.notSupported",
   emptyPrompt: "run.emptyPrompt",
+  tooLong: "action.tooLong",
   badTurns: "run.badTurns",
   badSteps: "run.badSteps",
   badBudget: "run.badBudget",
@@ -125,12 +126,6 @@ const LOGIN_LINE_KEY: Record<RunAgentId, Record<LoginKind, WorkspaceKey> | null>
   vibe: { subscription: "run.loginVibeAccount", apiKey: "run.loginVibeApiKey", unknown: "run.loginVibeUnknown" },
   opencode: { subscription: "run.loginOpencode", apiKey: "run.loginOpencode", unknown: "run.loginOpencode" },
 };
-const HINT_KEY = {
-  claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
-  codex: { write: "run.levelWriteHintCodex", read: "run.levelReadHintCodex" },
-  vibe: { write: "run.levelWriteHintVibe", read: "run.levelReadHintVibe" },
-  opencode: { write: "run.levelWriteHintOpencode", read: "run.levelReadHintOpencode" },
-} as const;
 const loginLine = computed(() => {
   const l = info.value?.login;
   if (!l) return null;
@@ -209,14 +204,14 @@ function onKey(e: KeyboardEvent) {
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="write" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelWrite") }}</span>
-            <span class="ws-run__note">{{ tw(HINT_KEY[form.agent].write) }}</span>
+            <span class="ws-run__note">{{ tw(LEVEL_HINT_KEY[form.agent].write) }}</span>
           </span>
         </label>
         <label class="ws-run__choice">
           <input v-model="form.level" type="radio" :name="`${id}-level`" value="read" />
           <span>
             <span class="ws-run__choice-main">{{ tw("run.levelRead") }}</span>
-            <span class="ws-run__note">{{ tw(HINT_KEY[form.agent].read) }}</span>
+            <span class="ws-run__note">{{ tw(LEVEL_HINT_KEY[form.agent].read) }}</span>
           </span>
         </label>
         <p v-if="preset?.source === 'repository'" class="ws-run__note">{{ tw("action.suggestedLevel") }}</p>

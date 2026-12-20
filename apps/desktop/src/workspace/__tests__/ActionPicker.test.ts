@@ -101,6 +101,13 @@ describe("ActionPicker", () => {
     expect(rowOf("d").querySelector("[data-run]")).toBeNull();
   });
 
+  it("a personal row with an agent this version does not know says so and cannot run", async () => {
+    await mount({ catalog: catalog([], [{ ...personal("p1", "Later"), agent: "gemini" }]) });
+    const r = rowOf("Later");
+    expect(r.textContent).toContain(en["run.notInstalled"].replace("{0}", "gemini"));
+    expect(runBtn(r).disabled).toBe(true);
+  });
+
   it("a personal row shadowed by the repository shows a note and still runs", async () => {
     await mount({ catalog: catalog([file("tests.md", "x")], [personal("p1", "Tests")], { "tests.md": "trusted" }) });
     const r = rows().find((x) => x.textContent!.includes(en["action.shadowedByRepo"]))!;

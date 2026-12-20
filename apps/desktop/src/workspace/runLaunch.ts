@@ -25,7 +25,13 @@ export interface RunFormState {
   maxBudgetUsd: number | string;
 }
 
-export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "badTurns" | "badSteps" | "badBudget" | "platformRefused";
+/** Rust's `MAX_PROMPT_BYTES` (`agent_runs.rs`): `run_start` refuses a longer prompt, counted in UTF-8 bytes. */
+export const PROMPT_MAX_BYTES = 256 * 1024;
+const encoder = new TextEncoder();
+/** The prompt as Rust counts it: what is sent (trimmed), in bytes. */
+export const promptBytes = (prompt: string): number => encoder.encode(prompt.trim()).length;
+
+export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "tooLong" | "badTurns" | "badSteps" | "badBudget" | "platformRefused";
 
 /** What an Action fills the form with; everything stays editable. */
 export interface ActionPreset {
@@ -84,6 +90,7 @@ export function formRefusal(form: RunFormState, info: RunAgentInfo | null): RunR
   if (!info.installed) return "notInstalled";
   if (!info.supported) return "notSupported";
   if (form.prompt.trim() === "") return "emptyPrompt";
+  if (promptBytes(form.prompt) > PROMPT_MAX_BYTES) return "tooLong";
   if (!inRange(form.maxTurns, TURNS_MIN, TURNS_MAX, true)) return agentCaps(form.agent).limitWord === "steps" ? "badSteps" : "badTurns";
   if (agentCaps(form.agent).dollar && form.useBudget && !inRange(form.maxBudgetUsd, BUDGET_MIN, BUDGET_MAX, false)) return "badBudget";
   return null;

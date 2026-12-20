@@ -6,6 +6,7 @@ import type { RepoActionFile, RepoActionListing } from "../../utils/backend-acti
 import { createActionTrust } from "../actionTrust";
 import { entryForKey, type CatalogEntry } from "../actionCatalog";
 import type { ResolveDeps } from "../actionResolve";
+import { markInvisible } from "../actionFile";
 import { personalKey, readPersonalActions, savePersonalAction, type PersonalDraft } from "../personalActions";
 
 // Passes through, except where a test makes the save throw something that is not a refusal name.
@@ -264,6 +265,53 @@ describe("choose: personal and variables", () => {
       agent: "claude", prompt: "do it", level: "read", maxTurns: 12, maxBudgetUsd: null, resumeOf: null,
     });
     expect(launch.picker.value).toBeNull();
+  });
+
+  it("a direct start sends the same marked bytes as the form is given", async () => {
+    const instruction = "family \u{1F468}\u200D\u{1F469} done";
+    const marked = markInvisible(instruction);
+    expect(marked).not.toBe(instruction);
+    const direct = mine({ name: "Direct", instruction, startWithoutAsking: true });
+    const asking = mine({ name: "Asking", instruction, startWithoutAsking: false });
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === direct.id)!);
+    expect((deps.start.mock.calls[0][1] as { prompt: string }).prompt).toBe(marked);
+    await launch.openPicker(TASK);
+    await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === asking.id)!);
+    expect(deps.openForm.mock.calls[0][1]!.prompt).toBe(marked);
+  });
+
+  it("an instruction that marking pushes past Rust's byte limit is refused with tooLong, on both paths", async () => {
+    // 15,992 hidden characters become 12 bytes each; {branch} adds 144,000 bytes of 3-byte characters.
+    const instruction = "\u200D".repeat(15_992) + "{branch}";
+    const big = { ...TASK, branch: "汉".repeat(48_000) };
+    for (const startWithoutAsking of [true, false]) {
+      localStorage.clear();
+      saveSettings({ ...loadSettings(), runActions: [] });
+      const p = mine({ instruction, startWithoutAsking });
+      const { launch, deps } = setup();
+      deps.task.mockReturnValue(big);
+      await launch.openPicker(big);
+      await launch.choose(launch.picker.value!.catalog!.find((e) => e.personalId === p.id)!);
+      expect(launch.picker.value!.refusal).toBe(en["action.tooLong"]);
+      expect(deps.start).not.toHaveBeenCalled();
+      expect(deps.openForm).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a personal Action with an unknown agent is not startable: the not-installed sentence, nothing starts", async () => {
+    saveSettings({
+      ...loadSettings(),
+      runActions: [{ id: "later", name: "Later", instruction: "go", agent: "gemini", level: "read", maxTurns: null, maxBudgetUsd: null, startWithoutAsking: true }],
+    });
+    const { launch, deps } = setup();
+    await launch.openPicker(TASK);
+    const e = launch.picker.value!.catalog!.find((x) => x.personalId === "later")!;
+    await launch.choose(e);
+    expect(launch.picker.value!.refusal).toBe(en["run.notInstalled"].replace("{0}", "gemini"));
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).not.toHaveBeenCalled();
   });
 
   it("with {prComments} the form opens with thirdParty true, nothing starts", async () => {

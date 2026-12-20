@@ -50,7 +50,7 @@ function offered(e: CatalogEntry): boolean {
 }
 /** Whether Run is enabled: a repository file must also be trusted and unchanged. */
 function startable(e: CatalogEntry): boolean {
-  return offered(e) && (e.source !== "repository" || e.state === "ready");
+  return offered(e) && e.unknownAgent === null && (e.source !== "repository" || e.state === "ready");
 }
 /** A key for a row: error entries carry no file, and two stems can differ only by case. */
 function rowKey(e: CatalogEntry, i: number): string {
@@ -105,6 +105,7 @@ function levelLabel(e: CatalogEntry): string | null {
                 </div>
                 <p v-if="e.description" class="ws-picker__desc">{{ e.description }}</p>
                 <p v-if="e.error" class="ws-picker__error">{{ actionErrorText(e.error, tw) }}</p>
+                <p v-if="e.unknownAgent !== null" class="ws-picker__error">{{ tw("run.notInstalled", e.unknownAgent.slice(0, 40)) }}</p>
                 <p v-if="shadowNote(e)" class="ws-picker__note">{{ shadowNote(e) }}</p>
                 <p v-if="sameNameNote(e)" class="ws-picker__note">{{ sameNameNote(e) }}</p>
               </div>

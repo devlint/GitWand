@@ -83,6 +83,15 @@ describe("RunLaunchForm", () => {
     expect(started).toEqual([{ agent: "claude", prompt: "Fix the tests", level: "write", maxTurns: 30, maxBudgetUsd: null, resumeOf: null }]);
   });
 
+  it("a preset with a hidden character is sent marked, the bytes a direct start sends", async () => {
+    const preset: ActionPreset = {
+      prompt: "a\u200Db", agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
+    };
+    const { started } = await mount({ preset });
+    start().click();
+    expect(started[0].prompt).toBe("a⟨U+200D⟩b");
+  });
+
   it("Read only emits level read", async () => {
     const { started } = await mount();
     radio("read").click();

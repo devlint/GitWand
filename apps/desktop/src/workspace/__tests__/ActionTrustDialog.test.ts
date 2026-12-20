@@ -7,7 +7,7 @@ import { CONFIRM_GUARD_MS } from "../runLaunch";
 
 function entry(fileName: string): CatalogEntry {
   return {
-    key: fileName, source: "repository", name: fileName, description: null, agent: null, level: null,
+    key: fileName, source: "repository", name: fileName, description: null, agent: null, unknownAgent: null, level: null,
     maxTurns: null, maxBudgetUsd: null, instruction: "", startWithoutAsking: false, personalId: null,
     file: { name: fileName, hash: `hash-${fileName}` }, state: "untrusted", error: null, shadowedBy: null, sameNameAs: null,
   };

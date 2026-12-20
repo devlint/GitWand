@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formDefaults, formRefusal, formRequest, needsWriteConfirm, type ActionPreset, type RunFormState } from "../runLaunch";
+import { PROMPT_MAX_BYTES, formDefaults, formRefusal, formRequest, needsWriteConfirm, type ActionPreset, type RunFormState } from "../runLaunch";
 import type { RunAgentInfo } from "../../utils/backend-runs";
 import type { RunRecord } from "../runRecords";
 
@@ -80,6 +80,12 @@ describe("formRefusal", () => {
     expect(formRefusal(form({ useBudget: false, maxBudgetUsd: -5 }), ok)).toBeNull();
     expect(formRefusal(form({ useBudget: true, maxBudgetUsd: 0.01 }), ok)).toBeNull();
     expect(formRefusal(form(), ok)).toBeNull();
+  });
+  it("a prompt over Rust's byte limit is refused, counted in UTF-8 bytes", () => {
+    expect(formRefusal(form({ prompt: "a".repeat(PROMPT_MAX_BYTES) }), ok)).toBeNull();
+    expect(formRefusal(form({ prompt: "a".repeat(PROMPT_MAX_BYTES + 1) }), ok)).toBe("tooLong");
+    // 3 bytes each: under the limit in characters, over it in bytes
+    expect(formRefusal(form({ prompt: "汉".repeat(PROMPT_MAX_BYTES / 3 + 1) }), ok)).toBe("tooLong");
   });
   it("not installed wins over an empty instruction", () => {
     expect(formRefusal(form({ prompt: "" }), { ...ok, installed: false })).toBe("notInstalled");
