@@ -756,6 +756,15 @@ const en = {
   "action.fileError.invisibleChars": "Contains invisible or control characters.",
   "action.fileError.invisibleChars.name": "Line {0}: the name contains an invisible or control character.",
   "action.fileError.invisibleChars.description": "Line {0}: the description contains an invisible or control character.",
+  "action.formTitle": "Run an Action: {0}",
+  "action.fromRepo": "From .gitwand/actions/{0} in this repository",
+  "action.fromMine": "Your Action",
+  "action.fromBuiltin": "Built-in Action",
+  "action.suggestedLevel": "The repository suggests this level.",
+  "action.confirmWrite": "This instruction comes from the repository. It will change files in this task. Start it?",
+  "action.confirmWriteStart": "Start and allow changes",
+  "action.back": "Back",
+  "action.thirdParty": "This Action includes text written by others (review comments, CI logs): check it before starting.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

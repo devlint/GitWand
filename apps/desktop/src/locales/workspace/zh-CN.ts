@@ -747,6 +747,15 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fileError.invisibleChars": "含有不可见字符或控制字符。",
   "action.fileError.invisibleChars.name": "第 {0} 行：名称含有不可见字符或控制字符。",
   "action.fileError.invisibleChars.description": "第 {0} 行：描述含有不可见字符或控制字符。",
+  "action.formTitle": "运行操作：{0}",
+  "action.fromRepo": "来自此仓库中的 .gitwand/actions/{0}",
+  "action.fromMine": "你的操作",
+  "action.fromBuiltin": "内置操作",
+  "action.suggestedLevel": "仓库建议使用此级别。",
+  "action.confirmWrite": "此指令来自仓库，将修改此任务中的文件。要开始吗？",
+  "action.confirmWriteStart": "开始并允许修改",
+  "action.back": "返回",
+  "action.thirdParty": "此操作包含他人撰写的文本（评审评论、CI 日志）：开始前请先检查。",
 };
 
 export default dict;

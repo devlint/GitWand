@@ -747,6 +747,15 @@ const dict: Record<WorkspaceKey, string> = {
   "action.fileError.invisibleChars": "Contient des caractères invisibles ou de contrôle.",
   "action.fileError.invisibleChars.name": "Ligne {0} : le nom contient un caractère invisible ou de contrôle.",
   "action.fileError.invisibleChars.description": "Ligne {0} : la description contient un caractère invisible ou de contrôle.",
+  "action.formTitle": "Lancer une Action : {0}",
+  "action.fromRepo": "Depuis .gitwand/actions/{0} dans ce dépôt",
+  "action.fromMine": "Votre Action",
+  "action.fromBuiltin": "Action intégrée",
+  "action.suggestedLevel": "Le dépôt suggère ce niveau.",
+  "action.confirmWrite": "Cette instruction vient du dépôt. Elle modifiera des fichiers dans cette tâche. La lancer ?",
+  "action.confirmWriteStart": "Lancer et autoriser les modifications",
+  "action.back": "Retour",
+  "action.thirdParty": "Cette Action contient du texte écrit par d'autres (commentaires de review, journaux de CI) : vérifiez-le avant de lancer.",
 };
 
 export default dict;

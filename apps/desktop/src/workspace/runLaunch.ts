@@ -21,24 +21,48 @@ export interface RunFormState {
 
 export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPrompt" | "badTurns" | "badSteps" | "badBudget" | "platformRefused";
 
+/** What an Action fills the form with; everything stays editable. */
+export interface ActionPreset {
+  /** The expanded instruction. */
+  prompt: string;
+  /** null: the form's default. */
+  agent: RunAgentId | null;
+  /** null: "write" (the run default). */
+  level: RunLevel | null;
+  maxTurns: number | null;
+  maxBudgetUsd: number | null;
+  source: "repository" | "personal" | "builtin";
+  /** Shown in the title. */
+  name: string;
+  /** Repository: "<name>.md". */
+  fileName: string | null;
+}
+
 export function formDefaults(
   settings: { runMaxTurns: number; runMaxBudgetUsd: number },
   info: Pick<RunAgentInfo, "login"> | null,
   resumeOf?: RunRecord | null,
-  agent: RunAgentId = resumeOf?.agent ?? "claude",
+  agent?: RunAgentId,
+  preset?: ActionPreset | null,
 ): RunFormState {
+  const a: RunAgentId = agent ?? resumeOf?.agent ?? preset?.agent ?? "claude";
   const login: LoginKind | null = info ? info.login : null;
-  const budget = resumeOf?.maxBudgetUsd ?? null;
+  const budget = resumeOf?.maxBudgetUsd ?? preset?.maxBudgetUsd ?? null;
   return {
-    agent,
-    prompt: "",
-    level: resumeOf?.level ?? "write",
-    maxTurns: resumeOf?.maxTurns ?? settings.runMaxTurns,
-    // Subscription: no dollar limit, unless the run being continued had one.
+    agent: a,
+    prompt: preset?.prompt ?? "",
+    level: resumeOf?.level ?? preset?.level ?? "write",
+    maxTurns: resumeOf?.maxTurns ?? preset?.maxTurns ?? settings.runMaxTurns,
+    // Subscription: no dollar limit, unless the run being continued (or the Action) had one.
     // An agent without a dollar limit (Codex, OpenCode) never has one.
-    useBudget: !agentCaps(agent).dollar ? false : login === "subscription" ? budget !== null : true,
+    useBudget: !agentCaps(a).dollar ? false : login === "subscription" ? budget !== null : true,
     maxBudgetUsd: budget ?? settings.runMaxBudgetUsd,
   };
+}
+
+/** A repository instruction only suggests its level: starting it at write always asks. */
+export function needsWriteConfirm(form: RunFormState, preset: ActionPreset | null | undefined): boolean {
+  return preset?.source === "repository" && form.level === "write";
 }
 
 function inRange(v: number | string, min: number, max: number, whole: boolean): v is number {
