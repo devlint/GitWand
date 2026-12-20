@@ -267,10 +267,9 @@ describe("markInvisible", () => {
   });
 });
 
-import { markInvisible as markInvisibleBom } from "../actionFile";
 describe("markInvisible, BOM option", () => {
   it("spares a leading BOM by default and marks it with keepBom: false", () => {
-    expect(markInvisibleBom("\uFEFFa\uFEFF")).toBe("\uFEFFa⟨U+FEFF⟩");
-    expect(markInvisibleBom("\uFEFFa", { keepBom: false })).toBe("⟨U+FEFF⟩a");
+    expect(markInvisible("\uFEFFa\uFEFF")).toBe("\uFEFFa⟨U+FEFF⟩");
+    expect(markInvisible("\uFEFFa", { keepBom: false })).toBe("⟨U+FEFF⟩a");
   });
 });
