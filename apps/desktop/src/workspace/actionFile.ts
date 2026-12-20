@@ -37,11 +37,15 @@ const DESCRIPTION_MAX = 200;
  * Characters that make the text shown differ from the text read, or that no
  * reader can see: the file is refused. Bidi embeddings, overrides and isolates;
  * U+061C; the Unicode tag block (the "ASCII smuggling" carrier); C0 controls
- * except tab, newline and carriage return; C1 controls.
+ * except tab, newline and carriage return; DEL and C1 controls.
  */
-const REFUSED = /[\u202A-\u202E\u2066-\u2069\u061C\u{E0000}-\u{E007F}\u0000-\u0008\u000B\u000C\u000E-\u001F\u0080-\u009F]/u;
-/** Invisible but harmless: shown as ⟨U+XXXX⟩ in the trust dialog, not refused. */
-const SHOWN = /[\u200B-\u200F\u00AD\u2060-\u2064\u180E\uFE00-\uFE0F\uFEFF]/u;
+const REFUSED = /[\u202A-\u202E\u2066-\u2069\u061C\u{E0000}-\u{E007F}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u;
+/**
+ * Invisible but harmless in a body: shown as ⟨U+XXXX⟩ in the trust dialog, not
+ * refused. Every default-ignorable code point (zero-width, Hangul fillers,
+ * variation selectors including U+E0100..., U+034F, U+2065...), plus U+180E.
+ */
+const SHOWN = /[\p{Default_Ignorable_Code_Point}\u180E]/u;
 const MARKED = new RegExp(`${REFUSED.source}|${SHOWN.source}`, "gu");
 
 /** "fix-ci.md" -> "fix-ci". */
@@ -52,7 +56,9 @@ export function actionStem(fileName: string): string {
 /** "write_tests-now.md" -> "Write tests now". */
 export function defaultActionName(fileName: string): string {
   const s = actionStem(fileName).replace(/[-_]+/g, " ").trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  // Cut to the name limit, on a code point boundary.
+  const cut = [...(s.charAt(0).toUpperCase() + s.slice(1))].slice(0, NAME_MAX).join("");
+  return cut.trim();
 }
 
 /**
@@ -88,14 +94,21 @@ function readValue(raw: string): string | null {
   return raw;
 }
 
+/** Lengths count code points, not UTF-16 units. */
+function len(s: string): number {
+  return [...s].length;
+}
+
 function checkValue(key: Key, value: string): ActionFileErrorCode | null {
+  // What the picker shows must be what the user reads: no invisible character.
+  if ((key === "name" || key === "description") && SHOWN.test(value)) return "invisibleChars";
   switch (key) {
     case "name": {
-      const n = value.trim().length;
+      const n = len(value.trim());
       return n < 1 || n > NAME_MAX ? "badDisplayName" : null;
     }
     case "description":
-      return value.length > DESCRIPTION_MAX ? "badDescription" : null;
+      return len(value) > DESCRIPTION_MAX ? "badDescription" : null;
     case "agent":
       return isRunAgent(value) ? null : "badAgent";
     case "level":
@@ -118,9 +131,9 @@ export function parseActionFile(
   text: string,
 ): { ok: true; action: ParsedAction } | { ok: false; error: ActionFileError } {
   const m = REFUSED.exec(text);
-  if (m) return fail("invisibleChars", text.slice(0, m.index).split(/\r\n|\n/).length);
+  if (m) return fail("invisibleChars", text.slice(0, m.index).split(/\r\n?|\n/).length);
 
-  const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n/g, "\n").split("\n");
+  const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n?/g, "\n").split("\n");
 
   const found: Partial<Record<Key, string>> = {};
   let bodyStart = 0;
@@ -152,7 +165,7 @@ export function parseActionFile(
 
   const instruction = lines.slice(bodyStart).join("\n").trim();
   if (instruction === "") return fail("emptyInstruction");
-  if (instruction.length > INSTRUCTION_FILE_MAX) return fail("instructionTooLong");
+  if (len(instruction) > INSTRUCTION_FILE_MAX) return fail("instructionTooLong");
 
   return {
     ok: true,

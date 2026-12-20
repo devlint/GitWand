@@ -158,7 +158,7 @@ Write tests for what changed on {branch} against {target}:
   describe("invisible characters", () => {
     const refused = [
       "\u202E", "\u202A", "\u2066", "\u2069", "\u061C", "\u{E0041}", "\u{E0000}", "\u{E007F}",
-      "\u001B", "\u0000", "\u0007", "\u0085", "\u0080", "\u009F",
+      "\u001B", "\u0000", "\u0007", "\u0085", "\u0080", "\u009F", "\u007F",
     ];
     for (const ch of refused) {
       it(`refuses U+${ch.codePointAt(0)!.toString(16).toUpperCase()} anywhere`, () => {
@@ -189,6 +189,56 @@ Write tests for what changed on {branch} against {target}:
       for (let j = 0; j < n; j++) s += pieces[Math.floor(rnd() * pieces.length)];
       expect(() => parseActionFile("f.md", s)).not.toThrow();
     }
+    // random code points, astral ones, controls and the invisible ranges included
+    const ranges: Array<[number, number]> = [
+      [0, 0x9f], [0x200b, 0x206f], [0x2028, 0x2029], [0xd800, 0xdfff], [0xfe00, 0xfe0f],
+      [0x3164, 0x3164], [0x10000, 0x10ffff], [0xe0000, 0xe0fff], [0x20, 0x7e],
+    ];
+    for (let i = 0; i < 500; i++) {
+      let s = rnd() < 0.5 ? "---\n" : "";
+      const n = Math.floor(rnd() * 30);
+      for (let j = 0; j < n; j++) {
+        const [lo, hi] = ranges[Math.floor(rnd() * ranges.length)];
+        const cp = lo + Math.floor(rnd() * (hi - lo + 1));
+        s += (rnd() < 0.2 ? "name: " : "") + String.fromCodePoint(cp) + (rnd() < 0.2 ? "\n" : "");
+      }
+      expect(() => parseActionFile("f.md", s)).not.toThrow();
+      expect(() => markInvisible(s)).not.toThrow();
+    }
+  });
+});
+
+describe("fix round 1", () => {
+  it("refuses DEL and marks it", () => {
+    expect(bad("a\u007Fb").code).toBe("invisibleChars");
+    expect(markInvisible("a\u007Fb")).toBe("a⟨U+007F⟩b");
+  });
+  it("marks every default-ignorable code point", () => {
+    expect(markInvisible("a\u{E0100}b")).toBe("a⟨U+E0100⟩b");
+    expect(markInvisible("a\u3164b\u115Fc\u034Fd\u2065e")).toBe("a⟨U+3164⟩b⟨U+115F⟩c⟨U+034F⟩d⟨U+2065⟩e");
+    expect(parseActionFile("a.md", "a\u{E0100}b").ok).toBe(true);
+  });
+  it("a lone CR becomes LF in the instruction", () => {
+    expect(ok("a.md", "a\rb\r\nc").instruction).toBe("a\nb\nc");
+  });
+  it("name and description refuse marked characters", () => {
+    expect(bad(fm("name: Fix CI\u200B"))).toEqual({ code: "invisibleChars", line: 2, key: "name" });
+    expect(bad(fm("name: \u3164")).code).toBe("invisibleChars");
+    expect(bad(fm("description: x\u2060y")).code).toBe("invisibleChars");
+    expect(parseActionFile("a.md", "a\u200Bb").ok).toBe(true); // the body keeps allowing them
+  });
+  it("a default name is cut to 60 code points", () => {
+    const name = ok("a".repeat(64) + ".md", "x").name;
+    expect([...name]).toHaveLength(60);
+    const astral = ok("\u{1F600}".repeat(0) + "b".repeat(63) + ".md", "x").name;
+    expect([...astral]).toHaveLength(60);
+  });
+  it("counts limits in code points", () => {
+    expect(ok("a.md", fm("name: " + "\u{1F600}".repeat(31))).name).toBe("\u{1F600}".repeat(31));
+    expect(bad(fm("name: " + "\u{1F600}".repeat(61))).code).toBe("badDisplayName");
+    expect(ok("a.md", fm("description: " + "\u{1F600}".repeat(150))).description).toHaveLength(300);
+    expect(ok("a.md", "\u{1F600}".repeat(8001)).instruction).toHaveLength(16002);
+    expect(bad("\u{1F600}".repeat(16001)).code).toBe("instructionTooLong");
   });
 });
 
