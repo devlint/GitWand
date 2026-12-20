@@ -67,9 +67,12 @@ const panelShowsThisPr = computed(() => {
 /**
  * The panel's checks, not the standing's: the pane's standing reads no checks
  * (`usePrPaneStanding`). Only the PR head's count: a check another commit ran
- * on says nothing about the code the agent would fix, so until the head is
- * known (the detail still loading, checks from the cache) there is no button.
- * It shows the button only; the resolver re-reads the checks at launch.
+ * on says nothing about the code the agent would fix. With no head there is no
+ * button: checks that arrive before the detail when nothing was cached
+ * (`prDetail` null), and a forge that reports an empty head sha ("" is
+ * unknown), fail closed. A cache hit restores the detail and its checks
+ * together, so stale cached failures are not caught here: the resolver re-reads
+ * the checks at launch (head only) and refuses when none fails.
  */
 const failingChecks = computed(() => {
   const p = props.panel;
