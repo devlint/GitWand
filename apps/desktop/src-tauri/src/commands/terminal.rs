@@ -62,6 +62,12 @@ pub(crate) trait LineWatch: Send {
     fn line(&mut self, line: &str) -> WatchAction;
     /// The agent's thread id, once the stream named it.
     fn thread_id(&self) -> Option<String>;
+    /// Lines to add to the turn's output once its process is gone, with its exit
+    /// code (`None` when unknown). They come before `gitwand/turn-exit` (or the
+    /// session's exit). A line is capped at `RUN_LINE_CAP`; `\n` is added.
+    fn finish(&mut self, _code: Option<i32>) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +92,8 @@ pub(crate) struct PerTurn {
     watch: NextWatch,
     /// Shared with the turn's reader thread.
     phase: Arc<Mutex<TurnPhase>>,
+    /// Set from `PipeSpec::stdout_private`, for every later turn.
+    stdout_private: bool,
 }
 
 impl PerTurn {
@@ -95,6 +103,7 @@ impl PerTurn {
             next,
             watch,
             phase: Arc::new(Mutex::new(TurnPhase::Running)),
+            stdout_private: false,
         }
     }
 }
@@ -1205,6 +1214,10 @@ pub(crate) struct PipeSpec {
     pub watch: Option<Box<dyn LineWatch>>,
     /// Set for a program that runs one process per turn.
     pub turns: Option<PerTurn>,
+    /// The stdout lines go to `watch` only, never to the session's output (the
+    /// driver delivers what it wants with `deliver_line` or `finish`). Stderr
+    /// is delivered as usual.
+    pub stdout_private: bool,
 }
 
 /// An id for a session about to be spawned.
@@ -1360,6 +1373,7 @@ fn start_turn_io(
     first_stdin: Option<String>,
     mut watch: Option<Box<dyn LineWatch>>,
     per_turn: bool,
+    stdout_private: bool,
     kill: TurnKill,
 ) {
     if let Some(first) = first_stdin {
@@ -1430,7 +1444,9 @@ fn start_turn_io(
                 .as_mut()
                 .map(|w| w.line(data.trim_end_matches('\n')))
                 .unwrap_or(WatchAction::None);
-            deliver_chunk(&record, data);
+            if !stdout_private {
+                deliver_chunk(&record, data);
+            }
             if per_turn && !reported_thread {
                 if let Some(t) = watch.as_ref().and_then(|w| w.thread_id()) {
                     reported_thread = true;
@@ -1459,13 +1475,13 @@ fn start_turn_io(
             deliver_exit(id, &record, code);
             return;
         }
-        end_turn(id, &record);
+        end_turn(id, &record, watch);
     });
 }
 
 /// EOF of a per-turn session's stdout. The session ends exactly once: the
 /// handle is the token, whoever removes it delivers the exit.
-fn end_turn(id: u64, record: &Arc<SessionRecord>) {
+fn end_turn(id: u64, record: &Arc<SessionRecord>, mut watch: Option<Box<dyn LineWatch>>) {
     enum Ended {
         /// GitWand stopped or closed the session.
         Gone,
@@ -1507,13 +1523,15 @@ fn end_turn(id: u64, record: &Arc<SessionRecord>) {
         }
         Ended::Whole(mut h) => {
             let code = h.exit_code();
+            deliver_finish(record, &mut watch, code);
             super::agent_permissions::session_ended(id);
             deliver_exit(id, record, code);
             return;
         }
         Ended::Turn(child) => child.and_then(|mut c| wait_pipe_code(&mut c)),
     };
-    // 3. The turn is over; the session stays.
+    // 3. The turn is over; the session stays. The watcher's lines come first.
+    deliver_finish(record, &mut watch, code);
     let mut marker = serde_json::json!({"type": "gitwand/turn-exit", "code": code}).to_string();
     marker.push('\n');
     deliver_chunk(record, marker);
@@ -1541,6 +1559,38 @@ fn end_turn(id: u64, record: &Arc<SessionRecord>) {
     }
 }
 
+/// The watcher's closing lines for a turn, capped, each ending with `\n`.
+fn deliver_finish(
+    record: &SessionRecord,
+    watch: &mut Option<Box<dyn LineWatch>>,
+    code: Option<i32>,
+) {
+    let Some(w) = watch.as_mut() else { return };
+    for line in w.finish(code) {
+        let mut data = if line.len() > RUN_LINE_CAP {
+            truncated_marker(line.len())
+        } else {
+            line
+        };
+        if !data.ends_with('\n') {
+            data.push('\n');
+        }
+        deliver_chunk(record, data);
+    }
+}
+
+/// Puts one line in a session's output (sink and replay), for a driver thread
+/// that is not in the registry. False when the session is gone.
+pub(crate) fn deliver_line(id: u64, line: String) -> bool {
+    match find_record(id) {
+        Some(record) => {
+            deliver_chunk(&record, line);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Spawns `spec.cmd` with three pipes, as a session of the registry: its
 /// stdout lines reach `sink` one chunk each (`\n` included), its stderr as
 /// JSON lines, then one `Exit`. The leader is its own session (Unix
@@ -1559,8 +1609,12 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         preamble,
         stdin_mode,
         watch,
-        turns,
+        mut turns,
+        stdout_private,
     } = spec;
+    if let Some(t) = turns.as_mut() {
+        t.stdout_private = stdout_private;
+    }
     let Launched {
         child,
         pid,
@@ -1614,6 +1668,7 @@ pub(crate) fn spawn_pipe_session(spec: PipeSpec, sink: EventSink) -> Result<(), 
         first_stdin,
         watch,
         per_turn,
+        stdout_private,
         TurnKill {
             pid,
             #[cfg(windows)]
@@ -1646,7 +1701,7 @@ fn release_turn(id: u64) {
 pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(), String> {
     // Wait for the phase to be Idle, claiming it atomically.
     let deadline = Instant::now() + Duration::from_secs(3);
-    let (thread_id, next, watch, cwd) = loop {
+    let (thread_id, next, watch, cwd, private) = loop {
         {
             let mut map = lock_sessions();
             let Some(h) = map.get_mut(&id) else {
@@ -1668,7 +1723,13 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
                             );
                         };
                         *phase = TurnPhase::Running;
-                        break (thread, Arc::clone(&t.next), Arc::clone(&t.watch), cwd);
+                        break (
+                            thread,
+                            Arc::clone(&t.next),
+                            Arc::clone(&t.watch),
+                            cwd,
+                            t.stdout_private,
+                        );
                     }
                 }
             }
@@ -1735,6 +1796,7 @@ pub(crate) fn start_next_turn(id: u64, echo: String, prompt: String) -> Result<(
         Some(prompt),
         Some((watch)(Some(thread_id))),
         true,
+        private,
         kill.clone(),
     );
     if let Some(mut orphan) = orphan {
@@ -2872,7 +2934,7 @@ mod tests {
     }
 
     /// Collects a sink's events; `rx` sees each one as it arrives.
-    fn collecting_sink() -> (
+    pub(crate) fn collecting_sink() -> (
         EventSink,
         Arc<Mutex<Vec<TerminalEvent>>>,
         std::sync::mpsc::Receiver<TerminalEvent>,
@@ -3361,6 +3423,7 @@ mod tests {
                 stdin_mode: StdinMode::KeepOpen,
                 watch: None,
                 turns: None,
+                stdout_private: false,
             },
         )
     }
@@ -3690,6 +3753,7 @@ mod pipe_windows_tests {
                 stdin_mode: StdinMode::KeepOpen,
                 watch: None,
                 turns: None,
+                stdout_private: false,
             },
             sink,
         )
@@ -3789,6 +3853,7 @@ mod per_turn_tests {
                     stop_on,
                 })),
                 turns: Some(turns),
+                stdout_private: false,
             },
             sink,
         )
@@ -4107,5 +4172,228 @@ mod per_turn_tests {
             std::thread::sleep(Duration::from_millis(30));
         }
         stop(id);
+    }
+}
+
+/// The seams a run driver builds on: `finish` lines, a private stdout and
+/// `deliver_line`.
+#[cfg(all(test, unix))]
+mod driver_seam_tests {
+    use super::tests::scratch_dir;
+    use super::*;
+    use std::process::Command;
+
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg(script);
+        c
+    }
+
+    /// Records the lines it reads, and returns `finish_out` at the end of a turn.
+    struct SeamWatch {
+        seen: Arc<Mutex<Vec<String>>>,
+        thread: Option<String>,
+        finish_out: Vec<String>,
+        finish_code: Arc<Mutex<Option<Option<i32>>>>,
+    }
+
+    impl LineWatch for SeamWatch {
+        fn line(&mut self, line: &str) -> WatchAction {
+            self.seen.lock().unwrap().push(line.to_string());
+            WatchAction::None
+        }
+        fn thread_id(&self) -> Option<String> {
+            self.thread.clone()
+        }
+        fn finish(&mut self, code: Option<i32>) -> Vec<String> {
+            *self.finish_code.lock().unwrap() = Some(code);
+            std::mem::take(&mut self.finish_out)
+        }
+    }
+
+    fn seam_watch(finish_out: Vec<String>) -> (SeamWatch, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        (
+            SeamWatch {
+                seen: Arc::clone(&seen),
+                // Names a thread from the start: the session stays a per-turn one.
+                thread: Some("0000aaaa-0000-4000-8000-000000000002".into()),
+                finish_out,
+                finish_code: Arc::new(Mutex::new(None)),
+            },
+            seen,
+        )
+    }
+
+    fn events_until_end(
+        rx: &std::sync::mpsc::Receiver<TerminalEvent>,
+        needle: &str,
+    ) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut out = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left).expect("event") {
+                TerminalEvent::Chunk { data } | TerminalEvent::Replay { data } => {
+                    let hit = data.contains(needle);
+                    out.push(data);
+                    if hit {
+                        return out;
+                    }
+                }
+                TerminalEvent::Exit { code } => {
+                    out.push(format!("EXIT {code:?}"));
+                    return out;
+                }
+            }
+        }
+    }
+
+    fn spec(
+        dir: &std::path::Path,
+        script: &str,
+        watch: SeamWatch,
+        per_turn: bool,
+        private: bool,
+    ) -> (u64, PipeSpec) {
+        let id = next_session_id();
+        let turns = per_turn.then(|| {
+            PerTurn::new(
+                None,
+                Arc::new(|_: &str| sh("true")),
+                Arc::new(|_| {
+                    let (w, _) = seam_watch(Vec::new());
+                    Box::new(w)
+                }),
+            )
+        });
+        (
+            id,
+            PipeSpec {
+                id,
+                cwd: dir.to_path_buf(),
+                kind: "run:test".into(),
+                cmd: sh(script),
+                first_stdin: None,
+                preamble: None,
+                stdin_mode: StdinMode::CloseAfterFirst,
+                watch: Some(Box::new(watch)),
+                turns,
+                stdout_private: private,
+            },
+        )
+    }
+
+    #[test]
+    fn finish_lines_come_before_the_turn_exit() {
+        let dir = scratch_dir("seam-finish");
+        let (w, _) = seam_watch(vec!["{\"type\":\"x\"}".into()]);
+        // The thread id arrives with the first line the watcher reads.
+        let (id, s) = spec(&dir, "echo thread-line; exit 3", w, true, false);
+        let (sink, _, rx) = tests::collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let chunks = events_until_end(&rx, "gitwand/turn-exit");
+        assert_eq!(
+            chunks,
+            vec![
+                "thread-line\n".to_string(),
+                "{\"type\":\"x\"}\n".to_string(),
+                "{\"type\":\"gitwand/turn-exit\",\"code\":3}\n".to_string(),
+            ]
+        );
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
+    }
+
+    #[test]
+    fn finish_lines_come_before_exit_when_thread_less() {
+        let dir = scratch_dir("seam-finish-plain");
+        let (mut w, _) = seam_watch(vec!["{\"type\":\"x\"}".into()]);
+        w.thread = None;
+        let (_, s) = spec(&dir, "echo plain; exit 3", w, true, false);
+        let (sink, _, rx) = tests::collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let chunks = events_until_end(&rx, "never-matches");
+        assert_eq!(
+            chunks,
+            vec![
+                "plain\n".to_string(),
+                "{\"type\":\"x\"}\n".to_string(),
+                "EXIT Some(3)".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_over_cap_finish_line_is_replaced_by_a_marker() {
+        let dir = scratch_dir("seam-finish-cap");
+        let (mut w, _) = seam_watch(vec!["a".repeat(RUN_LINE_CAP + 10)]);
+        w.thread = None;
+        let (_, s) = spec(&dir, "true", w, true, false);
+        let (sink, _, rx) = tests::collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let chunks = events_until_end(&rx, "never-matches");
+        assert_eq!(chunks[0], truncated_marker(RUN_LINE_CAP + 10));
+    }
+
+    #[test]
+    fn private_stdout_reaches_the_watch_only() {
+        let dir = scratch_dir("seam-private");
+        let (w, seen) = seam_watch(Vec::new());
+        let (_, mut s) = spec(&dir, "echo secret-line; echo oops >&2", w, false, true);
+        s.turns = None;
+        let (sink, events, rx) = tests::collecting_sink();
+        spawn_pipe_session(s, sink).unwrap();
+        let chunks = events_until_end(&rx, "never-matches");
+        assert_eq!(*seen.lock().unwrap(), vec!["secret-line".to_string()]);
+        assert!(
+            chunks.iter().all(|c| !c.contains("secret-line")),
+            "{chunks:?}"
+        );
+        assert!(chunks.iter().any(|c| c.contains("oops")), "{chunks:?}");
+        let exits = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, TerminalEvent::Exit { .. }))
+            .count();
+        assert_eq!(exits, 1);
+    }
+
+    #[test]
+    fn deliver_line_reaches_the_sink_and_the_replay() {
+        let dir = scratch_dir("seam-deliver");
+        let id = next_session_id();
+        let (sink, _, rx) = tests::collecting_sink();
+        spawn_pipe_session(
+            PipeSpec {
+                id,
+                cwd: dir.clone(),
+                kind: "run:test".into(),
+                cmd: sh("cat"),
+                first_stdin: None,
+                preamble: None,
+                stdin_mode: StdinMode::KeepOpen,
+                watch: None,
+                turns: None,
+                stdout_private: false,
+            },
+            sink,
+        )
+        .unwrap();
+        assert!(deliver_line(id, "driver line\n".to_string()));
+        assert_eq!(events_until_end(&rx, "driver line"), vec!["driver line\n"]);
+        let replay = find_record(id)
+            .unwrap()
+            .output()
+            .buffer
+            .as_str()
+            .to_string();
+        assert!(replay.contains("driver line"), "{replay:?}");
+        tauri::async_runtime::block_on(stop_session(id)).unwrap();
+    }
+
+    #[test]
+    fn deliver_line_on_unknown_id_is_false() {
+        assert!(!deliver_line(u64::MAX - 7, "x\n".to_string()));
     }
 }

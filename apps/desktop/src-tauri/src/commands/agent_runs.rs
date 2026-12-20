@@ -519,6 +519,7 @@ pub(crate) fn start_run(
                     stdin_mode: terminal::StdinMode::KeepOpen,
                     watch: None,
                     turns: None,
+                    stdout_private: false,
                 },
                 sink,
             )?;
@@ -554,6 +555,7 @@ pub(crate) fn start_run(
                     stdin_mode: terminal::StdinMode::CloseAfterFirst,
                     watch: Some(watch(spec.resume.clone())),
                     turns: Some(terminal::PerTurn::new(spec.resume.clone(), next, watch)),
+                    stdout_private: false,
                 },
                 sink,
             )?;
