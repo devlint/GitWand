@@ -612,6 +612,7 @@ const dict: Record<WorkspaceKey, string> = {
   "run.toolDone": "terminé",
   "run.toolFailed": "échec",
   "run.toolDenied": "refusé",
+  "run.toolInterrupted": "interrompu",
   "run.endDoneOne": "Terminé en 1 tour",
   "run.endDoneOther": "Terminé en {0} tours",
   "run.endDone": "Terminé",

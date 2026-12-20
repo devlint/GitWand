@@ -621,6 +621,7 @@ const en = {
   "run.toolDone": "done",
   "run.toolFailed": "failed",
   "run.toolDenied": "denied",
+  "run.toolInterrupted": "interrupted",
   "run.endDoneOne": "Done in 1 turn",
   "run.endDoneOther": "Done in {0} turns",
   "run.endDone": "Done",

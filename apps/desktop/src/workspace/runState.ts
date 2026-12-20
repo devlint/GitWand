@@ -23,7 +23,8 @@ export type RunStep =
       name: string;
       summary: string;
       path: string | null;
-      status: "running" | "done" | "failed" | "denied";
+      /** `interrupted`: still running when its turn or its process ended (a limit, a stop). */
+      status: "running" | "done" | "failed" | "denied" | "interrupted";
       output: string;
       outputTruncated: boolean;
     }
@@ -103,6 +104,11 @@ function push(state: RunState, step: RunStep): void {
 function notice(state: RunState, code: NoticeCode, text: string, once = false): void {
   if (once && state.steps.some((s) => s.kind === "notice" && s.code === code)) return;
   push(state, { kind: "notice", id: `notice:${state.seq++}`, code, text });
+}
+
+/** Steps still running when their turn or process ended: they will not finish. */
+export function interruptOpenTools(state: RunState): void {
+  for (const s of state.steps) if (s.kind === "tool" && s.status === "running") s.status = "interrupted";
 }
 
 function relativeTo(path: string, root: string): string | null {
@@ -235,6 +241,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
           denials: item.denials,
           tokens: item.tokens,
         };
+        interruptOpenTools(state);
         push(state, end);
         state.lastEnd = end;
         state.turnOpen = false;
@@ -243,6 +250,7 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
       }
       case "turnExit": {
         // A process that exited with no end of its own: the turn ended without finishing.
+        interruptOpenTools(state);
         if (!state.turnOpen) break;
         const end: Extract<RunStep, { kind: "end" }> = {
           kind: "end",

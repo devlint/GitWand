@@ -178,7 +178,9 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
       ? tw("run.toolDone")
       : status === "failed"
         ? tw("run.toolFailed")
-        : tw("run.toolDenied");
+        : status === "interrupted"
+          ? tw("run.toolInterrupted")
+          : tw("run.toolDenied");
 </script>
 
 <template>

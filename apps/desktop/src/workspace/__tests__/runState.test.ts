@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readerFor } from "../runReaders";
 import type { RunItem } from "../runReaders/types";
-import { applyItems, exitOutcome, newRunState, STEP_CAP, type RunState } from "../runState";
+import { applyItems, exitOutcome, interruptOpenTools, newRunState, STEP_CAP, type RunState } from "../runState";
 
 const dir = join(__dirname, "..", "runReaders", "__fixtures__", "claude");
 const items = (name: string): RunItem[] => {
@@ -214,6 +214,26 @@ describe("applyItems: Codex", () => {
     feed(st, "steps-limit");
     expect(st.lastEnd).toMatchObject({ outcome: "limit-steps" });
     expect(st.steps.filter((s) => s.kind === "end")).toHaveLength(1);
+    // The step the limit cut short will not finish: it reads interrupted, not running.
+    const tools = st.steps.filter((s) => s.kind === "tool").map((s) => s.kind === "tool" && s.status);
+    expect(tools).toEqual(["done", "interrupted"]);
+  });
+
+  it("a turn killed mid-step (no end): its running step reads interrupted", () => {
+    const st = codex();
+    applyItems(st, [{ op: "turnStart" }]);
+    applyItems(st, [{ op: "tool", toolId: "t1", name: "command", summary: "sleep 60", path: null }]);
+    applyItems(st, [{ op: "turnExit", code: null }]);
+    expect(st.steps.find((s) => s.kind === "tool")).toMatchObject({ status: "interrupted" });
+  });
+
+  it("interruptOpenTools leaves finished steps alone", () => {
+    const st = codex();
+    applyItems(st, [{ op: "tool", toolId: "a", name: "command", summary: "ls", path: null }]);
+    applyItems(st, [{ op: "toolResult", toolId: "a", ok: false, output: "", outputTruncated: false, file: null }]);
+    applyItems(st, [{ op: "tool", toolId: "b", name: "command", summary: "pwd", path: null }]);
+    interruptOpenTools(st);
+    expect(st.steps.filter((s) => s.kind === "tool").map((s) => s.kind === "tool" && s.status)).toEqual(["failed", "interrupted"]);
   });
 
   it("follow-up ids do not collide", () => {

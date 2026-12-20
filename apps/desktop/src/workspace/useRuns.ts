@@ -14,7 +14,7 @@ import { runSend, runStart, runStop, type RunAgentId, type RunLevel } from "../u
 import { sharedRunRecords, __resetRunRecordsForTests, runTitle, type RunRecord, type RunRecords } from "./runRecords";
 import { endSentence } from "./runChrome";
 import { readerFor, type RunReader } from "./runReaders";
-import { applyItems, exitOutcome, newRunState, type RunState } from "./runState";
+import { applyItems, exitOutcome, interruptOpenTools, newRunState, type RunState } from "./runState";
 
 export interface RunDeps {
   start: typeof runStart;
@@ -182,6 +182,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
         feed.carry = "";
         feedLine(s, tab, st, rest, false);
       }
+      interruptOpenTools(st);
       const outcome = exitOutcome(st, code);
       if (outcome === "crashed") {
         st.steps.push({ kind: "notice", id: `notice:${st.seq++}`, code: "crashed", text: "" });
