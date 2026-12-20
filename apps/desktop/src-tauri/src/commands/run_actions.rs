@@ -64,9 +64,24 @@ fn read_action(cwd_str: &str, name: &str, len: u64) -> RepoActionFile {
     let Ok(path) = safe_repo_path(cwd_str, &format!("{ACTIONS_DIR}/{name}")) else {
         return failed(name, len, "unreadable");
     };
-    let Ok(file) = std::fs::File::open(&path) else {
+    // The entry was checked with lstat a moment ago; the open must not follow
+    // a link swapped in since (O_NOFOLLOW) nor block on a FIFO (O_NONBLOCK).
+    // Off unix there is no such flag: the window between the lstat and this
+    // open remains, narrowed by the regular-file check on the handle below.
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let Ok(file) = opts.open(&path) else {
         return failed(name, len, "unreadable");
     };
+    match file.metadata() {
+        Ok(m) if m.is_file() => {}
+        _ => return failed(name, len, "unreadable"),
+    }
     let mut bytes = Vec::new();
     if file
         .take(MAX_ACTION_BYTES + 1)
@@ -94,12 +109,18 @@ fn read_action(cwd_str: &str, name: &str, len: u64) -> RepoActionFile {
 
 /// A link is checked on the path as written (`safe_repo_path` resolves links,
 /// so it would never see one). `Ok(false)`: the path does not exist.
-fn folder_state(path: &Path) -> Result<bool, String> {
+fn folder_state(path: &Path, label: &str) -> Result<bool, String> {
+    let is_actions = label == ACTIONS_DIR;
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("Cannot read the .gitwand/actions folder: {e}")),
+        Err(e) => Err(format!("Cannot read the {label} folder: {e}")),
+        // H1: a link at .gitwand or at actions gives the folder-link sentence.
         Ok(m) if m.file_type().is_symlink() => Err(FOLDER_LINK.to_string()),
-        Ok(m) if !m.is_dir() => Err(NOT_A_FOLDER.to_string()),
+        Ok(m) if !m.is_dir() => Err(if is_actions {
+            NOT_A_FOLDER.to_string()
+        } else {
+            format!("The {label} path is not a folder.")
+        }),
         Ok(_) => Ok(true),
     }
 }
@@ -114,7 +135,9 @@ pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
         files: Vec::new(),
         truncated: false,
     };
-    if !folder_state(&cwd.join(".gitwand"))? || !folder_state(&cwd.join(ACTIONS_DIR))? {
+    if !folder_state(&cwd.join(".gitwand"), ".gitwand")?
+        || !folder_state(&cwd.join(ACTIONS_DIR), ACTIONS_DIR)?
+    {
         return Ok(empty(repo_root));
     }
     let dir = safe_repo_path(&cwd_str, ACTIONS_DIR)?;
@@ -131,10 +154,15 @@ pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
         let Ok(meta) = std::fs::symlink_metadata(cwd.join(ACTIONS_DIR).join(&name)) else {
             continue;
         };
+        if !meta.file_type().is_symlink() && !meta.is_file() {
+            continue;
+        }
+        if files.len() >= MAX_ACTION_FILES {
+            truncated = true;
+            break;
+        }
         let file = if meta.file_type().is_symlink() {
             failed(&name, 0, "symlink")
-        } else if !meta.is_file() {
-            continue;
         } else if !valid_action_file_name(&name) {
             failed(&name, meta.len(), "badName")
         } else if meta.len() > MAX_ACTION_BYTES {
@@ -142,10 +170,6 @@ pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
         } else {
             read_action(&cwd_str, &name, meta.len())
         };
-        if files.len() >= MAX_ACTION_FILES {
-            truncated = true;
-            break;
-        }
         files.push(file);
     }
     Ok(RepoActionListing {
@@ -362,6 +386,48 @@ mod tests {
         assert_eq!(l.files.len(), 50);
         assert!(l.truncated);
         assert_eq!(l.files[0].name, "f00.md");
+    }
+
+    #[test]
+    fn the_51st_file_is_not_read() {
+        let r = repo("act-51st");
+        let d = actions(&r);
+        for i in 0..50 {
+            fs::write(d.join(format!("f{i:02}.md")), "x").unwrap();
+        }
+        // Sorts last; if it were read it would be listed as an error or text.
+        fs::write(d.join("zz.md"), vec![b'a'; 32769]).unwrap();
+        let l = list(&r);
+        assert_eq!(l.files.len(), 50);
+        assert!(l.truncated);
+        assert!(l.files.iter().all(|f| f.name != "zz.md"));
+    }
+
+    #[test]
+    fn a_gitwand_path_that_is_a_file_names_gitwand() {
+        let r = repo("act-gw-file");
+        fs::write(r.task.join(".gitwand"), "x").unwrap();
+        let err = list_actions_at(&r.task).unwrap_err();
+        assert!(
+            err.contains(".gitwand") && !err.contains("actions"),
+            "{err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_skipped_and_never_blocks() {
+        let r = repo("act-fifo");
+        let d = actions(&r);
+        let st = std::process::Command::new("mkfifo")
+            .arg(d.join("pipe.md"))
+            .status()
+            .unwrap();
+        assert!(st.success());
+        fs::write(d.join("ok.md"), "x").unwrap();
+        let l = list(&r);
+        assert_eq!(l.files.len(), 1);
+        assert_eq!(l.files[0].name, "ok.md");
     }
 
     #[test]
