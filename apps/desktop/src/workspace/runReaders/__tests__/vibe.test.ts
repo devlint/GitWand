@@ -171,6 +171,80 @@ describe("vibe reader", () => {
     expect(of(read(l, ctx), "end")[0].tokens).toBeNull();
   });
 
+  // The shapes below are Vibe 3.2.4's own (`vibe/app_server/models.py`, `_effect_models.py`,
+  // `utils/tool_presentation.py`): field names (camelCase on the wire), the effect states with their
+  // required fields, and each kind's input and output. A fixture line that strays from them is a guess.
+  const ENTRY = ["id", "sessionId", "turnId", "inputEntryId", "createdAt", "updatedAt", "generationStatus", "relatedEntryId", "type", "title", "detail", "state", "toolCallId"];
+  const COMMON = ["decision", "approvalType", "approvalSource"];
+  const STATES: Record<string, { allowed: string[]; required: string[] }> = {
+    pending: { allowed: ["status"], required: [] },
+    running: { allowed: ["status", "outputText"], required: [] },
+    blocked: { allowed: ["status", "callbackId", "outputText"], required: ["callbackId"] },
+    completed: { allowed: ["status", "output", "outputText", "durationMs", "display", ...COMMON], required: ["display"] },
+    failed: { allowed: ["status", "error", "output", "outputText", "durationMs", "display", ...COMMON], required: ["error", "display"] },
+    cancelled: { allowed: ["status", "reason", "outputText", "durationMs", "display", ...COMMON], required: ["reason"] },
+    skipped: { allowed: ["status", "reason", "display", ...COMMON], required: ["reason", "display"] },
+  };
+  const KINDS: Record<string, { input: string[]; output: string[]; outputRequired: string[] }> = {
+    shell: { input: ["command", "description"], output: ["stdout", "stderr", "output", "truncated"], outputRequired: ["stdout", "stderr"] },
+    file_read: { input: ["filePath", "offset", "limit"], output: ["filePath", "content", "numLines", "startLine", "requestedOffset", "requestedLimit", "totalLines", "wasTruncated"], outputRequired: ["filePath", "content", "numLines", "startLine"] },
+    file_write: { input: ["filePath", "content"], output: ["filePath", "content", "fileExisted", "previousContent"], outputRequired: ["filePath", "content"] },
+    file_edit: { input: ["filePath", "oldString", "newString", "replaceAll"], output: ["file", "oldString", "newString", "occurrences", "previousContent"], outputRequired: ["file"] },
+    file_search: { input: ["pattern", "path", "maxMatches"], output: ["matches", "matchCount", "wasTruncated", "parsedMatches"], outputRequired: ["matches", "matchCount", "wasTruncated"] },
+    todo: { input: ["action", "todos"], output: ["todos"], outputRequired: [] },
+    web_search: { input: ["query"], output: ["query", "answer", "sources"], outputRequired: ["query", "answer"] },
+    subagent: { input: ["task", "agent"], output: ["response", "turnsUsed", "completed"], outputRequired: ["response", "turnsUsed", "completed"] },
+  };
+  const extra = (o: Record<string, unknown>, allowed: string[]) => Object.keys(o).filter((k) => !allowed.includes(k));
+  const missing = (o: Record<string, unknown>, required: string[]) => required.filter((k) => !(k in o));
+
+  it("every effect line of the fixtures has the shape of Vibe's models", () => {
+    const problems: string[] = [];
+    for (const f of readdirSync(dir).filter((n) => n.endsWith(".jsonl"))) {
+      for (const [i, line] of lines(f.replace(".jsonl", "")).entries()) {
+        let o: Record<string, any>;
+        try { o = JSON.parse(line); } catch { continue; }
+        if (o.type !== "effect" || o.detail === undefined) continue;
+        const where = `${f}:${i + 1}`;
+        for (const k of extra(o, ENTRY)) problems.push(`${where} entry field ${k}`);
+        const st = STATES[o.state?.status];
+        if (!st) { problems.push(`${where} state ${o.state?.status}`); continue; }
+        for (const k of extra(o.state, st.allowed)) problems.push(`${where} state field ${k}`);
+        for (const k of missing(o.state, st.required)) problems.push(`${where} state lacks ${k}`);
+        for (const k of extra(o.detail, ["toolName", "display", "kind", "input"])) problems.push(`${where} detail field ${k}`);
+        const kind = KINDS[o.detail.kind];
+        if (!kind) { problems.push(`${where} kind ${o.detail.kind}`); continue; }
+        if (o.detail.input) for (const k of extra(o.detail.input, kind.input)) problems.push(`${where} input field ${k}`);
+        const out = o.state.output;
+        if (out && typeof out === "object") {
+          for (const k of extra(out, kind.output)) problems.push(`${where} output field ${k}`);
+          for (const k of missing(out, kind.outputRequired)) problems.push(`${where} output lacks ${k}`);
+        }
+        if (o.state.error) for (const k of extra(o.state.error, ["message", "code", "details"])) problems.push(`${where} error field ${k}`);
+        if (o.state.decision !== undefined && !["execute", "skip"].includes(o.state.decision)) problems.push(`${where} decision ${o.state.decision}`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("a file_edit's output names its file `file`, and that path is the file change", () => {
+    const l = eff({ status: "completed", output: { file: "/repo/a.txt", oldString: "a", newString: "b", occurrences: [] } }, {
+      detail: { toolName: "file_system.edit_file", kind: "file_edit", input: { filePath: "a.txt", oldString: "a", newString: "b" }, display: { summary: "Editing a.txt" } },
+    });
+    expect(of(read(l, ctx), "fileChange")).toEqual([{ op: "fileChange", toolId: "effect-x", path: "/repo/a.txt", change: "modify" }]);
+  });
+
+  it("a completed tool's text per kind: shell transcript, search matches, answer, response", () => {
+    const out = (state: object) => of(read(eff({ status: "completed", ...state }), ctx), "toolResult")[0].output;
+    expect(out({ output: { stdout: "a\n", stderr: "b", output: "", truncated: false } })).toBe("a\nb");
+    expect(out({ output: { stdout: "a", stderr: "b", output: "", truncated: false } })).toBe("a\nb");
+    expect(out({ output: { stdout: "a", stderr: "b", output: "ordered", truncated: false } })).toBe("ordered");
+    expect(out({ output: { matches: "x.md:1", matchCount: 1, wasTruncated: false } })).toBe("x.md:1");
+    expect(out({ output: { query: "q", answer: "an answer", sources: [] } })).toBe("an answer");
+    expect(out({ output: { response: "done", turnsUsed: 1, completed: true } })).toBe("done");
+    expect(out({ output: { todos: [{ id: "1", content: "c", status: "pending", priority: "medium" }] } })).toContain('"todos"');
+  });
+
   it("never throws on any fixture line, whole or cut at 10 seeded offsets", () => {
     let seed = 11;
     const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;

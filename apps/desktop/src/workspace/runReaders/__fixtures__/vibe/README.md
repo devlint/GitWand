@@ -24,10 +24,33 @@ committed. Trimming: `apps/desktop/scripts/run-fixture.mjs trim --agent vibe` (n
 | `unknown-and-missing.jsonl` | hand-written, not a capture | an unknown entry type, a line with no `type`, entries with no id, an effect with no `detail`, an end of all nulls, a line that is not JSON. |
 | `cut-start.jsonl` | hand-written, not a capture | the first line is the tail of a longer JSON line. |
 
+## Checked against Vibe's source (3.2.4)
+
+Read from the installed package (`mistral-vibe` 3.2.4, `site-packages/vibe/`), no model call. A test
+(`__tests__/vibe.test.ts`, "every effect line of the fixtures has the shape of Vibe's models") holds
+every effect line to these tables, so a fixture cannot drift into a guess again.
+
+| What | Source file | Settled |
+| --- | --- | --- |
+| Entry fields (`id`, `sessionId`, `turnId`, `inputEntryId`, `createdAt`, `updatedAt`, `generationStatus`, `relatedEntryId`), camelCase on the wire (`ProtocolModel`, `alias_generator=to_camel`) | `app_server/models.py` (`_PublicHistoryEntryBase`), `app_server/_model.py` | yes |
+| `message`: `role` `system \| user \| assistant`, `content` text blocks, `source` `turn_start \| turn_steer \| harness` | `app_server/models.py` (`PublicMessageEntry`, `PublicMessageSource`) | yes |
+| `reasoning`: `text`, `summary` | `app_server/models.py` (`PublicReasoningEntry`) | yes |
+| `effect`: `title`, `detail {toolName, display, kind, input}`, `state`, `toolCallId` | `app_server/models.py` (`PublicEffectEntry`), `app_server/_effect_models.py` | yes |
+| Effect `kind` values: `tool shell file_edit file_search file_read todo file_write user_question web_search web_fetch skill subagent worktree process scratchpad` | `utils/tool_presentation.py` (`ToolEffectKind`) | yes |
+| Per-kind input and output fields (file edit output names its file `file`, not `filePath`; shell output `stdout`, `stderr`, `output`, `truncated`; file search `matches`, `matchCount`; web search `answer`; subagent `response`; todo `todos`) | `app_server/_effect_models.py` | yes |
+| Effect `state`: `pending`, `running` (`outputText`), `blocked` (`callbackId`), `completed`, `failed` (`error {message, code, details}`), `cancelled` (`reason`), `skipped` (`reason`, `display`); `decision` is `execute \| skip` only, `approvalType` `always \| never \| ask`, `approvalSource` `config \| smart \| user \| bypass \| never` | `app_server/models.py` (`*EffectState`) | yes |
+| A refused tool is `failed`, `error.code` `tool_denied`, `decision` `skip`, `approvalType` `ask` and `approvalSource` `user` for the user's refusal (`error.message` "Tool execution denied by approval callback"), `never`/`never` for the settings' | `app_server/_session_api_projection.py` (`_unannotated_state`), `app_server/approvals/gate.py` (`USER_DENIAL_REASON`) | yes |
+| `export.json`: snake_case (`outcome`, `stop_reason`, `error {message, code}`, `session_id`, `usage {input_tokens, output_tokens, cached_input_tokens, total_tokens}`, `cost_usd`, `steps`); outcomes `finished usage_error config_error infrastructure_failure turn_limit token_limit price_limit deadline terminated length refusal aborted` with exit codes 0 to 4 | `app_server/run_export.py` | yes |
+| The Rust `vibe_end_line` and the dev `vibeEndLine` read exactly those export fields; `VibeWatch` and `vibeWatch` read `sessionId` on an entry | same, `agent_runs.rs`, `dev-runs.mjs` | yes, no mismatch |
+
 ## Still to check
 
-What the QA settles (a model call is needed): the `state` shapes of `failed`, `skipped`, `running`,
-`pending`, `blocked` and `cancelled` effects, and the `kind` names of `todo`, `web_search`, `file_search`
-and `subagent` (all hand-written from the protocol models); the exact refusal text and `decision` of a
-denied tool under `--output streaming`; whether a follow-up turn repeats the user entry's `source`; the
-`export.json` fields of a subscription login (`usage`, `cost_usd`) and of a `price_limit` end.
+What the source cannot settle (the headless writer is the compiled `vibe/_bin/vibe-rs`, whose source is
+not installed; the entry models above are what it serialises, and the six spike lines agree with them):
+whether `--output streaming` also writes entries other than `message`, `reasoning` and `effect` (the
+models also have `callback`, `checkpoint`, `notice` and `agent_result`; the reader shows them as
+`unknown`); the exact `approvalType` / `approvalSource` a refusal gets under `--output streaming`
+(the fixtures use the user's refusal); whether a follow-up turn repeats the user entry's `source`; the
+`export.json` of a subscription login (`usage`, `cost_usd`) and of a `price_limit` end (a model call is
+needed). The outcomes `token_limit`, `deadline`, `terminated`, `length`, `refusal` and `aborted` end
+the run as `error` in the reader (only `turn_limit` and `price_limit` are limits there).

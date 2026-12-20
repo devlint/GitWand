@@ -67,16 +67,31 @@ function readMessage(o: Json, turn: number, line: string): RunItem[] {
   return [];
 }
 
+/**
+ * The text a completed tool shows. `outputText` when Vibe wrote one, else the output's own text by
+ * kind (`_effect_models.py`): a shell's transcript (`output`, or stdout then stderr), a read's
+ * `content`, a search's `matches`, a web search's `answer`, a subagent's `response`; any other
+ * output as compact JSON.
+ */
 function outputOf(state: Json): { output: string; truncated: boolean } {
   const text = str(state.outputText) ?? "";
   if (text !== "") return capOutput(text);
   const out = state.output;
-  if (isObj(out)) {
-    const direct = str(out.stdout) ?? str(out.content);
-    if (direct !== null && direct !== "") return capOutput(direct);
-    return capOutput(compactJson(out));
+  if (!isObj(out)) return { output: "", truncated: false };
+  const ordered = str(out.output);
+  if (ordered !== null && ordered !== "") return capOutput(ordered);
+  const stdout = str(out.stdout) ?? "";
+  const stderr = str(out.stderr) ?? "";
+  if (stdout !== "" || stderr !== "") {
+    return capOutput(stdout !== "" && stderr !== "" && !stdout.endsWith("\n") ? `${stdout}\n${stderr}` : stdout + stderr);
   }
-  return { output: "", truncated: false };
+  for (const key of ["content", "matches", "answer", "response"]) {
+    const v = str(out[key]);
+    if (v !== null && v !== "") return capOutput(v);
+  }
+  // A shell that printed nothing: its output is empty, not `{"stdout":"",...}`.
+  if (str(out.stdout) !== null) return { output: "", truncated: false };
+  return Object.keys(out).length === 0 ? { output: "", truncated: false } : capOutput(compactJson(out));
 }
 
 function readEffect(o: Json): RunItem[] {
@@ -105,7 +120,7 @@ function readEffect(o: Json): RunItem[] {
       const items: RunItem[] = [tool, { op: "toolResult", toolId, ok: !skipped, output, outputTruncated: truncated, file: null }];
       if (!skipped && (kind === "file_write" || kind === "file_edit")) {
         const out = isObj(state.output) ? state.output : {};
-        const path = str(out.filePath) ?? str(input.filePath);
+        const path = str(out.filePath) ?? str(out.file) ?? str(input.filePath);
         if (path !== null) items.push({ op: "fileChange", toolId, path, change: out.fileExisted === false ? "add" : "modify" });
       }
       return items;
