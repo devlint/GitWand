@@ -288,8 +288,8 @@ const toolMark = (status: Extract<RunStep, { kind: "tool" }>["status"]) =>
             {{ tw("run.send") }}
           </button>
         </div>
-        <p v-if="!idle && !blocked" class="ws-runview__muted ws-runview__note">{{ caps.perTurn ? tw("run.workingLineCodex") : tw("run.workingLine") }}</p>
-        <p v-else-if="caps.perTurn" class="ws-runview__muted ws-runview__note">{{ state.agent === "vibe" ? tw("run.followHintVibe") : tw("run.followNoteCodex") }}</p>
+        <p v-if="!idle && (!blocked || !caps.canAsk)" class="ws-runview__muted ws-runview__note">{{ caps.perTurn ? tw("run.workingLineCodex") : tw("run.workingLine") }}</p>
+        <p v-else-if="idle && caps.perTurn" class="ws-runview__muted ws-runview__note">{{ state.agent === "vibe" ? tw("run.followHintVibe") : tw("run.followNoteCodex") }}</p>
       </template>
       <div v-else class="ws-runview__ended">
         <span>{{ tw("run.endedLine", exitText(endedOutcome)) }}</span>

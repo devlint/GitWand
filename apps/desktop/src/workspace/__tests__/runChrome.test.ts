@@ -109,11 +109,12 @@ describe("Vibe and OpenCode wording", () => {
   });
   it("Vibe stop words and interrupted ends", () => {
     const e = (subtype: string) => ({ ...end({ outcome: "error" }), subtype }) as End;
-    expect(endSentence(e("deadline"), st)).toBe("Stopped: the time limit");
-    expect(endSentence(e("refusal"), st)).toBe("Stopped: the model refused");
-    expect(endSentence(e("aborted"), st)).toBe("Ended with an error: aborted");
-    expect(endSentence(e("interrupted"), st)).toBe(endSentence(e("interrupted:user"), st));
-    expect(endSentence(e("interrupted:inactivity"), st)).not.toContain("interrupted");
+    expect(endSentence(e("deadline"), { ...st, agent: "vibe" })).toBe("Stopped: the time limit");
+    expect(endSentence(e("refusal"), { ...st, agent: "vibe" })).toBe("Stopped: the model refused");
+    expect(endSentence(e("aborted"), { ...st, agent: "vibe" })).toBe("Ended with an error: aborted");
+    const oc = { ...st, agent: "opencode" as const };
+    expect(endSentence(e("interrupted"), oc)).toBe(endSentence(e("interrupted:user"), oc));
+    expect(endSentence(e("interrupted:inactivity"), oc)).not.toContain("interrupted");
   });
   it("OpenCode usage: tokens, plus the estimated dollars only above zero", () => {
     expect(usageText(end({ costUsd: 0 }), null, null, "opencode")).toBe("154k tokens");
@@ -121,5 +122,16 @@ describe("Vibe and OpenCode wording", () => {
     expect(usageText(end({ costUsd: 0.0123 }), null, null, "opencode")).toBe("154k tokens · $0.01, estimated by OpenCode");
     expect(usageText(end({ costUsd: 0.34 }), "none", null, "claude")).toBe("154k tokens");
     expect(usageText(end({ costUsd: 0.34 }), null, null, "vibe")).toBe("154k tokens");
+  });
+
+  it("stop words and interrupted are gated by agent", () => {
+    const e = (subtype: string) => ({ ...end({ outcome: "error" }), subtype }) as End;
+    expect(endSentence(e("length"), { ...st, agent: "claude" })).toBe("Ended with an error: length");
+    expect(endSentence(e("length"), { ...st, agent: "opencode" })).toBe("Ended with an error: length");
+    expect(endSentence(e("length"), { ...st, agent: "vibe" })).toBe("Stopped: the model's output length");
+    expect(endSentence(e("interrupted:user"), { ...st, agent: "claude" })).toBe("Ended with an error: interrupted:user");
+    expect(endSentence(e("interrupted:user"), { ...st, agent: "vibe" })).toBe("Ended with an error: interrupted:user");
+    expect(endSentence(e("interrupted"), { ...st, agent: "opencode" })).toBe(exitText("stopped"));
+    expect(endSentence(e("interrupted:shutdown"), { ...st, agent: "opencode" })).toBe(exitText("stopped"));
   });
 });

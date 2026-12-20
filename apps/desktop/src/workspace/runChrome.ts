@@ -9,7 +9,17 @@ import type { RunOutcome } from "./runReaders/types";
 import type { RunState, RunStep } from "./runState";
 import { agentCaps } from "./runAgents";
 
-const VIBE_STOPS = ["token_limit", "deadline", "terminated", "length", "refusal"] as const;
+const VIBE_STOP_KEY = {
+  token_limit: "run.vibeStop.token_limit",
+  deadline: "run.vibeStop.deadline",
+  terminated: "run.vibeStop.terminated",
+  length: "run.vibeStop.length",
+  refusal: "run.vibeStop.refusal",
+} as const;
+
+function vibeStopKey(subtype: string): (typeof VIBE_STOP_KEY)[keyof typeof VIBE_STOP_KEY] | null {
+  return Object.prototype.hasOwnProperty.call(VIBE_STOP_KEY, subtype) ? VIBE_STOP_KEY[subtype as keyof typeof VIBE_STOP_KEY] : null;
+}
 
 type End = Extract<RunStep, { kind: "end" }>;
 
@@ -50,7 +60,7 @@ export function durationText(ms: number): string {
 }
 
 /** The sentence an end block opens with. */
-export function endSentence(end: End, state: Pick<RunState, "maxTurns" | "maxBudgetUsd">): string {
+export function endSentence(end: End, state: Pick<RunState, "maxTurns" | "maxBudgetUsd"> & { agent?: RunState["agent"] }): string {
   switch (end.outcome) {
     case "done":
       return end.turns === null ? tw("run.endDone") : twCount(end.turns, "run.endDoneOne", "run.endDoneOther");
@@ -64,9 +74,12 @@ export function endSentence(end: End, state: Pick<RunState, "maxTurns" | "maxBud
       // A Codex turn whose process ended with no result (the synthetic end of `turnExit`).
       if (end.subtype === "turn-exit") return tw("run.endTurnExit");
       // An OpenCode interrupted end ("interrupted" or "interrupted:<reason>") reads as a stop.
-      if (end.subtype === "interrupted" || end.subtype.startsWith("interrupted:")) return tw("run.exitStopped");
-      if ((VIBE_STOPS as readonly string[]).includes(end.subtype)) {
-        return tw("run.endVibeLimit", tw(`run.vibeStop.${end.subtype}` as never));
+      if (state.agent === "opencode" && (end.subtype === "interrupted" || end.subtype.startsWith("interrupted:"))) {
+        return tw("run.exitStopped");
+      }
+      if (state.agent === "vibe") {
+        const key = vibeStopKey(end.subtype);
+        if (key) return tw("run.endVibeLimit", tw(key));
       }
       return tw("run.endError", end.subtype || "error");
   }

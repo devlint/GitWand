@@ -303,6 +303,9 @@ describe("RunView", () => {
     expect(root().textContent).toContain(tw("run.vibeNoAsk"));
     expect(root().querySelectorAll(".ws-runview__denied")).toHaveLength(2);
     expect(root().querySelector(".ws-runview__blocked")).toBeNull();
+    // Blocked but not at your turn: the run is still working, so the working line, never the follow-up note.
+    expect(root().textContent).toContain(tw("run.workingLineCodex"));
+    expect(root().textContent).not.toContain(tw("run.followHintVibe"));
     const idleTab = makeTab({ status: "yourTurn", agentSeen: "vibe" });
     feedAgent(idleTab, "vibe", "ask-denied");
     document.body.innerHTML = "";
@@ -317,7 +320,8 @@ describe("RunView", () => {
     const st = feedAgent(tab, "opencode", "write-run");
     expect(st.agent).toBe("opencode");
     const ev = await mount(tab);
-    expect(root().querySelector(".ws-runview__head")!.textContent).not.toContain("dollar");
+    const ocHead = root().querySelector(".ws-runview__head")!;
+    expect(ocHead.querySelector(".ws-runview__chip--mono")!.textContent).toBe("30 turns");
     expect(root().textContent).not.toContain(tw("run.vibeNoAsk"));
     expect(root().textContent).not.toContain(tw("run.codexNoAsk"));
     expect(root().querySelector(".ws-runview__blocked")).not.toBeNull();
