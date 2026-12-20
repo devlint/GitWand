@@ -122,6 +122,20 @@ describe("records of Vibe and OpenCode runs", () => {
     a.add(base({ agent: "opencode", agentSessionId: "ses_FixtureSession000000000001", endedAt: now() }));
     const b = createRunRecords({ local, session, now });
     expect(b.all().map((r) => r.agent).sort()).toEqual(["opencode", "vibe"]);
+    expect(b.all().find((r) => r.agent === "vibe")!.agentSessionId).toBe("00000000-0000-4000-8000-000000000001");
+    expect(b.all().find((r) => r.agent === "opencode")!.agentSessionId).toBe("ses_FixtureSession000000000001");
     expect(b.continuable("/t", new Set()).map((r) => r.agent).sort()).toEqual(["opencode", "vibe"]);
+  });
+
+  it("a record of an unknown agent is dropped", () => {
+    const local = mem();
+    const now = () => 1_000_000_000_000 + 1000;
+    const a = createRunRecords({ local, session: mem(), now });
+    const rec = a.add(base({ agent: "claude", endedAt: now() }));
+    const raw = JSON.parse(local.getItem(RUNS_KEY)!);
+    raw.runs.push({ ...rec, id: "other", agent: "gemini" });
+    local.setItem(RUNS_KEY, JSON.stringify(raw));
+    const b = createRunRecords({ local, session: mem(), now });
+    expect(b.all().map((r) => r.id)).toEqual([rec.id]);
   });
 });

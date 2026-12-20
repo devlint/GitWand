@@ -237,7 +237,7 @@ describe("useRuns: Codex", () => {
   it("the tab stays alive across turns and takes a follow-up at your turn", async () => {
     const { runs, send } = setup();
     const tab = await runs.startRun(copts);
-    codexLines("write-edit").forEach((l) => push(l + "\n"));
+    codexLines("follow-up").forEach((l) => push(l + "\n"));
     expect(tab.alive).toBe(true);
     tab.status = "yourTurn";
     await runs.sendFollowUp(tab, "more");
@@ -313,6 +313,19 @@ describe("useRuns, Vibe and OpenCode", () => {
     expect(tab.alive).toBe(true);
   });
 
+  it("a Vibe turn exit (the stream's turn-exit line) keeps the tab alive and takes a follow-up", async () => {
+    const { runs, send } = setup();
+    const tab = await runs.startRun(vopts);
+    const stream = fx("vibe", "write-run");
+    expect(stream[stream.length - 1]).toContain("gitwand/turn-exit");
+    stream.forEach((l) => push(l + "\n"));
+    expect(tab.alive).toBe(true);
+    expect(runs.stateOf("/t", tab).lastEnd).not.toBeNull();
+    tab.status = "yourTurn";
+    await runs.sendFollowUp(tab, "more");
+    expect(send).toHaveBeenCalledWith(tab.sessionId, "more");
+  });
+
   it("an OpenCode run reaches your turn at the end, with the session id recorded", async () => {
     const { runs, records, applyStatus } = setup();
     const tab = await runs.startRun(oopts);
@@ -335,9 +348,11 @@ describe("useRuns, Vibe and OpenCode", () => {
 
   it("OpenCode sends no budget, Vibe keeps it", async () => {
     const { runs, records } = setup();
+    started = null as RunStartOptions | null;
     const t1 = await runs.startRun({ ...oopts, maxBudgetUsd: 2 });
     expect(started?.maxBudgetUsd).toBeNull();
     expect(records.recordForSession(t1.sessionId)!.maxBudgetUsd).toBeNull();
+    started = null as RunStartOptions | null;
     const t2 = await runs.startRun({ ...vopts, maxBudgetUsd: 2 });
     expect(started?.maxBudgetUsd).toBe(2);
     expect(records.recordForSession(t2.sessionId)!.maxBudgetUsd).toBe(2);
