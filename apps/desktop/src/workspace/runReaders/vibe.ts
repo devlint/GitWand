@@ -43,7 +43,14 @@ function nameOf(kind: string | null, toolName: string): string {
   }
 }
 
-function readMessage(o: Json): RunItem[] {
+/** A fallback id for an entry with none: stable for the same line in the same turn, distinct otherwise. */
+function fallbackId(role: string, turn: number, line: string): string {
+  let h = 5381;
+  for (let i = 0; i < line.length; i++) h = ((h * 33) ^ line.charCodeAt(i)) >>> 0;
+  return `message:t${turn}:${role}:${h.toString(36)}`;
+}
+
+function readMessage(o: Json, turn: number, line: string): RunItem[] {
   const role = str(o.role);
   const text = textOf(o.content);
   if (role === "user") {
@@ -51,11 +58,11 @@ function readMessage(o: Json): RunItem[] {
       { op: "start", sessionId: str(o.sessionId), model: null, permissionMode: null, apiKeySource: null, cwd: null, additionalDirs: [] },
     ];
     if (str(o.source) === "turn_start") items.push({ op: "turnStart" });
-    items.push({ op: "message", id: str(o.id) ?? "message:user", role: "user", text: showControls(text) });
+    if (text.trim() !== "") items.push({ op: "message", id: str(o.id) ?? fallbackId("user", turn, line), role: "user", text: showControls(text) });
     return items;
   }
   if (role === "assistant") {
-    return text.trim() === "" ? [] : [{ op: "message", id: str(o.id) ?? "message:assistant", role: "assistant", text: showControls(text) }];
+    return text.trim() === "" ? [] : [{ op: "message", id: str(o.id) ?? fallbackId("assistant", turn, line), role: "assistant", text: showControls(text) }];
   }
   return [];
 }
@@ -138,7 +145,7 @@ function readEnd(o: Json): RunItem[] {
   const outcome = outcomeOf(word);
   const usage = isObj(o.usage) ? o.usage : null;
   let tokens = null;
-  if (usage) {
+  if (usage && ["input", "output", "cachedInput"].some((k) => num(usage[k]) !== null)) {
     const cached = num(usage.cachedInput) ?? 0;
     tokens = { input: Math.max(0, (num(usage.input) ?? 0) - cached), output: num(usage.output) ?? 0, cacheRead: cached, cacheWrite: 0 };
   }
@@ -174,7 +181,7 @@ export const readVibeLine: RunReader = (line, ctx) => {
         return [{ op: "start", sessionId: null, model: null, permissionMode: null, apiKeySource, cwd: null, additionalDirs: [] }];
       }
       case "message":
-        return readMessage(o);
+        return readMessage(o, ctx.turn, line);
       case "reasoning":
         return [];
       case "effect":

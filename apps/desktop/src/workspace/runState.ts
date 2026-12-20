@@ -109,9 +109,26 @@ export function interruptOpenTools(state: RunState): void {
   for (const s of state.steps) if (s.kind === "tool" && s.status === "running") s.status = "interrupted";
 }
 
+const isAbsolute = (p: string) => /^(?:[\\/]|[A-Za-z]:[\\/])/.test(p);
+
+/**
+ * A path as the agent wrote it, made absolute: a relative one (Vibe reports the path as the model
+ * wrote it) is resolved against `root`, `.` and `..` segments folded. An absolute path is left alone.
+ */
+function absolutePath(path: string, root: string): string {
+  if (isAbsolute(path)) return path;
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const lead = /^(?:[A-Za-z]:)?[\\/]?/.exec(root)?.[0] ?? "";
+  const parts = root.slice(lead.length).split(/[\\/]+/).filter(Boolean);
+  for (const seg of path.split(/[\\/]+/)) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return lead + parts.join(sep);
+}
+
 function relativeTo(path: string, root: string): string | null {
-  // A relative path (Vibe reports the path as the model wrote it) is already relative to the cwd.
-  if (!/^(?:[\\/]|[A-Za-z]:[\\/])/.test(path)) return path === "" ? null : path;
   if (!isUnderPath(path, root)) return null;
   const rel = path.slice(root.replace(/[\\/]+$/, "").length).replace(/^[\\/]+/, "");
   return rel === "" ? null : rel;
@@ -188,11 +205,13 @@ export function applyItems(state: RunState, items: RunItem[]): RunReading | null
         break;
       }
       case "fileChange":
+        const root = state.cwd ?? state.taskPath;
+        const path = absolutePath(item.path, root);
         push(state, {
           kind: "file",
           id: `file:${state.seq++}`,
-          path: item.path,
-          rel: relativeTo(item.path, state.cwd ?? state.taskPath),
+          path,
+          rel: relativeTo(path, root),
           change: item.change,
         });
         raise("toolDone");

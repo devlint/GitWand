@@ -254,6 +254,21 @@ describe("applyItems: Codex", () => {
     expect(st.steps.filter((s) => s.kind === "file").pop()).toMatchObject({ rel: "old.txt", change: "delete" });
   });
 
+  it("a relative file path is resolved against the cwd; one that leaves it has no rel", () => {
+    const st = fresh({ cwd: "/repo" });
+    applyItems(st, [
+      { op: "fileChange", toolId: "a", path: "src/a.txt", change: "modify" },
+      { op: "fileChange", toolId: "b", path: "src/../b.txt", change: "add" },
+      { op: "fileChange", toolId: "c", path: "../outside.txt", change: "add" },
+    ]);
+    const files = st.steps.filter((s) => s.kind === "file");
+    expect(files.map((f) => [f.path, f.rel])).toEqual([
+      ["/repo/src/a.txt", "src/a.txt"],
+      ["/repo/b.txt", "b.txt"],
+      ["/outside.txt", null],
+    ]);
+  });
+
   it("an agent error notice is a step and no reading", () => {
     const st = codex();
     expect(applyItems(st, [{ op: "notice", code: "agentError", text: "boom" }])).toBeNull();

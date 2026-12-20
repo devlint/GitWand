@@ -114,6 +114,63 @@ describe("vibe reader", () => {
     expect(readAll("cut-start")[0]).toEqual({ op: "notice", code: "cut", text: "" });
   });
 
+  const eff = (state: object, extra: object = {}) =>
+    JSON.stringify({ id: "effect-x", type: "effect", title: "shell", detail: { toolName: "shell", kind: "shell", input: { command: "ls" } }, state, ...extra });
+  const ctx = { first: false, turn: 1 };
+
+  it("a failed effect that is not a denial is a failed result; a cancelled one too", () => {
+    const failed = read(eff({ status: "failed", error: { code: "boom", message: "it broke" } }), ctx);
+    expect(of(failed, "denied")).toHaveLength(0);
+    expect(of(failed, "toolResult")).toEqual([{ op: "toolResult", toolId: "effect-x", ok: false, output: "it broke", outputTruncated: false, file: null }]);
+    const cancelled = read(eff({ status: "cancelled", reason: "user stopped" }), ctx);
+    expect(of(cancelled, "tool")).toHaveLength(1);
+    expect(of(cancelled, "toolResult")).toEqual([{ op: "toolResult", toolId: "effect-x", ok: false, output: "user stopped", outputTruncated: false, file: null }]);
+  });
+
+  it("the stderr, stderr-cut and truncated markers are notices", () => {
+    expect(read(JSON.stringify({ type: "gitwand/stderr", line: "warn" }), ctx)).toEqual([{ op: "notice", code: "stderr", text: "warn" }]);
+    expect(read(JSON.stringify({ type: "gitwand/stderr-cut" }), ctx)).toEqual([{ op: "notice", code: "stderr-cut", text: "" }]);
+    expect(read(JSON.stringify({ type: "gitwand/truncated", bytes: 42 }), ctx)).toEqual([{ op: "notice", code: "truncated", text: "42" }]);
+  });
+
+  it("ask-denied: the skipped effect carries its reason", () => {
+    const denied = of(readAll("ask-denied"), "denied");
+    expect(denied[1].reason).toBe("Tool execution denied by approval callback");
+    const skipped = read(eff({ status: "skipped", reason: "nope" }), ctx);
+    expect(of(skipped, "denied")).toEqual([{ op: "denied", toolId: "effect-x", tool: "shell", reason: "nope" }]);
+  });
+
+  it("a completed tool's output: outputText, stdout, content, compact JSON, capped", () => {
+    const out = (state: object) => of(read(eff({ status: "completed", ...state }), ctx), "toolResult")[0];
+    expect(out({ outputText: "text", output: { stdout: "no" } }).output).toBe("text");
+    expect(out({ outputText: "", output: { stdout: "so" } }).output).toBe("so");
+    expect(out({ output: { content: "co" } }).output).toBe("co");
+    expect(out({ output: { count: 1 } }).output).toBe('{"count":1}');
+    expect(out({}).output).toBe("");
+    const big = out({ outputText: "x".repeat(70 * 1024) });
+    expect(big.outputTruncated).toBe(true);
+    expect(big.output.length).toBe(64 * 1024);
+  });
+
+  it("id-less messages get distinct ids", () => {
+    const m = (text: string, role = "assistant") => JSON.stringify({ type: "message", role, content: [{ type: "text", text }] });
+    const ids = [m("one"), m("two"), m("one", "user")].flatMap((l) => of(read(l, ctx), "message").map((x) => x.id));
+    expect(new Set(ids).size).toBe(3);
+    const other = of(read(m("one"), { first: false, turn: 2 }), "message")[0].id;
+    expect(other).not.toBe(ids[0]);
+  });
+
+  it("an empty user message keeps its start and turn start but gives no message", () => {
+    const l = JSON.stringify({ id: "u", sessionId: "s1", type: "message", role: "user", source: "turn_start", content: [] });
+    const items = read(l, ctx);
+    expect(items.map((i) => i.op)).toEqual(["start", "turnStart"]);
+  });
+
+  it("an end whose usage has no numeric fields has no tokens", () => {
+    const l = JSON.stringify({ type: "gitwand/vibe-end", outcome: "finished", usage: {} });
+    expect(of(read(l, ctx), "end")[0].tokens).toBeNull();
+  });
+
   it("never throws on any fixture line, whole or cut at 10 seeded offsets", () => {
     let seed = 11;
     const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
