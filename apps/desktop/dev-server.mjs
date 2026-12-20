@@ -2528,6 +2528,24 @@ async function devCodexLogin() {
 
 const VIBE_INSTALL_SENTENCE = "Binaire `vibe` introuvable. Installez-le avec `curl -LsSf https://mistral.ai/vibe/install.sh | bash`.";
 
+/** A regular file, or false. */
+function devIsFile(p) {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The first of `names` found in a directory of the server's PATH, or null. */
+function devFindOnPath(names) {
+  for (const dir of (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":")) {
+    if (!dir) continue;
+    for (const name of names) if (devIsFile(join(dir, name))) return join(dir, name);
+  }
+  return null;
+}
+
 /**
  * The `vibe` a run starts, as the dev terminal does: on the server's PATH
  * (so a stand-in wins in tests), else `~/.local/bin/vibe` (where `uv tool
@@ -2535,25 +2553,7 @@ const VIBE_INSTALL_SENTENCE = "Binaire `vibe` introuvable. Installez-le avec `cu
  */
 function devVibeBin() {
   const exe = process.platform === "win32" ? ["vibe.exe", "vibe.cmd", "vibe"] : ["vibe"];
-  for (const dir of (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":")) {
-    if (!dir) continue;
-    for (const name of exe) {
-      try {
-        if (statSync(join(dir, name)).isFile()) return join(dir, name);
-      } catch {
-        /* not here */
-      }
-    }
-  }
-  for (const name of exe) {
-    const p = join(homedir(), ".local", "bin", name);
-    try {
-      if (statSync(p).isFile()) return p;
-    } catch {
-      /* not here */
-    }
-  }
-  return "vibe";
+  return devFindOnPath(exe) ?? exe.map((name) => join(homedir(), ".local", "bin", name)).find(devIsFile) ?? "vibe";
 }
 
 /** `vibe --help` against the floor of `VIBE_RUN_FLAGS`, as Rust's `vibe_floor`. */
@@ -2589,19 +2589,7 @@ const OPENCODE_INSTALL_SENTENCE = "Binaire `opencode` introuvable. Installez-le 
  * come before PATH.
  */
 function devOpencodeBin() {
-  const sepChar = process.platform === "win32" ? ";" : ":";
   const names = process.platform === "win32" ? ["opencode.exe", "opencode.cmd", "opencode"] : ["opencode"];
-  const isFile = (p) => {
-    try {
-      return statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  };
-  for (const dir of (process.env.PATH ?? "").split(sepChar)) {
-    if (!dir) continue;
-    for (const name of names) if (isFile(join(dir, name))) return join(dir, name);
-  }
   const home = homedir();
   const candidates = [
     join(home, ".opencode", "bin", "opencode"),
@@ -2613,7 +2601,7 @@ function devOpencodeBin() {
     "/usr/local/bin/opencode",
     "/usr/bin/opencode",
   ];
-  return candidates.find(isFile) ?? null;
+  return devFindOnPath(names) ?? candidates.find(devIsFile) ?? null;
 }
 
 /**
@@ -2624,14 +2612,16 @@ function devOpencodeBin() {
 async function devOpencodeFloor() {
   const bin = devOpencodeBin();
   if (!bin) return { installed: false, supported: false, checked: true, bin };
+  // As `stdout_within`: stdout only, and nothing unless it exited 0 and printed something.
   const v = await spawnCapture(bin, ["--version"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
   if (v.error?.code === "ENOENT") return { installed: false, supported: false, checked: true, bin };
-  const major = v.error ? null : parseOpencodeMajor(v.stdout);
+  const major = v.error || v.code !== 0 || v.stdout === "" ? null : parseOpencodeMajor(v.stdout);
   if (major === null) return { installed: true, supported: false, checked: false, bin };
   if (major < 2) return { installed: true, supported: false, checked: true, bin };
+  // As `help_mentions`: stdout and stderr, whatever the exit status; no output at all is no answer.
   const h = await spawnCapture(bin, ["serve", "--help"], { env: claudeSpawnEnv, timeoutMs: 10_000 });
-  if (h.error) return { installed: true, supported: false, checked: false, bin };
   const help = h.stdout + h.stderr;
+  if (h.error || help === "") return { installed: true, supported: false, checked: false, bin };
   return { installed: true, supported: OPENCODE_SERVE_FLAGS.every((f) => helpHasFlag(help, f)), checked: true, bin };
 }
 
@@ -10188,19 +10178,8 @@ async function handleRequest(req, res) {
     // GET /api/opencode-cli-detect
     if (url.pathname === "/api/opencode-cli-detect" && req.method === "GET") {
       try {
-        const OPENCODE = resolveBin("opencode");
-        const exists = (() => {
-          try { return existsSync(OPENCODE); } catch { return false; }
-        })();
-        let resolved = exists ? OPENCODE : "";
-        if (!resolved) {
-          try {
-            const r = spawnSync(process.platform === "win32" ? "where" : "which", ["opencode"], { encoding: "utf-8" });
-            if (r.status === 0 && r.stdout.trim()) {
-              resolved = r.stdout.split(/\r?\n/)[0].trim();
-            }
-          } catch { /* ignore */ }
-        }
+        // The same lookup as the runs (`devOpencodeBin`, Rust's `resolve_opencode_binary` order).
+        const resolved = devOpencodeBin() ?? "";
 
         if (!resolved) {
           return jsonResponse(req, res, {
@@ -13415,7 +13394,8 @@ async function handleRequest(req, res) {
       const { id } = await readBody(req);
       const entry = devPtys.get(id);
       if (entry && !entry.proc.run) return jsonResponse(req, res, { error: "not a run" }, 409);
-      if (entry) entry.proc.kill();
+      // An OpenCode run's Stop awaits its interrupt (1 s at most), as Rust's `run_stop`.
+      if (entry) await entry.proc.kill();
       return jsonResponse(req, res, { ok: true });
     }
 

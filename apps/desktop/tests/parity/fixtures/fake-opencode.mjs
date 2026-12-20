@@ -23,7 +23,11 @@
  *    `permission.replied` as another client of the server would cause, and
  *    `{"closeStreams": true}`, which ends every event stream (as a restart
  *    of OpenCode's bus would).
- *    Other script keys: `listen: false` (never print the listening line),
+ *    `{"batch": [events]}` sends several events at once.
+ *    `--version` and `serve --help` read the script too: `versionExit` (the
+ *    version is printed, then that exit code), `helpEmpty`, `helpExit`.
+ *    Other script keys: `ignoreHup` (survive SIGHUP until the SIGKILL),
+ *    `getStatus` (GET of a session answers it, `{}`), `listen: false` (never print the listening line),
  *    `exitEarly: true` (exit 4 before listening), `refuseEvents: true`
  *    (`/api/event` answers 500), `dropEventsOnCreate: true` (the create call
  *    ends the event streams and refuses new ones, then answers),
@@ -40,14 +44,21 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const args = process.argv.slice(2);
+const script = (() => {
+  try {
+    return JSON.parse(readFileSync(process.env.FAKE_OC_SCRIPT, "utf8"));
+  } catch {
+    return {};
+  }
+})();
 
 if (args[0] === "--version") {
   console.log(process.env.FAKE_OC_VERSION || "opencode v2.4.4");
-  process.exit(0);
+  process.exit(script.versionExit ?? 0);
 }
 if (args[0] === "serve" && args.includes("--help")) {
-  console.log("opencode serve\n\nOptions:\n  --hostname  hostname to listen on\n  --port      port to listen on");
-  process.exit(0);
+  if (!script.helpEmpty) console.log("opencode serve\n\nOptions:\n  --hostname  hostname to listen on\n  --port      port to listen on");
+  process.exit(script.helpExit ?? 0);
 }
 if (args[0] !== "serve") {
   console.error("fake-opencode: unknown command");
@@ -57,13 +68,7 @@ if (args[0] !== "serve") {
 const log = (entry) => {
   if (process.env.FAKE_OC_LOG) appendFileSync(process.env.FAKE_OC_LOG, JSON.stringify(entry) + "\n");
 };
-const script = (() => {
-  try {
-    return JSON.parse(readFileSync(process.env.FAKE_OC_SCRIPT, "utf8"));
-  } catch {
-    return {};
-  }
-})();
+
 const SID = script.session || "ses_Fake0001";
 const known = new Set([...(script.known || [])]);
 const turns = script.turns || [[{ type: "session.execution.started", data: { sessionID: "$SID" } }, { type: "session.text.ended", data: { sessionID: "$SID", text: "done" } }, { type: "session.execution.succeeded", data: { sessionID: "$SID" } }]];
@@ -82,6 +87,8 @@ log({
 process.stdin.on("data", (b) => log({ stdin: b.toString("utf8") }));
 
 if (script.exitEarly) process.exit(4);
+// Outlives the hang-up until the SIGKILL that follows it (500 ms later).
+if (script.ignoreHup) process.on("SIGHUP", () => {});
 
 const streams = new Set();
 let refuseEvents = !!script.refuseEvents;
@@ -111,6 +118,10 @@ async function play(turn) {
     }
     if (step.delayMs) {
       await new Promise((r) => setTimeout(r, step.delayMs));
+      continue;
+    }
+    if (step.batch) {
+      for (const e of step.batch) send(e);
       continue;
     }
     if (step.closeStreams) {
@@ -182,6 +193,7 @@ const server = createServer((req, res) => {
       return;
     }
     let m = /^\/api\/session\/([A-Za-z0-9_]+)$/.exec(path);
+    if (m && req.method === "GET" && script.getStatus) return json(script.getStatus, {});
     if (m && req.method === "GET") return known.has(m[1]) ? json(200, { data: { id: m[1] } }) : json(404, { message: "not found" });
     if (m && req.method === "PATCH") return known.has(m[1]) ? json(script.patch || 204) : json(404, { message: "not found" });
     m = /^\/api\/session\/([A-Za-z0-9_]+)\/(prompt|interrupt)$/.exec(path);

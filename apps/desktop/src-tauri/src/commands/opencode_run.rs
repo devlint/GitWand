@@ -699,6 +699,10 @@ fn drive(
         Ok(s) => s,
         Err((code, text)) => return fail(&run, code, &text),
     };
+    // Stopped while the session was opening: no session line, no prompt.
+    if run.closed.load(Ordering::SeqCst) {
+        return end(&run);
+    }
     {
         // Under `events`, as the event thread's own end: either it saw the
         // session and ends the run itself, or the run fails here.
@@ -2415,6 +2419,40 @@ mod driver_tests {
         for id in ids {
             assert_eq!(exit_deliveries::of(id), 1, "session {id}");
         }
+    }
+
+    #[test]
+    fn opencode_stop_while_the_session_opens_sends_no_prompt() {
+        let r = repo("oc-stop-opening");
+        let server = FakeServer::start(files(&r).pw, |req, _| {
+            if req.method == "POST" && req.path == "/api/session" {
+                std::thread::sleep(Duration::from_millis(1200));
+                return Some((200, json!({"data":{"id":SID}}).to_string(), vec![]));
+            }
+            req.path
+                .ends_with("/prompt")
+                .then(|| (200, json!({"data":{}}).to_string(), turn_end()))
+        });
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+        server.wait_req("the create call", |q| {
+            q.method == "POST" && q.path == "/api/session"
+        });
+        stop(id);
+        let lines = rest_until_exit(&rx);
+        // The create answers after the stop: the driver must not go on.
+        std::thread::sleep(Duration::from_millis(1800));
+        assert!(
+            !server
+                .requests()
+                .iter()
+                .any(|q| q.path.ends_with("/prompt")),
+            "{:?}",
+            server.requests()
+        );
+        assert!(!lines.iter().any(|l| l.contains("gitwand/session")));
+        assert_eq!(exit_deliveries::of(id), 1);
     }
 
     #[test]

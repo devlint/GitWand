@@ -769,6 +769,21 @@ export function isExecutionEnd(type) {
   return type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted";
 }
 
+/** serde_json's recursion limit (128): the 128th level of arrays and objects is refused, so 127 is the most it reads. */
+const SERDE_DEPTH_LIMIT = 128;
+
+/** Whether `v` nests arrays and objects deeper than serde_json reads. */
+function tooDeep(v) {
+  const stack = [[v, 1]];
+  while (stack.length) {
+    const [x, d] = stack.pop();
+    if (x === null || typeof x !== "object" || x instanceof RustNumber) continue;
+    if (d >= SERDE_DEPTH_LIMIT) return true;
+    for (const c of Array.isArray(x) ? x : Object.values(x)) stack.push([c, d + 1]);
+  }
+  return false;
+}
+
 /**
  * One SSE `data` payload, as `classify_event`: `{ kind: "deliver", line, end }`,
  * `{ kind: "ask", id, action, resources, metadata, toolId }`,
@@ -784,6 +799,7 @@ export function classifyEvent(data, session) {
   } catch {
     return { kind: "drop" };
   }
+  if (tooDeep(v)) return { kind: "drop" };
   if (!isPlain(v) || typeof v.type !== "string") return { kind: "drop" };
   const type = v.type;
   const body = hasOwn(v, "data") ? v.data : null;
@@ -1091,9 +1107,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * effort), releases the run's cards, then hangs up the group.
  *
  * `hub`: the dev permission hub (`hold(…, "verdict")`), or null: every request
- * is refused. `id`: the session id the cards name.
+ * is refused. `id`: the session id the cards name. `testHooks.beforeEvent(data)`
+ * (tests only) runs before each event is handled, so a test can make the
+ * driver fail.
  */
-export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, resume = null, hub = null, listenTimeoutMs = 20_000, requestTimeoutMs = 5_000, sseIdleMs = 120_000, followUpWaitMs = 3_000 }) {
+export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, resume = null, hub = null, listenTimeoutMs = 20_000, requestTimeoutMs = 5_000, sseIdleMs = 120_000, followUpWaitMs = 3_000, testHooks = null }) {
   const password = newPassword();
   const child = spawn(program, opencodeServeArgs(), { cwd, env: applyOpencodeEnv(env, password), detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const dataCbs = [];
@@ -1177,6 +1195,11 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
   /** An error line, then the end. After a Stop from GitWand there is nothing to report. */
   const fail = (code, text) => {
     if (!stopped) emit(errorLine(code, text));
+    end();
+  };
+  /** As Rust's `guarded`: a driver failure ends the run with a reason, never an uncaught exception. */
+  const driverFailed = () => {
+    if (!stopped && !closed) emit(errorLine("serverStart", DRIVER_FAILED));
     end();
   };
 
@@ -1265,7 +1288,14 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
           if (closed) return false;
           if (session === null) {
             if (early.length < EARLY_EVENTS_CAP) early.push(data);
-          } else handleEvent(data);
+            return true;
+          }
+          try {
+            handleEvent(data);
+          } catch {
+            driverFailed();
+            return false;
+          }
           return true;
         },
       });
@@ -1280,6 +1310,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
 
   function handleEvent(data) {
     if (session === null) return;
+    testHooks?.beforeEvent?.(data);
     const e = classifyEvent(data, session);
     switch (e.kind) {
       case "deliver":
@@ -1365,10 +1396,23 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
     stopClient = { port: p, auth, requestTimeoutMs: STOP_INTERRUPT_TIMEOUT_MS, sseIdleMs };
     if (closed) return end();
     // Subscribed before anything else, so nothing of the session is missed.
-    const opened = await new Promise((r) => void streamEvents(r).catch(() => r(false)));
+    let wasOpen = false;
+    const opened = await new Promise((r) => {
+      const report = (ok) => {
+        wasOpen ||= ok;
+        r(ok);
+      };
+      streamEvents(report).catch(() => {
+        // Before the open, `drive` reports it; after, the run ends with a reason.
+        if (wasOpen) driverFailed();
+        else r(false);
+      });
+    });
     if (!opened) return fail("serverStart", "GitWand could not follow OpenCode's events.");
     const s = await openSession();
     if (s.code) return fail(s.code, s.text);
+    // Stopped while the session was opening: no session line, no prompt.
+    if (closed) return end();
     if (eventsEnded) return fail("serverStart", EVENTS_LOST);
     emit(sessionLine(s.ok));
     session = s.ok;
@@ -1377,10 +1421,7 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
   }
 
   emit(agentLoginLine("unknown"));
-  void drive().catch(() => {
-    if (!stopped && !closed) emit(errorLine("serverStart", DRIVER_FAILED));
-    end();
-  });
+  void drive().catch(driverFailed);
 
   return {
     run: true,
@@ -1391,13 +1432,13 @@ export function spawnServeRun({ id, program, cwd, env, prompt, level, maxTurns, 
       if (dataCbs.length === 1) for (const c of pending.splice(0)) cb(c);
     },
     onExit: (cb) => exitCbs.push(cb),
-    /** Stop: the interrupt (1 s, best effort), the cards released, then the group hung up. */
+    /** Stop, as `stop_opencode`: the interrupt (1 s, best effort), then the cards released, then the group hung up. */
     async kill() {
       if (exited || killed || stopped) return;
       stopped = true;
       closed = true;
-      hub?.sessionExited(id);
       await interrupt(stopClient);
+      hub?.sessionExited(id);
       stream?.abort();
       hangUp();
     },

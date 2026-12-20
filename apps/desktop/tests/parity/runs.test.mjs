@@ -933,11 +933,21 @@ describe("runs: OpenCode pure parts (Rust probe vs dev-runs.mjs)", () => {
     "null",
     "",
     ev("session.text.ended", { text: "z".repeat(300 * 1024) }),
+    // serde_json reads 127 levels of nesting at most (root object = 1, data = 2).
+    ...[124, 125, 126, 127, 128].map((k) => '{"type":"session.text.ended","data":{"sessionID":"' + S + '","x":' + "[".repeat(k) + "]".repeat(k) + "}}"),
+    ...[125, 126, 127].map((k) => '{"type":"permission.asked","data":{"sessionID":"' + S + '","id":"per_d","action":"edit","metadata":' + '{"a":'.repeat(k) + "1" + "}".repeat(k) + "}}"),
   ];
   it.each(events.map((e, i) => [i, e]))("event %i", (_, data) => {
     for (const session of [S, "ses_Other"]) {
       expect(probe({ action: "opencode-event", data, session })).toEqual(JSON.parse(JSON.stringify(classifyEvent(data, session))));
     }
+  });
+
+  it("an event nested deeper than serde_json reads is dropped", () => {
+    const deep = (k) => '{"type":"session.text.ended","data":{"sessionID":"' + S + '","x":' + "[".repeat(k) + "]".repeat(k) + "}}";
+    // Root object and data are 2 levels: 125 arrays read, 126 do not.
+    expect(classifyEvent(deep(125), S).kind).toBe("deliver");
+    expect(classifyEvent(deep(126), S).kind).toBe("drop");
   });
 
   it("an event keeps serde_json's numbers and key order in its line", () => {
@@ -1179,6 +1189,21 @@ describe.skipIf(!posix)("runs: dev-server OpenCode routes", () => {
     expect(info).toEqual({ installed: true, supported: true, login: "unknown", platformRefused: false });
   });
 
+  it("a version that fails or a help that says nothing: not checked, as Rust's floor", async () => {
+    for (const script of [{ versionExit: 1 }, { helpEmpty: true }]) {
+      writeScript(script);
+      const info = await dev.fetch("/api/run-agent-info?agent=opencode").then((r) => r.json());
+      expect(info).toEqual({ installed: true, supported: false, login: "unknown", platformRefused: false });
+      const res = await start(task);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("GitWand could not check this OpenCode (`opencode --version` failed).");
+    }
+    // A help printed with a failing exit still counts (`help_mentions` reads it whatever the status).
+    writeScript({ helpExit: 1 });
+    expect((await dev.fetch("/api/run-agent-info?agent=opencode").then((r) => r.json())).supported).toBe(true);
+    writeScript({});
+  });
+
   it("refuses a dollar limit, the main checkout, a bad session id and a worktree with plugins", async () => {
     const budget = await start(task, { maxBudgetUsd: 2 });
     expect(budget.status).toBe(400);
@@ -1257,8 +1282,9 @@ describe.skipIf(!posix)("runs: dev-server OpenCode routes", () => {
     // Raw writes never reach a run.
     expect((await post("/api/terminal-write", { id, data: "x\n" })).status).toBe(409);
 
-    // Stop: the interrupt, one exit with no code, no server left.
+    // Stop: the interrupt (awaited before the answer), one exit with no code, no server left.
     expect((await post("/api/run-stop", { id })).status).toBe(200);
+    expect(requests().some((r) => r.path === `/api/session/${SID}/interrupt`)).toBe(true);
     await until(() => a.events.some((e) => e.eof), "eof");
     expect(a.events.filter((e) => e.eof)).toEqual([{ eof: true, code: null }]);
     expect(requests().some((r) => r.path === `/api/session/${SID}/interrupt`)).toBe(true);
@@ -1333,6 +1359,23 @@ describe.skipIf(!posix)("runs: dev-server OpenCode routes", () => {
     expect(requests().some((r) => r.path.endsWith("/prompt"))).toBe(false);
   }, 20_000);
 
+  it("a PATCH answering 404 is a gone session; a GET answering 503 is a start error", async () => {
+    writeFileSync(logFile, "");
+    writeScript({ known: ["ses_Old0003"], patch: 404 });
+    const one = await (await start(task, { resume: "ses_Old0003" })).json();
+    const a = sse(`/api/terminal-attach?id=${one.id}`);
+    await until(() => a.events.some((e) => e.eof), "eof");
+    expect(lines(a.events).filter((l) => l.type === "gitwand/error")).toEqual([{ type: "gitwand/error", code: "sessionGone", text: SESSION_GONE }]);
+
+    writeScript({ known: ["ses_Old0004"], getStatus: 503 });
+    const two = await (await start(task, { resume: "ses_Old0004" })).json();
+    const b = sse(`/api/terminal-attach?id=${two.id}`);
+    await until(() => b.events.some((e) => e.eof), "eof");
+    expect(lines(b.events).filter((l) => l.type === "gitwand/error")).toEqual([{ type: "gitwand/error", code: "serverStart", text: "OpenCode could not open the session (HTTP 503)." }]);
+    expect(requests().some((r) => r.method === "PATCH" && r.path === "/api/session/ses_Old0004")).toBe(false);
+    expect(requests().some((r) => r.path.endsWith("/prompt"))).toBe(false);
+  }, 20_000);
+
   it("a refused PATCH does not continue the session", async () => {
     writeFileSync(logFile, "");
     writeScript({ known: ["ses_Old0002"], patch: 500 });
@@ -1375,7 +1418,21 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
     copyFileSync(join(here, "fixtures", "fake-opencode.mjs"), bin);
     chmodSync(bin, 0o755);
   });
-  afterAll(() => {
+  const procs = [];
+  afterAll(async () => {
+    // Every fake server this block started goes, whatever a test left behind.
+    for (const p of procs) await p.kill().catch(() => {});
+    for (const f of existsSync(root) ? readdirSync(root).filter((x) => x.startsWith("log-")) : []) {
+      const first = readFileSync(join(root, f), "utf8").split("\n")[0];
+      const pid = first ? JSON.parse(first).pid : null;
+      if (pid) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          /* gone */
+        }
+      }
+    }
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
@@ -1398,6 +1455,7 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
       hub: null,
       ...opts,
     });
+    procs.push(p);
     p.onData((c) => out.push(c));
     p.onExit((e) => exits.push(e));
     const requests = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.method) : []);
@@ -1526,5 +1584,56 @@ describe.skipIf(!posix)("runs: the OpenCode driver (spawnServeRun on the fake)",
         return true;
       }
     }, "the server gone");
+  });
+
+  it("stop while the session opens: no session line, no prompt, one exit", async () => {
+    // The server outlives the hang-up for 500 ms and answers the create inside it.
+    const r = run({ ignoreHup: true, createDelayMs: 300 });
+    await until(() => r.requests().some((q) => q.method === "POST" && q.path === "/api/session"), "the create call");
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+    await new Promise((x) => setTimeout(x, 600));
+    expect(r.requests().some((q) => q.path.endsWith("/prompt"))).toBe(false);
+    expect(r.lines().some((l) => l.type === "gitwand/session")).toBe(false);
+    expect(errors(r)).toEqual([]);
+    expect(r.exits).toEqual([{ exitCode: null }]);
+  });
+
+  it("a driver failure while handling an event ends the run with DRIVER_FAILED, once", async () => {
+    let thrown = 0;
+    const r = run({}, { testHooks: { beforeEvent: (data) => data.includes("session.text.ended") && (thrown++, true) && boom() } });
+    function boom() {
+      throw new Error("injected");
+    }
+    await until(() => r.exits.length, "exit");
+    await new Promise((x) => setTimeout(x, 100));
+    expect(thrown).toBe(1);
+    expect(errors(r)).toEqual([{ type: "gitwand/error", code: "serverStart", text: DRIVER_FAILED }]);
+    expect(r.exits).toEqual([{ exitCode: null }]);
+  });
+
+  it("a permission.replied before its permission.asked: no card, no reply", async () => {
+    const hub = createDevPermissionHub(() => {});
+    hub.attach();
+    const r = run({ turns: [[evt("session.execution.started"), { otherReplies: "per_Ask1" }, ask, { delayMs: 200 }, evt("session.execution.succeeded")]] }, { hub });
+    await until(() => r.lines().some((l) => l.type === "session.execution.succeeded"), "the turn end");
+    expect(hub.pending()).toEqual([]);
+    expect(r.requests().some((q) => q.path.endsWith("/reply"))).toBe(false);
+    expect(r.lines().some((l) => l.type === "gitwand/denied")).toBe(false);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
+  });
+
+  it("a permission after the step-limit marker: a silent reject, no card, no denied line", async () => {
+    const hub = createDevPermissionHub(() => {});
+    hub.attach();
+    const r = run({ turns: [[evt("session.execution.started"), evt("session.step.started"), { batch: [evt("session.step.started"), ask] }, { waitReply: true }, evt("session.execution.succeeded")]] }, { hub, maxTurns: 1 });
+    await until(() => r.requests().some((q) => q.path.endsWith("/reply")), "the reply");
+    expect(r.requests().find((q) => q.path.endsWith("/reply")).body).toEqual({ decision: "reject", message: "Nobody answered in GitWand." });
+    expect(hub.pending()).toEqual([]);
+    expect(r.lines()).toContainEqual({ type: "gitwand/limit", limit: "turns", max: 1 });
+    expect(r.lines().some((l) => l.type === "gitwand/denied")).toBe(false);
+    await r.p.kill();
+    await until(() => r.exits.length, "exit");
   });
 });
