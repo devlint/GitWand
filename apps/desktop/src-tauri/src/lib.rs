@@ -1247,6 +1247,7 @@ pub fn run() {
             commands::task_changes::task_changes,
             commands::task_changes::task_file_diff,
             commands::task_changes::git_ahead_behind,
+            commands::run_actions::run_actions_list,
             commands::worktree_trust::worktree_hooks_trust,
             commands::worktree_trust::worktree_hooks_trust_set,
             commands::read::preview_merge,
@@ -2215,6 +2216,13 @@ pub fn tasks_sync_parity(
 pub fn task_changes_parity(cwd: String) -> Result<serde_json::Value, String> {
     let changes = tauri::async_runtime::block_on(commands::task_changes::task_changes(cwd))?;
     serde_json::to_value(changes).map_err(|e| format!("serialize failure: {e}"))
+}
+
+/// Parity entry point for `run_actions_list`.
+pub fn run_actions_list_parity(task_path: String) -> Result<serde_json::Value, String> {
+    let listing =
+        tauri::async_runtime::block_on(commands::run_actions::run_actions_list(task_path))?;
+    serde_json::to_value(listing).map_err(|e| format!("serialize failure: {e}"))
 }
 
 /// Parity entry point for `task_file_diff`.
