@@ -41,6 +41,11 @@ const badInput = reactive({ turns: false, budget: false });
 let sent = false;
 watch(() => props.others, () => (sent = false));
 watch(form, () => (sent = false), { deep: true });
+// The dollar field is unmounted (or remounted empty) with the agent: its half-typed text goes with it.
+watch(
+  () => form.agent,
+  () => (badInput.budget = false),
+);
 function onNumber(which: "turns" | "budget", e: Event) {
   badInput[which] = (e.target as HTMLInputElement).validity?.badInput === true;
 }

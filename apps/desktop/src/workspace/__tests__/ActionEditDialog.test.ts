@@ -216,6 +216,20 @@ describe("ActionEditDialog", () => {
     expect(save().disabled).toBe(false);
   });
 
+  it("a half-typed dollar limit is forgotten when the field goes away and comes back", async () => {
+    await mount(null);
+    const budget = dlg().querySelectorAll<HTMLInputElement>("input[type=number]")[1];
+    Object.defineProperty(budget, "validity", { value: { badInput: true }, configurable: true });
+    await type(budget, "");
+    expect(dlg().textContent).toContain(tw("action.badBudget"));
+    expect(save().disabled).toBe(true);
+    await check(radio("codex"));
+    expect(dlg().textContent).not.toContain(tw("action.badBudget"));
+    await check(radio("claude"));
+    expect(dlg().textContent).not.toContain(tw("action.badBudget"));
+    expect(save().disabled).toBe(false);
+  });
+
   it("has no pill-shaped button", () => {
     const src = source;
     expect(src).not.toContain("--radius-pill");
