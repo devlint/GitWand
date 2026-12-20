@@ -1259,7 +1259,7 @@ pub(crate) fn read_capped_line(
 }
 
 /// The marker standing for a stdout line over the cap.
-fn truncated_marker(bytes: usize) -> String {
+pub(crate) fn truncated_marker(bytes: usize) -> String {
     format!("{{\"type\":\"gitwand/truncated\",\"bytes\":{bytes}}}\n")
 }
 

@@ -71,7 +71,7 @@ fn str_field<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str)
 }
 
-fn display_path(path: &str, cwd: Option<&Path>) -> String {
+pub(crate) fn display_path(path: &str, cwd: Option<&Path>) -> String {
     if let Some(cwd) = cwd {
         if let Ok(rel) = Path::new(path).strip_prefix(cwd) {
             let rel = rel.to_string_lossy();
@@ -83,7 +83,7 @@ fn display_path(path: &str, cwd: Option<&Path>) -> String {
     path.to_string()
 }
 
-fn plain(text: &str, detail: Option<String>) -> PermissionSummary {
+pub(crate) fn plain(text: &str, detail: Option<String>) -> PermissionSummary {
     let (text, truncated) = cap(text, TEXT_CAP);
     PermissionSummary {
         text,
@@ -93,7 +93,7 @@ fn plain(text: &str, detail: Option<String>) -> PermissionSummary {
     }
 }
 
-fn json_summary(text: String, detail: Option<String>) -> PermissionSummary {
+pub(crate) fn json_summary(text: String, detail: Option<String>) -> PermissionSummary {
     let (text, t1) = cap(&text, JSON_CAP);
     let (detail, t2) = match detail {
         Some(d) => {
