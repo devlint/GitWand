@@ -125,6 +125,12 @@ describe("resolveInstruction", () => {
     expect(r.ok && r.text).toContain("old-unit");
     expect(b.branchPr).not.toHaveBeenCalled();
   });
+  it("without a known PR, the lookup's head wins over a caller's head sha", async () => {
+    const d = deps({ checks: vi.fn(async () => [{ ...job("head-lint", 2), commitSha: "abc" }]) });
+    const r = await resolveInstruction("{failingChecks}", TASK, d, { headSha: "stale" });
+    expect(d.branchPr).toHaveBeenCalledTimes(1);
+    expect(r.ok && r.text).toContain("- head-lint (FAILURE)");
+  });
   it("known facts skip the reads", async () => {
     const d = deps();
     const r = await resolveInstruction("{failingChecks}{prComments}", TASK, d, {
