@@ -370,8 +370,19 @@ function onKey(e: KeyboardEvent) {
   color: var(--color-danger);
   line-height: 1.5;
 }
+/*
+ * The write confirmation sits in BaseModal's footer, beside Back and "Start and
+ * allow changes". At the md width only ~180px are left beside them, so the
+ * sentence takes at least 16rem: when that does not fit, the footer (which
+ * wraps only while it holds the sentence) puts it on its own row above the
+ * buttons, at full width. The buttons are not restyled here.
+ */
+:global(.base-modal__footer:has(> .ws-run__confirm)) {
+  flex-wrap: wrap;
+}
 .ws-run__confirm {
-  flex: 1;
+  flex: 1 1 16rem;
+  min-width: 0;
   margin: 0;
   font-size: var(--font-size-sm);
   line-height: 1.5;

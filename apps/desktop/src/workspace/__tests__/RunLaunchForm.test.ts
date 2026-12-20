@@ -16,6 +16,8 @@ vi.mock("../../utils/backend-runs", () => ({
 
 import { runAgentInfo } from "../../utils/backend-runs";
 import RunLaunchForm from "../RunLaunchForm.vue";
+import formSource from "../RunLaunchForm.vue?raw";
+import { ruleBodies, strip, styleOf } from "./cssRules";
 
 const task: Task = { repoPath: "/r", path: "/r/wt", branch: "task/x", head: "abc", isMain: false, isLocked: false, error: null, id: "1", name: null, owned: true, dismissedPr: null };
 let app: App | null = null;
@@ -350,6 +352,24 @@ describe("RunLaunchForm", () => {
     };
     afterEach(() => vi.restoreAllMocks());
     const mod = (o: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, ...o });
+
+    it("the confirmation sentence keeps a readable width: it wraps above the buttons rather than squeeze beside them", () => {
+      const css = strip(styleOf(formSource));
+      // The footer is BaseModal's: it wraps only while it holds the sentence.
+      expect(ruleBodies(css, ":global(.base-modal__footer:has(> .ws-run__confirm))")).toContain("flex-wrap: wrap");
+      const body = ruleBodies(css, ".ws-run__confirm");
+      expect(body).toContain("flex: 1 1 16rem");
+      expect(body).toContain("min-width: 0");
+      // .bm-btn stays untouched (AGENTS.md): no rule of this form names it.
+      expect(css).not.toContain(".bm-btn");
+    });
+
+    it("the confirmation keeps its alert role", async () => {
+      await mount({ preset: P() });
+      start().click();
+      await nextTick();
+      expect(dlg().querySelector(".ws-run__confirm")!.getAttribute("role")).toBe("alert");
+    });
 
     it("a double click on Start does not start at write; Back has the focus", async () => {
       const { started } = await mount({ preset: P() });
