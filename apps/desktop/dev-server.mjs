@@ -18,7 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
-import { devListRunActions, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
+import { devListRunActions, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
@@ -8926,6 +8926,7 @@ async function handleRequest(req, res) {
     // GET /api/gh-job-log-tail?cwd=<path>&jobId=<n>  — mirrors `gh_job_log_tail`:
     // the last 64 KiB of a GitHub Actions job log, from the first full line.
     if (url.pathname === "/api/gh-job-log-tail" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
       const cwd = url.searchParams.get("cwd");
       const rawId = url.searchParams.get("jobId");
       if (!cwd || !rawId) return jsonResponse(req, res, { error: "Missing cwd or jobId" }, 400);
@@ -8937,7 +8938,10 @@ async function handleRequest(req, res) {
         // The base repo, as the annotations route resolves it (`gh_base_target`).
         const nwo = await devRestBaseNwo(resolve(cwd), token);
         if (!nwo) return jsonResponse(req, res, { error: "Could not determine GitHub repo" }, 400);
-        const resp = await githubFetch(`/repos/${nwo}/actions/jobs/${jobId}/logs`, token);
+        // The 30 s of the Rust command (`JOB_LOG_TIMEOUT`), over the whole download.
+        const resp = await githubFetch(`/repos/${nwo}/actions/jobs/${jobId}/logs`, token, undefined, {
+          signal: AbortSignal.timeout(JOB_LOG_TIMEOUT_MS),
+        });
         if (!resp.ok) return jsonResponse(req, res, { error: `GitHub API ${resp.status}` }, 500);
         const declared = Number(resp.headers.get("content-length") ?? 0);
         if (declared > JOB_LOG_READ_MAX) return jsonResponse(req, res, { error: "The job log is too large to read." }, 500);
@@ -8954,6 +8958,9 @@ async function handleRequest(req, res) {
         if (ring.length > keep) ring = ring.subarray(ring.length - keep);
         return jsonResponse(req, res, devLogTail(ring, JOB_LOG_TAIL_BYTES));
       } catch (e) {
+        if (e?.name === "TimeoutError" || e?.name === "AbortError") {
+          return jsonResponse(req, res, { error: "Reading the job log timed out." }, 500);
+        }
         return jsonResponse(req, res, { error: e?.message ?? String(e) }, 500);
       }
     }

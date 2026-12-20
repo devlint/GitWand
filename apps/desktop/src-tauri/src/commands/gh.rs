@@ -3326,7 +3326,13 @@ fn run_job_log_tail(
     }
     let bytes = read?;
     if !status.success() {
-        return Err(gh_api_failure("gh api job log", &stderr_text, ""));
+        // `gh api` prints GitHub's error JSON on stdout (a 404, or the 410 of an
+        // expired log): `gh_api_failure` words it like the other gh commands.
+        return Err(gh_api_failure(
+            "gh api job log",
+            &stderr_text,
+            &String::from_utf8_lossy(&bytes),
+        ));
     }
     let (text, truncated) = log_tail(&bytes, cap);
     Ok(JobLogTail { text, truncated })
@@ -3561,6 +3567,16 @@ mod job_log_tail_tests {
         )
         .unwrap_err();
         assert!(err.contains("Not Found (HTTP 404)"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_child_with_githubs_json_gets_the_mapped_sentence() {
+        let body = r#"{"message":"Not Found"}"#;
+        let script = format!("echo 'gh: Not Found (HTTP 404)' >&2; printf '%s' '{body}'; exit 1");
+        let err = run_job_log_tail(sh(&script), 100, 1 << 20, Duration::from_secs(20)).unwrap_err();
+        assert_eq!(err, github_api::map_api_error(404, body));
+        assert!(!err.starts_with("gh api job log"), "{err}");
     }
 
     #[cfg(unix)]

@@ -225,3 +225,33 @@ describe("parity: job-log-tail-cut", () => {
     });
   }
 });
+
+describe("dev route: /api/gh-job-log-tail", () => {
+  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
+  let dev;
+  beforeAll(async () => {
+    dev = await startDevServer();
+  }, 15_000);
+  afterAll(async () => {
+    await dev?.stop();
+  });
+
+  it("refuses a cross-origin request, before looking at the parameters", async () => {
+    const res = await dev.fetch("/api/gh-job-log-tail?cwd=%2Ftmp&jobId=1", {
+      headers: { origin: "http://evil.example", "sec-fetch-site": "cross-site" },
+    });
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("Cross-origin request refused");
+  });
+
+  it("a same-origin request with no job id gets past the guard to the 400", async () => {
+    const res = await dev.fetch("/api/gh-job-log-tail?cwd=%2Ftmp");
+    expect(res.status).toBe(400);
+  });
+
+  it("refuses an invalid job id with the Rust sentence", async () => {
+    const res = await dev.fetch("/api/gh-job-log-tail?cwd=%2Ftmp&jobId=0");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("Invalid job id.");
+  });
+});

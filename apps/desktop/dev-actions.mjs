@@ -137,6 +137,8 @@ export function devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }) {
 export const JOB_LOG_TAIL_BYTES = 64 * 1024;
 /** A log bigger than this is refused (`JOB_LOG_READ_MAX`). */
 export const JOB_LOG_READ_MAX = 32 << 20;
+/** The whole job log request (`JOB_LOG_TIMEOUT`). */
+export const JOB_LOG_TIMEOUT_MS = 30_000;
 
 /**
  * Mirror of `log_tail` (commands/gh.rs): the last `cap` bytes of `buf`, from the
