@@ -413,10 +413,6 @@ describe("IntegrationMerge — Fix the CI in the background", () => {
     app!.unmount();
     app = null;
     host.remove();
-    await mount({ pr: FAILING, block: { kind: "ci-failing" }, actionRun: { reason: "Main task" } });
-    app!.unmount();
-    app = null;
-    host.remove();
     await mount({ pr: FAILING, block: { kind: "ci-failing" }, actionRun: { reason: null, pending: true } });
     expect(fixButton()!.disabled).toBe(true);
   });

@@ -59,10 +59,10 @@ const actionReason = computed(() => (actionRun ? actionRun.disabledReason(props.
 const actionPending = ref<BuiltinKey | null>(null);
 const actionError = ref("");
 const failingChecks = computed(() => (props.standing.kind === "pr" && props.standing.ci?.kind === "failing" ? props.standing.ci.failed : null));
-/** The panel's comments belong to the PR on screen: it is not loading and has selected this PR's number. */
+/** The panel's comments belong to the PR on screen: it has selected this PR's number (the diff loading is no reason to hide it). */
 const commentsOfThisPr = computed(() => {
   const p = props.panel;
-  return p !== null && props.standing.kind === "pr" && !p.detailLoading.value && p.selectedPr.value?.number === props.standing.number;
+  return p !== null && props.standing.kind === "pr" && p.selectedPr.value?.number === props.standing.number;
 });
 const hasThreads = computed(() => (commentsOfThisPr.value && props.panel ? sendableThreads(props.panel.prComments.value).length > 0 : false));
 /** What a refusal was about: it is dropped once the task, the PR or the condition changes. */

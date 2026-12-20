@@ -366,9 +366,9 @@ describe("PrPane — contextual Actions", () => {
     expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
   });
 
-  it("Address is absent while the panel loads or holds another PR's comments", async () => {
+  it("Address is absent while the panel's comments are still empty, or hold another PR's", async () => {
     provide();
-    await mount({ standing: PR_STANDING, panel: fakePanel(THREADS, true), error: null });
+    await mount({ standing: PR_STANDING, panel: fakePanel([]), error: null });
     expect(btn(tw("action.addressReviewButton"))).toBeUndefined();
     app!.unmount();
     host.remove();
@@ -405,5 +405,19 @@ describe("PrPane — contextual Actions", () => {
     cur.value = { ...FAILING, ci: null } as PrStanding;
     await settle();
     expect(host.querySelector(".ws-pr__actions [role='alert']")).toBeNull();
+  });
+
+  it("loading the diff (detailLoading on this PR) neither hides Address nor clears a showing refusal", async () => {
+    const a = provide("Refused.");
+    const panel = fakePanel(THREADS);
+    await mount({ standing: PR_STANDING, panel, error: null });
+    btn(tw("action.addressReviewButton"))!.click();
+    await settle();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")!.textContent).toContain("Refused.");
+    panel.detailLoading.value = true;
+    await settle();
+    expect(btn(tw("action.addressReviewButton"))).toBeDefined();
+    expect(host.querySelector(".ws-pr__actions [role='alert']")!.textContent).toContain("Refused.");
+    expect(a.runByKey).toHaveBeenCalledTimes(1);
   });
 });
