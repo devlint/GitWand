@@ -133,7 +133,6 @@ describe("actionTrust", () => {
 
 describe("sharedActionTrust without localStorage", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.resetModules();
   });
 
