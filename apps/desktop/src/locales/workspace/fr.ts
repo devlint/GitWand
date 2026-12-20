@@ -762,6 +762,19 @@ const dict: Record<WorkspaceKey, string> = {
   "action.trustLinesOne": "1 ligne",
   "action.trustLinesOther": "{0} lignes",
   "action.thirdParty": "Cette Action contient du texte écrit par d'autres (commentaires de review, journaux de CI) : vérifiez-le avant de lancer.",
+  "action.newTitle": "Nouvelle Action",
+  "action.editTitle": "Modifier l'Action",
+  "action.name": "Nom",
+  "action.variablesHint": "Variables utilisables dans l'instruction : {branch}, {target}, {taskName}, {diff}, {failingChecks}, {prComments}.",
+  "action.limitsHint": "Laissez une limite vide pour utiliser la valeur par défaut de cet agent.",
+  "action.startWithoutAsking": "Lancer sans demander",
+  "action.startWithoutAskingHint": "Lance cette Action directement depuis la liste, sans afficher le formulaire. Seules vos propres Actions le permettent.",
+  "action.badName": "Donnez un nom de 1 à 60 caractères, sur une seule ligne, sans caractère caché.",
+  "action.nameTaken": "Une autre de vos Actions porte déjà ce nom.",
+  "action.badInstruction": "Écrivez une instruction de 16 000 caractères au plus, sans caractère caché ni de contrôle.",
+  "action.badTurns": "La limite de tours ou d'étapes doit être un nombre entier de 1 à 200.",
+  "action.badBudget": "La limite en dollars doit être comprise entre 0,01 $ et 100 $.",
+  "action.tooMany": "Vous avez déjà 50 Actions. Supprimez-en une avant d'en ajouter une autre.",
 };
 
 export default dict;

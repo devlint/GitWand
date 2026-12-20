@@ -771,6 +771,19 @@ const en = {
   "action.trustLinesOne": "1 line",
   "action.trustLinesOther": "{0} lines",
   "action.thirdParty": "This Action includes text written by others (review comments, CI logs): check it before starting.",
+  "action.newTitle": "New Action",
+  "action.editTitle": "Edit Action",
+  "action.name": "Name",
+  "action.variablesHint": "Variables you can use in the instruction: {branch}, {target}, {taskName}, {diff}, {failingChecks}, {prComments}.",
+  "action.limitsHint": "Leave a limit empty to use the default for this agent.",
+  "action.startWithoutAsking": "Start without asking",
+  "action.startWithoutAskingHint": "Runs this Action straight away from the list, without showing the form. Only your own Actions can do this.",
+  "action.badName": "Give it a name of 1 to 60 characters, on one line, with no hidden characters.",
+  "action.nameTaken": "Another Action of yours already has this name.",
+  "action.badInstruction": "Write an instruction of at most 16,000 characters, without hidden or control characters.",
+  "action.badTurns": "The step or turn limit must be a whole number from 1 to 200.",
+  "action.badBudget": "The dollar limit must be between $0.01 and $100.",
+  "action.tooMany": "You already have 50 Actions. Delete one before adding another.",
 } as const;
 
 export type WorkspaceKey = keyof typeof en;

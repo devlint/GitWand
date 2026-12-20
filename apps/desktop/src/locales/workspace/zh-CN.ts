@@ -762,6 +762,19 @@ const dict: Record<WorkspaceKey, string> = {
   "action.trustLinesOne": "1 行",
   "action.trustLinesOther": "{0} 行",
   "action.thirdParty": "此操作包含他人撰写的文本（评审评论、CI 日志）：开始前请先检查。",
+  "action.newTitle": "新建操作",
+  "action.editTitle": "编辑操作",
+  "action.name": "名称",
+  "action.variablesHint": "指令中可用的变量：{branch}、{target}、{taskName}、{diff}、{failingChecks}、{prComments}。",
+  "action.limitsHint": "限制留空则使用此代理的默认值。",
+  "action.startWithoutAsking": "无需询问直接开始",
+  "action.startWithoutAskingHint": "从列表中直接运行此操作，不显示表单。只有你自己的操作可以这样做。",
+  "action.badName": "请输入 1 到 60 个字符的名称，单行，且不含隐藏字符。",
+  "action.nameTaken": "你的另一个操作已使用此名称。",
+  "action.badInstruction": "请输入不超过 16,000 个字符的指令，不含隐藏字符或控制字符。",
+  "action.badTurns": "轮数或步数限制必须是 1 到 200 的整数。",
+  "action.badBudget": "美元限制必须介于 $0.01 与 $100 之间。",
+  "action.tooMany": "你已有 50 个操作。请先删除一个再添加。",
 };
 
 export default dict;
