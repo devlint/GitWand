@@ -4,10 +4,10 @@
  * it emits the draft and the caller saves it (`savePersonalAction`), showing a
  * refusal it still throws. The refusal sentences appear after the first Save.
  */
-import { computed, reactive, ref, useId } from "vue";
+import { computed, reactive, ref, useId, watch } from "vue";
 import BaseModal from "../components/BaseModal.vue";
 import { useI18n } from "../composables/useI18n";
-import type { PersonalRunAction } from "../composables/useSettings";
+import { useSettings, type PersonalRunAction } from "../composables/useSettings";
 import type { RunAgentId, RunLevel } from "../utils/backend-runs";
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
@@ -21,6 +21,7 @@ const props = defineProps<{ action: PersonalRunAction | null; others: PersonalRu
 const emit = defineEmits<{ save: [draft: PersonalDraft]; cancel: [] }>();
 
 const { t } = useI18n();
+const { settings } = useSettings();
 const id = useId();
 const a = props.action;
 const form = reactive({
@@ -34,6 +35,15 @@ const form = reactive({
 });
 const attempted = ref(false);
 const caps = computed(() => agentCaps(form.agent));
+/** A number field holding something that is not a number yet (`1e`): the browser reads it as empty, we must not. */
+const badInput = reactive({ turns: false, budget: false });
+/** A save was emitted: a second one waits until the form or the list changes (the caller refused, say). */
+let sent = false;
+watch(() => props.others, () => (sent = false));
+watch(form, () => (sent = false), { deep: true });
+function onNumber(which: "turns" | "budget", e: Event) {
+  badInput[which] = (e.target as HTMLInputElement).validity?.badInput === true;
+}
 
 const HINT_KEY = {
   claude: { write: "run.levelWriteHint", read: "run.levelReadHint" },
@@ -52,7 +62,7 @@ const REFUSAL_KEY: Record<PersonalRefusal, WorkspaceKey> = {
 
 function draft(): PersonalDraft {
   return {
-    name: form.name.trim(),
+    name: form.name,
     instruction: form.instruction,
     agent: form.agent,
     level: form.level,
@@ -63,17 +73,21 @@ function draft(): PersonalDraft {
   };
 }
 const refusal = computed(() => personalRefusal(draft(), props.others, props.action?.id ?? null));
-const shown = computed(() => (attempted.value ? refusal.value : null));
+const numberRefusal = computed<PersonalRefusal | null>(() => (badInput.turns ? "badTurns" : badInput.budget && caps.value.dollar ? "badBudget" : null));
+const shown = computed(() => numberRefusal.value ?? (attempted.value ? refusal.value : null));
 
-function submit() {
+function submit(e?: MouseEvent) {
+  // The second click of a double click is not another save.
+  if (e && e.detail > 1) return;
   attempted.value = true;
-  if (refusal.value !== null) return;
+  if (sent || numberRefusal.value !== null || refusal.value !== null) return;
+  sent = true;
   emit("save", draft());
 }
 </script>
 
 <template>
-  <BaseModal :title="action ? tw('action.editTitle') : tw('action.newTitle')" size="md" @close="emit('cancel')">
+  <BaseModal :title="action ? tw('action.editTitle') : tw('action.editTitleNew')" size="md" @close="emit('cancel')">
     <div class="ws-ae">
       <label class="ws-ae__label" :for="`${id}-name`">{{ tw("action.name") }}</label>
       <input :id="`${id}-name`" v-model="form.name" type="text" class="ws-ae__input" spellcheck="false" :maxlength="NAME_MAX * 2" />
@@ -106,14 +120,16 @@ function submit() {
       <div class="ws-ae__limits">
         <div class="ws-ae__field">
           <label class="ws-ae__label" :for="`${id}-turns`">{{ caps.limitWord === "steps" ? tw("run.steps") : tw("run.turns") }}</label>
-          <input :id="`${id}-turns`" v-model="form.maxTurns" type="number" class="ws-ae__input ws-ae__num" :min="TURNS_MIN" :max="TURNS_MAX" step="1" />
+          <input :id="`${id}-turns`" v-model="form.maxTurns" type="number" class="ws-ae__input ws-ae__num" :min="TURNS_MIN" :max="TURNS_MAX" step="1" @input="onNumber('turns', $event)" />
+          <p class="ws-ae__note">{{ tw("action.defaultLimit", settings.runMaxTurns) }}</p>
+          <p v-if="caps.limitWord === 'steps'" class="ws-ae__note">{{ tw("run.stepsHint") }}</p>
         </div>
         <div v-if="caps.dollar" class="ws-ae__field">
           <label class="ws-ae__label" :for="`${id}-budget`">{{ tw("run.budget") }}</label>
-          <input :id="`${id}-budget`" v-model="form.maxBudgetUsd" type="number" class="ws-ae__input ws-ae__num" :min="BUDGET_MIN" :max="BUDGET_MAX" step="0.5" />
+          <input :id="`${id}-budget`" v-model="form.maxBudgetUsd" type="number" class="ws-ae__input ws-ae__num" :min="BUDGET_MIN" :max="BUDGET_MAX" step="0.5" @input="onNumber('budget', $event)" />
+          <p class="ws-ae__note">{{ tw("action.noBudget") }}</p>
         </div>
       </div>
-      <p class="ws-ae__note">{{ tw("action.limitsHint") }}</p>
 
       <label class="ws-ae__check">
         <input v-model="form.startWithoutAsking" type="checkbox" />
@@ -127,7 +143,9 @@ function submit() {
     </div>
     <template #footer>
       <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
-      <button type="button" class="bm-btn bm-btn--primary" @click="submit">{{ t("common.save") }}</button>
+      <button type="button" class="bm-btn bm-btn--primary" :disabled="numberRefusal !== null" @click="submit($event)">
+        {{ tw("action.save") }}
+      </button>
     </template>
   </BaseModal>
 </template>

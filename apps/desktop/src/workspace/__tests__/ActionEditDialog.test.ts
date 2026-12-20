@@ -126,7 +126,7 @@ describe("ActionEditDialog", () => {
     save().click();
     await flush();
     expect(saved).toEqual([
-      { name: "Tidy up", instruction: "Tidy {branch}", agent: "claude", level: "write", maxTurns: "", maxBudgetUsd: "", startWithoutAsking: false },
+      { name: "  Tidy up ", instruction: "Tidy {branch}", agent: "claude", level: "write", maxTurns: "", maxBudgetUsd: "", startWithoutAsking: false },
     ]);
   });
 
@@ -139,6 +139,81 @@ describe("ActionEditDialog", () => {
     const { cancelled } = await mount(null);
     dlg().querySelector<HTMLButtonElement>(".bm-btn--ghost")!.click();
     expect(cancelled()).toBe(1);
+  });
+
+  it("shows the default limit and the no-budget note", async () => {
+    await mount(null);
+    expect(dlg().textContent).toContain(tw("action.defaultLimit", 30));
+    expect(dlg().textContent).toContain(tw("action.noBudget"));
+    await check(radio("codex"));
+    expect(dlg().textContent).toContain(tw("run.stepsHint"));
+  });
+
+  it("refuses a marked name (zero-width joiner) and a trailing BOM, emitting nothing", async () => {
+    const { saved } = await mount(null);
+    await type(prompt(), "Do it");
+    for (const bad of ["Ti\u200Ddy", "Tidy\uFEFF"]) {
+      await type(nameInput(), bad);
+      save().click();
+      await flush();
+      expect(dlg().textContent).toContain(tw("action.badName"));
+    }
+    expect(saved).toEqual([]);
+  });
+
+  it("accepts a ZWJ emoji in the instruction", async () => {
+    const { saved } = await mount(null);
+    await type(nameInput(), "Fam");
+    await type(prompt(), "Say hi \u{1F468}\u200D\u{1F469}\u200D\u{1F467}");
+    save().click();
+    await flush();
+    expect(saved).toHaveLength(1);
+  });
+
+  it("Codex sends an empty budget even when one was stored", async () => {
+    const { saved } = await mount(mine({ agent: "claude", maxBudgetUsd: 5 }));
+    await check(radio("codex"));
+    save().click();
+    await flush();
+    expect(saved[0].maxBudgetUsd).toBe("");
+  });
+
+  it("an edit sends its stored values unchanged", async () => {
+    const { saved } = await mount(mine({ maxBudgetUsd: 2.5, agent: "claude" }));
+    save().click();
+    await flush();
+    expect(saved).toEqual([
+      { name: "Tidy", instruction: "Tidy {branch}", agent: "claude", level: "read", maxTurns: 12, maxBudgetUsd: 2.5, startWithoutAsking: true },
+    ]);
+  });
+
+  it("a double click saves once", async () => {
+    const { saved } = await mount(null);
+    await type(nameInput(), "Once");
+    await type(prompt(), "Do it");
+    const b = save();
+    b.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    b.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    b.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await flush();
+    expect(saved).toHaveLength(1);
+  });
+
+  it("a partial number shows a refusal and disables Save", async () => {
+    const { saved } = await mount(null);
+    await type(nameInput(), "Num");
+    await type(prompt(), "Do it");
+    const turns = dlg().querySelector<HTMLInputElement>("input[type=number]")!;
+    Object.defineProperty(turns, "validity", { value: { badInput: true }, configurable: true });
+    await type(turns, "");
+    expect(dlg().textContent).toContain(tw("action.badTurns"));
+    expect(save().disabled).toBe(true);
+    save().click();
+    await flush();
+    expect(saved).toEqual([]);
+    Object.defineProperty(turns, "validity", { value: { badInput: false }, configurable: true });
+    await type(turns, "");
+    expect(save().disabled).toBe(false);
   });
 
   it("has no pill-shaped button", () => {
