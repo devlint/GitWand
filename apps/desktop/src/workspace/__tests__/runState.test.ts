@@ -11,7 +11,7 @@ const items = (name: string): RunItem[] => {
   return readFileSync(join(dir, `${name}.jsonl`), "utf8")
     .split("\n")
     .filter(Boolean)
-    .flatMap((l, i) => read(l, { first: i === 0 }));
+    .flatMap((l, i) => read(l, { first: i === 0, turn: 0 }));
 };
 const fresh = (over: Partial<RunState> = {}): RunState => ({
   ...newRunState({ agent: "claude", taskPath: "/repo", level: "write", maxTurns: 30, maxBudgetUsd: null }),
@@ -134,5 +134,109 @@ describe("exitOutcome", () => {
     const done = fresh();
     for (const i of items("bash-edit")) applyItems(done, [i]);
     expect(exitOutcome(done, 0)).toBe("done");
+  });
+});
+
+describe("applyItems: Codex", () => {
+  const codexDir = join(__dirname, "..", "runReaders", "__fixtures__", "codex");
+  /** Fed line by line as the store does: `turn` is the state's count before each line. */
+  const feed = (st: RunState, name: string) => {
+    const read = readerFor("codex");
+    const readings: (string | null)[] = [];
+    readFileSync(join(codexDir, `${name}.jsonl`), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .forEach((l, i) => readings.push(applyItems(st, read(l, { first: i === 0, turn: st.turn }))));
+    return readings;
+  };
+  const codex = (over: Partial<RunState> = {}) => fresh({ agent: "codex", level: "read", ...over });
+
+  it("spike-read-only: three tool steps, two messages, no file step, one end", () => {
+    const st = codex({ cwd: null });
+    const readings = feed(st, "spike-read-only");
+    const tools = st.steps.filter((s) => s.kind === "tool");
+    expect(tools.map((t) => t.kind === "tool" && [t.name, t.status])).toEqual([
+      ["command", "done"],
+      ["edit", "failed"],
+      ["command", "failed"],
+    ]);
+    expect(st.steps.filter((s) => s.kind === "message")).toHaveLength(2);
+    expect(st.steps.filter((s) => s.kind === "file")).toHaveLength(0);
+    expect(st.steps.filter((s) => s.kind === "end")).toHaveLength(1);
+    expect(readings).toContain("activity");
+    expect(readings).toContain("toolCall");
+    expect(readings.at(-1)).toBe("end");
+    expect(st.sessionId).toBe("00000000-0000-4000-8000-000000000001");
+    expect(st.turnOpen).toBe(false);
+  });
+
+  it("a Codex start adds no Claude notice", () => {
+    const st = codex({ maxBudgetUsd: null });
+    feed(st, "spike-read-only");
+    expect(st.steps.filter((s) => s.kind === "notice")).toEqual([]);
+  });
+
+  it("upsert keeps one step per item", () => {
+    const st = codex();
+    applyItems(st, [{ op: "tool", toolId: "t1:i", name: "command", summary: "ls", path: null }]);
+    applyItems(st, [
+      { op: "tool", toolId: "t1:i", name: "command", summary: "ls -la", path: null },
+      { op: "toolResult", toolId: "t1:i", ok: true, output: "x", outputTruncated: false, file: null },
+    ]);
+    const tools = st.steps.filter((s) => s.kind === "tool");
+    expect(tools).toHaveLength(1);
+    expect(tools[0]).toMatchObject({ summary: "ls -la", status: "done", output: "x" });
+  });
+
+  it("turnExit after an end does nothing", () => {
+    const st = codex();
+    feed(st, "write-edit");
+    expect(st.steps.filter((s) => s.kind === "end")).toHaveLength(1);
+    expect(applyItems(st, [{ op: "turnExit", code: 0 }])).toBeNull();
+  });
+
+  it("turnExit without an end ends the turn; a non-zero code adds the crashed notice", () => {
+    const st = codex();
+    applyItems(st, [{ op: "turnStart" }]);
+    expect(st.turnOpen).toBe(true);
+    expect(applyItems(st, [{ op: "turnExit", code: 2 }])).toBe("end");
+    expect(st.lastEnd).toMatchObject({ outcome: "error", subtype: "turn-exit", text: "2" });
+    expect(st.steps.filter((s) => s.kind === "notice").map((s) => s.kind === "notice" && s.code)).toEqual(["crashed"]);
+    // a null code (killed): no notice
+    const st2 = codex();
+    applyItems(st2, [{ op: "turnStart" }]);
+    applyItems(st2, [{ op: "turnExit", code: null }]);
+    expect(st2.steps.filter((s) => s.kind === "notice")).toEqual([]);
+  });
+
+  it("a step limit ends the turn: the marker end, then a null turn exit does nothing", () => {
+    const st = codex();
+    feed(st, "steps-limit");
+    expect(st.lastEnd).toMatchObject({ outcome: "limit-steps" });
+    expect(st.steps.filter((s) => s.kind === "end")).toHaveLength(1);
+  });
+
+  it("follow-up ids do not collide", () => {
+    const st = codex();
+    feed(st, "follow-up");
+    const ids = st.steps.map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(st.steps.filter((s) => s.kind === "message" && s.role === "user")).toHaveLength(2);
+    expect(st.steps.filter((s) => s.kind === "end")).toHaveLength(2);
+    expect(st.turn).toBe(2);
+  });
+
+  it("file changes: write-edit gives a modify, a delete gives a delete step", () => {
+    const st = codex({ level: "write", taskPath: "/repo" });
+    feed(st, "write-edit");
+    expect(st.steps.find((s) => s.kind === "file")).toMatchObject({ rel: "hello.txt", change: "modify" });
+    applyItems(st, [{ op: "fileChange", toolId: "t", path: "/repo/old.txt", change: "delete" }]);
+    expect(st.steps.filter((s) => s.kind === "file").at(-1)).toMatchObject({ rel: "old.txt", change: "delete" });
+  });
+
+  it("an agent error notice is a step and no reading", () => {
+    const st = codex();
+    expect(applyItems(st, [{ op: "notice", code: "agentError", text: "boom" }])).toBeNull();
+    expect(st.steps[0]).toMatchObject({ kind: "notice", code: "agentError", text: "boom" });
   });
 });
