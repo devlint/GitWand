@@ -471,6 +471,12 @@ impl OcOptions {
 /// The notice of a permission request whose id cannot be put in a path.
 pub(crate) const BAD_REQUEST_ID: &str =
     "GitWand could not answer this permission request: OpenCode sent an id it does not accept.";
+/// The resumed session no longer exists (`GET` or `PATCH` answered 404).
+pub(crate) const SESSION_GONE: &str = "OpenCode no longer has this session.";
+/// The event stream went while the session was being opened.
+pub(crate) const EVENTS_LOST: &str = "OpenCode's event stream ended before the run could start.";
+/// A driver thread panicked.
+pub(crate) const DRIVER_FAILED: &str = "GitWand's OpenCode driver failed unexpectedly.";
 /// A resumed session whose rules could not be set to the run's level.
 pub(crate) const RULES_NOT_SET: &str = "OpenCode did not accept this run's permission level for the session, so the session was not continued.";
 
@@ -511,6 +517,11 @@ struct OcRun {
     dropping: AtomicBool,
     /// Stopped or ended: no reconnect, no new card.
     closed: AtomicBool,
+    /// Stopped from GitWand (Stop, close, sweep, quit): a failure after it
+    /// is not reported. `closed` alone also covers the driver's own end.
+    stopped: AtomicBool,
+    /// The event stream is gone for good (set under `events`).
+    events_ended: AtomicBool,
     limit: Mutex<StepLimit>,
     /// Events before the session id is known; the lock also orders handling.
     events: Mutex<Vec<String>>,
@@ -569,6 +580,8 @@ fn new_run(id: u64, cwd: PathBuf, max_turns: u32, opts: &OcOptions) -> OcRun {
         busy: AtomicBool::new(true),
         dropping: AtomicBool::new(false),
         closed: AtomicBool::new(false),
+        stopped: AtomicBool::new(false),
+        events_ended: AtomicBool::new(false),
         limit: Mutex::new(StepLimit::new(max_turns)),
         events: Mutex::new(Vec::new()),
         perms: Mutex::new(Permissions::default()),
@@ -686,9 +699,15 @@ fn drive(
         Ok(s) => s,
         Err((code, text)) => return fail(&run, code, &text),
     };
-    terminal::deliver_line(run.id, session_line(&session));
     {
+        // Under `events`, as the event thread's own end: either it saw the
+        // session and ends the run itself, or the run fails here.
         let mut early = lock(&run.events);
+        if run.events_ended.load(Ordering::SeqCst) {
+            drop(early);
+            return fail(&run, "serverStart", EVENTS_LOST);
+        }
+        terminal::deliver_line(run.id, session_line(&session));
         let _ = run.session.set(session);
         for data in std::mem::take(&mut *early) {
             handle_event(&run, &data);
@@ -709,13 +728,11 @@ fn open_session(run: &OcRun, first: &FirstTurn) -> Result<String, (&'static str,
             Ok((200..=299, _)) => {
                 match client.request("PATCH", &path, Some(&update_session_body(first.level))) {
                     Ok((200..=299, _)) => Ok(id.to_string()),
+                    Ok((404, _)) => Err(("sessionGone", SESSION_GONE.to_string())),
                     _ => Err(("serverStart", RULES_NOT_SET.to_string())),
                 }
             }
-            Ok((404, _)) => Err((
-                "sessionGone",
-                "OpenCode no longer has this session.".to_string(),
-            )),
+            Ok((404, _)) => Err(("sessionGone", SESSION_GONE.to_string())),
             Ok((status, body)) => Err((
                 "serverStart",
                 server_message(&body).unwrap_or_else(|| {
@@ -813,8 +830,13 @@ fn stream_events(run: Arc<OcRun>, open_tx: mpsc::Sender<()>) {
             },
         );
     }
-    if open_tx.is_some() {
-        return; // never opened: `drive` ends the run with its error line
+    let known = {
+        let _order = lock(&run.events);
+        run.events_ended.store(true, Ordering::SeqCst);
+        run.session.get().is_some()
+    };
+    if open_tx.is_some() || !known {
+        return; // still starting: `drive` ends the run with its error line
     }
     end(&run);
 }
@@ -875,6 +897,7 @@ fn answer_ask(run: &OcRun, ask: PermissionAsk) {
     let stopped = || run.closed.load(Ordering::SeqCst) || run.dropping.load(Ordering::SeqCst);
     if !is_permission_id(&ask.id) {
         // Never put in a path, so never answered: the run says why it waits.
+        lock(&run.perms).unmatched.remove(&ask.id);
         if !stopped() {
             terminal::deliver_line(run.id, denied_line(&ask, BAD_REQUEST_ID));
         }
@@ -948,7 +971,8 @@ fn replied(run: &OcRun, request_id: &str) {
             return;
         }
         let held = perms.held.remove(request_id);
-        if held.is_none() && perms.unmatched.len() < UNMATCHED_CAP {
+        // An id GitWand would never answer is not kept (it never leaves).
+        if held.is_none() && is_permission_id(request_id) && perms.unmatched.len() < UNMATCHED_CAP {
             perms.unmatched.insert(request_id.to_string());
         }
         held
@@ -958,10 +982,10 @@ fn replied(run: &OcRun, request_id: &str) {
     }
 }
 
-/// An error line, then the end of the session. After Stop there is no error
-/// to report: nothing is written once the run is closed.
+/// An error line, then the end of the session. After a Stop from GitWand
+/// there is no error to report, so nothing is written.
 fn fail(run: &OcRun, code: &str, text: &str) {
-    if !run.closed.load(Ordering::SeqCst) {
+    if !run.stopped.load(Ordering::SeqCst) {
         terminal::deliver_line(run.id, error_line(code, text));
     }
     end(run);
@@ -972,6 +996,9 @@ fn fail(run: &OcRun, code: &str, text: &str) {
 fn guarded(run: Arc<OcRun>, body: impl FnOnce(Arc<OcRun>)) {
     let keep = Arc::clone(&run);
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(run))).is_err() {
+        if !keep.stopped.load(Ordering::SeqCst) && !keep.closed.load(Ordering::SeqCst) {
+            terminal::deliver_line(keep.id, error_line("serverStart", DRIVER_FAILED));
+        }
         end(&keep);
     }
 }
@@ -1027,6 +1054,7 @@ pub(crate) fn stop_opencode(id: u64) {
     let Some(run) = oc_runs().remove(&id) else {
         return;
     };
+    run.stopped.store(true, Ordering::SeqCst);
     run.closed.store(true, Ordering::SeqCst);
     interrupt(&run, run.stop_client.get());
     if let Some(hub) = run.hub {
@@ -2452,9 +2480,8 @@ mod driver_tests {
             .any(|q| q.path.ends_with("/prompt")));
     }
 
-    #[test]
-    fn opencode_failure_after_stop_writes_nothing() {
-        let r = repo("oc-fail-closed");
+    /// A pipe session that only sleeps, and a run on it (no server).
+    fn bare_run(r: &Repo) -> (Arc<OcRun>, mpsc::Receiver<TerminalEvent>) {
         let id = terminal::next_session_id();
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", "exec sleep 30"]);
@@ -2475,7 +2502,14 @@ mod driver_tests {
             sink,
         )
         .unwrap();
-        let run = new_run(id, r.task.clone(), 5, &opts(None));
+        (Arc::new(new_run(id, r.task.clone(), 5, &opts(None))), rx)
+    }
+
+    #[test]
+    fn opencode_failure_after_stop_writes_nothing() {
+        let r = repo("oc-fail-closed");
+        let (run, rx) = bare_run(&r);
+        run.stopped.store(true, Ordering::SeqCst);
         run.closed.store(true, Ordering::SeqCst);
         fail(
             &run,
@@ -2487,6 +2521,130 @@ mod driver_tests {
             !lines.iter().any(|l| l.contains("gitwand/error")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn opencode_stream_lost_while_opening_the_session_still_reports() {
+        for status in [500u16, 200] {
+            let r = repo(&format!("oc-lost-open-{status}"));
+            let refuse: Arc<Mutex<Option<Arc<AtomicBool>>>> = Arc::new(Mutex::new(None));
+            let refuse2 = Arc::clone(&refuse);
+            let server = FakeServer::start(files(&r).pw, move |req, streams| {
+                if req.method != "POST" || req.path != "/api/session" {
+                    return None;
+                }
+                // The event stream goes for good, then the answer comes late.
+                if let Some(flag) = refuse2.lock().unwrap().as_ref() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+                for s in streams.lock().unwrap().drain(..) {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                }
+                std::thread::sleep(Duration::from_millis(1500));
+                Some(if status == 500 {
+                    (500, json!({"message":"boom"}).to_string(), vec![])
+                } else {
+                    (200, json!({"data":{"id":SID}}).to_string(), vec![])
+                })
+            });
+            *refuse.lock().unwrap() = Some(Arc::clone(&server.refuse_events));
+            let bin = fake_opencode(&r, server.port, true);
+            let (sink, rx) = collecting();
+            let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+            let lines = rest_until_exit(&rx);
+            let errors: Vec<&String> = lines
+                .iter()
+                .filter(|l| l.contains("gitwand/error"))
+                .collect();
+            assert_eq!(errors.len(), 1, "{status}: {lines:?}");
+            let v: Value = serde_json::from_str(errors[0].trim_end()).unwrap();
+            assert_eq!(v["code"], "serverStart");
+            if status == 500 {
+                assert_eq!(v["text"], "boom");
+            } else {
+                assert_eq!(v["text"], EVENTS_LOST);
+            }
+            assert!(!server
+                .requests()
+                .iter()
+                .any(|q| q.path.ends_with("/prompt")));
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(exit_deliveries::of(id), 1);
+        }
+    }
+
+    #[test]
+    fn opencode_driver_panic_ends_the_run_with_a_reason() {
+        let r = repo("oc-panic");
+        let (run, rx) = bare_run(&r);
+        guarded(run, |_| panic!("injected"));
+        let lines = rest_until_exit(&rx);
+        let errors: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("gitwand/error"))
+            .collect();
+        assert_eq!(errors.len(), 1, "{lines:?}");
+        let v: Value = serde_json::from_str(errors[0].trim_end()).unwrap();
+        assert_eq!(v["code"], "serverStart");
+        assert_eq!(v["text"], DRIVER_FAILED);
+        // A stopped run's panic stays quiet.
+        let r = repo("oc-panic-stopped");
+        let (run, rx) = bare_run(&r);
+        run.stopped.store(true, Ordering::SeqCst);
+        guarded(run, |_| panic!("injected"));
+        let lines = rest_until_exit(&rx);
+        assert!(
+            !lines.iter().any(|l| l.contains("gitwand/error")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn opencode_resume_patch_404_is_session_gone() {
+        let r = repo("oc-resume-patch404");
+        let server = FakeServer::start(files(&r).pw, |req, _| {
+            (req.method == "PATCH").then(|| {
+                (
+                    404,
+                    json!({"message":"Session not found"}).to_string(),
+                    vec![],
+                )
+            })
+        });
+        let bin = fake_opencode(&r, server.port, true);
+        let (sink, rx) = collecting();
+        let mut spec = oc_spec(&bin, &r.task, "go on", 5);
+        spec.resume = Some(SID.to_string());
+        let id = start_run_opts(spec, &ok, sink, opts(None)).unwrap();
+        let lines = rest_until_exit(&rx);
+        let errors: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("gitwand/error"))
+            .collect();
+        assert_eq!(errors.len(), 1, "{lines:?}");
+        let v: Value = serde_json::from_str(errors[0].trim_end()).unwrap();
+        assert_eq!(v["code"], "sessionGone");
+        assert_eq!(v["text"], SESSION_GONE);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(exit_deliveries::of(id), 1);
+        assert!(!server
+            .requests()
+            .iter()
+            .any(|q| q.path.ends_with("/prompt")));
+    }
+
+    #[test]
+    fn unmatched_replies_keep_valid_ids_only() {
+        let r = repo("oc-unmatched");
+        let (run, rx) = bare_run(&r);
+        replied(&run, "per_../../x");
+        replied(&run, "not-an-id");
+        replied(&run, &format!("per_{}", "a".repeat(65)));
+        assert!(lock(&run.perms).unmatched.is_empty());
+        replied(&run, "per_Valid0001");
+        assert!(lock(&run.perms).unmatched.contains("per_Valid0001"));
+        tauri::async_runtime::block_on(terminal::stop_session(run.id)).unwrap();
+        rest_until_exit(&rx);
     }
 
     #[test]
