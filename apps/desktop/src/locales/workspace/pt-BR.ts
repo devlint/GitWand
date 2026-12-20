@@ -615,6 +615,7 @@ const dict: Record<WorkspaceKey, string> = {
   "run.endDoneOne": "Concluído em 1 turno",
   "run.endDoneOther": "Concluído em {0} turnos",
   "run.endDone": "Concluído",
+  "run.endIdle": "O turno terminou enquanto o GitWand se reconectava.",
   "run.endLimitTurns": "Parada no limite de turnos ({0})",
   "run.endLimitBudget": "Parada no limite de {0}",
   "run.endError": "Terminou com um erro: {0}",

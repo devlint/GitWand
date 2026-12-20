@@ -624,6 +624,7 @@ const en = {
   "run.endDoneOne": "Done in 1 turn",
   "run.endDoneOther": "Done in {0} turns",
   "run.endDone": "Done",
+  "run.endIdle": "The turn ended while GitWand was reconnecting.",
   "run.endLimitTurns": "Stopped at the {0}-turn limit",
   "run.endLimitBudget": "Stopped at the {0} limit",
   "run.endError": "Ended with an error: {0}",

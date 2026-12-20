@@ -139,5 +139,9 @@ describe("Vibe and OpenCode wording", () => {
     expect(endSentence(e("interrupted:user"), { ...st, agent: "vibe" })).toBe("Ended with an error: interrupted:user");
     expect(endSentence(e("interrupted"), { ...st, agent: "opencode" })).toBe(exitText("stopped"));
     expect(endSentence(e("interrupted:shutdown"), { ...st, agent: "opencode" })).toBe(exitText("stopped"));
+    // a turn found idle after a reconnect: its real outcome went with the old stream
+    const idle = { ...end({ outcome: "done", turns: null }), subtype: "gitwand/idle" } as End;
+    expect(endSentence(idle, { ...st, agent: "opencode" })).toBe("The turn ended while GitWand was reconnecting.");
+    expect(endSentence({ ...idle, subtype: "succeeded" }, { ...st, agent: "opencode" })).toBe("Done");
   });
 });

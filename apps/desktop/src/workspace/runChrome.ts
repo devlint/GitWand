@@ -95,6 +95,8 @@ export function durationText(ms: number): string {
 export function endSentence(end: End, state: Pick<RunState, "maxTurns" | "maxBudgetUsd"> & { agent?: RunState["agent"] }): string {
   switch (end.outcome) {
     case "done":
+      // Found idle after a reconnect: how the turn really ended went with the old stream.
+      if (end.subtype === "gitwand/idle") return tw("run.endIdle");
       return end.turns === null ? tw("run.endDone") : twCount(end.turns, "run.endDoneOne", "run.endDoneOther");
     case "limit-turns":
       return tw("run.endLimitTurns", state.maxTurns);

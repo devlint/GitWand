@@ -615,6 +615,7 @@ const dict: Record<WorkspaceKey, string> = {
   "run.endDoneOne": "1 轮完成",
   "run.endDoneOther": "{0} 轮完成",
   "run.endDone": "完成",
+  "run.endIdle": "本回合在 GitWand 重新连接期间结束。",
   "run.endLimitTurns": "在 {0} 轮上限处停止",
   "run.endLimitBudget": "在 {0} 上限处停止",
   "run.endError": "因错误结束：{0}",
