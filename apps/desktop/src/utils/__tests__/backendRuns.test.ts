@@ -80,6 +80,17 @@ describe("run wrappers (dev:web)", () => {
     expect(JSON.parse(init.body)).toMatchObject({ agent: "codex", maxBudgetUsd: null, prompt: "Fix the typo in README" });
   });
 
+  it("runStart for OpenCode POSTs agent opencode and the prompt in the body only", async () => {
+    devFetch.mockResolvedValue(okRes({ id: 11 }));
+    devPtyStream.mockResolvedValue(11);
+    const { runStart } = await import("../backend-runs");
+    await runStart({ ...opts, agent: "opencode", maxBudgetUsd: null }, vi.fn());
+    const [url, init] = devFetch.mock.calls[0];
+    expect(url).toBe("http://localhost:3001/api/run-start");
+    expect(url).not.toContain("typo");
+    expect(JSON.parse(init.body)).toMatchObject({ agent: "opencode", prompt: "Fix the typo in README" });
+  });
+
   it("runStart rejects with the server's sentence and attaches nothing", async () => {
     devFetch.mockResolvedValue(errRes(400, { error: "Background runs work in a task's own worktree, not in the main checkout." }));
     const { runStart } = await import("../backend-runs");

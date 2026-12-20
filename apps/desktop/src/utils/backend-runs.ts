@@ -9,7 +9,7 @@ import { dispatchTerminalEvent, type TerminalEvent } from "./terminalEvents";
 export type RunLevel = "read" | "write";
 export type LoginKind = "subscription" | "apiKey" | "unknown";
 /** The CLIs a run can drive. */
-export type RunAgentId = "claude" | "codex";
+export type RunAgentId = "claude" | "codex" | "vibe" | "opencode";
 
 export interface RunAgentInfo {
   installed: boolean;
@@ -78,7 +78,7 @@ export async function runStart(o: RunStartOptions, onOutput: (chunk: string) => 
   return devPtyStream("/api/terminal-attach", new URLSearchParams({ id: String(id) }), o.onExit, onOutput);
 }
 
-/** A follow-up: one stream-json user message on a Claude run's stdin, or the next `codex exec resume` process of a Codex run. */
+/** A follow-up, by agent: one stream-json user message on a Claude run's stdin; the next `codex exec resume` process of a Codex run; the next `vibe --resume` process of a Vibe run; a message to the OpenCode session on the private serve. */
 export async function runSend(id: number, text: string): Promise<void> {
   if (isTauri()) {
     await tauriInvoke("run_send", { id, text });
