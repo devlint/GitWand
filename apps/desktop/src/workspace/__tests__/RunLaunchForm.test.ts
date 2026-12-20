@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
 import type { RunAgentInfo } from "../../utils/backend-runs";
 import type { ActionPreset, RunStartRequest } from "../runLaunch";
 import type { Task } from "../useTasks";
@@ -343,6 +343,26 @@ describe("RunLaunchForm", () => {
       prompt().dispatchEvent(mod({ repeat: true }));
       await nextTick();
       expect(dlg().textContent).not.toContain(tw("action.confirmWrite"));
+    });
+
+    it("swapping the preset prop on a mounted form does not drop the write confirmation", async () => {
+      const live = ref<ActionPreset | null>(P());
+      const started: RunStartRequest[] = [];
+      app = createApp(defineComponent({ render: () => h(RunLaunchForm, { task, preset: live.value, onStart: (r: RunStartRequest) => started.push(r), onCancel: () => {} }) }));
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      app.mount(host);
+      await flush();
+      for (const swapped of [null, P({ source: "personal", fileName: null })]) {
+        live.value = swapped;
+        await flush();
+        start().click();
+        await nextTick();
+        expect(started).toHaveLength(0);
+        expect(dlg().textContent).toContain(tw("action.confirmWrite"));
+        byText(tw("action.back"))!.click();
+        await nextTick();
+      }
     });
 
     it("changing the agent while confirming asks again", async () => {
