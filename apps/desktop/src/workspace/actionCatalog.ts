@@ -200,16 +200,19 @@ export function buildCatalog(i: {
 
   // Same key: the winner (entryForKey) hides the others from the key.
   // Same display name under another key: a note only.
+  // An entry with an unknown agent gets the notes (a receiver) but shadows nothing (it is not in `live`).
   const live = out.filter((e) => e.state !== "error" && e.unknownAgent === null);
+  const receivers = out.filter((e) => e.state !== "error");
   const nameOf = (e: CatalogEntry) => e.name.trim().normalize("NFC").toLowerCase();
-  for (const e of live) {
+  for (const e of receivers) {
     const winner = entryForKey(out, e.key);
-    e.shadowedBy = winner && winner !== e ? (winner.source as "repository" | "personal") : null;
+    // Only a winner of the same or a higher source shadows: an unknown-agent personal entry is not "shadowed" by the built-in.
+    e.shadowedBy = winner && winner !== e && RANK[winner.source] <= RANK[e.source] ? (winner.source as "repository" | "personal") : null;
     let best: ActionSource | null = null;
     for (const o of live) {
       if (o === e || o.key === e.key || nameOf(o) !== nameOf(e)) continue;
       // A higher source always counts; the same source counts for the later entry only.
-      if (RANK[o.source] > RANK[e.source] || (o.source === e.source && live.indexOf(o) > live.indexOf(e))) continue;
+      if (RANK[o.source] > RANK[e.source] || (o.source === e.source && out.indexOf(o) > out.indexOf(e))) continue;
       if (best === null || RANK[o.source] < RANK[best]) best = o.source;
     }
     e.sameNameAs = best as "repository" | "personal" | null;

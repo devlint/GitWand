@@ -65,6 +65,18 @@ describe("buildCatalog", () => {
     expect(cat.find((e) => e.personalId === "p2")!.unknownAgent).toBeNull();
   });
 
+  it("an unknown-agent personal entry still gets the shadow and same-name notes, as a receiver only", () => {
+    const later = { ...personal("p1", "Tests"), agent: "gemini" };
+    const cat = buildCatalog({ ...none, listing: listing([file("tests.md", "x")]), personal: [later] });
+    const p = cat.find((e) => e.personalId === "p1")!;
+    expect(p.shadowedBy).toBe("repository");
+    expect(cat.find((e) => e.source === "repository")!.shadowedBy).toBeNull();
+    const named = buildCatalog({ ...none, listing: listing([file("zzz.md", "---\nname: TESTS\n---\nx")]), personal: [later] });
+    expect(named.find((e) => e.personalId === "p1")!.sameNameAs).toBe("repository");
+    // and it is not a shadower: the repository entry gets no note from it
+    expect(named.find((e) => e.source === "repository")!.sameNameAs).toBeNull();
+  });
+
   it("an entry with an unknown agent never wins a key, and shadows nothing", () => {
     const cat = buildCatalog({ ...none, personal: [{ ...personal("p1", "Fix CI"), agent: "gemini" }] });
     expect(entryForKey(cat, "fix-ci")!.source).toBe("builtin");
