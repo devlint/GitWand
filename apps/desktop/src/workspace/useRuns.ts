@@ -40,6 +40,12 @@ export interface StartRunOptions {
 // Module state, by tab id (ids are never reused in a page).
 const states = reactive(new Map<number, RunState>());
 const feeds = new Map<number, { carry: string; first: boolean; reader: RunReader; off: () => void; offExit: () => void }>();
+/**
+ * Tabs whose state was made before their run record existed. `startRun` adds the record only once
+ * its process is spawned, and the workspace may feed the tab first: the state then holds the
+ * defaults ("read", 30) until the record is found, and takes the record's level and limits then.
+ */
+const beforeRecord = new Set<number>();
 
 /** Tests only. */
 export function __resetRunsForTests(): void {
@@ -49,6 +55,7 @@ export function __resetRunsForTests(): void {
   }
   feeds.clear();
   states.clear();
+  beforeRecord.clear();
   __resetRunRecordsForTests();
 }
 
@@ -77,10 +84,28 @@ export function useRuns(over: Partial<RunDeps> = {}) {
   function stateOf(_scope: string, tab: TerminalTab): RunState {
     let st = states.get(tab.id);
     if (!st) {
-      st = defaultsFor(tab, deps.records.recordForSession(tab.sessionId));
+      const rec = deps.records.recordForSession(tab.sessionId);
+      st = defaultsFor(tab, rec);
       states.set(tab.id, st);
+      if (!rec) beforeRecord.add(tab.id);
+    } else {
+      catchUp(tab, st);
     }
     return st;
+  }
+
+  /** Give a state made before its record the record's level and limits, once it exists. */
+  function catchUp(tab: TerminalTab, st: RunState): void {
+    if (!beforeRecord.has(tab.id)) return;
+    const rec = deps.records.recordForSession(tab.sessionId);
+    if (!rec) return;
+    beforeRecord.delete(tab.id);
+    st.agent = rec.agent;
+    st.taskPath = rec.taskPath;
+    st.level = rec.level;
+    st.levelKnown = true;
+    st.maxTurns = rec.maxTurns;
+    st.maxBudgetUsd = rec.maxBudgetUsd;
   }
 
   function recordOf(tab: TerminalTab): RunRecord | null {
@@ -95,6 +120,7 @@ export function useRuns(over: Partial<RunDeps> = {}) {
     // `turn` is read before this line is applied: a Codex user echo carries the previous turn's number.
     const items = feed.reader(line, { first, turn: st.turn });
     if (items.length === 0) return;
+    catchUp(tab, st);
     const reading = applyItems(st, items);
     let rec = recordOf(tab);
     const start = items.find((i) => i.op === "start");
@@ -125,6 +151,8 @@ export function useRuns(over: Partial<RunDeps> = {}) {
           dismissed: false,
         });
         deps.records.linkSession(tab.sessionId, rec.id);
+        // Its state is the record's source here, not the other way round.
+        beforeRecord.delete(tab.id);
       }
     }
     const end = items.find((i) => i.op === "end");

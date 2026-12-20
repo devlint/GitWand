@@ -57,6 +57,20 @@ async function type(el: HTMLInputElement | HTMLTextAreaElement, v: string) {
 const radio = (v: string) => dlg().querySelector<HTMLInputElement>(`input[type="radio"][value="${v}"]`)!;
 
 describe("RunLaunchForm", () => {
+  it("checking the agent is a muted status line, not a red alert", async () => {
+    let release: (v: RunAgentInfo) => void = () => {};
+    vi.mocked(runAgentInfo).mockImplementationOnce(() => new Promise<RunAgentInfo>((r) => (release = r)));
+    await mount();
+    await type(prompt(), "Do it");
+    const line = dlg().querySelector<HTMLElement>(".ws-run__refusal")!;
+    expect(line.classList.contains("ws-run__refusal--checking")).toBe(true);
+    expect(line.getAttribute("role")).toBe("status");
+    expect(dlg().querySelector('[role="alert"]')).toBeNull();
+    release({ installed: true, supported: true, login: "subscription", platformRefused: false });
+    await flush();
+    expect(dlg().querySelector(".ws-run__refusal--checking")).toBeNull();
+  });
+
   it("a subscription: Start emits write, 30 turns and no dollar limit", async () => {
     info = { installed: true, supported: true, login: "subscription", platformRefused: false };
     const { started } = await mount();

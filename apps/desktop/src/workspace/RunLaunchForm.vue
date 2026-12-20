@@ -206,7 +206,9 @@ function onKey(e: KeyboardEvent) {
         />
       </div>
 
-      <p v-if="shown" class="ws-run__refusal" role="alert">{{ refusalText(shown) }}</p>
+      <!-- Checking the agent is a wait, not a refusal: muted and polite, not red and alerting. -->
+      <p v-if="shown === 'checking'" class="ws-run__refusal ws-run__refusal--checking" role="status">{{ refusalText(shown) }}</p>
+      <p v-else-if="shown" class="ws-run__refusal" role="alert">{{ refusalText(shown) }}</p>
     </div>
     <template #footer>
       <button type="button" class="bm-btn bm-btn--ghost" @click="emit('cancel')">{{ t("common.cancel") }}</button>
@@ -321,5 +323,8 @@ function onKey(e: KeyboardEvent) {
   font-size: var(--font-size-sm);
   color: var(--color-danger);
   line-height: 1.5;
+}
+.ws-run__refusal--checking {
+  color: var(--ws-text-muted);
 }
 </style>

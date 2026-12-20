@@ -261,6 +261,18 @@ describe("useRuns: Codex", () => {
     expect(started?.resume).toBe("00000000-0000-4000-8000-000000000001");
   });
 
+  it("a state made before its record takes the record's level and limits", async () => {
+    const { sessions, runs, records } = setup();
+    // The workspace may feed the tab before startRun adds its record: the defaults are "read" and 30.
+    const tab = await sessions.openTab("/t", "/t", (id, c) => routeOutput(id, c), { type: "run", agent: "codex", spawn: async () => 92 });
+    runs.ensureFed("/t", tab);
+    expect(runs.stateOf("/t", tab)).toMatchObject({ level: "read", maxTurns: 30 });
+    const rec = records.add({ taskPath: "/t", agent: "codex", title: "x", level: "write", maxTurns: 3, maxBudgetUsd: null, startedAt: Date.now(), agentSessionId: null, endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false });
+    records.linkSession(92, rec.id);
+    for (const l of codexLines("write-edit")) routeOutput(tab.id, l + "\n");
+    expect(runs.stateOf("/t", tab)).toMatchObject({ level: "write", levelKnown: true, maxTurns: 3 });
+  });
+
   it("an adopted Codex tab gets a record with agent codex and an unknown level", async () => {
     const { sessions, runs, records } = setup();
     const tab = await sessions.openTab("/t", "/t", (id, c) => routeOutput(id, c), { type: "run", agent: "codex", spawn: async () => 91 });
