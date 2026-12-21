@@ -344,11 +344,12 @@ const BUDGETS = {
   //   2026-12-20 (v4 background runs, slice 5 final fix wave) 5593 KB — the reserved-name and prompt-length refusals, the unknown-agent handling in the catalog, editor and launch, the shared level hints; all lazy, main JS unchanged at its budget (1027 KB). Measured 5593 KB, raised from 5590 as the maintainer authorised.
   //   2026-12-20 (v4 background runs, slice 5 browser-QA fixes) 5594 KB — the Vibe no-dollar-limit sentence (run.noDollarLimitVibe) in the 5 workspace dictionaries, the PR pane's Fix CI from the panel's checks (ciRollup); all lazy, main JS unchanged at its budget (1027 KB). Measured 5594 KB, raised from 5593 as the maintainer authorised.
   //   2026-12-21 (v4 help pane) 5653 KB — helpTopics, HelpPane, the help icon and the help text in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5653 KB, raised from 5594 as the maintainer authorised.
+  //   2026-12-21 (v4 Bots, slice 6) 5725 KB — botFile, botStore, botCatalog, botCiSource, botDecide, botLaunch, useBotEngine, BotList, BotEnableDialog, WorkspaceBots, the Bots help topic and the bot.* / feed.* strings in the 5 workspace dictionaries; all lazy, main JS unchanged at its budget (1027 KB). Measured 5725 KB, raised from 5653 as the maintainer authorised.
   //
-  // Kept at 5653. The four non-default locale chunks (387 KB combined) are
+  // Kept at 5725. The four non-default locale chunks (387 KB combined) are
   // the obvious lever if it ever gets tight, since they are already lazy and
   // only count against this total.
-  total_max_kb: 5_653,
+  total_max_kb: 5_725,
 };
 
 if (!safeStatDir(DIST)) {
