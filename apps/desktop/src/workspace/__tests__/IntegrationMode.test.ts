@@ -1651,24 +1651,65 @@ describe("IntegrationMode — give the rest to the agent, and the residual lock"
     expect(fakes.residual!.acceptProposal).not.toHaveBeenCalled();
   });
 
-  for (const ending of ["the run is stopped", "the run crashes", "its tab closes"]) {
-    it(`the lock lifts when ${ending}: unlocked, reload once, then the state read again`, async () => {
-      const { activity } = provide();
-      await mountMerging();
-      activity.origin.value = RESOLVE;
-      await settle();
-      expect(locked()).toBe(true);
-      const calls: string[] = [];
-      fakes.residual!.reload.mockImplementation(async () => void calls.push("reload"));
-      fakes.state!.refresh.mockImplementation(async () => void calls.push("refresh"));
-      // Each way the run ends reaches Integration the same way: no active run in the task any more.
-      activity.origin.value = null;
-      await settle();
-      expect(locked()).toBe(false);
-      expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
-      expect(calls).toEqual(["reload", "refresh"]);
-    });
-  }
+  // Stopped, crashed, tab closed: each reaches Integration as "no active run any more" (the
+  // origin goes null); runActivity.test.ts covers how each one reads (dead, removed, yourTurn).
+  it("the lock lifts when the run ends: unlocked, reload once, then the state read again", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    activity.origin.value = RESOLVE;
+    await settle();
+    expect(locked()).toBe(true);
+    const calls: string[] = [];
+    fakes.residual!.reload.mockImplementation(async () => void calls.push("reload"));
+    fakes.state!.refresh.mockImplementation(async () => void calls.push("refresh"));
+    activity.origin.value = null;
+    await settle();
+    expect(locked()).toBe(false);
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["reload", "refresh"]);
+  });
+
+  it("hidden when the lock lifts: nothing read until the mode shows again, then reload once", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    activity.origin.value = RESOLVE;
+    await settle();
+    hostProps.shown = false;
+    await settle();
+    fakes.state!.refresh.mockClear();
+    activity.origin.value = null;
+    await settle();
+    expect(fakes.residual!.reload).not.toHaveBeenCalled();
+    expect(fakes.state!.refresh).not.toHaveBeenCalled();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+    expect(fakes.state!.refresh).toHaveBeenCalledTimes(1);
+    hostProps.shown = false;
+    await settle();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("hidden, lifted then locked again: the show reloads nothing while it is locked", async () => {
+    const { activity } = provide();
+    await mountMerging();
+    activity.origin.value = RESOLVE;
+    await settle();
+    hostProps.shown = false;
+    await settle();
+    activity.origin.value = null;
+    await settle();
+    activity.origin.value = RESOLVE;
+    await settle();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).not.toHaveBeenCalled();
+    activity.origin.value = null;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+  });
 
   it("a lock that never held reloads nothing", async () => {
     const { activity } = provide();

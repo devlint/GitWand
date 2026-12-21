@@ -50,11 +50,18 @@ describe("activeRunOrigin", () => {
 });
 
 describe("isResidualLock", () => {
-  it("only an Action run of resolve-conflicts", () => {
+  it("an Action run of resolve-conflicts locks, whatever its source", () => {
     expect(isResidualLock(RESOLVE)).toBe(true);
     expect(isResidualLock({ ...RESOLVE, source: "personal" })).toBe(true);
+  });
+
+  it("a Bot run of resolve-conflicts locks too: two writers on the conflicted files, whatever started the agent", () => {
+    expect(isResidualLock(BOT)).toBe(true);
+  });
+
+  it("another Action, a Bot of another Action, no origin: no lock", () => {
     expect(isResidualLock(FIX_CI)).toBe(false);
-    expect(isResidualLock(BOT)).toBe(false);
+    expect(isResidualLock({ ...BOT, actionKey: "fix-ci" })).toBe(false);
     expect(isResidualLock(null)).toBe(false);
   });
 });

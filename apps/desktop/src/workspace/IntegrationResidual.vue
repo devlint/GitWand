@@ -32,7 +32,7 @@ const props = defineProps<{
   unreadable?: string | null;
   /** An agent's run is resolving these conflicts (D15): nothing here may touch them. */
   locked?: boolean;
-  /** "Give the rest to the agent…": shown when set; disabled while pending, locked or with a reason. */
+  /** "Give the rest to the agent…": shown when set; disabled while pending, busy, locked or with a reason. */
   agentRun?: { reason: string | null; pending: boolean } | null;
 }>();
 
@@ -143,7 +143,7 @@ const on = {
         v-if="agentRun"
         type="button"
         class="btn ws-btn--secondary ws-btn--sm"
-        :disabled="agentRun.pending || locked || agentRun.reason !== null"
+        :disabled="agentRun.pending || busy || locked || agentRun.reason !== null"
         :title="agentRun.reason ?? tw('action.builtin.resolveConflictsDescription')"
         @click="emit('give-to-agent')"
       >{{ tw("integration.giveToAgent") }}</button>

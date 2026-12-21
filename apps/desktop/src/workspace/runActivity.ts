@@ -1,8 +1,9 @@
 /**
  * The run working in a task, as Integration reads it (D7, D15): the origin of an
  * active run (`isActiveRun`: alive, mid-turn; a run at `yourTurn` does not count),
- * and whether that origin locks the residual (the built-in `resolve-conflicts`,
- * whatever replaced it under that key). WorkspaceBody provides the service over its
+ * and whether that origin locks the residual: a run of the Action key
+ * `resolve-conflicts` (the built-in, or whatever replaced it under that key),
+ * whether a person or a Bot started it — two writers on the conflicted files either way. WorkspaceBody provides the service over its
  * tabs and run records; this module holds the pure reading.
  */
 import type { InjectionKey } from "vue";
@@ -20,7 +21,7 @@ export const RUN_ACTIVITY_KEY = Symbol.for("gitwand.runActivity") as InjectionKe
 export const RESIDUAL_LOCK_KEY = "resolve-conflicts";
 
 export function isResidualLock(o: RunOrigin | null): boolean {
-  return o?.kind === "action" && o.key === RESIDUAL_LOCK_KEY;
+  return (o?.kind === "action" && o.key === RESIDUAL_LOCK_KEY) || (o?.kind === "bot" && o.actionKey === RESIDUAL_LOCK_KEY);
 }
 
 /**

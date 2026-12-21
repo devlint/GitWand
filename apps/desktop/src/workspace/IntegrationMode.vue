@@ -161,8 +161,19 @@ watch(snapshot, (s) => {
 const activity = inject(RUN_ACTIVITY_KEY, null);
 const residualLocked = computed(() => isResidualLock(activity?.activeOrigin(props.taskPath) ?? null));
 // The agent worked on the files: what the session holds is stale, read them all again.
+// Hidden, nothing is read (the state's own refresh is not gated): done on the next show.
+let reloadOnShow = false;
+const reloadResidual = () => void residual.reload().then(() => state.refresh());
 watch(residualLocked, (now, was) => {
-  if (was && !now) void residual.reload().then(() => state.refresh());
+  if (!was || now) return;
+  if (shown.value) reloadResidual();
+  else reloadOnShow = true;
+});
+watch(shown, (on) => {
+  // Locked again meanwhile: its next lift reloads.
+  if (!on || !reloadOnShow || residualLocked.value) return;
+  reloadOnShow = false;
+  reloadResidual();
 });
 
 const standingLine = computed(() => {

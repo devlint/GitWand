@@ -278,10 +278,16 @@ describe("IntegrationResidual — the agent and the lock", () => {
     expect(events).toContainEqual(["giveToAgent"]);
   });
 
-  it("the button is disabled while pending, while locked, or with a reason (shown as its title)", async () => {
+  it("the button is disabled while pending, busy, locked, or with a reason (shown as its title)", async () => {
     await mount({ agentRun: { reason: null, pending: true } });
     expect(give()!.disabled).toBe(true);
     props.agentRun = { reason: null, pending: false };
+    props.busy = true;
+    await settle();
+    expect(give()!.disabled).toBe(true);
+    props.busy = false;
+    await settle();
+    expect(give()!.disabled).toBe(false);
     props.locked = true;
     await settle();
     expect(give()!.disabled).toBe(true);
