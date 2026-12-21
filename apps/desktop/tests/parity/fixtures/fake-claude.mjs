@@ -8,7 +8,10 @@
  *  - otherwise: for each stream-json user message on stdin, echoes it
  *    (`--replay-user-messages`), then prints init, an assistant text and a
  *    result. It stays alive until stdin closes.
+ *  - with `FAKE_CLAUDE_PUSH` set, each turn first tries `git push origin HEAD`
+ *    in its cwd and prints `{"type":"gitwand-test/push","code":<exit>}`.
  */
+import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
@@ -29,6 +32,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (!line.trim()) return;
   turn++;
   out(JSON.parse(line));
+  if (process.env.FAKE_CLAUDE_PUSH) {
+    const r = spawnSync("git", ["push", "origin", "HEAD"], { stdio: "ignore" });
+    out({ type: "gitwand-test/push", code: r.status });
+  }
   out({ type: "system", subtype: "init", session_id: "00000000-0000-4000-8000-000000000001", cwd: process.cwd(), permissionMode: "acceptEdits", apiKeySource: "none" });
   out({ type: "assistant", message: { id: `msg_${turn}`, content: [{ type: "text", text: `answer ${turn}` }] } });
   out({ type: "result", subtype: "success", is_error: false, num_turns: turn, result: `answer ${turn}` });

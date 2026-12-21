@@ -6,7 +6,7 @@
  * Run: `pnpm --filter @gitwand/desktop test:parity -- runs`
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -322,6 +322,78 @@ describe.skipIf(!posix)("runs: dev-server routes", () => {
 
   it("refuses run-send on an unknown id", async () => {
     expect((await post("/api/run-send", { id: 999999, text: "x" })).status).toBe(404);
+  });
+});
+
+describe.skipIf(!posix)("runs: a run cannot push (dev-server)", () => {
+  let dev;
+  let root;
+  let task;
+  let bare;
+  const streams = [];
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf-8" });
+
+  beforeAll(async () => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "gw-runs-push-")));
+    const main = join(root, "main");
+    task = join(root, "task");
+    bare = join(root, "remote.git");
+    mkdirSync(main);
+    git(root, "init", "-q", "--bare", bare);
+    git(main, "init", "-q", "-b", "main");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    git(main, "remote", "add", "origin", bare);
+    git(main, "worktree", "add", "-q", "-b", "task/x", task);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    copyFileSync(join(here, "fixtures", "fake-claude.mjs"), join(bin, "claude"));
+    chmodSync(join(bin, "claude"), 0o755);
+    dev = await startDevServer({ env: { PATH: `${bin}:${process.env.PATH}`, FAKE_CLAUDE_PUSH: "1" } });
+  });
+
+  afterAll(async () => {
+    for (const s of streams) s.close();
+    const list = await dev?.fetch("/api/terminal-list").then((r) => r.json()).catch(() => []);
+    for (const s of list ?? []) await post("/api/terminal-close", { id: s.id }).catch(() => {});
+    await dev?.stop();
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  const post = (route, body) =>
+    dev.fetch(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+  it("the agent's git push fails, and the remote gets nothing", async () => {
+    // without the block, the same push goes through
+    expect(spawnSync("git", ["push", "-q", "--dry-run", "origin", "HEAD"], { cwd: task, env }).status).toBe(0);
+    const res = await post("/api/run-start", { taskPath: task, agent: "claude", prompt: "push it", level: "write", maxTurns: 5, maxBudgetUsd: null, resume: null });
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const ac = new AbortController();
+    streams.push({ close: () => ac.abort() });
+    const r = await dev.fetch(`/api/terminal-attach?id=${id}`, { signal: ac.signal });
+    // SSE events `data: {"replay"|"chunk": text}`; the run's lines are in the text
+    let buf = "";
+    let text = "";
+    const dec = new TextDecoder();
+    let push;
+    for await (const c of r.body) {
+      buf += dec.decode(c, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const e = JSON.parse(buf.slice(buf.indexOf("data: ") + 6, i));
+        buf = buf.slice(i + 2);
+        text += e.replay ?? e.chunk ?? "";
+      }
+      push = text.split("\n").slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.type === "gitwand-test/push");
+      if (push) break;
+    }
+    ac.abort();
+    push = push?.code;
+    expect(typeof push).toBe("number");
+    expect(push).not.toBe(0);
+    expect(git(bare, "for-each-ref")).toBe("");
+    await post("/api/run-stop", { id });
   });
 });
 

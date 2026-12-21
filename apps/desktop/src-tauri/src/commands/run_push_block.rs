@@ -311,6 +311,83 @@ pub(crate) fn apply_push_block(cmd: &mut Command, cwd: &Path) -> Result<(), Stri
     apply_push_block_with(cmd, cwd, git_version(), &inherited)
 }
 
+/// Parity entry (`parity-probe runs`), compared with `dev-push-block.mjs`:
+/// - `push-block-env` `{remotes, inherited}` -> `{env: [[k, v]]}`;
+/// - `inherited-config` `{env: {k: v}}` -> `{params, count}` (or the refusal);
+/// - `git-version` `{text}` -> `{version: [maj, min] | null}`;
+/// - `apply-push-block` `{cwd, version, set: {k: v}}` -> `{env: [[k, v]]}`, the
+///   env config the child gets (the probe's own environment is GitWand's,
+///   `set` the run command's own variables), sorted; or the refusal.
+pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use serde_json::{json, Value};
+    let strings = |v: Option<&Value>| -> Vec<String> {
+        v.and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let pairs = |v: Option<&Value>| -> Vec<(String, String)> {
+        v.and_then(Value::as_object)
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    match action {
+        "push-block-env" => {
+            let entries = push_block_entries(&strings(args.get("remotes")));
+            let inherited = args.get("inherited").and_then(Value::as_str);
+            Ok(json!({ "env": push_block_env(inherited, &entries) }))
+        }
+        "inherited-config" => {
+            let vars = pairs(args.get("env"));
+            let env = move |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let got = inherited_config(&Command::new("git"), &env)?;
+            Ok(json!({ "params": got.params, "count": got.count }))
+        }
+        "git-version" => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("missing text")?;
+            Ok(json!({ "version": parse_git_version(text) }))
+        }
+        "apply-push-block" => {
+            let cwd = args
+                .get("cwd")
+                .and_then(Value::as_str)
+                .ok_or("missing cwd")?;
+            let version = args
+                .get("version")
+                .and_then(Value::as_array)
+                .and_then(|a| Some((a.first()?.as_u64()? as u32, a.get(1)?.as_u64()? as u32)));
+            let mut cmd = Command::new("git");
+            for (k, v) in pairs(args.get("set")) {
+                cmd.env(k, v);
+            }
+            let inherited = inherited_config(&cmd, &|k| std::env::var(k).ok())?;
+            apply_push_block_with(&mut cmd, Path::new(cwd), version, &inherited)?;
+            let mut env: std::collections::BTreeMap<String, String> =
+                std::env::vars().filter(|(k, _)| is_env_config(k)).collect();
+            for (k, v) in cmd.get_envs() {
+                let k = k.to_string_lossy().into_owned();
+                match v {
+                    Some(v) => env.insert(k, v.to_string_lossy().into_owned()),
+                    None => env.remove(&k),
+                };
+            }
+            env.retain(|k, _| is_env_config(k));
+            Ok(json!({ "env": env.into_iter().collect::<Vec<_>>() }))
+        }
+        other => Err(format!("unknown action: {other}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

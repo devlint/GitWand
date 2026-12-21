@@ -22,6 +22,7 @@ import { devListRunActions, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JO
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
+import { devApplyPushBlock } from "./dev-push-block.mjs";
 import { CLAUDE_RUN_FLAGS, CODEX_EXEC_FLAGS, CODEX_RESUME_FLAGS, OPENCODE_SERVE_FLAGS, OWN_WORKTREE_SENTENCE, VIBE_RUN_FLAGS, agentLoginLine, helpHasFlag, opencodePluginRefusal, parseOpencodeMajor, spawnServeRun, authKind, checkAgentLimits, checkAgentSessionId, checkMessage, claudeRunArgs, codexLoginKind, codexPlatformRefusal, codexRunArgs, codexWatch, parseAgent, parseLevel, spawnRun, spawnTurnRun, userEchoLine, userMessageLine, vibeAuthKind, vibeRunArgs, vibeWatch } from "./dev-runs.mjs";
 import { createDevHookHandler, createDevPermissionHub, startDevPermissionTicker, hookEnv as devHookEnv, withoutHookEnv, devClaudeConfigDir, devClaudeHooksInstall, devClaudeHooksRemove, devClaudeHooksStatus, devHookOutcome, devLaunchDir, devLaunchSettingsPath } from "./dev-agent-hooks.mjs";
 import { devResolveIssueTarget, devIssuePayload, devAssigneesFrom, devGithubError, devLabelsFrom, devMilestonesFrom, devCreateFailure, devGitwandReport, devTemplateFiles, MAY_HAVE_BEEN_CREATED } from "./dev-issues.mjs";
@@ -13310,7 +13311,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/run-start" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin;
+      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13350,6 +13351,9 @@ async function handleRequest(req, res) {
           if (floor.checked === false) throw new Error("GitWand could not check this Claude Code (`claude --help` failed).");
           if (!floor.supported) throw new Error("This Claude Code is too old for background runs. Update it (`claude update`) and try again.");
         }
+        // The push block (D1), built once: every turn of the run inherits it.
+        // OpenCode keeps the Anthropic keys (a provider credential for it).
+        runEnv = devApplyPushBlock(agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv, cwd, { git: GIT });
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
@@ -13366,7 +13370,7 @@ async function handleRequest(req, res) {
             id,
             program: opencodeBin,
             cwd,
-            env: withoutHookEnv(process.env),
+            env: runEnv,
             prompt,
             level,
             maxTurns: limits.maxTurns,
@@ -13390,7 +13394,7 @@ async function handleRequest(req, res) {
             firstArgs: args(body.resume ? { resume: body.resume } : { new: uuid }),
             nextArgs: (thread) => args({ resume: thread }),
             cwd,
-            env: { ...claudeSpawnEnv },
+            env: { ...runEnv },
             prompt,
             knownThread: body.resume || null,
             watchFor: () => vibeWatch(uuid, current),
@@ -13407,7 +13411,7 @@ async function handleRequest(req, res) {
             firstArgs: codexRunArgs({ level, resume: body.resume || null }),
             nextArgs: (thread) => codexRunArgs({ level, resume: thread }),
             cwd,
-            env: { ...claudeSpawnEnv },
+            env: { ...runEnv },
             prompt,
             knownThread: body.resume || null,
             watchFor: (thread) => codexWatch(limits.maxTurns, thread),
@@ -13415,7 +13419,7 @@ async function handleRequest(req, res) {
           });
         } else {
           const args = claudeRunArgs({ level, maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd, resume: body.resume || null, settings: claudeLaunchArgs() });
-          proc = spawnRun({ program: "claude", args, cwd, env: { ...claudeSpawnEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
+          proc = spawnRun({ program: "claude", args, cwd, env: { ...runEnv, ...agentHookEnv(id) }, firstStdin: userMessageLine(prompt) });
         }
       } catch (e) {
         if (vibeRunDir) rmSync(vibeRunDir, { recursive: true, force: true });
