@@ -65,6 +65,22 @@ export function localDay(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+/** A real `YYYY-MM-DD` calendar date, or false. */
+function isDay(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [y, m, d] = v.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+/** True for today, or a day at most one day ahead (the clock was set back a little). */
+function isCurrentDay(day: string | null, now: number): boolean {
+  if (day === null) return false;
+  const d = new Date(now);
+  const tomorrow = localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime());
+  return day >= localDay(now) && day <= tomorrow;
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -101,9 +117,9 @@ function parseBot(v: unknown): BotEntry | null {
   }
   return {
     enabled: parseEnable(v.enabled),
-    day: isStr(v.day) ? v.day : null,
+    day: isDay(v.day) ? v.day : null,
     count: typeof v.count === "number" && v.count >= 0 ? Math.floor(v.count) : 0,
-    limitDay: isStr(v.limitDay) ? v.limitDay : null,
+    limitDay: isDay(v.limitDay) ? v.limitDay : null,
     handled,
   };
 }
@@ -233,24 +249,24 @@ export function createBotStore(deps: {
     },
     runsToday(repoRoot, file) {
       const b = bot(repoRoot, file);
-      // A stored day after today (the clock went back) still counts as today.
-      return b && b.day !== null && b.day >= localDay(deps.now()) ? b.count : 0;
+      // A stored day one day ahead (the clock went back a little) still counts as today.
+      return b && isCurrentDay(b.day, deps.now()) ? b.count : 0;
     },
     countRun(repoRoot, file) {
       const today = localDay(deps.now());
       write(repoRoot, file, (b) => {
-        b.count = b.day !== null && b.day >= today ? b.count + 1 : 1;
-        b.day = b.day !== null && b.day > today ? b.day : today;
+        const current = isCurrentDay(b.day, deps.now());
+        b.count = current ? b.count + 1 : 1;
+        b.day = current && b.day! > today ? b.day : today;
       });
     },
     limitNoticedToday(repoRoot, file) {
-      const d = bot(repoRoot, file)?.limitDay;
-      return d != null && d >= localDay(deps.now());
+      return isCurrentDay(bot(repoRoot, file)?.limitDay ?? null, deps.now());
     },
     noteLimit(repoRoot, file) {
       const today = localDay(deps.now());
       write(repoRoot, file, (b) => {
-        b.limitDay = b.limitDay !== null && b.limitDay > today ? b.limitDay : today;
+        b.limitDay = isCurrentDay(b.limitDay, deps.now()) && b.limitDay! > today ? b.limitDay : today;
       });
     },
     handledHead: (repoRoot, file, prUrl) => bot(repoRoot, file)?.handled[prUrl]?.head ?? null,

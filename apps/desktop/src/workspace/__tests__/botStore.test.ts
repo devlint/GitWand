@@ -154,12 +154,15 @@ describe("botStore", () => {
     for (let i = 0; i < 250; i++) bots[`b${i}.md`] = { enabled: null, day: null, count: 0, limitDay: null, handled: i === 0 ? handled : {} };
     const repos: Record<string, unknown> = {};
     for (let i = 0; i < 250; i++) repos[`/r${i}`] = { at: i, bots: i === 249 ? bots : {} };
+    const en = { ...E, at: 1 };
+    (repos["/r0"] as { bots: Record<string, unknown> }).bots["a.md"] = { enabled: en, day: null, count: 0, limitDay: null, handled: {} };
+    bots["b1.md"] = { enabled: en, day: null, count: 0, limitDay: null, handled: {} };
     const s = createBotStore({ store: memStore(JSON.stringify({ v: 1, repos })), now: () => 1 });
     expect(s.handledHead("/r249", "b0.md", "pr49")).toBeNull();
     expect(s.handledHead("/r249", "b0.md", "pr50")).toBe("h");
     expect(s.handledHead("/r249", "b200.md", "x")).toBeNull();
-    s.markHandled("/r0", "a.md", "u", "h"); // /r0 was evicted at load; /r50 is the oldest kept
-    expect(s.runsToday("/r1", "a.md")).toBe(0);
+    expect(s.enabled("/r0", "a.md")).toBeNull();
+    expect(s.enabled("/r249", "b1.md")).not.toBeNull();
   });
 
   it("never evicts the handled key just written, even with equal times", () => {
@@ -205,5 +208,27 @@ describe("botStore", () => {
     e.level = "read";
     s.enabledIn("/r").get("a.md")!.name = "hacked";
     expect(s.enabled("/r", "a.md")).toMatchObject({ level: "write", name: "Fix CI" });
+  });
+
+  it("treats a corrupt or impossible stored day as absent", () => {
+    for (const day of ["zzz", "9999-99-99", "2026-02-30", "2026-1-1", 5]) {
+      const raw = JSON.stringify({ v: 1, repos: { "/r": { at: 1, bots: { "a.md": { enabled: null, day, count: 3, limitDay: day, handled: {} } } } } });
+      const s = createBotStore({ store: memStore(raw), now: () => new Date(2026, 11, 21, 12).getTime() });
+      expect(s.runsToday("/r", "a.md"), String(day)).toBe(0);
+      expect(s.limitNoticedToday("/r", "a.md")).toBe(false);
+    }
+  });
+
+  it("allows a stored day one day ahead, not thirty", () => {
+    const mk = (day: string) => JSON.stringify({ v: 1, repos: { "/r": { at: 1, bots: { "a.md": { enabled: null, day, count: 3, limitDay: day, handled: {} } } } } });
+    const now = () => new Date(2026, 11, 21, 12).getTime();
+    const near = createBotStore({ store: memStore(mk("2026-12-22")), now });
+    expect(near.runsToday("/r", "a.md")).toBe(3);
+    expect(near.limitNoticedToday("/r", "a.md")).toBe(true);
+    const far = createBotStore({ store: memStore(mk("2027-01-20")), now });
+    expect(far.runsToday("/r", "a.md")).toBe(0);
+    expect(far.limitNoticedToday("/r", "a.md")).toBe(false);
+    far.countRun("/r", "a.md");
+    expect(far.runsToday("/r", "a.md")).toBe(1);
   });
 });
