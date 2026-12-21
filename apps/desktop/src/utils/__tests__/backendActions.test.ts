@@ -54,6 +54,37 @@ describe("runActionsList", () => {
   });
 });
 
+describe("runBotsList", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    devFetch.mockReset();
+    tauriInvoke.mockReset();
+    tauri = false;
+  });
+
+  it("dev: GETs /api/run-bots-list with the task path encoded", async () => {
+    devFetch.mockResolvedValue(okRes(listing));
+    const { runBotsList } = await import("../backend-actions");
+    await expect(runBotsList("/a b/wt&x")).resolves.toEqual(listing);
+    expect(devFetch).toHaveBeenCalledWith("http://localhost:3001/api/run-bots-list?taskPath=%2Fa+b%2Fwt%26x");
+  });
+
+  it("dev: a 400 {error} becomes a thrown Error with that sentence", async () => {
+    devFetch.mockResolvedValue(errRes(400, { error: "The .gitwand/bots folder is a link: GitWand does not follow it." }));
+    const { runBotsList } = await import("../backend-actions");
+    await expect(runBotsList("/wt")).rejects.toThrow("The .gitwand/bots folder is a link: GitWand does not follow it.");
+  });
+
+  it("tauri: invokes run_bots_list with taskPath", async () => {
+    tauri = true;
+    tauriInvoke.mockResolvedValue(listing);
+    const { runBotsList } = await import("../backend-actions");
+    await expect(runBotsList("/wt")).resolves.toEqual(listing);
+    expect(tauriInvoke).toHaveBeenCalledWith("run_bots_list", { taskPath: "/wt" });
+    expect(devFetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("ghJobLogTail", () => {
   beforeEach(() => {
     vi.resetModules();

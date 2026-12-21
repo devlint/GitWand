@@ -32,6 +32,16 @@ export async function runActionsList(taskPath: string): Promise<RepoActionListin
   return data as RepoActionListing;
 }
 
+/** The `.gitwand/bots/*.md` files of a task's worktree (never read through a link). */
+export async function runBotsList(taskPath: string): Promise<RepoActionListing> {
+  if (isTauri()) return tauriInvoke<RepoActionListing>("run_bots_list", { taskPath });
+  const res = await devFetch(`${DEV_SERVER}/api/run-bots-list?${new URLSearchParams({ taskPath })}`);
+  const data: unknown = await res.json().catch(() => null);
+  const error = data && typeof data === "object" && "error" in data ? (data as { error?: unknown }).error : null;
+  if (!res.ok || error) throw new Error(typeof error === "string" && error ? error : `run bots list failed: ${res.status}`);
+  return data as RepoActionListing;
+}
+
 /** The end of a GitHub Actions job log. */
 export interface JobLogTail {
   text: string;

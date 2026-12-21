@@ -344,6 +344,7 @@ export const COMMAND_REGISTRY: Record<string, CommandRegistryEntry> = {
   },
   run_agent_info: { route: "/api/run-agent-info" },
   run_actions_list: { route: "/api/run-actions-list" },
+  run_bots_list: { route: "/api/run-bots-list" },
   run_send: { route: "/api/run-send" },
   run_start: { route: "/api/run-start" },
   run_stop: { route: "/api/run-stop" },

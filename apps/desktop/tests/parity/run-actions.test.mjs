@@ -203,6 +203,110 @@ describe("parity: run-actions-list", () => {
   });
 });
 
+describe("parity: run-bots-list", () => {
+  /** @type {Awaited<ReturnType<typeof startDevServer>>} */
+  let dev;
+  const made = [];
+  let main;
+  const callBots = (taskPath) => ({
+    command: "run-bots-list",
+    args: { taskPath },
+    httpPath: `/api/run-bots-list?${new URLSearchParams({ taskPath })}`,
+  });
+  const task = (label) => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "gw-parity-bots-wt-")));
+    made.push(base);
+    const wt = join(base, label);
+    git(main, "worktree", "add", "-q", "-b", label, wt);
+    return wt;
+  };
+  const botsDir = (wt) => {
+    const d = join(wt, ".gitwand", "bots");
+    mkdirSync(d, { recursive: true });
+    return d;
+  };
+  const list = async (wt) => (await assertParity(dev, callBots(wt))).node;
+  async function sameError(wt) {
+    const r = runProbe("run-bots-list", { taskPath: wt });
+    expect(r.ok).toBe(false);
+    const res = await dev.fetch(callBots(wt).httpPath);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toBe(r.error);
+    return body.error;
+  }
+
+  beforeAll(async () => {
+    main = mkTempRepo("gw-parity-bots-");
+    made.push(main);
+    commitFile(main, "README.md", "# base\n", "base", 0);
+    dev = await startDevServer();
+  }, 15_000);
+  afterAll(async () => {
+    await dev?.stop();
+    for (const p of made) rmSync(p, { recursive: true, force: true });
+  });
+
+  it("valid, CRLF, bad name, 32 KiB edges, invalid UTF-8, a subfolder, a .txt", async () => {
+    const wt = task("mixed");
+    const d = botsDir(wt);
+    writeFileSync(join(d, "a.md"), "hi\n");
+    writeFileSync(join(d, "w.md"), "a\r\nb\r\n");
+    writeFileSync(join(d, "Bad Name.md"), "secret");
+    writeFileSync(join(d, "fits.md"), Buffer.alloc(32768, "a"));
+    writeFileSync(join(d, "big.md"), Buffer.alloc(32769, "a"));
+    writeFileSync(join(d, "bin.md"), Buffer.from([0xff, 0xfe, 0x00]));
+    writeFileSync(join(d, "note.txt"), "x");
+    mkdirSync(join(d, "sub.md"));
+    const out = await list(wt);
+    const byName = Object.fromEntries(out.files.map((f) => [f.name, f]));
+    expect(byName["a.md"]).toMatchObject({ text: "hi\n", size: 3, error: null });
+    expect(byName["w.md"].text).toBe("a\r\nb\r\n");
+    expect(byName["big.md"]).toMatchObject({ error: "tooLarge", size: 32769 });
+    expect(byName["bin.md"].error).toBe("notText");
+    expect(byName["Bad Name.md"].error).toBe("badName");
+    expect(byName["note.txt"]).toBeUndefined();
+    expect(byName["sub.md"]).toBeUndefined();
+  });
+
+  it.runIf(posix)("a symlinked file is listed, never followed", async () => {
+    const wt = task("symfile");
+    const d = botsDir(wt);
+    symlinkSync("/etc/hosts", join(d, "hosts.md"));
+    const out = await list(wt);
+    expect(out.files[0]).toMatchObject({ name: "hosts.md", error: "symlink", text: null, size: 0 });
+  });
+
+  it("51 files: 50 listed, truncated", async () => {
+    const wt = task("many");
+    const d = botsDir(wt);
+    for (let i = 0; i < 50; i++) writeFileSync(join(d, `f${String(i).padStart(2, "0")}.md`), "x");
+    writeFileSync(join(d, "zz.md"), "x");
+    const out = await list(wt);
+    expect(out.files).toHaveLength(50);
+    expect(out.truncated).toBe(true);
+  });
+
+  it("the main checkout is refused with the run sentence", async () => {
+    expect(await sameError(main)).toBe("Background runs work in a task's own worktree, not in the main checkout.");
+  });
+
+  it.runIf(posix)("a symlinked bots folder is the bots folder-link error", async () => {
+    const wt = task("symdir");
+    mkdirSync(join(wt, "docs"));
+    mkdirSync(join(wt, ".gitwand"));
+    symlinkSync("../docs", join(wt, ".gitwand", "bots"));
+    expect(await sameError(wt)).toBe("The .gitwand/bots folder is a link: GitWand does not follow it.");
+  });
+
+  it("a bots path that is a file names .gitwand/bots", async () => {
+    const wt = task("botsfile");
+    mkdirSync(join(wt, ".gitwand"));
+    writeFileSync(join(wt, ".gitwand", "bots"), "x");
+    expect(await sameError(wt)).toBe("The .gitwand/bots path is not a folder.");
+  });
+});
+
 describe("parity: job-log-tail-cut", () => {
   const long = Array.from({ length: 40 }, (_, i) => `line ${i} of the log`).join("\n") + "\n";
   const cases = {

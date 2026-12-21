@@ -18,7 +18,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import { isUtf8 } from "node:buffer";
-import { devListRunActions, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
+import { devListRunActions, devListRunBots, devLogTail, JOB_LOG_READ_MAX, JOB_LOG_TIMEOUT_MS, JOB_LOG_TAIL_BYTES } from "./dev-actions.mjs";
 import { devTrustStatus, devTrustSet, mainWorktreeRoot } from "./dev-worktree-trust.mjs";
 import { devStopProcessesIn } from "./dev-worktree-processes.mjs";
 import { DETACHED_IDLE_MS, liveSink, pruneEnded, replayData, replayPush } from "./dev-terminal-sessions.mjs";
@@ -13302,6 +13302,23 @@ async function handleRequest(req, res) {
         if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
         if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
         return jsonResponse(req, res, devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }));
+      } catch (e) {
+        return jsonResponse(req, res, { error: e.message }, 400);
+      }
+    }
+    // GET /api/run-bots-list?taskPath=<path> → { repoRoot, files, truncated }: the task's .gitwand/bots/*.md (mirror of run_bots_list).
+    if (url.pathname === "/api/run-bots-list" && req.method === "GET") {
+      if (rejectCrossOrigin(req, res)) return;
+      try {
+        let cwd;
+        try {
+          cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
+        } catch (e) {
+          throw new Error(`invalid task path: ${e.message}`);
+        }
+        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+        if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
+        return jsonResponse(req, res, devListRunBots(cwd, { safeRepoPath, mainWorktreeRoot }));
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
