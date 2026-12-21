@@ -183,11 +183,11 @@ describe("help topics", () => {
 
   it("the push-block limits are all named, in every language", () => {
     const limits: Record<string, string[]> = {
-      en: ["through gh or a forge's API", "edits a Git config file directly", "GIT_CONFIG_GLOBAL", "by its full path", "changes its PATH", "git send-pack with a URL", "-c settings", "an emptied environment", "2.46.0"],
-      fr: ["avec gh ou l'API d'une forge", "modifie directement un fichier de configuration Git", "GIT_CONFIG_GLOBAL", "par son chemin complet", "modifie son PATH", "git send-pack avec une URL", "réglages -c", "un environnement vidé", "2.46.0"],
-      es: ["con gh o con la API de una forja", "edita directamente un archivo de configuración de Git", "GIT_CONFIG_GLOBAL", "por su ruta completa", "cambia su PATH", "git send-pack con una URL", "ajustes -c", "un entorno vaciado", "2.46.0"],
-      "pt-BR": ["com gh ou com a API de uma forja", "edita diretamente um arquivo de configuração do Git", "GIT_CONFIG_GLOBAL", "pelo caminho completo", "altera o próprio PATH", "git send-pack com uma URL", "configurações -c", "um ambiente limpo", "2.46.0"],
-      "zh-CN": ["gh 或代码托管平台 API", "直接编辑 Git 配置文件", "GIT_CONFIG_GLOBAL", "用完整路径运行 git", "修改自身 PATH", "带 URL 的 git send-pack", "-c 设置", "清空的环境变量", "2.46.0"],
+      en: ["git config --get", "git config -e", "through gh or a forge's API", "edits a Git config file directly", "GIT_CONFIG_GLOBAL", "by its full path", "changes its PATH", "git send-pack with a URL", "-c settings", "an emptied environment", "2.46.0"],
+      fr: ["git config --get", "git config -e", "avec gh ou l'API d'une forge", "modifie directement un fichier de configuration Git", "GIT_CONFIG_GLOBAL", "par son chemin complet", "modifie son PATH", "git send-pack avec une URL", "réglages -c", "un environnement vidé", "2.46.0"],
+      es: ["git config --get", "git config -e", "con gh o con la API de una forja", "edita directamente un archivo de configuración de Git", "GIT_CONFIG_GLOBAL", "por su ruta completa", "cambia su PATH", "git send-pack con una URL", "ajustes -c", "un entorno vaciado", "2.46.0"],
+      "pt-BR": ["git config --get", "git config -e", "com gh ou com a API de uma forja", "edita diretamente um arquivo de configuração do Git", "GIT_CONFIG_GLOBAL", "pelo caminho completo", "altera o próprio PATH", "git send-pack com uma URL", "configurações -c", "um ambiente limpo", "2.46.0"],
+      "zh-CN": ["git config --get", "git config -e", "gh 或代码托管平台 API", "直接编辑 Git 配置文件", "GIT_CONFIG_GLOBAL", "用完整路径运行 git", "修改自身 PATH", "带 URL 的 git send-pack", "-c 设置", "清空的环境变量", "2.46.0"],
     };
     for (const [code, d] of Object.entries(DICTS)) {
       for (const l of limits[code]) expect(d["help.runs.note7"], `${code} ${l}`).toContain(l);
