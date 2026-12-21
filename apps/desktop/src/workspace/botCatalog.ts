@@ -51,6 +51,9 @@ export function actionIdOf(e: CatalogEntry): string | null {
   return null;
 }
 
+/** Where a Bot file lives in the task's worktree, as the list and the enable dialog show it. */
+export const botFilePath = (file: string): string => `.gitwand/bots/${file}`;
+
 /** The trust name of a Bot file in the Action trust store (D4). */
 export const botTrustName = (file: string): string => `bots/${file}`;
 

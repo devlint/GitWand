@@ -6,7 +6,7 @@
  */
 import type { WorkspaceKey } from "../locales/workspace/en";
 import { tw } from "../utils/workspaceStrings";
-import { botErrorText, type BotEntry } from "./botCatalog";
+import { botErrorText, botFilePath, type BotEntry } from "./botCatalog";
 import type { BotListProps } from "./useBotControls";
 
 const props = defineProps<BotListProps>();
@@ -62,7 +62,7 @@ const canDisable = (e: BotEntry) => props.enabled.includes(e.file);
               <span class="ws-bots__name">{{ e.name }}</span>
               <span v-if="chip(e)" class="ws-bots__chip" :class="{ 'ws-bots__chip--warn': e.state !== 'off' && e.state !== 'on' }">{{ chip(e) }}</span>
             </div>
-            <p class="ws-bots__file">.gitwand/bots/{{ e.file }}</p>
+            <p class="ws-bots__file">{{ botFilePath(e.file) }}</p>
             <p v-if="e.description" class="ws-bots__desc">{{ e.description }}</p>
             <p v-if="trigger(e)" class="ws-bots__note">{{ trigger(e) }}</p>
             <p v-if="runsToday(e)" class="ws-bots__note">{{ runsToday(e) }}</p>

@@ -822,10 +822,12 @@ const botControls = createBotControls({
 });
 const botEnableAsk = botControls.enableAsk;
 // The picker's task: its Bots are read when it opens (or opens on another task), dropped when it closes.
+// Watched by path: a new object for the same task never reloads the list under an open enable dialog.
 watch(
-  () => actionPicker.value?.task ?? null,
-  (task) => {
-    if (task) void botControls.load(task);
+  () => actionPicker.value?.task.path ?? null,
+  (path) => {
+    const task = actionPicker.value?.task;
+    if (path !== null && task) void botControls.load(task);
     else botControls.close();
   },
 );

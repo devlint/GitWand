@@ -2,8 +2,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, defineComponent, h, nextTick, type App } from "vue";
 import BotList from "../BotList.vue";
-import type { BotEntry } from "../botCatalog";
+import { botFilePath, type BotEntry } from "../botCatalog";
 import en from "../../locales/workspace/en";
+import fr from "../../locales/workspace/fr";
+import es from "../../locales/workspace/es";
+import ptBR from "../../locales/workspace/pt-BR";
+import zhCN from "../../locales/workspace/zh-CN";
 
 function bot(file: string, over: Partial<BotEntry> = {}): BotEntry {
   return {
@@ -137,6 +141,12 @@ describe("BotList", () => {
     expect(root().querySelector("img")).toBeNull();
     expect(root().querySelector("i")).toBeNull();
     expect(rowOf("x.md").textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+
+  it("the row's file path is the one the enable dialog names, in every language", async () => {
+    await mount({ entries: [bot("x.md")] });
+    expect(rowOf("x.md").querySelector(".ws-bots__file")!.textContent).toBe(botFilePath("x.md"));
+    for (const d of [en, fr, es, ptBR, zhCN]) expect(d["bot.enableBotFile"].endsWith(botFilePath("{0}"))).toBe(true);
   });
 
   it("no pill-shaped button", async () => {

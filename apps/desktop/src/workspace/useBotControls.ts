@@ -173,12 +173,16 @@ export function createBotControls(deps: BotControlsDeps) {
   async function answerEnable(level: RunLevel | null): Promise<void> {
     const ask = enableAsk.value;
     const cur = state.value;
-    if (!ask || ask.busy) return;
+    if (!ask) return;
     if (level === null || !cur || !shown) {
+      // A cancel wins over an answer in flight: clearing `shown` makes it drop at its check,
+      // before it trusts or stores anything.
       enableAsk.value = null;
       shown = null;
+      patch({ busy: false });
       return;
     }
+    if (ask.busy) return;
     const pinned = shown;
     const g = gen;
     patchAsk({ busy: true, error: null });

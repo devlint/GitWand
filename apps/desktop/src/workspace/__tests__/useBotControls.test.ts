@@ -157,6 +157,30 @@ describe("useBotControls", () => {
     expect(trusted).toEqual([]);
   });
 
+  it("Cancel while Turn on reads the folders: the dialog closes, the answer in flight trusts and stores nothing", async () => {
+    const { controls, list, trusted, store, onEnabled } = setup([file(BOT, BUILTIN_BOT)]);
+    await controls.load(task);
+    await controls.askEnable(BOT);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const real = list.getMockImplementation()!;
+    list.mockImplementationOnce(async () => {
+      await held;
+      return real();
+    });
+    const answer = controls.answerEnable("write");
+    expect(controls.enableAsk.value!.busy).toBe(true);
+    await controls.answerEnable(null);
+    expect(controls.enableAsk.value).toBeNull();
+    expect(controls.state.value!.busy).toBe(false);
+    release();
+    await answer;
+    expect(controls.enableAsk.value).toBeNull();
+    expect(trusted).toEqual([]);
+    expect(store.enabled(ROOT, BOT)).toBeNull();
+    expect(onEnabled).not.toHaveBeenCalled();
+  });
+
   it("close drops the list and the question; a load still in flight lands nowhere", async () => {
     const { controls } = setup([file(BOT, BUILTIN_BOT)]);
     const p = controls.load(task);

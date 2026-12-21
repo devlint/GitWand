@@ -341,6 +341,22 @@ describe("WorkspaceShell: Actions", () => {
     await vi.waitFor(() => expect(vi.mocked(runBotsList).mock.calls.length).toBeGreaterThan(before), { timeout: 5000 });
   });
 
+  it("a refresh of the task list leaves the open Bot dialog alone", async () => {
+    const text = "---\non: ci-failed\naction: fix-ci\n---\n";
+    fake.bots = [{ name: "b.md", size: text.length, hash: createHash("sha256").update(text, "utf8").digest("hex"), text, error: null }];
+    await mountShell();
+    await openFromLauncher();
+    await vi.waitFor(() => expect(document.querySelector("[data-bot-enable]")).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLButtonElement>("[data-bot-enable]")!.click();
+    const dialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("bot.enableTitle")));
+    await vi.waitFor(() => expect(dialog()).toBeDefined(), { timeout: 5000 });
+    const calls = vi.mocked(runBotsList).mock.calls.length;
+    await useTasks().refreshAll();
+    await settle();
+    expect(dialog()).toBeDefined();
+    expect(vi.mocked(runBotsList).mock.calls.length).toBe(calls);
+  });
+
   it("Escape on the Bot dialog closes it and leaves the picker open", async () => {
     const text = "---\non: ci-failed\naction: fix-ci\n---\n";
     fake.bots = [{ name: "b.md", size: text.length, hash: createHash("sha256").update(text, "utf8").digest("hex"), text, error: null }];
