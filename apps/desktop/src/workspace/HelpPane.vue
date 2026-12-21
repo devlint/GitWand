@@ -10,7 +10,7 @@
  *
  * Focus: any topic change after mount (an in-pane link, a "?" or a palette
  * entry while the pane is open) scrolls the body to the top and focuses the
- * new page's heading, or the first topic once back on the list. Mounting the
+ * new page's heading, or on the list the topic the reader came from (else the first). Mounting the
  * pane moves no focus, as the other pane views do, unless the workspace asks
  * for it with `focusHeading`: it does after a palette "Help: …" entry, once
  * the palette is gone (the palette has no trigger in the pane to give focus
@@ -42,16 +42,19 @@ const body = ref<HTMLElement | null>(null);
 const uid = useId();
 
 /** After the render: the body back at the top, focus on the page's heading or the first topic. */
-async function focusPage(): Promise<void> {
+async function focusPage(from: HelpTopicId | null = null): Promise<void> {
   await nextTick();
   const el = body.value;
   if (!el) return;
   el.scrollTop = 0;
-  el.querySelector<HTMLElement>(props.topic ? ".ws-help__heading" : ".ws-help__topic")?.focus();
+  const target = props.topic
+    ? el.querySelector<HTMLElement>(".ws-help__heading")
+    : ((from && el.querySelector<HTMLElement>(`.ws-help__topic[data-topic="${from}"]`)) || el.querySelector<HTMLElement>(".ws-help__topic"));
+  target?.focus();
 }
 // Any topic change moves focus, an in-pane one (a row, All topics, a see-also) and an
 // outside one alike (a "?" or a palette entry while the pane is open).
-watch(() => props.topic, () => void focusPage());
+watch(() => props.topic, (_now, before) => void focusPage(before));
 // The workspace's ask (a palette entry), on mount too: the pane may mount after it.
 watch(
   () => props.focusHeading,

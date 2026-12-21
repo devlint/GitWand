@@ -138,6 +138,13 @@ describe("HelpPane", () => {
     topic.value = null;
     await nextTick();
     await nextTick();
+    // Back on the list: focus lands on the topic the reader came from.
+    expect(document.activeElement).toBe(host.querySelector('.ws-help__topic[data-topic="actions"]'));
+  });
+
+  it("back on the list with no previous topic (opened on the list) focuses the first topic", async () => {
+    await mountPane(null, true);
+    await nextTick();
     expect(document.activeElement).toBe(host.querySelector(".ws-help__topic"));
   });
 
