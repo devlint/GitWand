@@ -14,7 +14,7 @@ import zhCN from "../../locales/workspace/zh-CN";
 
 const ROOT = "/r";
 const file = (name: string, text: string | null, over: Partial<RepoActionFile> = {}): RepoActionFile => ({
-  name, size: text?.length ?? 0, hash: text === null ? null : `h-${name}-${text.length}`, text, error: null, ...over,
+  name, size: text?.length ?? 0, hash: text === null ? null : `h-${name}:${text}`, text, error: null, ...over,
 });
 const listing = (files: RepoActionFile[]): RepoActionListing => ({ repoRoot: ROOT, files, truncated: false });
 const BOT = "---\non: ci-failed\naction: fix-ci\n---\n";
@@ -132,6 +132,22 @@ describe("buildBots", () => {
     });
     expect(e.state).toBe("changed");
     expect(e.level).toBeNull();
+  });
+
+  it("a same-length edit of the Bot file or of the Action file reads changed", () => {
+    const b = file("t.md", "---\non: ci-failed\naction: tests\n---\nnote A\n");
+    const a = file("tests.md", "run the tests");
+    const sameBot = file("t.md", "---\non: ci-failed\naction: tests\n---\nnote B\n");
+    const sameAction = file("tests.md", "run the TESTS");
+    expect(sameBot.text!.length).toBe(b.text!.length);
+    expect(sameAction.text!.length).toBe(a.text!.length);
+    const enabled = { "t.md": enable(b, `file:tests.md:${a.hash}`) };
+    const trusted: Array<[string, string]> = [
+      [botTrustName("t.md"), b.hash!], [botTrustName("t.md"), sameBot.hash!], ["tests.md", a.hash!], ["tests.md", sameAction.hash!],
+    ];
+    expect(bots({ bots: [b], actions: [a], trusted, enabled })[0].state).toBe("on");
+    expect(bots({ bots: [sameBot], actions: [a], trusted, enabled })[0].state).toBe("changed");
+    expect(bots({ bots: [b], actions: [sameAction], trusted, enabled })[0].state).toBe("changed");
   });
 
   it("an edited Action file makes the Bot changed", () => {
@@ -256,7 +272,15 @@ describe("botErrorText", () => {
 
   it("gives the Bot sentence with its line", () => {
     expect(botErrorText({ code: "badPerDay", line: 4 }, t)).toBe("Line 4: perDay must be a whole number from 1 to 10.");
-    expect(botErrorText({ code: "badOn", line: 2 }, t)).toBe("Line 2: on must be ci-failed.");
+    expect(botErrorText({ code: "badOn", line: 2 }, t)).toBe("Line 2: on must be ci-failed (review-comment is not supported yet).");
+  });
+
+  it("passes the line only to the keys that have one", () => {
+    const calls: unknown[][] = [];
+    const spy = (key: WorkspaceKey, ...args: Array<string | number>) => { calls.push([key, ...args]); return ""; };
+    botErrorText({ code: "missingOn" }, spy);
+    botErrorText({ code: "badPerDay", line: 4 }, spy);
+    expect(calls).toEqual([["bot.fileError.missingOn"], ["bot.fileError.badPerDay", 4]]);
   });
 
   it("uses the Action sentences for the shared codes and the listing errors", () => {

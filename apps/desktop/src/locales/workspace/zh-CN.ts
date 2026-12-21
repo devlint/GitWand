@@ -618,7 +618,7 @@ const dict: Record<WorkspaceKey, string> = {
   "bot.state.unknownAction": "指定的 Action 在此不存在：{0}",
   "bot.fileError.noFrontMatter": "Bot 文件以 --- 行开头，然后是 on: 和 action:。",
   "bot.fileError.missingOn": "缺少 on: 键。",
-  "bot.fileError.badOn": "第 {0} 行：on 必须为 ci-failed。",
+  "bot.fileError.badOn": "第 {0} 行：on 必须为 ci-failed（暂不支持 review-comment）。",
   "bot.fileError.missingAction": "缺少 action: 键。",
   "bot.fileError.badAction": "第 {0} 行：action 必须是某个 Action 的键（小写字母、数字、- 和 _）。",
   "bot.fileError.badPerDay": "第 {0} 行：perDay 必须是 1 到 10 的整数。",

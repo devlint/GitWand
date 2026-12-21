@@ -113,7 +113,12 @@ const BOT_ERROR_KEYS: Record<BotOnlyCode, WorkspaceKey> = {
 
 /** The sentence for a Bot error: `bot.fileError.*`, or `action.fileError.*` for a shared code. */
 export function botErrorText(e: BotError, t: (key: WorkspaceKey, ...args: Array<string | number>) => string): string {
-  if (Object.prototype.hasOwnProperty.call(BOT_ERROR_KEYS, e.code)) return t(BOT_ERROR_KEYS[e.code as BotOnlyCode], (e as BotFileError).line ?? 0);
+  if (Object.prototype.hasOwnProperty.call(BOT_ERROR_KEYS, e.code)) {
+    const key = BOT_ERROR_KEYS[e.code as BotOnlyCode];
+    const line = (e as BotFileError).line;
+    // Only the keys with a line have a {0}: no argument for the others.
+    return line === undefined ? t(key) : t(key, line);
+  }
   // Every other code (shared front-matter reader, listing) is an Action error code.
   return actionErrorText(e as CatalogError, t);
 }

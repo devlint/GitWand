@@ -618,7 +618,7 @@ const dict: Record<WorkspaceKey, string> = {
   "bot.state.unknownAction": "Nombra una Action que no existe aquí: {0}",
   "bot.fileError.noFrontMatter": "Un archivo de Bot empieza con una línea ---, luego on: y action:.",
   "bot.fileError.missingOn": "Falta la clave on:.",
-  "bot.fileError.badOn": "Línea {0}: on debe ser ci-failed.",
+  "bot.fileError.badOn": "Línea {0}: on debe ser ci-failed (review-comment aún no es compatible).",
   "bot.fileError.missingAction": "Falta la clave action:.",
   "bot.fileError.badAction": "Línea {0}: action debe ser la clave de una Action (minúsculas, dígitos, - y _).",
   "bot.fileError.badPerDay": "Línea {0}: perDay debe ser un número entero de 1 a 10.",

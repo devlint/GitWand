@@ -627,7 +627,7 @@ const en = {
   "bot.state.unknownAction": "Names an Action that does not exist here: {0}",
   "bot.fileError.noFrontMatter": "A Bot file starts with a --- line, then on: and action:.",
   "bot.fileError.missingOn": "The on: key is missing.",
-  "bot.fileError.badOn": "Line {0}: on must be ci-failed.",
+  "bot.fileError.badOn": "Line {0}: on must be ci-failed (review-comment is not supported yet).",
   "bot.fileError.missingAction": "The action: key is missing.",
   "bot.fileError.badAction": "Line {0}: action must be an Action's key (lowercase letters, digits, - and _).",
   "bot.fileError.badPerDay": "Line {0}: perDay must be a whole number from 1 to 10.",
