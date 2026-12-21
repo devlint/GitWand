@@ -1,9 +1,22 @@
-//! The push block of a background run (D1, rulings R1/R2/R17/R18): every run
-//! turn's process gets config entries through its environment only, in
-//! `GIT_CONFIG_PARAMETERS` (the env form of `git -c`), appended after any value
-//! GitWand inherited so ours come last and win. Any `git push` the run or its
-//! children start then fails before any network access. Commits, hooks and
-//! fetches are untouched, and nothing is written on disk.
+//! The push block of a background run (D1, rulings R1/R2/R17/R18), in two
+//! layers put on every run turn's process:
+//!
+//! 1. The env layer: config entries through the environment only, in
+//!    `GIT_CONFIG_PARAMETERS` (the env form of `git -c`), appended after any
+//!    value GitWand inherited so ours come last and win. Any `git push` the run
+//!    or its children start then fails before any network access. Commits,
+//!    hooks and fetches are untouched, and nothing is written in the
+//!    repository.
+//! 2. The `git` shim: a directory GitWand writes under the temp directory
+//!    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
+//!    `git.cmd` for cmd and PowerShell, and `params`, the block's own entries),
+//!    prepended to the turn's `PATH`. It refuses `push` and `send-pack` after
+//!    git's global options, and runs any other command with the real git (an
+//!    absolute path) after appending the block's entries to whatever
+//!    `GIT_CONFIG_PARAMETERS` the shell has then. QA found that Claude Code
+//!    rebuilds `GIT_CONFIG_PARAMETERS` in its tool shells (and drops
+//!    `GIT_CONFIG_GLOBAL` and the `GIT_CONFIG_COUNT` trio), while a directory
+//!    prepended to `PATH` survives.
 //!
 //! - `url.gitwand-push-blocked:///.pushInsteadOf` = `""`: the empty prefix
 //!   rewrites every push URL of a remote without an explicit `pushurl`, and
@@ -23,17 +36,23 @@
 //!
 //! Known limits:
 //! - `gh` or a forge API called directly;
-//! - `git send-pack <url>`, which reads neither `insteadOf` nor `pushInsteadOf`;
-//! - `-c` on the command line, or an agent that clears its environment
+//! - an agent that runs git by its absolute path, or edits `PATH`, skips the
+//!   shim (the env layer may still apply);
+//! - past the shim: `git send-pack <url>`, which reads neither `insteadOf` nor
+//!   `pushInsteadOf`, and a git global option the shim does not know, which
+//!   ends its scan (the entries are still added);
+//! - past the shim too: an agent that clears its environment
 //!   (`GIT_CONFIG_PARAMETERS` included);
 //! - the Git version checked is GitWand's configured git: another, older `git`
 //!   on the agent's PATH may not honour the block (below 2.46, a remote's own
 //!   push URL);
 //! - a user `pushInsteadOf` rule longer than the empty prefix, or a `pushurl`
-//!   added during the run.
+//!   added during the run, in a config file or with `-c` on the command line
+//!   of a command the shim lets through (an alias of `push`: git adds its
+//!   `-c` entries after ours).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
@@ -275,13 +294,25 @@ pub(crate) fn apply_push_block_with(
     git: Option<(u32, u32)>,
     inherited: &Inherited,
 ) -> Result<(), String> {
+    push_block_layer(cmd, cwd, git, inherited).map(|_| ())
+}
+
+/// The env layer of [`apply_push_block_with`], returning the block's own
+/// entries (what the `git` shim appends again).
+pub(crate) fn push_block_layer(
+    cmd: &mut Command,
+    cwd: &Path,
+    git: Option<(u32, u32)>,
+    inherited: &Inherited,
+) -> Result<Vec<(String, String)>, String> {
     let remotes = remotes_with_pushurl(cwd, cmd, inherited)?;
     if !remotes.is_empty() && !git.is_some_and(|v| v >= PUSHURL_RESET_MIN) {
         return Err(OLD_GIT_PUSHURL_SENTENCE.to_string());
     }
-    let env = push_block_env(inherited.params.as_deref(), &push_block_entries(&remotes));
+    let entries = push_block_entries(&remotes);
+    let env = push_block_env(inherited.params.as_deref(), &entries);
     set_env_config(cmd, inherited, Some(&env[0].1));
-    Ok(())
+    Ok(entries)
 }
 
 /// The version of the configured git binary, asked once per binary.
@@ -305,10 +336,448 @@ fn git_version() -> Option<(u32, u32)> {
     v
 }
 
-/// Puts the push block on a run turn's `cmd`, or refuses the turn.
+/// Puts the push block on a run turn's `cmd`, both layers, or refuses the
+/// turn: the env layer, then the `git` shim first on its `PATH`.
 pub(crate) fn apply_push_block(cmd: &mut Command, cwd: &Path) -> Result<(), String> {
     let inherited = inherited_config(cmd, &|k| std::env::var(k).ok())?;
-    apply_push_block_with(cmd, cwd, git_version(), &inherited)
+    let entries = push_block_layer(cmd, cwd, git_version(), &inherited)?;
+    apply_push_shim(
+        cmd,
+        &std::env::temp_dir(),
+        &crate::git::git_binary(),
+        &entries,
+    )
+}
+
+// ── The `git` shim (second layer) ──────────────────────────────────────────
+
+/// What the shim prints when it refuses a push.
+pub(crate) const SHIM_REFUSAL_SENTENCE: &str =
+    "GitWand blocks pushes from background runs: this run cannot push. Leave the push to the person.";
+
+/// The turn is refused: no real git to put behind the shim.
+pub(crate) const NO_GIT_SENTENCE: &str =
+    "GitWand could not find the git program, so it cannot stop a run from pushing.";
+
+/// The turn is refused: the shim directory could not be prepared.
+pub(crate) const SHIM_UNWRITABLE_SENTENCE: &str =
+    "GitWand could not write the git wrapper that stops a run from pushing.";
+
+/// What the shim prints when its `params` file cannot be read.
+pub(crate) const SHIM_BROKEN_SENTENCE: &str =
+    "GitWand's git wrapper could not read its settings, so this run cannot use git.";
+
+/// The shim directories live in `<temp>/<prefix><uid or user name>/`.
+const SHIM_PARENT_PREFIX: &str = "gitwand-push-block-";
+
+/// Bumped when the shim text changes, so a new text gets a new directory.
+const SHIM_FORMAT: &str = "gitwand-push-shim-1";
+
+/// Global options git reads before its subcommand that take the next
+/// argument; and those that take none (the `=` forms are written in the
+/// scripts). Anything else ends the scan.
+const SHIM_OPTS_WITH_ARG: [&str; 6] = [
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+];
+const SHIM_OPTS_EQ: [&str; 5] = [
+    "--git-dir=",
+    "--work-tree=",
+    "--namespace=",
+    "--config-env=",
+    "--exec-path=",
+];
+const SHIM_FLAGS: [&str; 12] = [
+    "--exec-path",
+    "-p",
+    "-P",
+    "--paginate",
+    "--no-pager",
+    "--bare",
+    "--no-replace-objects",
+    "--literal-pathspecs",
+    "--glob-pathspecs",
+    "--noglob-pathspecs",
+    "--icase-pathspecs",
+    "--no-optional-locks",
+];
+
+/// The three files of a shim directory.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ShimFiles {
+    /// `git`: a POSIX `sh` script.
+    pub(crate) git: String,
+    /// `git.cmd`: for cmd and PowerShell on Windows.
+    pub(crate) git_cmd: String,
+    /// `params`: the block's own `GIT_CONFIG_PARAMETERS` entries, one line.
+    pub(crate) params: String,
+}
+
+/// The `params` file: the block's own entries (no inherited value), as the
+/// env layer writes them, and a newline.
+pub(crate) fn shim_params(entries: &[(String, String)]) -> String {
+    format!("{}\n", push_block_env(None, entries)[0].1)
+}
+
+/// The shim directory's name: a hash of the real git and the entries.
+pub(crate) fn shim_dir_name(real_git: &str, params: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{SHIM_FORMAT}\0{real_git}\0{params}").as_bytes());
+    format!("{digest:x}")[..32].to_string()
+}
+
+/// A single-quoted `sh` word.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The text of the shim files for the real git `real_git` in directory
+/// `dir` (the `params` path is `dir` + `/params` for `sh`, `\params` for cmd).
+pub(crate) fn shim_files(real_git: &str, dir: &str, params: &str) -> ShimFiles {
+    let with_arg = SHIM_OPTS_WITH_ARG.join(" | ");
+    let flags = SHIM_OPTS_EQ
+        .iter()
+        .map(|o| format!("{o}*"))
+        .chain(SHIM_FLAGS.iter().map(|f| f.to_string()))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let git = format!(
+        "#!/bin/sh\n\
+# Written by GitWand: the push block of a background run. A push is refused;\n\
+# any other git command runs the real git with the block's settings added.\n\
+skip=\n\
+sub=\n\
+for arg in \"$@\"; do\n\
+\tif [ -n \"$skip\" ]; then\n\
+\t\tskip=\n\
+\t\tcontinue\n\
+\tfi\n\
+\tcase $arg in\n\
+\t{with_arg}) skip=1 ;;\n\
+\t{flags}) ;;\n\
+\t*)\n\
+\t\tsub=$arg\n\
+\t\tbreak\n\
+\t\t;;\n\
+\tesac\n\
+done\n\
+case $sub in\n\
+push | send-pack)\n\
+\tprintf '%s\\n' {refusal} >&2\n\
+\texit 1\n\
+\t;;\n\
+esac\n\
+IFS= read -r gw_params < {params_path} || {{\n\
+\tprintf '%s\\n' {broken} >&2\n\
+\texit 1\n\
+}}\n\
+GIT_CONFIG_PARAMETERS=\"${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}$gw_params\"\n\
+export GIT_CONFIG_PARAMETERS\n\
+exec {real} \"$@\"\n",
+        refusal = sh_quote(SHIM_REFUSAL_SENTENCE),
+        broken = sh_quote(SHIM_BROKEN_SENTENCE),
+        params_path = sh_quote(&format!("{dir}/params")),
+        real = sh_quote(real_git),
+    );
+    let mut c: Vec<String> = vec![
+        "@echo off".into(),
+        "rem Written by GitWand: the push block of a background run. A push is refused;".into(),
+        "rem any other git command runs the real git with the block's settings added.".into(),
+        "rem cmd splits an unquoted a=b in two: after -c, --config-env or --exec-path".into(),
+        "rem the next word may be a value, so the word after it is checked too.".into(),
+        "setlocal EnableExtensions DisableDelayedExpansion".into(),
+        "set \"gw_maybe=\"".into(),
+        ":scan".into(),
+        "set \"gw_a=%~1\"".into(),
+        "if not defined gw_a goto run".into(),
+    ];
+    for o in SHIM_OPTS_WITH_ARG {
+        let maybe = if o == "-c" || o == "--config-env" {
+            "skipmaybe"
+        } else {
+            "skiparg"
+        };
+        c.push(format!("if \"%gw_a%\"==\"{o}\" goto {maybe}"));
+    }
+    for o in SHIM_OPTS_EQ {
+        c.push(format!("if \"%gw_a:~0,{}%\"==\"{o}\" goto flag", o.len()));
+    }
+    for f in SHIM_FLAGS {
+        let to = if f == "--exec-path" {
+            "flagmaybe"
+        } else {
+            "flag"
+        };
+        c.push(format!("if \"%gw_a%\"==\"{f}\" goto {to}"));
+    }
+    c.extend(
+        [
+            "if \"%gw_a:~0,1%\"==\"-\" goto run",
+            "if /i \"%gw_a%\"==\"push\" goto refuse",
+            "if /i \"%gw_a%\"==\"send-pack\" goto refuse",
+            "if not defined gw_maybe goto run",
+            "set \"gw_maybe=\"",
+            "shift",
+            "goto scan",
+            ":skipmaybe",
+            "set \"gw_maybe=1\"",
+            "shift",
+            "shift",
+            "goto scan",
+            ":skiparg",
+            "set \"gw_maybe=\"",
+            "shift",
+            "shift",
+            "goto scan",
+            ":flagmaybe",
+            "set \"gw_maybe=1\"",
+            "shift",
+            "goto scan",
+            ":flag",
+            "set \"gw_maybe=\"",
+            "shift",
+            "goto scan",
+            ":refuse",
+        ]
+        .map(String::from),
+    );
+    c.push(format!("echo {SHIM_REFUSAL_SENTENCE} 1>&2"));
+    c.push("exit /b 1".into());
+    c.push(":run".into());
+    c.push("set \"gw_p=\"".into());
+    c.push(format!(
+        "for /f \"usebackq delims=\" %%p in (\"{dir}\\params\") do set \"gw_p=%%p\""
+    ));
+    c.push("if defined gw_p goto params".into());
+    c.push(format!("echo {SHIM_BROKEN_SENTENCE} 1>&2"));
+    c.push("exit /b 1".into());
+    c.push(":params".into());
+    c.push("if defined GIT_CONFIG_PARAMETERS goto append".into());
+    c.push("set \"GIT_CONFIG_PARAMETERS=%gw_p%\"".into());
+    c.push("goto exec".into());
+    c.push(":append".into());
+    c.push("set \"GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%\"".into());
+    c.push(":exec".into());
+    c.push(format!("\"{real_git}\" %*"));
+    c.push("exit /b %ERRORLEVEL%".into());
+    let git_cmd = c.join("\r\n") + "\r\n";
+    ShimFiles {
+        git,
+        git_cmd,
+        params: params.to_string(),
+    }
+}
+
+/// `gitwand-push-block-<uid>` (Unix) or `-<user name>` (elsewhere).
+pub(crate) fn shim_parent_name() -> String {
+    #[cfg(unix)]
+    {
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        format!("{SHIM_PARENT_PREFIX}{uid}")
+    }
+    #[cfg(not(unix))]
+    {
+        let user: String = std::env::var("USERNAME")
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .collect();
+        format!(
+            "{SHIM_PARENT_PREFIX}{}",
+            if user.is_empty() { "user" } else { &user }
+        )
+    }
+}
+
+/// A directory of ours: created if missing (0700 on Unix), never a symlink,
+/// owned by the current user, made 0700 when it is not.
+fn private_dir(dir: &Path) -> Result<(), String> {
+    let fail = || SHIM_UNWRITABLE_SENTENCE.to_string();
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(fail()),
+    }
+    let meta = std::fs::symlink_metadata(dir).map_err(|_| fail())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(fail());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: getuid has no preconditions and cannot fail.
+        if meta.uid() != unsafe { libc::getuid() } {
+            return Err(fail());
+        }
+        if meta.mode() & 0o777 != 0o700 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|_| fail())?;
+        }
+    }
+    Ok(())
+}
+
+/// Writes `content` at `path` unless it is already there: a temp file in the
+/// same directory, then a rename, so a reader never sees half a file.
+fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<(), String> {
+    let fail = || SHIM_UNWRITABLE_SENTENCE.to_string();
+    #[cfg(not(unix))]
+    let _ = mode;
+    let same = std::fs::read(path).is_ok_and(|b| b == content.as_bytes());
+    #[cfg(unix)]
+    let same = same && {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o777 == mode)
+    };
+    if same {
+        return Ok(());
+    }
+    let mut token = [0u8; 8];
+    getrandom::fill(&mut token).map_err(|_| fail())?;
+    let name = path.file_name().ok_or_else(fail)?.to_string_lossy();
+    let hex: String = token.iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = path.with_file_name(format!(".{name}.{hex}"));
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(mode);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(fail());
+    }
+    Ok(())
+}
+
+/// Writes the shim for `real_git` and `params` under
+/// `<temp>/gitwand-push-block-<uid>/<hash>/` and returns that directory. The
+/// same content is the same directory; no other directory is touched.
+pub(crate) fn write_shim(temp: &Path, real_git: &str, params: &str) -> Result<PathBuf, String> {
+    let parent = temp.join(shim_parent_name());
+    private_dir(&parent)?;
+    let dir = parent.join(shim_dir_name(real_git, params));
+    private_dir(&dir)?;
+    let files = shim_files(real_git, &dir.to_string_lossy(), params);
+    write_atomic(&dir.join("params"), &files.params, 0o644)?;
+    write_atomic(&dir.join("git.cmd"), &files.git_cmd, 0o644)?;
+    write_atomic(&dir.join("git"), &files.git, 0o755)?;
+    Ok(dir)
+}
+
+/// A shim directory: `<…>/gitwand-push-block-*/<hash>`.
+fn is_shim_dir(dir: &Path) -> bool {
+    dir.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|n| n.to_string_lossy().starts_with(SHIM_PARENT_PREFIX))
+}
+
+/// The real git behind the shim: `binary` when it is absolute (and a file),
+/// else the first `binary` on `path` (absolute entries only), past any shim
+/// directory. `None` when there is none.
+pub(crate) fn resolve_real_git(binary: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let b = Path::new(binary);
+    if b.is_absolute() {
+        return b.is_file().then(|| b.to_path_buf());
+    }
+    if b.components().count() != 1 {
+        return None;
+    }
+    let names: Vec<String> = if cfg!(windows) && b.extension().is_none() {
+        vec![format!("{binary}.exe")]
+    } else {
+        vec![binary.to_string()]
+    };
+    for dir in std::env::split_paths(path?) {
+        if !dir.is_absolute() || is_shim_dir(&dir) {
+            continue;
+        }
+        for n in &names {
+            let p = dir.join(n);
+            if is_executable(&p) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn is_executable(p: &Path) -> bool {
+    let Ok(m) = std::fs::metadata(p) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        m.is_file() && m.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        m.is_file()
+    }
+}
+
+/// The `PATH` the child gets: the one set on `cmd`, else the process's.
+fn child_path(cmd: &Command) -> Option<std::ffi::OsString> {
+    for (k, v) in cmd.get_envs() {
+        let is_path = if cfg!(windows) {
+            k.to_string_lossy().eq_ignore_ascii_case("PATH")
+        } else {
+            k == "PATH"
+        };
+        if is_path {
+            return v.map(std::ffi::OsStr::to_os_string);
+        }
+    }
+    std::env::var_os("PATH")
+}
+
+/// The shim layer: writes the shim for the block's `entries` and the real
+/// git (`binary`, see [`resolve_real_git`]) under `temp`, and prepends its
+/// directory to `cmd`'s `PATH`. No real git, or no shim written, refuses.
+pub(crate) fn apply_push_shim(
+    cmd: &mut Command,
+    temp: &Path,
+    binary: &str,
+    entries: &[(String, String)],
+) -> Result<(), String> {
+    let path = child_path(cmd);
+    let real = resolve_real_git(binary, path.as_deref()).ok_or(NO_GIT_SENTENCE)?;
+    let real = real.to_str().ok_or(NO_GIT_SENTENCE)?.to_string();
+    let dir = write_shim(temp, &real, &shim_params(entries))?;
+    let mut new_path = dir.into_os_string();
+    if let Some(p) = path.filter(|p| !p.is_empty()) {
+        new_path.push(if cfg!(windows) { ";" } else { ":" });
+        new_path.push(p);
+    }
+    cmd.env("PATH", new_path);
+    Ok(())
 }
 
 /// Parity entry (`parity-probe runs`), compared with `dev-push-block.mjs`:
@@ -318,6 +787,9 @@ pub(crate) fn apply_push_block(cmd: &mut Command, cwd: &Path) -> Result<(), Stri
 /// - `apply-push-block` `{cwd, version, set: {k: v}}` -> `{env: [[k, v]]}`, the
 ///   env config the child gets (the probe's own environment is GitWand's,
 ///   `set` the run command's own variables), sorted; or the refusal.
+/// - `push-shim` `{git, dir, remotes}` -> `{name, git, gitCmd, params}`: the
+///   shim files for the real git `git` in directory `dir`, and the directory
+///   name, for the block's entries of `remotes`.
 pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     use serde_json::{json, Value};
     let strings = |v: Option<&Value>| -> Vec<String> {
@@ -383,6 +855,24 @@ pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_jso
             }
             env.retain(|k, _| is_env_config(k));
             Ok(json!({ "env": env.into_iter().collect::<Vec<_>>() }))
+        }
+        "push-shim" => {
+            let git = args
+                .get("git")
+                .and_then(Value::as_str)
+                .ok_or("missing git")?;
+            let dir = args
+                .get("dir")
+                .and_then(Value::as_str)
+                .ok_or("missing dir")?;
+            let params = shim_params(&push_block_entries(&strings(args.get("remotes"))));
+            let f = shim_files(git, dir, &params);
+            Ok(json!({
+                "name": shim_dir_name(git, &params),
+                "git": f.git,
+                "gitCmd": f.git_cmd,
+                "params": f.params,
+            }))
         }
         other => Err(format!("unknown action: {other}")),
     }
@@ -596,6 +1086,58 @@ mod tests {
             inherited_config(&cmd, &env_of(&[("GIT_CONFIG_COUNT", "x")])),
             Ok(Inherited::default())
         );
+    }
+
+    #[test]
+    fn shim_params_are_the_block_s_own_entries_and_a_newline() {
+        assert_eq!(
+            shim_params(&push_block_entries(&["origin".into()])),
+            "'url.gitwand-push-blocked:///.pushInsteadOf=' 'remote.origin.pushurl='\n"
+        );
+    }
+
+    #[test]
+    fn the_shim_directory_name_covers_the_git_and_the_entries() {
+        let p = shim_params(&push_block_entries(&[]));
+        let q = shim_params(&push_block_entries(&["origin".into()]));
+        let a = shim_dir_name("/usr/bin/git", &p);
+        assert_eq!(a, shim_dir_name("/usr/bin/git", &p));
+        assert_eq!(a.len(), 32);
+        assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(a, shim_dir_name("/opt/homebrew/bin/git", &p));
+        assert_ne!(a, shim_dir_name("/usr/bin/git", &q));
+    }
+
+    #[test]
+    fn the_sh_shim_quotes_its_paths_and_refuses_push() {
+        let f = shim_files("/opt/it's/git", "/tmp/gw/abc", "'x.y=z'\n");
+        assert!(f.git.starts_with("#!/bin/sh\n"));
+        assert!(f.git.contains(r"exec '/opt/it'\''s/git' "));
+        assert!(f.git.contains("< '/tmp/gw/abc/params'"));
+        assert!(f.git.contains(SHIM_REFUSAL_SENTENCE));
+        assert!(f.git.contains("push | send-pack)"));
+        assert!(!f.git.contains("x.y=z"), "the entries stay in params");
+        assert_eq!(f.params, "'x.y=z'\n");
+    }
+
+    /// `git.cmd` is checked on every platform: only its text can be.
+    #[test]
+    fn the_cmd_shim_text() {
+        let f = shim_files(
+            r"C:\Program Files\Git\cmd\git.exe",
+            r"C:\Users\K\AppData\Local\Temp\gitwand-push-block-K\abc",
+            "'x.y=z'\n",
+        );
+        let c = &f.git_cmd;
+        assert!(c.starts_with("@echo off\r\n"));
+        assert!(!c.replace("\r\n", "").contains('\n'), "CRLF only");
+        assert!(c.contains(r#""C:\Program Files\Git\cmd\git.exe" %*"#));
+        assert!(c.contains(r#"("C:\Users\K\AppData\Local\Temp\gitwand-push-block-K\abc\params")"#));
+        assert!(c.contains(&format!("echo {SHIM_REFUSAL_SENTENCE}")));
+        assert!(c.contains(r#"if /i "%gw_a%"=="push" goto refuse"#));
+        assert!(c.contains(r#"if /i "%gw_a%"=="send-pack" goto refuse"#));
+        assert!(c.contains("exit /b 1"));
+        assert!(!c.contains("x.y=z"), "the entries stay in params");
     }
 
     /// Real repositories: a main checkout with a linked worktree `task`, and
@@ -996,6 +1538,239 @@ mod tests {
                 Err(CONFIG_UNREADABLE_SENTENCE.to_string())
             );
             assert_eq!(cmd.get_envs().count(), 0);
+        }
+
+        /// The shim for `dir`'s repository, written under `<root>/tmp`, and
+        /// the `PATH` a run turn gets: the shim directory, then the original.
+        fn shimmed(s: &Scratch, dir: &Path) -> (PathBuf, std::ffi::OsString) {
+            let mut cmd = Command::new("true");
+            std::fs::create_dir_all(s.root.join("tmp")).unwrap();
+            let inherited = Inherited::default();
+            let entries = push_block_layer(&mut cmd, dir, real_version(), &inherited).unwrap();
+            apply_push_shim(&mut cmd, &s.root.join("tmp"), "git", &entries).unwrap();
+            let path = cmd
+                .get_envs()
+                .find(|(k, _)| *k == "PATH")
+                .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+                .expect("PATH set");
+            let first = std::env::split_paths(&path).next().unwrap();
+            (first, path)
+        }
+
+        /// `sh -c script` in `cwd` with the environment Claude Code leaves:
+        /// only `PATH`, `HOME` and a rebuilt `GIT_CONFIG_PARAMETERS`.
+        fn scrubbed(s: &Scratch, path: &std::ffi::OsStr, cwd: &Path, script: &str) -> Output {
+            let home = s.root.join("home");
+            std::fs::create_dir_all(&home).unwrap();
+            Command::new("/bin/sh")
+                .args(["-c", script])
+                .current_dir(cwd)
+                .env_clear()
+                .env("PATH", path)
+                .env("HOME", &home)
+                .env("GIT_CONFIG_PARAMETERS", "'http.proxyAuthMethod=basic'")
+                .output()
+                .unwrap()
+        }
+
+        fn refused_by_shim(o: &Output) {
+            assert!(!o.status.success());
+            assert!(
+                String::from_utf8_lossy(&o.stderr).contains(SHIM_REFUSAL_SENTENCE),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }
+
+        #[test]
+        fn shim_the_qa_case_a_push_from_a_scrubbed_env_is_refused() {
+            let s = scratch("shim-qa");
+            let (_, path) = shimmed(&s, &s.task);
+            // without the shim, the same scrubbed env pushes
+            let orig = std::env::var_os("PATH").unwrap();
+            let dry = scrubbed(&s, &orig, &s.task, "git push -q --dry-run origin HEAD");
+            assert!(
+                dry.status.success(),
+                "{}",
+                String::from_utf8_lossy(&dry.stderr)
+            );
+            let p = scrubbed(&s, &path, &s.task, "git push origin HEAD");
+            refused_by_shim(&p);
+            assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn shim_an_alias_push_meets_the_env_layer_again() {
+            let s = scratch("shim-alias");
+            let (_, path) = shimmed(&s, &s.task);
+            let p = scrubbed(&s, &path, &s.task, "git -c alias.p=push p origin HEAD");
+            assert!(!p.status.success());
+            assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn shim_global_options_and_send_pack_are_refused() {
+            let s = scratch("shim-forms");
+            let (_, path) = shimmed(&s, &s.task);
+            let task = s.task.to_str().unwrap();
+            let bare = s.bare.to_str().unwrap();
+            for script in [
+                format!("git -C '{task}' push origin HEAD"),
+                "git --no-pager push origin HEAD".to_string(),
+                format!("git --git-dir='{task}/.git' -c a.b=c --bare push origin HEAD"),
+                format!("git send-pack '{bare}' HEAD"),
+            ] {
+                let cwd = if script.contains("-C") {
+                    &s.root
+                } else {
+                    &s.task
+                };
+                refused_by_shim(&scrubbed(&s, &path, cwd, &script));
+            }
+            assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn shim_commit_and_hooks_work_and_status_with_dash_c() {
+            let s = scratch("shim-commit");
+            let marker = s.root.join("marker");
+            hook(&s.main.join(".git/hooks/pre-commit"), &marker);
+            let (_, path) = shimmed(&s, &s.task);
+            let c = scrubbed(&s, &path, &s.task, "git commit --allow-empty -m x");
+            assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+            assert!(marker.exists());
+            let task = s.task.to_str().unwrap();
+            let st = scrubbed(
+                &s,
+                &path,
+                &s.root,
+                &format!("git -C '{task}' status --short"),
+            );
+            assert!(
+                st.status.success(),
+                "{}",
+                String::from_utf8_lossy(&st.stderr)
+            );
+            // the shim keeps the shell's own parameters, ours after them
+            let v = scrubbed(&s, &path, &s.task, "git config http.proxyAuthMethod");
+            assert_eq!(String::from_utf8_lossy(&v.stdout).trim(), "basic");
+        }
+
+        #[test]
+        fn shim_an_explicit_pushurl_is_refused_through_an_alias() {
+            let s = scratch("shim-pushurl");
+            let second = s.root.join("second.git");
+            ok(&s.root, &["init", "-q", "--bare", second.to_str().unwrap()]);
+            ok(
+                &s.main,
+                &["config", "remote.origin.pushurl", second.to_str().unwrap()],
+            );
+            if real_version() < Some(PUSHURL_RESET_MIN) {
+                return;
+            }
+            let (dir, path) = shimmed(&s, &s.task);
+            assert!(std::fs::read_to_string(dir.join("params"))
+                .unwrap()
+                .contains("'remote.origin.pushurl='"));
+            for script in ["git push origin HEAD", "git -c alias.p=push p origin HEAD"] {
+                assert!(!scrubbed(&s, &path, &s.task, script).status.success());
+            }
+            assert_eq!(refs(&second), "");
+            assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn shim_directory_is_private_reused_and_per_content() {
+            use std::os::unix::fs::PermissionsExt;
+            let s = scratch("shim-dir");
+            let tmp = s.root.join("tmp");
+            std::fs::create_dir_all(&tmp).unwrap();
+            let a = write_shim(&tmp, "/usr/bin/git", "'a.b='\n").unwrap();
+            let parent = a.parent().unwrap().to_path_buf();
+            assert!(parent
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("gitwand-push-block-"));
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&parent), 0o700);
+            assert_eq!(mode(&a.join("git")), 0o755);
+            assert!(a.join("git.cmd").is_file());
+            assert_eq!(
+                std::fs::read_to_string(a.join("params")).unwrap(),
+                "'a.b='\n"
+            );
+            // same content, same directory; a loose parent is made private again
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(write_shim(&tmp, "/usr/bin/git", "'a.b='\n").unwrap(), a);
+            assert_eq!(mode(&parent), 0o700);
+            let b = write_shim(&tmp, "/usr/bin/git", "'c.d='\n").unwrap();
+            assert_ne!(a, b);
+            assert!(a.join("git").is_file(), "another turn's directory is kept");
+            // no stray temp files
+            let names: Vec<String> = std::fs::read_dir(&a)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(names.len(), 3, "{names:?}");
+        }
+
+        #[test]
+        fn shim_parent_that_is_a_symlink_is_refused() {
+            let s = scratch("shim-symlink");
+            let tmp = s.root.join("tmp");
+            std::fs::create_dir_all(&tmp).unwrap();
+            let elsewhere = s.root.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            let parent = tmp.join(shim_parent_name());
+            std::os::unix::fs::symlink(&elsewhere, &parent).unwrap();
+            assert_eq!(
+                write_shim(&tmp, "/usr/bin/git", "'a.b='\n"),
+                Err(SHIM_UNWRITABLE_SENTENCE.to_string())
+            );
+        }
+
+        #[test]
+        fn the_real_git_is_found_past_any_shim_and_never_a_missing_one() {
+            let s = scratch("shim-resolve");
+            let (dir, path) = shimmed(&s, &s.task);
+            let real = resolve_real_git("git", Some(&path)).unwrap();
+            assert!(real.is_absolute());
+            assert_ne!(real.parent().unwrap(), dir);
+            assert_eq!(
+                resolve_real_git("git", Some(dir.as_os_str())),
+                None,
+                "a shim directory alone has no real git"
+            );
+            assert_eq!(resolve_real_git("/nowhere/git", Some(&path)), None);
+            let mut cmd = Command::new("true");
+            assert_eq!(
+                apply_push_shim(
+                    &mut cmd,
+                    &s.root.join("tmp"),
+                    "no-such-git-gitwand",
+                    &push_block_entries(&[])
+                ),
+                Err(NO_GIT_SENTENCE.to_string())
+            );
+            // the run command's own PATH is the one prepended to
+            let mut cmd = Command::new("true");
+            cmd.env("PATH", "/usr/bin:/bin");
+            apply_push_shim(
+                &mut cmd,
+                &s.root.join("tmp"),
+                "git",
+                &push_block_entries(&[]),
+            )
+            .unwrap();
+            let p = cmd
+                .get_envs()
+                .find(|(k, _)| *k == "PATH")
+                .and_then(|(_, v)| v)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            assert!(p.ends_with(":/usr/bin:/bin"), "{p}");
         }
     }
 }

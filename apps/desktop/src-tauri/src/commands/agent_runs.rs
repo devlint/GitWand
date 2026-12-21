@@ -1374,9 +1374,8 @@ pub(crate) fn parity(action: &str, args: Value) -> Result<Value, String> {
             Ok(json!({ "threadId": terminal::LineWatch::thread_id(&w) }))
         }
         action if action.starts_with("opencode-") => opencode_run::parity(action, &args),
-        "push-block-env" | "inherited-config" | "git-version" | "apply-push-block" => {
-            super::run_push_block::parity(action, &args)
-        }
+        "push-block-env" | "inherited-config" | "git-version" | "apply-push-block"
+        | "push-shim" => super::run_push_block::parity(action, &args),
         other => Err(format!("unknown action: {other}")),
     }
 }
