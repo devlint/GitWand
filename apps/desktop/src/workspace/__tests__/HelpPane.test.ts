@@ -51,6 +51,15 @@ describe("HelpPane", () => {
     expect(rows.map((b) => b.dataset.topic)).toEqual(["welcome", "background-runs", "actions"]);
     expect(rows[0].querySelector("strong")!.textContent).toBe(tw("help.welcome.title"));
     expect(rows[0].querySelector("span")!.textContent).toBe(tw("help.welcome.blurb"));
+    // The name is the title alone and the blurb its description, so they are not read run together.
+    for (const b of rows) {
+      const name = host.querySelector(`#${b.getAttribute("aria-labelledby")}`)!;
+      const desc = host.querySelector(`#${b.getAttribute("aria-describedby")}`)!;
+      expect(name.tagName).toBe("STRONG");
+      expect(desc.tagName).toBe("SPAN");
+      expect(b.contains(name) && b.contains(desc)).toBe(true);
+    }
+    expect(new Set(rows.map((b) => b.getAttribute("aria-labelledby"))).size).toBe(3);
     expect(host.querySelector(".ws-help__page")).toBeNull();
   });
 
@@ -123,6 +132,24 @@ describe("HelpPane", () => {
     expect(document.activeElement).toBe(host.querySelector(".ws-help__topic"));
   });
 
+  it("a topic set from outside (the palette, pane open) also focuses the heading", async () => {
+    await mountPane("actions");
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    topic.value = "welcome";
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(host.querySelector("h3.ws-help__heading"));
+    expect(document.activeElement!.textContent!.trim()).toBe(tw("help.welcome.title"));
+    outside.remove();
+  });
+
+  it("the head icon is the rail view's", () => {
+    const source = readFileSync(resolve(__dirname, "../HelpPane.vue"), "utf8");
+    expect(source).toContain('RAIL_VIEW_ICON.help');
+  });
+
   it("no v-html, no pill", () => {
     const source = readFileSync(resolve(__dirname, "../HelpPane.vue"), "utf8");
     expect(source).not.toContain("v-html");
@@ -130,5 +157,8 @@ describe("HelpPane", () => {
     expect(css).not.toContain("9999px");
     expect(css).not.toContain("--radius-pill");
     expect(css).not.toContain("50%");
+    // Sizes come from the shared scale; only 1-2 px hairlines (borders, outlines) are literal.
+    const px = [...css.matchAll(/(\d+)px/g)].map((m) => Number(m[1]));
+    expect(px.every((n) => n <= 2)).toBe(true);
   });
 });

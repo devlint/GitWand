@@ -77,6 +77,19 @@ export function helpTopic(id: HelpTopicId): HelpTopic {
   return t;
 }
 
+/** A page section after the intro, in page order. */
+export type HelpSection = "example" | "howto" | "notes" | "seealso";
+
+/** The sections a topic's page renders: one whose array is absent or empty is left out; the Example renders with paragraphs or code. */
+export function helpSections(t: HelpTopic): HelpSection[] {
+  const out: HelpSection[] = [];
+  if (t.example?.length || t.exampleCode) out.push("example");
+  if (t.steps?.length) out.push("howto");
+  if (t.notes?.length) out.push("notes");
+  if (t.seeAlso?.length) out.push("seealso");
+  return out;
+}
+
 /** Every key a topic renders, in order (title, blurb, intro, example, exampleCode, steps, notes). */
 export function helpTopicKeys(t: HelpTopic): WorkspaceKey[] {
   return [

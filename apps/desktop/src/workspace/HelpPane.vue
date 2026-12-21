@@ -12,10 +12,11 @@
  * new page's heading, or the first topic once back on the list. Mounting the
  * pane moves no focus, as the other pane views do.
  */
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { tw } from "../utils/workspaceStrings";
 import ToolIcon from "../components/icons/ToolIcon.vue";
-import { HELP_TOPICS, helpTopic, type HelpTopicId } from "./helpTopics";
+import { HELP_TOPICS, helpSections, helpTopic, type HelpTopicId } from "./helpTopics";
+import { RAIL_VIEW_ICON } from "./toolRail";
 
 const props = defineProps<{
   /** The topic shown; null: the list. */
@@ -28,8 +29,14 @@ const emit = defineEmits<{
 }>();
 
 const page = computed(() => (props.topic ? helpTopic(props.topic) : null));
+const sections = computed(() => new Set(page.value ? helpSections(page.value) : []));
 const body = ref<HTMLElement | null>(null);
+/** Per-instance id prefix for the topic rows' name (title) and description (blurb). */
+const uid = useId();
 
+// Any topic change moves focus, an in-pane one (a row, All topics, a see-also) and an
+// outside one alike (a palette "Help: …" entry while the pane is open): the palette
+// closes after it, and the reader would otherwise be left with focus nowhere.
 watch(
   () => props.topic,
   async () => {
@@ -45,7 +52,7 @@ watch(
 <template>
   <section class="ws-help" :aria-label="tw('rail.view.help')">
     <header class="ws-help__head ws-pane-head">
-      <span class="ws-pane-head__icon" aria-hidden="true"><ToolIcon name="help" :size="14" /></span>
+      <span class="ws-pane-head__icon" aria-hidden="true"><ToolIcon :name="RAIL_VIEW_ICON.help" :size="14" /></span>
       <h2 class="ws-help__title ws-pane-head__title">{{ tw("rail.view.help") }}</h2>
       <button type="button" class="btn btn--icon ws-pane-head__close ws-help__close" :aria-label="tw('help.close')" :title="tw('help.close')" @click="emit('close')">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -57,9 +64,16 @@ watch(
       <nav v-if="!page" class="ws-help__list" :aria-label="tw('help.topics')">
         <ul>
           <li v-for="t in HELP_TOPICS" :key="t.id">
-            <button type="button" class="ws-help__topic" :data-topic="t.id" @click="emit('open', t.id)">
-              <strong>{{ tw(t.title) }}</strong>
-              <span>{{ tw(t.blurb) }}</span>
+            <button
+              type="button"
+              class="ws-help__topic"
+              :data-topic="t.id"
+              :aria-labelledby="`${uid}-${t.id}-title`"
+              :aria-describedby="`${uid}-${t.id}-blurb`"
+              @click="emit('open', t.id)"
+            >
+              <strong :id="`${uid}-${t.id}-title`">{{ tw(t.title) }}</strong>
+              <span :id="`${uid}-${t.id}-blurb`">{{ tw(t.blurb) }}</span>
             </button>
           </li>
         </ul>
@@ -69,27 +83,27 @@ watch(
         <article class="ws-help__page" :data-topic="page.id">
           <h3 class="ws-help__heading" tabindex="-1">{{ tw(page.title) }}</h3>
           <p v-for="k in page.intro" :key="k">{{ tw(k) }}</p>
-          <section v-if="page.example?.length || page.exampleCode" class="ws-help__section" data-section="example">
+          <section v-if="sections.has('example')" class="ws-help__section" data-section="example">
             <h4>{{ tw("help.example") }}</h4>
             <p v-for="k in page.example ?? []" :key="k">{{ tw(k) }}</p>
             <pre v-if="page.exampleCode" class="ws-help__code"><code>{{ tw(page.exampleCode) }}</code></pre>
           </section>
-          <section v-if="page.steps?.length" class="ws-help__section" data-section="howto">
+          <section v-if="sections.has('howto')" class="ws-help__section" data-section="howto">
             <h4>{{ tw("help.howTo") }}</h4>
             <ol>
-              <li v-for="k in page.steps" :key="k">{{ tw(k) }}</li>
+              <li v-for="k in page.steps ?? []" :key="k">{{ tw(k) }}</li>
             </ol>
           </section>
-          <section v-if="page.notes?.length" class="ws-help__section" data-section="notes">
+          <section v-if="sections.has('notes')" class="ws-help__section" data-section="notes">
             <h4>{{ tw("help.goodToKnow") }}</h4>
             <ul>
-              <li v-for="k in page.notes" :key="k">{{ tw(k) }}</li>
+              <li v-for="k in page.notes ?? []" :key="k">{{ tw(k) }}</li>
             </ul>
           </section>
-          <section v-if="page.seeAlso?.length" class="ws-help__section" data-section="seealso">
+          <section v-if="sections.has('seealso')" class="ws-help__section" data-section="seealso">
             <h4>{{ tw("help.seeAlso") }}</h4>
             <ul class="ws-help__see">
-              <li v-for="id in page.seeAlso" :key="id">
+              <li v-for="id in page.seeAlso ?? []" :key="id">
                 <button type="button" class="btn ws-btn--link ws-btn--sm" :data-see="id" @click="emit('open', id)">{{ tw(helpTopic(id).title) }}</button>
               </li>
             </ul>
@@ -121,7 +135,7 @@ watch(
   padding: var(--space-4) var(--space-5);
   color: var(--ws-text);
   font-size: var(--font-size-sm);
-  line-height: 1.55;
+  line-height: var(--line-height-normal);
 }
 .ws-help__list ul,
 .ws-help__see {
@@ -132,15 +146,15 @@ watch(
 .ws-help__list ul {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 .ws-help__topic {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--space-1);
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--space-4) var(--space-5);
   border: 0;
   border-radius: var(--ws-radius-row);
   background: transparent;
@@ -180,10 +194,10 @@ watch(
 }
 .ws-help__page ol,
 .ws-help__page ul:not(.ws-help__see) {
-  padding-left: 20px;
+  padding-left: var(--space-7);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
 }
 .ws-help__heading {
   margin: 0;
@@ -214,7 +228,7 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--space-1);
 }
 .ws-help__code {
   margin: 0;
@@ -223,7 +237,9 @@ watch(
   border-radius: var(--ws-radius-sm);
   background: var(--ws-inset);
   color: var(--ws-text);
-  font: 12px/1.5 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

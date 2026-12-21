@@ -4,7 +4,7 @@ import fr from "../../locales/workspace/fr";
 import es from "../../locales/workspace/es";
 import ptBR from "../../locales/workspace/pt-BR";
 import zhCN from "../../locales/workspace/zh-CN";
-import { HELP_TOPICS, helpTopic, helpTopicKeys, isHelpTopicId } from "../helpTopics";
+import { HELP_TOPICS, helpSections, helpTopic, helpTopicKeys, isHelpTopicId, type HelpTopic } from "../helpTopics";
 import { parseActionFile } from "../actionFile";
 import { ACTION_VARIABLES } from "../actionVariables";
 
@@ -185,5 +185,22 @@ describe("help topics", () => {
   it("isHelpTopicId accepts the three ids only", () => {
     for (const id of ["welcome", "background-runs", "actions"]) expect(isHelpTopicId(id)).toBe(true);
     for (const x of ["", "help", "Welcome", "runs", "tree", null, undefined, 1, {}]) expect(isHelpTopicId(x)).toBe(false);
+  });
+});
+
+describe("helpSections", () => {
+  const bare: HelpTopic = { id: "welcome", title: "help.welcome.title", blurb: "help.welcome.blurb", intro: ["help.welcome.intro1"] };
+
+  it("every section of a full topic, in page order", () => {
+    expect(helpSections(helpTopic("actions"))).toEqual(["example", "howto", "notes", "seealso"]);
+  });
+
+  it("absent or empty arrays render no section", () => {
+    expect(helpSections(bare)).toEqual([]);
+    expect(helpSections({ ...bare, example: [], steps: [], notes: [], seeAlso: [] })).toEqual([]);
+  });
+
+  it("an Example with only its code still renders", () => {
+    expect(helpSections({ ...bare, exampleCode: "help.actions.exampleFile" })).toEqual(["example"]);
   });
 });
