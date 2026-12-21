@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RAIL_ACTIONS, RAIL_ICON, RAIL_VIEWS, RAIL_VIEW_ICON, visibleRailActions } from "../toolRail";
+import { RAIL_ACTIONS, RAIL_ICON, RAIL_VIEWS, RAIL_VIEW_ICON, viewDisabledReason, visibleRailActions } from "../toolRail";
 
 describe("toolRail", () => {
   it("order is stash, tags, worktrees, submodules, issue, release-notes", () => {
@@ -21,10 +21,25 @@ describe("toolRail", () => {
     expect(v).toEqual(["stash", "tags", "worktrees", "submodules", "issue"]);
   });
 
-  it("three views in the upper group: the Git Tree, the pull request and the restore points, with their icons", () => {
-    expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore"]);
+  it("four views in the upper group, Help last, with their icons", () => {
+    expect(RAIL_VIEWS).toEqual(["tree", "pr", "restore", "help"]);
+    expect(RAIL_VIEW_ICON.help).toBe("help");
     expect(RAIL_VIEW_ICON.restore).toBe("restore");
     expect(RAIL_VIEW_ICON.tree).toBe("tree");
     expect(RAIL_VIEW_ICON.pr).toBe("pr");
+  });
+
+  describe("viewDisabledReason", () => {
+    const ready = { disabledReason: null, issueAvailable: true, releaseNotesAvailable: true };
+    it("help ignores an unreadable worktree when a task is selected", () => {
+      expect(viewDisabledReason("help", { ...ready, disabledReason: "unreadable" }, true)).toBeNull();
+    });
+    it("help gives the rail's reason with no task", () => {
+      expect(viewDisabledReason("help", { ...ready, disabledReason: "no task" }, false)).toBe("no task");
+    });
+    it("the other views follow the rail's reason", () => {
+      expect(viewDisabledReason("tree", { ...ready, disabledReason: "unreadable" }, true)).toBe("unreadable");
+      expect(viewDisabledReason("restore", ready, true)).toBeNull();
+    });
   });
 });

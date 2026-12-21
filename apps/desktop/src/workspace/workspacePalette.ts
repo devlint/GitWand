@@ -7,11 +7,14 @@
 import type { PaletteAction } from "../components/header/SearchPalette.vue";
 import type { ToolIconName } from "../components/icons/toolIcons";
 import {
-  RAIL_ACTIONS, RAIL_ICON, RAIL_VIEW_ICON, RAIL_VIEWS, visibleRailActions, type RailAction, type RailState, type RailView,
+  RAIL_ACTIONS, RAIL_ICON, RAIL_VIEW_ICON, visibleRailActions, type RailAction, type RailState, type RailView,
 } from "./toolRail";
 import type { TaskMode } from "./useTaskMode";
 
-export type WsPaletteId = `view:${RailView}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
+/** The views the palette toggles: Help has one entry per topic instead of a toggle (D5). */
+export const PALETTE_VIEWS = ["tree", "pr", "restore"] as const satisfies readonly RailView[];
+
+export type WsPaletteId = `view:${Exclude<RailView, "help">}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
   | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
 
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
@@ -44,7 +47,7 @@ export function workspacePaletteActions(ctx: {
     out.push(hint ? { id, label: ctx.label(id), hint, icon } : { id, label: ctx.label(id), icon });
   };
   if (ctx.hasTask && ctx.rail.disabledReason === null) {
-    for (const v of RAIL_VIEWS) add(`view:${v}`, RAIL_VIEW_ICON[v]);
+    for (const v of PALETTE_VIEWS) add(`view:${v}`, RAIL_VIEW_ICON[v]);
     for (const a of visibleRailActions(ctx.rail)) add(`rail:${a}`, RAIL_ICON[a]);
   }
   if (ctx.hasTask) for (const m of MODES) add(`mode:${m}`, m);
