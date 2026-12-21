@@ -168,8 +168,7 @@ fn read_file_in(
 
 /// A link is checked on the path as written (`safe_repo_path` resolves links,
 /// so it would never see one). `Ok(false)`: the path does not exist.
-fn folder_state(path: &Path, label: &str, dir: &GitwandDir) -> Result<bool, String> {
-    let is_leaf = label == dir.rel;
+fn folder_state(path: &Path, label: &str, is_leaf: bool, dir: &GitwandDir) -> Result<bool, String> {
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("Cannot read the {label} folder: {e}")),
@@ -203,8 +202,8 @@ fn list_gitwand_dir_at(cwd: &Path, d: &GitwandDir) -> Result<RepoActionListing, 
         files: Vec::new(),
         truncated: false,
     };
-    if !folder_state(&cwd.join(".gitwand"), ".gitwand", d)?
-        || !folder_state(&cwd.join(rel), rel, d)?
+    if !folder_state(&cwd.join(".gitwand"), ".gitwand", false, d)?
+        || !folder_state(&cwd.join(rel), rel, true, d)?
     {
         return Ok(empty(repo_root));
     }
@@ -654,6 +653,10 @@ mod tests {
             tauri::async_runtime::block_on(run_bots_list(r.main.to_string_lossy().into_owned()))
                 .unwrap_err();
         assert_eq!(a, b);
+        assert_eq!(
+            b,
+            "Background runs work in a task's own worktree, not in the main checkout."
+        );
     }
 
     #[test]
