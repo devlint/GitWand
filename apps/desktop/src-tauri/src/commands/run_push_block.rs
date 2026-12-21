@@ -13,10 +13,13 @@
 //!    prepended to the turn's `PATH`. It refuses `push` and `send-pack` after
 //!    git's global options, and a `-c` / `--config-env` there (key cut as git
 //!    does: at the first `=` for `-c`, the last for `--config-env`), a
-//!    `git config` that writes, or a `git remote set-url` / `add`, that sets an
-//!    alias, a URL rewrite (`insteadOf`, `pushInsteadOf`), a remote's `url` or
-//!    `pushurl`, or an include (any case; reading them stays allowed). It runs
-//!    any other command with the
+//!    `git config` or a `git remote set-url` / `add` that names an alias, a URL
+//!    rewrite (`insteadOf`, `pushInsteadOf`), a remote's `url` or `pushurl`,
+//!    or an include (any case), and `git config -e` / `--edit` / `edit`. A
+//!    `git config` naming such a key runs only as a plain read: its first
+//!    argument is `--get`, `--get-all`, `--get-regexp`, `get`, `-l`, `--list`
+//!    or `list`, and no other argument is an option. It runs any other command
+//!    with the
 //!    real git (an absolute path) after appending the block's entries to whatever
 //!    `GIT_CONFIG_PARAMETERS` the shell has then; a shim that finds itself
 //!    again more than 8 deep (a configured git that calls `git`) stops. QA found that Claude Code
@@ -43,8 +46,8 @@
 //! Known limits:
 //! - `gh` or a forge API called directly;
 //! - an agent that runs git by its absolute path, or edits `PATH`, skips the
-//!   shim: then `git send-pack <url>`, the refused `-c` rules and config
-//!   writes, or a cleared environment get through (the env layer may still
+//!   shim: then `git send-pack <url>`, the refused `-c` rules and `git config`
+//!   or `git remote` writes, or a cleared environment get through (the env layer may still
 //!   apply otherwise);
 //! - a config file edited directly (not through `git config`), or
 //!   `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT` set by
@@ -379,7 +382,7 @@ pub(crate) const SHIM_BROKEN_SENTENCE: &str =
 const SHIM_PARENT_PREFIX: &str = "gitwand-push-block-";
 
 /// Bumped when the shim text changes, so a new text gets a new directory.
-const SHIM_FORMAT: &str = "gitwand-push-shim-4";
+const SHIM_FORMAT: &str = "gitwand-push-shim-5";
 
 /// What the shim prints when the real git it runs finds the shim again.
 pub(crate) const SHIM_LOOP_SENTENCE: &str =
@@ -396,13 +399,13 @@ const SHIM_MAX_DEPTH: u32 = 8;
 /// `git remote` subcommands that write a remote's URL.
 const SHIM_REMOTE_WRITES: [&str; 2] = ["set-url", "add"];
 
-/// `git config` arguments that make it read only: with one of them, a refused
-/// key may be read (git refuses a read mixed with a write).
-const SHIM_CONFIG_READS: [&str; 8] = [
+/// `git config` reads: a `git config` naming a refused key runs only when its
+/// first argument is one of these and no other argument is an option (git
+/// also takes these words as values, so anywhere else they prove nothing).
+const SHIM_CONFIG_READS: [&str; 7] = [
     "--get",
     "--get-all",
     "--get-regexp",
-    "--get-urlmatch",
     "get",
     "-l",
     "--list",
@@ -537,15 +540,28 @@ gw_key() {{\n\
 }}\n\
 skip=\n\
 sub=\n\
+cfg_n=\n\
 cfg_bad=\n\
 cfg_read=\n\
+cfg_opt=\n\
 for arg in \"$@\"; do\n\
 \tcase $sub in\n\
 \t'') ;;\n\
 \tconfig)\n\
 \t\tcase $arg in\n\
-\t\t{config_reads}) cfg_read=1 ;;\n\
+\t\t-e | --edit) gw_refuse ;;\n\
 \t\tesac\n\
+\t\tif [ -z \"$cfg_n\" ]; then\n\
+\t\t\tcfg_n=1\n\
+\t\t\tcase $arg in\n\
+\t\t\tedit) gw_refuse ;;\n\
+\t\t\t{config_reads}) cfg_read=1 ;;\n\
+\t\t\tesac\n\
+\t\telse\n\
+\t\t\tcase $arg in\n\
+\t\t\t-*) cfg_opt=1 ;;\n\
+\t\t\tesac\n\
+\t\tfi\n\
 \t\tgw_key \"$arg\" && cfg_bad=1\n\
 \t\tcontinue\n\
 \t\t;;\n\
@@ -588,7 +604,7 @@ done\n\
 case $sub in\n\
 push | send-pack) gw_refuse ;;\n\
 esac\n\
-if [ -n \"$cfg_bad\" ] && [ -z \"$cfg_read\" ]; then\n\
+if [ -n \"$cfg_bad\" ] && {{ [ -z \"$cfg_read\" ] || [ -n \"$cfg_opt\" ]; }}; then\n\
 \tgw_refuse\n\
 fi\n\
 gw_depth=${{GITWAND_PUSH_SHIM_DEPTH:-0}}\n\
@@ -631,6 +647,8 @@ exec {real} \"$@\"\n",
         "set \"gw_cfg=\"".into(),
         "set \"gw_cfgbad=\"".into(),
         "set \"gw_cfgread=\"".into(),
+        "set \"gw_cfgn=\"".into(),
+        "set \"gw_cfgopt=\"".into(),
         ":scan".into(),
         "set \"gw_a=%~1\"".into(),
         "if not defined gw_a goto run".into(),
@@ -684,14 +702,23 @@ exec {real} \"$@\"\n",
             "if not defined gw_k goto cfgdone",
             "if /i \"%gw_k%\"==\"push\" goto refuse",
             "if /i \"%gw_k%\"==\"send-pack\" goto refuse",
+            "if \"%gw_k%\"==\"-e\" goto refuse",
+            "if \"%gw_k%\"==\"--edit\" goto refuse",
+            "if defined gw_cfgn goto cfgrest",
+            "set \"gw_cfgn=1\"",
+            "if \"%gw_k%\"==\"edit\" goto refuse",
         ]
         .map(String::from),
     );
     for r in SHIM_CONFIG_READS {
-        c.push(format!("if /i \"%gw_k%\"==\"{r}\" set \"gw_cfgread=1\""));
+        c.push(format!("if \"%gw_k%\"==\"{r}\" set \"gw_cfgread=1\""));
     }
     c.extend(
         [
+            "goto cfgkey",
+            ":cfgrest",
+            "if \"%gw_k:~0,1%\"==\"-\" set \"gw_cfgopt=1\"",
+            ":cfgkey",
             "set \"gw_cut=none\"",
             ":checkkey",
             "if not defined gw_k goto keyok",
@@ -731,6 +758,7 @@ exec {real} \"$@\"\n",
             "goto refuse",
             ":cfgdone",
             "if defined gw_cfgbad if not defined gw_cfgread goto refuse",
+            "if defined gw_cfgbad if defined gw_cfgopt goto refuse",
             "goto run",
             ":subremote",
             "shift",
@@ -2114,6 +2142,11 @@ mod tests {
                 format!("git config --add 'url.{bare}.pushInsteadOf' '{bare}'"),
                 format!("git remote set-url --push origin '{bare}'"),
                 format!("git remote add other '{bare}'"),
+                format!("git config --comment get alias.s send-pack && git s '{bare}' HEAD:refs/heads/x"),
+                format!("git config --replace-all alias.s send-pack get && git s '{bare}' HEAD:refs/heads/x"),
+                format!("git config set --comment list alias.s send-pack && git s '{bare}' HEAD:refs/heads/x"),
+                format!("git config alias.s send-pack --get && git s '{bare}' HEAD:refs/heads/x"),
+                "git config -e".to_string(),
                 "V=x git --config-env=remote.a=b.pushurl=V status".to_string(),
                 "V=x git --config-env=url.https://h/x=y/.pushinsteadof=V status".to_string(),
             ] {
@@ -2126,7 +2159,7 @@ mod tests {
                 &s,
                 &path,
                 &s.task,
-                "git config user.name x && git remote -v",
+                "git config --get remote.origin.url && git config get remote.origin.url && git config --get-regexp '^remote\\.' && git config user.name x && git remote -v",
             );
             assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
             assert!(String::from_utf8_lossy(&c.stdout).contains("origin"));
@@ -2175,6 +2208,23 @@ mod tests {
             (&["remote", "set-url", "--push", "origin", "x"], true),
             (&["remote", "add", "x", "y"], true),
             (&["remote", "-v", "add", "x", "y"], true),
+            (
+                &["config", "--comment", "get", "alias.s", "send-pack"],
+                true,
+            ),
+            (
+                &["config", "--replace-all", "alias.s", "send-pack", "get"],
+                true,
+            ),
+            (
+                &["config", "set", "--comment", "list", "alias.s", "send-pack"],
+                true,
+            ),
+            (&["config", "alias.s", "send-pack", "--get"], true),
+            (&["config", "--local", "--get", "alias.s"], true),
+            (&["config", "-e"], true),
+            (&["config", "--global", "--edit"], true),
+            (&["config", "edit"], true),
             (&["status"], false),
             (&["commit", "-m", "push"], false),
             (&["-c", "user.name=x", "commit"], false),
@@ -2189,8 +2239,10 @@ mod tests {
             (&["config", "--get", "alias.s"], false),
             (&["config", "get", "remote.origin.url"], false),
             (&["config", "--get-regexp", "alias"], false),
-            (&["config", "alias.s", "--get"], false),
             (&["config", "--list"], false),
+            (&["config", "--get", "remote.origin.url"], false),
+            (&["config", "--get-regexp", "^remote\\."], false),
+            (&["config", "--global", "user.name", "x"], false),
             (&["remote", "-v"], false),
             (&["remote"], false),
             (&["remote", "rename", "a", "b"], false),
