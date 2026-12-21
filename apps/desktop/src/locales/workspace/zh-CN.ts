@@ -943,7 +943,7 @@ const dict: Record<WorkspaceKey, string> = {
   "help.runs.note4": "如果你关闭运行的标签页或退出 GitWand，运行就会停止。之后它会列在“会话”模式的顶部，并带有“继续”：它会在同一对话中用新的指令接着运行。",
   "help.runs.note5": "每个智能体都使用它在这台电脑上的安装和登录：请先安装并登录。Codex 运行暂不支持 Windows。",
   "help.runs.note6": "运行只在拥有自己工作树的任务中进行，绝不在主检出中进行。",
-  "help.runs.note7": "运行无法通过 git 推送：GitWand 启动每次运行时都带有使 git push 失败的 Git 设置，并把自己的 git 包装程序放在运行 PATH 中系统 git 的前面。包装程序会拒绝 git push 和 git send-pack，也会拒绝通过 -c 传入的别名、URL 规则和推送 URL。你仓库的配置和钩子不会被更改。这是一道防护，而不是保证。它拦不住通过 gh 或代码托管平台 API 发布的智能体，也拦不住在运行期间把别名或 URL 规则写进 Git 配置文件或自身环境变量的智能体。用完整路径运行 git 或修改自身 PATH 的智能体会绕过包装程序：此时带 URL 的 git send-pack、-c 设置或清空的环境变量也能通过。对于有自己推送 URL 的远程仓库，智能体 PATH 中较旧的 git（2.46.0 之前）也可能不受拦截。发布仍然被指令禁止，对 Claude Code 还有权限卡片把关。",
+  "help.runs.note7": "运行无法通过 git 推送：GitWand 启动每次运行时都带有使 git push 失败的 Git 设置，并把自己的 git 包装程序放在运行 PATH 中系统 git 的前面。包装程序会拒绝 git push 和 git send-pack，也会拒绝通过 -c、git config 或 git remote 设置的别名、URL 规则和推送 URL。你仓库的配置和钩子不会被更改。这是一道防护，而不是保证。它拦不住通过 gh 或代码托管平台 API 发布的智能体、直接编辑 Git 配置文件的智能体，或在自身 shell 中设置 GIT_CONFIG_GLOBAL 或 GIT_CONFIG_PARAMETERS 的智能体。用完整路径运行 git 或修改自身 PATH 的智能体会绕过包装程序：此时带 URL 的 git send-pack、-c 设置或清空的环境变量也能通过。对于有自己推送 URL 的远程仓库，智能体 PATH 中较旧的 git（2.46.0 之前）也可能不受拦截。发布仍然被指令禁止，对 Claude Code 还有权限卡片把关。",
   "help.actions.title": "操作",
   "help.actions.blurb": "把一条指令保存一次，之后一键在后台运行。",
   "help.actions.intro1": "操作是以名称保存的后台运行：一条指令，以及可选的智能体、级别和上限。你可以一键在某个任务上启动它，GitWand 会从任务中补全它所需的内容：分支、改动和拉取请求。",
