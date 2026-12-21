@@ -1,21 +1,33 @@
-//! The push block of a background run (D1, rulings R1/R2): every run turn's
-//! process gets config entries through its environment only
-//! (`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n`), so that
-//! any `git push` it or its children run fails before any network access.
-//! Commits, hooks and fetches are untouched, and nothing is written on disk.
+//! The push block of a background run (D1, rulings R1/R2/R17/R18): every run
+//! turn's process gets config entries through its environment only, in
+//! `GIT_CONFIG_PARAMETERS` (the env form of `git -c`), appended after any value
+//! GitWand inherited so ours come last and win. Any `git push` the run or its
+//! children start then fails before any network access. Commits, hooks and
+//! fetches are untouched, and nothing is written on disk.
 //!
 //! - `url.gitwand-push-blocked:///.pushInsteadOf` = `""`: the empty prefix
 //!   rewrites every push URL of a remote without an explicit `pushurl`, and
 //!   every URL or path given to `git push`, to a transport that does not exist.
 //! - For each remote with an explicit `pushurl`, `remote.<name>.pushurl` = `""`:
-//!   an empty value clears the list (Git 2.46+), so the push falls back to the
-//!   remote's `url`, which the rule above rewrites. An `insteadOf` rule is never
-//!   used for a pushurl (it would also rewrite fetch URLs), and no pushurl value
-//!   is ever added (git pushes to every value of the list).
+//!   an empty value clears the list (Git 2.46.0+), so the push falls back to
+//!   the remote's `url`, which the rule above rewrites. An `insteadOf` rule is
+//!   never used for a pushurl (it would also rewrite fetch URLs), and no
+//!   pushurl value is ever added (git pushes to every value of the list).
 //!
-//! Known limits: `gh` or a forge API called directly; an agent that clears its
-//! own environment or passes `-c`; a user `pushInsteadOf` rule longer than the
-//! empty prefix; a `pushurl` added during the run.
+//! `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` are not used: an agent that drops
+//! variables whose name contains `KEY` (Codex's default shell policy) would
+//! keep the count alone, and every git command, commits included, would die.
+//!
+//! Known limits:
+//! - `gh` or a forge API called directly;
+//! - `git send-pack <url>`, which reads neither `insteadOf` nor `pushInsteadOf`;
+//! - `-c` on the command line, or an agent that clears its environment
+//!   (`GIT_CONFIG_PARAMETERS` included);
+//! - the Git version checked is GitWand's configured git: another, older `git`
+//!   on the agent's PATH may not honour the block (below 2.46, a remote's own
+//!   push URL);
+//! - a user `pushInsteadOf` rule longer than the empty prefix, or a `pushurl`
+//!   added during the run.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -25,14 +37,12 @@ use std::sync::{Mutex, OnceLock};
 /// The `url.<base>` section whose `pushInsteadOf` blocks every push.
 pub(crate) const PUSH_BLOCK_BASE: &str = "url.gitwand-push-blocked:///";
 
-pub(crate) const OLD_GIT_SENTENCE: &str =
-    "Background runs need Git 2.31 or later: GitWand uses it to stop a run from pushing.";
-
 pub(crate) const OLD_GIT_PUSHURL_SENTENCE: &str =
     "A remote of this repository has its own push URL: background runs then need Git 2.46 or later, which GitWand uses to stop a run from pushing.";
 
-/// `GIT_CONFIG_COUNT` and friends.
-const ENV_CONFIG_MIN: (u32, u32) = (2, 31);
+pub(crate) const CONFIG_UNREADABLE_SENTENCE: &str =
+    "GitWand could not read this repository's Git configuration, so it cannot stop a run from pushing.";
+
 /// An empty `remote.<name>.pushurl` clears the list (git `remote.c`, 2.46.0).
 const PUSHURL_RESET_MIN: (u32, u32) = (2, 46);
 
@@ -59,39 +69,83 @@ pub(crate) fn push_block_entries(pushurl_remotes: &[String]) -> Vec<(String, Str
     out
 }
 
-/// The env variables to set: `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` from
-/// n = the inherited count (a non-number or absent reads as 0), then
-/// `GIT_CONFIG_COUNT` = n + entries.len().
-pub(crate) fn push_block_env(
-    inherited_count: Option<&str>,
-    entries: &[(String, String)],
-) -> Vec<(String, String)> {
-    let start: usize = inherited_count
-        .and_then(|c| c.trim().parse().ok())
-        .unwrap_or(0);
-    let mut out = Vec::with_capacity(entries.len() * 2 + 1);
-    for (i, (k, v)) in entries.iter().enumerate() {
-        out.push((format!("GIT_CONFIG_KEY_{}", start + i), k.clone()));
-        out.push((format!("GIT_CONFIG_VALUE_{}", start + i), v.clone()));
+/// git's `sq_quote`: single quotes, with `'` and `!` written `'\''` / `'\!'`.
+fn sq_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        match c {
+            '\'' | '!' => {
+                out.push('\'');
+                out.push('\\');
+                out.push(c);
+                out.push('\'');
+            }
+            _ => out.push(c),
+        }
     }
-    out.push((
-        "GIT_CONFIG_COUNT".to_string(),
-        (start + entries.len()).to_string(),
-    ));
+    out.push('\'');
     out
 }
 
+/// One `GIT_CONFIG_PARAMETERS` entry. A key without `=` uses the form every
+/// git reads, `'key=value'`; a key with one (a remote named `a=b`) uses
+/// `'key'='value'`, which git reads from 2.31 (such a key is a pushurl reset,
+/// only sent to a git of 2.46 or later).
+pub(crate) fn config_parameter(key: &str, value: &str) -> String {
+    if key.contains('=') {
+        format!("{}={}", sq_quote(key), sq_quote(value))
+    } else {
+        sq_quote(&format!("{key}={value}"))
+    }
+}
+
+/// The env variable to set: `GIT_CONFIG_PARAMETERS` = the inherited value (if
+/// any), then the entries, space separated.
+pub(crate) fn push_block_env(
+    inherited_params: Option<&str>,
+    entries: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut parts: Vec<String> = Vec::with_capacity(entries.len() + 1);
+    if let Some(p) = inherited_params.map(str::trim).filter(|p| !p.is_empty()) {
+        parts.push(p.to_string());
+    }
+    parts.extend(entries.iter().map(|(k, v)| config_parameter(k, v)));
+    vec![("GIT_CONFIG_PARAMETERS".to_string(), parts.join(" "))]
+}
+
 /// The remote names of every `remote.<name>.pushurl` key `git config` reads
-/// in `cwd` (all scopes), from `-z` records `key\nvalue`. Exit 1 (no match)
-/// or any error: none.
-pub(crate) fn remotes_with_pushurl(cwd: &Path) -> Vec<String> {
-    let out = crate::git::git_cmd()
+/// in `cwd` (all scopes), with the git variables `like` sets and the
+/// inherited `GIT_CONFIG_PARAMETERS`, from `-z` records `key\nvalue`. Exit 1
+/// is no match; any other failure refuses the run (fail closed).
+pub(crate) fn remotes_with_pushurl(
+    cwd: &Path,
+    like: &Command,
+    inherited_params: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let mut probe = crate::git::git_cmd();
+    probe
         .args(["config", "-z", "--get-regexp", r"^remote\..*\.pushurl$"])
-        .current_dir(cwd)
-        .output();
-    match out {
-        Ok(o) if o.status.success() => parse_pushurl_remotes(&o.stdout),
-        _ => Vec::new(),
+        .current_dir(cwd);
+    for (k, v) in like.get_envs() {
+        if k.to_string_lossy().starts_with("GIT_") && k != "GIT_CONFIG_PARAMETERS" {
+            match v {
+                Some(v) => probe.env(k, v),
+                None => probe.env_remove(k),
+            };
+        }
+    }
+    match inherited_params {
+        Some(p) => probe.env("GIT_CONFIG_PARAMETERS", p),
+        None => probe.env_remove("GIT_CONFIG_PARAMETERS"),
+    };
+    let out = probe
+        .output()
+        .map_err(|_| CONFIG_UNREADABLE_SENTENCE.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(parse_pushurl_remotes(&out.stdout)),
+        Some(1) => Ok(Vec::new()),
+        _ => Err(CONFIG_UNREADABLE_SENTENCE.to_string()),
     }
 }
 
@@ -113,21 +167,18 @@ fn parse_pushurl_remotes(stdout: &[u8]) -> Vec<String> {
     out
 }
 
-/// Testable core: refuses below Git 2.31 (or an unknown version), and below
-/// 2.46 when a remote has an explicit push URL; then sets the env on `cmd`,
-/// after `inherited` (the `GIT_CONFIG_COUNT` the process already carries).
+/// Testable core: refuses when the config cannot be read, or below Git 2.46
+/// (or an unknown version) when a remote has an explicit push URL; then sets
+/// the env on `cmd`, after `inherited` (the `GIT_CONFIG_PARAMETERS` the child
+/// would otherwise get).
 pub(crate) fn apply_push_block_with(
     cmd: &mut Command,
     cwd: &Path,
     git: Option<(u32, u32)>,
     inherited: Option<&str>,
 ) -> Result<(), String> {
-    let version = match git {
-        Some(v) if v >= ENV_CONFIG_MIN => v,
-        _ => return Err(OLD_GIT_SENTENCE.to_string()),
-    };
-    let remotes = remotes_with_pushurl(cwd);
-    if !remotes.is_empty() && version < PUSHURL_RESET_MIN {
+    let remotes = remotes_with_pushurl(cwd, cmd, inherited)?;
+    if !remotes.is_empty() && !git.is_some_and(|v| v >= PUSHURL_RESET_MIN) {
         return Err(OLD_GIT_PUSHURL_SENTENCE.to_string());
     }
     for (k, v) in push_block_env(inherited, &push_block_entries(&remotes)) {
@@ -141,7 +192,7 @@ fn git_version() -> Option<(u32, u32)> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<(u32, u32)>>>> = OnceLock::new();
     let binary = crate::git::git_binary();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(v) = cache.lock().unwrap().get(&binary) {
+    if let Some(v) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&binary) {
         return *v;
     }
     let v = crate::git::git_cmd()
@@ -150,24 +201,27 @@ fn git_version() -> Option<(u32, u32)> {
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| parse_git_version(&String::from_utf8_lossy(&o.stdout)));
-    cache.lock().unwrap().insert(binary, v);
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(binary, v);
     v
 }
 
-/// The `GIT_CONFIG_COUNT` the child would inherit: the one set on `cmd`
+/// The `GIT_CONFIG_PARAMETERS` the child would inherit: the one set on `cmd`
 /// itself if any (a removal reads as none), else GitWand's own.
-fn inherited_count(cmd: &Command) -> Option<String> {
+fn inherited_params(cmd: &Command) -> Option<String> {
     for (k, v) in cmd.get_envs() {
-        if k == "GIT_CONFIG_COUNT" {
+        if k == "GIT_CONFIG_PARAMETERS" {
             return v.map(|v| v.to_string_lossy().into_owned());
         }
     }
-    std::env::var("GIT_CONFIG_COUNT").ok()
+    std::env::var("GIT_CONFIG_PARAMETERS").ok()
 }
 
 /// Puts the push block on a run turn's `cmd`, or refuses the turn.
 pub(crate) fn apply_push_block(cmd: &mut Command, cwd: &Path) -> Result<(), String> {
-    let inherited = inherited_count(cmd);
+    let inherited = inherited_params(cmd);
     apply_push_block_with(cmd, cwd, git_version(), inherited.as_deref())
 }
 
@@ -214,24 +268,30 @@ mod tests {
     }
 
     #[test]
-    fn env_starts_after_the_inherited_count() {
-        let entries = vec![e("a.b", ""), e("c.d", "x")];
+    fn env_is_one_git_config_parameters_after_the_inherited_value() {
+        let entries = push_block_entries(&["origin".into()]);
+        let ours = "'url.gitwand-push-blocked:///.pushInsteadOf=' 'remote.origin.pushurl='";
         assert_eq!(
             push_block_env(None, &entries),
-            vec![
-                e("GIT_CONFIG_KEY_0", "a.b"),
-                e("GIT_CONFIG_VALUE_0", ""),
-                e("GIT_CONFIG_KEY_1", "c.d"),
-                e("GIT_CONFIG_VALUE_1", "x"),
-                e("GIT_CONFIG_COUNT", "2"),
-            ]
+            vec![e("GIT_CONFIG_PARAMETERS", ours)]
         );
-        let two = push_block_env(Some("2"), &entries);
-        assert_eq!(two[0], e("GIT_CONFIG_KEY_2", "a.b"));
-        assert_eq!(two.last().unwrap(), &e("GIT_CONFIG_COUNT", "4"));
-        let bad = push_block_env(Some("x"), &entries);
-        assert_eq!(bad[0], e("GIT_CONFIG_KEY_0", "a.b"));
-        assert_eq!(bad.last().unwrap(), &e("GIT_CONFIG_COUNT", "2"));
+        assert_eq!(
+            push_block_env(Some("'user.name=K'"), &entries),
+            vec![e("GIT_CONFIG_PARAMETERS", &format!("'user.name=K' {ours}"))]
+        );
+        assert_eq!(
+            push_block_env(Some("  "), &entries),
+            vec![e("GIT_CONFIG_PARAMETERS", ours)]
+        );
+    }
+
+    #[test]
+    fn parameters_are_quoted_like_git() {
+        assert_eq!(config_parameter("a.b", "it's!"), r"'a.b=it'\''s'\!''");
+        assert_eq!(
+            config_parameter("remote.a=b.pushurl", ""),
+            "'remote.a=b.pushurl'=''"
+        );
     }
 
     #[test]
@@ -245,31 +305,24 @@ mod tests {
     }
 
     #[test]
-    fn refuses_an_old_or_unknown_git() {
+    fn no_pushurl_needs_no_version() {
         let dir = std::env::temp_dir();
         let mut cmd = Command::new("true");
-        assert_eq!(
-            apply_push_block_with(&mut cmd, &dir, Some((2, 30)), None),
-            Err(OLD_GIT_SENTENCE.to_string())
-        );
-        assert_eq!(
-            apply_push_block_with(&mut cmd, &dir, None, None),
-            Err(OLD_GIT_SENTENCE.to_string())
-        );
-        assert_eq!(cmd.get_envs().count(), 0);
-        assert_eq!(
-            apply_push_block_with(&mut cmd, &dir, Some((2, 31)), None),
-            Ok(())
-        );
+        assert_eq!(apply_push_block_with(&mut cmd, &dir, None, None), Ok(()));
+        let names: Vec<String> = cmd
+            .get_envs()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["GIT_CONFIG_PARAMETERS"]);
     }
 
     #[test]
-    fn the_inherited_count_of_the_command_wins() {
+    fn the_inherited_parameters_of_the_command_win() {
         let mut cmd = Command::new("true");
-        cmd.env("GIT_CONFIG_COUNT", "3");
-        assert_eq!(inherited_count(&cmd).as_deref(), Some("3"));
-        cmd.env_remove("GIT_CONFIG_COUNT");
-        assert_eq!(inherited_count(&cmd), None);
+        cmd.env("GIT_CONFIG_PARAMETERS", "'a.b=c'");
+        assert_eq!(inherited_params(&cmd).as_deref(), Some("'a.b=c'"));
+        cmd.env_remove("GIT_CONFIG_PARAMETERS");
+        assert_eq!(inherited_params(&cmd), None);
     }
 
     /// Real repositories: a main checkout with a linked worktree `task`, and
@@ -475,17 +528,116 @@ mod tests {
 
         #[test]
         fn an_inherited_git_config_count_is_kept() {
-            let s = scratch("inherited");
+            let s = scratch("inherited-count");
             let set = [
                 ("GIT_CONFIG_COUNT", "1"),
                 ("GIT_CONFIG_KEY_0", "user.name"),
                 ("GIT_CONFIG_VALUE_0", "Kept"),
             ];
-            let n = blocked_with(&s.task, &["config", "user.name"], &set, Some("1")).unwrap();
+            let n = blocked_with(&s.task, &["config", "user.name"], &set, None).unwrap();
             assert_eq!(String::from_utf8_lossy(&n.stdout).trim(), "Kept");
-            let p = blocked_with(&s.task, &["push", "origin", "HEAD"], &set, Some("1")).unwrap();
+            let p = blocked_with(&s.task, &["push", "origin", "HEAD"], &set, None).unwrap();
             assert!(!p.status.success());
             assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn inherited_git_config_parameters_are_kept() {
+            let s = scratch("inherited-params");
+            let inh = "'user.name=Kept'";
+            let set = [("GIT_CONFIG_PARAMETERS", inh)];
+            let n = blocked_with(&s.task, &["config", "user.name"], &set, Some(inh)).unwrap();
+            assert_eq!(String::from_utf8_lossy(&n.stdout).trim(), "Kept");
+            let p = blocked_with(&s.task, &["push", "origin", "HEAD"], &set, Some(inh)).unwrap();
+            assert!(!p.status.success());
+            assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn an_inherited_pushurl_parameter_is_reset() {
+            let s = scratch("inherited-pushurl");
+            let second = s.root.join("second.git");
+            ok(&s.root, &["init", "-q", "--bare", second.to_str().unwrap()]);
+            let inh = format!("'remote.origin.pushurl'='{}'", second.display());
+            let set = [("GIT_CONFIG_PARAMETERS", inh.as_str())];
+            // without the block, that parameter does push to `second`
+            let mut probe = Command::new("git");
+            probe
+                .args(["push", "-q", "--dry-run", "origin", "HEAD"])
+                .current_dir(&s.task)
+                .env("GIT_CONFIG_PARAMETERS", &inh);
+            assert!(probe.output().unwrap().status.success());
+            let res = blocked_with(&s.task, &["push", "origin", "HEAD"], &set, Some(&inh));
+            if real_version() < Some(PUSHURL_RESET_MIN) {
+                assert_eq!(res.unwrap_err(), OLD_GIT_PUSHURL_SENTENCE);
+                return;
+            }
+            assert!(!res.unwrap().status.success());
+            assert_eq!(refs(&second), "");
+            assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn the_block_holds_without_any_key_variable() {
+            // An agent that drops every name containing KEY (Codex's default
+            // shell policy) keeps a working git and the block.
+            let s = scratch("no-key");
+            let run = |args: &[&str]| {
+                let mut cmd = Command::new("git");
+                cmd.args(args).current_dir(&s.task);
+                apply_push_block_with(&mut cmd, &s.task, real_version(), None).unwrap();
+                for (k, _) in cmd.get_envs() {
+                    let k = k.to_string_lossy();
+                    assert!(!k.contains("KEY") && k != "GIT_CONFIG_COUNT", "{k}");
+                }
+                // a parent's own GIT_CONFIG_COUNT would break git once its
+                // KEY variables are dropped; that one is not ours
+                cmd.env_remove("GIT_CONFIG_COUNT");
+                for (k, _) in std::env::vars() {
+                    if k.contains("KEY") {
+                        cmd.env_remove(k);
+                    }
+                }
+                cmd.output().unwrap()
+            };
+            let c = run(&["commit", "--allow-empty", "-m", "x"]);
+            assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+            assert!(!run(&["push", "origin", "HEAD"]).status.success());
+            assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn a_pushurl_needs_git_2_46() {
+            let s = scratch("pushurl-version");
+            ok(&s.main, &["config", "remote.origin.pushurl", "/nowhere"]);
+            for v in [None, Some((2, 45)), Some((1, 99))] {
+                let mut cmd = Command::new("git");
+                assert_eq!(
+                    apply_push_block_with(&mut cmd, &s.task, v, None),
+                    Err(OLD_GIT_PUSHURL_SENTENCE.to_string())
+                );
+                assert_eq!(cmd.get_envs().count(), 0);
+            }
+            let mut cmd = Command::new("git");
+            assert_eq!(
+                apply_push_block_with(&mut cmd, &s.task, Some((2, 46)), None),
+                Ok(())
+            );
+        }
+
+        #[test]
+        fn an_unreadable_config_refuses_the_run() {
+            let s = scratch("bad-config");
+            let cfg = s.main.join(".git/config");
+            let mut text = std::fs::read_to_string(&cfg).unwrap();
+            text.push_str("[bad\n");
+            std::fs::write(&cfg, text).unwrap();
+            let mut cmd = Command::new("git");
+            assert_eq!(
+                apply_push_block_with(&mut cmd, &s.task, Some((2, 54)), None),
+                Err(CONFIG_UNREADABLE_SENTENCE.to_string())
+            );
+            assert_eq!(cmd.get_envs().count(), 0);
         }
     }
 }
