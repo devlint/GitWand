@@ -4,16 +4,23 @@
  * the agents GitWand knows. Presentational: the parent opens the session.
  */
 import AgentIcon from "../components/AgentIcon.vue";
+import ToolIcon from "../components/icons/ToolIcon.vue";
 import { useI18n } from "../composables/useI18n";
 import type { TerminalTabType } from "../composables/useTerminalSessions";
 import { tw } from "../utils/workspaceStrings";
+import { helpTopic, type HelpTopicId } from "./helpTopics";
 import type { AgentType } from "./taskSummary";
 import type { Task } from "./useTasks";
 import WorkspaceEmpty from "./WorkspaceEmpty.vue";
 
 defineProps<{ task: Task }>();
-const emit = defineEmits<{ launch: [type?: TerminalTabType]; run: []; action: [] }>();
+const emit = defineEmits<{ launch: [type?: TerminalTabType]; run: []; action: []; help: [topic: HelpTopicId] }>();
 const { t } = useI18n();
+
+/** The accessible name and tooltip of a topic's ? button. */
+function helpLabel(id: HelpTopicId): string {
+  return tw("help.named", tw(helpTopic(id).title));
+}
 
 const AGENTS: Array<{ type: AgentType; label: () => string }> = [
   { type: "claude", label: () => t("terminal.menuClaude") },
@@ -48,18 +55,42 @@ const AGENTS: Array<{ type: AgentType; label: () => string }> = [
     </button>
     <!-- A background run works in a task's own worktree: not offered on the main checkout. -->
     <template v-if="!task.isMain">
+    <span class="ws-launcher__pair">
     <button type="button" class="btn ws-btn--secondary" data-launch="run" @click="emit('run')">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <polygon points="6 4 20 12 6 20 6 4" />
       </svg>
       {{ tw("run.menuItem") }}
     </button>
+    <button
+      type="button"
+      class="btn btn--icon ws-launcher__help"
+      data-help="background-runs"
+      v-tooltip="helpLabel('background-runs')"
+      :aria-label="helpLabel('background-runs')"
+      @click="emit('help', 'background-runs')"
+    >
+      <ToolIcon name="help" :size="14" aria-hidden="true" />
+    </button>
+    </span>
+    <span class="ws-launcher__pair">
     <button type="button" class="btn ws-btn--secondary" data-launch="action" @click="emit('action')">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M13 2 4 14h7l-1 8 9-12h-7z" />
       </svg>
       {{ tw("action.menuItem") }}
     </button>
+    <button
+      type="button"
+      class="btn btn--icon ws-launcher__help"
+      data-help="actions"
+      v-tooltip="helpLabel('actions')"
+      :aria-label="helpLabel('actions')"
+      @click="emit('help', 'actions')"
+    >
+      <ToolIcon name="help" :size="14" aria-hidden="true" />
+    </button>
+    </span>
     </template>
     <p v-else class="ws-launcher__hint ws-launcher__runhint" data-launch-hint="run">{{ tw("run.mainTaskHint") }}</p>
   </WorkspaceEmpty>
@@ -68,6 +99,18 @@ const AGENTS: Array<{ type: AgentType; label: () => string }> = [
 <style scoped>
 .ws-launcher {
   height: 100%;
+}
+.ws-launcher__pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ws-launcher__help {
+  border-radius: var(--ws-radius-btn);
+  color: var(--ws-text-muted);
+}
+.ws-launcher__help:hover {
+  color: var(--ws-accent);
 }
 .ws-launcher__runhint {
   font-family: inherit;
