@@ -63,10 +63,14 @@
 //!   command git itself runs (`rebase --exec`, a hook) finds the real git
 //!   first, so only the env layer holds there, and a cleared environment
 //!   gets through;
-//! - `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT` set
-//!   by the shell to bring a URL rule or a push URL past the env layer for a
-//!   command the shim runs (an alias still does not run, and push is refused
-//!   by name);
+//! - on Windows only (no mirror), `GIT_CONFIG_GLOBAL` /
+//!   `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT` set by the shell to bring a
+//!   URL rule or a push URL to a git that git itself runs; on Unix every
+//!   command config can make git run (hooks, editor, credential helper,
+//!   `core.sshCommand`, pager) is a child of git, so it meets the mirror;
+//! - a `git-<name>` program already on the run's `PATH` when the turn starts
+//!   runs, and one that publishes with its own network code (`git lfs push`,
+//!   a libgit2 or go-git tool) is not stopped, like `gh`;
 //! - a `git-<name>` program added to `PATH` after the turn started is not in
 //!   `cmds`: the shim refuses it;
 //! - `git.cmd`: cmd splits unquoted words at `=`, `,`, `;` and git does not,

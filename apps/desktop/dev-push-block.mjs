@@ -54,9 +54,12 @@
  * <url>`, an alias, or a cleared environment get through); on Windows there is
  * no mirror, so a command git itself runs (`rebase --exec`, a hook) finds the
  * real git first, where only the env layer holds and a cleared environment
- * gets through; `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` /
- * `GIT_CONFIG_COUNT` set in the shell; a `git-<name>` program added to `PATH`
- * after the turn started is refused (not in `cmds`); `git.cmd` is only checked
+ * gets through, and `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` /
+ * `GIT_CONFIG_COUNT` set in the shell can bring a push URL to such a git
+ * (Windows only: on Unix it meets the mirror); a `git-<name>` program already
+ * on the run's `PATH` that publishes with its own network code (`git lfs
+ * push`), like `gh`; a `git-<name>` program added to `PATH` after the turn
+ * started is refused (not in `cmds`); `git.cmd` is only checked
  * as text by the tests, and cmd splits unquoted words at `=`, `,`, `;` where
  * git does not, so an unquoted global option value holding one of them and a
  * command name can hide the subcommand git runs; another, older `git` on the
