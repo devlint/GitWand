@@ -87,7 +87,7 @@ describe("RunLaunchForm", () => {
 
   it("a preset with a hidden character is sent marked, the bytes a direct start sends", async () => {
     const preset: ActionPreset = {
-      prompt: "a\u200Db", agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
+      key: "k", prompt: "a\u200Db", agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
     };
     const { started } = await mount({ preset });
     start().click();
@@ -96,7 +96,7 @@ describe("RunLaunchForm", () => {
 
   it("a prompt over Rust's byte limit shows the prompt-too-long sentence, not the 64,000 one, and Start is off", async () => {
     const preset: ActionPreset = {
-      prompt: "汉".repeat(90_000), agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
+      key: "k", prompt: "汉".repeat(90_000), agent: null, level: "read", maxTurns: null, maxBudgetUsd: null, source: "personal", name: "P", fileName: null,
     };
     await mount({ preset });
     expect(dlg().textContent).toContain(tw("action.promptTooLong"));
@@ -292,7 +292,7 @@ describe("RunLaunchForm", () => {
         render: () =>
           h(RunLaunchForm, {
             task,
-            resumeOf: { id: "r", taskPath: "/r/wt", agent: "vibe", title: "x", level: "write", maxTurns: 9, maxBudgetUsd: 1, startedAt: 1, agentSessionId: "s", endedAt: 2, outcome: "done", turns: 1, costUsd: null, dismissed: false },
+            resumeOf: { id: "r", taskPath: "/r/wt", agent: "vibe", title: "x", level: "write", maxTurns: 9, maxBudgetUsd: 1, startedAt: 1, agentSessionId: "s", endedAt: 2, outcome: "done", turns: 1, costUsd: null, dismissed: false, origin: null },
             onStart: (r: RunStartRequest) => started.push(r),
           }),
       }),
@@ -337,7 +337,7 @@ describe("RunLaunchForm", () => {
 
   describe("with an Action's preset", () => {
     const P = (o: Partial<ActionPreset> = {}): ActionPreset => ({
-      prompt: "Fix the CI", agent: null, level: null, maxTurns: null, maxBudgetUsd: null, source: "repository", name: "Fix CI", fileName: "fix-ci.md", ...o,
+      key: "fix-ci", prompt: "Fix the CI", agent: null, level: null, maxTurns: null, maxBudgetUsd: null, source: "repository", name: "Fix CI", fileName: "fix-ci.md", ...o,
     });
     beforeEach(() => {
       info = { installed: true, supported: true, login: "subscription", platformRefused: false };

@@ -33,6 +33,8 @@ import { loadSettings, saveSettings } from "../../composables/useSettings";
 import { useTasks } from "../useTasks";
 import { useTerminalSessions } from "../../composables/useTerminalSessions";
 import { __resetRunsForTests } from "../useRuns";
+import { sharedRunRecords } from "../runRecords";
+import { personalKey } from "../personalActions";
 import { escape, palette, paletteKey, picker, warmPalette } from "./workspaceActionsHarness";
 import { actionsFake as fake, resetActionsFake } from "./workspaceActionsMocks";
 import { sharedActionTrust } from "../actionTrust";
@@ -141,6 +143,21 @@ describe("WorkspaceShell: Actions", () => {
     expect(fake.started[0]).toMatchObject({ taskPath: X, agent: "codex", level: "read", maxTurns: 12 });
     expect(modal()).toBeNull();
     expect(useTerminalSessions().tabsFor(X).filter((t) => t.type === "run")).toHaveLength(1);
+  });
+
+  it("starting from an Action's form records that Action as the run's origin", async () => {
+    seedPersonal();
+    await mountShell();
+    await openFromLauncher();
+    rowByName("Tidy").querySelector<HTMLButtonElement>("button[data-run]")!.click();
+    await vi.waitFor(() => expect(picker()).toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(modal() && modal()!.querySelector("textarea")).toBeTruthy(), { timeout: 5000 });
+    await settle();
+    modal()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await vi.waitFor(() => expect(fake.started).toHaveLength(1), { timeout: 5000 });
+    await settle();
+    const rec = sharedRunRecords().all().find((r) => r.taskPath === X)!;
+    expect(rec.origin).toEqual({ kind: "action", key: personalKey({ id: "p1", name: "Tidy" }), source: "personal", name: "Tidy" });
   });
 
   it("Run without an Action opens the empty form", async () => {

@@ -1,7 +1,7 @@
 /** The launch form's rules, pure: what it starts with and why Start is refused. */
 import type { LoginKind, RunAgentId, RunAgentInfo, RunLevel } from "../utils/backend-runs";
 import { agentCaps } from "./runAgents";
-import type { RunRecord } from "./runRecords";
+import type { RunOrigin, RunRecord } from "./runRecords";
 
 /**
  * A click on a confirmation button within this long of it appearing is ignored: it is the second half of a
@@ -35,6 +35,8 @@ export type RunRefusal = "checking" | "notInstalled" | "notSupported" | "emptyPr
 
 /** What an Action fills the form with; everything stays editable. */
 export interface ActionPreset {
+  /** The Action's catalog key: a run it starts records it. */
+  key: string;
   /** The expanded instruction. */
   prompt: string;
   /** null: the form's default. */
@@ -103,6 +105,8 @@ export interface RunStartRequest {
   maxTurns: number;
   maxBudgetUsd: number | null;
   resumeOf: RunRecord | null;
+  /** Set by a direct start (an Action, a Bot); the run form leaves it to its caller. */
+  origin?: RunOrigin | null;
 }
 
 /** The request for a valid form (`formRefusal` null). */

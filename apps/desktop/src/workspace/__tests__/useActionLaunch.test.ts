@@ -263,6 +263,7 @@ describe("choose: personal and variables", () => {
     expect(deps.start.mock.calls[0][0]).toBe(TASK);
     expect(deps.start.mock.calls[0][1]).toEqual({
       agent: "claude", prompt: "do it", level: "read", maxTurns: 12, maxBudgetUsd: null, resumeOf: null,
+      origin: { kind: "action", key: personalKey(p), source: "personal", name: "Mine" },
     });
     expect(launch.picker.value).toBeNull();
   });

@@ -220,9 +220,33 @@ describe("useRuns", () => {
     expect(records.recordForSession(90)).toMatchObject({ taskPath: "/t", agent: "claude" });
   });
 
+  it("a run records the origin it is started with", async () => {
+    const { runs, records } = setup();
+    const origin = { kind: "action" as const, key: "fix-ci", source: "builtin" as const, name: "Fix the CI" };
+    const tab = await runs.startRun({ ...opts, origin });
+    expect(records.recordForSession(tab.sessionId)!.origin).toEqual(origin);
+  });
+
+  it("a run started with no origin records null", async () => {
+    const { runs, records } = setup();
+    const tab = await runs.startRun(opts);
+    expect(records.recordForSession(tab.sessionId)!.origin).toBeNull();
+  });
+
+  it("a resumed run inherits the origin of the run it resumes, whatever origin it is given", async () => {
+    const { runs, records } = setup();
+    const origin = { kind: "action" as const, key: "fix-ci", source: "builtin" as const, name: "Fix the CI" };
+    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false, origin });
+    const tab = await runs.startRun({ ...opts, level: "read", resumeOf: earlier, origin: null });
+    expect(records.recordForSession(tab.sessionId)!.origin).toEqual(origin);
+    const plain = records.add({ ...earlier, id: undefined, origin: null } as never);
+    const tab2 = await runs.startRun({ ...opts, level: "read", resumeOf: plain, origin });
+    expect(records.recordForSession(tab2.sessionId)!.origin).toBeNull();
+  });
+
   it("a resumed run passes the earlier Claude session id and stores a new record", async () => {
     const { runs, records } = setup();
-    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false });
+    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false, origin: null });
     const tab = await runs.startRun({ ...opts, level: "read", resumeOf: earlier });
     expect(started?.resume).toBe("abc-12345678");
     const rec = records.recordForSession(tab.sessionId)!;
@@ -296,13 +320,13 @@ describe("useRuns: Codex", () => {
 
   it("resuming with a Claude record is refused for Codex", async () => {
     const { runs, records } = setup();
-    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false });
+    const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false, origin: null });
     await expect(runs.startRun({ ...copts, resumeOf: earlier })).rejects.toThrow("another agent");
   });
 
   it("resuming a Codex record passes its thread id", async () => {
     const { runs, records } = setup();
-    const earlier = records.add({ taskPath: "/t", agent: "codex", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: null, startedAt: Date.now() - 1000, agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: 1, outcome: "done", turns: null, costUsd: null, dismissed: false });
+    const earlier = records.add({ taskPath: "/t", agent: "codex", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: null, startedAt: Date.now() - 1000, agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: 1, outcome: "done", turns: null, costUsd: null, dismissed: false, origin: null });
     await runs.startRun({ ...copts, resumeOf: earlier });
     expect(started?.resume).toBe("00000000-0000-4000-8000-000000000001");
   });
@@ -313,7 +337,7 @@ describe("useRuns: Codex", () => {
     const tab = await sessions.openTab("/t", "/t", (id, c) => routeOutput(id, c), { type: "run", agent: "codex", spawn: async () => 92 });
     runs.ensureFed("/t", tab);
     expect(runs.stateOf("/t", tab)).toMatchObject({ level: "read", maxTurns: 30 });
-    const rec = records.add({ taskPath: "/t", agent: "codex", title: "x", level: "write", maxTurns: 3, maxBudgetUsd: null, startedAt: Date.now(), agentSessionId: null, endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false });
+    const rec = records.add({ taskPath: "/t", agent: "codex", title: "x", level: "write", maxTurns: 3, maxBudgetUsd: null, startedAt: Date.now(), agentSessionId: null, endedAt: null, outcome: null, turns: null, costUsd: null, dismissed: false, origin: null });
     records.linkSession(92, rec.id);
     for (const l of codexLines("write-edit")) routeOutput(tab.id, l + "\n");
     expect(runs.stateOf("/t", tab)).toMatchObject({ level: "write", levelKnown: true, maxTurns: 3 });
@@ -403,7 +427,7 @@ describe("useRuns, Vibe and OpenCode", () => {
 
   it("a Codex record cannot resume as OpenCode", async () => {
     const { runs, records } = setup();
-    const earlier = records.add({ taskPath: "/t", agent: "codex", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: null, startedAt: Date.now() - 1000, agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: 1, outcome: "done", turns: null, costUsd: null, dismissed: false });
+    const earlier = records.add({ taskPath: "/t", agent: "codex", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: null, startedAt: Date.now() - 1000, agentSessionId: "00000000-0000-4000-8000-000000000001", endedAt: 1, outcome: "done", turns: null, costUsd: null, dismissed: false, origin: null });
     await expect(runs.startRun({ ...oopts, resumeOf: earlier })).rejects.toThrow("another agent");
   });
 });

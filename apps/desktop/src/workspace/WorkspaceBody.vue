@@ -105,7 +105,7 @@ import { useTasks, setTasksReport, taskGroup, type Task, type TaskGroup } from "
 import { useRuns } from "./useRuns";
 import { endSentence, exitText } from "./runChrome";
 import { exitOutcome } from "./runState";
-import type { RunRecord } from "./runRecords";
+import type { RunOrigin, RunRecord } from "./runRecords";
 import type { ActionPreset, RunStartRequest } from "./runLaunch";
 import { ACTION_RUN_KEY } from "./actionRun";
 import { defaultResolveDeps } from "./actionResolve";
@@ -761,7 +761,7 @@ function openRunForm(resumeOf?: RunRecord | null) {
 }
 /** Starts a run on `task`. Throws when it cannot start: the form reports it, an Action's direct start falls back to the form. */
 async function startRunOn(task: Task, req: RunStartRequest) {
-  await runs.startRun({ scope: task.path, taskPath: task.path, ...req, resumeOf: req.resumeOf ?? undefined });
+  await runs.startRun({ scope: task.path, taskPath: task.path, ...req, resumeOf: req.resumeOf ?? undefined, origin: req.origin ?? null });
   // The run shows in Session mode.
   setMode(task.path, "session");
 }
@@ -769,8 +769,15 @@ async function startRunFromForm(req: RunStartRequest) {
   const form = runForm.value;
   runForm.value = null;
   if (!form) return;
+  // A resumed run keeps the origin of the run it resumes; a new one records the Action its form came from.
+  const p = form.preset;
+  const origin: RunOrigin | null = req.resumeOf
+    ? req.resumeOf.origin
+    : p
+      ? { kind: "action", key: p.key, source: p.source, name: p.name }
+      : null;
   try {
-    await startRunOn(form.task, req);
+    await startRunOn(form.task, { ...req, origin });
   } catch (err) {
     console.error("Run failed to start:", err);
     reportError(errorText(err));

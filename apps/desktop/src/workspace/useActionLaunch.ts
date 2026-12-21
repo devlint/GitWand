@@ -30,6 +30,7 @@ import { resolveInstruction, type KnownFacts, type ResolveDeps, type ResolveRefu
 import type { ActionRun } from "./actionRun";
 import type { ActionTrust } from "./actionTrust";
 import { deletePersonalAction, savePersonalAction, type PersonalDraft } from "./personalActions";
+import type { RunOrigin } from "./runRecords";
 import { PROMPT_MAX_BYTES, formDefaults, formRefusal, formRequest, promptBytes, type ActionPreset, type RunStartRequest } from "./runLaunch";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { Task } from "./useTasks";
@@ -114,6 +115,11 @@ interface LaunchReq {
   viaPicker: boolean;
   /** `gen` when the launch began: a picker launch is stale once the picker was closed or reopened. */
   gen0?: number;
+}
+
+/** What a run started from this Action records. */
+function actionOrigin(e: CatalogEntry): RunOrigin {
+  return { kind: "action", key: e.key, source: e.source, name: e.name };
 }
 
 export function createActionLaunch(deps: ActionLaunchDeps) {
@@ -271,6 +277,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     // Marking grows the text (one character becomes up to 12 bytes): Rust's limit is checked on what is sent.
     if (promptBytes(prompt) > PROMPT_MAX_BYTES) return tw("action.promptTooLong");
     const preset: ActionPreset = {
+      key: entry.key,
       prompt,
       agent: entry.agent,
       level: entry.level,
@@ -288,7 +295,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
         if (stale(req)) return null;
         const form = formDefaults(deps.settings(), info, null, agent, preset);
         if (formRefusal(form, info) === null) {
-          await deps.start(task, formRequest(form, null));
+          await deps.start(task, { ...formRequest(form, null), origin: actionOrigin(entry) });
           // The run started as chosen; a picker the user reopened meanwhile stays.
           if (!stale(req)) closePicker();
           return null;
