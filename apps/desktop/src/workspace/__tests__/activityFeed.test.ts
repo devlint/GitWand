@@ -234,9 +234,10 @@ describe("Bot entries", () => {
     }
   });
 
-  it("an entry whose actionName is not a string of at most 200 characters is dropped", () => {
+  it("an entry whose actionName is not a non-empty string of at most 200 characters is dropped", () => {
     const base = entry({ at: 1000, kind: "bot-skipped", launch });
     expect(readFeed(store({ ...base, actionName: 5 }), 1000)).toEqual([]);
+    expect(readFeed(store({ ...base, actionName: "" }), 1000)).toEqual([]);
     expect(readFeed(store({ ...base, actionName: "x".repeat(201) }), 1000)).toEqual([]);
     const ok = { ...base, actionName: "x".repeat(200) };
     expect(readFeed(store(ok), 1000)).toEqual([ok]);

@@ -268,7 +268,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
       entry = fresh;
     } else {
       entry = entryForKey(catalog, req.key);
-      if (!entry) return tw("action.noSuchKey", req.key.slice(0, 64));
+      if (!entry) return tw("action.noSuchKey", Array.from(req.key).slice(0, 64).join(""));
     }
     const refusal = notStartable(entry);
     if (refusal) return refusal;

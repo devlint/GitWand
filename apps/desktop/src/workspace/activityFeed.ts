@@ -96,7 +96,7 @@ function isEntry(x: unknown): x is FeedEntry {
     (e.sessionId === undefined || typeof e.sessionId === "number") &&
     (e.prNumber === undefined || typeof e.prNumber === "number") &&
     (e.launch === undefined || isLaunch(e.launch)) &&
-    (e.actionName === undefined || (typeof e.actionName === "string" && e.actionName.length <= FEED_ACTION_NAME_MAX))
+    (e.actionName === undefined || boundedString(e.actionName, FEED_ACTION_NAME_MAX))
   );
 }
 

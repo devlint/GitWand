@@ -535,6 +535,14 @@ describe("runByKey", () => {
     expect(deps.openForm).not.toHaveBeenCalled();
   });
 
+  it("a long unknown key is cut at 64 code points, never inside a surrogate pair", async () => {
+    const { launch } = setup();
+    const key = "a".repeat(63) + "😀" + "tail";
+    const r = (await launch.run.runByKey(TASK.path, key))!;
+    expect(r).toBe(en["action.noSuchKey"].replace("{0}", "a".repeat(63) + "😀"));
+    expect(r).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
   it("an unknown task path is a sentence without the path", async () => {
     const { launch } = setup();
     const r = await launch.run.runByKey("/nope/at/all", "fix-ci");

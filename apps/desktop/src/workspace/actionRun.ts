@@ -10,6 +10,8 @@ export interface RunByKeyOptions {
   /**
    * Resolve `key` as a Bot does: from the repository and the built-ins only, personal Actions
    * left out (R14), so the feed's "Run <Action>…" opens the Action the Bot would have started.
+   * Off by default: a caller that wants the Bot's resolution MUST pass `withoutPersonal: true`;
+   * without it a personal Action with the same key wins, as for any contextual button.
    */
   withoutPersonal?: boolean;
 }
