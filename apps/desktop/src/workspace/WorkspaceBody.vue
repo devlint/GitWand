@@ -1153,6 +1153,11 @@ function openHelp(topic: HelpTopicId): void {
  */
 const helpFocusAsk = ref<string | null>(null);
 let helpFromPalette = false;
+// An ask the pane has not answered yet (its chunk still loading) dies with what it was for:
+// another task selected, or the pane no longer on Help. Raised after these settle (nextTick below).
+watch([selectedPath, () => paneViewShown.value === "help"], () => {
+  helpFocusAsk.value = null;
+});
 function closePalette(): void {
   showPalette.value = false;
   if (!helpFromPalette) return;
