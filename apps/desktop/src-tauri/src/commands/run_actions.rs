@@ -78,10 +78,12 @@ fn failed(name: &str, size: u64, error: &'static str) -> RepoActionFile {
     }
 }
 
+#[cfg(test)]
 fn read_action(cwd: &Path, name: &str, meta: &std::fs::Metadata) -> RepoActionFile {
     read_action_with(cwd, name, meta, || {})
 }
 
+#[cfg(test)]
 fn read_action_with(
     cwd: &Path,
     name: &str,
