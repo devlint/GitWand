@@ -1,0 +1,103 @@
+/**
+ * botLaunch.ts: starts a Bot's Action as a background run, with no form, at
+ * the level chosen when the Bot was enabled, and records the Bot as the run's
+ * origin. The engine (useBotEngine) calls it once per decided event.
+ *
+ * No form and no third-party question: enabling the Bot was the consent
+ * (decision 8). The Action runs as the run form would start it: the same
+ * preset (`actionPreset`), the same defaults and refusals (`directForm`), the
+ * same sentences. Only the level differs: the enabled one, never the Action's
+ * suggestion.
+ *
+ * Loaded by lazy workspace code only: never import it from the main chunk.
+ */
+import { defaultTabTitle, type TerminalTab } from "../composables/useTerminalSessions";
+import type { runAgentInfo, RunLevel } from "../utils/backend-runs";
+import { tw } from "../utils/workspaceStrings";
+import { resolveInstruction, type ResolveDeps } from "./actionResolve";
+import { botErrorText, type BotEntry } from "./botCatalog";
+import { directForm, formRequest, presetAgent, runRefusalText, type RunStartRequest } from "./runLaunch";
+import { actionPreset, resolveRefusalText } from "./useActionLaunch";
+import type { FailedCheck } from "./usePrStanding";
+import type { Task } from "./useTasks";
+
+/** A failing CI on a task's PR head: what the Bot acts on. */
+export interface CiEvent {
+  prNumber: number;
+  prUrl: string;
+  headSha: string;
+  failed: readonly FailedCheck[];
+}
+
+/** One id per failure state: the PR and its head. */
+export const ciEventId = (e: CiEvent): string => `ci-failed:${e.prUrl}@${e.headSha}`;
+
+export interface BotLaunchDeps {
+  resolve: ResolveDeps;
+  agentInfo: typeof runAgentInfo;
+  settings(): { runMaxTurns: number; runMaxBudgetUsd: number };
+  /** runs.startRun with the task's scope; never switches mode (D13). */
+  start(task: Task, req: RunStartRequest): Promise<TerminalTab>;
+}
+
+export type BotLaunchResult = { ok: true; tab: TerminalTab } | { ok: false; reason: string };
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Why a Bot that is not `on` does not run: the sentence its row shows. */
+function notOnText(bot: BotEntry): string {
+  switch (bot.state) {
+    case "off":
+      return tw("bot.state.off");
+    case "unsupported":
+      return tw("bot.state.unsupported");
+    case "error":
+      return bot.error ? botErrorText(bot.error, tw) : tw("bot.state.changed");
+    case "unknownAction":
+      return tw("bot.state.unknownAction", bot.actionKey ?? "");
+    default:
+      return tw("bot.state.changed");
+  }
+}
+
+export async function launchBot(
+  task: Task,
+  bot: BotEntry,
+  level: RunLevel,
+  ev: CiEvent,
+  deps: BotLaunchDeps,
+): Promise<BotLaunchResult> {
+  const refuse = (reason: string): BotLaunchResult => ({ ok: false, reason });
+  // Defence in depth: the engine only passes `on` Bots, whose Action resolved and is trusted.
+  if (bot.state !== "on") return refuse(notOnText(bot));
+  const action = bot.action;
+  if (!action) return refuse(tw("bot.state.unknownAction", bot.actionKey ?? ""));
+  if (action.unknownAgent !== null) return refuse(tw("run.notInstalled", action.unknownAgent.slice(0, 40)));
+  if (action.source === "repository" && action.state !== "ready") return refuse(tw("action.refuseNotTrusted"));
+
+  try {
+    // The event's facts: no PR or checks are read again, and only the head's failures count.
+    const r = await resolveInstruction(action.instruction, task, deps.resolve, {
+      prNumber: ev.prNumber, prUrl: ev.prUrl, headSha: ev.headSha, failed: ev.failed,
+    });
+    if (!r.ok) return refuse(resolveRefusalText(r));
+    const built = actionPreset(action, r.text);
+    if (!built) return refuse(tw("action.promptTooLong"));
+    // The level the Bot was enabled at, never the Action's suggestion.
+    const preset = { ...built, level };
+    const agent = presetAgent(preset);
+    const info = await deps.agentInfo(agent);
+    const { form, refusal } = directForm(deps.settings(), info, preset);
+    if (refusal !== null) return refuse(runRefusalText(refusal, agent, defaultTabTitle(agent), tw));
+    const tab = await deps.start(task, {
+      ...formRequest(form, null),
+      origin: {
+        kind: "bot", bot: bot.file, botName: bot.name, trigger: "ci-failed", actionKey: action.key,
+        prUrl: ev.prUrl, prNumber: ev.prNumber, eventId: ciEventId(ev),
+      },
+    });
+    return { ok: true, tab };
+  } catch (e) {
+    return refuse(message(e));
+  }
+}

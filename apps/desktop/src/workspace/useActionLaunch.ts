@@ -26,12 +26,12 @@ import {
   actionErrorText, buildCatalog, entryForKey, untrustedEntries, type CatalogEntry,
 } from "./actionCatalog";
 import { markInvisible } from "./actionFile";
-import { resolveInstruction, type KnownFacts, type ResolveDeps, type ResolveRefusal } from "./actionResolve";
+import { resolveInstruction, type KnownFacts, type ResolveDeps, type Resolved, type ResolveRefusal } from "./actionResolve";
 import type { ActionRun } from "./actionRun";
 import type { ActionTrust } from "./actionTrust";
 import { deletePersonalAction, savePersonalAction, type PersonalDraft } from "./personalActions";
 import type { RunOrigin } from "./runRecords";
-import { PROMPT_MAX_BYTES, formDefaults, formRefusal, formRequest, promptBytes, type ActionPreset, type RunStartRequest } from "./runLaunch";
+import { PROMPT_MAX_BYTES, directForm, formRequest, presetAgent, promptBytes, type ActionPreset, type RunStartRequest } from "./runLaunch";
 import type { ConfirmOptions } from "./useConfirmDialog";
 import type { Task } from "./useTasks";
 
@@ -93,6 +93,33 @@ const RESOLVE_KEYS: Record<Exclude<ResolveRefusal, "failed">, WorkspaceKey> = {
   needsComments: "action.needsComments",
   tooLong: "action.tooLong",
 };
+/** The sentence of a refused resolve. */
+export function resolveRefusalText(r: Extract<Resolved, { ok: false }>): string {
+  return r.refusal === "failed" ? tw("action.resolveFailed", r.detail ?? "") : tw(RESOLVE_KEYS[r.refusal]);
+}
+
+/**
+ * The preset an Action starts with, from its expanded instruction: what the form shows and a direct start sends.
+ * null: too long to send once marked.
+ */
+export function actionPreset(entry: CatalogEntry, text: string): ActionPreset | null {
+  // Both paths send these bytes: the form marks the same way (idempotently), and a direct start sends them as they are.
+  const prompt = markInvisible(text);
+  // Marking grows the text (one character becomes up to 12 bytes): Rust's limit is checked on what is sent.
+  if (promptBytes(prompt) > PROMPT_MAX_BYTES) return null;
+  return {
+    key: entry.key,
+    prompt,
+    agent: entry.agent,
+    level: entry.level,
+    maxTurns: entry.maxTurns,
+    maxBudgetUsd: entry.maxBudgetUsd,
+    source: entry.source,
+    name: entry.name,
+    fileName: entry.file?.name ?? null,
+  };
+}
+
 const SAVE_KEYS: Record<string, WorkspaceKey> = {
   badName: "action.badName",
   reservedName: "action.reservedName",
@@ -264,37 +291,21 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   /** Variables, then the form or a direct start. The entry has passed the trust check. */
   async function finish(req: LaunchReq, entry: CatalogEntry): Promise<string | null> {
     const { task, known } = req;
-    // Defence in depth: `notStartable` already refused this; the `?? "claude"` below must never run another agent.
+    // Defence in depth: `notStartable` already refused this; `presetAgent` below must never run another agent.
     if (entry.unknownAgent !== null) return tw("run.notInstalled", entry.unknownAgent.slice(0, 40));
     if (entry.source === "repository" && entry.state !== "ready") return tw("action.refuseNotTrusted"); // defence in depth
     const r = await resolveInstruction(entry.instruction, task, deps.resolve, known);
     if (stale(req)) return null;
-    if (!r.ok) {
-      return r.refusal === "failed" ? tw("action.resolveFailed", r.detail ?? "") : tw(RESOLVE_KEYS[r.refusal]);
-    }
-    // Both paths send these bytes: the form marks the same way (idempotently), and a direct start sends them as they are.
-    const prompt = markInvisible(r.text);
-    // Marking grows the text (one character becomes up to 12 bytes): Rust's limit is checked on what is sent.
-    if (promptBytes(prompt) > PROMPT_MAX_BYTES) return tw("action.promptTooLong");
-    const preset: ActionPreset = {
-      key: entry.key,
-      prompt,
-      agent: entry.agent,
-      level: entry.level,
-      maxTurns: entry.maxTurns,
-      maxBudgetUsd: entry.maxBudgetUsd,
-      source: entry.source,
-      name: entry.name,
-      fileName: entry.file?.name ?? null,
-    };
+    if (!r.ok) return resolveRefusalText(r);
+    const preset = actionPreset(entry, r.text);
+    if (!preset) return tw("action.promptTooLong");
     // Ruling L13: only the picker starts directly; a contextual button always shows the form.
     if (req.viaPicker && entry.source === "personal" && entry.startWithoutAsking && !r.thirdParty) {
       try {
-        const agent = entry.agent ?? "claude";
-        const info = await deps.agentInfo(agent);
+        const info = await deps.agentInfo(presetAgent(preset));
         if (stale(req)) return null;
-        const form = formDefaults(deps.settings(), info, null, agent, preset);
-        if (formRefusal(form, info) === null) {
+        const { form, refusal } = directForm(deps.settings(), info, preset);
+        if (refusal === null) {
           await deps.start(task, { ...formRequest(form, null), origin: actionOrigin(entry) });
           // The run started as chosen; a picker the user reopened meanwhile stays.
           if (!stale(req)) closePicker();

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { PROMPT_MAX_BYTES, formDefaults, formRefusal, formRequest, needsWriteConfirm, type ActionPreset, type RunFormState } from "../runLaunch";
+import { PROMPT_MAX_BYTES, directForm, formDefaults, formRefusal, formRequest, needsWriteConfirm, runRefusalText, type ActionPreset, type RunFormState } from "../runLaunch";
+import en from "../../locales/workspace/en";
 import type { RunAgentInfo } from "../../utils/backend-runs";
 import type { RunRecord } from "../runRecords";
 
@@ -133,5 +134,29 @@ describe("needsWriteConfirm", () => {
     expect(needsWriteConfirm(form({ level: "write" }), preset({ source: "builtin" }))).toBe(false);
     expect(needsWriteConfirm(form({ level: "write" }), null)).toBe(false);
     expect(needsWriteConfirm(form({ level: "write" }), undefined)).toBe(false);
+  });
+});
+
+describe("runRefusalText", () => {
+  const t = (k: keyof typeof en, ...a: Array<string | number>) => a.reduce<string>((s, v, i) => s.replace(`{${i}}`, String(v)), en[k]);
+  it("names the agent where the sentence has a place for it; each agent has its own not-supported sentence", () => {
+    expect(runRefusalText("notInstalled", "claude", "Claude Code", t)).toBe("Claude Code is not installed. Install it, then try again.");
+    expect(runRefusalText("checking", "vibe", "Vibe", t)).toBe("Checking Vibe…");
+    expect(runRefusalText("notSupported", "codex", "Codex", t)).toBe(en["run.notSupportedCodex"]);
+    expect(runRefusalText("tooLong", "claude", "Claude Code", t)).toBe(en["action.promptTooLong"]);
+    expect(runRefusalText("platformRefused", "codex", "Codex", t)).toBe(en["run.platformRefusedCodex"]);
+  });
+});
+
+describe("directForm", () => {
+  const preset: ActionPreset = {
+    key: "k", prompt: "do it", agent: null, level: "read", maxTurns: null, maxBudgetUsd: null,
+    source: "builtin", name: "K", fileName: null,
+  };
+  it("the preset's defaults for the login, with Claude Code when the preset names no agent", () => {
+    expect(directForm(settings, ok, preset)).toEqual({
+      form: { agent: "claude", prompt: "do it", level: "read", maxTurns: 30, useBudget: false, maxBudgetUsd: 2 }, refusal: null,
+    });
+    expect(directForm(settings, { ...ok, installed: false }, { ...preset, agent: "vibe" }).refusal).toBe("notInstalled");
   });
 });

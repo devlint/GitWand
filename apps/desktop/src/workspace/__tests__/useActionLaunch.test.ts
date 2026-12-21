@@ -14,7 +14,7 @@ vi.mock("../personalActions", async (orig) => {
   const real = await orig<typeof import("../personalActions")>();
   return { ...real, savePersonalAction: vi.fn(real.savePersonalAction) };
 });
-import { createActionLaunch, type ActionLaunchDeps } from "../useActionLaunch";
+import { actionPreset, createActionLaunch, resolveRefusalText, type ActionLaunchDeps } from "../useActionLaunch";
 import type { Task } from "../useTasks";
 import type { ActionPreset } from "../runLaunch";
 import type { RunAgentInfo } from "../../utils/backend-runs";
@@ -809,5 +809,21 @@ describe("keys", () => {
     const { launch } = setup();
     await launch.openPicker(TASK);
     expect(entryForKey(launch.picker.value!.catalog!, personalKey(p))!.personalId).toBe(p.id);
+  });
+});
+
+describe("shared with the Bots", () => {
+  const ENTRY: CatalogEntry = {
+    key: "fix-ci", source: "builtin", name: "Fix the CI", description: null, agent: null, unknownAgent: null, level: "write",
+    maxTurns: null, maxBudgetUsd: null, instruction: "x", startWithoutAsking: false, personalId: null, file: null,
+    state: "ready", error: null, shadowedBy: null, sameNameAs: null,
+  };
+  it("actionPreset carries the key, marks hidden characters and refuses a text too long once marked", () => {
+    expect(actionPreset(ENTRY, "a\u200bb")).toMatchObject({ key: "fix-ci", prompt: markInvisible("a\u200bb"), source: "builtin", level: "write", fileName: null });
+    expect(actionPreset(ENTRY, "\u200b".repeat(30_000))).toBeNull();
+  });
+  it("resolveRefusalText: a needs* code and a failure with its detail", () => {
+    expect(resolveRefusalText({ ok: false, refusal: "needsFailingChecks" })).toBe(en["action.needsFailingChecks"]);
+    expect(resolveRefusalText({ ok: false, refusal: "failed", detail: "boom" })).toBe("GitWand could not read what this Action needs: boom");
   });
 });
