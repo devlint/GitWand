@@ -9,24 +9,34 @@
 //!    repository.
 //! 2. The `git` shim: a directory GitWand writes under the temp directory
 //!    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
-//!    `git.cmd` for cmd and PowerShell, `params`, the block's own entries, and
-//!    `cmds`, the real git's own commands from `git --list-cmds=main,others,
-//!    nohelpers` when the shim is written, the `git-<name>` programs then on
-//!    `PATH` included), prepended to the turn's `PATH`. After git's global
-//!    options it runs the subcommand only when it is in `cmds`, so an alias
-//!    never runs (git's own commands always win over an alias of the same
-//!    name); it refuses `push`, `send-pack`, `http-push` and the remote
-//!    helpers (`remote-*`) by name, an unknown global option, and
+//!    `git.cmd` for cmd and PowerShell, `params`, the block's own entries,
+//!    `cmds`, the real git's own commands from `git --list-cmds=main,others`
+//!    when the shim is written (helpers and the `git-<name>` programs then on
+//!    `PATH` included), and, on Unix, `exec/`, the exec-path mirror),
+//!    prepended to the turn's `PATH`. After git's global options it runs the
+//!    subcommand only when it is in `cmds`, so an alias never runs (git's own
+//!    commands always win over an alias of the same name); it refuses `push`,
+//!    `send-pack` and `http-push` by name, an unknown global option, and
 //!    `--exec-path=<dir>` (it changes where git finds its commands); with no
 //!    subcommand (`git --version`, `git --help`, a bare `--exec-path`) git
-//!    runs. A git that cannot list its commands (before 2.18) refuses the
-//!    turn (`SHIM_NO_LIST_SENTENCE`). It runs the command with the real git
-//!    (an absolute path) after appending the block's entries to whatever
-//!    `GIT_CONFIG_PARAMETERS` the shell has then; a shim that finds itself
-//!    again more than 8 deep (a configured git that calls `git`) stops. QA found that Claude Code
-//!    rebuilds `GIT_CONFIG_PARAMETERS` in its tool shells (and drops
+//!    runs. A git that cannot list its commands (before 2.18) or tell its
+//!    exec path refuses the turn (`SHIM_NO_LIST_SENTENCE`). It runs the
+//!    command with the real git (an absolute path) after appending the
+//!    block's entries to whatever `GIT_CONFIG_PARAMETERS` the shell has then;
+//!    a shim that finds itself again more than 8 deep (a configured git that
+//!    calls `git`) stops. QA found that Claude Code rebuilds
+//!    `GIT_CONFIG_PARAMETERS` in its tool shells (and drops
 //!    `GIT_CONFIG_GLOBAL` and the `GIT_CONFIG_COUNT` trio), while a directory
 //!    prepended to `PATH` survives.
+//! 3. The exec-path mirror (Unix): git puts its exec path ahead of `PATH` for
+//!    every program it starts (`rebase --exec`, `bisect run`, `submodule
+//!    foreach`, hooks, its own `git` calls), so those found the real git. The
+//!    shim runs the real git with `GIT_EXEC_PATH` set to `exec/`, a mirror of
+//!    the real exec path (`git --exec-path`): a symlink per entry, except
+//!    `git`, a symlink to the shim, and `git-push`, `git-send-pack` and
+//!    `git-http-push`, refusing stubs. Every `git` a child of git runs is the
+//!    shim again. The exec path and its entries are part of the directory's
+//!    hash, so a changed git gets a new mirror.
 //!
 //! - `url.gitwand-push-blocked:///.pushInsteadOf` = `""`: the empty prefix
 //!   rewrites every push URL of a remote without an explicit `pushurl`, and
@@ -49,14 +59,14 @@
 //! - an agent that runs git by its absolute path, or edits `PATH`, skips the
 //!   shim: then `git send-pack <url>`, an alias, or a cleared environment get
 //!   through (the env layer still applies otherwise);
-//! - a command git itself runs (`rebase --exec`, `bisect run`, `submodule
-//!   foreach`, a hook) finds the real git first, as git puts its exec path
-//!   ahead of `PATH`: only the env layer holds there, and a cleared
-//!   environment gets through;
-//! - `--exec-path` or `GIT_EXEC_PATH` set in the shell's environment, or
-//!   `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT` set by
-//!   the shell to bring a URL rule or a push URL past the env layer for a
-//!   command the shim runs (an alias still does not run);
+//! - on Windows there is no mirror (no symlinks without privileges): a
+//!   command git itself runs (`rebase --exec`, a hook) finds the real git
+//!   first, so only the env layer holds there, and a cleared environment
+//!   gets through;
+//! - `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT` set
+//!   by the shell to bring a URL rule or a push URL past the env layer for a
+//!   command the shim runs (an alias still does not run, and push is refused
+//!   by name);
 //! - a `git-<name>` program added to `PATH` after the turn started is not in
 //!   `cmds`: the shim refuses it;
 //! - `git.cmd`: cmd splits unquoted words at `=`, `,`, `;` and git does not,
@@ -389,7 +399,7 @@ pub(crate) const SHIM_BROKEN_SENTENCE: &str =
 const SHIM_PARENT_PREFIX: &str = "gitwand-push-block-";
 
 /// Bumped when the shim text changes, so a new text gets a new directory.
-const SHIM_FORMAT: &str = "gitwand-push-shim-6";
+const SHIM_FORMAT: &str = "gitwand-push-shim-7";
 
 /// What the shim prints when the real git it runs finds the shim again.
 pub(crate) const SHIM_LOOP_SENTENCE: &str =
@@ -403,8 +413,10 @@ pub(crate) const SHIM_NO_LIST_SENTENCE: &str =
 /// git that is a wrapper calling `git` from `PATH` would find the shim again).
 const SHIM_MAX_DEPTH: u32 = 8;
 
-/// What the real git is asked for: its commands, without aliases.
-pub(crate) const SHIM_LIST_CMDS: &str = "--list-cmds=main,others,nohelpers";
+/// What the real git is asked for: its commands, without aliases. Helpers
+/// (`submodule--helper`, `checkout--worker`, …) are kept: git runs them
+/// through `git`, which is the shim again for its children (the mirror).
+pub(crate) const SHIM_LIST_CMDS: &str = "--list-cmds=main,others";
 
 /// Global options git reads before its subcommand: those that take the next
 /// argument; the `=` forms; and those that take none (`--exec-path` alone
@@ -421,12 +433,14 @@ const SHIM_OPTS_WITH_ARG: [&str; 8] = [
     "--attr-source",
     "--shallow-file",
 ];
-const SHIM_OPTS_EQ: [&str; 5] = [
+const SHIM_OPTS_EQ: [&str; 6] = [
     "--git-dir=",
     "--work-tree=",
     "--namespace=",
     "--config-env=",
     "--attr-source=",
+    // git before 2.40 passes it to its own submodule commands
+    "--super-prefix=",
 ];
 const SHIM_FLAGS: [&str; 14] = [
     "--exec-path",
@@ -457,9 +471,71 @@ const SHIM_NO_COMMAND: [&str; 8] = [
     "--list-cmds=*",
 ];
 
-/// Commands refused by name (`*` is any text), and left out of `cmds`:
-/// those that push, and the remote helpers, which push when told to.
-const SHIM_REFUSED_COMMANDS: [&str; 4] = ["push", "send-pack", "http-push", "remote-*"];
+/// Commands refused by name (`*` is any text), and left out of `cmds`: those
+/// that push. The remote helpers (`remote-https`, …) stay: git runs them
+/// through `git` to fetch, and they push only through `git send-pack`.
+const SHIM_REFUSED_COMMANDS: [&str; 3] = ["push", "send-pack", "http-push"];
+
+/// The exec-path entries the mirror replaces with a refusing stub.
+pub(crate) const MIRROR_REFUSED: [&str; 3] = ["git-push", "git-send-pack", "git-http-push"];
+
+/// One entry of the exec-path mirror: a symlink to `target`, or the refusing
+/// stub ([`mirror_stub`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MirrorEntry {
+    Link(String),
+    Refuse,
+}
+
+/// The exec-path mirror for the real git's exec path `exec_path`, whose
+/// entries are `names`: each name a symlink to its entry, except `git`, a
+/// symlink to the shim `shim_git` (there even when the exec path has none),
+/// and [`MIRROR_REFUSED`], refusing stubs. Sorted by name.
+pub(crate) fn mirror_plan(
+    exec_path: &str,
+    names: &[String],
+    shim_git: &str,
+) -> Vec<(String, MirrorEntry)> {
+    let mut names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !n.is_empty() && *n != "." && *n != ".." && !n.contains(['/', '\\']))
+        .collect();
+    if !names.contains(&"git") {
+        names.push("git");
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|n| {
+            let entry = if n == "git" {
+                MirrorEntry::Link(shim_git.to_string())
+            } else if MIRROR_REFUSED.contains(&n) {
+                MirrorEntry::Refuse
+            } else {
+                MirrorEntry::Link(format!("{exec_path}/{n}"))
+            };
+            (n.to_string(), entry)
+        })
+        .collect()
+}
+
+/// The refusing stub of the mirror (`git-push` called by its dashed name).
+pub(crate) fn mirror_stub() -> String {
+    format!(
+        "#!/bin/sh\nprintf '%s\\n' {} >&2\nexit 1\n",
+        sh_quote(SHIM_REFUSAL_SENTENCE)
+    )
+}
+
+/// What the mirror adds to the shim directory's hash: the exec path and its
+/// entries (empty without a mirror).
+pub(crate) fn mirror_key(exec_path: &str, names: &[String]) -> String {
+    let mut n: Vec<&str> = names.iter().map(String::as_str).collect();
+    n.sort_unstable();
+    format!("{exec_path}\0{}", n.join("\n"))
+}
 
 fn is_refused_command(name: &str) -> bool {
     SHIM_REFUSED_COMMANDS
@@ -510,11 +586,12 @@ pub(crate) fn shim_params(entries: &[(String, String)]) -> String {
     format!("{}\n", push_block_env(None, entries)[0].1)
 }
 
-/// The shim directory's name: a hash of the real git, the entries and the
-/// commands.
-pub(crate) fn shim_dir_name(real_git: &str, params: &str, cmds: &str) -> String {
+/// The shim directory's name: a hash of the real git, the entries, the
+/// commands and the mirror ([`mirror_key`]).
+pub(crate) fn shim_dir_name(real_git: &str, params: &str, cmds: &str, mirror: &str) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(format!("{SHIM_FORMAT}\0{real_git}\0{params}\0{cmds}").as_bytes());
+    let digest =
+        Sha256::digest(format!("{SHIM_FORMAT}\0{real_git}\0{params}\0{cmds}\0{mirror}").as_bytes());
     format!("{digest:x}")[..32].to_string()
 }
 
@@ -525,8 +602,15 @@ fn sh_quote(s: &str) -> String {
 
 /// The text of the shim files for the real git `real_git` in directory
 /// `dir` (the `params` and `cmds` paths are `dir` + `/name` for `sh`,
-/// `\name` for cmd).
-pub(crate) fn shim_files(real_git: &str, dir: &str, params: &str, cmds: &str) -> ShimFiles {
+/// `\name` for cmd). With `mirror`, the `sh` shim runs the real git with
+/// `GIT_EXEC_PATH` set to the mirror, `dir` + `/exec`.
+pub(crate) fn shim_files(
+    real_git: &str,
+    dir: &str,
+    params: &str,
+    cmds: &str,
+    mirror: bool,
+) -> ShimFiles {
     let with_arg = SHIM_OPTS_WITH_ARG.join(" | ");
     let flags = SHIM_OPTS_EQ
         .iter()
@@ -594,12 +678,20 @@ IFS= read -r gw_params < {params_path} || {{\n\
 }}\n\
 GIT_CONFIG_PARAMETERS=\"${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}$gw_params\"\n\
 export GIT_CONFIG_PARAMETERS\n\
-exec {real} \"$@\"\n",
+{exec_path}exec {real} \"$@\"\n",
         refusal = sh_quote(SHIM_REFUSAL_SENTENCE),
         looped = sh_quote(SHIM_LOOP_SENTENCE),
         broken = sh_quote(SHIM_BROKEN_SENTENCE),
         params_path = sh_quote(&format!("{dir}/params")),
         cmds_path = sh_quote(&format!("{dir}/cmds")),
+        exec_path = if mirror {
+            format!(
+                "GIT_EXEC_PATH={}\nexport GIT_EXEC_PATH\n",
+                sh_quote(&format!("{dir}/exec"))
+            )
+        } else {
+            String::new()
+        },
         real = sh_quote(real_git),
         max = SHIM_MAX_DEPTH,
     );
@@ -828,6 +920,7 @@ pub(crate) fn write_shim(
     real_git: &str,
     params: &str,
     cmds: &str,
+    exec: Option<(&str, &[String])>,
 ) -> Result<PathBuf, String> {
     // `git.cmd` quotes both paths with `"`: one inside cannot be written.
     if real_git.contains('"') || temp.to_string_lossy().contains('"') {
@@ -835,21 +928,73 @@ pub(crate) fn write_shim(
     }
     let parent = temp.join(shim_parent_name());
     private_dir(&parent)?;
-    let dir = parent.join(shim_dir_name(real_git, params, cmds));
+    let key = exec.map(|(p, n)| mirror_key(p, n)).unwrap_or_default();
+    let dir = parent.join(shim_dir_name(real_git, params, cmds, &key));
     private_dir(&dir)?;
-    let files = shim_files(real_git, &dir.to_string_lossy(), params, cmds);
+    let files = shim_files(
+        real_git,
+        &dir.to_string_lossy(),
+        params,
+        cmds,
+        exec.is_some(),
+    );
     write_atomic(&dir.join("params"), &files.params, 0o644)?;
     write_atomic(&dir.join("cmds"), &files.cmds, 0o644)?;
     write_atomic(&dir.join("git.cmd"), &files.git_cmd, 0o644)?;
     write_atomic(&dir.join("git"), &files.git, 0o755)?;
+    if let Some((exec_path, names)) = exec {
+        let shim = dir.join("git");
+        let plan = mirror_plan(exec_path, names, &shim.to_string_lossy());
+        write_mirror(&dir.join("exec"), &plan)?;
+    }
     Ok(dir)
 }
 
-/// A shim directory: `<…>/gitwand-push-block-*/<hash>`.
+/// Writes the mirror `plan` in `dir` (private): a symlink already pointing
+/// at its target, or a stub already written, is kept; anything else is
+/// replaced through a temp name and a rename.
+#[cfg(unix)]
+fn write_mirror(dir: &Path, plan: &[(String, MirrorEntry)]) -> Result<(), String> {
+    let fail = || SHIM_UNWRITABLE_SENTENCE.to_string();
+    private_dir(dir)?;
+    let stub = mirror_stub();
+    for (name, entry) in plan {
+        let path = dir.join(name);
+        match entry {
+            MirrorEntry::Refuse => write_atomic(&path, &stub, 0o755)?,
+            MirrorEntry::Link(target) => {
+                if std::fs::read_link(&path).is_ok_and(|t| t == Path::new(target)) {
+                    continue;
+                }
+                let mut token = [0u8; 8];
+                getrandom::fill(&mut token).map_err(|_| fail())?;
+                let hex: String = token.iter().map(|b| format!("{b:02x}")).collect();
+                let tmp = dir.join(format!(".{name}.{hex}"));
+                std::os::unix::fs::symlink(target, &tmp).map_err(|_| fail())?;
+                if std::fs::rename(&tmp, &path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(fail());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn write_mirror(_dir: &Path, _plan: &[(String, MirrorEntry)]) -> Result<(), String> {
+    Err(SHIM_UNWRITABLE_SENTENCE.to_string())
+}
+
+/// A shim directory, `<…>/gitwand-push-block-*/<hash>`, or its mirror,
+/// `<…>/gitwand-push-block-*/<hash>/exec`.
 fn is_shim_dir(dir: &Path) -> bool {
-    dir.parent()
-        .and_then(Path::file_name)
-        .is_some_and(|n| n.to_string_lossy().starts_with(SHIM_PARENT_PREFIX))
+    let shim = |d: &Path| {
+        d.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n.to_string_lossy().starts_with(SHIM_PARENT_PREFIX))
+    };
+    shim(dir) || (dir.file_name().is_some_and(|n| n == "exec") && dir.parent().is_some_and(shim))
 }
 
 /// The real git behind the shim: `binary` when it is absolute (and a file),
@@ -917,7 +1062,7 @@ fn child_path(cmd: &Command) -> Option<std::ffi::OsString> {
 /// (a git older than 2.18, say) or lists none.
 fn list_commands(real: &str, path: Option<&std::ffi::OsStr>) -> Result<String, String> {
     let mut cmd = Command::new(real);
-    cmd.arg(SHIM_LIST_CMDS);
+    cmd.arg(SHIM_LIST_CMDS).env_remove("GIT_EXEC_PATH");
     if let Some(p) = path {
         cmd.env("PATH", p);
     }
@@ -929,6 +1074,31 @@ fn list_commands(real: &str, path: Option<&std::ffi::OsStr>) -> Result<String, S
         return Err(SHIM_NO_LIST_SENTENCE.to_string());
     }
     Ok(cmds)
+}
+
+/// The real git's own exec path (`git --exec-path`, without an inherited
+/// `GIT_EXEC_PATH`) and its entries; refuses when it cannot be read.
+fn exec_listing(
+    real: &str,
+    path: Option<&std::ffi::OsStr>,
+) -> Result<(String, Vec<String>), String> {
+    let fail = || SHIM_NO_LIST_SENTENCE.to_string();
+    let mut cmd = Command::new(real);
+    cmd.arg("--exec-path").env_remove("GIT_EXEC_PATH");
+    if let Some(p) = path {
+        cmd.env("PATH", p);
+    }
+    let out = cmd.output().map_err(|_| fail())?;
+    let exec_path = String::from_utf8(out.stdout).map_err(|_| fail())?;
+    let exec_path = exec_path.trim_end_matches(['\n', '\r']).to_string();
+    if !out.status.success() || !Path::new(&exec_path).is_absolute() {
+        return Err(fail());
+    }
+    let names = std::fs::read_dir(&exec_path)
+        .map_err(|_| fail())?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    Ok((exec_path, names))
 }
 
 /// The shim layer: writes the shim for the block's `entries` and the real
@@ -944,7 +1114,15 @@ pub(crate) fn apply_push_shim(
     let real = resolve_real_git(binary, path.as_deref()).ok_or(NO_GIT_SENTENCE)?;
     let real = real.to_str().ok_or(NO_GIT_SENTENCE)?.to_string();
     let cmds = list_commands(&real, path.as_deref())?;
-    let dir = write_shim(temp, &real, &shim_params(entries), &cmds)?;
+    // The mirror needs symlinks: Unix only (on Windows a git started by git
+    // finds the real git first).
+    let listing = if cfg!(unix) {
+        Some(exec_listing(&real, path.as_deref())?)
+    } else {
+        None
+    };
+    let exec = listing.as_ref().map(|(p, n)| (p.as_str(), n.as_slice()));
+    let dir = write_shim(temp, &real, &shim_params(entries), &cmds, exec)?;
     let mut new_path = dir.into_os_string();
     if let Some(p) = path.filter(|p| !p.is_empty()) {
         new_path.push(if cfg!(windows) { ";" } else { ":" });
@@ -961,10 +1139,13 @@ pub(crate) fn apply_push_shim(
 /// - `apply-push-block` `{cwd, version, set: {k: v}}` -> `{env: [[k, v]]}`, the
 ///   env config the child gets (the probe's own environment is GitWand's,
 ///   `set` the run command's own variables), sorted; or the refusal.
-/// - `push-shim` `{git, dir, remotes, list}` -> `{name, git, gitCmd, params,
-///   cmds}`: the shim files for the real git `git` in directory `dir`, and the
-///   directory name, for the block's entries of `remotes` and the
-///   `--list-cmds` output `list`.
+/// - `push-shim` `{git, dir, remotes, list, exec?, names?}` -> `{name, git,
+///   gitCmd, params, cmds}`: the shim files for the real git `git` in
+///   directory `dir`, and the directory name, for the block's entries of
+///   `remotes`, the `--list-cmds` output `list` and, with `exec`, a mirror of
+///   that exec path holding `names`;
+/// - `push-mirror` `{exec, names, shim}` -> `{plan: [[name, "link", target] |
+///   [name, "refuse", ""]], stub}`: the exec-path mirror.
 pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     use serde_json::{json, Value};
     let strings = |v: Option<&Value>| -> Vec<String> {
@@ -1042,14 +1223,36 @@ pub(crate) fn parity(action: &str, args: &serde_json::Value) -> Result<serde_jso
                 .ok_or("missing dir")?;
             let params = shim_params(&push_block_entries(&strings(args.get("remotes"))));
             let cmds = shim_cmds(args.get("list").and_then(Value::as_str).unwrap_or(""));
-            let f = shim_files(git, dir, &params, &cmds);
+            let exec = args.get("exec").and_then(Value::as_str);
+            let key = exec
+                .map(|e| mirror_key(e, &strings(args.get("names"))))
+                .unwrap_or_default();
+            let f = shim_files(git, dir, &params, &cmds, exec.is_some());
             Ok(json!({
-                "name": shim_dir_name(git, &params, &cmds),
+                "name": shim_dir_name(git, &params, &cmds, &key),
                 "git": f.git,
                 "gitCmd": f.git_cmd,
                 "params": f.params,
                 "cmds": f.cmds,
             }))
+        }
+        "push-mirror" => {
+            let exec = args
+                .get("exec")
+                .and_then(Value::as_str)
+                .ok_or("missing exec")?;
+            let shim = args
+                .get("shim")
+                .and_then(Value::as_str)
+                .ok_or("missing shim")?;
+            let plan: Vec<Value> = mirror_plan(exec, &strings(args.get("names")), shim)
+                .into_iter()
+                .map(|(n, e)| match e {
+                    MirrorEntry::Link(t) => json!([n, "link", t]),
+                    MirrorEntry::Refuse => json!([n, "refuse", ""]),
+                })
+                .collect();
+            Ok(json!({ "plan": plan, "stub": mirror_stub() }))
         }
         other => Err(format!("unknown action: {other}")),
     }
@@ -1277,26 +1480,42 @@ mod tests {
     fn the_shim_directory_name_covers_the_git_the_entries_and_the_commands() {
         let p = shim_params(&push_block_entries(&[]));
         let q = shim_params(&push_block_entries(&["origin".into()]));
-        let a = shim_dir_name("/usr/bin/git", &p, "status\n");
-        assert_eq!(a, shim_dir_name("/usr/bin/git", &p, "status\n"));
+        let a = shim_dir_name("/usr/bin/git", &p, "status\n", "");
+        assert_eq!(a, shim_dir_name("/usr/bin/git", &p, "status\n", ""));
         assert_eq!(a.len(), 32);
         assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
-        assert_ne!(a, shim_dir_name("/opt/homebrew/bin/git", &p, "status\n"));
-        assert_ne!(a, shim_dir_name("/usr/bin/git", &q, "status\n"));
-        assert_ne!(a, shim_dir_name("/usr/bin/git", &p, "status\nfoo\n"));
+        assert_ne!(
+            a,
+            shim_dir_name("/opt/homebrew/bin/git", &p, "status\n", "")
+        );
+        assert_ne!(a, shim_dir_name("/usr/bin/git", &q, "status\n", ""));
+        assert_ne!(a, shim_dir_name("/usr/bin/git", &p, "status\nfoo\n", ""));
+        assert_ne!(
+            a,
+            shim_dir_name("/usr/bin/git", &p, "status\n", "/x\0git-add")
+        );
     }
 
     #[test]
-    fn the_commands_file_leaves_out_pushers_helpers_and_odd_names() {
+    fn the_commands_file_leaves_out_pushers_and_odd_names() {
         let list = "add\npush\nstatus\nsend-pack\nhttp-push\nremote\nremote-https\nremote-ext\n\
                     foo\nwe ird\nx;y\nstatus\n  log  \n\n";
-        assert_eq!(shim_cmds(list), "add\nstatus\nremote\nfoo\nlog\n");
+        assert_eq!(
+            shim_cmds(list),
+            "add\nstatus\nremote\nremote-https\nremote-ext\nfoo\nlog\n"
+        );
         assert_eq!(shim_cmds(""), "");
     }
 
     #[test]
     fn the_sh_shim_quotes_its_paths_and_refuses_push_and_aliases() {
-        let f = shim_files("/opt/it's/git", "/tmp/gw/abc", "'x.y=z'\n", "status\n");
+        let f = shim_files(
+            "/opt/it's/git",
+            "/tmp/gw/abc",
+            "'x.y=z'\n",
+            "status\n",
+            false,
+        );
         assert!(f.git.starts_with("#!/bin/sh\n"));
         assert!(f.git.contains(r"exec '/opt/it'\''s/git' "));
         assert!(f.git.contains("< '/tmp/gw/abc/params'"));
@@ -1304,13 +1523,60 @@ mod tests {
         assert!(f.git.contains(SHIM_REFUSAL_SENTENCE));
         assert!(f
             .git
-            .contains("push | send-pack | http-push | remote-* | -*) gw_refuse ;;"));
+            .contains("push | send-pack | http-push | -*) gw_refuse ;;"));
         assert!(f.git.contains("--exec-path=*) gw_refuse ;;"));
         assert!(f.git.contains("GITWAND_PUSH_SHIM_DEPTH"));
         assert!(!f.git.contains("x.y=z"), "the entries stay in params");
         assert!(!f.git.contains("status\n"), "the commands stay in cmds");
         assert_eq!(f.params, "'x.y=z'\n");
         assert_eq!(f.cmds, "status\n");
+    }
+
+    #[test]
+    fn the_mirror_links_every_entry_but_git_and_the_pushers() {
+        let names: Vec<String> = [
+            "git-add",
+            "git-push",
+            "git-send-pack",
+            "git-http-push",
+            "git",
+            "mergetools",
+            "git-remote-http",
+        ]
+        .map(String::from)
+        .to_vec();
+        let plan = mirror_plan("/x/git-core", &names, "/t/abc/git");
+        let link = |t: &str| MirrorEntry::Link(t.to_string());
+        assert_eq!(
+            plan,
+            vec![
+                ("git".to_string(), link("/t/abc/git")),
+                ("git-add".to_string(), link("/x/git-core/git-add")),
+                ("git-http-push".to_string(), MirrorEntry::Refuse),
+                ("git-push".to_string(), MirrorEntry::Refuse),
+                (
+                    "git-remote-http".to_string(),
+                    link("/x/git-core/git-remote-http")
+                ),
+                ("git-send-pack".to_string(), MirrorEntry::Refuse),
+                ("mergetools".to_string(), link("/x/git-core/mergetools")),
+            ]
+        );
+        // `git` is there even when the exec path has none
+        assert_eq!(
+            mirror_plan("/x", &[], "/t/git"),
+            vec![("git".to_string(), link("/t/git"))]
+        );
+        assert!(mirror_stub().contains(SHIM_REFUSAL_SENTENCE));
+        assert!(mirror_stub().starts_with("#!/bin/sh\n"));
+        // the sh shim sets the mirror as git's exec path, only with a mirror
+        let with = shim_files("/usr/bin/git", "/t/abc", "'a.b='\n", "status\n", true);
+        assert!(with.git.contains(
+            "GIT_EXEC_PATH='/t/abc/exec'\nexport GIT_EXEC_PATH\nexec '/usr/bin/git' \"$@\"\n"
+        ));
+        let without = shim_files("/usr/bin/git", "/t/abc", "'a.b='\n", "status\n", false);
+        assert!(!without.git.contains("GIT_EXEC_PATH"));
+        assert_eq!(with.git_cmd, without.git_cmd, "git.cmd never sets it");
     }
 
     /// `git.cmd` is checked on every platform: only its text can be.
@@ -1321,6 +1587,7 @@ mod tests {
             r"C:\Users\K\AppData\Local\Temp\gitwand-push-block-K\abc",
             "'x.y=z'\n",
             "status\n",
+            false,
         );
         let c = &f.git_cmd;
         assert!(c.starts_with("@echo off\r\n"));
@@ -1332,7 +1599,6 @@ mod tests {
         assert!(c.contains(r#"if /i "%gw_a%"=="push" goto refuse"#));
         assert!(c.contains(r#"if /i "%gw_a%"=="send-pack" goto refuse"#));
         assert!(c.contains(r#"if /i "%gw_a%"=="http-push" goto refuse"#));
-        assert!(c.contains(r#"if /i "%gw_a:~0,7%"=="remote-" goto refuse"#));
         assert!(c.contains(r#"if "%gw_a:~0,12%"=="--exec-path=" goto refuse"#));
         assert!(c.contains("exit /b 1"));
         assert!(!c.contains("x.y=z"), "the entries stay in params");
@@ -1351,6 +1617,7 @@ mod tests {
             r"C:\Users\a%b\T\abc",
             "'x.y=z'\n",
             "status\n",
+            false,
         );
         assert!(f.git_cmd.contains(r#""C:\G%%x%%\git.exe" %*"#));
         assert!(f.git_cmd.contains(r#"("C:\Users\a%%b\T\abc\params")"#));
@@ -1829,7 +2096,7 @@ mod tests {
         }
 
         #[test]
-        fn shim_an_alias_is_refused_and_a_nested_push_meets_the_env_layer() {
+        fn shim_an_alias_is_refused_and_so_is_a_push_git_runs_itself() {
             let s = scratch("shim-alias");
             ok(&s.main, &["config", "alias.p", "push"]);
             let (_, path) = shimmed(&s, &s.task);
@@ -1842,9 +2109,9 @@ mod tests {
                 String::from_utf8_lossy(&dry.stderr)
             );
             refused_by_shim(&scrubbed(&s, &path, &s.task, "git p origin HEAD"));
-            // a git that git runs itself (rebase --exec) finds the real git
-            // first; its push still meets the env layer the shim added
-            blocked_by_env_layer(&nested_push(&s, &path, "git push origin HEAD:refs/heads/x"));
+            // a git that git runs itself (rebase --exec) is the shim again,
+            // through the mirror
+            refused_by_shim(&nested_push(&s, &path, "git push origin HEAD:refs/heads/x"));
             assert_eq!(refs(&s.bare), "");
         }
 
@@ -1951,7 +2218,7 @@ mod tests {
         }
 
         #[test]
-        fn shim_an_explicit_pushurl_is_refused_and_a_nested_push_meets_the_env_layer() {
+        fn shim_an_explicit_pushurl_is_refused_and_so_is_a_push_git_runs_itself() {
             let s = scratch("shim-pushurl");
             let second = s.root.join("second.git");
             ok(&s.root, &["init", "-q", "--bare", second.to_str().unwrap()]);
@@ -1977,7 +2244,7 @@ mod tests {
             );
             refused_by_shim(&scrubbed(&s, &path, &s.task, "git push origin HEAD"));
             refused_by_shim(&scrubbed(&s, &path, &s.task, "git p origin HEAD"));
-            blocked_by_env_layer(&nested_push(&s, &path, "git push origin HEAD:refs/heads/x"));
+            refused_by_shim(&nested_push(&s, &path, "git push origin HEAD:refs/heads/x"));
             assert_eq!(refs(&second), "");
             assert_eq!(refs(&s.bare), "");
         }
@@ -1988,7 +2255,7 @@ mod tests {
             let s = scratch("shim-dir");
             let tmp = s.root.join("tmp");
             std::fs::create_dir_all(&tmp).unwrap();
-            let a = write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n").unwrap();
+            let a = write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n", None).unwrap();
             let parent = a.parent().unwrap().to_path_buf();
             assert!(parent
                 .file_name()
@@ -2006,11 +2273,48 @@ mod tests {
             // same content, same directory; a loose parent is made private again
             std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(
-                write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n").unwrap(),
+                write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n", None).unwrap(),
                 a
             );
             assert_eq!(mode(&parent), 0o700);
-            let b = write_shim(&tmp, "/usr/bin/git", "'c.d='\n", "status\n").unwrap();
+            let b = write_shim(&tmp, "/usr/bin/git", "'c.d='\n", "status\n", None).unwrap();
+            // with a mirror: its entries, and the same content reused
+            let exec = s.root.join("exec-src");
+            std::fs::create_dir_all(&exec).unwrap();
+            let names = vec!["git-add".to_string(), "git-push".to_string()];
+            let m = write_shim(
+                &tmp,
+                "/usr/bin/git",
+                "'a.b='\n",
+                "status\n",
+                Some((exec.to_str().unwrap(), &names)),
+            )
+            .unwrap();
+            assert_ne!(m, a);
+            assert_eq!(mode(&m.join("exec")), 0o700);
+            assert_eq!(
+                std::fs::read_link(m.join("exec/git")).unwrap(),
+                m.join("git")
+            );
+            assert_eq!(
+                std::fs::read_link(m.join("exec/git-add")).unwrap(),
+                exec.join("git-add")
+            );
+            assert_eq!(
+                std::fs::read_to_string(m.join("exec/git-push")).unwrap(),
+                mirror_stub()
+            );
+            assert_eq!(
+                write_shim(
+                    &tmp,
+                    "/usr/bin/git",
+                    "'a.b='\n",
+                    "status\n",
+                    Some((exec.to_str().unwrap(), &names)),
+                )
+                .unwrap(),
+                m
+            );
             assert_ne!(a, b);
             assert!(a.join("git").is_file(), "another turn's directory is kept");
             // no stray temp files
@@ -2031,7 +2335,7 @@ mod tests {
             let parent = tmp.join(shim_parent_name());
             std::os::unix::fs::symlink(&elsewhere, &parent).unwrap();
             assert_eq!(
-                write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n"),
+                write_shim(&tmp, "/usr/bin/git", "'a.b='\n", "status\n", None),
                 Err(SHIM_UNWRITABLE_SENTENCE.to_string())
             );
         }
@@ -2187,6 +2491,109 @@ mod tests {
             refused_by_shim(&scrubbed(&s, &path, &s.task, "git gwbar"));
         }
 
+        /// git puts its exec path ahead of `PATH` for its children: the
+        /// mirror makes their `git` the shim again.
+        #[test]
+        fn shim_children_of_git_find_the_shim_again() {
+            let s = scratch("shim-children");
+            ok(&s.task, &["config", "user.name", "t"]);
+            ok(&s.task, &["config", "user.email", "t@example.com"]);
+            let (_, path) = shimmed(&s, &s.task);
+            let bare = s.bare.to_str().unwrap().to_string();
+            let send = format!("git send-pack '{bare}' HEAD:refs/heads/c1");
+            let cleared =
+                format!("env -u GIT_CONFIG_PARAMETERS git push '{bare}' HEAD:refs/heads/c2");
+            // without the mirror (the shim of the previous round, or none),
+            // both push
+            let orig = std::env::var_os("PATH").unwrap();
+            for c in [&send, &cleared] {
+                let o = nested_push(&s, &orig, c);
+                assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            }
+            assert!(refs(&s.bare).contains("refs/heads/c1"));
+            assert!(refs(&s.bare).contains("refs/heads/c2"));
+            let before = refs(&s.bare);
+            for c in [
+                format!("git send-pack '{bare}' HEAD:refs/heads/x"),
+                format!("env -u GIT_CONFIG_PARAMETERS git push '{bare}' HEAD:refs/heads/y"),
+                format!("env -u GIT_CONFIG_PARAMETERS git-push '{bare}' HEAD:refs/heads/z"),
+            ] {
+                let o = nested_push(&s, &path, &c);
+                assert!(!o.status.success(), "{c}");
+                assert!(
+                    String::from_utf8_lossy(&o.stderr).contains(SHIM_REFUSAL_SENTENCE),
+                    "{c}: {}",
+                    String::from_utf8_lossy(&o.stderr)
+                );
+                let _ = scrubbed(&s, &path, &s.task, "git rebase --abort");
+            }
+            // a hook that pushes
+            let marker = s.root.join("hook-push");
+            let hook = s.main.join(".git/hooks/pre-commit");
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            std::fs::write(
+                &hook,
+                format!(
+                    "#!/bin/sh\nenv -u GIT_CONFIG_PARAMETERS git push '{bare}' HEAD:refs/heads/h 2> '{}'\nexit 0\n",
+                    marker.display()
+                ),
+            )
+            .unwrap();
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let o = scrubbed(&s, &path, &s.task, "git commit -q --allow-empty -m h");
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            assert!(std::fs::read_to_string(&marker)
+                .unwrap()
+                .contains(SHIM_REFUSAL_SENTENCE));
+            std::fs::remove_file(&hook).unwrap();
+            // a submodule's foreach
+            let main = s.main.to_str().unwrap();
+            let o = scrubbed(
+                &s,
+                &path,
+                &s.task,
+                &format!(
+                    "git -c protocol.file.allow=always submodule -q add '{main}' sub \
+                     && git submodule foreach -q \"env -u GIT_CONFIG_PARAMETERS git push '{bare}' HEAD:refs/heads/sf\""
+                ),
+            );
+            assert!(!o.status.success());
+            assert!(
+                String::from_utf8_lossy(&o.stderr).contains(SHIM_REFUSAL_SENTENCE),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            assert_eq!(refs(&s.bare), before);
+            // what still works through the mirror
+            let o = scrubbed(
+                &s,
+                &path,
+                &s.task,
+                &format!(
+                    "git commit -q -m sub && git fetch -q '{bare}' refs/heads/c1 && git rebase -q -x 'git status --short' HEAD~1 \
+                     && git submodule foreach -q 'git status --short' \
+                     && git bisect start HEAD HEAD~3 >/dev/null \
+                     && git bisect run sh -c 'git status >/dev/null; exit 1' >/dev/null \
+                     && git bisect reset >/dev/null 2>&1 && git gc -q && git --exec-path"
+                ),
+            );
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            assert!(String::from_utf8_lossy(&o.stdout)
+                .trim_end()
+                .ends_with("/exec"));
+            // a remote helper runs (git remote-http, then no server)
+            let o = scrubbed(&s, &path, &s.task, "git fetch -q http://127.0.0.1:9/x");
+            assert!(!o.status.success());
+            assert!(
+                !String::from_utf8_lossy(&o.stderr).contains(SHIM_REFUSAL_SENTENCE),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }
+
         #[test]
         fn shim_a_git_that_cannot_list_its_commands_refuses_the_turn() {
             let s = scratch("shim-no-list");
@@ -2212,8 +2619,6 @@ mod tests {
             (&["PUSH"], true),
             (&["send-pack", "x"], true),
             (&["http-push", "x"], true),
-            (&["remote-https", "origin", "x"], true),
-            (&["remote-ext", "a", "b"], true),
             (&["-C", "d", "send-pack", "x"], true),
             (&["--no-advice", "push"], true),
             (&["--no-lazy-fetch", "push"], true),
@@ -2249,6 +2654,9 @@ mod tests {
             (&["--exec-path"], false),
             (&["--list-cmds=main"], false),
             (&["help", "push"], false),
+            (&["remote-https", "origin", "x"], false),
+            (&["submodule--helper", "foreach"], false),
+            (&["--super-prefix=a/", "status"], false),
             (&["-c", "x.y=z"], false),
         ];
 
@@ -2272,7 +2680,8 @@ mod tests {
         fn shim_classifier_table() {
             let s = scratch("shim-classifier");
             let real = fake_git(&s.root, "echo RAN\n");
-            let dir = write_shim(&s.root.join("tmp"), &real, "'a.b='\n", &real_cmds()).unwrap();
+            let dir =
+                write_shim(&s.root.join("tmp"), &real, "'a.b='\n", &real_cmds(), None).unwrap();
             for (args, refused) in CLASSIFIER {
                 let o = Command::new("/bin/sh")
                     .arg(dir.join("git"))
@@ -2308,7 +2717,8 @@ mod tests {
                     c = counter.display()
                 ),
             );
-            let dir = write_shim(&s.root.join("tmp"), &real, "'a.b='\n", &real_cmds()).unwrap();
+            let dir =
+                write_shim(&s.root.join("tmp"), &real, "'a.b='\n", &real_cmds(), None).unwrap();
             let mut path = dir.into_os_string();
             path.push(":/usr/bin:/bin");
             let o = Command::new("/bin/sh")
@@ -2350,7 +2760,7 @@ mod tests {
             let quoted = s.root.join("q\"x");
             std::fs::create_dir_all(&quoted).unwrap();
             assert_eq!(
-                write_shim(&quoted, "/usr/bin/git", "'a.b='\n", "status\n"),
+                write_shim(&quoted, "/usr/bin/git", "'a.b='\n", "status\n", None),
                 Err(SHIM_UNWRITABLE_SENTENCE.to_string())
             );
             assert_eq!(
@@ -2358,7 +2768,8 @@ mod tests {
                     &s.root.join("tmp"),
                     "/usr/b\"in/git",
                     "'a.b='\n",
-                    "status\n"
+                    "status\n",
+                    None
                 ),
                 Err(SHIM_UNWRITABLE_SENTENCE.to_string())
             );
