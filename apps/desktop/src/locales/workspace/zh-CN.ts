@@ -746,6 +746,8 @@ const dict: Record<WorkspaceKey, string> = {
   "feed.botSkipChanged": "Bot {0} 未在 {1} 上启动：开启后它或它的操作已被修改。",
   "feed.botSkipMissing": "Bot {0} 未在 {1} 上启动：此任务的分支中没有它。",
   "feed.botSkipCannot": "Bot {0} 未在 {1} 上启动：{2}",
+  "feed.botRunBlocked": "Bot {0} 的运行需要你的回答",
+  "feed.botRunEnded": "Bot {0} 的运行：{1}",
   "notify.runYourTurn": "{0} — 后台运行已完成本轮",
   "action.builtin.fixCi": "修复 CI",
   "action.builtin.fixCiDescription": "向智能体提供失败的检查及其日志摘录。",

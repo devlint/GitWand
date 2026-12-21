@@ -35,6 +35,7 @@ import { computed, ref } from "vue";
 import { startAgentNotifications, type AgentNotificationDeps } from "../useAgentAttention";
 import { tw } from "../../utils/workspaceStrings";
 import type { TrayLabels, TrayTask } from "../../utils/backend-agent";
+import type { RunOrigin } from "../runRecords";
 
 const LABELS: TrayLabels = {
   waiting: "Waiting",
@@ -47,7 +48,7 @@ const LABELS: TrayLabels = {
 
 function setup(
   over: { focused?: boolean; shown?: string | null; activeTab?: number | null; enabled?: boolean } & Partial<
-    Pick<AgentNotificationDeps, "trayTasks" | "trayLabels" | "tabs" | "onSelect" | "onSettings" | "runExit">
+    Pick<AgentNotificationDeps, "trayTasks" | "trayLabels" | "tabs" | "onSelect" | "onSettings" | "runExit" | "runOrigin">
   > = {},
 ) {
   const notify = vi.fn();
@@ -68,6 +69,7 @@ function setup(
     onSelect: over.onSelect ?? (() => {}),
     onSettings: over.onSettings ?? (() => {}),
     ...(over.runExit ? { runExit: over.runExit } : {}),
+    ...(over.runOrigin ? { runOrigin: over.runOrigin } : {}),
   });
   return { notify, record, stop };
 }
@@ -621,6 +623,55 @@ describe("background runs (tab type run)", () => {
     expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-finished", title: "OpenCode run: Stopped at the 1-turn limit" }));
     exitListener!("/wt", t, 1);
     expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: "OpenCode run stopped" }));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  const BOT: RunOrigin = {
+    kind: "bot", bot: "fix-ci-bot.md", botName: "Fix the CI", trigger: "ci-failed", actionKey: "fix-ci",
+    prUrl: "https://github.com/o/r/pull/7", prNumber: 7, eventId: "ci-failed:https://github.com/o/r/pull/7@abc",
+  };
+
+  it("a Bot run going blocked records a blocked entry titled with the Bot's name (B5)", () => {
+    const { record } = setup({ runOrigin: (t) => (t.sessionId === 97 ? BOT : null) });
+    const t = runTab();
+    change(t, "blocked", "working", { event: "PermissionRequest", message: "Bash: ls" });
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "blocked", title: "Bot Fix the CI's run needs an answer", body: "fix-login", sessionId: 97 }),
+    );
+    expect(tw("feed.botRunBlocked", "Fix the CI")).toBe("Bot Fix the CI's run needs an answer");
+  });
+
+  it("a run with no origin, or an Action's, keeps the run title when blocked", () => {
+    const action: RunOrigin = { kind: "action", key: "fix-ci", source: "builtin", name: "Fix the CI" };
+    const { record } = setup({ runOrigin: (t) => (t.id === 8 ? action : null) });
+    change(runTab("working", 7), "blocked", "working", { event: "PermissionRequest", message: "Bash: ls" });
+    change(runTab("working", 8), "blocked", "working", { event: "PermissionRequest", message: "Bash: ls" });
+    expect(record).toHaveBeenNthCalledWith(1, expect.objectContaining({ kind: "blocked", title: tw("feed.runBlocked", "Claude Code") }));
+    expect(record).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: "blocked", title: tw("feed.runBlocked", "Claude Code") }));
+  });
+
+  it("a Bot run's your turn keeps the run title (only blocked and the end name the Bot)", () => {
+    const { record } = setup({ runOrigin: () => BOT });
+    runChange(runTab(), "yourTurn", "working", "Done in 4 turns");
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ kind: "your-turn", title: tw("feed.runYourTurn", "Claude Code", "Done in 4 turns") }));
+  });
+
+  it("a Bot run's end is titled with the Bot's name and the sentence, the kind unchanged", () => {
+    const outcomes: Record<string, { outcome: string; sentence: string }> = {
+      "0": { outcome: "done", sentence: "Done in 4 turns" },
+      "1": { outcome: "stopped", sentence: "you stopped it" },
+      "2": { outcome: "crashed", sentence: "it ended unexpectedly" },
+    };
+    const { record, notify } = setup({ focused: false, runOrigin: () => BOT, runExit: (_s, _t, code) => outcomes[String(code)] });
+    exitListener!("/wt", runTab(), 0);
+    expect(record).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "agent-finished", title: "Bot Fix the CI's run: Done in 4 turns", body: "fix-login", sessionId: 97 }),
+    );
+    exitListener!("/wt", runTab(), 1);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: "Bot Fix the CI's run: you stopped it" }));
+    exitListener!("/wt", runTab(), 2);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: "Bot Fix the CI's run: it ended unexpectedly" }));
     expect(notify).not.toHaveBeenCalled();
   });
 

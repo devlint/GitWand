@@ -251,3 +251,26 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     },
   };
 }
+
+/** The engines of the mounted workspaces, oldest first: only the last one runs. */
+const hosted: BotEngine[] = [];
+
+/**
+ * Runs `engine` as the app's only Bot engine: two engines over the same store
+ * could both start a run on one head. An engine already running (a workspace
+ * mounted before this one and not yet gone) is stopped; it runs again if this
+ * one is released first. Returns the release, for the workspace's unmount.
+ */
+export function hostBotEngine(engine: BotEngine): () => void {
+  hosted[hosted.length - 1]?.stop();
+  hosted.push(engine);
+  engine.start();
+  return () => {
+    const i = hosted.indexOf(engine);
+    if (i < 0) return;
+    const wasRunning = i === hosted.length - 1;
+    hosted.splice(i, 1);
+    engine.stop();
+    if (wasRunning) hosted[hosted.length - 1]?.start();
+  };
+}

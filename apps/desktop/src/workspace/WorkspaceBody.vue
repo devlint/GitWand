@@ -112,7 +112,12 @@ import { defaultResolveDeps } from "./actionResolve";
 import { sharedActionTrust } from "./actionTrust";
 import { readPersonalActions } from "./personalActions";
 import { createActionLaunch } from "./useActionLaunch";
-import { runActionsList } from "../utils/backend-actions";
+import { runActionsList, runBotsList } from "../utils/backend-actions";
+import { sharedBotStore } from "./botStore";
+import { defaultTaskCiSource } from "./botCiSource";
+import { isOpenRun, isPersonSession } from "./botDecide";
+import { launchBot } from "./botLaunch";
+import { createBotEngine, hostBotEngine } from "./useBotEngine";
 import { runAgentInfo } from "../utils/backend-runs";
 import { waitFor } from "../utils/waitFor";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
@@ -2053,6 +2058,60 @@ usePrActivityNotifications({
 });
 const { entries: logEntries } = useLogs();
 
+// ─── Bots: started by a failing CI on a task's PR, beside the runs they start (D13) ──
+// A Bot's run waiting on a permission card waits for a person: nothing answers it (B5).
+const botEngine = createBotEngine({
+  groups: () => groups.value,
+  store: sharedBotStore(),
+  trust: sharedActionTrust(),
+  listBots: runBotsList,
+  listActions: runActionsList,
+  ci: defaultTaskCiSource(),
+  activeRun: (path) => sessions.tabsFor(path).some(isOpenRun),
+  liveSession: (path) => sessions.tabsFor(path).some(isPersonSession),
+  // runs.startRun directly: nobody is looking at the task, its mode stays as it is.
+  launch: (task, bot, level, ev) =>
+    launchBot(task, bot, level, ev, {
+      resolve: defaultResolveDeps(),
+      agentInfo: runAgentInfo,
+      settings: () => settings.value,
+      start: (t, req) => runs.startRun({ scope: t.path, taskPath: t.path, ...req, resumeOf: undefined }),
+    }),
+  record: (e) => void feed.record(e),
+  label: taskTitle,
+  builtinText: (k) => tw(k),
+  offline: () => isOffline.value,
+  setTimer: (fn, ms) => {
+    const id = setTimeout(fn, ms);
+    return () => clearTimeout(id);
+  },
+});
+// One running engine for the app: two over the same store could both start a run on one head.
+let releaseBotEngine: (() => void) | null = null;
+onMounted(() => (releaseBotEngine = hostBotEngine(botEngine)));
+onBeforeUnmount(() => releaseBotEngine?.());
+
+/** The feed's "Run <Action>…" on a Bot's skip line: the form, with the Action the Bot would start (R14, R24). */
+const feedLaunchBusy = ref(false);
+async function launchFromFeed(e: FeedEntry): Promise<void> {
+  const l = e.launch;
+  if (!l || feedLaunchBusy.value) return;
+  feedLaunchBusy.value = true;
+  try {
+    const refusal = await actionLaunch.run.runByKey(
+      e.taskPath,
+      l.key,
+      { prNumber: l.prNumber, prUrl: l.prUrl, headSha: l.headSha },
+      { withoutPersonal: true },
+    );
+    if (refusal) reportError(refusal);
+  } catch (err) {
+    reportError(errorText(err));
+  } finally {
+    feedLaunchBusy.value = false;
+  }
+}
+
 /** The task at `scope` and its group (the first one, for a worktree listed under two repositories). */
 function taskGroupOf(scope: string): { group: TaskGroup; task: Task } | null {
   for (const group of groups.value) {
@@ -2131,6 +2190,8 @@ const stopAgentNotifications = startAgentNotifications({
     return { outcome, sentence: st.lastEnd ? endSentence(st.lastEnd, st) : exitText(outcome) };
   },
   repoOf: (scope) => taskGroupOf(scope)?.group.repoPath ?? null,
+  // A Bot's run names the Bot when it waits on a card and when it ends (B5).
+  runOrigin: (tab) => runs.records.recordForSession(tab.sessionId)?.origin ?? null,
   // The tray (macOS, Windows): what waits and what works, named by its deciding tab's agent.
   trayTasks: () =>
     trayTasks(groups.value, summaries.value, (tabId, path) => {
@@ -2475,7 +2536,9 @@ async function backToClassic() {
         :entries="feed.entries.value"
         :label-of="feedLabelOf"
         :now="activityNow"
+        :launch-busy="feedLaunchBusy"
         @go="goToEntry"
+        @launch="launchFromFeed"
         @mark-all-read="feed.markAllRead()"
         @clear="clearActivity"
         @close="showActivity = false"

@@ -21,6 +21,8 @@ const props = defineProps<{
   labelOf(e: FeedEntry): { task: string; gone: boolean };
   /** The clock "Today" and "Yesterday" are read against. */
   now: number;
+  /** A "Run <Action>…" call is running: its buttons wait for it. */
+  launchBusy?: boolean;
 }>();
 const emit = defineEmits<{
   go: [entry: FeedEntry];
@@ -214,6 +216,7 @@ onBeforeUnmount(() => {
               v-if="e.launch && !label.gone"
               type="button"
               class="btn ws-btn--secondary ws-btn--sm ws-activity__launch"
+              :disabled="launchBusy"
               @click="emit('launch', e)"
             >
               {{ tw("feed.launchByHand", e.actionName || e.launch.key) }}

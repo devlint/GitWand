@@ -11,7 +11,7 @@ import type { BotEntry } from "../botCatalog";
 import type { TaskCi, TaskCiSource } from "../botCiSource";
 import type { BotLaunchResult, CiEvent } from "../botLaunch";
 import { createBotStore, type BotStore } from "../botStore";
-import { BOT_FIRST_TICK_MS, BOT_POLL_MS, createBotEngine, type BotEngineDeps } from "../useBotEngine";
+import { BOT_FIRST_TICK_MS, BOT_POLL_MS, createBotEngine, hostBotEngine, type BotEngineDeps } from "../useBotEngine";
 import type { Task, TaskGroup } from "../useTasks";
 
 const ROOT = "/r";
@@ -531,5 +531,39 @@ describe("useBotEngine", () => {
     const c = engine.tick();
     expect(c).not.toBe(a);
     await c;
+  });
+});
+
+describe("hostBotEngine: one running engine for the app", () => {
+  const fakeEngine = () => {
+    const e = { running: false, tick: vi.fn(async () => {}), kick: vi.fn(), start: vi.fn(() => void (e.running = true)), stop: vi.fn(() => void (e.running = false)) };
+    return e;
+  };
+
+  it("a second host stops the first; releasing the second runs the first again; releasing twice is a no-op", () => {
+    const a = fakeEngine();
+    const b = fakeEngine();
+    const releaseA = hostBotEngine(a);
+    expect(a.running).toBe(true);
+    const releaseB = hostBotEngine(b);
+    expect([a.running, b.running]).toEqual([false, true]);
+    releaseB();
+    expect([a.running, b.running]).toEqual([true, false]);
+    releaseB();
+    expect(a.running).toBe(true);
+    releaseA();
+    expect(a.running).toBe(false);
+  });
+
+  it("releasing the older host leaves the newer one running", () => {
+    const a = fakeEngine();
+    const b = fakeEngine();
+    const releaseA = hostBotEngine(a);
+    const releaseB = hostBotEngine(b);
+    releaseA();
+    expect([a.running, b.running]).toEqual([false, true]);
+    expect(b.start).toHaveBeenCalledTimes(1);
+    releaseB();
+    expect(b.running).toBe(false);
   });
 });

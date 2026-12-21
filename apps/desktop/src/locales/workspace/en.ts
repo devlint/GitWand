@@ -755,6 +755,8 @@ const en = {
   "feed.botSkipChanged": "Bot {0} did not start on {1}: it or its Action changed since you turned it on.",
   "feed.botSkipMissing": "Bot {0} did not start on {1}: this task's branch does not have it.",
   "feed.botSkipCannot": "Bot {0} did not start on {1}: {2}",
+  "feed.botRunBlocked": "Bot {0}'s run needs an answer",
+  "feed.botRunEnded": "Bot {0}'s run: {1}",
   "notify.runYourTurn": "{0} — background run finished its turn",
   "action.builtin.fixCi": "Fix the CI",
   "action.builtin.fixCiDescription": "Gives the agent the failing checks and their log excerpts.",
