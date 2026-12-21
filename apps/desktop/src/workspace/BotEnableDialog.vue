@@ -29,7 +29,8 @@ const emit = defineEmits<{ enable: [level: RunLevel]; cancel: [] }>();
 const { t } = useI18n();
 const cancelButton = ref<HTMLButtonElement | null>(null);
 const id = `ws-bot-enable-${Math.random().toString(36).slice(2)}`;
-const level = ref<RunLevel>(props.current ?? props.suggested ?? "write");
+// No level stated by the Action: read, the safer one for an unattended run.
+const level = ref<RunLevel>(props.current ?? props.suggested ?? "read");
 let shownAt = 0;
 let answered = false;
 

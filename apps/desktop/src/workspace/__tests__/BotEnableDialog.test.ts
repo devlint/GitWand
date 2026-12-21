@@ -76,7 +76,7 @@ describe("BotEnableDialog", () => {
     expect(root().textContent).toContain(en["bot.perDayOne"]);
   });
 
-  it("the default level is the suggestion, with its line; else the current; else write", async () => {
+  it("the default level is the current one; else the suggestion, with its line; else read", async () => {
     await mount({ suggested: "read" });
     expect(radio("read").checked).toBe(true);
     expect(root().textContent).toContain(en["action.suggestsRead"]);
@@ -86,8 +86,13 @@ describe("BotEnableDialog", () => {
     expect(radio("write").checked).toBe(true);
     app!.unmount();
     document.body.innerHTML = "";
-    await mount();
+    await mount({ suggested: "write" });
     expect(radio("write").checked).toBe(true);
+    app!.unmount();
+    document.body.innerHTML = "";
+    // An Action that states no level: the safer one for an unattended run (M3).
+    await mount();
+    expect(radio("read").checked).toBe(true);
     expect(root().textContent).not.toContain(en["action.suggestsRead"]);
     expect(root().textContent).toContain(en["run.levelWrite"]);
     expect(root().textContent).toContain(en["run.levelRead"]);
