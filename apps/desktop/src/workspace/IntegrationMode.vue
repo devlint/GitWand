@@ -488,8 +488,22 @@ async function onGiveToAgent(): Promise<void> {
   residualAgentPending.value = true;
   residualAgentError.value = "";
   try {
+    // Hunk choices in a file with conflicts left live in the session only: the agent would not
+    // see them, and the reload after its run drops them. Asked first; no answer launches nothing.
+    const unsaved = residual.unsaved.value.length;
+    if (unsaved > 0) {
+      const ok = await ask({
+        title: tw("integration.giveUnsavedTitle"),
+        message: unsaved === 1 ? tw("integration.giveUnsavedOne") : tw("integration.giveUnsavedOther", unsaved),
+        confirmLabel: tw("integration.giveUnsavedConfirm"),
+        danger: true,
+      });
+      if (!ok || !merging.value || residualLocked.value) return;
+    }
+    // Read after the question: git's set may have moved while it was open.
+    const conflicted = snapshot.value?.status.conflicted ?? s.status.conflicted;
     // The conflicted set as git reports it: the resolver does not read it again (R5).
-    const refusal = await actionRun.runByKey(props.taskPath, "resolve-conflicts", { conflicted: s.status.conflicted });
+    const refusal = await actionRun.runByKey(props.taskPath, "resolve-conflicts", { conflicted });
     if (refusal && merging.value) residualAgentError.value = refusal;
   } finally {
     residualAgentPending.value = false;

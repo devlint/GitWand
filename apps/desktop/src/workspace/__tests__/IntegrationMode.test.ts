@@ -32,6 +32,7 @@ const fakes = vi.hoisted(() => ({
     busy: { value: boolean };
     error: { value: string | null };
     unreadable: { value: string | null };
+    unsaved: { value: string[] };
   },
   residualHost: null as null | { refresh(): Promise<void>; refreshSnapshot(): Promise<void> },
   editorEmit: null as null | ((event: string, ...args: unknown[]) => void),
@@ -88,6 +89,7 @@ vi.mock("../useResidual", async () => {
         busy: ref(false),
         error: ref(null),
         unreadable: ref(null),
+        unsaved: ref([]),
       };
       return fakes.residual;
     },
@@ -1592,6 +1594,40 @@ describe("IntegrationMode — give the rest to the agent, and the residual lock"
     await settle();
     expect(run.runByKey).toHaveBeenCalledTimes(1);
     expect(run.runByKey).toHaveBeenCalledWith("/task", "resolve-conflicts", { conflicted: ["a.txt"] });
+  });
+
+  it("decisions held in files that still have conflicts: asked first; no is nothing launched, yes launches", async () => {
+    const { run } = provide();
+    confirmAnswer = false;
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt", "b.txt"];
+    give()!.click();
+    await settle();
+    expect(confirmAsked).toEqual([expect.objectContaining({
+      title: tw("integration.giveUnsavedTitle"), message: tw("integration.giveUnsavedOther", 2),
+    })]);
+    expect(run.runByKey).not.toHaveBeenCalled();
+    expect(give()!.disabled).toBe(false);
+    app!.unmount();
+    host.remove();
+    confirmAnswer = true;
+    confirmAsked.length = 0;
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt"];
+    give()!.click();
+    await settle();
+    expect(confirmAsked).toEqual([expect.objectContaining({ message: tw("integration.giveUnsavedOne") })]);
+    expect(run.runByKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("no unsaved decision: no question", async () => {
+    const { run } = provide();
+    confirmAnswer = false;
+    await mountMerging();
+    give()!.click();
+    await settle();
+    expect(confirmAsked).toEqual([]);
+    expect(run.runByKey).toHaveBeenCalledTimes(1);
   });
 
   it("a refusal shows in an alert line; the next click clears it", async () => {

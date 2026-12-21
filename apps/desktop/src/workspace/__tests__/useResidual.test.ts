@@ -141,6 +141,29 @@ describe("createResidual", () => {
     expect(calls).toEqual(["memory:a.ts:theirs", "save:a.ts", `stage:${CWD}:a.ts`, "refresh-snapshot"]);
   });
 
+  it("a hunk decided in a file that still has conflicts is unsaved until the file is done", async () => {
+    const { residual } = setup([file("a.ts", 2), file("b.ts", 1)]);
+    expect(residual.unsaved.value).toEqual([]);
+    await residual.resolveHunk("a.ts", 0, "ours");
+    expect(residual.unsaved.value).toEqual(["a.ts"]);
+    // b.ts decided whole: saved and staged, never unsaved.
+    await residual.resolveHunk("b.ts", 0, "theirs");
+    expect(residual.unsaved.value).toEqual(["a.ts"]);
+    await residual.resolveHunkCustom("a.ts", 0, "x");
+    expect(residual.unsaved.value).toEqual([]);
+  });
+
+  it("unsaved decisions are forgotten with the session (reload, a file git no longer reports)", async () => {
+    const a = setup([file("a.ts", 2), file("b.ts", 2)]);
+    await a.residual.resolveHunk("a.ts", 0, "ours");
+    await a.residual.resolveHunk("b.ts", 0, "ours");
+    expect(a.residual.unsaved.value).toEqual(["a.ts", "b.ts"]);
+    await a.residual.sync(["b.ts"]);
+    expect(a.residual.unsaved.value).toEqual(["b.ts"]);
+    await a.residual.reload();
+    expect(a.residual.unsaved.value).toEqual([]);
+  });
+
   it("an undecided file is neither saved nor staged", async () => {
     const { residual, session, deps, calls } = setup([file("a.ts", 2)]);
     await residual.resolveHunk("a.ts", 0, "ours");

@@ -7,7 +7,7 @@
 // `merge --continue`, Abort asks first then runs `merge --abort`. Never continues or
 // aborts by itself (the v3.11 apply rules).
 
-import { ref, type Ref } from "vue";
+import { computed, ref, type Ref } from "vue";
 import { NO_CONFLICTED_FILES, type ApplyPredicate, type useGitWand } from "../composables/useGitWand";
 import type { ResolutionMemoryEntry } from "../composables/useResolutionMemory";
 import { gitOperationAction, gitStage } from "../utils/backend";
@@ -45,6 +45,19 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   const error = ref<string | null>(null);
   /** Conflicted files git reports that the session cannot list; set and cleared by `sync` only. */
   const unreadable = ref<string | null>(null);
+  /** Files with a decision held in the session only: decided hunks, other conflicts left, nothing written. */
+  const decided = ref<string[]>([]);
+  const forget = (keep: (p: string) => boolean = () => false) => {
+    if (decided.value.some((p) => !keep(p))) decided.value = decided.value.filter(keep);
+  };
+  /**
+   * The files whose decisions exist in memory only (they still have conflicts, so they
+   * were not saved): an agent given the conflicts never sees them, and the reload after
+   * its run drops them.
+   */
+  const unsaved = computed(() =>
+    decided.value.filter((p) => session.files.value.some((f) => f.path === p && f.result.stats.totalConflicts > 0)),
+  );
 
   let running = 0;
   async function track<T>(job: () => Promise<T>): Promise<T> {
@@ -83,13 +96,17 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   async function saveIfDecided(p: string): Promise<void> {
     const file = session.files.value.find((f) => f.path === p);
     if (!file || file.markerless || file.tree || file.loadError) return;
-    if (file.result.stats.totalConflicts > 0) return;
+    if (file.result.stats.totalConflicts > 0) {
+      if (!decided.value.includes(p)) decided.value = [...decided.value, p];
+      return;
+    }
     // saveFile never throws: a failed write only lands in the session's `error`. Staging
     // after it would stage what is on disk, git's markers.
     session.error.value = null;
     await session.saveFile(p);
     if (session.error.value !== null) throw new Error(session.error.value);
     await deps.stage(path(), [p]);
+    forget((q) => q !== p);
     await deps.refreshSnapshot();
   }
 
@@ -126,6 +143,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
       openedFor = null;
       openFailedAt = null;
       unreadable.value = null;
+      forget();
       if (files.value.length > 0) session.reset();
       return;
     }
@@ -138,6 +156,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
       await track(() => reopen(conflicted));
     }
     const want = new Set(conflicted);
+    forget((p) => want.has(p));
     if (files.value.some((f) => !want.has(f.path))) {
       files.value = files.value.filter((f) => want.has(f.path));
     }
@@ -197,6 +216,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   function reload(): Promise<void> {
     return serial(async () => {
       session.reset();
+      forget();
       openedFor = null;
       openFailedAt = null;
       unreadable.value = null;
@@ -249,6 +269,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
           settleOperation(async () => {
             await deps.operation(path(), "abort");
             session.reset();
+            forget();
           }, "integration.abortFailed"),
         ),
       );
@@ -276,6 +297,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     busy: busy as Ref<boolean>,
     error,
     unreadable,
+    unsaved: unsaved as Readonly<Ref<readonly string[]>>,
   };
 }
 
