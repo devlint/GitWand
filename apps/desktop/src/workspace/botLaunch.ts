@@ -15,7 +15,7 @@ import { defaultTabTitle, type TerminalTab } from "../composables/useTerminalSes
 import type { runAgentInfo, RunLevel } from "../utils/backend-runs";
 import { tw } from "../utils/workspaceStrings";
 import { resolveInstruction, type ResolveDeps } from "./actionResolve";
-import { botErrorText, type BotEntry } from "./botCatalog";
+import { botBlockedVariable, botErrorText, type BotEntry } from "./botCatalog";
 import { directForm, formRequest, presetAgent, runRefusalText, type RunStartRequest } from "./runLaunch";
 import { actionPreset, resolveRefusalText } from "./useActionLaunch";
 import type { FailedCheck } from "./usePrStanding";
@@ -50,7 +50,7 @@ function notOnText(bot: BotEntry): string {
     case "off":
       return tw("bot.state.off");
     case "unsupported":
-      return tw("bot.state.unsupported");
+      return bot.blockedVariable ? tw("bot.unsupportedVariable", `{${bot.blockedVariable}}`) : tw("bot.state.unsupported");
     case "error":
       return bot.error ? botErrorText(bot.error, tw) : tw("bot.state.changed");
     case "unknownAction":
@@ -74,6 +74,9 @@ export async function launchBot(
   if (level !== bot.level) return refuse(tw("bot.state.changed"));
   const action = bot.action;
   if (!action) return refuse(tw("bot.state.unknownAction", bot.actionKey ?? ""));
+  // Only the CI output was consented to (decision 8): never text of others the Action would add.
+  const blocked = botBlockedVariable(action.instruction);
+  if (blocked !== null) return refuse(tw("bot.unsupportedVariable", `{${blocked}}`));
   if (action.unknownAgent !== null) return refuse(tw("run.notInstalled", action.unknownAgent.slice(0, 40)));
   if (action.source === "repository" && action.state !== "ready") return refuse(tw("action.refuseNotTrusted"));
 

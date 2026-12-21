@@ -175,6 +175,28 @@ describe("launchBot", () => {
     expect(deps.agentInfo).not.toHaveBeenCalled();
   });
 
+  it("an Action passing PR comments: refused even if read on, nothing resolved or started", async () => {
+    const { deps, resolve, run } = setup();
+    const b = bot({ action: "v", actions: [file("v.md", "fix {failingChecks} and {prComments}")], level: "read" });
+    expect(b.state).toBe("unsupported");
+    // As if the catalog had read it on: launchBot still refuses.
+    const forced: BotEntry = { ...b, state: "on", level: "read", blockedVariable: null, action: { ...b.action!, state: "ready" } };
+    const got = await run(forced);
+    expect(got).toEqual({ ok: false, reason: en["bot.unsupportedVariable"].replace("{0}", "{prComments}") });
+    expect(resolve.comments).not.toHaveBeenCalled();
+    expect(deps.agentInfo).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  it("the built-in address-review-comments: refused, nothing started", async () => {
+    const { deps, run } = setup();
+    const b = bot({ action: "address-review-comments" });
+    expect(b.state).toBe("unsupported");
+    const got = await run({ ...b, state: "on", level: "read" });
+    expect(got).toEqual({ ok: false, reason: en["bot.unsupportedVariable"].replace("{0}", "{prComments}") });
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
   it("start throwing: its message", async () => {
     const { run } = setup({
       start: async () => {

@@ -41,6 +41,8 @@ function runsToday(e: BotEntry): string | null {
   if (e.state !== "on") return null;
   return e.perDay === 1 ? tw("bot.runsTodayOne", e.runsToday) : tw("bot.runsTodayOther", e.runsToday, e.perDay);
 }
+/** Why an `unsupported` Bot cannot run its Action, when the cause is a variable it uses. */
+const blockedText = (e: BotEntry) => tw("bot.unsupportedVariable", `{${e.blockedVariable}}`);
 const canEnable = (e: BotEntry) => e.state === "off" || e.state === "changed";
 /** A Bot with an enable record, whatever it reads now, can be turned off. */
 const canDisable = (e: BotEntry) => props.enabled.includes(e.file);
@@ -67,6 +69,7 @@ const canDisable = (e: BotEntry) => props.enabled.includes(e.file);
             <p v-if="trigger(e)" class="ws-bots__note">{{ trigger(e) }}</p>
             <p v-if="runsToday(e)" class="ws-bots__note">{{ runsToday(e) }}</p>
             <p v-if="e.error" class="ws-bots__error">{{ botErrorText(e.error, tw) }}</p>
+            <p v-if="e.blockedVariable" class="ws-bots__error">{{ blockedText(e) }}</p>
           </div>
           <div v-if="canEnable(e) || e.state === 'on' || canDisable(e)" class="ws-bots__acts">
             <button

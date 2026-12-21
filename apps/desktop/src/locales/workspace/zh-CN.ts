@@ -618,6 +618,7 @@ const dict: Record<WorkspaceKey, string> = {
   "bot.state.changed": "开启后已被修改",
   "bot.state.unsupported": "暂不支持",
   "bot.state.unknownAction": "指定的 Action 在此不存在：{0}",
+  "bot.unsupportedVariable": "它的操作会把 {0} 传给智能体：目前 Bot 只能传递 CI 输出。",
   "bot.fileError.noFrontMatter": "Bot 文件以 --- 行开头，然后是 on: 和 action:。",
   "bot.fileError.missingOn": "缺少 on: 键。",
   "bot.fileError.badOn": "第 {0} 行：on 必须为 ci-failed（暂不支持 review-comment）。",

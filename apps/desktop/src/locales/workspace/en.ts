@@ -627,6 +627,7 @@ const en = {
   "bot.state.changed": "Changed since you turned it on",
   "bot.state.unsupported": "Not supported yet",
   "bot.state.unknownAction": "Names an Action that does not exist here: {0}",
+  "bot.unsupportedVariable": "Its Action passes {0} to the agent: a Bot can only pass the CI output for now.",
   "bot.fileError.noFrontMatter": "A Bot file starts with a --- line, then on: and action:.",
   "bot.fileError.missingOn": "The on: key is missing.",
   "bot.fileError.badOn": "Line {0}: on must be ci-failed (review-comment is not supported yet).",

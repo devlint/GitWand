@@ -8,14 +8,21 @@
  *
  * States, first match wins: `error` (listing or parse error), `unsupported`
  * (a trigger this version cannot act on), `unknownAction` (no Action for the
- * key, enabled or not), `off`, `changed` (enabled, but the Bot file, the Action
- * or the trust is no longer what was enabled), `on`.
+ * key, enabled or not), `unsupported` again (an Action that passes text of
+ * others a Bot may not pass: `blockedVariable`), `off`, `changed` (enabled, but
+ * the Bot file, the Action or the trust is no longer what was enabled), `on`.
+ *
+ * Enabling a Bot consents to its CI output reaching the agent (decision 8), and
+ * nothing else written by others: an Action using {prComments} (anyone can
+ * comment on a public PR) waits for the review-comment slice and its
+ * collaborator filter.
  */
 import type { WorkspaceKey } from "../locales/workspace/en";
 import type { RepoActionFileError, RepoActionListing } from "../utils/backend-actions";
 import type { RunLevel } from "../utils/backend-runs";
 import { actionErrorText, buildCatalog, entryForKey, type CatalogEntry, type CatalogError } from "./actionCatalog";
 import { actionStem, markInvisible, type ActionFileErrorCode } from "./actionFile";
+import { THIRD_PARTY_VARIABLES, usedVariables, type ActionVariable } from "./actionVariables";
 import type { ActionTrust } from "./actionTrust";
 import { PER_DAY_DEFAULT, SUPPORTED_TRIGGERS, parseBotFile, type BotFileError, type BotFileErrorCode, type BotTrigger } from "./botFile";
 import type { BotStore } from "./botStore";
@@ -42,6 +49,17 @@ export interface BotEntry {
   level: RunLevel | null;
   error: BotError | null;
   runsToday: number;
+  /** Why an `unsupported` Bot cannot run its Action: the third-party variable it uses. */
+  blockedVariable: ActionVariable | null;
+}
+
+/** The only text of others a Bot may pass to an agent: the CI output its enable consented to. */
+const BOT_THIRD_PARTY: readonly ActionVariable[] = ["failingChecks"];
+
+/** The first variable of `instruction` whose text a Bot may not pass (today {prComments}); null when none. */
+export function botBlockedVariable(instruction: string): ActionVariable | null {
+  const used = usedVariables(instruction);
+  return THIRD_PARTY_VARIABLES.find((v) => used.has(v) && !BOT_THIRD_PARTY.includes(v)) ?? null;
 }
 
 /** "file:<name>:<hash>" for a repository entry, "builtin:<key>" for a built-in; null otherwise. */
@@ -75,6 +93,7 @@ export function buildBots(i: {
       name: markInvisible(actionStem(f.name), { keepBom: false }), description: null,
       on: null, actionKey: null, perDay: PER_DAY_DEFAULT, action: null, actionId: null,
       state: "error", level: null, error: null, runsToday: i.store.runsToday(i.repoRoot, f.name),
+      blockedVariable: null,
     };
     if (f.error) return { ...base, error: { code: f.error } };
     if (f.text === null || f.hash === null) return { ...base, error: { code: "unreadable" } };
@@ -89,6 +108,8 @@ export function buildBots(i: {
     };
     if (!SUPPORTED_TRIGGERS.includes(b.on)) return { ...entry, state: "unsupported" };
     if (!action) return { ...entry, state: "unknownAction" };
+    const blocked = botBlockedVariable(action.instruction);
+    if (blocked !== null) return { ...entry, state: "unsupported", blockedVariable: blocked };
 
     const enabled = i.store.enabled(i.repoRoot, f.name);
     if (!enabled) return { ...entry, state: "off" };

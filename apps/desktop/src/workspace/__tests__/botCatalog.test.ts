@@ -78,6 +78,24 @@ describe("buildBots", () => {
     expect(bots({ bots: [] })).toEqual([]);
   });
 
+  it("a Bot whose Action passes PR comments (built-in address-review-comments) is unsupported, enabled or not", () => {
+    const b = file("rev.md", "---\non: ci-failed\naction: address-review-comments\n---\n");
+    const [off] = bots({ bots: [b] });
+    expect(off).toMatchObject({ state: "unsupported", blockedVariable: "prComments", level: null });
+    const [was] = bots({ bots: [b], trusted: [[botTrustName("rev.md"), b.hash!]], enabled: { "rev.md": enable(b, "builtin:address-review-comments") } });
+    expect(was).toMatchObject({ state: "unsupported", blockedVariable: "prComments", level: null });
+  });
+
+  it("a repository Action using {prComments} makes its Bot unsupported; {failingChecks} alone does not", () => {
+    const b = file("fix.md", "---\non: ci-failed\naction: mine\n---\n");
+    const comments = file("mine.md", "fix {failingChecks} then {prComments}");
+    const [e] = bots({ bots: [b], actions: [comments], trusted: [["mine.md", comments.hash!]] });
+    expect(e).toMatchObject({ state: "unsupported", blockedVariable: "prComments" });
+    const checks = file("mine.md", "fix {failingChecks}");
+    const [ok] = bots({ bots: [b], actions: [checks], trusted: [["mine.md", checks.hash!]] });
+    expect(ok).toMatchObject({ state: "off", blockedVariable: null });
+  });
+
   it("on: review-comment is unsupported", () => {
     const [e] = bots({ bots: [file("rc.md", "---\non: review-comment\naction: address-review-comments\n---\n")] });
     expect(e.state).toBe("unsupported");

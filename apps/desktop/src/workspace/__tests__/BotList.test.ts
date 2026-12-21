@@ -12,7 +12,7 @@ import zhCN from "../../locales/workspace/zh-CN";
 function bot(file: string, over: Partial<BotEntry> = {}): BotEntry {
   return {
     file, hash: "h", text: "t", name: file.replace(/\.md$/, ""), description: null, on: "ci-failed", actionKey: "fix-ci",
-    perDay: 3, action: null, actionId: "builtin:fix-ci", state: "off", level: null, error: null, runsToday: 0, ...over,
+    perDay: 3, action: null, actionId: "builtin:fix-ci", state: "off", level: null, error: null, runsToday: 0, blockedVariable: null, ...over,
   };
 }
 
@@ -103,6 +103,14 @@ describe("BotList", () => {
     expect(rowOf("rc.md").textContent).toContain(en["bot.state.unsupported"]);
     expect(rowOf("rc.md").textContent).toContain(en["bot.trigger.reviewComment"]);
     expect(buttons(rowOf("rc.md"))).toHaveLength(0);
+  });
+
+  it("a Bot whose Action passes PR comments says why it is not supported, and has no Turn on", async () => {
+    await mount({ entries: [bot("rev.md", { state: "unsupported", blockedVariable: "prComments" })] });
+    const r = rowOf("rev.md");
+    expect(r.textContent).toContain(en["bot.state.unsupported"]);
+    expect(r.textContent).toContain(en["bot.unsupportedVariable"].replace("{0}", "{prComments}"));
+    expect(buttons(r)).toHaveLength(0);
   });
 
   it("an on Bot shows its runs today, Change… and Turn off", async () => {

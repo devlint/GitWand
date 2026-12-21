@@ -618,6 +618,7 @@ const dict: Record<WorkspaceKey, string> = {
   "bot.state.changed": "Ha cambiado desde que lo activaste",
   "bot.state.unsupported": "Aún no compatible",
   "bot.state.unknownAction": "Nombra una Action que no existe aquí: {0}",
+  "bot.unsupportedVariable": "Su Acción pasa {0} al agente: por ahora un Bot solo puede pasar la salida de la CI.",
   "bot.fileError.noFrontMatter": "Un archivo de Bot empieza con una línea ---, luego on: y action:.",
   "bot.fileError.missingOn": "Falta la clave on:.",
   "bot.fileError.badOn": "Línea {0}: on debe ser ci-failed (review-comment aún no es compatible).",
