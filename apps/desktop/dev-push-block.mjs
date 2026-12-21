@@ -15,11 +15,13 @@
  *    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
  *    `git.cmd` for cmd and PowerShell, and `params`, the block's own entries),
  *    prepended to the run's `PATH`. It refuses `push` and `send-pack` after
- *    git's global options, and runs any other command with the real git (an
- *    absolute path) after appending the block's entries to whatever
- *    `GIT_CONFIG_PARAMETERS` the shell has then. QA found that Claude Code
- *    rebuilds `GIT_CONFIG_PARAMETERS` in its tool shells; a directory
- *    prepended to `PATH` survives.
+ *    git's global options, and a `-c` / `--config-env` there that sets an
+ *    alias, a URL rewrite, a remote's `url` or `pushurl`, or an include (any
+ *    case). It runs any other command with the real git (an absolute path)
+ *    after appending the block's entries to whatever `GIT_CONFIG_PARAMETERS`
+ *    the shell has then; a shim that finds itself again more than 8 deep
+ *    stops. QA found that Claude Code rebuilds `GIT_CONFIG_PARAMETERS` in its
+ *    tool shells; a directory prepended to `PATH` survives.
  *
  * - `url.gitwand-push-blocked:///.pushInsteadOf` = `""` rewrites every push
  *   URL of a remote without an explicit `pushurl`, and every URL or path given
@@ -34,15 +36,16 @@
  * die); an inherited trio is folded into `GIT_CONFIG_PARAMETERS`, ahead of the
  * inherited parameters and the block, and removed from the child.
  *
- * Known limits: `gh` or a forge API called directly; an agent that runs git
- * by its absolute path, or edits `PATH`, skips the shim (the env layer may
- * still apply); past the shim, `git send-pack <url>` (reads neither
- * `insteadOf` nor `pushInsteadOf`), a git global option the shim does not
- * know (ends its scan; the entries are still added), or an agent that clears
- * its environment; another, older `git` on the agent's PATH (below 2.46, a
- * remote's own push URL); a user `pushInsteadOf` rule longer than the empty
- * prefix, or a `pushurl` added during the run, in a config file or with `-c`
- * on the command line of a command the shim lets through (an alias of `push`).
+ * Known limits: `gh` or a forge API called directly; an agent that runs git by
+ * its absolute path, or edits `PATH`, skips the shim (then `git send-pack
+ * <url>`, the `-c` rules above or a cleared environment get through); a rule,
+ * alias or include written during the run in a config file, or in the
+ * environment the shell gives git (`GIT_CONFIG_PARAMETERS`,
+ * `GIT_CONFIG_COUNT`, `GIT_CONFIG_GLOBAL`); a git global option the shim does
+ * not know ends its scan (only `send-pack` gets past it); `git.cmd` is only
+ * checked as text by the tests (cmd splits unquoted words at `=`, `,`, `;`);
+ * another, older `git` on the agent's PATH (below 2.46, a remote's own push
+ * URL).
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -265,11 +268,22 @@ export const SHIM_BROKEN_SENTENCE = "GitWand's git wrapper could not read its se
 const SHIM_PARENT_PREFIX = "gitwand-push-block-";
 
 /** Bumped when the shim text changes, so a new text gets a new directory. */
-const SHIM_FORMAT = "gitwand-push-shim-1";
+const SHIM_FORMAT = "gitwand-push-shim-2";
 
-/** Global options that take the next argument, `=` forms, flags; anything else ends the scan. */
-const SHIM_OPTS_WITH_ARG = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"];
-const SHIM_OPTS_EQ = ["--git-dir=", "--work-tree=", "--namespace=", "--config-env=", "--exec-path="];
+/** What the shim prints when the real git it runs finds the shim again. */
+export const SHIM_LOOP_SENTENCE = "GitWand's git wrapper found itself instead of git, so this run cannot use git.";
+
+/** How many shims deep a git call may go before the shim stops. */
+const SHIM_MAX_DEPTH = 8;
+
+/**
+ * Global options git reads before its subcommand: those whose argument is a
+ * config key; those that take the next argument; the `=` forms; those that
+ * take none. Anything else ends the scan.
+ */
+const SHIM_OPTS_KEY = ["-c", "--config-env"];
+const SHIM_OPTS_WITH_ARG = ["-C", "--git-dir", "--work-tree", "--namespace", "--attr-source", "--shallow-file"];
+const SHIM_OPTS_EQ = ["--git-dir=", "--work-tree=", "--namespace=", "--exec-path=", "--attr-source="];
 const SHIM_FLAGS = [
   "--exec-path",
   "-p",
@@ -283,7 +297,21 @@ const SHIM_FLAGS = [
   "--noglob-pathspecs",
   "--icase-pathspecs",
   "--no-optional-locks",
+  "--no-lazy-fetch",
+  "--no-advice",
 ];
+
+/**
+ * Config keys the shim refuses on its command line (`-c`, `--config-env`), in
+ * any case: an alias, a URL rewrite, a remote's URL, an include. `*` is any text.
+ */
+const SHIM_REFUSED_KEYS = ["alias.*", "url.*.insteadof", "url.*.pushinsteadof", "remote.*.url", "remote.*.pushurl", "include.path", "includeif.*.path"];
+
+/** `alias.*` -> `[aA][lL][iI][aA][sS].*`: an `sh` pattern in any case. */
+const shAnyCase = (pattern) => pattern.replace(/[A-Za-z]/g, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
+
+/** A path in `git.cmd`: cmd reads `%` as a variable, so it is written `%%`. */
+const cmdPath = (s) => s.replace(/%/g, "%%");
 
 const isWindows = process.platform === "win32";
 
@@ -306,21 +334,43 @@ const shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
  * `{ git, gitCmd, params }`.
  */
 export function shimFiles(realGit, dir, params) {
+  const keyOpts = SHIM_OPTS_KEY.join(" | ");
   const withArg = SHIM_OPTS_WITH_ARG.join(" | ");
   const flags = [...SHIM_OPTS_EQ.map((o) => `${o}*`), ...SHIM_FLAGS].join(" | ");
+  const keys = SHIM_REFUSED_KEYS.map(shAnyCase).join(" | ");
   const git = [
     "#!/bin/sh",
-    "# Written by GitWand: the push block of a background run. A push is refused;",
-    "# any other git command runs the real git with the block's settings added.",
+    "# Written by GitWand: the push block of a background run. A push is refused,",
+    "# and so is a -c or --config-env that sets an alias, a URL rewrite, a remote's",
+    "# URL or an include; any other git command runs the real git with the block's",
+    "# settings added.",
+    "gw_refuse() {",
+    `\tprintf '%s\\n' ${shQuote(SHIM_REFUSAL_SENTENCE)} >&2`,
+    "\texit 1",
+    "}",
+    "gw_key() {",
+    "\tcase ${1%%=*} in",
+    `\t${keys}) gw_refuse ;;`,
+    "\tesac",
+    "}",
     "skip=",
     "sub=",
     'for arg in "$@"; do',
-    '\tif [ -n "$skip" ]; then',
+    "\tcase $skip in",
+    "\tkey)",
+    "\t\tskip=",
+    '\t\tgw_key "$arg"',
+    "\t\tcontinue",
+    "\t\t;;",
+    "\targ)",
     "\t\tskip=",
     "\t\tcontinue",
-    "\tfi",
+    "\t\t;;",
+    "\tesac",
     "\tcase $arg in",
-    `\t${withArg}) skip=1 ;;`,
+    `\t${keyOpts}) skip=key ;;`,
+    '\t--config-env=*) gw_key "${arg#--config-env=}" ;;',
+    `\t${withArg}) skip=arg ;;`,
     `\t${flags}) ;;`,
     "\t*)",
     "\t\tsub=$arg",
@@ -329,11 +379,19 @@ export function shimFiles(realGit, dir, params) {
     "\tesac",
     "done",
     "case $sub in",
-    "push | send-pack)",
-    `\tprintf '%s\\n' ${shQuote(SHIM_REFUSAL_SENTENCE)} >&2`,
-    "\texit 1",
-    "\t;;",
+    "push | send-pack) gw_refuse ;;",
     "esac",
+    "gw_depth=${GITWAND_PUSH_SHIM_DEPTH:-0}",
+    "case $gw_depth in",
+    "'' | *[!0-9]*) gw_depth=0 ;;",
+    `???*) gw_depth=${SHIM_MAX_DEPTH} ;;`,
+    "esac",
+    `if [ "$gw_depth" -ge ${SHIM_MAX_DEPTH} ]; then`,
+    `\tprintf '%s\\n' ${shQuote(SHIM_LOOP_SENTENCE)} >&2`,
+    "\texit 1",
+    "fi",
+    "GITWAND_PUSH_SHIM_DEPTH=$((gw_depth + 1))",
+    "export GITWAND_PUSH_SHIM_DEPTH",
     `IFS= read -r gw_params < ${shQuote(`${dir}/params`)} || {`,
     `\tprintf '%s\\n' ${shQuote(SHIM_BROKEN_SENTENCE)} >&2`,
     "\texit 1",
@@ -345,17 +403,21 @@ export function shimFiles(realGit, dir, params) {
   ].join("\n");
   const c = [
     "@echo off",
-    "rem Written by GitWand: the push block of a background run. A push is refused;",
-    "rem any other git command runs the real git with the block's settings added.",
-    "rem cmd splits an unquoted a=b in two: after -c, --config-env or --exec-path",
-    "rem the next word may be a value, so the word after it is checked too.",
+    "rem Written by GitWand: the push block of a background run. A push is refused,",
+    "rem and so is a -c or --config-env that sets an alias, a URL rewrite, a remote's",
+    "rem URL or an include; any other git command runs the real git with the block's",
+    "rem settings added. cmd splits an unquoted word at spaces, =, commas and",
+    "rem semicolons: after an option that takes a value, every bare word up to the",
+    "rem next option is checked for push and send-pack too.",
     "setlocal EnableExtensions DisableDelayedExpansion",
     'set "gw_maybe="',
     ":scan",
     'set "gw_a=%~1"',
     "if not defined gw_a goto run",
   ];
-  for (const o of SHIM_OPTS_WITH_ARG) c.push(`if "%gw_a%"=="${o}" goto ${o === "-c" || o === "--config-env" ? "skipmaybe" : "skiparg"}`);
+  for (const o of SHIM_OPTS_KEY) c.push(`if "%gw_a%"=="${o}" goto key`);
+  c.push('if "%gw_a:~0,13%"=="--config-env=" goto keyeq');
+  for (const o of SHIM_OPTS_WITH_ARG) c.push(`if "%gw_a%"=="${o}" goto skiparg`);
   for (const o of SHIM_OPTS_EQ) c.push(`if "%gw_a:~0,${o.length}%"=="${o}" goto flag`);
   for (const f of SHIM_FLAGS) c.push(`if "%gw_a%"=="${f}" goto ${f === "--exec-path" ? "flagmaybe" : "flag"}`);
   c.push(
@@ -363,33 +425,61 @@ export function shimFiles(realGit, dir, params) {
     'if /i "%gw_a%"=="push" goto refuse',
     'if /i "%gw_a%"=="send-pack" goto refuse',
     "if not defined gw_maybe goto run",
-    'set "gw_maybe="',
     "shift",
     "goto scan",
-    ":skipmaybe",
+    ":key",
+    "shift",
+    'set "gw_k=%~1"',
+    "goto checkkey",
+    ":keyeq",
+    'set "gw_k=%gw_a:~13%"',
+    ":checkkey",
+    "if not defined gw_k goto keyok",
+    'for /f "delims==" %%k in ("%gw_k%") do set "gw_k=%%k"',
+    "setlocal EnableDelayedExpansion",
+  );
+  for (const k of SHIM_REFUSED_KEYS) {
+    const star = k.indexOf("*");
+    if (star < 0) c.push(`if /i "!gw_k!"=="${k}" goto refusekey`);
+    else {
+      const pre = k.slice(0, star);
+      const post = k.slice(star + 1);
+      c.push(
+        post
+          ? `if /i "!gw_k:~0,${pre.length}!"=="${pre}" if /i "!gw_k:~-${post.length}!"=="${post}" goto refusekey`
+          : `if /i "!gw_k:~0,${pre.length}!"=="${pre}" goto refusekey`,
+      );
+    }
+  }
+  c.push(
+    "endlocal",
+    ":keyok",
     'set "gw_maybe=1"',
     "shift",
-    "shift",
     "goto scan",
+    ":refusekey",
+    "endlocal",
+    "goto refuse",
     ":skiparg",
-    'set "gw_maybe="',
+    'set "gw_maybe=1"',
     "shift",
     "shift",
     "goto scan",
     ":flagmaybe",
     'set "gw_maybe=1"',
-    "shift",
-    "goto scan",
     ":flag",
-    'set "gw_maybe="',
     "shift",
     "goto scan",
     ":refuse",
     `echo ${SHIM_REFUSAL_SENTENCE} 1>&2`,
     "exit /b 1",
     ":run",
+    'set "gw_d=0"',
+    'set /a "gw_d=GITWAND_PUSH_SHIM_DEPTH" 2>nul',
+    `if %gw_d% GEQ ${SHIM_MAX_DEPTH} goto loop`,
+    'set /a "GITWAND_PUSH_SHIM_DEPTH=gw_d+1"',
     'set "gw_p="',
-    `for /f "usebackq delims=" %%p in ("${dir}\\params") do set "gw_p=%%p"`,
+    `for /f "usebackq delims=" %%p in ("${cmdPath(dir)}\\params") do set "gw_p=%%p"`,
     "if defined gw_p goto params",
     `echo ${SHIM_BROKEN_SENTENCE} 1>&2`,
     "exit /b 1",
@@ -400,8 +490,11 @@ export function shimFiles(realGit, dir, params) {
     ":append",
     'set "GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%"',
     ":exec",
-    `"${realGit}" %*`,
+    `"${cmdPath(realGit)}" %*`,
     "exit /b %ERRORLEVEL%",
+    ":loop",
+    `echo ${SHIM_LOOP_SENTENCE} 1>&2`,
+    "exit /b 1",
   );
   return { git, gitCmd: `${c.join("\r\n")}\r\n`, params };
 }
@@ -477,6 +570,8 @@ function writeAtomic(path, content, mode) {
  * same content is the same directory; no other directory is touched.
  */
 export function writeShim(temp, realGit, params) {
+  // `git.cmd` quotes both paths with `"`: one inside cannot be written.
+  if (realGit.includes('"') || String(temp).includes('"')) throw unwritable();
   const parent = join(temp, shimParentName());
   privateDir(parent);
   const dir = join(parent, shimDirName(realGit, params));
