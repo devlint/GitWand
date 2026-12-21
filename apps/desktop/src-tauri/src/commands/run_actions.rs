@@ -14,8 +14,26 @@ pub(crate) const ACTIONS_DIR: &str = ".gitwand/actions";
 pub(crate) const MAX_ACTION_FILES: usize = 50;
 pub(crate) const MAX_ACTION_BYTES: u64 = 32 * 1024;
 
-const FOLDER_LINK: &str = "The .gitwand/actions folder is a link: GitWand does not follow it.";
-const NOT_A_FOLDER: &str = "The .gitwand/actions path is not a folder.";
+pub(crate) const BOTS_DIR: &str = ".gitwand/bots";
+
+/// A listed `.gitwand/<x>` folder: its relative path and the two sentences for
+/// a link or a non-folder at that path.
+struct GitwandDir {
+    rel: &'static str,
+    link: &'static str,
+    not_folder: &'static str,
+}
+
+const ACTIONS: GitwandDir = GitwandDir {
+    rel: ACTIONS_DIR,
+    link: "The .gitwand/actions folder is a link: GitWand does not follow it.",
+    not_folder: "The .gitwand/actions path is not a folder.",
+};
+const BOTS: GitwandDir = GitwandDir {
+    rel: BOTS_DIR,
+    link: "The .gitwand/bots folder is a link: GitWand does not follow it.",
+    not_folder: "The .gitwand/bots path is not a folder.",
+};
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -64,10 +82,20 @@ fn read_action(cwd: &Path, name: &str, meta: &std::fs::Metadata) -> RepoActionFi
     read_action_with(cwd, name, meta, || {})
 }
 
-/// `between` runs after the caller's lstat (`meta`) and before the open: a test
-/// seam for a swap in that window.
 fn read_action_with(
     cwd: &Path,
+    name: &str,
+    meta: &std::fs::Metadata,
+    between: impl FnOnce(),
+) -> RepoActionFile {
+    read_file_in(cwd, ACTIONS_DIR, name, meta, between)
+}
+
+/// `between` runs after the caller's lstat (`meta`) and before the open: a test
+/// seam for a swap in that window.
+fn read_file_in(
+    cwd: &Path,
+    rel: &str,
     name: &str,
     meta: &std::fs::Metadata,
     between: impl FnOnce(),
@@ -75,11 +103,11 @@ fn read_action_with(
     let len = meta.len();
     let cwd_str = cwd.to_string_lossy();
     // Validation only (containment); the open below uses the path as written.
-    if safe_repo_path(&cwd_str, &format!("{ACTIONS_DIR}/{name}")).is_err() {
+    if safe_repo_path(&cwd_str, &format!("{rel}/{name}")).is_err() {
         return failed(name, len, "unreadable");
     }
     between();
-    let path = cwd.join(ACTIONS_DIR).join(name);
+    let path = cwd.join(rel).join(name);
     // The entry was checked with lstat a moment ago. The open must not follow
     // a link swapped in since (O_NOFOLLOW, on the un-canonicalised path), nor
     // block on a FIFO (O_NONBLOCK); then the handle must be the very file that
@@ -138,15 +166,15 @@ fn read_action_with(
 
 /// A link is checked on the path as written (`safe_repo_path` resolves links,
 /// so it would never see one). `Ok(false)`: the path does not exist.
-fn folder_state(path: &Path, label: &str) -> Result<bool, String> {
-    let is_actions = label == ACTIONS_DIR;
+fn folder_state(path: &Path, label: &str, dir: &GitwandDir) -> Result<bool, String> {
+    let is_leaf = label == dir.rel;
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("Cannot read the {label} folder: {e}")),
         // H1: a link at .gitwand or at actions gives the folder-link sentence.
-        Ok(m) if m.file_type().is_symlink() => Err(FOLDER_LINK.to_string()),
-        Ok(m) if !m.is_dir() => Err(if is_actions {
-            NOT_A_FOLDER.to_string()
+        Ok(m) if m.file_type().is_symlink() => Err(dir.link.to_string()),
+        Ok(m) if !m.is_dir() => Err(if is_leaf {
+            dir.not_folder.to_string()
         } else {
             format!("The {label} path is not a folder.")
         }),
@@ -155,6 +183,15 @@ fn folder_state(path: &Path, label: &str) -> Result<bool, String> {
 }
 
 pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
+    list_gitwand_dir_at(cwd, &ACTIONS)
+}
+
+pub(crate) fn list_bots_at(cwd: &Path) -> Result<RepoActionListing, String> {
+    list_gitwand_dir_at(cwd, &BOTS)
+}
+
+fn list_gitwand_dir_at(cwd: &Path, d: &GitwandDir) -> Result<RepoActionListing, String> {
+    let rel = d.rel;
     let cwd_str = cwd.to_string_lossy().into_owned();
     let repo_root = super::worktree_trust::main_worktree_root(&cwd_str)?
         .to_string_lossy()
@@ -164,13 +201,13 @@ pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
         files: Vec::new(),
         truncated: false,
     };
-    if !folder_state(&cwd.join(".gitwand"), ".gitwand")?
-        || !folder_state(&cwd.join(ACTIONS_DIR), ACTIONS_DIR)?
+    if !folder_state(&cwd.join(".gitwand"), ".gitwand", d)?
+        || !folder_state(&cwd.join(rel), rel, d)?
     {
         return Ok(empty(repo_root));
     }
-    let dir = safe_repo_path(&cwd_str, ACTIONS_DIR)?;
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("Cannot read {ACTIONS_DIR}: {e}"))?;
+    let dir = safe_repo_path(&cwd_str, rel)?;
+    let entries = std::fs::read_dir(&dir).map_err(|e| format!("Cannot read {rel}: {e}"))?;
     let mut names: Vec<String> = entries
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -180,7 +217,7 @@ pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
     let mut files = Vec::new();
     let mut truncated = false;
     for name in names {
-        let Ok(meta) = std::fs::symlink_metadata(cwd.join(ACTIONS_DIR).join(&name)) else {
+        let Ok(meta) = std::fs::symlink_metadata(cwd.join(rel).join(&name)) else {
             continue;
         };
         if !meta.file_type().is_symlink() && !meta.is_file() {
@@ -197,7 +234,7 @@ pub(crate) fn list_actions_at(cwd: &Path) -> Result<RepoActionListing, String> {
         } else if meta.len() > MAX_ACTION_BYTES {
             failed(&name, meta.len(), "tooLarge")
         } else {
-            read_action(cwd, &name, &meta)
+            read_file_in(cwd, rel, &name, &meta, || {})
         };
         files.push(file);
     }
@@ -217,6 +254,17 @@ pub(crate) async fn run_actions_list(task_path: String) -> Result<RepoActionList
     })
     .await
     .map_err(|e| format!("run_actions_list failed: {e}"))?
+}
+
+/// The `.gitwand/bots/*.md` files of a task's worktree.
+#[tauri::command]
+pub(crate) async fn run_bots_list(task_path: String) -> Result<RepoActionListing, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cwd = super::agent_runs::run_cwd(&task_path)?;
+        list_bots_at(&cwd)
+    })
+    .await
+    .map_err(|e| format!("run_bots_list failed: {e}"))?
 }
 
 #[cfg(test)]
@@ -379,11 +427,11 @@ mod tests {
         fs::write(r.task.join("docs/x.md"), "x").unwrap();
         fs::create_dir_all(r.task.join(".gitwand")).unwrap();
         symlink("../docs", r.task.join(ACTIONS_DIR)).unwrap();
-        assert_eq!(list_actions_at(&r.task).unwrap_err(), FOLDER_LINK);
+        assert_eq!(list_actions_at(&r.task).unwrap_err(), ACTIONS.link);
         // A link outside the worktree.
         fs::remove_file(r.task.join(ACTIONS_DIR)).unwrap();
         symlink("/etc", r.task.join(ACTIONS_DIR)).unwrap();
-        assert_eq!(list_actions_at(&r.task).unwrap_err(), FOLDER_LINK);
+        assert_eq!(list_actions_at(&r.task).unwrap_err(), ACTIONS.link);
     }
 
     #[cfg(unix)]
@@ -393,7 +441,7 @@ mod tests {
         let r = repo("act-symgw");
         fs::create_dir_all(r.task.join("elsewhere/actions")).unwrap();
         symlink("elsewhere", r.task.join(".gitwand")).unwrap();
-        assert_eq!(list_actions_at(&r.task).unwrap_err(), FOLDER_LINK);
+        assert_eq!(list_actions_at(&r.task).unwrap_err(), ACTIONS.link);
     }
 
     #[test]
@@ -401,7 +449,7 @@ mod tests {
         let r = repo("act-file");
         fs::create_dir_all(r.task.join(".gitwand")).unwrap();
         fs::write(r.task.join(ACTIONS_DIR), "x").unwrap();
-        assert_eq!(list_actions_at(&r.task).unwrap_err(), NOT_A_FOLDER);
+        assert_eq!(list_actions_at(&r.task).unwrap_err(), ACTIONS.not_folder);
     }
 
     #[test]
@@ -561,5 +609,111 @@ mod tests {
         ] {
             assert!(!valid_action_file_name(bad), "{bad}");
         }
+    }
+
+    fn bots(r: &Repo) -> std::path::PathBuf {
+        let d = r.task.join(BOTS_DIR);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn bots_lists_md_files_sorted_with_text_and_hash() {
+        let r = repo("bot-sorted");
+        let d = bots(&r);
+        fs::write(d.join("b.md"), "bee").unwrap();
+        fs::write(d.join("a.md"), "hi\n").unwrap();
+        let l = list_bots_at(&r.task).unwrap();
+        let names: Vec<_> = l.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["a.md", "b.md"]);
+        assert_eq!(l.files[0].text.as_deref(), Some("hi\n"));
+        assert_eq!(
+            l.files[0].hash.as_deref(),
+            Some("98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4")
+        );
+        assert!(!l.truncated);
+    }
+
+    #[test]
+    fn bots_missing_folder_is_an_empty_list() {
+        let r = repo("bot-missing");
+        assert!(list_bots_at(&r.task).unwrap().files.is_empty());
+        fs::create_dir_all(r.task.join(".gitwand")).unwrap();
+        assert!(list_bots_at(&r.task).unwrap().files.is_empty());
+    }
+
+    #[test]
+    fn bots_main_checkout_is_refused_with_the_run_sentence() {
+        let r = repo("bot-main");
+        let a =
+            tauri::async_runtime::block_on(run_actions_list(r.main.to_string_lossy().into_owned()))
+                .unwrap_err();
+        let b =
+            tauri::async_runtime::block_on(run_bots_list(r.main.to_string_lossy().into_owned()))
+                .unwrap_err();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn bots_file_over_32_kib_is_too_large() {
+        let r = repo("bot-big");
+        let d = bots(&r);
+        fs::write(d.join("ok.md"), vec![b'a'; 32768]).unwrap();
+        fs::write(d.join("big.md"), vec![b'a'; 32769]).unwrap();
+        let l = list_bots_at(&r.task).unwrap();
+        let big = l.files.iter().find(|f| f.name == "big.md").unwrap();
+        let ok = l.files.iter().find(|f| f.name == "ok.md").unwrap();
+        assert_eq!(big.error, Some("tooLarge"));
+        assert!(big.text.is_none());
+        assert!(ok.error.is_none() && ok.text.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bots_symlinked_folder_is_an_error() {
+        use std::os::unix::fs::symlink;
+        let r = repo("bot-link");
+        fs::create_dir_all(r.task.join(".gitwand")).unwrap();
+        fs::create_dir_all(r.task.join("docs")).unwrap();
+        symlink("../docs", r.task.join(BOTS_DIR)).unwrap();
+        assert_eq!(
+            list_bots_at(&r.task).unwrap_err(),
+            "The .gitwand/bots folder is a link: GitWand does not follow it."
+        );
+    }
+
+    #[test]
+    fn bots_path_that_is_a_file_is_an_error() {
+        let r = repo("bot-file");
+        fs::create_dir_all(r.task.join(".gitwand")).unwrap();
+        fs::write(r.task.join(BOTS_DIR), "x").unwrap();
+        assert_eq!(
+            list_bots_at(&r.task).unwrap_err(),
+            "The .gitwand/bots path is not a folder."
+        );
+    }
+
+    #[test]
+    fn bots_more_than_50_files_are_truncated() {
+        let r = repo("bot-many");
+        let d = bots(&r);
+        for i in 0..51 {
+            fs::write(d.join(format!("f{i:02}.md")), "x").unwrap();
+        }
+        let l = list_bots_at(&r.task).unwrap();
+        assert_eq!(l.files.len(), 50);
+        assert!(l.truncated);
+    }
+
+    #[test]
+    fn bots_and_actions_are_read_apart() {
+        let r = repo("bot-apart");
+        fs::write(actions(&r).join("act.md"), "a").unwrap();
+        assert!(list_bots_at(&r.task).unwrap().files.is_empty());
+        fs::write(bots(&r).join("bot.md"), "b").unwrap();
+        let b = list_bots_at(&r.task).unwrap();
+        assert_eq!(b.files.len(), 1);
+        assert_eq!(b.files[0].name, "bot.md");
+        assert_eq!(list(&r).files[0].name, "act.md");
     }
 }
