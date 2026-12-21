@@ -5,7 +5,8 @@
  * write Action asks before it starts; the keymap is held while the picker is open.
  * Harness: `workspaceShellHarness.ts`, as `WorkspaceRuns.test.ts` mounts the shell.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createHash } from "node:crypto";
 
 vi.mock("../../utils/backend-runs", async () => (await import("./workspaceActionsMocks")).runsBackendMock());
 vi.mock("../../utils/backend-actions", async (importOriginal) =>
@@ -53,12 +54,18 @@ import { actionsFake as fake, resetActionsFake } from "./workspaceActionsMocks";
 import { sharedActionTrust } from "../actionTrust";
 import { CONFIRM_GUARD_MS } from "../runLaunch";
 import { tw } from "../../utils/workspaceStrings";
+import { resetSharedBotStore, sharedBotStore } from "../botStore";
+import { runBotsList } from "../../utils/backend-actions";
 
 useShellHarness();
 beforeEach(() => {
   resetActionsFake();
   __resetRunsForTests();
+  resetSharedBotStore();
   sessionStorage.clear();
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 const modal = () => document.querySelector<HTMLElement>(".base-modal");
@@ -304,5 +311,49 @@ describe("WorkspaceShell: Actions", () => {
     await settle();
     expect(palette()).toBeNull();
     expect(picker()).not.toBeNull();
+  });
+  it("opening the picker lists the Bots; Turn on in the dialog stores the Bot and kicks the engine", async () => {
+    const text = "---\nname: CI fixer\non: ci-failed\naction: fix-ci\n---\n";
+    const hash = createHash("sha256").update(text, "utf8").digest("hex");
+    fake.bots = [{ name: "fix-ci-bot.md", size: text.length, hash, text, error: null }];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    await mountShell();
+    await openFromLauncher();
+    const row = () => document.querySelector<HTMLElement>('[data-bot="fix-ci-bot.md"]');
+    await vi.waitFor(() => expect(row()).not.toBeNull(), { timeout: 5000 });
+    expect(row()!.textContent).toContain(tw("bot.state.off"));
+    row()!.querySelector<HTMLButtonElement>("[data-bot-enable]")!.click();
+    const dialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("bot.enableTitle")));
+    await vi.waitFor(() => expect(dialog()).toBeDefined(), { timeout: 5000 });
+    // Escape reaches the picker too: it stays open under the dialog.
+    expect(picker()).not.toBeNull();
+    await wait(CONFIRM_GUARD_MS + 30);
+    const turnOn = [...dialog()!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent!.trim() === tw("bot.enableButton"))!;
+    turnOn.click();
+    await vi.waitFor(() => expect(sharedBotStore().enabled("/main-root", "fix-ci-bot.md")).not.toBeNull(), { timeout: 5000 });
+    expect(sharedBotStore().enabled("/main-root", "fix-ci-bot.md")).toMatchObject({ level: "write", botHash: hash, actionId: "builtin:fix-ci", name: "CI fixer" });
+    await vi.waitFor(() => expect(dialog()).toBeUndefined(), { timeout: 5000 });
+    expect(row()!.textContent).toContain(tw("bot.state.onWrite"));
+    // The engine's kick: a pass 5 s later lists the task's Bots.
+    const before = vi.mocked(runBotsList).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    await vi.waitFor(() => expect(vi.mocked(runBotsList).mock.calls.length).toBeGreaterThan(before), { timeout: 5000 });
+  });
+
+  it("Escape on the Bot dialog closes it and leaves the picker open", async () => {
+    const text = "---\non: ci-failed\naction: fix-ci\n---\n";
+    fake.bots = [{ name: "b.md", size: text.length, hash: createHash("sha256").update(text, "utf8").digest("hex"), text, error: null }];
+    await mountShell();
+    await openFromLauncher();
+    await vi.waitFor(() => expect(document.querySelector("[data-bot-enable]")).not.toBeNull(), { timeout: 5000 });
+    document.querySelector<HTMLButtonElement>("[data-bot-enable]")!.click();
+    const dialog = () => [...document.querySelectorAll<HTMLElement>(".base-modal")].find((m) => m.textContent!.includes(tw("bot.enableTitle")));
+    await vi.waitFor(() => expect(dialog()).toBeDefined(), { timeout: 5000 });
+    escape();
+    await settle();
+    expect(dialog()).toBeUndefined();
+    expect(picker()).not.toBeNull();
+    expect(sharedBotStore().enabled("/main-root", "b.md")).toBeNull();
   });
 });

@@ -118,6 +118,7 @@ import { defaultTaskCiSource } from "./botCiSource";
 import { isOpenRun, isPersonSession } from "./botDecide";
 import { launchBot } from "./botLaunch";
 import { createBotEngine, hostBotEngine } from "./useBotEngine";
+import { createBotControls } from "./useBotControls";
 import { runAgentInfo } from "../utils/backend-runs";
 import { waitFor } from "../utils/waitFor";
 import { adjacentTask, createCloseTab, createReloadWindow, dialogOpen, foreignTextFieldFocused, useWorkspaceKeymap } from "./useWorkspaceKeymap";
@@ -186,6 +187,10 @@ const ActionTrustDialog = defineAsyncComponent({
     const ask = trustAsk.value;
     if (ask) void actionLaunch.answerTrust(false, ask.id);
   }),
+});
+const BotEnableDialog = defineAsyncComponent({
+  loader: () => import("./BotEnableDialog.vue"),
+  onError: releaseOnError(() => void botControls.answerEnable(null)),
 });
 const ActionEditDialog = defineAsyncComponent({
   loader: () => import("./ActionEditDialog.vue"),
@@ -320,7 +325,8 @@ function shellDialogOpen(): boolean {
     // The Actions picker, its trust question and its editor (set before their lazy chunks render).
     actionPicker.value !== null ||
     trustAsk.value !== null ||
-    actionEditor.value !== null
+    actionEditor.value !== null ||
+    botControls.enableAsk.value !== null
   );
 }
 /**
@@ -804,6 +810,25 @@ const actionLaunch = createActionLaunch({
 });
 provide(ACTION_RUN_KEY, actionLaunch.run);
 const { picker: actionPicker, trustAsk, editor: actionEditor } = actionLaunch;
+// The picker's Bots section and the dialog that turns a Bot on (D3, D4). Turning one on kicks the
+// engine: its first pass comes BOT_FIRST_TICK_MS later, not at the next 60 s poll.
+const botControls = createBotControls({
+  list: runBotsList,
+  listActions: runActionsList,
+  trust: sharedActionTrust(),
+  store: sharedBotStore(),
+  builtinText: (k) => tw(k),
+  onEnabled: () => botEngine.kick(),
+});
+const botEnableAsk = botControls.enableAsk;
+// The picker's task: its Bots are read when it opens (or opens on another task), dropped when it closes.
+watch(
+  () => actionPicker.value?.task ?? null,
+  (task) => {
+    if (task) void botControls.load(task);
+    else botControls.close();
+  },
+);
 function openActionPicker(task: Task | null | undefined) {
   // The main task never runs an Action (its buttons are hidden too).
   if (!task || actionLaunch.run.disabledReason(task.path) !== null) return;
@@ -817,7 +842,7 @@ function closeActionEditor() {
  * (trust, editor, delete confirmation), its own Escape must not also close the picker.
  */
 function cancelPicker() {
-  if (trustAsk.value !== null || actionEditor.value !== null || pendingConfirm.value !== null) return;
+  if (trustAsk.value !== null || actionEditor.value !== null || pendingConfirm.value !== null || botEnableAsk.value !== null) return;
   actionLaunch.close();
 }
 function runActionFromRow(task: Task) {
@@ -2701,6 +2726,23 @@ async function backToClassic() {
       @delete="actionLaunch.deleteAction"
       @blank="actionLaunch.blank"
       @cancel="cancelPicker"
+      :bots="botControls.state.value"
+      @enable-bot="(file) => void botControls.askEnable(file)"
+      @disable-bot="botControls.disable"
+    />
+    <BotEnableDialog
+      v-if="botEnableAsk"
+      :key="botEnableAsk.entry.file"
+      :entry="botEnableAsk.entry"
+      :bot-text="botEnableAsk.botText"
+      :action-text="botEnableAsk.actionText"
+      :action-label="botEnableAsk.actionLabel"
+      :suggested="botEnableAsk.suggested"
+      :current="botEnableAsk.current"
+      :busy="botEnableAsk.busy"
+      :error="botEnableAsk.error"
+      @enable="(level) => void botControls.answerEnable(level)"
+      @cancel="() => void botControls.answerEnable(null)"
     />
     <ActionTrustDialog
       v-if="trustAsk"

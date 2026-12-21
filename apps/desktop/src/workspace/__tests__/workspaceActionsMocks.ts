@@ -11,11 +11,14 @@ import { vi } from "vitest";
 export const actionsFake = {
   started: [] as Array<Record<string, unknown>>,
   listing: { repoRoot: "/main-root", files: [] as unknown[], truncated: false },
+  /** What `run_bots_list` lists (same root as the Actions listing). */
+  bots: [] as unknown[],
 };
 
 export function resetActionsFake(): void {
   actionsFake.started = [];
   actionsFake.listing = { repoRoot: "/main-root", files: [], truncated: false };
+  actionsFake.bots = [];
 }
 
 /** `utils/backend-runs`: an installed Claude-like agent; `runStart` records its options. */
@@ -31,9 +34,13 @@ export function runsBackendMock() {
   };
 }
 
-/** `utils/backend-actions`: the repository listing is `actionsFake.listing`. */
+/** `utils/backend-actions`: the repository listing is `actionsFake.listing`, its Bots `actionsFake.bots`. */
 export function actionsBackendMock<T extends object>(real: T): T {
-  return { ...real, runActionsList: vi.fn(async () => actionsFake.listing) };
+  return {
+    ...real,
+    runActionsList: vi.fn(async () => actionsFake.listing),
+    runBotsList: vi.fn(async () => ({ repoRoot: actionsFake.listing.repoRoot, files: actionsFake.bots, truncated: false })),
+  };
 }
 
 /** `utils/backend`: the shell's mock with the commands the Actions tests touch. */
