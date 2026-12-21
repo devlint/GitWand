@@ -38,14 +38,20 @@ export function createTaskCiSource(deps: {
   checks: typeof ghPrChecks;
   now(): number;
 }): TaskCiSource {
-  const github = new Map<string, { at: number; value: boolean }>();
+  // The in-flight or settled answer per repository: parallel reads share one call.
+  const github = new Map<string, { at: number; value: Promise<boolean> }>();
 
-  async function isGithub(repoPath: string): Promise<boolean> {
+  function isGithub(repoPath: string): Promise<boolean> {
     const hit = github.get(repoPath);
     const now = deps.now();
     if (hit && now - hit.at < GITHUB_CACHE_MS) return hit.value;
-    const value = await deps.isGithub(repoPath);
-    github.set(repoPath, { at: now, value });
+    const value = deps.isGithub(repoPath);
+    const entry = { at: now, value };
+    github.set(repoPath, entry);
+    // A failure is not remembered.
+    value.catch(() => {
+      if (github.get(repoPath) === entry) github.delete(repoPath);
+    });
     return value;
   }
 

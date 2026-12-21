@@ -73,6 +73,33 @@ describe("botCiSource", () => {
     expect(isGithub).toHaveBeenCalledTimes(2);
   });
 
+  it("shares one isGithub call between parallel reads, and does not cache a failure", async () => {
+    const { src, isGithub } = setup();
+    await Promise.all([src.read(task()), src.read(task())]);
+    expect(isGithub).toHaveBeenCalledTimes(1);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let calls = 0;
+    const flaky = createTaskCiSource({
+      isGithub: async () => { if (++calls === 1) throw new Error("x"); return true; },
+      branchPr: async () => pr, checks: async () => [], now: () => 5,
+    });
+    expect(await flaky.read(task())).toBeNull();
+    expect(await flaky.read(task())).not.toBeNull();
+    expect(calls).toBe(2);
+    warn.mockRestore();
+  });
+
+  it("reads a pending check on the head as running, not failing", async () => {
+    const { src } = setup({ checks: [{ ...check("build", ""), state: "IN_PROGRESS" }] });
+    expect((await src.read(task()))!.rollup.kind).toBe("running");
+  });
+
+  it("reads no checks as none", async () => {
+    const { src } = setup({ checks: [] });
+    expect((await src.read(task()))!.rollup.kind).toBe("none");
+  });
+
   it("makes no call for a main or a detached task", async () => {
     const { src, isGithub, branchPr } = setup();
     expect(await src.read(task({ isMain: true }))).toBeNull();
