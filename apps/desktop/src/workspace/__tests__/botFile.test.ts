@@ -47,6 +47,13 @@ describe("parseBotFile", () => {
     expect(err(fm(["on: ci-failed", `action: ${"a".repeat(65)}`])).code).toBe("badAction");
   });
 
+  it("checks name and description, with their line", () => {
+    expect(err(fm(["name: ", ...base]))).toEqual({ code: "badDisplayName", line: 2, key: "name" });
+    expect(err(fm(["name: " + "n".repeat(61), ...base]))).toEqual({ code: "badDisplayName", line: 2, key: "name" });
+    expect(err(fm([...base, "description: " + "d".repeat(201)]))).toEqual({ code: "badDescription", line: 4, key: "description" });
+    expect(parseBotFile("b.md", fm(["name: " + "n".repeat(60), ...base, "description: " + "d".repeat(200)])).ok).toBe(true);
+  });
+
   it("refuses the run settings of an Action as unknown keys", () => {
     for (const k of ["level", "agent", "maxTurns", "startWithoutAsking"]) {
       expect(err(fm([...base, `${k}: write`]))).toMatchObject({ code: "unknownKey", key: k });

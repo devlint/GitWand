@@ -109,21 +109,24 @@ function len(s: string): number {
 }
 
 /** Display rules shared by Action and Bot `name` / `description`. */
-export function checkDisplayValue(key: "name" | "description", value: string): "invisibleChars" | "badDisplayName" | "badDescription" | null {
-  const bad = checkValue(key, value);
-  return bad as "invisibleChars" | "badDisplayName" | "badDescription" | null;
+export function checkDisplayValue(
+  key: "name" | "description",
+  value: string,
+): "invisibleChars" | "badDisplayName" | "badDescription" | null {
+  // What the picker shows must be what the user reads: no invisible character.
+  if (SHOWN.test(value)) return "invisibleChars";
+  if (key === "name") {
+    const n = len(value.trim());
+    return n < 1 || n > NAME_MAX ? "badDisplayName" : null;
+  }
+  return len(value) > DESCRIPTION_MAX ? "badDescription" : null;
 }
 
 function checkValue(key: Key, value: string): ActionFileErrorCode | null {
-  // What the picker shows must be what the user reads: no invisible character.
-  if ((key === "name" || key === "description") && SHOWN.test(value)) return "invisibleChars";
   switch (key) {
-    case "name": {
-      const n = len(value.trim());
-      return n < 1 || n > NAME_MAX ? "badDisplayName" : null;
-    }
+    case "name":
     case "description":
-      return len(value) > DESCRIPTION_MAX ? "badDescription" : null;
+      return checkDisplayValue(key, value);
     case "agent":
       return isRunAgent(value) ? null : "badAgent";
     case "level":
