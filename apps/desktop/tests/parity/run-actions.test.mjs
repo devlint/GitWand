@@ -305,6 +305,19 @@ describe("parity: run-bots-list", () => {
     writeFileSync(join(wt, ".gitwand", "bots"), "x");
     expect(await sameError(wt)).toBe("The .gitwand/bots path is not a folder.");
   });
+
+  it.runIf(posix)("a symlinked .gitwand folder is the bots folder-link error", async () => {
+    const wt = task("symgw");
+    mkdirSync(join(wt, "elsewhere", "bots"), { recursive: true });
+    symlinkSync("elsewhere", join(wt, ".gitwand"));
+    expect(await sameError(wt)).toBe("The .gitwand/bots folder is a link: GitWand does not follow it.");
+  });
+
+  it("a .gitwand path that is a file names .gitwand", async () => {
+    const wt = task("gwfile");
+    writeFileSync(join(wt, ".gitwand"), "x");
+    expect(await sameError(wt)).toBe("The .gitwand path is not a folder.");
+  });
 });
 
 describe("parity: job-log-tail-cut", () => {

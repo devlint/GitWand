@@ -4479,6 +4479,24 @@ function spawnFailureDetail(result, generic) {
   return (result.stderr || result.stdout || "").trim() || generic;
 }
 
+/** Shared handler of the two `.gitwand/<dir>` listing routes: same checks, same responses. */
+function serveRunDirListing(req, res, url, lister) {
+  if (rejectCrossOrigin(req, res)) return;
+  try {
+    let cwd;
+    try {
+      cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
+    } catch (e) {
+      throw new Error(`invalid task path: ${e.message}`);
+    }
+    if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
+    if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
+    return jsonResponse(req, res, lister(cwd, { safeRepoPath, mainWorktreeRoot }));
+  } catch (e) {
+    return jsonResponse(req, res, { error: e.message }, 400);
+  }
+}
+
 function jsonResponse(req, res, data, status = 200) {
   res.writeHead(status, corsHeaders(req));
   res.end(JSON.stringify(data));
@@ -13289,39 +13307,13 @@ async function handleRequest(req, res) {
       const login = floor.installed ? await devClaudeLogin() : "unknown";
       return jsonResponse(req, res, { installed: floor.installed, supported: floor.supported, login, platformRefused: false });
     }
-    // GET /api/run-actions-list?taskPath=<path> → { repoRoot, files, truncated }: the task's .gitwand/actions/*.md (mirror of run_actions_list).
+    // GET /api/run-actions-list?taskPath=<path> and /api/run-bots-list?taskPath=<path> → { repoRoot, files, truncated }:
+    // the task's .gitwand/actions/*.md or .gitwand/bots/*.md (mirrors of run_actions_list / run_bots_list).
     if (url.pathname === "/api/run-actions-list" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
-      try {
-        let cwd;
-        try {
-          cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
-        } catch (e) {
-          throw new Error(`invalid task path: ${e.message}`);
-        }
-        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
-        if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
-        return jsonResponse(req, res, devListRunActions(cwd, { safeRepoPath, mainWorktreeRoot }));
-      } catch (e) {
-        return jsonResponse(req, res, { error: e.message }, 400);
-      }
+      return serveRunDirListing(req, res, url, devListRunActions);
     }
-    // GET /api/run-bots-list?taskPath=<path> → { repoRoot, files, truncated }: the task's .gitwand/bots/*.md (mirror of run_bots_list).
     if (url.pathname === "/api/run-bots-list" && req.method === "GET") {
-      if (rejectCrossOrigin(req, res)) return;
-      try {
-        let cwd;
-        try {
-          cwd = safeRepoPath((url.searchParams.get("taskPath") ?? "").trim(), ".");
-        } catch (e) {
-          throw new Error(`invalid task path: ${e.message}`);
-        }
-        if (!statSync(cwd).isDirectory()) throw new Error("The task path is not a directory.");
-        if (!devIsLinkedWorktree(cwd)) throw new Error(OWN_WORKTREE_SENTENCE);
-        return jsonResponse(req, res, devListRunBots(cwd, { safeRepoPath, mainWorktreeRoot }));
-      } catch (e) {
-        return jsonResponse(req, res, { error: e.message }, 400);
-      }
+      return serveRunDirListing(req, res, url, devListRunBots);
     }
     // POST /api/run-start { taskPath, agent, prompt, level, maxTurns, maxBudgetUsd, resume } → { id }.
     // The prompt is in the body, never in a URL, and goes to the child's stdin.
