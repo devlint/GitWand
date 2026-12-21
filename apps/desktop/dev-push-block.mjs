@@ -1,14 +1,25 @@
 /**
  * The push block of a background run, for the dev-server: the mirror of
  * `src-tauri/src/commands/run_push_block.rs` (parity: `runs` actions
- * `push-block-env`, `inherited-config`, `git-version` and `apply-push-block`,
- * in `tests/parity/run-push-block.test.mjs`).
+ * `push-block-env`, `inherited-config`, `git-version`, `apply-push-block` and
+ * `push-shim`, in `tests/parity/run-push-block.test.mjs`).
  *
- * Every run gets config entries through its environment only, in
- * `GIT_CONFIG_PARAMETERS` (the env form of `git -c`), after any inherited
- * value so ours come last and win. Any `git push` the run or its children
- * start then fails before any network access; commits, hooks and fetches are
- * untouched, and nothing is written on disk.
+ * Two layers, put on every run turn's environment:
+ *
+ * 1. The env layer: config entries through the environment only, in
+ *    `GIT_CONFIG_PARAMETERS` (the env form of `git -c`), after any inherited
+ *    value so ours come last and win. Any `git push` the run or its children
+ *    start then fails before any network access; commits, hooks and fetches
+ *    are untouched, and nothing is written in the repository.
+ * 2. The `git` shim: a directory written under the temp directory
+ *    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
+ *    `git.cmd` for cmd and PowerShell, and `params`, the block's own entries),
+ *    prepended to the run's `PATH`. It refuses `push` and `send-pack` after
+ *    git's global options, and runs any other command with the real git (an
+ *    absolute path) after appending the block's entries to whatever
+ *    `GIT_CONFIG_PARAMETERS` the shell has then. QA found that Claude Code
+ *    rebuilds `GIT_CONFIG_PARAMETERS` in its tool shells; a directory
+ *    prepended to `PATH` survives.
  *
  * - `url.gitwand-push-blocked:///.pushInsteadOf` = `""` rewrites every push
  *   URL of a remote without an explicit `pushurl`, and every URL or path given
@@ -23,13 +34,21 @@
  * die); an inherited trio is folded into `GIT_CONFIG_PARAMETERS`, ahead of the
  * inherited parameters and the block, and removed from the child.
  *
- * Known limits: `gh` or a forge API called directly; `git send-pack <url>`
- * (reads neither `insteadOf` nor `pushInsteadOf`); `-c` on the command line, or
- * an agent that clears its environment; another, older `git` on the agent's
- * PATH (below 2.46, a remote's own push URL); a user `pushInsteadOf` rule
- * longer than the empty prefix, or a `pushurl` added during the run.
+ * Known limits: `gh` or a forge API called directly; an agent that runs git
+ * by its absolute path, or edits `PATH`, skips the shim (the env layer may
+ * still apply); past the shim, `git send-pack <url>` (reads neither
+ * `insteadOf` nor `pushInsteadOf`), a git global option the shim does not
+ * know (ends its scan; the entries are still added), or an agent that clears
+ * its environment; another, older `git` on the agent's PATH (below 2.46, a
+ * remote's own push URL); a user `pushInsteadOf` rule longer than the empty
+ * prefix, or a `pushurl` added during the run, in a config file or with `-c`
+ * on the command line of a command the shim lets through (an alias of `push`).
  */
 import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 
 /** The `url.<base>` section whose `pushInsteadOf` blocks every push. */
 export const PUSH_BLOCK_BASE = "url.gitwand-push-blocked:///";
@@ -204,9 +223,11 @@ const atLeast = (v, min) => v != null && (v[0] > min[0] || (v[0] === min[0] && v
  * `GIT_CONFIG_COUNT` trio. Throws `CONFIG_UNREADABLE_SENTENCE` (a malformed
  * trio, a config git cannot read) or `OLD_GIT_PUSHURL_SENTENCE` (a remote with
  * its own push URL, and a git below 2.46 or of unknown version).
- * `version` (`[maj, min]` or null) overrides asking `git`.
+ * `version` (`[maj, min]` or null) overrides asking `git`. Then the shim layer
+ * (`applyPushShim`, under `temp`): `NO_GIT_SENTENCE` or
+ * `SHIM_UNWRITABLE_SENTENCE` when it cannot be put.
  */
-export function devApplyPushBlock(baseEnv, cwd, { git = "git", version } = {}) {
+export function devApplyPushBlock(baseEnv, cwd, { git = "git", version, temp = tmpdir() } = {}) {
   const inherited = inheritedConfig(baseEnv);
   const remotes = devRemotesWithPushurl(cwd, baseEnv, inherited, { git });
   if (remotes.length) {
@@ -221,6 +242,308 @@ export function devApplyPushBlock(baseEnv, cwd, { git = "git", version } = {}) {
       delete out[`GIT_CONFIG_VALUE_${i}`];
     }
   }
-  out.GIT_CONFIG_PARAMETERS = pushBlockEnv(inherited.params, pushBlockEntries(remotes))[0][1];
+  const entries = pushBlockEntries(remotes);
+  out.GIT_CONFIG_PARAMETERS = pushBlockEnv(inherited.params, entries)[0][1];
+  return applyPushShim(out, temp, git, entries);
+}
+
+// ── The `git` shim (second layer) ───────────────────────────────────────────
+
+/** What the shim prints when it refuses a push. */
+export const SHIM_REFUSAL_SENTENCE = "GitWand blocks pushes from background runs: this run cannot push. Leave the push to the person.";
+
+/** The turn is refused: no real git to put behind the shim. */
+export const NO_GIT_SENTENCE = "GitWand could not find the git program, so it cannot stop a run from pushing.";
+
+/** The turn is refused: the shim directory could not be prepared. */
+export const SHIM_UNWRITABLE_SENTENCE = "GitWand could not write the git wrapper that stops a run from pushing.";
+
+/** What the shim prints when its `params` file cannot be read. */
+export const SHIM_BROKEN_SENTENCE = "GitWand's git wrapper could not read its settings, so this run cannot use git.";
+
+/** The shim directories live in `<temp>/<prefix><uid or user name>/`. */
+const SHIM_PARENT_PREFIX = "gitwand-push-block-";
+
+/** Bumped when the shim text changes, so a new text gets a new directory. */
+const SHIM_FORMAT = "gitwand-push-shim-1";
+
+/** Global options that take the next argument, `=` forms, flags; anything else ends the scan. */
+const SHIM_OPTS_WITH_ARG = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"];
+const SHIM_OPTS_EQ = ["--git-dir=", "--work-tree=", "--namespace=", "--config-env=", "--exec-path="];
+const SHIM_FLAGS = [
+  "--exec-path",
+  "-p",
+  "-P",
+  "--paginate",
+  "--no-pager",
+  "--bare",
+  "--no-replace-objects",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs",
+  "--no-optional-locks",
+];
+
+const isWindows = process.platform === "win32";
+
+/** The `params` file: the block's own entries (no inherited value) and a newline. */
+export function shimParams(entries) {
+  return `${pushBlockEnv(null, entries)[0][1]}\n`;
+}
+
+/** The shim directory's name: a hash of the real git and the entries. */
+export function shimDirName(realGit, params) {
+  return createHash("sha256").update(`${SHIM_FORMAT}\0${realGit}\0${params}`, "utf8").digest("hex").slice(0, 32);
+}
+
+/** A single-quoted `sh` word. */
+const shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/**
+ * The text of the shim files for the real git `realGit` in directory `dir`
+ * (the `params` path is `dir` + `/params` for `sh`, `\params` for cmd):
+ * `{ git, gitCmd, params }`.
+ */
+export function shimFiles(realGit, dir, params) {
+  const withArg = SHIM_OPTS_WITH_ARG.join(" | ");
+  const flags = [...SHIM_OPTS_EQ.map((o) => `${o}*`), ...SHIM_FLAGS].join(" | ");
+  const git = [
+    "#!/bin/sh",
+    "# Written by GitWand: the push block of a background run. A push is refused;",
+    "# any other git command runs the real git with the block's settings added.",
+    "skip=",
+    "sub=",
+    'for arg in "$@"; do',
+    '\tif [ -n "$skip" ]; then',
+    "\t\tskip=",
+    "\t\tcontinue",
+    "\tfi",
+    "\tcase $arg in",
+    `\t${withArg}) skip=1 ;;`,
+    `\t${flags}) ;;`,
+    "\t*)",
+    "\t\tsub=$arg",
+    "\t\tbreak",
+    "\t\t;;",
+    "\tesac",
+    "done",
+    "case $sub in",
+    "push | send-pack)",
+    `\tprintf '%s\\n' ${shQuote(SHIM_REFUSAL_SENTENCE)} >&2`,
+    "\texit 1",
+    "\t;;",
+    "esac",
+    `IFS= read -r gw_params < ${shQuote(`${dir}/params`)} || {`,
+    `\tprintf '%s\\n' ${shQuote(SHIM_BROKEN_SENTENCE)} >&2`,
+    "\texit 1",
+    "}",
+    'GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$gw_params"',
+    "export GIT_CONFIG_PARAMETERS",
+    `exec ${shQuote(realGit)} "$@"`,
+    "",
+  ].join("\n");
+  const c = [
+    "@echo off",
+    "rem Written by GitWand: the push block of a background run. A push is refused;",
+    "rem any other git command runs the real git with the block's settings added.",
+    "rem cmd splits an unquoted a=b in two: after -c, --config-env or --exec-path",
+    "rem the next word may be a value, so the word after it is checked too.",
+    "setlocal EnableExtensions DisableDelayedExpansion",
+    'set "gw_maybe="',
+    ":scan",
+    'set "gw_a=%~1"',
+    "if not defined gw_a goto run",
+  ];
+  for (const o of SHIM_OPTS_WITH_ARG) c.push(`if "%gw_a%"=="${o}" goto ${o === "-c" || o === "--config-env" ? "skipmaybe" : "skiparg"}`);
+  for (const o of SHIM_OPTS_EQ) c.push(`if "%gw_a:~0,${o.length}%"=="${o}" goto flag`);
+  for (const f of SHIM_FLAGS) c.push(`if "%gw_a%"=="${f}" goto ${f === "--exec-path" ? "flagmaybe" : "flag"}`);
+  c.push(
+    'if "%gw_a:~0,1%"=="-" goto run',
+    'if /i "%gw_a%"=="push" goto refuse',
+    'if /i "%gw_a%"=="send-pack" goto refuse',
+    "if not defined gw_maybe goto run",
+    'set "gw_maybe="',
+    "shift",
+    "goto scan",
+    ":skipmaybe",
+    'set "gw_maybe=1"',
+    "shift",
+    "shift",
+    "goto scan",
+    ":skiparg",
+    'set "gw_maybe="',
+    "shift",
+    "shift",
+    "goto scan",
+    ":flagmaybe",
+    'set "gw_maybe=1"',
+    "shift",
+    "goto scan",
+    ":flag",
+    'set "gw_maybe="',
+    "shift",
+    "goto scan",
+    ":refuse",
+    `echo ${SHIM_REFUSAL_SENTENCE} 1>&2`,
+    "exit /b 1",
+    ":run",
+    'set "gw_p="',
+    `for /f "usebackq delims=" %%p in ("${dir}\\params") do set "gw_p=%%p"`,
+    "if defined gw_p goto params",
+    `echo ${SHIM_BROKEN_SENTENCE} 1>&2`,
+    "exit /b 1",
+    ":params",
+    "if defined GIT_CONFIG_PARAMETERS goto append",
+    'set "GIT_CONFIG_PARAMETERS=%gw_p%"',
+    "goto exec",
+    ":append",
+    'set "GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%"',
+    ":exec",
+    `"${realGit}" %*`,
+    "exit /b %ERRORLEVEL%",
+  );
+  return { git, gitCmd: `${c.join("\r\n")}\r\n`, params };
+}
+
+/** `gitwand-push-block-<uid>` (Unix) or `-<user name>` (elsewhere). */
+export function shimParentName() {
+  if (typeof process.getuid === "function") return `${SHIM_PARENT_PREFIX}${process.getuid()}`;
+  const user = (process.env.USERNAME ?? "").replace(/[^A-Za-z0-9._-]/g, "");
+  return `${SHIM_PARENT_PREFIX}${user || "user"}`;
+}
+
+const unwritable = () => new Error(SHIM_UNWRITABLE_SENTENCE);
+
+/** A directory of ours: created if missing (0700), never a symlink, owned by us, made 0700. */
+function privateDir(dir) {
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    if (e.code !== "EEXIST") throw unwritable();
+  }
+  let st;
+  try {
+    st = lstatSync(dir);
+  } catch {
+    throw unwritable();
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) throw unwritable();
+  if (!isWindows) {
+    if (st.uid !== process.getuid()) throw unwritable();
+    if ((st.mode & 0o777) !== 0o700) {
+      try {
+        chmodSync(dir, 0o700);
+      } catch {
+        throw unwritable();
+      }
+    }
+  }
+}
+
+/** Writes `content` at `path` unless it is already there: a temp file, then a rename. */
+function writeAtomic(path, content, mode) {
+  try {
+    const same = readFileSync(path, "utf8") === content;
+    const st = lstatSync(path);
+    if (same && st.isFile() && (isWindows || (st.mode & 0o777) === mode)) return;
+  } catch {
+    // missing or unreadable: written below
+  }
+  const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(8).toString("hex")}`);
+  try {
+    const fd = openSync(tmp, "wx", mode);
+    try {
+      writeSync(fd, content);
+      if (!isWindows) fchmodSync(fd, mode);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+  } catch {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // already gone
+    }
+    throw unwritable();
+  }
+}
+
+/**
+ * Writes the shim for `realGit` and `params` under
+ * `<temp>/gitwand-push-block-<uid>/<hash>/` and returns that directory. The
+ * same content is the same directory; no other directory is touched.
+ */
+export function writeShim(temp, realGit, params) {
+  const parent = join(temp, shimParentName());
+  privateDir(parent);
+  const dir = join(parent, shimDirName(realGit, params));
+  privateDir(dir);
+  const files = shimFiles(realGit, dir, params);
+  writeAtomic(join(dir, "params"), files.params, 0o644);
+  writeAtomic(join(dir, "git.cmd"), files.gitCmd, 0o644);
+  writeAtomic(join(dir, "git"), files.git, 0o755);
+  return dir;
+}
+
+/** A shim directory: its parent is named `gitwand-push-block-…`. */
+const isShimDir = (dir) => basename(dirname(dir)).startsWith(SHIM_PARENT_PREFIX);
+
+function isExecutable(p) {
+  try {
+    const st = statSync(p);
+    return st.isFile() && (isWindows || (st.mode & 0o111) !== 0);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The real git behind the shim: `binary` when it is absolute (and a file),
+ * else the first `binary` on `path` (absolute entries only), past any shim
+ * directory. `null` when there is none.
+ */
+export function resolveRealGit(binary, path) {
+  if (isAbsolute(binary)) {
+    try {
+      return statSync(binary).isFile() ? binary : null;
+    } catch {
+      return null;
+    }
+  }
+  if (/[\\/]/.test(binary) || !binary) return null;
+  if (path == null) return null;
+  const name = isWindows && !/\.[^.]+$/.test(binary) ? `${binary}.exe` : binary;
+  for (const dir of String(path).split(delimiter)) {
+    if (!dir || !isAbsolute(dir) || isShimDir(dir)) continue;
+    const p = join(dir, name);
+    if (isExecutable(p)) return p;
+  }
+  return null;
+}
+
+/** The key of `PATH` in `env` (any case on Windows), or null. */
+function pathKey(env) {
+  if (Object.prototype.hasOwnProperty.call(env, "PATH")) return "PATH";
+  if (isWindows) return Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? null;
+  return null;
+}
+
+/**
+ * The shim layer: writes the shim for the block's `entries` and the real git
+ * (`binary`, see `resolveRealGit`) under `temp`, and returns a new `env` with
+ * its directory first on `PATH` (`env`'s own, else this process's). Throws
+ * `NO_GIT_SENTENCE` or `SHIM_UNWRITABLE_SENTENCE`.
+ */
+export function applyPushShim(env, temp, binary, entries) {
+  const key = pathKey(env);
+  const path = key ? env[key] : process.env.PATH;
+  const real = resolveRealGit(binary, path);
+  if (real === null) throw new Error(NO_GIT_SENTENCE);
+  const dir = writeShim(temp, real, shimParams(entries));
+  const out = { ...env };
+  out[key ?? "PATH"] = path ? `${dir}${delimiter}${path}` : dir;
   return out;
 }

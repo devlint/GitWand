@@ -8,13 +8,17 @@
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { isolatedEnv, runProbe } from "./probe.mjs";
 import {
   CONFIG_UNREADABLE_SENTENCE,
+  NO_GIT_SENTENCE,
   OLD_GIT_PUSHURL_SENTENCE,
+  SHIM_REFUSAL_SENTENCE,
+  SHIM_UNWRITABLE_SENTENCE,
+  applyPushShim,
   devApplyPushBlock,
   devGitVersion,
   inheritedConfig,
@@ -22,6 +26,12 @@ import {
   parseGitVersion,
   pushBlockEntries,
   pushBlockEnv,
+  resolveRealGit,
+  shimDirName,
+  shimFiles,
+  shimParams,
+  shimParentName,
+  writeShim,
 } from "../../dev-push-block.mjs";
 
 const posix = process.platform !== "win32";
@@ -305,5 +315,166 @@ describe.skipIf(!posix)("run push block: git under the dev block", () => {
     expect(Object.keys(env).filter((k) => k.includes("KEY"))).toEqual([]);
     const c = spawnSync("git", ["commit", "--allow-empty", "-m", "y"], { cwd: s.task, env, encoding: "utf-8" });
     expect(c.status, c.stderr).toBe(0);
+  });
+});
+
+describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)", () => {
+  it("writes the same git, git.cmd and params, in the same directory name", () => {
+    const cases = [
+      { git: "/usr/bin/git", dir: "/tmp/gitwand-push-block-501/abc", remotes: [] },
+      { git: "/opt/it's/git", dir: "/tmp/a b/c", remotes: ["origin", "a=b", "it's!"] },
+      { git: "C:\\Program Files\\Git\\cmd\\git.exe", dir: "C:\\Users\\K\\AppData\\Local\\Temp\\gitwand-push-block-K\\abc", remotes: ["up"] },
+    ];
+    for (const c of cases) {
+      const r = probe("push-shim", c);
+      expect(r.ok, r.error).toBe(true);
+      const params = shimParams(pushBlockEntries(c.remotes));
+      const f = shimFiles(c.git, c.dir, params);
+      expect(r.value).toEqual({ name: shimDirName(c.git, params), git: f.git, gitCmd: f.gitCmd, params: f.params });
+    }
+    expect(shimParams(pushBlockEntries(["origin"]))).toBe("'url.gitwand-push-blocked:///.pushInsteadOf=' 'remote.origin.pushurl='\n");
+  });
+
+  it("git.cmd: CRLF, the real git quoted, the refusal, the entries kept in params (every platform)", () => {
+    const f = shimFiles("C:\\Program Files\\Git\\cmd\\git.exe", "C:\\T\\gitwand-push-block-K\\abc", "'x.y=z'\n");
+    const c = f.gitCmd;
+    expect(c.startsWith("@echo off\r\n")).toBe(true);
+    expect(c.replace(/\r\n/g, "")).not.toContain("\n");
+    expect(c).toContain('"C:\\Program Files\\Git\\cmd\\git.exe" %*');
+    expect(c).toContain('("C:\\T\\gitwand-push-block-K\\abc\\params")');
+    expect(c).toContain(`echo ${SHIM_REFUSAL_SENTENCE}`);
+    expect(c).toContain('if /i "%gw_a%"=="push" goto refuse');
+    expect(c).toContain('if /i "%gw_a%"=="send-pack" goto refuse');
+    expect(c).not.toContain("x.y=z");
+    expect(f.git).not.toContain("x.y=z");
+    expect(f.git).toContain("exec 'C:\\Program Files\\Git\\cmd\\git.exe' \"$@\"");
+  });
+});
+
+describe.skipIf(!posix)("run push block: the dev git shim on real repositories", () => {
+  const SCRUBBED_PARAMS = "'http.proxyAuthMethod=basic'";
+
+  /** The run's env for `s.task` (`temp` under the scratch root): both layers. */
+  function shimmed(s) {
+    const temp = join(s.root, "tmp");
+    mkdirSync(temp, { recursive: true });
+    const env = devApplyPushBlock(gitwandEnv(), s.task, { temp });
+    return { env, dir: env.PATH.split(delimiter)[0] };
+  }
+
+  /** `sh -c script` with only PATH, HOME and what Claude Code rebuilds. */
+  function scrubbed(s, PATH, cwd, script) {
+    const HOME = join(s.root, "home");
+    mkdirSync(HOME, { recursive: true });
+    return spawnSync("/bin/sh", ["-c", script], { cwd, env: { PATH, HOME, GIT_CONFIG_PARAMETERS: SCRUBBED_PARAMS }, encoding: "utf-8" });
+  }
+
+  const userConfig = (s) => {
+    s.git(s.main, "config", "user.name", "t");
+    s.git(s.main, "config", "user.email", "t@example.com");
+  };
+
+  const refusedByShim = (r) => {
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain(SHIM_REFUSAL_SENTENCE);
+  };
+
+  it("the QA case: a push from a scrubbed env is refused, the remote unchanged", () => {
+    const s = scratch();
+    const { env } = shimmed(s);
+    expect(scrubbed(s, process.env.PATH, s.task, "git push -q --dry-run origin HEAD").status).toBe(0);
+    refusedByShim(scrubbed(s, env.PATH, s.task, "git push origin HEAD"));
+    expect(refs(s.bare)).toBe("");
+  });
+
+  it("an alias push meets the env layer again", () => {
+    const s = scratch();
+    const { env } = shimmed(s);
+    expect(scrubbed(s, env.PATH, s.task, "git -c alias.p=push p origin HEAD").status).not.toBe(0);
+    expect(refs(s.bare)).toBe("");
+  });
+
+  it("global options before push, and send-pack, are refused", () => {
+    const s = scratch();
+    const { env } = shimmed(s);
+    refusedByShim(scrubbed(s, env.PATH, s.root, `git -C '${s.task}' push origin HEAD`));
+    refusedByShim(scrubbed(s, env.PATH, s.task, "git --no-pager push origin HEAD"));
+    refusedByShim(scrubbed(s, env.PATH, s.task, `git --git-dir='${s.task}/.git' -c a.b=c --bare push origin HEAD`));
+    refusedByShim(scrubbed(s, env.PATH, s.task, `git send-pack '${s.bare}' HEAD`));
+    expect(refs(s.bare)).toBe("");
+  });
+
+  it("commit and its hook work, status with -C works, the shell's parameters are kept", () => {
+    const s = scratch();
+    userConfig(s);
+    const marker = join(s.root, "marker");
+    const hook = join(s.main, ".git", "hooks", "pre-commit");
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(hook, `#!/bin/sh\necho ran > '${marker}'\n`);
+    chmodSync(hook, 0o755);
+    const { env } = shimmed(s);
+    const c = scrubbed(s, env.PATH, s.task, "git commit --allow-empty -m x");
+    expect(c.status, c.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+    const st = scrubbed(s, env.PATH, s.root, `git -C '${s.task}' status --short`);
+    expect(st.status, st.stderr).toBe(0);
+    expect(scrubbed(s, env.PATH, s.task, "git config http.proxyAuthMethod").stdout.trim()).toBe("basic");
+  });
+
+  it("an explicit push URL is refused through an alias too", () => {
+    const s = scratch();
+    s.git(s.main, "config", "remote.origin.pushurl", s.second);
+    if (!modern()) return;
+    const { env, dir } = shimmed(s);
+    expect(readFileSync(join(dir, "params"), "utf-8")).toContain("'remote.origin.pushurl='");
+    for (const script of ["git push origin HEAD", "git -c alias.p=push p origin HEAD"]) {
+      expect(scrubbed(s, env.PATH, s.task, script).status).not.toBe(0);
+    }
+    expect(refs(s.second)).toBe("");
+    expect(refs(s.bare)).toBe("");
+  });
+
+  it("the directory is private, reused for the same content, one per content", () => {
+    const s = scratch();
+    const temp = join(s.root, "tmp");
+    mkdirSync(temp);
+    const a = writeShim(temp, "/usr/bin/git", "'a.b='\n");
+    const parent = dirname(a);
+    expect(parent).toBe(join(temp, shimParentName()));
+    const mode = (p) => statSync(p).mode & 0o777;
+    expect(mode(parent)).toBe(0o700);
+    expect(mode(join(a, "git"))).toBe(0o755);
+    expect(readFileSync(join(a, "params"), "utf-8")).toBe("'a.b='\n");
+    chmodSync(parent, 0o755);
+    expect(writeShim(temp, "/usr/bin/git", "'a.b='\n")).toBe(a);
+    expect(mode(parent)).toBe(0o700);
+    const b = writeShim(temp, "/usr/bin/git", "'c.d='\n");
+    expect(b).not.toBe(a);
+    expect(existsSync(join(a, "git"))).toBe(true);
+    expect(readdirSync(a).sort()).toEqual(["git", "git.cmd", "params"]);
+  });
+
+  it("a parent that is a symlink is refused", () => {
+    const s = scratch();
+    const temp = join(s.root, "tmp");
+    mkdirSync(temp);
+    const elsewhere = join(s.root, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, join(temp, shimParentName()));
+    expect(() => writeShim(temp, "/usr/bin/git", "'a.b='\n")).toThrow(SHIM_UNWRITABLE_SENTENCE);
+  });
+
+  it("the real git is found past any shim; none found refuses; the run's own PATH is prepended to", () => {
+    const s = scratch();
+    const { env, dir } = shimmed(s);
+    const real = resolveRealGit("git", env.PATH);
+    expect(real.startsWith("/")).toBe(true);
+    expect(dirname(real)).not.toBe(dir);
+    expect(resolveRealGit("git", dir)).toBe(null);
+    expect(resolveRealGit("/nowhere/git", env.PATH)).toBe(null);
+    const temp = join(s.root, "tmp");
+    expect(() => applyPushShim({ PATH: process.env.PATH }, temp, "no-such-git-gitwand", pushBlockEntries([]))).toThrow(NO_GIT_SENTENCE);
+    const out = applyPushShim({ PATH: "/usr/bin:/bin" }, temp, "git", pushBlockEntries([]));
+    expect(out.PATH.endsWith(":/usr/bin:/bin")).toBe(true);
   });
 });
