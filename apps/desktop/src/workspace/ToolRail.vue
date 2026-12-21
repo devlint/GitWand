@@ -57,8 +57,8 @@ const keys = computed<string[]>(() => [...RAIL_VIEWS.map(viewKey), ...actions.va
 const stop = computed(() => (keys.value.includes(stopKey.value) ? stopKey.value : keys.value[0]));
 
 /** The name, with the reason when the rail cannot run (tooltip and aria-label). */
-function withReason(name: string): string {
-  return props.state.disabledReason ? `${name}: ${props.state.disabledReason}` : name;
+function withReason(name: string, reason: string | null = props.state.disabledReason): string {
+  return reason ? `${name}: ${reason}` : name;
 }
 
 function nameOf(a: RailAction): string {
@@ -71,9 +71,7 @@ function viewReason(v: RailView): string | null {
 }
 
 function viewName(v: RailView): string {
-  const reason = viewReason(v);
-  const name = tw(VIEW_LABEL[v]);
-  return reason ? `${name}: ${reason}` : name;
+  return withReason(tw(VIEW_LABEL[v]), viewReason(v));
 }
 
 function onView(v: RailView) {
