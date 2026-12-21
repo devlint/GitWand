@@ -5,7 +5,7 @@
  */
 import type { WorkspaceKey } from "../locales/workspace/en";
 
-export type HelpTopicId = "welcome" | "background-runs" | "actions";
+export type HelpTopicId = "welcome" | "background-runs" | "actions" | "bots";
 
 export interface HelpTopic {
   id: HelpTopicId;
@@ -51,7 +51,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       "help.runs.step6",
       "help.runs.step7",
     ],
-    notes: ["help.runs.note1", "help.runs.note2", "help.runs.note3", "help.runs.note4", "help.runs.note5", "help.runs.note6"],
+    notes: ["help.runs.note1", "help.runs.note2", "help.runs.note3", "help.runs.note4", "help.runs.note5", "help.runs.note6", "help.runs.note7"],
     seeAlso: ["actions", "welcome"],
   },
   {
@@ -63,7 +63,26 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     exampleCode: "help.actions.exampleFile",
     steps: ["help.actions.step1", "help.actions.step2", "help.actions.step3", "help.actions.step4", "help.actions.step5"],
     notes: ["help.actions.note1", "help.actions.note2", "help.actions.note3", "help.actions.note4", "help.actions.note5"],
-    seeAlso: ["background-runs", "welcome"],
+    seeAlso: ["background-runs", "welcome", "bots"],
+  },
+  {
+    id: "bots",
+    title: "help.bots.title",
+    blurb: "help.bots.blurb",
+    intro: ["help.bots.intro1", "help.bots.intro2"],
+    example: ["help.bots.example1"],
+    exampleCode: "help.bots.exampleFile",
+    steps: ["help.bots.step1", "help.bots.step2", "help.bots.step3", "help.bots.step4", "help.bots.step5"],
+    notes: [
+      "help.bots.note1",
+      "help.bots.note2",
+      "help.bots.note3",
+      "help.bots.note4",
+      "help.bots.note5",
+      "help.bots.note6",
+      "help.bots.note7",
+    ],
+    seeAlso: ["actions", "background-runs"],
   },
 ];
 
