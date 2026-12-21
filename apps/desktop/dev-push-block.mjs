@@ -13,20 +13,28 @@
  *    are untouched, and nothing is written in the repository.
  * 2. The `git` shim: a directory written under the temp directory
  *    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
- *    `git.cmd` for cmd and PowerShell, `params`, the block's own entries, and
- *    `cmds`, the real git's own commands from `git --list-cmds=main,others,
- *    nohelpers` when the shim is written, the `git-<name>` programs then on
- *    `PATH` included), prepended to the run's `PATH`. After git's global
- *    options it runs the subcommand only when it is in `cmds`, so an alias
- *    never runs; it refuses `push`, `send-pack`, `http-push` and the remote
- *    helpers (`remote-*`) by name, an unknown global option, and
- *    `--exec-path=<dir>`; with no subcommand git runs. A git that cannot list
- *    its commands (before 2.18) refuses the turn (`SHIM_NO_LIST_SENTENCE`). It
- *    runs the command with the real git (an absolute path) after appending
- *    the block's entries to whatever `GIT_CONFIG_PARAMETERS` the shell has
- *    then; a shim that finds itself again more than 8 deep stops. QA found
- *    that Claude Code rebuilds `GIT_CONFIG_PARAMETERS` in its tool shells; a
- *    directory prepended to `PATH` survives.
+ *    `git.cmd` for cmd and PowerShell, `params`, the block's own entries,
+ *    `cmds`, the real git's own commands from `git --list-cmds=main,others`
+ *    when the shim is written (helpers and the `git-<name>` programs then on
+ *    `PATH` included), and, on Unix, `exec/`, the exec-path mirror),
+ *    prepended to the run's `PATH`. After git's global options it runs the
+ *    subcommand only when it is in `cmds`, so an alias never runs; it refuses
+ *    `push`, `send-pack` and `http-push` by name, an unknown global option,
+ *    and `--exec-path=<dir>`; with no subcommand git runs. A git that cannot
+ *    list its commands (before 2.18) or tell its exec path refuses the turn
+ *    (`SHIM_NO_LIST_SENTENCE`). It runs the command with the real git (an
+ *    absolute path) after appending the block's entries to whatever
+ *    `GIT_CONFIG_PARAMETERS` the shell has then; a shim that finds itself
+ *    again more than 8 deep stops. QA found that Claude Code rebuilds
+ *    `GIT_CONFIG_PARAMETERS` in its tool shells; a directory prepended to
+ *    `PATH` survives.
+ * 3. The exec-path mirror (Unix): git puts its exec path ahead of `PATH` for
+ *    every program it starts (`rebase --exec`, `bisect run`, `submodule
+ *    foreach`, hooks, its own `git` calls). The shim runs the real git with
+ *    `GIT_EXEC_PATH` set to `exec/`, a mirror of `git --exec-path`: a symlink
+ *    per entry, except `git` (the shim) and `git-push`, `git-send-pack`,
+ *    `git-http-push` (refusing stubs), so every `git` a child of git runs is
+ *    the shim again. The exec path and its entries are part of the hash.
  *
  * - `url.gitwand-push-blocked:///.pushInsteadOf` = `""` rewrites every push
  *   URL of a remote without an explicit `pushurl`, and every URL or path given
@@ -43,21 +51,20 @@
  *
  * Known limits: `gh` or a forge API called directly; an agent that runs git by
  * its absolute path, or edits `PATH`, skips the shim (then `git send-pack
- * <url>`, an alias, or a cleared environment get through); a command git
- * itself runs (`rebase --exec`, `bisect run`, `submodule foreach`, a hook)
- * finds the real git first, so only the env layer holds there and a cleared
- * environment gets through; `--exec-path` / `GIT_EXEC_PATH`, or
- * `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT`, set in
- * the shell; a `git-<name>` program added to `PATH` after the turn started is
- * refused (not in `cmds`); `git.cmd` is only checked as text by the tests, and
- * cmd splits unquoted words at `=`, `,`, `;` where git does not, so an
- * unquoted global option value holding one of them and a command name can hide
- * the subcommand git runs; another, older `git` on the agent's PATH (below
- * 2.46, a remote's own push URL).
+ * <url>`, an alias, or a cleared environment get through); on Windows there is
+ * no mirror, so a command git itself runs (`rebase --exec`, a hook) finds the
+ * real git first, where only the env layer holds and a cleared environment
+ * gets through; `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_PARAMETERS` /
+ * `GIT_CONFIG_COUNT` set in the shell; a `git-<name>` program added to `PATH`
+ * after the turn started is refused (not in `cmds`); `git.cmd` is only checked
+ * as text by the tests, and cmd splits unquoted words at `=`, `,`, `;` where
+ * git does not, so an unquoted global option value holding one of them and a
+ * command name can hide the subcommand git runs; another, older `git` on the
+ * agent's PATH (below 2.46, a remote's own push URL).
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync, chmodSync } from "node:fs";
+import { closeSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, statSync, symlinkSync, unlinkSync, writeSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 
@@ -276,7 +283,7 @@ export const SHIM_BROKEN_SENTENCE = "GitWand's git wrapper could not read its se
 const SHIM_PARENT_PREFIX = "gitwand-push-block-";
 
 /** Bumped when the shim text changes, so a new text gets a new directory. */
-const SHIM_FORMAT = "gitwand-push-shim-6";
+const SHIM_FORMAT = "gitwand-push-shim-7";
 
 /** What the shim prints when the real git it runs finds the shim again. */
 export const SHIM_LOOP_SENTENCE = "GitWand's git wrapper found itself instead of git, so this run cannot use git.";
@@ -287,8 +294,11 @@ export const SHIM_NO_LIST_SENTENCE = "GitWand could not list the commands of thi
 /** How many shims deep a git call may go before the shim stops. */
 const SHIM_MAX_DEPTH = 8;
 
-/** What the real git is asked for: its commands, without aliases. */
-export const SHIM_LIST_CMDS = "--list-cmds=main,others,nohelpers";
+/**
+ * What the real git is asked for: its commands, without aliases. Helpers are
+ * kept: git runs them through `git`, the shim again for its children.
+ */
+export const SHIM_LIST_CMDS = "--list-cmds=main,others";
 
 /**
  * Global options git reads before its subcommand: those that take the next
@@ -297,7 +307,8 @@ export const SHIM_LIST_CMDS = "--list-cmds=main,others,nohelpers";
  * refused, except the options that run no command (`SHIM_NO_COMMAND`).
  */
 const SHIM_OPTS_WITH_ARG = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--shallow-file"];
-const SHIM_OPTS_EQ = ["--git-dir=", "--work-tree=", "--namespace=", "--config-env=", "--attr-source="];
+// `--super-prefix=`: git before 2.40 passes it to its own submodule commands
+const SHIM_OPTS_EQ = ["--git-dir=", "--work-tree=", "--namespace=", "--config-env=", "--attr-source=", "--super-prefix="];
 const SHIM_FLAGS = [
   "--exec-path",
   "-p",
@@ -320,9 +331,40 @@ const SHIM_NO_COMMAND = ["--version", "-v", "--help", "-h", "--html-path", "--ma
 
 /**
  * Commands refused by name (`*` is any text), and left out of `cmds`: those
- * that push, and the remote helpers, which push when told to.
+ * that push. The remote helpers stay: git runs them through `git` to fetch,
+ * and they push only through `git send-pack`.
  */
-const SHIM_REFUSED_COMMANDS = ["push", "send-pack", "http-push", "remote-*"];
+const SHIM_REFUSED_COMMANDS = ["push", "send-pack", "http-push"];
+
+/** The exec-path entries the mirror replaces with a refusing stub. */
+export const MIRROR_REFUSED = ["git-push", "git-send-pack", "git-http-push"];
+
+/**
+ * The exec-path mirror for the real git's exec path `execPath`, whose entries
+ * are `names`: `[name, "link", target]` per entry, except `git`, a link to the
+ * shim `shimGit` (there even when the exec path has none), and
+ * `MIRROR_REFUSED`, `[name, "refuse", ""]`. Sorted by name (code units, as
+ * Rust sorts bytes for these ASCII names).
+ */
+export function mirrorPlan(execPath, names, shimGit) {
+  const set = new Set(names.filter((n) => n && n !== "." && n !== ".." && !/[/\\]/.test(n)));
+  set.add("git");
+  return [...set]
+    .sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : Buffer.from(a) > Buffer.from(b) ? 1 : 0))
+    .map((n) => (n === "git" ? [n, "link", shimGit] : MIRROR_REFUSED.includes(n) ? [n, "refuse", ""] : [n, "link", `${execPath}/${n}`]));
+}
+
+/** The refusing stub of the mirror (`git-push` called by its dashed name). */
+export const mirrorStub = () => `#!/bin/sh\nprintf '%s\\n' ${shQuote(SHIM_REFUSAL_SENTENCE)} >&2\nexit 1\n`;
+
+/** What the mirror adds to the shim directory's hash (empty without one). */
+export function mirrorKey(execPath, names) {
+  const n = [...names].sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : Buffer.from(a) > Buffer.from(b) ? 1 : 0));
+  return `${execPath}\0${n.join("\n")}`;
+}
+
+/** A single-quoted `sh` word. */
+const shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 
 const isRefusedCommand = (name) => SHIM_REFUSED_COMMANDS.some((r) => (r.endsWith("*") ? name.startsWith(r.slice(0, -1)) : name === r));
 
@@ -349,20 +391,19 @@ export function shimParams(entries) {
   return `${pushBlockEnv(null, entries)[0][1]}\n`;
 }
 
-/** The shim directory's name: a hash of the real git, the entries and the commands. */
-export function shimDirName(realGit, params, cmds) {
-  return createHash("sha256").update(`${SHIM_FORMAT}\0${realGit}\0${params}\0${cmds}`, "utf8").digest("hex").slice(0, 32);
+/** The shim directory's name: a hash of the real git, the entries, the commands and the mirror (`mirrorKey`). */
+export function shimDirName(realGit, params, cmds, mirror) {
+  return createHash("sha256").update(`${SHIM_FORMAT}\0${realGit}\0${params}\0${cmds}\0${mirror}`, "utf8").digest("hex").slice(0, 32);
 }
 
-/** A single-quoted `sh` word. */
-const shQuote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 
 /**
  * The text of the shim files for the real git `realGit` in directory `dir`
  * (the `params` and `cmds` paths are `dir` + `/name` for `sh`, `\name` for
- * cmd): `{ git, gitCmd, params, cmds }`.
+ * cmd): `{ git, gitCmd, params, cmds }`. With `mirror`, the `sh` shim runs
+ * the real git with `GIT_EXEC_PATH` set to the mirror, `dir` + `/exec`.
  */
-export function shimFiles(realGit, dir, params, cmds) {
+export function shimFiles(realGit, dir, params, cmds, mirror) {
   const withArg = SHIM_OPTS_WITH_ARG.join(" | ");
   const flags = [...SHIM_OPTS_EQ.map((o) => `${o}*`), ...SHIM_FLAGS].join(" | ");
   const noCommand = SHIM_NO_COMMAND.join(" | ");
@@ -425,6 +466,7 @@ export function shimFiles(realGit, dir, params, cmds) {
     "}",
     'GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$gw_params"',
     "export GIT_CONFIG_PARAMETERS",
+    ...(mirror ? [`GIT_EXEC_PATH=${shQuote(`${dir}/exec`)}`, "export GIT_EXEC_PATH"] : []),
     `exec ${shQuote(realGit)} "$@"`,
     "",
   ].join("\n");
@@ -587,23 +629,60 @@ function writeAtomic(path, content, mode) {
  * `<temp>/gitwand-push-block-<uid>/<hash>/` and returns that directory. The
  * same content is the same directory; no other directory is touched.
  */
-export function writeShim(temp, realGit, params, cmds) {
+export function writeShim(temp, realGit, params, cmds, exec = null) {
   // `git.cmd` quotes both paths with `"`: one inside cannot be written.
   if (realGit.includes('"') || String(temp).includes('"')) throw unwritable();
   const parent = join(temp, shimParentName());
   privateDir(parent);
-  const dir = join(parent, shimDirName(realGit, params, cmds));
+  const key = exec ? mirrorKey(exec.path, exec.names) : "";
+  const dir = join(parent, shimDirName(realGit, params, cmds, key));
   privateDir(dir);
-  const files = shimFiles(realGit, dir, params, cmds);
+  const files = shimFiles(realGit, dir, params, cmds, exec !== null);
   writeAtomic(join(dir, "params"), files.params, 0o644);
   writeAtomic(join(dir, "cmds"), files.cmds, 0o644);
   writeAtomic(join(dir, "git.cmd"), files.gitCmd, 0o644);
   writeAtomic(join(dir, "git"), files.git, 0o755);
+  if (exec) writeMirror(join(dir, "exec"), mirrorPlan(exec.path, exec.names, join(dir, "git")));
   return dir;
 }
 
-/** A shim directory: its parent is named `gitwand-push-block-…`. */
-const isShimDir = (dir) => basename(dirname(dir)).startsWith(SHIM_PARENT_PREFIX);
+/**
+ * Writes the mirror `plan` in `dir` (private): a symlink already pointing at
+ * its target, or a stub already written, is kept; anything else is replaced
+ * through a temp name and a rename.
+ */
+function writeMirror(dir, plan) {
+  privateDir(dir);
+  const stub = mirrorStub();
+  for (const [name, kind, target] of plan) {
+    const path = join(dir, name);
+    if (kind === "refuse") {
+      writeAtomic(path, stub, 0o755);
+      continue;
+    }
+    try {
+      if (readlinkSync(path) === target) continue;
+    } catch {
+      // absent, or not a symlink: replaced below
+    }
+    const tmp = join(dir, `.${name}.${randomBytes(8).toString("hex")}`);
+    try {
+      symlinkSync(target, tmp);
+      renameSync(tmp, path);
+    } catch {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // nothing to clean
+      }
+      throw unwritable();
+    }
+  }
+}
+
+/** A shim directory (its parent is named `gitwand-push-block-…`), or its mirror `…/exec`. */
+const isShimDirOnly = (dir) => basename(dirname(dir)).startsWith(SHIM_PARENT_PREFIX);
+const isShimDir = (dir) => isShimDirOnly(dir) || (basename(dir) === "exec" && isShimDirOnly(dirname(dir)));
 
 function isExecutable(p) {
   try {
@@ -654,10 +733,31 @@ function listCommands(real, path) {
   const env = { ...process.env };
   const key = pathKey(env) ?? "PATH";
   if (path != null) env[key] = path;
+  delete env.GIT_EXEC_PATH;
   const r = spawnSync(real, [SHIM_LIST_CMDS], { env, encoding: "utf8" });
   const cmds = r.status === 0 ? shimCmds(r.stdout ?? "") : "";
   if (!cmds) throw new Error(SHIM_NO_LIST_SENTENCE);
   return cmds;
+}
+
+/**
+ * The real git's own exec path (`git --exec-path`, without an inherited
+ * `GIT_EXEC_PATH`) and its entries: `{ path, names }`; throws
+ * `SHIM_NO_LIST_SENTENCE` when it cannot be read.
+ */
+function execListing(real, path) {
+  const env = { ...process.env };
+  delete env.GIT_EXEC_PATH;
+  const key = pathKey(env) ?? "PATH";
+  if (path != null) env[key] = path;
+  const r = spawnSync(real, ["--exec-path"], { env, encoding: "utf8" });
+  const execPath = (r.stdout ?? "").replace(/[\r\n]+$/, "");
+  if (r.status !== 0 || !isAbsolute(execPath)) throw new Error(SHIM_NO_LIST_SENTENCE);
+  try {
+    return { path: execPath, names: readdirSync(execPath) };
+  } catch {
+    throw new Error(SHIM_NO_LIST_SENTENCE);
+  }
 }
 
 /**
@@ -672,7 +772,9 @@ export function applyPushShim(env, temp, binary, entries) {
   const real = resolveRealGit(binary, path);
   if (real === null) throw new Error(NO_GIT_SENTENCE);
   const cmds = listCommands(real, path);
-  const dir = writeShim(temp, real, shimParams(entries), cmds);
+  // The mirror needs symlinks: not on Windows (a git started by git finds the real git first there).
+  const exec = isWindows ? null : execListing(real, path);
+  const dir = writeShim(temp, real, shimParams(entries), cmds, exec);
   const out = { ...env };
   out[key ?? "PATH"] = path ? `${dir}${delimiter}${path}` : dir;
   return out;

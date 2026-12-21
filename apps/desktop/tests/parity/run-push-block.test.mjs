@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { isolatedEnv, runProbe } from "./probe.mjs";
@@ -30,6 +30,9 @@ import {
   pushBlockEntries,
   pushBlockEnv,
   resolveRealGit,
+  mirrorKey,
+  mirrorPlan,
+  mirrorStub,
   shimCmds,
   shimDirName,
   shimFiles,
@@ -327,6 +330,8 @@ describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)
     const list = "add\npush\nstatus\nsend-pack\nhttp-push\nremote\nremote-https\nfoo\nwe ird\nstatus\n  log  \n";
     const cases = [
       { git: "/usr/bin/git", dir: "/tmp/gitwand-push-block-501/abc", remotes: [], list },
+      { git: "/usr/bin/git", dir: "/tmp/gitwand-push-block-501/abc", remotes: [], list, exec: "/x/git-core", names: ["git-push", "git", "git-add", "mergetools"] },
+      { git: "/opt/it's/git", dir: "/tmp/a b/c", remotes: ["origin"], list: "status\n", exec: "/a b/it's", names: [] },
       { git: "/opt/it's/git", dir: "/tmp/a b/c", remotes: ["origin", "a=b", "it's!"], list: "status\n" },
       { git: "C:\\Program Files\\Git\\cmd\\git.exe", dir: "C:\\Users\\K\\AppData\\Local\\Temp\\gitwand-push-block-K\\abc", remotes: ["up"], list },
       { git: "C:\\G%x%\\git.exe", dir: "C:\\Users\\a%b&c!d\\Temp\\gitwand-push-block-a\\abc", remotes: [], list: "" },
@@ -336,15 +341,33 @@ describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)
       expect(r.ok, r.error).toBe(true);
       const params = shimParams(pushBlockEntries(c.remotes));
       const cmds = shimCmds(c.list);
-      const f = shimFiles(c.git, c.dir, params, cmds);
-      expect(r.value).toEqual({ name: shimDirName(c.git, params, cmds), git: f.git, gitCmd: f.gitCmd, params: f.params, cmds: f.cmds });
+      const key = c.exec ? mirrorKey(c.exec, c.names) : "";
+      const f = shimFiles(c.git, c.dir, params, cmds, c.exec !== undefined);
+      expect(r.value).toEqual({ name: shimDirName(c.git, params, cmds, key), git: f.git, gitCmd: f.gitCmd, params: f.params, cmds: f.cmds });
     }
     expect(shimParams(pushBlockEntries(["origin"]))).toBe("'url.gitwand-push-blocked:///.pushInsteadOf=' 'remote.origin.pushurl='\n");
-    expect(shimCmds(list)).toBe("add\nstatus\nremote\nfoo\nlog\n");
+    expect(shimCmds(list)).toBe("add\nstatus\nremote\nremote-https\nfoo\nlog\n");
+  });
+
+  it("plans the same exec-path mirror, for this machine's git and odd names", () => {
+    const real = spawnSync("git", ["--exec-path"], { encoding: "utf-8" }).stdout.trim();
+    const cases = [
+      { exec: real, names: readdirSync(real), shim: "/t/gitwand-push-block-501/abc/git" },
+      { exec: "/x", names: ["git-push", "git-send-pack", "git-http-push", "Z", "a", "git-remote-https", ".hidden", "é"], shim: "/s/git" },
+      { exec: "/x", names: [], shim: "/s/git" },
+    ];
+    for (const c of cases) {
+      const r = probe("push-mirror", c);
+      expect(r.ok, r.error).toBe(true);
+      expect(r.value).toEqual({ plan: mirrorPlan(c.exec, c.names, c.shim), stub: mirrorStub() });
+    }
+    const plan = mirrorPlan(real, readdirSync(real), "/s/git");
+    expect(plan.filter(([, k]) => k === "refuse").map(([n]) => n)).toEqual(expect.arrayContaining(["git-push", "git-send-pack"]));
+    expect(plan.find(([n]) => n === "git")).toEqual(["git", "link", "/s/git"]);
   });
 
   it("git.cmd: CRLF, the real git quoted, the refusals, the entries and commands kept in their files (every platform)", () => {
-    const f = shimFiles("C:\\Program Files\\Git\\cmd\\git.exe", "C:\\T\\gitwand-push-block-K\\abc", "'x.y=z'\n", "status\n");
+    const f = shimFiles("C:\\Program Files\\Git\\cmd\\git.exe", "C:\\T\\gitwand-push-block-K\\abc", "'x.y=z'\n", "status\n", false);
     const c = f.gitCmd;
     expect(c.startsWith("@echo off\r\n")).toBe(true);
     expect(c.replace(/\r\n/g, "")).not.toContain("\n");
@@ -353,7 +376,6 @@ describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)
     expect(c).toContain('("C:\\T\\gitwand-push-block-K\\abc\\cmds")');
     expect(c).toContain(`echo ${SHIM_REFUSAL_SENTENCE}`);
     for (const n of ["push", "send-pack", "http-push"]) expect(c).toContain(`if /i "%gw_a%"=="${n}" goto refuse`);
-    expect(c).toContain('if /i "%gw_a:~0,7%"=="remote-" goto refuse');
     expect(c).toContain('if "%gw_a:~0,12%"=="--exec-path=" goto refuse');
     expect(c).not.toContain("x.y=z");
     expect(f.git).not.toContain("x.y=z");
@@ -363,7 +385,7 @@ describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)
   });
 
   it("git.cmd: % doubled in paths, the loop guard, the global options", () => {
-    const f = shimFiles("C:\\G%x%\\git.exe", "C:\\Users\\a%b\\T\\abc", "'x.y=z'\n", "status\n");
+    const f = shimFiles("C:\\G%x%\\git.exe", "C:\\Users\\a%b\\T\\abc", "'x.y=z'\n", "status\n", false);
     expect(f.gitCmd).toContain('"C:\\G%%x%%\\git.exe" %*');
     expect(f.gitCmd).toContain('("C:\\Users\\a%%b\\T\\abc\\params")');
     expect(f.gitCmd).toContain('("C:\\Users\\a%%b\\T\\abc\\cmds")');
@@ -372,7 +394,7 @@ describe("run push block: the git shim's text (Rust probe vs dev-push-block.mjs)
     expect(f.gitCmd).toContain('if "%gw_a%"=="--no-advice" goto flag');
     expect(f.gitCmd).toContain('if "%gw_a%"=="--attr-source" goto skiparg');
     expect(f.gitCmd).toContain('if "%gw_a%"=="-c" goto skiparg');
-    expect(f.git).toContain("push | send-pack | http-push | remote-* | -*) gw_refuse ;;");
+    expect(f.git).toContain("push | send-pack | http-push | -*) gw_refuse ;;");
   });
 });
 
@@ -412,25 +434,58 @@ describe.skipIf(!posix)("run push block: the dev git shim on real repositories",
     expect(refs(s.bare)).toBe("");
   });
 
-  /** The env layer's own error: the push went to the blocked transport. */
-  const blockedByEnvLayer = (r) => {
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("gitwand-push-blocked");
-  };
 
   /** `git <pushCmd>` run by `git rebase --exec`, through the shim. */
   const nestedPush = (s, PATH, pushCmd) =>
     scrubbed(s, PATH, s.task, `git commit -q --allow-empty -m n && git rebase -q -x "${pushCmd}" HEAD~1`);
 
-  it("an alias is refused; a push git runs itself meets the env layer", () => {
+  it("an alias is refused, and so is a push git runs itself", () => {
     const s = scratch();
     userConfig(s);
     s.git(s.main, "config", "alias.p", "push");
     const { env } = shimmed(s);
     expect(scrubbed(s, process.env.PATH, s.task, "git p -q --dry-run origin HEAD").status).toBe(0);
     refusedByShim(scrubbed(s, env.PATH, s.task, "git p origin HEAD"));
-    blockedByEnvLayer(nestedPush(s, env.PATH, "git push origin HEAD:refs/heads/x"));
+    refusedByShim(nestedPush(s, env.PATH, "git push origin HEAD:refs/heads/x"));
     expect(refs(s.bare)).toBe("");
+  });
+
+  it("a git started by git is the shim again, through the exec-path mirror", () => {
+    const s = scratch();
+    userConfig(s);
+    const { env, dir } = shimmed(s);
+    // without the mirror, both push
+    for (const c of [`git send-pack '${s.bare}' HEAD:refs/heads/c1`, `env -u GIT_CONFIG_PARAMETERS git push '${s.bare}' HEAD:refs/heads/c2`]) {
+      const r = nestedPush(s, process.env.PATH, c);
+      expect(r.status, r.stderr).toBe(0);
+    }
+    expect(refs(s.bare)).toContain("refs/heads/c2");
+    const before = refs(s.bare);
+    for (const c of [
+      `git send-pack '${s.bare}' HEAD:refs/heads/x`,
+      `env -u GIT_CONFIG_PARAMETERS git push '${s.bare}' HEAD:refs/heads/y`,
+      `env -u GIT_CONFIG_PARAMETERS git-push '${s.bare}' HEAD:refs/heads/z`,
+    ]) {
+      refusedByShim(nestedPush(s, env.PATH, c));
+      scrubbed(s, env.PATH, s.task, "git rebase --abort");
+    }
+    // a hook that pushes
+    const marker = join(s.root, "hook-push");
+    const hook = join(s.main, ".git", "hooks", "pre-commit");
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(hook, `#!/bin/sh\nenv -u GIT_CONFIG_PARAMETERS git push '${s.bare}' HEAD:refs/heads/h 2> '${marker}'\nexit 0\n`);
+    chmodSync(hook, 0o755);
+    const c = scrubbed(s, env.PATH, s.task, "git commit -q --allow-empty -m h");
+    expect(c.status, c.stderr).toBe(0);
+    expect(readFileSync(marker, "utf-8")).toContain(SHIM_REFUSAL_SENTENCE);
+    rmSync(hook);
+    expect(refs(s.bare)).toBe(before);
+    // what still works
+    const ok = scrubbed(s, env.PATH, s.task, `git fetch -q '${s.bare}' refs/heads/c1 && git rebase -q -x 'git status --short' HEAD~1 && git --exec-path`);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout.trim()).toBe(join(dir, "exec"));
+    expect(readlinkSync(join(dir, "exec", "git"))).toBe(join(dir, "git"));
+    expect(readFileSync(join(dir, "exec", "git-push"), "utf-8")).toBe(mirrorStub());
   });
 
   it("aliases never run, however they were written; push, send-pack and http-push are refused", () => {
@@ -529,7 +584,7 @@ describe.skipIf(!posix)("run push block: the dev git shim on real repositories",
     expect(scrubbed(s, env.PATH, s.task, "git config http.proxyAuthMethod").stdout.trim()).toBe("basic");
   });
 
-  it("an explicit push URL: push and an alias refused, a push git runs itself meets the env layer", () => {
+  it("an explicit push URL: push, an alias and a push git runs itself refused", () => {
     const s = scratch();
     s.git(s.main, "config", "remote.origin.pushurl", s.second);
     if (!modern()) return;
@@ -540,7 +595,7 @@ describe.skipIf(!posix)("run push block: the dev git shim on real repositories",
     refusedByShim(scrubbed(s, env.PATH, s.task, "git push origin HEAD"));
     refusedByShim(scrubbed(s, env.PATH, s.task, "git p origin HEAD"));
     userConfig(s);
-    blockedByEnvLayer(nestedPush(s, env.PATH, "git push origin HEAD:refs/heads/x"));
+    refusedByShim(nestedPush(s, env.PATH, "git push origin HEAD:refs/heads/x"));
     expect(refs(s.second)).toBe("");
     expect(refs(s.bare)).toBe("");
   });
@@ -563,6 +618,17 @@ describe.skipIf(!posix)("run push block: the dev git shim on real repositories",
     expect(b).not.toBe(a);
     expect(existsSync(join(a, "git"))).toBe(true);
     expect(readdirSync(a).sort()).toEqual(["cmds", "git", "git.cmd", "params"]);
+    // with a mirror: its entries, and the same content reused
+    const src = join(s.root, "exec-src");
+    mkdirSync(src);
+    const exec = { path: src, names: ["git-add", "git-push"] };
+    const m = writeShim(temp, "/usr/bin/git", "'a.b='\n", "status\n", exec);
+    expect(m).not.toBe(a);
+    expect(mode(join(m, "exec"))).toBe(0o700);
+    expect(readlinkSync(join(m, "exec", "git"))).toBe(join(m, "git"));
+    expect(readlinkSync(join(m, "exec", "git-add"))).toBe(join(src, "git-add"));
+    expect(readFileSync(join(m, "exec", "git-push"), "utf-8")).toBe(mirrorStub());
+    expect(writeShim(temp, "/usr/bin/git", "'a.b='\n", "status\n", exec)).toBe(m);
   });
 
   it("a parent that is a symlink is refused", () => {
@@ -641,8 +707,6 @@ const CLASSIFIER = [
   [["PUSH"], true],
   [["send-pack", "x"], true],
   [["http-push", "x"], true],
-  [["remote-https", "origin", "x"], true],
-  [["remote-ext", "a", "b"], true],
   [["-C", "d", "send-pack", "x"], true],
   [["--no-advice", "push"], true],
   [["--no-lazy-fetch", "push"], true],
@@ -678,6 +742,9 @@ const CLASSIFIER = [
   [["--exec-path"], false],
   [["--list-cmds=main"], false],
   [["help", "push"], false],
+  [["remote-https", "origin", "x"], false],
+  [["submodule--helper", "foreach"], false],
+  [["--super-prefix=a/", "status"], false],
   [["-c", "x.y=z"], false],
 ];
 
