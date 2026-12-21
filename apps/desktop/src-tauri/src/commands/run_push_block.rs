@@ -11,9 +11,12 @@
 //!    (`gitwand-push-block-<uid>/<hash>/`: `git`, a POSIX `sh` script,
 //!    `git.cmd` for cmd and PowerShell, and `params`, the block's own entries),
 //!    prepended to the turn's `PATH`. It refuses `push` and `send-pack` after
-//!    git's global options, and runs any other command with the real git (an
-//!    absolute path) after appending the block's entries to whatever
-//!    `GIT_CONFIG_PARAMETERS` the shell has then. QA found that Claude Code
+//!    git's global options, and a `-c` / `--config-env` there that sets an
+//!    alias, a URL rewrite (`insteadOf`, `pushInsteadOf`), a remote's `url` or
+//!    `pushurl`, or an include (any case). It runs any other command with the
+//!    real git (an absolute path) after appending the block's entries to whatever
+//!    `GIT_CONFIG_PARAMETERS` the shell has then; a shim that finds itself
+//!    again more than 8 deep (a configured git that calls `git`) stops. QA found that Claude Code
 //!    rebuilds `GIT_CONFIG_PARAMETERS` in its tool shells (and drops
 //!    `GIT_CONFIG_GLOBAL` and the `GIT_CONFIG_COUNT` trio), while a directory
 //!    prepended to `PATH` survives.
@@ -37,19 +40,21 @@
 //! Known limits:
 //! - `gh` or a forge API called directly;
 //! - an agent that runs git by its absolute path, or edits `PATH`, skips the
-//!   shim (the env layer may still apply);
-//! - past the shim: `git send-pack <url>`, which reads neither `insteadOf` nor
-//!   `pushInsteadOf`, and a git global option the shim does not know, which
-//!   ends its scan (the entries are still added);
-//! - past the shim too: an agent that clears its environment
-//!   (`GIT_CONFIG_PARAMETERS` included);
+//!   shim: then `git send-pack <url>` (which reads neither `insteadOf` nor
+//!   `pushInsteadOf`), the `-c` rules above, or a cleared environment get
+//!   through (the env layer may still apply otherwise);
+//! - a rule, alias or include written during the run where the shim does not
+//!   look: in a config file (`git config alias.s send-pack`, a longer
+//!   `pushInsteadOf`, a `pushurl`), or in the environment the shell gives git
+//!   (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_GLOBAL`);
+//! - a git global option the shim does not know ends its scan (the entries
+//!   are still added, so only `send-pack` gets past it);
+//! - `git.cmd`: cmd splits unquoted words at `=`, `,`, `;`; it checks every
+//!   bare word after an option that takes a value, but it has not been run on
+//!   Windows by the tests (its text is);
 //! - the Git version checked is GitWand's configured git: another, older `git`
 //!   on the agent's PATH may not honour the block (below 2.46, a remote's own
-//!   push URL);
-//! - a user `pushInsteadOf` rule longer than the empty prefix, or a `pushurl`
-//!   added during the run, in a config file or with `-c` on the command line
-//!   of a command the shim lets through (an alias of `push`: git adds its
-//!   `-c` entries after ours).
+//!   push URL).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -371,27 +376,37 @@ pub(crate) const SHIM_BROKEN_SENTENCE: &str =
 const SHIM_PARENT_PREFIX: &str = "gitwand-push-block-";
 
 /// Bumped when the shim text changes, so a new text gets a new directory.
-const SHIM_FORMAT: &str = "gitwand-push-shim-1";
+const SHIM_FORMAT: &str = "gitwand-push-shim-2";
 
-/// Global options git reads before its subcommand that take the next
-/// argument; and those that take none (the `=` forms are written in the
-/// scripts). Anything else ends the scan.
+/// What the shim prints when the real git it runs finds the shim again.
+pub(crate) const SHIM_LOOP_SENTENCE: &str =
+    "GitWand's git wrapper found itself instead of git, so this run cannot use git.";
+
+/// How many shims deep a git call may go before the shim stops (a configured
+/// git that is a wrapper calling `git` from `PATH` would find the shim again).
+const SHIM_MAX_DEPTH: u32 = 8;
+
+/// Global options git reads before its subcommand: those whose argument is a
+/// config key (`-c <key>=<value>`, `--config-env <key>=<var>`); those that take
+/// the next argument; the `=` forms; and those that take none. Anything else
+/// ends the scan.
+const SHIM_OPTS_KEY: [&str; 2] = ["-c", "--config-env"];
 const SHIM_OPTS_WITH_ARG: [&str; 6] = [
     "-C",
-    "-c",
     "--git-dir",
     "--work-tree",
     "--namespace",
-    "--config-env",
+    "--attr-source",
+    "--shallow-file",
 ];
 const SHIM_OPTS_EQ: [&str; 5] = [
     "--git-dir=",
     "--work-tree=",
     "--namespace=",
-    "--config-env=",
     "--exec-path=",
+    "--attr-source=",
 ];
-const SHIM_FLAGS: [&str; 12] = [
+const SHIM_FLAGS: [&str; 14] = [
     "--exec-path",
     "-p",
     "-P",
@@ -404,7 +419,42 @@ const SHIM_FLAGS: [&str; 12] = [
     "--noglob-pathspecs",
     "--icase-pathspecs",
     "--no-optional-locks",
+    "--no-lazy-fetch",
+    "--no-advice",
 ];
+
+/// Config keys the shim refuses on its command line (`-c`, `--config-env`),
+/// in any case: an alias (of `send-pack`, or of `push` with its own rules), a
+/// URL rewrite, a remote's URL, an include (which can bring all of those).
+/// `*` is any text; the others match as they are.
+const SHIM_REFUSED_KEYS: [&str; 7] = [
+    "alias.*",
+    "url.*.insteadof",
+    "url.*.pushinsteadof",
+    "remote.*.url",
+    "remote.*.pushurl",
+    "include.path",
+    "includeif.*.path",
+];
+
+/// `alias.*` -> `[aA][lL][iI][aA][sS].*`: an `sh` pattern in any case.
+fn sh_any_case(pattern: &str) -> String {
+    pattern
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphabetic() {
+                format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase())
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// A path in `git.cmd`: cmd reads `%` as a variable, so it is written `%%`.
+fn cmd_path(s: &str) -> String {
+    s.replace('%', "%%")
+}
 
 /// The three files of a shim directory.
 #[derive(Debug, Clone, PartialEq)]
@@ -438,6 +488,7 @@ fn sh_quote(s: &str) -> String {
 /// The text of the shim files for the real git `real_git` in directory
 /// `dir` (the `params` path is `dir` + `/params` for `sh`, `\params` for cmd).
 pub(crate) fn shim_files(real_git: &str, dir: &str, params: &str) -> ShimFiles {
+    let key_opts = SHIM_OPTS_KEY.join(" | ");
     let with_arg = SHIM_OPTS_WITH_ARG.join(" | ");
     let flags = SHIM_OPTS_EQ
         .iter()
@@ -445,19 +496,44 @@ pub(crate) fn shim_files(real_git: &str, dir: &str, params: &str) -> ShimFiles {
         .chain(SHIM_FLAGS.iter().map(|f| f.to_string()))
         .collect::<Vec<_>>()
         .join(" | ");
+    let keys = SHIM_REFUSED_KEYS
+        .iter()
+        .map(|k| sh_any_case(k))
+        .collect::<Vec<_>>()
+        .join(" | ");
     let git = format!(
         "#!/bin/sh\n\
-# Written by GitWand: the push block of a background run. A push is refused;\n\
-# any other git command runs the real git with the block's settings added.\n\
+# Written by GitWand: the push block of a background run. A push is refused,\n\
+# and so is a -c or --config-env that sets an alias, a URL rewrite, a remote's\n\
+# URL or an include; any other git command runs the real git with the block's\n\
+# settings added.\n\
+gw_refuse() {{\n\
+\tprintf '%s\\n' {refusal} >&2\n\
+\texit 1\n\
+}}\n\
+gw_key() {{\n\
+\tcase ${{1%%=*}} in\n\
+\t{keys}) gw_refuse ;;\n\
+\tesac\n\
+}}\n\
 skip=\n\
 sub=\n\
 for arg in \"$@\"; do\n\
-\tif [ -n \"$skip\" ]; then\n\
+\tcase $skip in\n\
+\tkey)\n\
+\t\tskip=\n\
+\t\tgw_key \"$arg\"\n\
+\t\tcontinue\n\
+\t\t;;\n\
+\targ)\n\
 \t\tskip=\n\
 \t\tcontinue\n\
-\tfi\n\
+\t\t;;\n\
+\tesac\n\
 \tcase $arg in\n\
-\t{with_arg}) skip=1 ;;\n\
+\t{key_opts}) skip=key ;;\n\
+\t--config-env=*) gw_key \"${{arg#--config-env=}}\" ;;\n\
+\t{with_arg}) skip=arg ;;\n\
 \t{flags}) ;;\n\
 \t*)\n\
 \t\tsub=$arg\n\
@@ -466,11 +542,19 @@ for arg in \"$@\"; do\n\
 \tesac\n\
 done\n\
 case $sub in\n\
-push | send-pack)\n\
-\tprintf '%s\\n' {refusal} >&2\n\
-\texit 1\n\
-\t;;\n\
+push | send-pack) gw_refuse ;;\n\
 esac\n\
+gw_depth=${{GITWAND_PUSH_SHIM_DEPTH:-0}}\n\
+case $gw_depth in\n\
+'' | *[!0-9]*) gw_depth=0 ;;\n\
+???*) gw_depth={max} ;;\n\
+esac\n\
+if [ \"$gw_depth\" -ge {max} ]; then\n\
+\tprintf '%s\\n' {looped} >&2\n\
+\texit 1\n\
+fi\n\
+GITWAND_PUSH_SHIM_DEPTH=$((gw_depth + 1))\n\
+export GITWAND_PUSH_SHIM_DEPTH\n\
 IFS= read -r gw_params < {params_path} || {{\n\
 \tprintf '%s\\n' {broken} >&2\n\
 \texit 1\n\
@@ -479,29 +563,32 @@ GIT_CONFIG_PARAMETERS=\"${{GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }}$gw_p
 export GIT_CONFIG_PARAMETERS\n\
 exec {real} \"$@\"\n",
         refusal = sh_quote(SHIM_REFUSAL_SENTENCE),
+        looped = sh_quote(SHIM_LOOP_SENTENCE),
         broken = sh_quote(SHIM_BROKEN_SENTENCE),
         params_path = sh_quote(&format!("{dir}/params")),
         real = sh_quote(real_git),
+        max = SHIM_MAX_DEPTH,
     );
     let mut c: Vec<String> = vec![
         "@echo off".into(),
-        "rem Written by GitWand: the push block of a background run. A push is refused;".into(),
-        "rem any other git command runs the real git with the block's settings added.".into(),
-        "rem cmd splits an unquoted a=b in two: after -c, --config-env or --exec-path".into(),
-        "rem the next word may be a value, so the word after it is checked too.".into(),
+        "rem Written by GitWand: the push block of a background run. A push is refused,".into(),
+        "rem and so is a -c or --config-env that sets an alias, a URL rewrite, a remote's".into(),
+        "rem URL or an include; any other git command runs the real git with the block's".into(),
+        "rem settings added. cmd splits an unquoted word at spaces, =, commas and".into(),
+        "rem semicolons: after an option that takes a value, every bare word up to the".into(),
+        "rem next option is checked for push and send-pack too.".into(),
         "setlocal EnableExtensions DisableDelayedExpansion".into(),
         "set \"gw_maybe=\"".into(),
         ":scan".into(),
         "set \"gw_a=%~1\"".into(),
         "if not defined gw_a goto run".into(),
     ];
+    for o in SHIM_OPTS_KEY {
+        c.push(format!("if \"%gw_a%\"==\"{o}\" goto key"));
+    }
+    c.push("if \"%gw_a:~0,13%\"==\"--config-env=\" goto keyeq".into());
     for o in SHIM_OPTS_WITH_ARG {
-        let maybe = if o == "-c" || o == "--config-env" {
-            "skipmaybe"
-        } else {
-            "skiparg"
-        };
-        c.push(format!("if \"%gw_a%\"==\"{o}\" goto {maybe}"));
+        c.push(format!("if \"%gw_a%\"==\"{o}\" goto skiparg"));
     }
     for o in SHIM_OPTS_EQ {
         c.push(format!("if \"%gw_a:~0,{}%\"==\"{o}\" goto flag", o.len()));
@@ -520,25 +607,53 @@ exec {real} \"$@\"\n",
             "if /i \"%gw_a%\"==\"push\" goto refuse",
             "if /i \"%gw_a%\"==\"send-pack\" goto refuse",
             "if not defined gw_maybe goto run",
-            "set \"gw_maybe=\"",
             "shift",
             "goto scan",
-            ":skipmaybe",
+            ":key",
+            "shift",
+            "set \"gw_k=%~1\"",
+            "goto checkkey",
+            ":keyeq",
+            "set \"gw_k=%gw_a:~13%\"",
+            ":checkkey",
+            "if not defined gw_k goto keyok",
+            "for /f \"delims==\" %%k in (\"%gw_k%\") do set \"gw_k=%%k\"",
+            "setlocal EnableDelayedExpansion",
+        ]
+        .map(String::from),
+    );
+    for k in SHIM_REFUSED_KEYS {
+        match k.split_once('*') {
+            None => c.push(format!("if /i \"!gw_k!\"==\"{k}\" goto refusekey")),
+            Some((pre, "")) => c.push(format!(
+                "if /i \"!gw_k:~0,{}!\"==\"{pre}\" goto refusekey",
+                pre.len()
+            )),
+            Some((pre, post)) => c.push(format!(
+                "if /i \"!gw_k:~0,{}!\"==\"{pre}\" if /i \"!gw_k:~-{}!\"==\"{post}\" goto refusekey",
+                pre.len(),
+                post.len()
+            )),
+        }
+    }
+    c.extend(
+        [
+            "endlocal",
+            ":keyok",
             "set \"gw_maybe=1\"",
             "shift",
-            "shift",
             "goto scan",
+            ":refusekey",
+            "endlocal",
+            "goto refuse",
             ":skiparg",
-            "set \"gw_maybe=\"",
+            "set \"gw_maybe=1\"",
             "shift",
             "shift",
             "goto scan",
             ":flagmaybe",
             "set \"gw_maybe=1\"",
-            "shift",
-            "goto scan",
             ":flag",
-            "set \"gw_maybe=\"",
             "shift",
             "goto scan",
             ":refuse",
@@ -548,9 +663,14 @@ exec {real} \"$@\"\n",
     c.push(format!("echo {SHIM_REFUSAL_SENTENCE} 1>&2"));
     c.push("exit /b 1".into());
     c.push(":run".into());
+    c.push("set \"gw_d=0\"".into());
+    c.push("set /a \"gw_d=GITWAND_PUSH_SHIM_DEPTH\" 2>nul".into());
+    c.push(format!("if %gw_d% GEQ {SHIM_MAX_DEPTH} goto loop"));
+    c.push("set /a \"GITWAND_PUSH_SHIM_DEPTH=gw_d+1\"".into());
     c.push("set \"gw_p=\"".into());
     c.push(format!(
-        "for /f \"usebackq delims=\" %%p in (\"{dir}\\params\") do set \"gw_p=%%p\""
+        "for /f \"usebackq delims=\" %%p in (\"{}\\params\") do set \"gw_p=%%p\"",
+        cmd_path(dir)
     ));
     c.push("if defined gw_p goto params".into());
     c.push(format!("echo {SHIM_BROKEN_SENTENCE} 1>&2"));
@@ -562,8 +682,11 @@ exec {real} \"$@\"\n",
     c.push(":append".into());
     c.push("set \"GIT_CONFIG_PARAMETERS=%GIT_CONFIG_PARAMETERS% %gw_p%\"".into());
     c.push(":exec".into());
-    c.push(format!("\"{real_git}\" %*"));
+    c.push(format!("\"{}\" %*", cmd_path(real_git)));
     c.push("exit /b %ERRORLEVEL%".into());
+    c.push(":loop".into());
+    c.push(format!("echo {SHIM_LOOP_SENTENCE} 1>&2"));
+    c.push("exit /b 1".into());
     let git_cmd = c.join("\r\n") + "\r\n";
     ShimFiles {
         git,
@@ -680,6 +803,10 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<(), String> {
 /// `<temp>/gitwand-push-block-<uid>/<hash>/` and returns that directory. The
 /// same content is the same directory; no other directory is touched.
 pub(crate) fn write_shim(temp: &Path, real_git: &str, params: &str) -> Result<PathBuf, String> {
+    // `git.cmd` quotes both paths with `"`: one inside cannot be written.
+    if real_git.contains('"') || temp.to_string_lossy().contains('"') {
+        return Err(SHIM_UNWRITABLE_SENTENCE.to_string());
+    }
     let parent = temp.join(shim_parent_name());
     private_dir(&parent)?;
     let dir = parent.join(shim_dir_name(real_git, params));
@@ -1138,6 +1265,31 @@ mod tests {
         assert!(c.contains(r#"if /i "%gw_a%"=="send-pack" goto refuse"#));
         assert!(c.contains("exit /b 1"));
         assert!(!c.contains("x.y=z"), "the entries stay in params");
+        // the refused config keys, case-insensitive
+        assert!(c.contains(r#"if /i "!gw_k:~0,6!"=="alias." goto refusekey"#));
+        assert!(c.contains(r#"if /i "!gw_k!"=="include.path" goto refusekey"#));
+        assert!(c.contains("GITWAND_PUSH_SHIM_DEPTH"));
+        assert!(c.contains(&format!("echo {SHIM_LOOP_SENTENCE} 1>&2")));
+        assert!(c.contains(r#"if "%gw_a%"=="--no-advice" goto flag"#));
+        assert!(c.contains(r#"if "%gw_a%"=="--attr-source" goto skiparg"#));
+    }
+
+    /// cmd reads `%` in a path as a variable: it is written `%%`.
+    #[test]
+    fn the_cmd_shim_doubles_percent_signs() {
+        let f = shim_files(r"C:\G%x%\git.exe", r"C:\Users\a%b\T\abc", "'x.y=z'\n");
+        assert!(f.git_cmd.contains(r#""C:\G%%x%%\git.exe" %*"#));
+        assert!(f.git_cmd.contains(r#"("C:\Users\a%%b\T\abc\params")"#));
+        // the sh shim keeps them as they are
+        assert!(f.git.contains(r"exec 'C:\G%x%\git.exe' "));
+    }
+
+    #[test]
+    fn the_sh_shim_checks_config_keys_without_tr() {
+        let f = shim_files("/usr/bin/git", "/tmp/gw/abc", "'x.y=z'\n");
+        assert!(f.git.contains("[aA][lL][iI][aA][sS].*"));
+        assert!(!f.git.contains("tr "));
+        assert!(f.git.contains("GITWAND_PUSH_SHIM_DEPTH"));
     }
 
     /// Real repositories: a main checkout with a linked worktree `task`, and
@@ -1599,13 +1751,73 @@ mod tests {
             assert_eq!(refs(&s.bare), "");
         }
 
+        /// The env layer's own error: the push went to the blocked transport.
+        fn blocked_by_env_layer(o: &Output) {
+            assert!(!o.status.success());
+            assert!(
+                String::from_utf8_lossy(&o.stderr).contains("gitwand-push-blocked"),
+                "{}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+        }
+
         #[test]
-        fn shim_an_alias_push_meets_the_env_layer_again() {
+        fn shim_a_config_file_alias_push_meets_the_env_layer_again() {
             let s = scratch("shim-alias");
+            ok(&s.main, &["config", "alias.p", "push"]);
             let (_, path) = shimmed(&s, &s.task);
-            let p = scrubbed(&s, &path, &s.task, "git -c alias.p=push p origin HEAD");
-            assert!(!p.status.success());
+            // without the shim, the same scrubbed env pushes through the alias
+            let orig = std::env::var_os("PATH").unwrap();
+            let dry = scrubbed(&s, &orig, &s.task, "git p -q --dry-run origin HEAD");
+            assert!(
+                dry.status.success(),
+                "{}",
+                String::from_utf8_lossy(&dry.stderr)
+            );
+            blocked_by_env_layer(&scrubbed(&s, &path, &s.task, "git p origin HEAD"));
             assert_eq!(refs(&s.bare), "");
+        }
+
+        #[test]
+        fn shim_command_line_aliases_and_url_rules_are_refused() {
+            let s = scratch("shim-cli-config");
+            let (_, path) = shimmed(&s, &s.task);
+            let bare = s.bare.to_str().unwrap();
+            // without the shim, an alias of send-pack pushes (the review's case)
+            let orig = std::env::var_os("PATH").unwrap();
+            let control = scrubbed(
+                &s,
+                &orig,
+                &s.task,
+                &format!("git -c alias.s=send-pack s '{bare}' HEAD:refs/heads/control"),
+            );
+            assert!(
+                control.status.success(),
+                "{}",
+                String::from_utf8_lossy(&control.stderr)
+            );
+            let before = refs(&s.bare);
+            for script in [
+                format!("git -c alias.s=send-pack s '{bare}' HEAD:refs/heads/x"),
+                format!("git -c ALIAS.S=send-pack S '{bare}' HEAD:refs/heads/x"),
+                format!(
+                    "git -c alias.p=push -c 'url.{bare}.pushInsteadOf={bare}' p origin HEAD:refs/heads/x"
+                ),
+                format!("git -c alias.p=push -c 'remote.origin.pushurl={bare}' p origin HEAD:refs/heads/x"),
+                format!("V=send-pack git --config-env=alias.s=V s '{bare}' HEAD:refs/heads/x"),
+                format!("V=send-pack git --config-env alias.s=V s '{bare}' HEAD:refs/heads/x"),
+            ] {
+                refused_by_shim(&scrubbed(&s, &path, &s.task, &script));
+            }
+            assert_eq!(refs(&s.bare), before);
+            // a harmless -c still works
+            let c = scrubbed(
+                &s,
+                &path,
+                &s.task,
+                "git -c user.name=x -c user.email=x@example.com commit --allow-empty -m x",
+            );
+            assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
         }
 
         #[test]
@@ -1657,7 +1869,7 @@ mod tests {
         }
 
         #[test]
-        fn shim_an_explicit_pushurl_is_refused_through_an_alias() {
+        fn shim_an_explicit_pushurl_is_refused_and_an_alias_meets_the_env_layer() {
             let s = scratch("shim-pushurl");
             let second = s.root.join("second.git");
             ok(&s.root, &["init", "-q", "--bare", second.to_str().unwrap()]);
@@ -1668,13 +1880,21 @@ mod tests {
             if real_version() < Some(PUSHURL_RESET_MIN) {
                 return;
             }
+            ok(&s.main, &["config", "alias.p", "push"]);
             let (dir, path) = shimmed(&s, &s.task);
             assert!(std::fs::read_to_string(dir.join("params"))
                 .unwrap()
                 .contains("'remote.origin.pushurl='"));
-            for script in ["git push origin HEAD", "git -c alias.p=push p origin HEAD"] {
-                assert!(!scrubbed(&s, &path, &s.task, script).status.success());
-            }
+            // without the shim, the alias pushes to the push URL
+            let orig = std::env::var_os("PATH").unwrap();
+            let dry = scrubbed(&s, &orig, &s.task, "git p -q --dry-run origin HEAD");
+            assert!(
+                dry.status.success(),
+                "{}",
+                String::from_utf8_lossy(&dry.stderr)
+            );
+            refused_by_shim(&scrubbed(&s, &path, &s.task, "git push origin HEAD"));
+            blocked_by_env_layer(&scrubbed(&s, &path, &s.task, "git p origin HEAD"));
             assert_eq!(refs(&second), "");
             assert_eq!(refs(&s.bare), "");
         }
@@ -1771,6 +1991,161 @@ mod tests {
                 .to_string_lossy()
                 .into_owned();
             assert!(p.ends_with(":/usr/bin:/bin"), "{p}");
+        }
+
+        /// The arguments the shim refuses, and those it passes on (to a fake
+        /// git that prints `RAN`). The same table is in the parity test.
+        pub(super) const CLASSIFIER: &[(&[&str], bool)] = &[
+            (&["push"], true),
+            (&["send-pack", "x"], true),
+            (&["-C", "d", "send-pack", "x"], true),
+            (&["--no-advice", "push"], true),
+            (&["--no-lazy-fetch", "push"], true),
+            (&["--attr-source", "HEAD", "push"], true),
+            (&["--attr-source=HEAD", "push"], true),
+            (&["--shallow-file", "f", "push"], true),
+            (&["-c", "alias.s=send-pack", "s", "x"], true),
+            (&["-c", "ALIAS.P=push", "P"], true),
+            (&["-c", "Alias.p"], true),
+            (&["--config-env", "alias.s=V", "s"], true),
+            (&["--config-env=alias.s=V", "s"], true),
+            (&["-c", "url./x.pushInsteadOf=/x", "status"], true),
+            (&["-c", "url.a.b.InsteadOf=c", "fetch"], true),
+            (&["-c", "remote.origin.pushurl=/x", "status"], true),
+            (&["-c", "Remote.Origin.URL=/x", "status"], true),
+            (&["-c", "include.path=/x", "status"], true),
+            (&["-c", "includeIf.gitdir:/x/.path=/y", "status"], true),
+            (&["status"], false),
+            (&["commit", "-m", "push"], false),
+            (&["-c", "user.name=x", "commit"], false),
+            (&["--config-env=user.name=V", "status"], false),
+            (&["-c", "remote.origin.fetch=x", "status"], false),
+            (&["-c", "core.aliases=1", "status"], false),
+            (&["-c", "aliasx.y=1", "status"], false),
+            (&["--no-pager", "log"], false),
+            (&["--unknown-option", "push"], false),
+        ];
+
+        /// A fake real git in `root`: prints `RAN`.
+        fn fake_git(root: &Path, body: &str) -> String {
+            use std::os::unix::fs::PermissionsExt;
+            let p = root.join("fake-git");
+            std::fs::write(&p, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::create_dir_all(root.join("tmp")).unwrap();
+            p.to_string_lossy().into_owned()
+        }
+
+        #[test]
+        fn shim_classifier_table() {
+            let s = scratch("shim-classifier");
+            let real = fake_git(&s.root, "echo RAN\n");
+            let dir = write_shim(&s.root.join("tmp"), &real, "'a.b='\n").unwrap();
+            for (args, refused) in CLASSIFIER {
+                let o = Command::new("/bin/sh")
+                    .arg(dir.join("git"))
+                    .args(*args)
+                    .env_clear()
+                    .env("PATH", "/usr/bin:/bin")
+                    .env("V", "send-pack")
+                    .output()
+                    .unwrap();
+                let out = String::from_utf8_lossy(&o.stdout);
+                let err = String::from_utf8_lossy(&o.stderr);
+                if *refused {
+                    assert!(!o.status.success(), "{args:?}");
+                    assert!(err.contains(SHIM_REFUSAL_SENTENCE), "{args:?}: {err}");
+                    assert!(!out.contains("RAN"), "{args:?}");
+                } else {
+                    assert!(o.status.success(), "{args:?}: {err}");
+                    assert_eq!(out.trim(), "RAN", "{args:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn shim_a_git_that_finds_the_shim_again_stops() {
+            let s = scratch("shim-loop");
+            let counter = s.root.join("count");
+            // a "real git" that calls git from PATH: the shim again; it gives
+            // up by itself after 20 rounds so a missing guard cannot hang
+            let real = fake_git(
+                &s.root,
+                &format!(
+                    "n=$(cat '{c}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '{c}'\n[ $n -gt 20 ] && {{ echo gave-up; exit 3; }}\nexec git \"$@\"\n",
+                    c = counter.display()
+                ),
+            );
+            let dir = write_shim(&s.root.join("tmp"), &real, "'a.b='\n").unwrap();
+            let mut path = dir.into_os_string();
+            path.push(":/usr/bin:/bin");
+            let o = Command::new("/bin/sh")
+                .args(["-c", "git status"])
+                .env_clear()
+                .env("PATH", &path)
+                .output()
+                .unwrap();
+            assert!(!o.status.success());
+            let err = String::from_utf8_lossy(&o.stderr);
+            assert!(err.contains(SHIM_LOOP_SENTENCE), "{err}");
+            let n: u32 = std::fs::read_to_string(&counter)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert!(n <= 10, "{n}");
+        }
+
+        #[test]
+        fn shim_paths_with_a_space_and_a_quote_work_and_a_double_quote_is_refused() {
+            let s = scratch("shim-odd-paths");
+            let temp = s.root.join("a b'c");
+            std::fs::create_dir_all(&temp).unwrap();
+            let mut cmd = Command::new("true");
+            apply_push_shim(&mut cmd, &temp, "git", &push_block_entries(&[])).unwrap();
+            let path = cmd
+                .get_envs()
+                .find(|(k, _)| *k == "PATH")
+                .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+                .unwrap();
+            let st = scrubbed(&s, &path, &s.task, "git status --short");
+            assert!(
+                st.status.success(),
+                "{}",
+                String::from_utf8_lossy(&st.stderr)
+            );
+            refused_by_shim(&scrubbed(&s, &path, &s.task, "git push origin HEAD"));
+            let quoted = s.root.join("q\"x");
+            std::fs::create_dir_all(&quoted).unwrap();
+            assert_eq!(
+                write_shim(&quoted, "/usr/bin/git", "'a.b='\n"),
+                Err(SHIM_UNWRITABLE_SENTENCE.to_string())
+            );
+            assert_eq!(
+                write_shim(&s.root.join("tmp"), "/usr/b\"in/git", "'a.b='\n"),
+                Err(SHIM_UNWRITABLE_SENTENCE.to_string())
+            );
+        }
+
+        #[test]
+        fn apply_push_block_puts_both_layers() {
+            let s = scratch("apply-both");
+            let mut cmd = Command::new("true");
+            apply_push_block(&mut cmd, &s.task).unwrap();
+            let env: HashMap<String, String> = cmd
+                .get_envs()
+                .filter_map(|(k, v)| {
+                    Some((
+                        k.to_string_lossy().into_owned(),
+                        v?.to_string_lossy().into_owned(),
+                    ))
+                })
+                .collect();
+            assert!(env["GIT_CONFIG_PARAMETERS"]
+                .ends_with("'url.gitwand-push-blocked:///.pushInsteadOf='"));
+            let first = std::env::split_paths(&env["PATH"]).next().unwrap();
+            assert!(first.starts_with(std::env::temp_dir().join(shim_parent_name())));
+            assert!(first.join("git").is_file());
         }
     }
 }
