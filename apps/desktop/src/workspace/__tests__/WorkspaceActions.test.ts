@@ -11,9 +11,22 @@ vi.mock("../../utils/backend-runs", async () => (await import("./workspaceAction
 vi.mock("../../utils/backend-actions", async (importOriginal) =>
   (await import("./workspaceActionsMocks")).actionsBackendMock(await importOriginal<typeof import("../../utils/backend-actions")>()),
 );
-vi.mock("../../utils/backend", async (importOriginal) =>
-  (await import("./workspaceActionsMocks")).shellBackendMock(await importOriginal<typeof import("../../utils/backend")>()),
-);
+vi.mock("../../utils/backend", async (importOriginal) => ({
+  ...(await (await import("./workspaceActionsMocks")).shellBackendMock(await importOriginal<typeof import("../../utils/backend")>())),
+  gitRemoteInfo: vi.fn(async () => ({ provider: "github" })),
+}));
+// A pull request with one failing check, for the built-in Fix the CI.
+vi.mock("../../utils/backend-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backend-pr")>()),
+  ghBranchPr: vi.fn(async () => ({ number: 7, url: "https://github.com/o/r/pull/7", base: "main", head_ref_oid: "abc", merged_at: null, merge_commit_oid: null, is_draft: false })),
+  ghPrChecks: vi.fn(async () => [{ name: "build", state: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/o/r/actions/runs/1/job/9", commitSha: "abc" }]),
+  ghJobLogTail: vi.fn(async () => "boom"),
+}));
+vi.mock("../../utils/backend-task-changes", () => ({
+  taskChanges: vi.fn(async () => ({
+    target: { ref: "main", source: "default-branch" }, mergeBase: "dead", diffBase: "dead", files: [], truncated: false, uncommittedOnly: false, reason: null,
+  })),
+}));
 vi.mock("../../utils/backend-tasks", async () => (await import("./workspaceShellMocks")).backendTasksMock());
 vi.mock("../FilesMode.vue", async () => (await import("./workspaceShellMocks")).filesModeStub());
 vi.mock("../workspaceMenu", async (importOriginal) =>
@@ -158,6 +171,20 @@ describe("WorkspaceShell: Actions", () => {
     await settle();
     const rec = sharedRunRecords().all().find((r) => r.taskPath === X)!;
     expect(rec.origin).toEqual({ kind: "action", key: personalKey({ id: "p1", name: "Tidy" }), source: "personal", name: "Tidy" });
+  });
+
+  it("starting from the built-in Fix the CI's form records it as the run's origin", async () => {
+    await mountShell();
+    await openFromLauncher();
+    rowByName("Fix the CI").querySelector<HTMLButtonElement>("button[data-run]")!.click();
+    await vi.waitFor(() => expect(picker()).toBeNull(), { timeout: 5000 });
+    await vi.waitFor(() => expect(modal() && modal()!.querySelector("textarea")).toBeTruthy(), { timeout: 5000 });
+    await settle();
+    modal()!.querySelector<HTMLButtonElement>(".bm-btn--primary")!.click();
+    await vi.waitFor(() => expect(fake.started).toHaveLength(1), { timeout: 5000 });
+    await settle();
+    const rec = sharedRunRecords().all().find((r) => r.taskPath === X)!;
+    expect(rec.origin).toEqual({ kind: "action", key: "fix-ci", source: "builtin", name: "Fix the CI" });
   });
 
   it("Run without an Action opens the empty form", async () => {

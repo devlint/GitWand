@@ -128,7 +128,7 @@ describe("choose: trust", () => {
     expect(deps.openForm).toHaveBeenCalledTimes(1);
     const [task, preset, thirdParty] = deps.openForm.mock.calls[0];
     expect(task).toBe(TASK);
-    expect(preset).toMatchObject({ prompt: "work on main", source: "repository", level: "read", fileName: "t.md", name: "T" });
+    expect(preset).toMatchObject({ key: "t", prompt: "work on main", source: "repository", level: "read", fileName: "t.md", name: "T" });
     expect(thirdParty).toBe(false);
     expect(launch.trustAsk.value).toBeNull();
     expect(launch.picker.value).toBeNull();
@@ -416,6 +416,7 @@ describe("runByKey", () => {
     expect(deps.openForm).toHaveBeenCalledTimes(1);
     const [, preset] = deps.openForm.mock.calls[0];
     expect(preset!.source).toBe("builtin");
+    expect(preset!.key).toBe("fix-ci");
     expect(preset!.prompt).toContain("build");
     expect(preset!.prompt).toContain("PR #7");
     expect(deps.openForm.mock.calls[0][2]).toBe(true);

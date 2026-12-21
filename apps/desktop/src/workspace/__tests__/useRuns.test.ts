@@ -239,7 +239,7 @@ describe("useRuns", () => {
     const earlier = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false, origin });
     const tab = await runs.startRun({ ...opts, level: "read", resumeOf: earlier, origin: null });
     expect(records.recordForSession(tab.sessionId)!.origin).toEqual(origin);
-    const plain = records.add({ ...earlier, id: undefined, origin: null } as never);
+    const plain = records.add({ taskPath: "/t", agent: "claude", title: "old", level: "read", maxTurns: 5, maxBudgetUsd: 1, startedAt: Date.now() - 1000, agentSessionId: "abc-12345678", endedAt: 1, outcome: "done", turns: 1, costUsd: null, dismissed: false, origin: null });
     const tab2 = await runs.startRun({ ...opts, level: "read", resumeOf: plain, origin });
     expect(records.recordForSession(tab2.sessionId)!.origin).toBeNull();
   });
