@@ -66,8 +66,8 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
   let running = false;
   let cancel: (() => void) | null = null;
   let pass: Promise<void> | null = null;
-  /** A kick during a pass: its 5 s timer stands, the pass does not replace it. */
-  let kickedDuringPass = false;
+  /** Set by stop(): a pass in flight starts nothing more. Cleared by start(). */
+  let stopped = false;
 
   function clearTimer(): void {
     cancel?.();
@@ -79,7 +79,9 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     if (!running) return;
     cancel = deps.setTimer(() => {
       cancel = null;
-      void tick();
+      // A pass still running (a kick's timer outlasted by it): run again once it ends.
+      if (pass) void pass.then(() => (running ? tick() : undefined));
+      else void tick();
     }, ms);
   }
 
@@ -129,10 +131,12 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     const name = entry?.name ?? enable.name;
     const label = deps.label(task);
     if (decision.kind === "start" && entry) {
+      // Stopped, or the task archived or removed while the pass read: start nothing.
+      if (stopped || !stillTask(task)) return;
       let result: Awaited<ReturnType<typeof launchBot>>;
       try {
-        // `entry.level` is the enabled level: launchBot refuses any other.
-        result = await deps.launch(task, entry, entry.level ?? enable.level, ev);
+        // The level the Bot was enabled at (the consent record); launchBot refuses any other.
+        result = await deps.launch(task, entry, enable.level, ev);
       } catch (e) {
         result = { ok: false, reason: message(e) };
       }
@@ -158,6 +162,13 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
       if (entry.action) extra.actionName = entry.action.name;
     }
     line(group, task, ev, skipTitle(decision.reason, name, label, perDay, ev), extra);
+  }
+
+  /** The task is still listed, and not archived. */
+  function stillTask(task: Task): boolean {
+    return deps.groups().some(
+      (g) => g.tasks.some((t) => t.path === task.path) && !g.archived.some((a) => a.path === task.path),
+    );
   }
 
   async function onTask(group: TaskGroup, task: Task): Promise<void> {
@@ -196,6 +207,7 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     if (!deps.offline() && deps.store.anyEnabled()) {
       for (const group of deps.groups()) {
         for (const task of group.tasks) {
+          if (stopped) return;
           if (task.isMain || task.branch === "") continue;
           try {
             await onTask(group, task);
@@ -209,10 +221,10 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
 
   function tick(): Promise<void> {
     if (pass) return pass;
-    kickedDuringPass = false;
     pass = runPass().finally(() => {
       pass = null;
-      if (kickedDuringPass) return;
+      // A kick during the pass armed its own timer: keep it.
+      if (cancel) return;
       // Offline keeps polling, so the engine reads again once back online.
       if (deps.store.anyEnabled()) arm(BOT_POLL_MS);
       else clearTimer();
@@ -224,16 +236,17 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     tick,
     kick() {
       if (!running) return;
-      if (pass) kickedDuringPass = true;
       arm(BOT_FIRST_TICK_MS);
     },
     start() {
       if (running) return;
       running = true;
+      stopped = false;
       if (deps.store.anyEnabled()) arm(BOT_FIRST_TICK_MS);
     },
     stop() {
       running = false;
+      stopped = true;
       clearTimer();
     },
   };

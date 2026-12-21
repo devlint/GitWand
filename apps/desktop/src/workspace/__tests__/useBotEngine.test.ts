@@ -105,7 +105,18 @@ function engineFor(w: World, o: { launch?: (t: Task, b: BotEntry, l: RunLevel, e
     },
   };
   const engine = createBotEngine(deps as unknown as BotEngineDeps);
-  return { engine, deps, store, records, ci };
+  return { engine, deps, store, records, ci, group };
+}
+
+/** The next `ci.read` waits until `release()`; the others answer at once. */
+function holdNextRead(ci: { read: ReturnType<typeof vi.fn> }, w: World) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  ci.read.mockImplementationOnce(async (t: Task) => {
+    await gate;
+    return w.ci.get(t.path) ?? null;
+  });
+  return () => release();
 }
 
 const fill = (key: keyof typeof en, ...args: Array<string | number>) =>
@@ -421,6 +432,63 @@ describe("useBotEngine", () => {
     await engine.tick();
     expect(deps.launch).toHaveBeenCalledTimes(1);
   });
+
+  it("a kick outlasted by a slow pass: polling goes on after it", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    enableBot(w);
+    const { engine, deps, ci } = engineFor(w);
+    const release = holdNextRead(ci, w);
+    engine.start();
+    await vi.advanceTimersByTimeAsync(BOT_FIRST_TICK_MS);
+    expect(deps.listBots).toHaveBeenCalledTimes(1);
+    engine.kick();
+    await vi.advanceTimersByTimeAsync(BOT_FIRST_TICK_MS);
+    // The kick's timer fired while the pass still waited on the CI.
+    expect(deps.listBots).toHaveBeenCalledTimes(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    // The kicked pass runs once the slow one ends, and a timer stays armed.
+    expect(deps.listBots).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(BOT_POLL_MS);
+    expect(deps.listBots).toHaveBeenCalledTimes(3);
+    engine.stop();
+  });
+
+  it("stop during a pass: nothing more is started", async () => {
+    const w = world([task(1), task(2)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    w.ci.set("/r/t2", failing(8, "b"));
+    enableBot(w);
+    const { engine, deps, ci } = engineFor(w);
+    const release = holdNextRead(ci, w);
+    engine.start();
+    await vi.advanceTimersByTimeAsync(BOT_FIRST_TICK_MS);
+    engine.stop();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(deps.launch).not.toHaveBeenCalled();
+    expect(deps.listBots).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  for (const how of ["archived", "removed"] as const) {
+    it(`a task ${how} during the pass is not started`, async () => {
+      const w = world([task(1)]);
+      w.ci.set("/r/t1", failing(7, "a"));
+      enableBot(w);
+      const { engine, deps, ci, group } = engineFor(w);
+      const release = holdNextRead(ci, w);
+      const done = engine.tick();
+      await vi.advanceTimersByTimeAsync(0);
+      if (how === "archived") group.archived = [{ id: "t1", path: "/r/t1", name: null, archivedAt: 1, removed: false, snapshotId: null, gone: false }];
+      else group.tasks = [];
+      release();
+      await done;
+      expect(deps.launch).not.toHaveBeenCalled();
+    });
+  }
 
   it("a tick called during a pass returns the same promise", async () => {
     const w = world([task(1)]);
