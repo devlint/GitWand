@@ -183,11 +183,11 @@ describe("help topics", () => {
 
   it("the push-block limits are all named, in every language", () => {
     const limits: Record<string, string[]> = {
-      en: ["git config --get", "git config -e", "through gh or a forge's API", "edits a Git config file directly", "GIT_CONFIG_GLOBAL", "by its full path", "changes its PATH", "git send-pack with a URL", "-c settings", "an emptied environment", "2.46.0"],
-      fr: ["git config --get", "git config -e", "avec gh ou l'API d'une forge", "modifie directement un fichier de configuration Git", "GIT_CONFIG_GLOBAL", "par son chemin complet", "modifie son PATH", "git send-pack avec une URL", "réglages -c", "un environnement vidé", "2.46.0"],
-      es: ["git config --get", "git config -e", "con gh o con la API de una forja", "edita directamente un archivo de configuración de Git", "GIT_CONFIG_GLOBAL", "por su ruta completa", "cambia su PATH", "git send-pack con una URL", "ajustes -c", "un entorno vaciado", "2.46.0"],
-      "pt-BR": ["git config --get", "git config -e", "com gh ou com a API de uma forja", "edita diretamente um arquivo de configuração do Git", "GIT_CONFIG_GLOBAL", "pelo caminho completo", "altera o próprio PATH", "git send-pack com uma URL", "configurações -c", "um ambiente limpo", "2.46.0"],
-      "zh-CN": ["git config --get", "git config -e", "gh 或代码托管平台 API", "直接编辑 Git 配置文件", "GIT_CONFIG_GLOBAL", "用完整路径运行 git", "修改自身 PATH", "带 URL 的 git send-pack", "-c 设置", "清空的环境变量", "2.46.0"],
+      en: ["git push, git send-pack, git http-push", "any git alias", "added to the PATH later", "through gh or a forge's API", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "by its full path", "changes its PATH", "git rebase --exec", "git send-pack with a URL", "an emptied environment", "PowerShell", "2.18", "2.46.0"],
+      fr: ["git push, git send-pack, git http-push", "tout alias git", "ajouté au PATH ensuite", "avec gh ou l'API d'une forge", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "par son chemin complet", "modifie son PATH", "git rebase --exec", "git send-pack avec une URL", "un environnement vidé", "PowerShell", "2.18", "2.46.0"],
+      es: ["git push, git send-pack, git http-push", "cualquier alias de git", "añadido al PATH después", "con gh o con la API de una forja", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "por su ruta completa", "cambia su PATH", "git rebase --exec", "git send-pack con una URL", "un entorno vaciado", "PowerShell", "2.18", "2.46.0"],
+      "pt-BR": ["git push, git send-pack, git http-push", "qualquer alias do git", "adicionado ao PATH depois", "com gh ou com a API de uma forja", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "pelo caminho completo", "altera o próprio PATH", "git rebase --exec", "git send-pack com uma URL", "um ambiente limpo", "PowerShell", "2.18", "2.46.0"],
+      "zh-CN": ["git push、git send-pack、git http-push", "任何 git 别名", "之后才作为 git 命令加入 PATH", "gh 或代码托管平台 API", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "用完整路径运行 git", "修改自身 PATH", "git rebase --exec", "带 URL 的 git send-pack", "清空的环境变量", "PowerShell", "2.18", "2.46.0"],
     };
     for (const [code, d] of Object.entries(DICTS)) {
       for (const l of limits[code]) expect(d["help.runs.note7"], `${code} ${l}`).toContain(l);

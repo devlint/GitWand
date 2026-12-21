@@ -943,7 +943,7 @@ const dict: Record<WorkspaceKey, string> = {
   "help.runs.note4": "如果你关闭运行的标签页或退出 GitWand，运行就会停止。之后它会列在“会话”模式的顶部，并带有“继续”：它会在同一对话中用新的指令接着运行。",
   "help.runs.note5": "每个智能体都使用它在这台电脑上的安装和登录：请先安装并登录。Codex 运行暂不支持 Windows。",
   "help.runs.note6": "运行只在拥有自己工作树的任务中进行，绝不在主检出中进行。",
-  "help.runs.note7": "运行无法通过 git 推送：GitWand 启动每次运行时都带有使 git push 失败的 Git 设置，并把自己的 git 包装程序放在运行 PATH 中系统 git 的前面。包装程序会拒绝 git push、git send-pack 和 git config -e，也会拒绝任何涉及别名、URL 规则或推送 URL 的 -c、git config 或 git remote set-url / add；对这类键的单纯 git config --get 仍然可用。你仓库的配置和钩子不会被更改。这是一道防护，而不是保证。它拦不住通过 gh 或代码托管平台 API 发布的智能体、直接编辑 Git 配置文件的智能体，或在自身 shell 中设置 GIT_CONFIG_GLOBAL 或 GIT_CONFIG_PARAMETERS 的智能体。用完整路径运行 git 或修改自身 PATH 的智能体会绕过包装程序：此时带 URL 的 git send-pack、-c 设置或清空的环境变量也能通过。对于有自己推送 URL 的远程仓库，智能体 PATH 中较旧的 git（2.46.0 之前）也可能不受拦截。发布仍然被指令禁止，对 Claude Code 还有权限卡片把关。",
+  "help.runs.note7": "运行无法通过 git 推送：GitWand 启动每次运行时都带有使 git push 失败的 Git 设置，并把自己的 git 包装程序放在运行 PATH 中系统 git 的前面。包装程序只运行 git 自身的命令（在运行开始时列出）：它会拒绝 git push、git send-pack、git http-push 和任何 git 别名（无论别名是如何写入的），以及之后才作为 git 命令加入 PATH 的程序；git config 和 git remote 照常可用。你仓库的配置和钩子不会被更改。这是一道防护，而不是保证。它拦不住通过 gh 或代码托管平台 API 发布的智能体，或在自身 shell 中设置 GIT_EXEC_PATH、GIT_CONFIG_GLOBAL 或 GIT_CONFIG_PARAMETERS 的智能体。用完整路径运行 git 或修改自身 PATH 的智能体会绕过包装程序，而 git 自己运行的命令（git rebase --exec、钩子）会先找到系统的 git：在这些情况下，带 URL 的 git send-pack、别名或清空的环境变量都能通过。在 Windows 的 cmd 或 PowerShell 中，未加引号且含有 =、逗号或分号的选项值可能让包装程序看不到真正的命令。早于 2.18 的 git 无法列出自己的命令，因此运行会被拒绝；对于有自己推送 URL 的远程仓库，智能体 PATH 中较旧的 git（2.46.0 之前）也可能不受拦截。发布仍然被指令禁止，对 Claude Code 还有权限卡片把关。",
   "help.actions.title": "操作",
   "help.actions.blurb": "把一条指令保存一次，之后一键在后台运行。",
   "help.actions.intro1": "操作是以名称保存的后台运行：一条指令，以及可选的智能体、级别和上限。你可以一键在某个任务上启动它，GitWand 会从任务中补全它所需的内容：分支、改动和拉取请求。",
