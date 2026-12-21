@@ -225,6 +225,11 @@ describe("resolveInstruction", () => {
     it("without a conflicted dep it refuses the same way (deps built before it stay valid)", async () => {
       expect(await resolveInstruction("{conflictedFiles}", TASK, deps({ conflicted: undefined }))).toEqual({ ok: false, refusal: "needsConflicts" });
     });
+    it("refuses needsBranch on a detached task, without reading the files", async () => {
+      const d = deps();
+      expect(await resolveInstruction("{conflictedFiles}", { ...TASK, branch: "" }, d)).toEqual({ ok: false, refusal: "needsBranch" });
+      expect(d.conflicted).not.toHaveBeenCalled();
+    });
     it("a failed read is a failed refusal", async () => {
       const r = await resolveInstruction("{conflictedFiles}", TASK, deps({ conflicted: vi.fn(async () => { throw new Error("nope"); }) }));
       expect(r).toEqual({ ok: false, refusal: "failed", detail: "nope" });

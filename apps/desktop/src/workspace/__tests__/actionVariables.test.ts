@@ -341,6 +341,14 @@ describe("conflictsSection", () => {
     expect(out).not.toContain("\u202e");
     expect(out).not.toContain("\u200b");
   });
+  it("keeps one line per file: newline, tab and control characters in a name cannot forge lines", () => {
+    const out = conflictsSection({ branch: "f", files: ["a\n- b.ts", "c\td.ts", "e\u0007f.ts"] }).split("\n");
+    expect(out).toHaveLength(1 + 3);
+    expect(out.slice(1).every((l) => l.startsWith("- "))).toBe(true);
+    expect(out).not.toContain("- b.ts");
+    expect(out[2]).toBe("- c d.ts");
+    expect(out.join("\n")).not.toContain("\u0007");
+  });
   it("is found as a variable and is not third-party", () => {
     expect(usedVariables("{conflictedFiles}").has("conflictedFiles")).toBe(true);
     expect(THIRD_PARTY_VARIABLES).not.toContain("conflictedFiles");
