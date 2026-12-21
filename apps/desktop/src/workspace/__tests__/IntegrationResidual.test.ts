@@ -262,6 +262,12 @@ describe("IntegrationResidual — the agent and the lock", () => {
     expect(events).toEqual([["resolve", "a.ts"]]);
   });
 
+  it("every conflict decided: no button, nothing is left to give", async () => {
+    await mount({ files: [], canFinish: true, agentRun: { reason: null, pending: false } });
+    expect(host.textContent).toContain(tw("integration.allDecided"));
+    expect(give()).toBeUndefined();
+  });
+
   it("no agentRun: no button", async () => {
     await mount();
     expect(give()).toBeUndefined();

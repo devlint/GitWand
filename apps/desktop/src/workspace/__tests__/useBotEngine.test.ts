@@ -341,7 +341,7 @@ describe("useBotEngine", () => {
     w.bots.set("/r/t1", [file(BOT, edited)]);
     await engine.tick();
     expect(deps.launch).not.toHaveBeenCalled();
-    expect(records.map((r) => r.title)).toEqual([fill("feed.botSkipChanged", "Fix bot", "label feat/t1")]);
+    expect(records.map((r) => r.title)).toEqual([fill("feed.botSkipChanged", "Fix bot", "label feat/t1", fill("bot.reason.ciFailed", 7))]);
     // Turned on again, as the line invites: the same head now starts (bot.enableAlready).
     enableBot(w, { text: edited });
     await engine.tick();
@@ -468,7 +468,7 @@ describe("useBotEngine", () => {
     await engine.tick();
     expect(deps.launch).not.toHaveBeenCalled();
     expect(records).toEqual([{
-      kind: "bot-skipped", repoPath: ROOT, taskPath: "/r/t1", title: fill("feed.botSkipChanged", "Fix bot", "label feat/t1"),
+      kind: "bot-skipped", repoPath: ROOT, taskPath: "/r/t1", title: fill("feed.botSkipChanged", "Fix bot", "label feat/t1", fill("bot.reason.ciFailed", 7)),
       body: "label feat/t1", prNumber: 7,
     }]);
   });
@@ -518,7 +518,7 @@ describe("useBotEngine", () => {
     expect(deps.launch).toHaveBeenCalledTimes(1);
     expect(store.runsToday(ROOT, BOT)).toBe(0);
     expect(records).toEqual([{
-      kind: "bot-skipped", repoPath: ROOT, taskPath: "/r/t1", title: fill("feed.botSkipCannot", "Fix bot", "label feat/t1", "No agent."),
+      kind: "bot-skipped", repoPath: ROOT, taskPath: "/r/t1", title: fill("feed.botSkipCannot", "Fix bot", "label feat/t1", fill("bot.reason.ciFailed", 7), "No agent."),
       body: "label feat/t1", prNumber: 7,
     }]);
   });
@@ -530,7 +530,7 @@ describe("useBotEngine", () => {
     const { engine, records, store } = engineFor(w, { launch: async () => { throw new Error("boom"); } });
     await engine.tick();
     expect(store.runsToday(ROOT, BOT)).toBe(0);
-    expect(records.map((r) => r.title)).toEqual([fill("feed.botSkipCannot", "Fix bot", "label feat/t1", "boom")]);
+    expect(records.map((r) => r.title)).toEqual([fill("feed.botSkipCannot", "Fix bot", "label feat/t1", fill("bot.reason.ciFailed", 7), "boom")]);
   });
 
   it("two Bots on one task: the second sees the run the first started", async () => {

@@ -112,7 +112,7 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
       case "liveSession":
         return tw("feed.botSkipLive", name, label, why);
       case "changed":
-        return tw("feed.botSkipChanged", name, label);
+        return tw("feed.botSkipChanged", name, label, why);
       case "notAtHead":
         return tw("feed.botSkipNotAtHead", name, label, why);
     }
@@ -190,7 +190,7 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
           kind: "bot-started", sessionId: result.tab.sessionId,
         });
       } else {
-        line(group, task, ev, tw("feed.botSkipCannot", name, label, result.reason));
+        line(group, task, ev, tw("feed.botSkipCannot", name, label, tw("bot.reason.ciFailed", ev.prNumber), result.reason));
       }
       return;
     }
