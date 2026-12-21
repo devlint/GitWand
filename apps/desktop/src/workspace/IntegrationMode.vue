@@ -166,8 +166,9 @@ let reloadOnShow = false;
 const reloadResidual = () => void residual.reload().then(() => state.refresh());
 watch(residualLocked, (now, was) => {
   if (!was || now) return;
+  // A lift seen while shown reloads now: a flag left by an earlier hidden lift is spent.
+  reloadOnShow = !shown.value;
   if (shown.value) reloadResidual();
-  else reloadOnShow = true;
 });
 watch(shown, (on) => {
   // Locked again meanwhile: its next lift reloads.

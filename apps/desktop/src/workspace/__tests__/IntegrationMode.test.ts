@@ -1709,6 +1709,12 @@ describe("IntegrationMode — give the rest to the agent, and the residual lock"
     activity.origin.value = null;
     await settle();
     expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
+    // The hidden lift's flag was spent by this one: the next hide / show reloads nothing more.
+    hostProps.shown = false;
+    await settle();
+    hostProps.shown = true;
+    await settle();
+    expect(fakes.residual!.reload).toHaveBeenCalledTimes(1);
   });
 
   it("a lock that never held reloads nothing", async () => {
