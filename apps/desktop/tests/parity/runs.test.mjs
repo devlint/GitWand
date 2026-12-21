@@ -419,6 +419,7 @@ describe.skipIf(!posix)("runs: dev-server Codex routes", () => {
   let main;
   let task;
   let argvFile;
+  let envFile;
   const streams = [];
 
   const git = (cwd, ...args) =>
@@ -432,6 +433,7 @@ describe.skipIf(!posix)("runs: dev-server Codex routes", () => {
     main = join(root, "main");
     task = join(root, "task");
     argvFile = join(root, "argv.jsonl");
+    envFile = join(root, "env.jsonl");
     mkdirSync(main);
     git(main, "init", "-q", "-b", "main");
     writeFileSync(join(main, "a.txt"), "a\n");
@@ -442,7 +444,7 @@ describe.skipIf(!posix)("runs: dev-server Codex routes", () => {
     mkdirSync(bin);
     copyFileSync(join(here, "fixtures", "fake-codex.mjs"), join(bin, "codex"));
     chmodSync(join(bin, "codex"), 0o755);
-    dev = await startDevServer({ env: { PATH: `${bin}:${process.env.PATH}`, FAKE_CODEX_ARGV: argvFile } });
+    dev = await startDevServer({ env: { PATH: `${bin}:${process.env.PATH}`, FAKE_CODEX_ARGV: argvFile, FAKE_CODEX_ENV: envFile } });
   });
 
   afterAll(async () => {
@@ -553,6 +555,29 @@ describe.skipIf(!posix)("runs: dev-server Codex routes", () => {
     await until(() => a.events.some((e) => e.eof), "eof");
     expect(a.events.filter((e) => e.eof)).toEqual([{ eof: true, code: null }]);
     expect((await list()).find((s) => s.id === id)).toBeUndefined();
+  });
+
+  it("the push block is built again for each turn, as Rust's launch_turn does: a push URL added between turns is reset", async () => {
+    const before = existsSync(envFile) ? readFileSync(envFile, "utf8").split("\n").filter(Boolean).length : 0;
+    const res = await start(task);
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const a = sse(`/api/terminal-attach?id=${id}`);
+    await until(() => lines(a.events).some((l) => l.type === "gitwand/turn-exit"), "the first turn end");
+    git(main, "remote", "add", "pushy", join(root, "nowhere.git"));
+    git(main, "config", "remote.pushy.pushurl", join(root, "elsewhere.git"));
+    try {
+      expect((await post("/api/run-send", { id, text: "again" })).status).toBe(200);
+      await until(() => lines(a.events).filter((l) => l.type === "gitwand/turn-exit").length === 2, "the second turn end");
+      const turns = readFileSync(envFile, "utf8").split("\n").filter(Boolean).slice(before).map((l) => JSON.parse(l));
+      expect(turns).toHaveLength(2);
+      expect(turns[0]).toContain("pushInsteadOf");
+      expect(turns[0]).not.toContain("remote.pushy.pushurl");
+      expect(turns[1]).toContain("remote.pushy.pushurl");
+    } finally {
+      git(main, "remote", "remove", "pushy");
+      await post("/api/run-stop", { id });
+    }
   });
 
   it("a turn stopped at the step limit sends nothing of the turn after the limit marker", async () => {

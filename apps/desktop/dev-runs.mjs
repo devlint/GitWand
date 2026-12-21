@@ -536,7 +536,13 @@ export function spawnRun({ program, args, cwd, env, firstStdin }) {
  * marker, then idle. The session ends on `kill()`, or on a turn that exited
  * before naming its thread. `onExit` fires once.
  */
-export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, knownThread = null, watchFor, echo, preamble = null }) {
+/**
+ * `env` is the first turn's environment; `nextEnv()`, when given, builds each
+ * follow-up turn's (the push block read again, as Rust's `launch_turn` does on
+ * every spawn). A throw from it refuses that follow-up, and the run stays at
+ * its turn.
+ */
+export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, nextEnv = null, prompt, knownThread = null, watchFor, echo, preamble = null }) {
   const dataCbs = [];
   const exitCbs = [];
   const pending = [];
@@ -560,9 +566,9 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, k
   /** SIGHUP to the turn's group and its descendants, then SIGKILL after 500 ms. */
   const killTurn = (c) => hangUpTree(c.pid);
 
-  function startTurn(args, text) {
+  function startTurn(args, text, turnEnv) {
     phase = "running";
-    const c = spawn(program, args, { cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    const c = spawn(program, args, { cwd, env: turnEnv, detached: true, stdio: ["pipe", "pipe", "pipe"] });
     child = c;
     turnWatch = watchFor(thread);
     const watch = turnWatch;
@@ -620,7 +626,7 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, k
   if (preamble) emit(preamble);
   const first = echo(prompt);
   if (first) emit(first);
-  startTurn(firstArgs, prompt);
+  startTurn(firstArgs, prompt, env);
 
   return {
     run: true,
@@ -646,10 +652,12 @@ export function spawnTurnRun({ program, firstArgs, nextArgs, cwd, env, prompt, k
       if (ended) throw new Error("the run has ended");
       if (phase !== "idle") throw new Error("The run is still working on its turn.");
       if (thread === null) throw new Error("This run cannot take a follow-up: Codex gave no thread id.");
+      // Before the turn is taken: a refusal leaves the run idle, at its turn.
+      const turnEnv = nextEnv ? nextEnv() : env;
       phase = "running";
       const line = echo(text);
       if (line) emit(line);
-      startTurn(nextArgs(thread), text);
+      startTurn(nextArgs(thread), text, turnEnv);
     },
   };
 }

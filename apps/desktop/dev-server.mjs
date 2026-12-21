@@ -13320,7 +13320,7 @@ async function handleRequest(req, res) {
     if (url.pathname === "/api/run-start" && req.method === "POST") {
       if (rejectCrossOrigin(req, res)) return;
       const body = await readBody(req);
-      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv;
+      let cwd, level, limits, prompt, agent, vibeBin, opencodeBin, runEnv, runBaseEnv;
       try {
         agent = parseAgent(body.agent);
         if (agent === "codex") {
@@ -13360,15 +13360,18 @@ async function handleRequest(req, res) {
           if (floor.checked === false) throw new Error("GitWand could not check this Claude Code (`claude --help` failed).");
           if (!floor.supported) throw new Error("This Claude Code is too old for background runs. Update it (`claude update`) and try again.");
         }
-        // The push block (D1), built once: every turn of the run inherits it.
+        // The push block (D1) for the first turn; a follow-up turn (Codex, Vibe) builds it
+        // again (`turnEnv`), as Rust's launch_turn does on every spawn.
         // OpenCode keeps the Anthropic keys (a provider credential for it).
-        runEnv = devApplyPushBlock(agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv, cwd, { git: GIT });
+        runBaseEnv = agent === "opencode" ? withoutHookEnv(process.env) : claudeSpawnEnv;
+        runEnv = devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
       } catch (e) {
         return jsonResponse(req, res, { error: e.message }, 400);
       }
       const id = devPtyNextId++;
       let proc;
       let vibeRunDir = null;
+      const turnEnv = () => devApplyPushBlock(runBaseEnv, cwd, { git: GIT });
       try {
         if (agent === "opencode") {
           // This server's environment without an outer GitWand's hook
@@ -13404,6 +13407,7 @@ async function handleRequest(req, res) {
             nextArgs: (thread) => args({ resume: thread }),
             cwd,
             env: { ...runEnv },
+            nextEnv: turnEnv,
             prompt,
             knownThread: body.resume || null,
             watchFor: () => vibeWatch(uuid, current),
@@ -13421,6 +13425,7 @@ async function handleRequest(req, res) {
             nextArgs: (thread) => codexRunArgs({ level, resume: thread }),
             cwd,
             env: { ...runEnv },
+            nextEnv: turnEnv,
             prompt,
             knownThread: body.resume || null,
             watchFor: (thread) => codexWatch(limits.maxTurns, thread),
