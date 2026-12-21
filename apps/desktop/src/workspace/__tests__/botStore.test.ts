@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { computed } from "vue";
 import { BOT_STORE_KEY, createBotStore, localDay } from "../botStore";
 
 function memStore(init?: string) {
@@ -9,7 +10,7 @@ function memStore(init?: string) {
     setItem: (k: string, v: string) => void m.set(k, v),
   };
 }
-const E = { level: "write" as const, botHash: "h1", actionId: "fix-ci", trigger: "ci-failed" as const, name: "Fix CI" };
+const E = { level: "write" as const, botHash: "a".repeat(64), actionId: "fix-ci", trigger: "ci-failed" as const, name: "Fix CI" };
 const PR = "https://github.com/o/r/pull/7";
 const clock = (t: number) => { const c = { t, now: () => c.t }; return c; };
 
@@ -120,5 +121,89 @@ describe("botStore", () => {
     s.disable("/r", "a.md");
     expect(v1).toBeGreaterThan(v0);
     expect(s.version.value).toBeGreaterThan(v1 + 1);
+  });
+
+  it("loads a wrong-shaped enabled entry as not enabled", () => {
+    const good = { ...E, at: 1 };
+    const bads: Record<string, unknown>[] = [
+      { ...good, level: "admin" },
+      { ...good, trigger: "review-comment" },
+      { ...good, botHash: "" },
+      { ...good, botHash: "XYZ" },
+      { ...good, botHash: undefined },
+      { ...good, actionId: "" },
+      { ...good, actionId: undefined },
+      { ...good, name: "" },
+      { ...good, name: 5 },
+      { ...good, at: "x" },
+    ];
+    for (const bad of bads) {
+      const raw = JSON.stringify({ v: 1, repos: { "/r": { at: 1, bots: { "a.md": { enabled: bad, day: null, count: 0, limitDay: null, handled: {} } } } } });
+      const s = createBotStore({ store: memStore(raw), now: () => 1 });
+      expect(s.enabled("/r", "a.md"), JSON.stringify(bad)).toBeNull();
+      expect(s.anyEnabled()).toBe(false);
+    }
+    const ok = JSON.stringify({ v: 1, repos: { "/r": { at: 1, bots: { "a.md": { enabled: good, day: null, count: 0, limitDay: null, handled: {} } } } } });
+    expect(createBotStore({ store: memStore(ok), now: () => 1 }).enabled("/r", "a.md")).toEqual(good);
+  });
+
+  it("applies the caps to loaded values", () => {
+    const handled: Record<string, { head: string; at: number }> = {};
+    for (let i = 0; i < 150; i++) handled[`pr${i}`] = { head: "h", at: i };
+    const bots: Record<string, unknown> = {};
+    for (let i = 0; i < 250; i++) bots[`b${i}.md`] = { enabled: null, day: null, count: 0, limitDay: null, handled: i === 0 ? handled : {} };
+    const repos: Record<string, unknown> = {};
+    for (let i = 0; i < 250; i++) repos[`/r${i}`] = { at: i, bots: i === 249 ? bots : {} };
+    const s = createBotStore({ store: memStore(JSON.stringify({ v: 1, repos })), now: () => 1 });
+    expect(s.handledHead("/r249", "b0.md", "pr49")).toBeNull();
+    expect(s.handledHead("/r249", "b0.md", "pr50")).toBe("h");
+    expect(s.handledHead("/r249", "b200.md", "x")).toBeNull();
+    s.markHandled("/r0", "a.md", "u", "h"); // /r0 was evicted at load; /r50 is the oldest kept
+    expect(s.runsToday("/r1", "a.md")).toBe(0);
+  });
+
+  it("never evicts the handled key just written, even with equal times", () => {
+    const s = createBotStore({ store: memStore(), now: () => 7 });
+    for (let i = 0; i < 100; i++) s.markHandled("/r", "a.md", `pr${i}`, "x");
+    s.markHandled("/r", "a.md", "fresh", "y");
+    expect(s.handledHead("/r", "a.md", "fresh")).toBe("y");
+  });
+
+  it("makes every reader reactive to writes", () => {
+    const s = createBotStore({ store: memStore(), now: () => 1 });
+    const view = computed(() => [
+      s.enabled("/r", "a.md")?.name ?? null,
+      s.anyEnabled(),
+      s.runsToday("/r", "a.md"),
+      s.limitNoticedToday("/r", "a.md"),
+      s.handledHead("/r", "a.md", PR),
+    ]);
+    expect(view.value).toEqual([null, false, 0, false, null]);
+    s.enable("/r", "a.md", E);
+    s.countRun("/r", "a.md");
+    s.noteLimit("/r", "a.md");
+    s.markHandled("/r", "a.md", PR, "abc");
+    expect(view.value).toEqual(["Fix CI", true, 1, true, "abc"]);
+  });
+
+  it("keeps the count when the stored day is later than today", () => {
+    const c = clock(new Date(2026, 11, 22, 12, 0).getTime());
+    const s = createBotStore({ store: memStore(), now: c.now });
+    s.countRun("/r", "a.md");
+    s.noteLimit("/r", "a.md");
+    c.t = new Date(2026, 11, 21, 12, 0).getTime();
+    expect(s.runsToday("/r", "a.md")).toBe(1);
+    expect(s.limitNoticedToday("/r", "a.md")).toBe(true);
+    s.countRun("/r", "a.md");
+    expect(s.runsToday("/r", "a.md")).toBe(2);
+  });
+
+  it("returns copies, not the stored objects", () => {
+    const s = createBotStore({ store: memStore(), now: () => 1 });
+    s.enable("/r", "a.md", E);
+    const e = s.enabled("/r", "a.md")!;
+    e.level = "read";
+    s.enabledIn("/r").get("a.md")!.name = "hacked";
+    expect(s.enabled("/r", "a.md")).toMatchObject({ level: "write", name: "Fix CI" });
   });
 });

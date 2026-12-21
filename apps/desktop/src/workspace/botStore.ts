@@ -40,6 +40,10 @@ export interface BotStore {
 
 const REPOS_MAX = 200;
 const HANDLED_MAX = 100;
+const BOTS_MAX = 200;
+const ACTION_ID_MAX = 200;
+const NAME_MAX = 500;
+const HASH_RE = /^[0-9a-f]{64}$/;
 
 interface BotEntry {
   enabled: BotEnable | null;
@@ -68,16 +72,22 @@ const isStr = (v: unknown): v is string => typeof v === "string";
 
 function parseEnable(v: unknown): BotEnable | null {
   if (!isRecord(v)) return null;
-  if (!isStr(v.level) || !isStr(v.botHash) || !isStr(v.actionId) || !isStr(v.trigger) || !isStr(v.name)) return null;
+  if (v.level !== "read" && v.level !== "write") return null;
+  // `ci-failed` is the only trigger a Bot can be enabled on in this slice.
+  if (v.trigger !== "ci-failed") return null;
+  if (!isStr(v.botHash) || !HASH_RE.test(v.botHash)) return null;
+  if (!isStr(v.actionId) || v.actionId.trim() === "" || v.actionId.length > ACTION_ID_MAX) return null;
+  if (!isStr(v.name) || v.name.trim() === "" || v.name.length > NAME_MAX) return null;
   if (typeof v.at !== "number") return null;
-  return {
-    level: v.level as RunLevel,
-    botHash: v.botHash,
-    actionId: v.actionId,
-    trigger: v.trigger as BotTrigger,
-    name: v.name,
-    at: v.at,
-  };
+  return { level: v.level, botHash: v.botHash, actionId: v.actionId, trigger: v.trigger, name: v.name, at: v.at };
+}
+
+/** Keeps the newest HANDLED_MAX entries; `keep` is never the one evicted, whatever the `at` values say. */
+function pruneHandled(handled: BotEntry["handled"], keep: string | null): void {
+  const urls = Object.keys(handled);
+  if (urls.length <= HANDLED_MAX) return;
+  const others = urls.filter((u) => u !== keep).sort((x, y) => handled[x].at - handled[y].at);
+  for (const u of others.slice(0, urls.length - HANDLED_MAX)) delete handled[u];
 }
 
 function parseBot(v: unknown): BotEntry | null {
@@ -87,6 +97,7 @@ function parseBot(v: unknown): BotEntry | null {
     for (const [url, h] of Object.entries(v.handled)) {
       if (isRecord(h) && isStr(h.head) && typeof h.at === "number") handled[url] = { head: h.head, at: h.at };
     }
+    pruneHandled(handled, null);
   }
   return {
     enabled: parseEnable(v.enabled),
@@ -95,6 +106,14 @@ function parseBot(v: unknown): BotEntry | null {
     limitDay: isStr(v.limitDay) ? v.limitDay : null,
     handled,
   };
+}
+
+/** Keeps the newest REPOS_MAX repositories; `keep` is never the one evicted. */
+function evictRepos(repos: Repos, keep: string | null): void {
+  const all = Object.keys(repos);
+  if (all.length <= REPOS_MAX) return;
+  const others = all.filter((r) => r !== keep).sort((a, b) => repos[a].at - repos[b].at);
+  for (const r of others.slice(0, all.length - REPOS_MAX)) delete repos[r];
 }
 
 function parse(raw: string | null): Repos {
@@ -111,11 +130,13 @@ function parse(raw: string | null): Repos {
     if (!isRecord(entry) || typeof entry.at !== "number" || !isRecord(entry.bots)) continue;
     const bots: Record<string, BotEntry> = Object.create(null);
     for (const [file, b] of Object.entries(entry.bots)) {
+      if (Object.keys(bots).length >= BOTS_MAX) break;
       const parsed = parseBot(b);
       if (parsed) bots[file] = parsed;
     }
     out[root] = { at: entry.at, bots };
   }
+  evictRepos(out, null);
   return out;
 }
 
@@ -146,11 +167,7 @@ export function createBotStore(deps: {
   }
 
   function save(repos: Repos, repoRoot: string): void {
-    const others = Object.keys(repos).filter((r) => r !== repoRoot);
-    if (others.length + 1 > REPOS_MAX) {
-      others.sort((a, b) => repos[a].at - repos[b].at);
-      for (const r of others.slice(0, others.length + 1 - REPOS_MAX)) delete repos[r];
-    }
+    evictRepos(repos, repoRoot);
     mem = repos;
     try {
       const raw = JSON.stringify({ v: 1, repos });
@@ -182,19 +199,25 @@ export function createBotStore(deps: {
     save(repos, repoRoot);
   }
 
-  const bot = (repoRoot: string, file: string): BotEntry | undefined => load()[repoRoot]?.bots[file];
+  /** Every reader goes through here (or reads `version` itself), so a computed re-runs on a write. */
+  const bot = (repoRoot: string, file: string): BotEntry | undefined => {
+    void version.value;
+    return load()[repoRoot]?.bots[file];
+  };
+  const copy = (e: BotEnable | null | undefined): BotEnable | null => (e ? { ...e } : null);
 
   return {
     version,
-    enabled: (repoRoot, file) => bot(repoRoot, file)?.enabled ?? null,
+    enabled: (repoRoot, file) => copy(bot(repoRoot, file)?.enabled),
     enabledIn(repoRoot) {
       void version.value;
       const out = new Map<string, BotEnable>();
       const bots = load()[repoRoot]?.bots ?? {};
-      for (const [file, b] of Object.entries(bots)) if (b.enabled) out.set(file, b.enabled);
+      for (const [file, b] of Object.entries(bots)) if (b.enabled) out.set(file, { ...b.enabled });
       return out;
     },
     anyEnabled() {
+      void version.value;
       return Object.values(load()).some((r) => Object.values(r.bots).some((b) => b.enabled));
     },
     enable(repoRoot, file, e) {
@@ -210,33 +233,31 @@ export function createBotStore(deps: {
     },
     runsToday(repoRoot, file) {
       const b = bot(repoRoot, file);
-      return b && b.day === localDay(deps.now()) ? b.count : 0;
+      // A stored day after today (the clock went back) still counts as today.
+      return b && b.day !== null && b.day >= localDay(deps.now()) ? b.count : 0;
     },
     countRun(repoRoot, file) {
       const today = localDay(deps.now());
       write(repoRoot, file, (b) => {
-        b.count = b.day === today ? b.count + 1 : 1;
-        b.day = today;
+        b.count = b.day !== null && b.day >= today ? b.count + 1 : 1;
+        b.day = b.day !== null && b.day > today ? b.day : today;
       });
     },
     limitNoticedToday(repoRoot, file) {
-      return bot(repoRoot, file)?.limitDay === localDay(deps.now());
+      const d = bot(repoRoot, file)?.limitDay;
+      return d != null && d >= localDay(deps.now());
     },
     noteLimit(repoRoot, file) {
       const today = localDay(deps.now());
       write(repoRoot, file, (b) => {
-        b.limitDay = today;
+        b.limitDay = b.limitDay !== null && b.limitDay > today ? b.limitDay : today;
       });
     },
     handledHead: (repoRoot, file, prUrl) => bot(repoRoot, file)?.handled[prUrl]?.head ?? null,
     markHandled(repoRoot, file, prUrl, headSha) {
       write(repoRoot, file, (b) => {
         b.handled[prUrl] = { head: headSha, at: deps.now() };
-        const urls = Object.keys(b.handled);
-        if (urls.length > HANDLED_MAX) {
-          urls.sort((x, y) => b.handled[x].at - b.handled[y].at);
-          for (const u of urls.slice(0, urls.length - HANDLED_MAX)) delete b.handled[u];
-        }
+        pruneHandled(b.handled, prUrl);
       });
     },
   };
