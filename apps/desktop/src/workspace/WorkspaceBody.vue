@@ -150,6 +150,7 @@ import { CREATE_ISSUE_KEY, newIssueShortcutLabel, useCreateIssue } from "../comp
 import { githubProvider } from "../composables/forge/useForge";
 import { useTheme } from "../composables/useTheme";
 import { useAiAvailability } from "./useAiAvailability";
+import { helpTopic, type HelpTopicId } from "./helpTopics";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 import "./workspaceTheme.css";
@@ -1910,6 +1911,10 @@ function paletteLabel(id: WsPaletteId): string {
     case "settings": return tw("settings");
     case "back-to-classic": return tw("palette.backToClassic");
     case "toggle-theme": return tw("palette.toggleTheme");
+    case "help:welcome":
+    case "help:background-runs":
+    case "help:actions":
+      return tw("help.named", tw(helpTopic(id.slice(5) as HelpTopicId).title));
     default: {
       const unknown: never = id;
       return unknown;
@@ -1943,6 +1948,8 @@ function onPaletteAction(id: string): void {
     },
     backToClassic: () => void backToClassic(),
     toggleTheme,
+    // Stub until Task 6 wires the pane: the entry is listed but opens nothing yet.
+    help: () => {},
   });
 }
 

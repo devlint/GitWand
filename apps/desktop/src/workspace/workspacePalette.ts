@@ -9,12 +9,14 @@ import type { ToolIconName } from "../components/icons/toolIcons";
 import {
   RAIL_ACTIONS, RAIL_ICON, RAIL_VIEW_ICON, visibleRailActions, type RailAction, type RailState, type RailView,
 } from "./toolRail";
+import { HELP_TOPICS, isHelpTopicId, type HelpTopicId } from "./helpTopics";
 import type { TaskMode } from "./useTaskMode";
 
 /** The views the palette toggles: Help has one entry per topic instead of a toggle (D5). */
-export const PALETTE_VIEWS = ["tree", "pr", "restore"] as const satisfies readonly RailView[];
+export type PaletteView = Exclude<RailView, "help">;
+export const PALETTE_VIEWS = ["tree", "pr", "restore"] as const satisfies readonly PaletteView[];
 
-export type WsPaletteId = `view:${Exclude<RailView, "help">}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
+export type WsPaletteId = `view:${PaletteView}` | `help:${HelpTopicId}` | `rail:${RailAction}` | "mode:session" | "mode:files" | "mode:integration"
   | "new-task" | "open-repo" | "settings" | "back-to-classic" | "toggle-theme";
 
 const MODES: readonly TaskMode[] = ["session", "files", "integration"];
@@ -55,6 +57,7 @@ export function workspacePaletteActions(ctx: {
     if (o.id === "new-task" && !ctx.hasRepo) continue;
     add(o.id, o.icon);
   }
+  if (ctx.hasTask) for (const t of HELP_TOPICS) add(`help:${t.id}`, "help");
   return out;
 }
 
@@ -73,6 +76,8 @@ export interface WsPaletteTargets {
   settings(): void;
   backToClassic(): void;
   toggleTheme(): void;
+  /** Opens that help topic (never toggles, D6). */
+  help(topic: HelpTopicId): void;
 }
 
 /** Routes a palette id (`runAction`) to its target; an unknown id does nothing. */
@@ -80,6 +85,11 @@ export function routeWorkspacePaletteAction(id: string, t: WsPaletteTargets): vo
   if (id.startsWith("rail:")) {
     const a = id.slice(5) as RailAction;
     if (RAIL_ACTIONS.includes(a)) t.rail(a);
+    return;
+  }
+  if (id.startsWith("help:")) {
+    const topic = id.slice(5);
+    if (isHelpTopicId(topic)) t.help(topic);
     return;
   }
   if (id.startsWith("mode:")) {
