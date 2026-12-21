@@ -18,7 +18,7 @@ import type { WorkspaceKey } from "../locales/workspace/en";
 import { IS_MAC } from "../utils/platform";
 import { newIssueShortcutLabel } from "../composables/useCreateIssue";
 import {
-  RAIL_ICON, RAIL_VIEW_ICON, RAIL_VIEWS, visibleRailActions, type RailAction, type RailState, type RailView,
+  RAIL_ICON, RAIL_VIEW_ICON, RAIL_VIEWS, viewDisabledReason, visibleRailActions, type RailAction, type RailState, type RailView,
 } from "./toolRail";
 import { paletteAriaShortcut, paletteShortcutLabel } from "./workspacePalette";
 
@@ -29,8 +29,10 @@ const props = withDefaults(
     labelOf: (a: RailAction) => string;
     /** The views and the windows shown beside the task (their toggle is pressed). */
     pressed?: Partial<Record<RailView | RailAction, boolean>>;
+    /** A task is selected: Help needs nothing more (it reads no worktree). */
+    hasTask?: boolean;
   }>(),
-  { pressed: () => ({}) },
+  { pressed: () => ({}), hasTask: false },
 );
 
 const emit = defineEmits<{
@@ -39,7 +41,7 @@ const emit = defineEmits<{
   palette: [];
 }>();
 
-const VIEW_LABEL: Record<RailView, WorkspaceKey> = { tree: "rail.view.tree", pr: "rail.view.pr", restore: "rail.view.restore" };
+const VIEW_LABEL: Record<RailView, WorkspaceKey> = { tree: "rail.view.tree", pr: "rail.view.pr", restore: "rail.view.restore", help: "rail.view.help" };
 
 const actions = computed(() => visibleRailActions(props.state));
 const disabled = computed(() => props.state.disabledReason !== null);
@@ -55,20 +57,25 @@ const keys = computed<string[]>(() => [...RAIL_VIEWS.map(viewKey), ...actions.va
 const stop = computed(() => (keys.value.includes(stopKey.value) ? stopKey.value : keys.value[0]));
 
 /** The name, with the reason when the rail cannot run (tooltip and aria-label). */
-function withReason(name: string): string {
-  return props.state.disabledReason ? `${name}: ${props.state.disabledReason}` : name;
+function withReason(name: string, reason: string | null = props.state.disabledReason): string {
+  return reason ? `${name}: ${reason}` : name;
 }
 
 function nameOf(a: RailAction): string {
   return withReason(props.labelOf(a));
 }
 
+/** Why this view's tile cannot act, or null (Help ignores an unreadable worktree). */
+function viewReason(v: RailView): string | null {
+  return viewDisabledReason(v, props.state, props.hasTask);
+}
+
 function viewName(v: RailView): string {
-  return withReason(tw(VIEW_LABEL[v]));
+  return withReason(tw(VIEW_LABEL[v]), viewReason(v));
 }
 
 function onView(v: RailView) {
-  if (disabled.value) return;
+  if (viewReason(v) !== null) return;
   emit("view", v);
 }
 
@@ -120,12 +127,12 @@ function onKey(e: KeyboardEvent) {
       :key="viewKey(v)"
       type="button"
       class="btn btn--icon ws-rail__tile"
-      :class="{ 'btn--disabled': disabled }"
+      :class="{ 'btn--disabled': viewReason(v) !== null }"
       v-tooltip="viewName(v)"
       :aria-label="viewName(v)"
       :aria-pressed="pressed[v] === true ? 'true' : 'false'"
       :data-rail="v"
-      :aria-disabled="disabled ? 'true' : undefined"
+      :aria-disabled="viewReason(v) !== null ? 'true' : undefined"
       :tabindex="viewKey(v) === stop ? 0 : -1"
       @focus="stopKey = viewKey(v)"
       @click="onView(v)"

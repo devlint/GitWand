@@ -790,6 +790,9 @@ export const DOMAINS = {
       "workspace/restorePoints.ts",
       "workspace/useRestorePoints.ts",
       "workspace/RestorePane.vue",
+      // The help pane beside a task: its topics (registry) and the pane.
+      "workspace/helpTopics.ts",
+      "workspace/HelpPane.vue",
       // The fixed English texts pasted to the agent: failing CI, secrets to remove, open the PR.
       "workspace/agentWorkText.ts",
       // Polls for a value that appears later (the terminal entry the send waits for).
@@ -913,7 +916,7 @@ export const DOMAINS = {
     ],
     rustModules: ["commands/network.rs"],
     tests: {
-      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount, TaskLauncher, WorkspaceEmpty; background runs: runReaders (claude, codex, vibe, opencode, runFixture), runState, runAgents, actionFile, actionVariables, actionTrust, actionCatalog, actionResolve, personalActions, useSettings-runActions, runRecords, runLaunch, useActionLaunch, actionRun, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
+      unit: "RepoTabStrip, useRepoTabs, useCollapseOnOverflow, connectivity, FolderPicker, csp-connect-src, interfaceSwitch, useWorkspacePreviewRow, mainRoot, workspaceStrings; the workspace: WorkspaceShell, WorkspaceShellBoundary, WorkspaceNewTask, useTasks, useTasksScope, useWorkspaceKeymap, workspaceMenu, useSidebarWidth, useWaitingFirst, useCollapsedRepos, useWaitingClock, taskSummary, paths, PermissionCard, RequestsPanel, permissionAnswers, TaskSidebarRequests, usePermissionUi, useUnclaimedSessions, UnclaimedSessions, activityFeed, activityChrome, activityFeedSingleton, prFeedSink, ActivityPanel, TaskSidebarActivity, feedNavigation, TaskRowFeed, activityFeedSeen, taskSubtitle, TaskSidebarBrand, workspacePalette, afterCreation, useAiAvailability, taskNode, repoAvatar, taskStats, taskAhead, useTaskStats, useRestoreCount, TaskLauncher, WorkspaceEmpty, helpTopics, HelpPane; background runs: runReaders (claude, codex, vibe, opencode, runFixture), runState, runAgents, actionFile, actionVariables, actionTrust, actionCatalog, actionResolve, personalActions, useSettings-runActions, runRecords, runLaunch, useActionLaunch, actionRun, runChrome, useRuns, RunLaunchForm, RunView, RunResumeStrip, WorkspaceRuns, useSettings-runLimits.",
       parity: "none",
       devWeb: "The frame renders: header, tabs, dock, palette, help; a repository is opened through the localStorage seed rather than the folder dialog. Background runs: a real `claude -p` run in a task worktree, steps, permission cards, follow-up, stop, reload and resume (slice 2 QA list); a real `codex exec --json` run (read-only then a follow-up that tries to write, a step limit, a follow-up as a new turn, stop, resume), scenarios in the slice 3 QA list; real Vibe and OpenCode runs (slice 4 QA list V1-V6, O1-O10), owed. Actions (slice 5 QA list A1-A12), owed.",
       devWebCannot: "The native macOS menus (useAppMenu, the workspace's workspaceMenu), the native folder dialog, OS notifications, the updater. A run launched from a dev:web started inside Claude Code (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces its permission mode back to default). Codex's refusal on Windows (the dev-server refuses on win32, not exercised on macOS). A Vibe permission card (Vibe cannot ask on -p). The dev route reads job logs through the REST API with the token, Rust through `gh api`.",
@@ -1265,6 +1268,7 @@ export const FATES = {
   "workspace/GitTreePane.vue": { fate: "keep", note: "The read-only Git Tree beside a task: the graph, a commit's diff, the combined diff.", reviewed: false },
   "workspace/PrPane.vue": { fate: "keep", note: "The task's own pull request beside it, read and answered.", reviewed: false },
   "workspace/RestorePane.vue": { fate: "keep", note: "The task's restore points beside it: before each agent turn, go back, undo.", reviewed: false },
+  "workspace/HelpPane.vue": { fate: "keep", note: "Help beside a task: the topic list and each topic's page.", reviewed: false },
   "workspace/IntegrationMode.vue": { fate: "keep", note: "A task's Integration mode: update from target, the task's PR and CI (lazy).", reviewed: false },
   "workspace/IntegrationMerge.vue": { fate: "keep", note: "Integration mode, step 3: the PR's CI, Merge with its method or why not, Archive once merged.", reviewed: false },
   "workspace/IntegrationPublish.vue": { fate: "keep", note: "Integration mode, step 2: Push, the branch's PR (Ready for review) and the form that opens one.", reviewed: false },

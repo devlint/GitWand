@@ -23,7 +23,7 @@ describe("workspacePaletteActions", () => {
   });
 
   it("routeWorkspacePaletteAction(\"view:restore\") calls toggleRestore", () => {
-    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn() };
+    const t = { rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(), settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn() };
     routeWorkspacePaletteAction("view:restore", t);
     expect(t.toggleRestore).toHaveBeenCalledTimes(1);
     expect(t.togglePr).not.toHaveBeenCalled();
@@ -46,7 +46,32 @@ describe("workspacePaletteActions", () => {
     expect(list.slice(6).map((a) => a.id)).toEqual([
       "mode:session", "mode:files", "mode:integration",
       "new-task", "open-repo", "settings", "back-to-classic", "toggle-theme",
+      "help:welcome", "help:background-runs", "help:actions",
     ]);
+  });
+
+  it("help entries last, one per topic, with the help icon", () => {
+    const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
+    expect(list.slice(-3).map((a) => a.id)).toEqual(["help:welcome", "help:background-runs", "help:actions"]);
+    for (const a of list.slice(-3)) expect(a).toEqual({ id: a.id, label: `L:${a.id}`, icon: "help" });
+  });
+
+  it("help entries listed on an unreadable task, absent without a task", () => {
+    const broken = workspacePaletteActions({ rail: { ...ready, disabledReason: "unreadable" }, hasTask: true, hasRepo: true, label });
+    expect(broken.filter((a) => a.id.startsWith("help:"))).toHaveLength(3);
+    const none = workspacePaletteActions({ rail: { ...ready, disabledReason: "no task" }, hasTask: false, hasRepo: true, label });
+    expect(none.some((a) => a.id.startsWith("help:"))).toBe(false);
+  });
+
+  it("no view:help entry, ever", () => {
+    for (const ctx of [
+      { rail: ready, hasTask: true },
+      { rail: { ...ready, disabledReason: "unreadable" }, hasTask: true },
+      { rail: { ...ready, disabledReason: "no task" }, hasTask: false },
+    ]) {
+      const list = workspacePaletteActions({ ...ctx, hasRepo: true, label });
+      expect(list.some((a) => a.id === "view:help")).toBe(false);
+    }
   });
 
   it("no rail or mode entries without a task", () => {
@@ -86,7 +111,7 @@ describe("workspacePaletteActions", () => {
 
   it("every entry has an icon", () => {
     const list = workspacePaletteActions({ rail: ready, hasTask: true, hasRepo: true, label });
-    expect(list).toHaveLength(17);
+    expect(list).toHaveLength(20);
     for (const a of list) {
       expect(a.icon, a.id).toBeDefined();
       expect(TOOL_ICONS[a.icon!], a.id).toBeDefined();
@@ -98,7 +123,7 @@ describe("workspacePaletteActions", () => {
 describe("routeWorkspacePaletteAction", () => {
   const targets = () => ({
     rail: vi.fn(), toggleTree: vi.fn(), togglePr: vi.fn(), toggleRestore: vi.fn(), mode: vi.fn(), newTask: vi.fn(), openRepo: vi.fn(),
-    settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(),
+    settings: vi.fn(), backToClassic: vi.fn(), toggleTheme: vi.fn(), help: vi.fn(),
   });
 
   it("routes each id to the same function as its button", () => {
@@ -128,6 +153,16 @@ describe("routeWorkspacePaletteAction", () => {
     routeWorkspacePaletteAction("view:pr", t);
     expect(t.togglePr).toHaveBeenCalledTimes(1);
     for (const [k, fn] of Object.entries(t)) if (k !== "togglePr") expect(fn, k).not.toHaveBeenCalled();
+  });
+
+  it("help:<topic> calls help with the topic and nothing else; an unknown topic does nothing", () => {
+    const t = targets();
+    routeWorkspacePaletteAction("help:actions", t);
+    expect(t.help).toHaveBeenCalledWith("actions");
+    for (const [k, fn] of Object.entries(t)) if (k !== "help") expect(fn, k).not.toHaveBeenCalled();
+    const u = targets();
+    routeWorkspacePaletteAction("help:nope", u);
+    for (const fn of Object.values(u)) expect(fn).not.toHaveBeenCalled();
   });
 
   it("ignores an unknown id, a rail action or mode that does not exist", () => {

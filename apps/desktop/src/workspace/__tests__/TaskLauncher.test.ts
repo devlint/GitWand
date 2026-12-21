@@ -14,15 +14,17 @@ const launches: unknown[][] = [];
 
 const runs: number[] = [];
 const actions: number[] = [];
+const helps: unknown[][] = [];
 async function mountLauncher(over: Partial<Task> = {}) {
   host = document.createElement("div");
   document.body.appendChild(host);
   launches.length = 0;
   runs.length = 0;
   actions.length = 0;
+  helps.length = 0;
   const task = { path: "/repo/wt", repoPath: "/repo", branch: "feat", isMain: false, ...over } as unknown as Task;
   app = createApp({
-    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a), onRun: () => runs.push(1), onAction: () => actions.push(1) }),
+    render: () => h(TaskLauncher, { task, onLaunch: (...a: unknown[]) => launches.push(a), onRun: () => runs.push(1), onAction: () => actions.push(1), onHelp: (...a: unknown[]) => helps.push(a) }),
   });
   app.mount(host);
   await nextTick();
@@ -80,7 +82,7 @@ describe("TaskLauncher background run", () => {
     expect(b.textContent!.trim()).toBe(tw("run.menuItem"));
     expect(b.classList.contains("ws-btn--secondary")).toBe(true);
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
-    const all = [...host.querySelectorAll("button")];
+    const all = [...host.querySelectorAll("[data-launch]")];
     expect(all[all.length - 2]).toBe(b);
     b.click();
     expect(runs).toEqual([1]);
@@ -101,7 +103,7 @@ describe("TaskLauncher Run an Action", () => {
     expect(b.textContent!.trim()).toBe(tw("action.menuItem"));
     expect(b.classList.contains("ws-btn--secondary")).toBe(true);
     expect(host.querySelectorAll(".ws-btn--primary")).toHaveLength(1);
-    const all = [...host.querySelectorAll("button")];
+    const all = [...host.querySelectorAll("[data-launch]")];
     expect(all[all.length - 1]).toBe(b);
     expect(all[all.length - 2]).toBe(host.querySelector('[data-launch="run"]'));
     b.click();
@@ -112,6 +114,46 @@ describe("TaskLauncher Run an Action", () => {
   it("not offered on the main task", async () => {
     await mountLauncher({ isMain: true });
     expect(host.querySelector('[data-launch="action"]')).toBeNull();
+  });
+});
+
+describe("TaskLauncher help buttons", () => {
+  it("? beside Run in background and Run an Action, named after their topic", async () => {
+    await mountLauncher();
+    const cases: Array<[string, string, string]> = [
+      ["background-runs", "run", "Help: Run in the background"],
+      ["actions", "action", "Help: Actions"],
+    ];
+    for (const [id, launch, label] of cases) {
+      const h = host.querySelector<HTMLElement>(`[data-help="${id}"]`)!;
+      expect(h.getAttribute("aria-label")).toBe(label);
+      const b = host.querySelector(`[data-launch="${launch}"]`)!;
+      expect(b.nextElementSibling).toBe(h);
+      expect(h.parentElement!.classList.contains("ws-launcher__pair")).toBe(true);
+      expect(b.parentElement).toBe(h.parentElement);
+    }
+  });
+
+  it("a ? click emits help with its topic and nothing else", async () => {
+    await mountLauncher();
+    host.querySelector<HTMLElement>('[data-help="background-runs"]')!.click();
+    expect(helps).toEqual([["background-runs"]]);
+    expect(runs).toEqual([]);
+    expect(actions).toEqual([]);
+    expect(launches).toEqual([]);
+  });
+
+  it("no ? on the main task", async () => {
+    await mountLauncher({ isMain: true });
+    expect(host.querySelector("[data-help]")).toBeNull();
+  });
+
+  it("the ? is not pill-shaped", () => {
+    const css = styleOf(readFileSync(resolve(__dirname, "../TaskLauncher.vue"), "utf8"));
+    const body = ruleBodies(css, ".ws-launcher__help");
+    expect(body).toContain("var(--ws-radius-btn)");
+    expect(body).not.toContain("9999px");
+    expect(body).not.toContain("50%");
   });
 });
 

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { RAIL_ACTIONS } from "../toolRail";
-import { __resetPaneViewsForTests, forgetPaneViewsExcept, isWindowView, paneView, setPaneView } from "../usePaneView";
+import {
+  __resetPaneViewsForTests, forgetPaneViewsExcept, helpTopicOf, isWindowView, paneView, setHelpTopic, setPaneView,
+} from "../usePaneView";
 
 beforeEach(() => __resetPaneViewsForTests());
 
@@ -32,6 +34,27 @@ describe("usePaneView", () => {
   it("isWindowView: the six rail actions only", () => {
     for (const a of RAIL_ACTIONS) expect(isWindowView(a)).toBe(true);
     expect(RAIL_ACTIONS).toHaveLength(6);
-    for (const v of ["tree", "pr", "restore", null] as const) expect(isWindowView(v)).toBe(false);
+    for (const v of ["tree", "pr", "restore", "help", null] as const) expect(isWindowView(v)).toBe(false);
+  });
+  it("help is a pane view", () => {
+    setPaneView("/a", "help");
+    expect(paneView("/a")).toBe("help");
+  });
+  it("a help topic is per task and can be cleared", () => {
+    expect(helpTopicOf("/a")).toBeNull();
+    setHelpTopic("/a", "actions");
+    expect(helpTopicOf("/a")).toBe("actions");
+    expect(helpTopicOf("/b")).toBeNull();
+    setHelpTopic("/a", null);
+    expect(helpTopicOf("/a")).toBeNull();
+  });
+  it("forget and reset clear the help topics", () => {
+    setHelpTopic("/a", "welcome");
+    setHelpTopic("/b", "actions");
+    forgetPaneViewsExcept(["/b"]);
+    expect(helpTopicOf("/a")).toBeNull();
+    expect(helpTopicOf("/b")).toBe("actions");
+    __resetPaneViewsForTests();
+    expect(helpTopicOf("/b")).toBeNull();
   });
 });

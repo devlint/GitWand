@@ -123,7 +123,7 @@ import ToolRail from "./ToolRail.vue";
 import ToolWindows from "./ToolWindows.vue";
 import RailWindowPane from "./RailWindowPane.vue";
 import { RAIL_ACTIONS, RAIL_VIEWS, type RailAction, type RailState, type RailView } from "./toolRail";
-import { forgetPaneViewsExcept, isWindowView, paneView, setPaneView, type PaneView } from "./usePaneView";
+import { forgetPaneViewsExcept, helpTopicOf, isWindowView, paneView, setHelpTopic, setPaneView, type PaneView } from "./usePaneView";
 import { TREE_PANE_MIN, TREE_TASK_MIN, treePaneWidth, useTreePaneWidth } from "./useTreePaneWidth";
 import { useTreePaneRepo } from "./useTreePaneRepo";
 import { paneRefreshes, TREE_OUTPUT_DEBOUNCE_MS, type TreePaneTrigger } from "./treePaneRefresh";
@@ -150,6 +150,7 @@ import { CREATE_ISSUE_KEY, newIssueShortcutLabel, useCreateIssue } from "../comp
 import { githubProvider } from "../composables/forge/useForge";
 import { useTheme } from "../composables/useTheme";
 import { useAiAvailability } from "./useAiAvailability";
+import { helpTopic, isHelpTopicId, type HelpTopicId } from "./helpTopics";
 import { routeWorkspacePaletteAction, workspacePaletteActions, type WsPaletteId } from "./workspacePalette";
 import type { WorktreeCreatedEvent } from "../components/WorktreeManager.vue";
 import "./workspaceTheme.css";
@@ -191,6 +192,7 @@ const IntegrationMode = defineAsyncComponent(() => import("./IntegrationMode.vue
 const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
 const PrPane = defineAsyncComponent(() => import("./PrPane.vue"));
 const RestorePane = defineAsyncComponent(() => import("./RestorePane.vue"));
+const HelpPane = defineAsyncComponent(() => import("./HelpPane.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
 const SearchPalette = defineAsyncComponent(() => import("../components/header/SearchPalette.vue"));
@@ -1130,10 +1132,41 @@ function togglePrView(): void {
 function toggleRestoreView(): void {
   toggleSelectedView("restore");
 }
-function toggleSelectedView(view: "tree" | "pr" | "restore"): void {
+/** Help needs only a selected task (it reads no worktree); the other views need the rail able to act. */
+function toggleSelectedView(view: RailView): void {
   const path = selectedPath.value;
-  if (path === null || railState.value.disabledReason !== null) return;
+  if (path === null || (view !== "help" && railState.value.disabledReason !== null)) return;
   setPaneView(path, paneView(path) === view ? viewAfterClosing(path, view) : view);
+}
+/** "?" and the palette: shows that topic for the selected task; never closes (D6). */
+function openHelp(topic: HelpTopicId): void {
+  const path = selectedPath.value;
+  if (path === null) return;
+  setHelpTopic(path, topic);
+  setPaneView(path, "help");
+}
+/**
+ * A palette "Help: …" entry ends with focus on the page's heading: the palette
+ * has no trigger in the pane to give focus back to. Asked once the palette is
+ * gone (its modal restores focus as it unmounts), for the task it was chosen
+ * on; the pane honours it, mounted or not yet, and the ask is then dropped.
+ */
+const helpFocusAsk = ref<string | null>(null);
+let helpFromPalette = false;
+// An ask the pane has not answered yet (its chunk still loading) dies with what it was for:
+// another task selected, or the pane no longer on Help. Raised after these settle (nextTick below).
+watch([selectedPath, () => paneViewShown.value === "help"], () => {
+  helpFocusAsk.value = null;
+});
+function closePalette(): void {
+  showPalette.value = false;
+  if (!helpFromPalette) return;
+  helpFromPalette = false;
+  const path = selectedPath.value;
+  // Not for a pane without room: the ask would fire whenever room came back.
+  void nextTick(() => {
+    if (selectedPath.value === path && paneShown.value) helpFocusAsk.value = path;
+  });
 }
 /**
  * What a task's pane shows once `view` closes: the issue form it still holds
@@ -1146,10 +1179,16 @@ function viewAfterClosing(path: string, view: PaneView): PaneView | null {
 function showRestoreView(): void {
   if (paneViewShown.value !== "restore") toggleRestoreView();
 }
+/** The Help tile toggles the pane, which shows the task's last topic (or the list). */
 function onRailView(view: RailView): void {
   if (view === "tree") togglePane();
   else if (view === "pr") togglePrView();
-  else toggleRestoreView();
+  else if (view === "restore") toggleRestoreView();
+  else if (view === "help") toggleSelectedView("help");
+  else {
+    const unknown: never = view;
+    return unknown;
+  }
 }
 /**
  * Why the restore pane refuses to go back now: an agent tab of the task is
@@ -1186,7 +1225,7 @@ async function closeView(path: string, view: PaneView): Promise<void> {
   if (active && active !== document.body) return;
   document.querySelector<HTMLElement>(`.ws-body__rail [data-rail="${next ?? view}"]`)?.focus();
 }
-/** The pane's ✕ (the tree, PR and restore views). */
+/** The pane's ✕ (the tree, PR, restore and help views). */
 async function closePane(): Promise<void> {
   const path = panePath.value;
   const view = paneViewShown.value;
@@ -1719,13 +1758,15 @@ const railState = computed<RailState>(() => ({
   releaseNotesAvailable: aiAvailable.value,
 }));
 const railLabel = (a: RailAction) => t(RAIL_LABEL_KEY[a]);
-/** The rail's views and windows shown beside the task: never pressed while the rail cannot act.
+/** The rail's views and windows shown beside the task: never pressed while the rail cannot act,
+ *  except Help, pressed whenever it is open for the selected task (D1).
  *  Pressed means open for the task, even when the pane has no room to show. */
 const railPressed = computed(() => {
   const path = selectedPath.value;
-  const view = path !== null && railState.value.disabledReason === null ? paneView(path) : null;
+  const open = path !== null ? paneView(path) : null;
+  const view = railState.value.disabledReason === null ? open : null;
   const pressed: Partial<Record<PaneView, boolean>> = {};
-  for (const k of [...RAIL_VIEWS, ...RAIL_ACTIONS]) pressed[k] = view === k;
+  for (const k of [...RAIL_VIEWS, ...RAIL_ACTIONS]) pressed[k] = k === "help" ? open === "help" : view === k;
   return pressed;
 });
 /** The task at `path`, under any spelling of it. */
@@ -1890,7 +1931,13 @@ const shownPaneWindow = computed(() => (paneShown.value && railWindowView.value 
 // Its `load-branches` / `load-log` are left unanswered for the same reason.
 const showPalette = ref(false);
 const { toggle: toggleTheme } = useTheme();
+/** A palette id naming a help topic: one branch for every topic, the other ids stay exhaustive below. */
+function isHelpPaletteId(id: WsPaletteId): id is `help:${HelpTopicId}` {
+  return id.startsWith("help:") && isHelpTopicId(id.slice(5));
+}
 function paletteLabel(id: WsPaletteId): string {
+  // The guard checked the topic: the slice is a HelpTopicId.
+  if (isHelpPaletteId(id)) return tw("help.named", tw(helpTopic(id.slice(5) as HelpTopicId).title));
   switch (id) {
     case "view:tree": return tw("palette.view.tree");
     case "view:pr": return tw("palette.view.pr");
@@ -1943,6 +1990,10 @@ function onPaletteAction(id: string): void {
     },
     backToClassic: () => void backToClassic(),
     toggleTheme,
+    help: (topic) => {
+      openHelp(topic);
+      helpFromPalette = true;
+    },
   });
 }
 
@@ -2288,7 +2339,7 @@ async function backToClassic() {
         <!-- No tab yet: the launcher, and under it the bar, so the branch's freshness reads
              before an agent starts. With tabs, the one bar sits in the terminal frame. -->
         <div v-if="sessionShown && !selectedHasTabs" class="ws-centre__main ws-launch">
-          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" />
+          <TaskLauncher class="ws-launch__launcher" :task="selected" @launch="launch" @run="openRunForm()" @action="openActionPicker(selected)" @help="openHelp" />
           <SessionStatusBar
             v-if="barShown"
             class="ws-launch__bar"
@@ -2423,9 +2474,9 @@ async function backToClassic() {
         @close="showActivity = false"
       />
     </main>
-    <!-- The selected task's Git Tree, pull request, restore points or rail window, between the centre and the rail (lazy: mounted while open). -->
+    <!-- The selected task's Git Tree, pull request, restore points, help or rail window, between the centre and the rail (lazy: mounted while open). -->
     <!-- One view's instance at a time: the tree's repository only on the tree view, the PR standing only on the PR view. -->
-    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding || paneViewShown === 'restore' || railWindowView !== null || issueInPane)">
+    <template v-if="paneShown && panePath !== null && (paneRepo.repo.value || prStanding || paneViewShown === 'restore' || paneViewShown === 'help' || railWindowView !== null || issueInPane)">
       <div
         class="ws-resizer ws-tree-resizer"
         role="separator"
@@ -2473,6 +2524,16 @@ async function backToClassic() {
         @close="closePane"
         @open-settings="openTimeMachineSetting"
       />
+      <HelpPane
+        v-else-if="paneViewShown === 'help'"
+        :key="`help:${panePath}`"
+        class="ws-tree-pane"
+        :topic="helpTopicOf(panePath)"
+        :focus-heading="helpFocusAsk !== null && helpFocusAsk === panePath"
+        @open="(t: HelpTopicId | null) => setHelpTopic(panePath!, t)"
+        @focused="helpFocusAsk = null"
+        @close="closePane"
+      />
       <RailWindowPane
         v-else-if="issueInPane"
         :key="`win:issue:${panePath}`"
@@ -2493,6 +2554,7 @@ async function backToClassic() {
       :state="railState"
       :label-of="railLabel"
       :pressed="railPressed"
+      :has-task="selected != null"
       @run="onRail"
       @view="onRailView"
       @palette="showPalette = true"
@@ -2505,7 +2567,7 @@ async function backToClassic() {
       :branches="[]"
       :commits="[]"
       :actions="paletteActions"
-      @close="showPalette = false"
+      @close="closePalette"
       @run-action="onPaletteAction"
     />
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />

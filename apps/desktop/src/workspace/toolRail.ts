@@ -23,11 +23,14 @@ export const RAIL_ICON: Record<RailAction, ToolIconName> = {
  * The rail's upper group: views the task can show beside it, as toggles
  * (slice 12 kept that group for them). Same disabled rule as the actions.
  */
-export type RailView = "tree" | "pr" | "restore";
+export type RailView = "tree" | "pr" | "restore" | "help";
 
-export const RAIL_VIEWS: readonly RailView[] = ["tree", "pr", "restore"];
+/** Help is last in the group, so the Git Tree stays the first pressed-capable tile. */
+export const RAIL_VIEWS: readonly RailView[] = ["tree", "pr", "restore", "help"];
 
-export const RAIL_VIEW_ICON: Record<RailView, ToolIconName> = { tree: "tree", pr: "pr", restore: "restore" };
+export const RAIL_VIEW_ICON: Record<RailView, ToolIconName> = {
+  tree: "tree", pr: "pr", restore: "restore", help: "help",
+};
 
 export interface RailState {
   /** Why the actions cannot run (no task, unreadable worktree), or null. */
@@ -43,4 +46,14 @@ export function visibleRailActions(s: RailState): RailAction[] {
   return RAIL_ACTIONS.filter(
     (a) => (a !== "issue" || s.issueAvailable) && (a !== "release-notes" || s.releaseNotesAvailable),
   );
+}
+
+/**
+ * Why a view's tile cannot act, or null. The tree, PR and restore views follow
+ * the rail's reason (no task, unreadable worktree). Help reads no worktree: it
+ * needs only a selected task, and with none it gives the rail's reason.
+ */
+export function viewDisabledReason(view: RailView, s: RailState, hasTask: boolean): string | null {
+  if (view === "help") return hasTask ? null : s.disabledReason;
+  return s.disabledReason;
 }

@@ -5,9 +5,10 @@
 // restarts.
 import { reactive } from "vue";
 import { RAIL_ACTIONS, type RailAction } from "./toolRail";
+import type { HelpTopicId } from "./helpTopics";
 
 /** The Git Tree, the task's PR, its restore points, or one of the rail's windows (slice 7b). */
-export type PaneView = "tree" | "pr" | "restore" | RailAction;
+export type PaneView = "tree" | "pr" | "restore" | "help" | RailAction;
 
 /** A rail window (stash, tags, worktrees, submodules, issue, release notes), not one of the three views. */
 export function isWindowView(v: PaneView | null): v is RailAction {
@@ -15,6 +16,17 @@ export function isWindowView(v: PaneView | null): v is RailAction {
 }
 
 const views = reactive(new Map<string, PaneView>());
+const helpTopics = reactive(new Map<string, HelpTopicId>());
+
+/** The topic a task's help pane shows; null: the topic list. In memory, per task. */
+export function helpTopicOf(path: string): HelpTopicId | null {
+  return helpTopics.get(path) ?? null;
+}
+
+export function setHelpTopic(path: string, topic: HelpTopicId | null): void {
+  if (topic === null) helpTopics.delete(path);
+  else helpTopics.set(path, topic);
+}
 
 /** The view the task's pane shows; null for a task never toggled (pane closed). */
 export function paneView(path: string): PaneView | null {
@@ -30,9 +42,11 @@ export function setPaneView(path: string, view: PaneView | null): void {
 export function forgetPaneViewsExcept(paths: readonly string[]): void {
   const keep = new Set(paths);
   for (const p of [...views.keys()]) if (!keep.has(p)) views.delete(p);
+  for (const p of [...helpTopics.keys()]) if (!keep.has(p)) helpTopics.delete(p);
 }
 
 /** Tests: every pane back to closed. */
 export function __resetPaneViewsForTests(): void {
   views.clear();
+  helpTopics.clear();
 }
