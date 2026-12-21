@@ -984,7 +984,7 @@ const en = {
   "help.bots.note3": "Nothing starts while a person's agent session or another run is open in the task. The activity feed then says so and offers a button to run the Action by hand (“Run …”).",
   "help.bots.note4": "Bots act only while GitWand is open, in the GitWand 4 interface. What happened while it was closed is seen at the next check; nothing is replayed.",
   "help.bots.note5": "A Bot's runs are told never to push, merge or comment, and pushing through git is blocked (the limits are in the notes of “Run in the background”). A permission card in a Bot's run waits for you.",
-  "help.bots.note6": "Bots work only in a task with its own worktree (never in the main checkout, the folder you cloned) whose branch has the Bot file.",
+  "help.bots.note6": "Bots work only in a task with its own worktree (never in the main checkout, the folder you cloned) whose branch has the Bot file. It starts only when the task's worktree is at the commit the CI failed on: pull first if it is behind.",
   "help.bots.note7": "Separately from Bots, the Integration mode offers “Give the rest to the agent…” when a merge leaves conflicts. That is a run you start yourself, and the conflicted files cannot be edited, finished or aborted while it works.",
 } as const;
 

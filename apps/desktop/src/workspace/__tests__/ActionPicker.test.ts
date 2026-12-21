@@ -240,7 +240,7 @@ describe("ActionPicker", () => {
   it("with bots, the Bots section shows after Built in and passes its clicks on", async () => {
     const entry = {
       file: "b.md", hash: "h", text: "t", name: "B", description: null, on: "ci-failed" as const, actionKey: "fix-ci",
-      perDay: 3, action: null, actionId: "builtin:fix-ci", state: "off" as const, level: null, error: null, runsToday: 0,
+      perDay: 3, action: null, actionId: "builtin:fix-ci", state: "off" as const, level: null, error: null, runsToday: 0, blockedVariable: null,
     };
     const ev = await mount({ bots: { entries: [entry], error: null, truncated: false, busy: false, enabled: [] } });
     const heads = [...root().querySelectorAll("h3")].map((h) => h.textContent);

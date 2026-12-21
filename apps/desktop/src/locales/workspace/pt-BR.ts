@@ -975,7 +975,7 @@ const dict: Record<WorkspaceKey, string> = {
   "help.bots.note3": "Nada inicia enquanto uma sessão de agente de uma pessoa ou outra execução estiver aberta na tarefa. O feed de atividade então avisa e oferece um botão para executar a Ação manualmente (“Executar …”).",
   "help.bots.note4": "Os Bots só agem enquanto o GitWand está aberto, na interface do GitWand 4. O que aconteceu enquanto ele estava fechado é visto na verificação seguinte; nada é reproduzido.",
   "help.bots.note5": "As execuções de um Bot recebem a instrução de nunca fazer push, mesclar ou comentar, e o push com o git é bloqueado (os limites estão nas notas de “Executar em segundo plano”). Um cartão de permissão na execução de um Bot espera pela sua resposta.",
-  "help.bots.note6": "Os Bots só trabalham em uma tarefa com seu próprio worktree (nunca no checkout principal, a pasta que você clonou) cuja branch tenha o arquivo do Bot.",
+  "help.bots.note6": "Os Bots só trabalham em uma tarefa com seu próprio worktree (nunca no checkout principal, a pasta que você clonou) cuja branch tenha o arquivo do Bot. Ele só inicia quando o worktree da tarefa está no commit em que a CI falhou: se estiver atrás, faça pull primeiro.",
   "help.bots.note7": "À parte dos Bots, o modo Integração oferece “Deixar o resto com o agente…” quando uma mesclagem deixa conflitos. É uma execução que você mesmo inicia, e os arquivos em conflito não podem ser editados, concluídos nem abortados enquanto ela trabalha.",
 };
 

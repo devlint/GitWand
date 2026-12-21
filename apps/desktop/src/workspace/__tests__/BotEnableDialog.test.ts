@@ -8,7 +8,7 @@ import en from "../../locales/workspace/en";
 
 const entry: BotEntry = {
   file: "fix-ci-bot.md", hash: "h", text: "t", name: "CI fixer", description: null, on: "ci-failed", actionKey: "fix-ci",
-  perDay: 3, action: null, actionId: "builtin:fix-ci", state: "off", level: null, error: null, runsToday: 0,
+  perDay: 3, action: null, actionId: "builtin:fix-ci", state: "off", level: null, error: null, runsToday: 0, blockedVariable: null,
 };
 
 let app: App | null = null;

@@ -346,7 +346,7 @@ describe("useBotEngine", () => {
     enableBot(w, { text: edited });
     await engine.tick();
     expect(deps.launch).toHaveBeenCalledTimes(1);
-    expect(records.at(-1)!.kind).toBe("bot-started");
+    expect(records[records.length - 1].kind).toBe("bot-started");
   });
 
   it("a head the Bot started on never fires again, even after turning it off and on", async () => {

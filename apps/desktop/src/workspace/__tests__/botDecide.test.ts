@@ -8,7 +8,7 @@ import type { AgentStatus } from "../../utils/agentStatus";
 const enable: BotEnable = { level: "write", botHash: "a".repeat(64), actionId: "x", trigger: "ci-failed", name: "b", at: 1 };
 const entry = (state: BotEntry["state"] = "on", o: Partial<BotEntry> = {}): BotEntry => ({
   file: "b.md", hash: "a".repeat(64), text: "", name: "b", description: null, on: "ci-failed", actionKey: null,
-  perDay: 3, action: null, actionId: "x", state, level: state === "on" ? "write" : null, error: null, runsToday: 0,
+  perDay: 3, action: null, actionId: "x", state, level: state === "on" ? "write" : null, error: null, runsToday: 0, blockedVariable: null,
   ...o,
 });
 const base = {
