@@ -45,19 +45,22 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
   const error = ref<string | null>(null);
   /** Conflicted files git reports that the session cannot list; set and cleared by `sync` only. */
   const unreadable = ref<string | null>(null);
-  /** Files with a decision held in the session only: decided hunks, other conflicts left, nothing written. */
+  /**
+   * Files with a decision held in the session only: decided hunks with other conflicts
+   * left (not saved yet), or every hunk decided but the save failed.
+   */
   const decided = ref<string[]>([]);
   const forget = (keep: (p: string) => boolean = () => false) => {
     if (decided.value.some((p) => !keep(p))) decided.value = decided.value.filter(keep);
   };
   /**
-   * The files whose decisions exist in memory only (they still have conflicts, so they
-   * were not saved): an agent given the conflicts never sees them, and the reload after
-   * its run drops them.
+   * The files whose decisions exist in memory only (conflicts left, or a failed save):
+   * an agent given the conflicts never sees them, and the reload after its run drops them.
    */
-  const unsaved = computed(() =>
-    decided.value.filter((p) => session.files.value.some((f) => f.path === p && f.result.stats.totalConflicts > 0)),
-  );
+  const unsaved = computed(() => decided.value.filter((p) => session.files.value.some((f) => f.path === p)));
+  const remember = (p: string) => {
+    if (!decided.value.includes(p)) decided.value = [...decided.value, p];
+  };
 
   let running = 0;
   async function track<T>(job: () => Promise<T>): Promise<T> {
@@ -97,16 +100,21 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     const file = session.files.value.find((f) => f.path === p);
     if (!file || file.markerless || file.tree || file.loadError) return;
     if (file.result.stats.totalConflicts > 0) {
-      if (!decided.value.includes(p)) decided.value = [...decided.value, p];
+      remember(p);
       return;
     }
     // saveFile never throws: a failed write only lands in the session's `error`. Staging
     // after it would stage what is on disk, git's markers.
     session.error.value = null;
     await session.saveFile(p);
-    if (session.error.value !== null) throw new Error(session.error.value);
-    await deps.stage(path(), [p]);
+    if (session.error.value !== null) {
+      // The decisions are still in memory only.
+      remember(p);
+      throw new Error(session.error.value);
+    }
+    // Written: what is on disk is the decision, whatever staging does next.
     forget((q) => q !== p);
+    await deps.stage(path(), [p]);
     await deps.refreshSnapshot();
   }
 

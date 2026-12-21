@@ -376,6 +376,7 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.giveUnsavedOne": "你在 1 个仍有冲突的文件中所做的选择尚未保存：智能体看不到它们，并且它们会在其运行结束时丢失。",
   "integration.giveUnsavedOther": "你在 {0} 个仍有冲突的文件中所做的选择尚未保存：智能体看不到它们，并且它们会在其运行结束时丢失。",
   "integration.giveUnsavedConfirm": "仍然交给它",
+  "integration.giveCannotAsk": "未启动：你未保存的选择需要先确认，而另一个问题正打开着。请先回答它，然后重试。",
   "integration.residualLocked": "代理正在处理这些冲突。它的运行结束后，编辑器、完成和中止才会恢复。",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",

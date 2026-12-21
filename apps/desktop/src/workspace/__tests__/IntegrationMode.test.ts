@@ -1620,6 +1620,28 @@ describe("IntegrationMode — give the rest to the agent, and the residual lock"
     expect(run.runByKey).toHaveBeenCalledTimes(1);
   });
 
+  it("unsaved decisions but no way to ask: nothing launched, and the refusal line says why", async () => {
+    const { run } = provide();
+    // No askConfirm provided (confirmAnswer null): the question cannot be shown.
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt"];
+    give()!.click();
+    await settle();
+    expect(run.runByKey).not.toHaveBeenCalled();
+    const alert = [...host.querySelectorAll("[role='alert']")].find((a) => a.textContent?.includes(tw("integration.giveCannotAsk")));
+    expect(alert).toBeDefined();
+  });
+
+  it("a declined question says nothing", async () => {
+    provide();
+    confirmAnswer = false;
+    await mountMerging();
+    fakes.residual!.unsaved.value = ["a.txt"];
+    give()!.click();
+    await settle();
+    expect(text()).not.toContain(tw("integration.giveCannotAsk"));
+  });
+
   it("no unsaved decision: no question", async () => {
     const { run } = provide();
     confirmAnswer = false;

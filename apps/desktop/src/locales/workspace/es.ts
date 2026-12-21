@@ -376,6 +376,7 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.giveUnsavedOne": "Tus decisiones en 1 archivo que aún tiene conflictos no están guardadas: el agente no las verá y se perderán cuando termine su ejecución.",
   "integration.giveUnsavedOther": "Tus decisiones en {0} archivos que aún tienen conflictos no están guardadas: el agente no las verá y se perderán cuando termine su ejecución.",
   "integration.giveUnsavedConfirm": "Dárselo de todos modos",
+  "integration.giveCannotAsk": "No se inició: tus decisiones sin guardar necesitan antes una confirmación, y hay otra pregunta abierta. Respóndela y vuelve a intentarlo.",
   "integration.residualLocked": "El agente está trabajando en estos conflictos. El editor, Terminar y Abortar vuelven cuando acabe su ejecución.",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",

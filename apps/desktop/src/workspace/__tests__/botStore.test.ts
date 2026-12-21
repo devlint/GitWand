@@ -100,18 +100,41 @@ describe("botStore", () => {
       old: { head: "h0", at: 1 },
       odd: { head: "h1", at: 1, outcome: "maybe" },
       skip: { head: "h2", at: 1, outcome: "skip" },
-      wait: { head: "h3", at: 1, outcome: "wait" },
+    }, waiting: {
+      wait: { head: "h3", at: 1 },
+      bad: { head: 3, at: 1 },
     } } } } } });
     const s = createBotStore({ store: memStore(raw), now: () => 5 });
     expect(s.handledHead("/r", "a.md", "old")).toBe("h0");
     expect(s.handledHead("/r", "a.md", "odd")).toBe("h1");
     expect(s.handledHead("/r", "a.md", "skip")).toBe("h2");
     expect(s.waitingHead("/r", "a.md", "wait")).toBe("h3");
+    expect(s.waitingHead("/r", "a.md", "bad")).toBeNull();
     s.enable("/r", "a.md", E);
     expect(s.handledHead("/r", "a.md", "old")).toBe("h0");
     expect(s.handledHead("/r", "a.md", "odd")).toBe("h1");
     expect(s.handledHead("/r", "a.md", "skip")).toBeNull();
     expect(s.waitingHead("/r", "a.md", "wait")).toBeNull();
+  });
+
+  it("a waiting head has its own slot: the started head of the same PR stays handled", () => {
+    const s = createBotStore({ store: memStore(), now: () => 1 });
+    s.markHandled("/r", "a.md", PR, "A", "started");
+    s.markWaiting("/r", "a.md", PR, "B");
+    expect(s.handledHead("/r", "a.md", PR)).toBe("A");
+    expect(s.waitingHead("/r", "a.md", PR)).toBe("B");
+    // Decided: the wait for that PR is over.
+    s.markHandled("/r", "a.md", PR, "B", "skipped");
+    expect(s.waitingHead("/r", "a.md", PR)).toBeNull();
+    expect(s.handledHead("/r", "a.md", PR)).toBe("B");
+  });
+
+  it("keeps the newest 100 waiting PRs per Bot", () => {
+    const c = clock(0);
+    const s = createBotStore({ store: memStore(), now: c.now });
+    for (let i = 0; i < 101; i++) { c.t = i + 1; s.markWaiting("/r", "a.md", `pr${i}`, `h${i}`); }
+    expect(s.waitingHead("/r", "a.md", "pr0")).toBeNull();
+    expect(s.waitingHead("/r", "a.md", "pr100")).toBe("h100");
   });
 
   it("keeps the newest 100 handled PRs per Bot", () => {

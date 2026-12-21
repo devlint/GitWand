@@ -492,6 +492,11 @@ async function onGiveToAgent(): Promise<void> {
     // see them, and the reload after its run drops them. Asked first; no answer launches nothing.
     const unsaved = residual.unsaved.value.length;
     if (unsaved > 0) {
+      // Not asked is not declined: say why nothing started.
+      if (!askConfirm || askConfirmBusy?.()) {
+        residualAgentError.value = tw("integration.giveCannotAsk");
+        return;
+      }
       const ok = await ask({
         title: tw("integration.giveUnsavedTitle"),
         message: unsaved === 1 ? tw("integration.giveUnsavedOne") : tw("integration.giveUnsavedOther", unsaved),

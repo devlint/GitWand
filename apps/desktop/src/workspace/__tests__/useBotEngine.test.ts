@@ -404,6 +404,23 @@ describe("useBotEngine", () => {
     expect(store.handledHead(ROOT, BOT, PR(7))).toBe("b");
   });
 
+  it("started on A, then waiting on B, then the PR back to A: A does not fire again", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "A"));
+    enableBot(w);
+    const { engine, deps, records } = engineFor(w);
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+    w.ci.set("/r/t1", failing(7, "B"));
+    w.heads.set("/r/t1", "A");
+    await engine.tick();
+    expect(records.map((r) => r.title)).toContain(fill("feed.botSkipNotAtHead", "Fix bot", "label feat/t1", fill("bot.reason.ciFailed", 7)));
+    // Force-pushed back to A, where the worktree is: already started on, nothing.
+    w.ci.set("/r/t1", failing(7, "A"));
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+  });
+
   it("the worktree HEAD unreadable: nothing decided, no line", async () => {
     const w = world([task(1)]);
     w.ci.set("/r/t1", failing(7, "a"));

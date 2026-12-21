@@ -153,6 +153,26 @@ describe("createResidual", () => {
     expect(residual.unsaved.value).toEqual([]);
   });
 
+  it("a decided file whose save failed is unsaved until a later save works; abort forgets it", async () => {
+    const { residual, session } = setup([file("a.ts", 1), file("b.ts", 1)]);
+    session.saveFile.mockImplementationOnce(async () => {
+      session.error.value = "EACCES";
+    });
+    await residual.resolveHunk("a.ts", 0, "ours");
+    expect(residual.error.value).not.toBeNull();
+    expect(residual.unsaved.value).toEqual(["a.ts"]);
+    // The next decision on the file saves it: no longer unsaved.
+    await residual.resolveFileBulk("a.ts", "ours");
+    expect(residual.unsaved.value).toEqual([]);
+    session.saveFile.mockImplementationOnce(async () => {
+      session.error.value = "EACCES";
+    });
+    await residual.resolveHunk("b.ts", 0, "ours");
+    expect(residual.unsaved.value).toEqual(["b.ts"]);
+    await residual.abort();
+    expect(residual.unsaved.value).toEqual([]);
+  });
+
   it("unsaved decisions are forgotten with the session (reload, a file git no longer reports)", async () => {
     const a = setup([file("a.ts", 2), file("b.ts", 2)]);
     await a.residual.resolveHunk("a.ts", 0, "ours");

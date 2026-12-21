@@ -383,6 +383,7 @@ const en = {
   "integration.giveUnsavedOne": "Your choices in 1 file that still has conflicts are not saved yet: the agent will not see them, and they will be lost when its run ends.",
   "integration.giveUnsavedOther": "Your choices in {0} files that still have conflicts are not saved yet: the agent will not see them, and they will be lost when its run ends.",
   "integration.giveUnsavedConfirm": "Give it anyway",
+  "integration.giveCannotAsk": "Not started: your unsaved choices need a question first, and another question is open. Answer it, then try again.",
   "integration.residualLocked": "The agent is working on these conflicts. The editor, Finish and Abort come back when its run ends.",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",

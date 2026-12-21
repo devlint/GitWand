@@ -1,7 +1,7 @@
 /**
  * botStore.ts: which Bots are enabled, how many times each ran today, and which
- * PR head each already handled (and how: started, skipped, or waiting on the
- * worktree). Keyed by the main worktree root and the Bot file name. Kept in the webview's localStorage; a corrupt or foreign value reads as
+ * PR head each already handled (and how: started or skipped), and which head
+ * each waits on (the worktree was not at it), in a slot of its own. Keyed by the main worktree root and the Bot file name. Kept in the webview's localStorage; a corrupt or foreign value reads as
  * empty, and a store that throws leaves the state in memory for the page. The
  * store records what was enabled; whether that still matches the file on disk
  * (changed, unknown Action, error) is the catalog's call.
@@ -63,11 +63,13 @@ interface BotEntry {
   limitDay: string | null;
   /** No `outcome`: started (also every entry stored before outcomes were kept). */
   handled: Record<string, Handled>;
+  /** Per PR, the head noticed but not decided (M2): never in `handled`, so a started head stays there. */
+  waiting: Record<string, { head: string; at: number }>;
 }
 interface Handled {
   head: string;
   at: number;
-  outcome?: "skip" | "wait";
+  outcome?: "skip";
 }
 interface RepoEntry {
   at: number;
@@ -116,7 +118,7 @@ function parseEnable(v: unknown): BotEnable | null {
 }
 
 /** Keeps the newest HANDLED_MAX entries; `keep` is never the one evicted, whatever the `at` values say. */
-function pruneHandled(handled: BotEntry["handled"], keep: string | null): void {
+function pruneHandled(handled: Record<string, { at: number }>, keep: string | null): void {
   const urls = Object.keys(handled);
   if (urls.length <= HANDLED_MAX) return;
   const others = urls.filter((u) => u !== keep).sort((x, y) => handled[x].at - handled[y].at);
@@ -130,9 +132,16 @@ function parseBot(v: unknown): BotEntry | null {
     for (const [url, h] of Object.entries(v.handled)) {
       if (!isRecord(h) || !isStr(h.head) || typeof h.at !== "number") continue;
       // Any other outcome reads as started: a head is never re-fired on a value this version did not write.
-      handled[url] = h.outcome === "skip" || h.outcome === "wait" ? { head: h.head, at: h.at, outcome: h.outcome } : { head: h.head, at: h.at };
+      handled[url] = h.outcome === "skip" ? { head: h.head, at: h.at, outcome: "skip" } : { head: h.head, at: h.at };
     }
     pruneHandled(handled, null);
+  }
+  const waiting: BotEntry["waiting"] = Object.create(null);
+  if (isRecord(v.waiting)) {
+    for (const [url, h] of Object.entries(v.waiting)) {
+      if (isRecord(h) && isStr(h.head) && typeof h.at === "number") waiting[url] = { head: h.head, at: h.at };
+    }
+    pruneHandled(waiting, null);
   }
   return {
     enabled: parseEnable(v.enabled),
@@ -140,6 +149,7 @@ function parseBot(v: unknown): BotEntry | null {
     count: typeof v.count === "number" && v.count >= 0 ? Math.floor(v.count) : 0,
     limitDay: isDay(v.limitDay) ? v.limitDay : null,
     handled,
+    waiting,
   };
 }
 
@@ -226,6 +236,7 @@ export function createBotStore(deps: {
       count: 0,
       limitDay: null,
       handled: Object.create(null),
+      waiting: Object.create(null),
     };
     fn(entry);
     repo.bots[file] = entry;
@@ -260,6 +271,7 @@ export function createBotStore(deps: {
         b.enabled = { ...e, at: deps.now() };
         // Turned on again: what it skipped (or waited on) is decided anew; a head it started on stays.
         for (const [url, h] of Object.entries(b.handled)) if (h.outcome !== undefined) delete b.handled[url];
+        b.waiting = Object.create(null);
       });
     },
     disable(repoRoot, file) {
@@ -291,23 +303,21 @@ export function createBotStore(deps: {
       });
     },
     handledHead(repoRoot, file, prUrl) {
-      const h = bot(repoRoot, file)?.handled[prUrl];
-      return h && h.outcome !== "wait" ? h.head : null;
+      return bot(repoRoot, file)?.handled[prUrl]?.head ?? null;
     },
     markHandled(repoRoot, file, prUrl, headSha, outcome) {
       write(repoRoot, file, (b) => {
         b.handled[prUrl] = outcome === "started" ? { head: headSha, at: deps.now() } : { head: headSha, at: deps.now(), outcome: "skip" };
         pruneHandled(b.handled, prUrl);
+        // Decided: the wait on this PR is over.
+        delete b.waiting[prUrl];
       });
     },
-    waitingHead(repoRoot, file, prUrl) {
-      const h = bot(repoRoot, file)?.handled[prUrl];
-      return h && h.outcome === "wait" ? h.head : null;
-    },
+    waitingHead: (repoRoot, file, prUrl) => bot(repoRoot, file)?.waiting[prUrl]?.head ?? null,
     markWaiting(repoRoot, file, prUrl, headSha) {
       write(repoRoot, file, (b) => {
-        b.handled[prUrl] = { head: headSha, at: deps.now(), outcome: "wait" };
-        pruneHandled(b.handled, prUrl);
+        b.waiting[prUrl] = { head: headSha, at: deps.now() };
+        pruneHandled(b.waiting, prUrl);
       });
     },
   };
