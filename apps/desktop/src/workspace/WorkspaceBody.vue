@@ -49,6 +49,7 @@ import { useWorktreeHookTrust } from "../composables/useWorktreeHookTrust";
 import {
   clipboardWriteText,
   getGitBranches,
+  getGitLog,
   gitRemoteInfo,
   gitSubmoduleCheckUpdates,
   isTauri,
@@ -116,7 +117,7 @@ import { createActionLaunch } from "./useActionLaunch";
 import { runActionsList, runBotsList } from "../utils/backend-actions";
 import { sharedBotStore } from "./botStore";
 import { defaultTaskCiSource } from "./botCiSource";
-import { isOpenRun, isPersonSession } from "./botDecide";
+import { isOpenRun, isPersonSession, taskBusy } from "./botDecide";
 import { launchBot } from "./botLaunch";
 import { createBotEngine, hostBotEngine } from "./useBotEngine";
 import { createBotControls } from "./useBotControls";
@@ -2101,12 +2102,15 @@ const botEngine = createBotEngine({
   ci: defaultTaskCiSource(),
   activeRun: (path) => sessions.tabsFor(path).some(isOpenRun),
   liveSession: (path) => sessions.tabsFor(path).some(isPersonSession),
+  // HEAD's own commit: the log of HEAD alone, its first entry.
+  worktreeHead: async (path) => (await getGitLog(path, 1, false, undefined, undefined, "HEAD"))[0]?.hashFull ?? null,
   // runs.startRun directly: nobody is looking at the task, its mode stays as it is.
   launch: (task, bot, level, ev) =>
     launchBot(task, bot, level, ev, {
       resolve: defaultResolveDeps(),
       agentInfo: runAgentInfo,
       settings: () => settings.value,
+      busy: (t) => taskBusy(sessions.tabsFor(t.path)),
       start: (t, req) => runs.startRun({ scope: t.path, taskPath: t.path, ...req, resumeOf: undefined }),
     }),
   record: (e) => void feed.record(e),
@@ -2139,7 +2143,8 @@ async function launchFromFeed(e: FeedEntry): Promise<void> {
     const refusal = await actionLaunch.run.runByKey(
       e.taskPath,
       l.key,
-      { prNumber: l.prNumber, prUrl: l.prUrl, headSha: l.headSha },
+      // No head: the line may be days old, the checks are read for the PR's current head (M5).
+      { prNumber: l.prNumber, prUrl: l.prUrl },
       { withoutPersonal: true },
     );
     if (refusal) reportError(refusal);

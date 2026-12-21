@@ -39,7 +39,7 @@ describe("botStore", () => {
     a.enable("/r", "a.md", E);
     a.countRun("/r", "a.md");
     a.noteLimit("/r", "a.md");
-    a.markHandled("/r", "a.md", PR, "abc");
+    a.markHandled("/r", "a.md", PR, "abc", "started");
     const b = createBotStore({ store: st, now: () => 10 });
     expect(b.enabled("/r", "a.md")?.actionId).toBe("fix-ci");
     expect(b.runsToday("/r", "a.md")).toBe(1);
@@ -67,10 +67,57 @@ describe("botStore", () => {
     expect(localDay(new Date(2026, 0, 5, 0, 0).getTime())).toBe("2026-01-05");
   });
 
+  it("turning a Bot on again forgets the heads it skipped or waits on, never the ones it started", () => {
+    const st = memStore();
+    const s = createBotStore({ store: st, now: () => 1 });
+    s.enable("/r", "a.md", E);
+    s.markHandled("/r", "a.md", "pr-started", "h1", "started");
+    s.markHandled("/r", "a.md", "pr-skipped", "h2", "skipped");
+    s.markWaiting("/r", "a.md", "pr-waiting", "h3");
+    s.markHandled("/r", "b.md", "pr-skipped", "h2", "skipped");
+    expect(s.handledHead("/r", "a.md", "pr-skipped")).toBe("h2");
+    // A head waiting on the worktree is not decided: not handled, only noticed.
+    expect(s.handledHead("/r", "a.md", "pr-waiting")).toBeNull();
+    expect(s.waitingHead("/r", "a.md", "pr-waiting")).toBe("h3");
+    expect(s.waitingHead("/r", "a.md", "pr-skipped")).toBeNull();
+    s.disable("/r", "a.md");
+    // Off: nothing forgotten yet.
+    expect(s.handledHead("/r", "a.md", "pr-skipped")).toBe("h2");
+    s.enable("/r", "a.md", E);
+    expect(s.handledHead("/r", "a.md", "pr-started")).toBe("h1");
+    expect(s.handledHead("/r", "a.md", "pr-skipped")).toBeNull();
+    expect(s.waitingHead("/r", "a.md", "pr-waiting")).toBeNull();
+    // Another Bot's skips stay.
+    expect(s.handledHead("/r", "b.md", "pr-skipped")).toBe("h2");
+    // And so after a reload.
+    const t = createBotStore({ store: st, now: () => 2 });
+    expect(t.handledHead("/r", "a.md", "pr-started")).toBe("h1");
+    expect(t.handledHead("/r", "a.md", "pr-skipped")).toBeNull();
+  });
+
+  it("loads the outcome of a handled head; an entry with no or an unknown outcome reads as started", () => {
+    const raw = JSON.stringify({ v: 1, repos: { "/r": { at: 1, bots: { "a.md": { enabled: null, day: null, count: 0, limitDay: null, handled: {
+      old: { head: "h0", at: 1 },
+      odd: { head: "h1", at: 1, outcome: "maybe" },
+      skip: { head: "h2", at: 1, outcome: "skip" },
+      wait: { head: "h3", at: 1, outcome: "wait" },
+    } } } } } });
+    const s = createBotStore({ store: memStore(raw), now: () => 5 });
+    expect(s.handledHead("/r", "a.md", "old")).toBe("h0");
+    expect(s.handledHead("/r", "a.md", "odd")).toBe("h1");
+    expect(s.handledHead("/r", "a.md", "skip")).toBe("h2");
+    expect(s.waitingHead("/r", "a.md", "wait")).toBe("h3");
+    s.enable("/r", "a.md", E);
+    expect(s.handledHead("/r", "a.md", "old")).toBe("h0");
+    expect(s.handledHead("/r", "a.md", "odd")).toBe("h1");
+    expect(s.handledHead("/r", "a.md", "skip")).toBeNull();
+    expect(s.waitingHead("/r", "a.md", "wait")).toBeNull();
+  });
+
   it("keeps the newest 100 handled PRs per Bot", () => {
     const c = clock(1);
     const s = createBotStore({ store: memStore(), now: c.now });
-    for (let i = 0; i < 101; i++) { c.t = i + 1; s.markHandled("/r", "a.md", `pr${i}`, `h${i}`); }
+    for (let i = 0; i < 101; i++) { c.t = i + 1; s.markHandled("/r", "a.md", `pr${i}`, `h${i}`, "started"); }
     expect(s.handledHead("/r", "a.md", "pr0")).toBeNull();
     expect(s.handledHead("/r", "a.md", "pr1")).toBe("h1");
     expect(s.handledHead("/r", "a.md", "pr100")).toBe("h100");
@@ -79,9 +126,9 @@ describe("botStore", () => {
   it("re-marking a PR refreshes it", () => {
     const c = clock(1);
     const s = createBotStore({ store: memStore(), now: c.now });
-    for (let i = 0; i < 100; i++) { c.t = i + 1; s.markHandled("/r", "a.md", `pr${i}`, "x"); }
-    c.t = 500; s.markHandled("/r", "a.md", "pr0", "y");
-    c.t = 501; s.markHandled("/r", "a.md", "new", "z");
+    for (let i = 0; i < 100; i++) { c.t = i + 1; s.markHandled("/r", "a.md", `pr${i}`, "x", "started"); }
+    c.t = 500; s.markHandled("/r", "a.md", "pr0", "y", "started");
+    c.t = 501; s.markHandled("/r", "a.md", "new", "z", "started");
     expect(s.handledHead("/r", "a.md", "pr0")).toBe("y");
     expect(s.handledHead("/r", "a.md", "pr1")).toBeNull();
   });
@@ -167,8 +214,8 @@ describe("botStore", () => {
 
   it("never evicts the handled key just written, even with equal times", () => {
     const s = createBotStore({ store: memStore(), now: () => 7 });
-    for (let i = 0; i < 100; i++) s.markHandled("/r", "a.md", `pr${i}`, "x");
-    s.markHandled("/r", "a.md", "fresh", "y");
+    for (let i = 0; i < 100; i++) s.markHandled("/r", "a.md", `pr${i}`, "x", "started");
+    s.markHandled("/r", "a.md", "fresh", "y", "started");
     expect(s.handledHead("/r", "a.md", "fresh")).toBe("y");
   });
 
@@ -185,7 +232,7 @@ describe("botStore", () => {
     s.enable("/r", "a.md", E);
     s.countRun("/r", "a.md");
     s.noteLimit("/r", "a.md");
-    s.markHandled("/r", "a.md", PR, "abc");
+    s.markHandled("/r", "a.md", PR, "abc", "started");
     expect(view.value).toEqual(["Fix CI", true, 1, true, "abc"]);
   });
 

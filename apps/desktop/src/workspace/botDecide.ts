@@ -9,15 +9,17 @@ import type { TerminalTab } from "../composables/useTerminalSessions";
 import type { BotEntry } from "./botCatalog";
 import type { BotEnable } from "./botStore";
 
-export type BotSkip = "changed" | "missing" | "limit" | "activeRun" | "liveSession";
+export type BotSkip = "changed" | "limit" | "activeRun" | "liveSession";
+/** What makes a task busy for a Bot (D6, D7): read by the gate, and again right before a start. */
+export type BotGateSkip = Extract<BotSkip, "activeRun" | "liveSession">;
 export type BotDecision =
-  | { kind: "silent" } // not enabled, or this head already handled
+  | { kind: "silent" } // not enabled, no such Bot file in the task, or this head already handled
   | { kind: "skip"; reason: BotSkip; line: boolean } // line: write a feed line
   | { kind: "start" };
 
 export function decideBot(i: {
   enable: BotEnable | null;
-  /** null: the task's worktree has no such Bot file. */
+  /** null: the task's worktree has no such Bot file (silent: such a task is not read, D8). */
   entry: BotEntry | null;
   headSha: string;
   handledHead: string | null;
@@ -30,7 +32,7 @@ export function decideBot(i: {
 }): BotDecision {
   if (i.enable === null) return { kind: "silent" };
   if (i.handledHead === i.headSha) return { kind: "silent" };
-  if (i.entry === null) return { kind: "skip", reason: "missing", line: true };
+  if (i.entry === null) return { kind: "silent" };
   if (i.entry.state !== "on") return { kind: "skip", reason: "changed", line: true };
   if (i.runsToday >= i.perDay) return { kind: "skip", reason: "limit", line: !i.limitNoticedToday };
   if (i.activeRun) return { kind: "skip", reason: "activeRun", line: true };
@@ -51,4 +53,11 @@ export function isActiveRun(tab: TerminalTab): boolean {
 /** D7, Bot gate: any live run tab, whatever its status (it can take a follow-up). */
 export function isOpenRun(tab: TerminalTab): boolean {
   return tab.type === "run" && tab.alive;
+}
+
+/** Why a task's tabs keep a Bot from starting, in the gate's order; null when free. */
+export function taskBusy(tabs: readonly TerminalTab[]): BotGateSkip | null {
+  if (tabs.some(isOpenRun)) return "activeRun";
+  if (tabs.some(isPersonSession)) return "liveSession";
+  return null;
 }

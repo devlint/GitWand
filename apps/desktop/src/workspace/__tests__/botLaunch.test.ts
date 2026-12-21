@@ -50,7 +50,7 @@ function bot(o: { action: string; actions?: RepoActionFile[]; ready?: boolean; e
 
 const TAB = { id: "tab-1", sessionId: "s-1" } as unknown as TerminalTab;
 
-function setup(o: { info?: RunAgentInfo; start?: () => Promise<TerminalTab> } = {}) {
+function setup(o: { info?: RunAgentInfo; start?: () => Promise<TerminalTab>; busy?: () => "activeRun" | "liveSession" | null } = {}) {
   const resolve = {
     taskChanges: vi.fn(async () => {
       throw new Error("not used");
@@ -65,6 +65,7 @@ function setup(o: { info?: RunAgentInfo; start?: () => Promise<TerminalTab> } = 
     resolve: resolve as unknown as ResolveDeps,
     agentInfo: vi.fn(async () => o.info ?? SUB),
     settings: vi.fn(() => ({ runMaxTurns: 30, runMaxBudgetUsd: 5 })),
+    busy: vi.fn(o.busy ?? (() => null)),
     start: vi.fn(o.start ?? (async (_t: Task, _r: RunStartRequest) => TAB)),
   };
   return { deps, resolve, run: (b: BotEntry, level: RunLevel = "read") => launchBot(TASK, b, level, EV, deps as unknown as BotLaunchDeps) };
@@ -194,6 +195,28 @@ describe("launchBot", () => {
     expect(b.state).toBe("unsupported");
     const got = await run({ ...b, state: "on", level: "read" });
     expect(got).toEqual({ ok: false, reason: en["bot.unsupportedVariable"].replace("{0}", "{prComments}") });
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  it("a session opened while the instruction resolved: busy, read after the resolve, nothing started", async () => {
+    let open = false;
+    const { deps, resolve, run } = setup({ busy: () => (open ? "liveSession" : null) });
+    // The log excerpt read takes a while; a person opens an agent session meanwhile.
+    resolve.jobLogTail.mockImplementation(async () => {
+      open = true;
+      return { text: "boom", truncated: false };
+    });
+    const b = bot({ action: "fix-ci" });
+    const got = await launchBot(TASK, b, "read", { ...EV, failed: [{ name: "build", conclusion: "FAILURE", url: "https://github.com/o/r/actions/runs/1/job/2" }] }, deps as unknown as BotLaunchDeps);
+    expect(got).toEqual({ ok: false, busy: "liveSession" });
+    expect(resolve.jobLogTail).toHaveBeenCalled();
+    expect(deps.busy).toHaveBeenCalledWith(TASK);
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  it("a run started meanwhile: busy activeRun, nothing started", async () => {
+    const { deps, run } = setup({ busy: () => "activeRun" });
+    expect(await run(bot({ action: "fix-ci" }))).toEqual({ ok: false, busy: "activeRun" });
     expect(deps.start).not.toHaveBeenCalled();
   });
 

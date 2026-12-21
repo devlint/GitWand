@@ -773,7 +773,7 @@ const dict: Record<WorkspaceKey, string> = {
   "feed.botSkipLive": "El Bot {0} no se inició en {1} ({2}): hay una sesión de agente abierta allí.",
   "feed.botSkipActive": "El Bot {0} no se inició en {1} ({2}): ya hay una ejecución trabajando allí.",
   "feed.botSkipChanged": "El Bot {0} no se inició en {1}: él o su Acción cambiaron desde que lo activaste.",
-  "feed.botSkipMissing": "El Bot {0} no se inició en {1}: la rama de esta tarea no lo tiene.",
+  "feed.botSkipNotAtHead": "El Bot {0} no se inició en {1} ({2}): el worktree de la tarea no está en el commit que probó la CI. Se iniciará cuando lo esté.",
   "feed.botSkipCannot": "El Bot {0} no se inició en {1}: {2}",
   "feed.botRunBlocked": "La ejecución del Bot {0} necesita una respuesta",
   "feed.botRunEnded": "Ejecución del Bot {0}: {1}",

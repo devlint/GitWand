@@ -1,7 +1,7 @@
 /**
  * botStore.ts: which Bots are enabled, how many times each ran today, and which
- * PR head each already handled. Keyed by the main worktree root and the Bot file
- * name. Kept in the webview's localStorage; a corrupt or foreign value reads as
+ * PR head each already handled (and how: started, skipped, or waiting on the
+ * worktree). Keyed by the main worktree root and the Bot file name. Kept in the webview's localStorage; a corrupt or foreign value reads as
  * empty, and a store that throws leaves the state in memory for the page. The
  * store records what was enabled; whether that still matches the file on disk
  * (changed, unknown Action, error) is the catalog's call.
@@ -32,11 +32,22 @@ export interface BotStore {
   countRun(repoRoot: string, file: string): void;
   limitNoticedToday(repoRoot: string, file: string): boolean;
   noteLimit(repoRoot: string, file: string): void;
+  /** The head of `prUrl` this Bot decided on (started or skipped); a waiting head is not one. */
   handledHead(repoRoot: string, file: string, prUrl: string): string | null;
-  markHandled(repoRoot: string, file: string, prUrl: string, headSha: string): void;
+  /**
+   * The decision on a head is final while the Bot stays on. Turning the Bot on again
+   * (`enable`) forgets the heads it skipped; a head it started on is never forgotten.
+   */
+  markHandled(repoRoot: string, file: string, prUrl: string, headSha: string, outcome: HandledOutcome): void;
+  /** The head of `prUrl` the Bot noticed but did not decide on: the worktree was not at it (M2). */
+  waitingHead(repoRoot: string, file: string, prUrl: string): string | null;
+  /** Notes a head not decided yet: its feed line was written once; decided again later. */
+  markWaiting(repoRoot: string, file: string, prUrl: string, headSha: string): void;
   /** Bumped on every write: the list re-renders on it. */
   version: Readonly<Ref<number>>;
 }
+
+export type HandledOutcome = "started" | "skipped";
 
 const REPOS_MAX = 200;
 const HANDLED_MAX = 100;
@@ -50,7 +61,13 @@ interface BotEntry {
   day: string | null;
   count: number;
   limitDay: string | null;
-  handled: Record<string, { head: string; at: number }>;
+  /** No `outcome`: started (also every entry stored before outcomes were kept). */
+  handled: Record<string, Handled>;
+}
+interface Handled {
+  head: string;
+  at: number;
+  outcome?: "skip" | "wait";
 }
 interface RepoEntry {
   at: number;
@@ -111,7 +128,9 @@ function parseBot(v: unknown): BotEntry | null {
   const handled: BotEntry["handled"] = Object.create(null);
   if (isRecord(v.handled)) {
     for (const [url, h] of Object.entries(v.handled)) {
-      if (isRecord(h) && isStr(h.head) && typeof h.at === "number") handled[url] = { head: h.head, at: h.at };
+      if (!isRecord(h) || !isStr(h.head) || typeof h.at !== "number") continue;
+      // Any other outcome reads as started: a head is never re-fired on a value this version did not write.
+      handled[url] = h.outcome === "skip" || h.outcome === "wait" ? { head: h.head, at: h.at, outcome: h.outcome } : { head: h.head, at: h.at };
     }
     pruneHandled(handled, null);
   }
@@ -239,6 +258,8 @@ export function createBotStore(deps: {
     enable(repoRoot, file, e) {
       write(repoRoot, file, (b) => {
         b.enabled = { ...e, at: deps.now() };
+        // Turned on again: what it skipped (or waited on) is decided anew; a head it started on stays.
+        for (const [url, h] of Object.entries(b.handled)) if (h.outcome !== undefined) delete b.handled[url];
       });
     },
     disable(repoRoot, file) {
@@ -269,10 +290,23 @@ export function createBotStore(deps: {
         b.limitDay = isCurrentDay(b.limitDay, deps.now()) && b.limitDay! > today ? b.limitDay : today;
       });
     },
-    handledHead: (repoRoot, file, prUrl) => bot(repoRoot, file)?.handled[prUrl]?.head ?? null,
-    markHandled(repoRoot, file, prUrl, headSha) {
+    handledHead(repoRoot, file, prUrl) {
+      const h = bot(repoRoot, file)?.handled[prUrl];
+      return h && h.outcome !== "wait" ? h.head : null;
+    },
+    markHandled(repoRoot, file, prUrl, headSha, outcome) {
       write(repoRoot, file, (b) => {
-        b.handled[prUrl] = { head: headSha, at: deps.now() };
+        b.handled[prUrl] = outcome === "started" ? { head: headSha, at: deps.now() } : { head: headSha, at: deps.now(), outcome: "skip" };
+        pruneHandled(b.handled, prUrl);
+      });
+    },
+    waitingHead(repoRoot, file, prUrl) {
+      const h = bot(repoRoot, file)?.handled[prUrl];
+      return h && h.outcome === "wait" ? h.head : null;
+    },
+    markWaiting(repoRoot, file, prUrl, headSha) {
+      write(repoRoot, file, (b) => {
+        b.handled[prUrl] = { head: headSha, at: deps.now(), outcome: "wait" };
         pruneHandled(b.handled, prUrl);
       });
     },

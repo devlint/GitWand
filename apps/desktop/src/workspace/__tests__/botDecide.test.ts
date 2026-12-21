@@ -25,8 +25,8 @@ describe("decideBot", () => {
   it("is silent when the head is already handled, even with no entry", () => {
     expect(decideBot({ ...base, handledHead: "h2", entry: null })).toEqual({ kind: "silent" });
   });
-  it("skips missing when the worktree has no such Bot file", () => {
-    expect(decideBot({ ...base, entry: null })).toEqual({ kind: "skip", reason: "missing", line: true });
+  it("is silent when the worktree has no such Bot file (D8: such a task is not read)", () => {
+    expect(decideBot({ ...base, entry: null })).toEqual({ kind: "silent" });
   });
   it("skips changed when the entry is not on", () => {
     expect(decideBot({ ...base, entry: entry("changed") })).toEqual({ kind: "skip", reason: "changed", line: true });

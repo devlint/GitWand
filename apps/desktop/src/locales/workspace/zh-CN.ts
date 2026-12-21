@@ -773,7 +773,7 @@ const dict: Record<WorkspaceKey, string> = {
   "feed.botSkipLive": "Bot {0} 未在 {1} 上启动（{2}）：那里有一个打开的智能体会话。",
   "feed.botSkipActive": "Bot {0} 未在 {1} 上启动（{2}）：那里已有一个运行在工作。",
   "feed.botSkipChanged": "Bot {0} 未在 {1} 上启动：开启后它或它的操作已被修改。",
-  "feed.botSkipMissing": "Bot {0} 未在 {1} 上启动：此任务的分支中没有它。",
+  "feed.botSkipNotAtHead": "Bot {0} 未在 {1} 上启动（{2}）：任务的工作树不在 CI 运行的提交上。到达该提交后它会启动。",
   "feed.botSkipCannot": "Bot {0} 未在 {1} 上启动：{2}",
   "feed.botRunBlocked": "Bot {0} 的运行需要你的回答",
   "feed.botRunEnded": "Bot {0} 的运行：{1}",

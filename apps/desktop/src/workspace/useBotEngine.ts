@@ -1,10 +1,17 @@
 /**
  * useBotEngine.ts: the Bot engine. Every BOT_POLL_MS, while at least one Bot is
  * enabled, it reads the PR CI of each task (never the main checkout, never a
- * detached worktree) on its own (`botCiSource`, D8), and for each enabled Bot
- * of a failing head takes one decision (`decideBot`, D9): start the Bot's
- * Action as a run, or write why not in the feed. Every outcome marks the head
- * handled in the persisted store, so a reload never re-fires it.
+ * detached worktree, never a task whose branch has none of the enabled Bots'
+ * files) on its own (`botCiSource`, D8), and for each enabled Bot of a failing
+ * head takes one decision (`decideBot`, D9): start the Bot's Action as a run,
+ * or write why not in the feed. Every outcome marks the head handled in the
+ * persisted store, so a reload never re-fires it; turning the Bot on again
+ * forgets the heads it skipped, never one it started on.
+ *
+ * One case is not a decision: the task's worktree is not at the failing head
+ * (behind the PR, or ahead with local commits). The agent must fix the code CI
+ * ran on, so the Bot waits: one feed line per head, and the head is decided
+ * again once the worktree is at it.
  *
  * It does not depend on the notification level or filters, on the Launchpad
  * list, or on the window being visible (B1/B2). A permission card raised by a
@@ -41,6 +48,8 @@ export interface BotEngineDeps {
   activeRun(taskPath: string): boolean;
   /** A person's session in the task: `tabsFor(path).some(isPersonSession)` (D6). */
   liveSession(taskPath: string): boolean;
+  /** The commit the task's worktree is at; null when it has none. Throws when it cannot be read. */
+  worktreeHead(taskPath: string): Promise<string | null>;
   launch(task: Task, bot: BotEntry, level: RunLevel, ev: CiEvent): ReturnType<typeof launchBot>;
   record(e: NewEntry): void;
   /** taskTitle(task) */
@@ -93,7 +102,7 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     });
   }
 
-  function skipTitle(reason: BotSkip, name: string, label: string, perDay: number, ev: CiEvent): string {
+  function skipTitle(reason: BotSkip | "notAtHead", name: string, label: string, perDay: number, ev: CiEvent): string {
     const why = tw("bot.reason.ciFailed", ev.prNumber);
     switch (reason) {
       case "limit":
@@ -104,8 +113,8 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
         return tw("feed.botSkipLive", name, label, why);
       case "changed":
         return tw("feed.botSkipChanged", name, label);
-      case "missing":
-        return tw("feed.botSkipMissing", name, label);
+      case "notAtHead":
+        return tw("feed.botSkipNotAtHead", name, label, why);
     }
   }
 
@@ -114,6 +123,22 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
   ): Promise<void> {
     const { store } = deps;
     const perDay = entry?.perDay ?? PER_DAY_DEFAULT;
+    const name = entry?.name ?? enable.name;
+    const label = deps.label(task);
+
+    /** A skip is final while the Bot stays on (D9); turning it on again decides the head anew. */
+    function skip(reason: BotSkip, withLine: boolean): void {
+      store.markHandled(repoRoot, file, ev.prUrl, ev.headSha, "skipped");
+      if (reason === "limit" && withLine) store.noteLimit(repoRoot, file);
+      if (!withLine) return;
+      const extra: Partial<NewEntry> = {};
+      if (reason === "liveSession" && entry?.actionKey) {
+        extra.launch = { key: entry.actionKey, prNumber: ev.prNumber, prUrl: ev.prUrl, headSha: ev.headSha };
+        if (entry.action) extra.actionName = entry.action.name;
+      }
+      line(group, task, ev, skipTitle(reason, name, label, perDay, ev), extra);
+    }
+
     const decision = decideBot({
       enable,
       entry,
@@ -128,10 +153,23 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     });
     if (decision.kind === "silent") return;
 
-    const name = entry?.name ?? enable.name;
-    const label = deps.label(task);
     if (decision.kind === "start" && entry) {
       // Stopped, or the task archived or removed while the pass read: start nothing.
+      if (stopped || !stillTask(task)) return;
+      let head: string | null;
+      try {
+        head = await deps.worktreeHead(task.path);
+      } catch {
+        // Not a decision: a failed read must not mark the head handled.
+        return;
+      }
+      if (head !== ev.headSha) {
+        // Not at the commit CI ran on: wait, said once per head, decided again later (M2).
+        if (store.waitingHead(repoRoot, file, ev.prUrl) === ev.headSha) return;
+        store.markWaiting(repoRoot, file, ev.prUrl, ev.headSha);
+        line(group, task, ev, skipTitle("notAtHead", name, label, perDay, ev));
+        return;
+      }
       if (stopped || !stillTask(task)) return;
       let result: Awaited<ReturnType<typeof launchBot>>;
       try {
@@ -140,7 +178,12 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
       } catch (e) {
         result = { ok: false, reason: message(e) };
       }
-      store.markHandled(repoRoot, file, ev.prUrl, ev.headSha);
+      if (!result.ok && "busy" in result) {
+        // A run or a session opened while the launch resolved: the gate's own skip (M6).
+        skip(result.busy, true);
+        return;
+      }
+      store.markHandled(repoRoot, file, ev.prUrl, ev.headSha, result.ok ? "started" : "skipped");
       if (result.ok) {
         store.countRun(repoRoot, file);
         line(group, task, ev, tw("feed.botStarted", name, label, tw("bot.reason.ciFailed", ev.prNumber)), {
@@ -152,16 +195,7 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
       return;
     }
     if (decision.kind !== "skip") return;
-
-    store.markHandled(repoRoot, file, ev.prUrl, ev.headSha);
-    if (decision.reason === "limit" && decision.line) store.noteLimit(repoRoot, file);
-    if (!decision.line) return;
-    const extra: Partial<NewEntry> = {};
-    if (decision.reason === "liveSession" && entry?.actionKey) {
-      extra.launch = { key: entry.actionKey, prNumber: ev.prNumber, prUrl: ev.prUrl, headSha: ev.headSha };
-      if (entry.action) extra.actionName = entry.action.name;
-    }
-    line(group, task, ev, skipTitle(decision.reason, name, label, perDay, ev), extra);
+    skip(decision.reason, decision.line);
   }
 
   /** The task is still listed, and not archived. */
@@ -180,7 +214,9 @@ export function createBotEngine(deps: BotEngineDeps): BotEngine {
     }
     // Keyed on the root the listing returned, as trust and the store are (R23).
     const repoRoot = bots.repoRoot;
-    const enabled = [...deps.store.enabledIn(repoRoot)].filter(([, e]) => e.trigger === "ci-failed");
+    // Only the Bots whose file this task's branch has (D8): another task is not read at all.
+    const present = new Set(bots.files.map((f) => f.name));
+    const enabled = [...deps.store.enabledIn(repoRoot)].filter(([file, e]) => e.trigger === "ci-failed" && present.has(file));
     if (enabled.length === 0) return;
 
     const ci = await deps.ci.read(task);

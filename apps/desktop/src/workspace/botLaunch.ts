@@ -16,6 +16,7 @@ import type { runAgentInfo, RunLevel } from "../utils/backend-runs";
 import { tw } from "../utils/workspaceStrings";
 import { resolveInstruction, type ResolveDeps } from "./actionResolve";
 import { botBlockedVariable, botErrorText, type BotEntry } from "./botCatalog";
+import type { BotGateSkip } from "./botDecide";
 import { directForm, formRequest, presetAgent, runRefusalText, type RunStartRequest } from "./runLaunch";
 import { actionPreset, resolveRefusalText } from "./useActionLaunch";
 import type { FailedCheck } from "./usePrStanding";
@@ -36,11 +37,20 @@ export interface BotLaunchDeps {
   resolve: ResolveDeps;
   agentInfo: typeof runAgentInfo;
   settings(): { runMaxTurns: number; runMaxBudgetUsd: number };
+  /**
+   * The gate read again right before the start (`taskBusy` of the task's tabs): the
+   * resolve and the agent check can take seconds, a person may open a session meanwhile.
+   */
+  busy(task: Task): BotGateSkip | null;
   /** runs.startRun with the task's scope; never switches mode (D13). */
   start(task: Task, req: RunStartRequest): Promise<TerminalTab>;
 }
 
-export type BotLaunchResult = { ok: true; tab: TerminalTab } | { ok: false; reason: string };
+/** `busy`: the task was busy at the last moment; the engine writes the gate's own skip. */
+export type BotLaunchResult =
+  | { ok: true; tab: TerminalTab }
+  | { ok: false; reason: string }
+  | { ok: false; busy: BotGateSkip };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -94,6 +104,9 @@ export async function launchBot(
     const info = await deps.agentInfo(agent);
     const { form, refusal } = directForm(deps.settings(), info, preset);
     if (refusal !== null) return refuse(runRefusalText(refusal, agent, defaultTabTitle(agent), tw));
+    // Last check, with nothing awaited after it: a second agent never shares the worktree (M6).
+    const busy = deps.busy(task);
+    if (busy !== null) return { ok: false, busy };
     const tab = await deps.start(task, {
       ...formRequest(form, null),
       origin: {

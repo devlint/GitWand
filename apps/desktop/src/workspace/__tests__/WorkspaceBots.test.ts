@@ -20,6 +20,8 @@ vi.mock("../../utils/backend-actions", async (importOriginal) => {
 vi.mock("../../utils/backend", async (importOriginal) => ({
   ...(await (await import("./workspaceActionsMocks")).shellBackendMock(await importOriginal<typeof import("../../utils/backend")>())),
   gitRemoteInfo: vi.fn(async () => ({ provider: "github" })),
+  // The task's worktree is at the failing head abc.
+  getGitLog: vi.fn(async () => [{ hash: "abc", hashFull: "abc", author: "", email: "", date: "", message: "", body: "", parents: [], refs: "" }]),
 }));
 // An open pull request #7 on head abc, with one failing check on abc.
 vi.mock("../../utils/backend-pr", async (importOriginal) => ({
@@ -173,7 +175,8 @@ describe("WorkspaceShell: the Bot engine", { timeout: 20000 }, () => {
     });
     button.click();
     await settle();
-    expect(botsFake.runByKey).toEqual([[X, "fix-ci", { prNumber: 7, prUrl: PR_URL, headSha: "abc" }, { withoutPersonal: true }]]);
+    // No head among the facts: the click resolves against the PR's current failure, never a stale head (M5).
+    expect(botsFake.runByKey).toEqual([[X, "fix-ci", { prNumber: 7, prUrl: PR_URL }, { withoutPersonal: true }]]);
     expect(launchButton()!.disabled).toBe(true);
     button.click();
     await settle();

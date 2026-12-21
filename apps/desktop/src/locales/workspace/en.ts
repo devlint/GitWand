@@ -782,7 +782,7 @@ const en = {
   "feed.botSkipLive": "Bot {0} did not start on {1} ({2}): an agent session is open there.",
   "feed.botSkipActive": "Bot {0} did not start on {1} ({2}): a run is already working there.",
   "feed.botSkipChanged": "Bot {0} did not start on {1}: it or its Action changed since you turned it on.",
-  "feed.botSkipMissing": "Bot {0} did not start on {1}: this task's branch does not have it.",
+  "feed.botSkipNotAtHead": "Bot {0} did not start on {1} ({2}): the task's worktree is not at the commit CI ran on. It starts once it is.",
   "feed.botSkipCannot": "Bot {0} did not start on {1}: {2}",
   "feed.botRunBlocked": "Bot {0}'s run needs an answer",
   "feed.botRunEnded": "Bot {0}'s run: {1}",

@@ -56,13 +56,15 @@ interface World {
   tasks: Task[];
   active: Set<string>;
   live: Set<string>;
+  /** The task worktree's HEAD; absent: the failing PR head (the worktree is at it). */
+  heads: Map<string, string | null>;
   offline: boolean;
 }
 
 function world(tasks: Task[]): World {
   const w: World = {
     storage: memStorage(), trustStorage: memStorage(), bots: new Map(), actions: new Map(), ci: new Map(),
-    tasks, active: new Set(), live: new Set(), offline: false,
+    tasks, active: new Set(), live: new Set(), heads: new Map(), offline: false,
   };
   for (const t of tasks) w.bots.set(t.path, [file(BOT, BOT_TEXT)]);
   return w;
@@ -99,6 +101,7 @@ function engineFor(w: World, o: {
     ci,
     activeRun: vi.fn((p: string) => w.active.has(p)),
     liveSession: vi.fn((p: string) => w.live.has(p)),
+    worktreeHead: vi.fn(async (p: string) => (w.heads.has(p) ? w.heads.get(p)! : w.ci.get(p)?.headSha ?? null)),
     launch: vi.fn(o.launch ?? (async (): Promise<BotLaunchResult> => ({ ok: true, tab: { sessionId: 42 } as unknown as TerminalTab }))),
     record: vi.fn((e: NewEntry) => void records.push(e)),
     label: (t: Task) => `label ${t.branch}`,
@@ -314,22 +317,126 @@ describe("useBotEngine", () => {
     engine.stop();
   });
 
-  it("the Bot file absent from the task: one missing line per head", async () => {
-    const w = world([task(1)]);
+  it("the Bot file absent from the task: silent, and its CI is not read", async () => {
+    const w = world([task(1), task(2)]);
     w.bots.set("/r/t1", []);
+    w.ci.set("/r/t1", failing(7, "a"));
+    w.ci.set("/r/t2", failing(8, "b"));
+    enableBot(w);
+    const { engine, deps, records, ci } = engineFor(w);
+    await engine.tick();
+    expect(ci.read.mock.calls.map(([t]) => (t as Task).path)).toEqual(["/r/t2"]);
+    expect(deps.listActions.mock.calls.map(([p]) => p)).toEqual(["/r/t2"]);
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+    expect(records.filter((r) => r.taskPath === "/r/t1")).toEqual([]);
+  });
+
+  it("the Bot edited then turned on again: the head it skipped as changed starts", async () => {
+    const w = world([task(1)]);
     w.ci.set("/r/t1", failing(7, "a"));
     enableBot(w);
     const { engine, deps, records } = engineFor(w);
+    // Edited on the branch (and pushed): CI fails on that head, the Bot reads changed.
+    const edited = "---\nname: Fix bot\non: ci-failed\naction: fix-ci\nperDay: 2\n---\n";
+    w.bots.set("/r/t1", [file(BOT, edited)]);
+    await engine.tick();
+    expect(deps.launch).not.toHaveBeenCalled();
+    expect(records.map((r) => r.title)).toEqual([fill("feed.botSkipChanged", "Fix bot", "label feat/t1")]);
+    // Turned on again, as the line invites: the same head now starts (bot.enableAlready).
+    enableBot(w, { text: edited });
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+    expect(records.at(-1)!.kind).toBe("bot-started");
+  });
+
+  it("a head the Bot started on never fires again, even after turning it off and on", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    enableBot(w);
+    const { engine, deps, store } = engineFor(w);
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+    store.disable(ROOT, BOT);
+    enableBot(w);
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a session open when the Bot skipped, turned off and on: the head is decided again", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    w.live.add("/r/t1");
+    enableBot(w);
+    const { engine, deps } = engineFor(w);
+    await engine.tick();
+    expect(deps.launch).not.toHaveBeenCalled();
+    w.live.clear();
+    await engine.tick();
+    expect(deps.launch).not.toHaveBeenCalled();
+    enableBot(w);
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("the worktree not at the failing head: no start, one line per head, decided again once it is", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    w.heads.set("/r/t1", "local");
+    enableBot(w);
+    const { engine, deps, records, store } = engineFor(w);
     await engine.tick();
     await engine.tick();
     expect(deps.launch).not.toHaveBeenCalled();
     expect(records).toEqual([{
-      kind: "bot-skipped", repoPath: ROOT, taskPath: "/r/t1", title: fill("feed.botSkipMissing", "Fix bot", "label feat/t1"),
+      kind: "bot-skipped", repoPath: ROOT, taskPath: "/r/t1",
+      title: fill("feed.botSkipNotAtHead", "Fix bot", "label feat/t1", fill("bot.reason.ciFailed", 7)),
       body: "label feat/t1", prNumber: 7,
     }]);
+    expect(store.handledHead(ROOT, BOT, PR(7))).toBeNull();
+    // A new failing head the worktree is not at either: one more line.
     w.ci.set("/r/t1", failing(7, "b"));
     await engine.tick();
     expect(records).toHaveLength(2);
+    // The worktree pulled: it starts on that head.
+    w.heads.set("/r/t1", "b");
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+    expect(store.handledHead(ROOT, BOT, PR(7))).toBe("b");
+  });
+
+  it("the worktree HEAD unreadable: nothing decided, no line", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    enableBot(w);
+    const { engine, deps, records, store } = engineFor(w);
+    deps.worktreeHead.mockRejectedValueOnce(new Error("git failed"));
+    await engine.tick();
+    expect(deps.launch).not.toHaveBeenCalled();
+    expect(records).toEqual([]);
+    expect(store.handledHead(ROOT, BOT, PR(7))).toBeNull();
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("launch finds the task busy at the last moment (a session opened meanwhile): the gate's line, the head skipped", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    enableBot(w);
+    const { engine, deps, records, store } = engineFor(w, {
+      launch: async () => ({ ok: false, busy: "liveSession" }),
+    });
+    await engine.tick();
+    expect(records).toEqual([{
+      kind: "bot-skipped", repoPath: ROOT, taskPath: "/r/t1",
+      title: fill("feed.botSkipLive", "Fix bot", "label feat/t1", fill("bot.reason.ciFailed", 7)),
+      body: "label feat/t1", prNumber: 7,
+      launch: { key: "fix-ci", prNumber: 7, prUrl: PR(7), headSha: "a" },
+      actionName: en["action.builtin.fixCi"],
+    }]);
+    expect(store.runsToday(ROOT, BOT)).toBe(0);
+    expect(store.handledHead(ROOT, BOT, PR(7))).toBe("a");
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
   });
 
   it("the Action file edited: one changed line, no start", async () => {
