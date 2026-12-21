@@ -526,6 +526,31 @@ describe.skipIf(!posix)("run push block: the dev git shim on real repositories",
     expect(out.PATH.endsWith(":/usr/bin:/bin")).toBe(true);
   });
 
+  it("config and remote writes of push rules are refused; other config and remote commands work", () => {
+    const s = scratch();
+    userConfig(s);
+    const { env } = shimmed(s);
+    const control = scrubbed(s, process.env.PATH, s.task, `git config alias.s send-pack && git s '${s.bare}' HEAD:refs/heads/control`);
+    expect(control.status, control.stderr).toBe(0);
+    s.git(s.main, "config", "--unset", "alias.s");
+    const before = refs(s.bare);
+    for (const script of [
+      `git config alias.s send-pack && git s '${s.bare}' HEAD:refs/heads/x`,
+      `git config set Alias.S send-pack && git S '${s.bare}' HEAD:refs/heads/x`,
+      `git config --add 'url.${s.bare}.pushInsteadOf' '${s.bare}'`,
+      `git remote set-url --push origin '${s.bare}'`,
+      `git remote add other '${s.bare}'`,
+      "V=x git --config-env=remote.a=b.pushurl=V status",
+      "V=x git --config-env=url.https://h/x=y/.pushinsteadof=V status",
+    ]) {
+      refusedByShim(scrubbed(s, env.PATH, s.task, script));
+    }
+    expect(refs(s.bare)).toBe(before);
+    const c = scrubbed(s, env.PATH, s.task, "git config user.name x && git remote -v");
+    expect(c.status, c.stderr).toBe(0);
+    expect(c.stdout).toContain("origin");
+  });
+
   it("the classifier table: what the shim refuses and what it passes on", () => {
     const s = scratch();
     const real = fakeGit(s.root, "echo RAN\n");
@@ -593,6 +618,18 @@ const CLASSIFIER = [
   [["-c", "Remote.Origin.URL=/x", "status"], true],
   [["-c", "include.path=/x", "status"], true],
   [["-c", "includeIf.gitdir:/x/.path=/y", "status"], true],
+  [["--config-env=url.https://h/x=y/.pushinsteadof=V", "status"], true],
+  [["--config-env=remote.a=b.pushurl=V", "status"], true],
+  [["--config-env", "remote.a=b.pushurl=V", "status"], true],
+  [["config", "alias.s", "send-pack"], true],
+  [["config", "set", "Alias.S", "send-pack"], true],
+  [["config", "--add", "url.x.pushInsteadOf", "y"], true],
+  [["config", "--replace-all", "remote.origin.pushurl", "x"], true],
+  [["-C", "d", "config", "--global", "include.path", "x"], true],
+  [["config", "--unset", "alias.s"], true],
+  [["remote", "set-url", "--push", "origin", "x"], true],
+  [["remote", "add", "x", "y"], true],
+  [["remote", "-v", "add", "x", "y"], true],
   [["status"], false],
   [["commit", "-m", "push"], false],
   [["-c", "user.name=x", "commit"], false],
@@ -602,6 +639,17 @@ const CLASSIFIER = [
   [["-c", "aliasx.y=1", "status"], false],
   [["--no-pager", "log"], false],
   [["--unknown-option", "push"], false],
+  [["config", "user.name", "x"], false],
+  [["config", "--get", "user.name"], false],
+  [["config", "--get", "alias.s"], false],
+  [["config", "get", "remote.origin.url"], false],
+  [["config", "--get-regexp", "alias"], false],
+  [["config", "alias.s", "--get"], false],
+  [["config", "--list"], false],
+  [["remote", "-v"], false],
+  [["remote"], false],
+  [["remote", "rename", "a", "b"], false],
+  [["-c", "remote.a=b.pushurl=x", "status"], false],
 ];
 
 /** A fake real git in `root` running `body`; `root/tmp` exists. */
