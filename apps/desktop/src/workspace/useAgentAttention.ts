@@ -165,7 +165,9 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
     // A run's turn ends with its own sentence ("Done in 4 turns") when it has one.
     const yourTurnTitle = isRun ? tw("notify.runYourTurn", label) : tw("notify.yourTurn", label);
     const body = kind === "blocked" ? blockedBody(c) : isRun && c.message ? firstLine(c.message) : tw("notify.yourTurnBody");
-    deps.notify(kind === "blocked" ? tw("notify.blocked", label) : yourTurnTitle, body);
+    // A Bot's run on a card is named as its feed line names it (B5).
+    const blockedTitle = bot !== null ? tw("notify.botRunBlocked", label, bot) : tw("notify.blocked", label);
+    deps.notify(kind === "blocked" ? blockedTitle : yourTurnTitle, body);
   });
 
   // An agent tab whose process ended by itself (a tab the user closed is not
@@ -186,7 +188,12 @@ export function startAgentNotifications(deps: AgentNotificationDeps): () => void
         taskPath: scope,
         title:
           bot !== null
-            ? tw("feed.botRunEnded", bot, sentence)
+            ? // Stopped or crashed after a turn: the last turn's sentence ("Done in 4 turns") is not how it ended.
+              tw(
+                "feed.botRunEnded",
+                bot,
+                outcome === "stopped" ? tw("run.exitStopped") : outcome === "crashed" ? tw("run.exitCrashed") : sentence,
+              )
             : outcome === "stopped"
             ? tw("feed.runStopped", name)
             : outcome === "crashed"

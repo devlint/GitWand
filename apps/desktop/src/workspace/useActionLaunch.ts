@@ -467,5 +467,8 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     refreshPickerCatalog();
   }
 
-  return { run, picker, trustAsk, editor, openPicker, choose, reviewTrust, answerTrust, openEditor, saveEditor, deleteAction, blank, close };
+  /** Another launch is running: a `runByKey` now would be ignored (it returns null). */
+  const isLaunching = (): boolean => launching;
+
+  return { run, picker, trustAsk, editor, openPicker, choose, reviewTrust, answerTrust, openEditor, saveEditor, deleteAction, blank, close, isLaunching };
 }

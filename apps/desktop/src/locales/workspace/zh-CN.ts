@@ -748,6 +748,8 @@ const dict: Record<WorkspaceKey, string> = {
   "feed.botSkipCannot": "Bot {0} 未在 {1} 上启动：{2}",
   "feed.botRunBlocked": "Bot {0} 的运行需要你的回答",
   "feed.botRunEnded": "Bot {0} 的运行：{1}",
+  "notify.botRunBlocked": "{0} — Bot {1} 的运行需要你的回答",
+  "action.launchBusy": "另一个 Action 正在启动。请在它打开后重试。",
   "notify.runYourTurn": "{0} — 后台运行已完成本轮",
   "action.builtin.fixCi": "修复 CI",
   "action.builtin.fixCiDescription": "向智能体提供失败的检查及其日志摘录。",

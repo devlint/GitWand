@@ -757,6 +757,8 @@ const en = {
   "feed.botSkipCannot": "Bot {0} did not start on {1}: {2}",
   "feed.botRunBlocked": "Bot {0}'s run needs an answer",
   "feed.botRunEnded": "Bot {0}'s run: {1}",
+  "notify.botRunBlocked": "{0} — Bot {1}'s run needs an answer",
+  "action.launchBusy": "Another Action is starting. Try again once it has opened.",
   "notify.runYourTurn": "{0} — background run finished its turn",
   "action.builtin.fixCi": "Fix the CI",
   "action.builtin.fixCiDescription": "Gives the agent the failing checks and their log excerpts.",

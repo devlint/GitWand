@@ -2096,7 +2096,13 @@ const feedLaunchBusy = ref(false);
 async function launchFromFeed(e: FeedEntry): Promise<void> {
   const l = e.launch;
   if (!l || feedLaunchBusy.value) return;
+  // Another Action launch in flight would make runByKey ignore this one: say so, never a silent click.
+  if (actionLaunch.isLaunching()) {
+    reportError(tw("action.launchBusy"));
+    return;
+  }
   feedLaunchBusy.value = true;
+  const formsBefore = runFormSeq;
   try {
     const refusal = await actionLaunch.run.runByKey(
       e.taskPath,
@@ -2105,6 +2111,8 @@ async function launchFromFeed(e: FeedEntry): Promise<void> {
       { withoutPersonal: true },
     );
     if (refusal) reportError(refusal);
+    // The form opened: the panel's work is done. On a refusal (or a cancelled trust) it stays.
+    else if (runFormSeq !== formsBefore) showActivity.value = false;
   } catch (err) {
     reportError(errorText(err));
   } finally {

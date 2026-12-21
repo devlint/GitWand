@@ -642,6 +642,27 @@ describe("background runs (tab type run)", () => {
     expect(tw("feed.botRunBlocked", "Fix the CI")).toBe("Bot Fix the CI's run needs an answer");
   });
 
+  it("a Bot run stopped (or crashed) after a turn ended reads how it ended, not the last turn's sentence", () => {
+    // The real runExit: the outcome is "stopped" (stopRequested) but the sentence is the last end's.
+    const outcomes: Record<string, { outcome: string; sentence: string }> = {
+      "1": { outcome: "stopped", sentence: "Done in 4 turns" },
+      "2": { outcome: "crashed", sentence: "Done in 4 turns" },
+    };
+    const { record } = setup({ runOrigin: () => BOT, runExit: (_s, _t, code) => outcomes[String(code)] });
+    exitListener!("/wt", runTab(), 1);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: "Bot Fix the CI's run: you stopped it" }));
+    exitListener!("/wt", runTab(), 2);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "agent-failed", title: "Bot Fix the CI's run: it ended unexpectedly" }));
+  });
+
+  it("the OS notification of a blocked Bot run names the Bot; another run keeps its title", () => {
+    const { notify } = setup({ focused: false, runOrigin: (t) => (t.id === 7 ? BOT : null) });
+    change(runTab("working", 7), "blocked", "working", { event: "PermissionRequest", message: "Bash: ls" });
+    expect(notify).toHaveBeenLastCalledWith("fix-login — Bot Fix the CI's run needs an answer", "Bash: ls");
+    change(runTab("working", 8), "blocked", "working", { event: "PermissionRequest", message: "Bash: ls" });
+    expect(notify).toHaveBeenLastCalledWith(tw("notify.blocked", "fix-login"), "Bash: ls");
+  });
+
   it("a run with no origin, or an Action's, keeps the run title when blocked", () => {
     const action: RunOrigin = { kind: "action", key: "fix-ci", source: "builtin", name: "Fix the CI" };
     const { record } = setup({ runOrigin: (t) => (t.id === 8 ? action : null) });
@@ -660,8 +681,9 @@ describe("background runs (tab type run)", () => {
   it("a Bot run's end is titled with the Bot's name and the sentence, the kind unchanged", () => {
     const outcomes: Record<string, { outcome: string; sentence: string }> = {
       "0": { outcome: "done", sentence: "Done in 4 turns" },
-      "1": { outcome: "stopped", sentence: "you stopped it" },
-      "2": { outcome: "crashed", sentence: "it ended unexpectedly" },
+      // As the real runExit: a run stopped or crashed with no turn ended reads exitText's sentence.
+      "1": { outcome: "stopped", sentence: tw("run.exitStopped") },
+      "2": { outcome: "crashed", sentence: tw("run.exitCrashed") },
     };
     const { record, notify } = setup({ focused: false, runOrigin: () => BOT, runExit: (_s, _t, code) => outcomes[String(code)] });
     exitListener!("/wt", runTab(), 0);

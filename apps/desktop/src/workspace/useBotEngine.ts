@@ -274,3 +274,15 @@ export function hostBotEngine(engine: BotEngine): () => void {
     if (wasRunning) hosted[hosted.length - 1]?.start();
   };
 }
+
+/** Tests only: how many engines are hosted (mounted workspaces). */
+export function __hostedBotEnginesForTests(): number {
+  return hosted.length;
+}
+
+// A hot reload of this module starts a new, empty stack: stop the engines the old one hosted.
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    for (const e of hosted.splice(0)) e.stop();
+  });
+}

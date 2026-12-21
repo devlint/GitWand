@@ -57,8 +57,14 @@ vi.mock("../useActionLaunch", async (importOriginal) => {
       const runByKey = launch.run.runByKey;
       launch.run.runByKey = (...args) => {
         botsFake.runByKey.push(args);
+        const refusal = botsFake.refuseNext;
+        if (refusal !== null) {
+          botsFake.refuseNext = null;
+          return Promise.resolve(refusal);
+        }
         return runByKey(...args);
       };
+      botsFake.launch = launch as never;
       return launch;
     },
   };
@@ -79,6 +85,8 @@ import WorkspaceShell from "../WorkspaceShell.vue";
 import { runBotsList } from "../../utils/backend-actions";
 import { ghPrChecks } from "../../utils/backend-pr";
 import { tw } from "../../utils/workspaceStrings";
+import { __hostedBotEnginesForTests } from "../useBotEngine";
+import { __resetActivityFeedForTests } from "../activityFeed";
 
 const ROOT = "/main-root";
 const BOT = "fix-ci-bot.md";
@@ -91,9 +99,14 @@ beforeEach(() => {
   resetActionsFake();
   __resetRunsForTests();
   resetSharedBotStore();
+  __resetActivityFeedForTests();
   sessionStorage.clear();
   botsFake.files = [{ name: BOT, size: BOT_TEXT.length, hash: HASH, text: BOT_TEXT, error: null }];
   botsFake.runByKey = [];
+  botsFake.refuseNext = null;
+  botsFake.launch = null;
+  // Every earlier test's workspace was unmounted: no engine is left hosted.
+  expect(__hostedBotEnginesForTests()).toBe(0);
   // Turned on as the enable dialog does: the Bot file trusted, the record stored, at the read level.
   sharedActionTrust().trust(ROOT, [{ name: `bots/${BOT}`, hash: HASH }]);
   sharedBotStore().enable(ROOT, BOT, { level: "read", botHash: HASH, actionId: "builtin:fix-ci", trigger: "ci-failed", name: "CI fixer" });
@@ -170,8 +183,50 @@ describe("WorkspaceShell: the Bot engine", { timeout: 20000 }, () => {
     await vi.waitFor(() => expect(modal() && modal()!.querySelector("textarea")).toBeTruthy(), { timeout: 5000 });
     expect(modal()!.textContent).toContain(tw("action.formTitle", tw("action.builtin.fixCi")));
     expect(modal()!.querySelector<HTMLTextAreaElement>("textarea")!.value).toContain("Find the cause in this worktree");
-    expect(launchButton()?.disabled ?? false).toBe(false);
+    // The form opened: the panel closed.
+    expect(document.querySelector(".ws-activity")).toBeNull();
     expect(fake.started).toHaveLength(0);
+  });
+
+  /** A person's session skips the head; the panel is opened on its line. */
+  async function skippedLine() {
+    await mountShell();
+    await openSession(X, X, "claude");
+    await settle();
+    await firstTick();
+    await vi.waitFor(() => expect(sharedBotStore().handledHead(ROOT, BOT, PR_URL)).toBe("abc"), { timeout: 5000 });
+    container.querySelector<HTMLButtonElement>("[data-activity-toggle]")!.click();
+    await settle();
+    expect(launchButton()).not.toBeNull();
+  }
+
+  it("a refusal is shown and the panel stays open", async () => {
+    await skippedLine();
+    botsFake.refuseNext = tw("action.noSuchKey", "fix-ci");
+    launchButton()!.click();
+    await settle();
+    expect(container.textContent).toContain(tw("action.noSuchKey", "fix-ci"));
+    expect(document.querySelector(".ws-activity")).not.toBeNull();
+    expect(modal()).toBeNull();
+  });
+
+  it("another Action launch in flight: the click says so instead of doing nothing", async () => {
+    await skippedLine();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.mocked(ghPrChecks).mockImplementationOnce(async () => {
+      await held;
+      return [] as never;
+    });
+    const other = botsFake.launch!.run.runByKey(...([X, "fix-ci", { prNumber: 7, prUrl: PR_URL }] as never[]));
+    await settle();
+    launchButton()!.click();
+    await settle();
+    expect(container.textContent).toContain(tw("action.launchBusy"));
+    // Only the other launch reached runByKey.
+    expect(botsFake.runByKey).toHaveLength(1);
+    release();
+    await other;
   });
 
   it("unmounting the workspace stops the engine: no pass after it", async () => {

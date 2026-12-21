@@ -748,6 +748,8 @@ const dict: Record<WorkspaceKey, string> = {
   "feed.botSkipCannot": "Le Bot {0} n'a pas démarré sur {1} : {2}",
   "feed.botRunBlocked": "L'exécution du Bot {0} attend une réponse",
   "feed.botRunEnded": "Exécution du Bot {0} : {1}",
+  "notify.botRunBlocked": "{0} — L'exécution du Bot {1} attend une réponse",
+  "action.launchBusy": "Une autre Action est en train de démarrer. Réessayez une fois qu'elle est ouverte.",
   "notify.runYourTurn": "{0} — l'exécution en arrière-plan a fini son tour",
   "action.builtin.fixCi": "Corriger la CI",
   "action.builtin.fixCiDescription": "Donne à l'agent les vérifications en échec et des extraits de leurs journaux.",
