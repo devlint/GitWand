@@ -181,6 +181,33 @@ describe("useBotControls", () => {
     expect(onEnabled).not.toHaveBeenCalled();
   });
 
+  it("an old answer whose read fails after Cancel and a new Turn on leaves the new answer busy", async () => {
+    const { controls, list, store } = setup([file(BOT, BUILTIN_BOT)]);
+    await controls.load(task);
+    await controls.askEnable(BOT);
+    const real = list.getMockImplementation()!;
+    let failOld!: (e: Error) => void;
+    list.mockImplementationOnce(() => new Promise((_, rej) => (failOld = rej)));
+    const old = controls.answerEnable("write");
+    await controls.answerEnable(null);
+    await controls.askEnable(BOT);
+    let releaseNew!: () => void;
+    const held = new Promise<void>((r) => (releaseNew = r));
+    list.mockImplementationOnce(async () => {
+      await held;
+      return real();
+    });
+    const fresh = controls.answerEnable("read");
+    failOld(new Error("gone"));
+    await old;
+    expect(controls.state.value!.busy).toBe(true);
+    expect(controls.enableAsk.value).toMatchObject({ busy: true, error: null });
+    releaseNew();
+    await fresh;
+    expect(controls.state.value!.busy).toBe(false);
+    expect(store.enabled(ROOT, BOT)).toMatchObject({ level: "read" });
+  });
+
   it("close drops the list and the question; a load still in flight lands nowhere", async () => {
     const { controls } = setup([file(BOT, BUILTIN_BOT)]);
     const p = controls.load(task);

@@ -191,9 +191,10 @@ export function createBotControls(deps: BotControlsDeps) {
     try {
       l = await read(cur.task);
     } catch (e) {
-      if (g !== gen) return;
+      // Cancelled (and perhaps asked again) meanwhile: the busy flags belong to the newer answer.
+      if (g !== gen || shown !== pinned) return;
       patch({ busy: false });
-      if (shown === pinned) patchAsk({ busy: false, error: tw("bot.listError", message(e)) });
+      patchAsk({ busy: false, error: tw("bot.listError", message(e)) });
       return;
     }
     // Closed or reloaded meanwhile: the answer is for a dialog that is gone.
