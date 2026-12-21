@@ -890,6 +890,7 @@ export const DOMAINS = {
       "workspace/botFile.ts",
       "workspace/botStore.ts",
       "workspace/botCatalog.ts",
+      "workspace/botCiSource.ts",
       "workspace/actionCatalog.ts",
       "workspace/actionResolve.ts",
       "workspace/personalActions.ts",
