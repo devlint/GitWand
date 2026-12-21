@@ -1,0 +1,124 @@
+import { describe, it, expect } from "vitest";
+import { BOT_STORE_KEY, createBotStore, localDay } from "../botStore";
+
+function memStore(init?: string) {
+  const m = new Map<string, string>();
+  if (init !== undefined) m.set(BOT_STORE_KEY, init);
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+  };
+}
+const E = { level: "write" as const, botHash: "h1", actionId: "fix-ci", trigger: "ci-failed" as const, name: "Fix CI" };
+const PR = "https://github.com/o/r/pull/7";
+const clock = (t: number) => { const c = { t, now: () => c.t }; return c; };
+
+describe("botStore", () => {
+  it("is off by default", () => {
+    const s = createBotStore({ store: memStore(), now: () => 1 });
+    expect(s.enabled("/r", "a.md")).toBeNull();
+    expect(s.anyEnabled()).toBe(false);
+    expect(s.enabledIn("/r").size).toBe(0);
+  });
+
+  it("enable round-trips without `at`, then disable", () => {
+    const s = createBotStore({ store: memStore(), now: () => 5 });
+    s.enable("/r", "a.md", E);
+    expect(s.enabled("/r", "a.md")).toEqual({ ...E, at: 5 });
+    expect(s.anyEnabled()).toBe(true);
+    expect([...s.enabledIn("/r").keys()]).toEqual(["a.md"]);
+    s.disable("/r", "a.md");
+    expect(s.enabled("/r", "a.md")).toBeNull();
+    expect(s.anyEnabled()).toBe(false);
+  });
+
+  it("persists enabled Bots, counts and handled heads across stores", () => {
+    const st = memStore();
+    const a = createBotStore({ store: st, now: () => 10 });
+    a.enable("/r", "a.md", E);
+    a.countRun("/r", "a.md");
+    a.noteLimit("/r", "a.md");
+    a.markHandled("/r", "a.md", PR, "abc");
+    const b = createBotStore({ store: st, now: () => 10 });
+    expect(b.enabled("/r", "a.md")?.actionId).toBe("fix-ci");
+    expect(b.runsToday("/r", "a.md")).toBe(1);
+    expect(b.limitNoticedToday("/r", "a.md")).toBe(true);
+    expect(b.handledHead("/r", "a.md", PR)).toBe("abc");
+    expect(b.handledHead("/r", "a.md", "other")).toBeNull();
+  });
+
+  it("counts by local calendar day", () => {
+    const c = clock(new Date(2026, 11, 21, 23, 59).getTime());
+    const s = createBotStore({ store: memStore(), now: c.now });
+    for (let i = 0; i < 3; i++) s.countRun("/r", "a.md");
+    s.noteLimit("/r", "a.md");
+    expect(s.runsToday("/r", "a.md")).toBe(3);
+    expect(s.limitNoticedToday("/r", "a.md")).toBe(true);
+    c.t = new Date(2026, 11, 22, 0, 1).getTime();
+    expect(s.runsToday("/r", "a.md")).toBe(0);
+    expect(s.limitNoticedToday("/r", "a.md")).toBe(false);
+    s.countRun("/r", "a.md");
+    expect(s.runsToday("/r", "a.md")).toBe(1);
+  });
+
+  it("localDay formats the local day", () => {
+    expect(localDay(new Date(2026, 11, 21, 23, 59).getTime())).toBe("2026-12-21");
+    expect(localDay(new Date(2026, 0, 5, 0, 0).getTime())).toBe("2026-01-05");
+  });
+
+  it("keeps the newest 100 handled PRs per Bot", () => {
+    const c = clock(1);
+    const s = createBotStore({ store: memStore(), now: c.now });
+    for (let i = 0; i < 101; i++) { c.t = i + 1; s.markHandled("/r", "a.md", `pr${i}`, `h${i}`); }
+    expect(s.handledHead("/r", "a.md", "pr0")).toBeNull();
+    expect(s.handledHead("/r", "a.md", "pr1")).toBe("h1");
+    expect(s.handledHead("/r", "a.md", "pr100")).toBe("h100");
+  });
+
+  it("re-marking a PR refreshes it", () => {
+    const c = clock(1);
+    const s = createBotStore({ store: memStore(), now: c.now });
+    for (let i = 0; i < 100; i++) { c.t = i + 1; s.markHandled("/r", "a.md", `pr${i}`, "x"); }
+    c.t = 500; s.markHandled("/r", "a.md", "pr0", "y");
+    c.t = 501; s.markHandled("/r", "a.md", "new", "z");
+    expect(s.handledHead("/r", "a.md", "pr0")).toBe("y");
+    expect(s.handledHead("/r", "a.md", "pr1")).toBeNull();
+  });
+
+  it("drops the oldest of 201 repositories", () => {
+    const c = clock(1);
+    const s = createBotStore({ store: memStore(), now: c.now });
+    for (let i = 0; i < 201; i++) { c.t = i + 1; s.enable(`/r${i}`, "a.md", E); }
+    expect(s.enabled("/r0", "a.md")).toBeNull();
+    expect(s.enabled("/r1", "a.md")).not.toBeNull();
+    expect(s.enabled("/r200", "a.md")).not.toBeNull();
+  });
+
+  it("reads corrupt or foreign values as empty", () => {
+    for (const raw of ["{nope", JSON.stringify({ v: 2, repos: {} })]) {
+      const s = createBotStore({ store: memStore(raw), now: () => 1 });
+      expect(s.anyEnabled()).toBe(false);
+      expect(s.runsToday("/r", "a.md")).toBe(0);
+    }
+  });
+
+  it("keeps state in memory when the store throws", () => {
+    const bad = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); } };
+    const s = createBotStore({ store: bad, now: () => 1 });
+    s.enable("/r", "a.md", E);
+    s.countRun("/r", "a.md");
+    expect(s.enabled("/r", "a.md")?.name).toBe("Fix CI");
+    expect(s.runsToday("/r", "a.md")).toBe(1);
+  });
+
+  it("bumps version on each write", () => {
+    const s = createBotStore({ store: memStore(), now: () => 1 });
+    const v0 = s.version.value;
+    s.enable("/r", "a.md", E);
+    const v1 = s.version.value;
+    s.countRun("/r", "a.md");
+    s.disable("/r", "a.md");
+    expect(v1).toBeGreaterThan(v0);
+    expect(s.version.value).toBeGreaterThan(v1 + 1);
+  });
+});
