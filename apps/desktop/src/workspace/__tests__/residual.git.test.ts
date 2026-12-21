@@ -254,4 +254,26 @@ describe("createResidual on real repos", () => {
     await residual.sync(conflicted(task));
     expect(session.files.value).toEqual([editedF]);
   });
+
+  it("reload reads the residual again from disk", { timeout: GIT_TEST_TIMEOUT_MS }, async () => {
+    const { task } = conflictedMerge(["f.txt", "g.txt"]);
+    const { residual, session } = residualOn(task);
+    await residual.sync(conflicted(task));
+    expect(session.files.value.map((f) => f.path)).toEqual(["f.txt", "g.txt"]);
+    // What the session holds for g.txt (an edit not saved).
+    session.files.value = session.files.value.map((f) => (f.path === "g.txt" ? { ...f, content: "held in memory\n" } : f));
+
+    // The agent: f.txt resolved and staged, g.txt's conflict reworded on disk, still conflicted.
+    writeFileSync(join(task, "f.txt"), "f by the agent\n");
+    git(task, "add", "f.txt");
+    const onDisk = "<<<<<<< HEAD\ntask side, reworded\n=======\nmain side\n>>>>>>> main\n";
+    writeFileSync(join(task, "g.txt"), onDisk);
+    expect(conflicted(task)).toEqual(["g.txt"]);
+
+    await residual.reload();
+    await residual.sync(conflicted(task));
+    expect(session.files.value.map((f) => f.path)).toEqual(["g.txt"]);
+    expect(session.files.value[0].content).toBe(onDisk);
+    expect(session.files.value[0].result.stats.totalConflicts).toBe(1);
+  });
 });

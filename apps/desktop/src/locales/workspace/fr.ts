@@ -371,6 +371,8 @@ const dict: Record<WorkspaceKey, string> = {
   "integration.ciSend": "Envoyer à l'agent",
   "integration.ciSendTitle": "Coller les vérifications en échec dans le terminal de l'agent",
   "integration.finishBlocked": "Résolvez chaque conflit pour terminer le merge.",
+  "integration.giveToAgent": "Confier le reste à l’agent…",
+  "integration.residualLocked": "L’agent travaille sur ces conflits. L’éditeur, Terminer et Abandonner reviennent à la fin de son exécution.",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",
   "integration.pushUnpublished": "Non publiée",

@@ -108,6 +108,7 @@ import { exitOutcome } from "./runState";
 import type { RunOrigin, RunRecord } from "./runRecords";
 import type { ActionPreset, RunStartRequest } from "./runLaunch";
 import { ACTION_RUN_KEY } from "./actionRun";
+import { RUN_ACTIVITY_KEY, activeRunOrigin } from "./runActivity";
 import { defaultResolveDeps } from "./actionResolve";
 import { sharedActionTrust } from "./actionTrust";
 import { readPersonalActions } from "./personalActions";
@@ -809,6 +810,10 @@ const actionLaunch = createActionLaunch({
   confirm,
 });
 provide(ACTION_RUN_KEY, actionLaunch.run);
+// The residual lock (D15): reactive through the task's tabs (their status and life).
+provide(RUN_ACTIVITY_KEY, {
+  activeOrigin: (p) => activeRunOrigin(sessions.tabsFor(p), (id) => runs.records.recordForSession(id)?.origin ?? null),
+});
 const { picker: actionPicker, trustAsk, editor: actionEditor } = actionLaunch;
 // The picker's Bots section and the dialog that turns a Bot on (D3, D4). Turning one on kicks the
 // engine: its first pass comes BOT_FIRST_TICK_MS later, not at the next 60 s poll.

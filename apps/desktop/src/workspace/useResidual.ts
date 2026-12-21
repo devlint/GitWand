@@ -189,6 +189,20 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
     );
   }
 
+  /**
+   * Forget what the session holds (its files, in-memory edits included, and the set it
+   * was opened for), in the queue: the next `sync` opens every conflicted file again
+   * from disk. For when someone else (an agent's run) worked on the files meanwhile.
+   */
+  function reload(): Promise<void> {
+    return serial(async () => {
+      session.reset();
+      openedFor = null;
+      openFailedAt = null;
+      unreadable.value = null;
+    });
+  }
+
   // ─── Finish / Abort ────────────────────────────────────
   /** Finish or Abort running (Abort from its question on): a second click does nothing. */
   let operating = false;
@@ -245,6 +259,7 @@ export function createResidual(path: () => string, deps: ResidualDeps, clock: { 
 
   return {
     sync,
+    reload,
     resolveHunk: (p: string, i: number, c: HunkChoice) => decide(p, () => session.resolveHunkManual(p, i, c)),
     resolveHunkCustom: (p: string, i: number, content: string) =>
       decide(p, () => session.resolveHunkCustom(p, i, content)),

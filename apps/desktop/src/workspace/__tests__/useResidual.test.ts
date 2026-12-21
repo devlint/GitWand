@@ -474,4 +474,48 @@ describe("createResidual", () => {
     await Promise.all([deciding, finishing]);
     expect(residual.error.value).toBe(tw("integration.saveFailed", "a.ts", "index.lock exists"));
   });
+
+  it("reload drops the held files: the next sync opens the same set again from disk", async () => {
+    const { residual, session, calls } = setup([]);
+    session.openPath.mockImplementation(async () => {
+      session.files.value = [file("a.ts", 1, "a from disk")];
+    });
+    await residual.sync(["a.ts"]);
+    session.files.value = [file("a.ts", 1, "a edited in memory")];
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(1);
+
+    await residual.reload();
+    expect(session.files.value).toEqual([]);
+    expect(calls).toContain("reset");
+    await residual.sync(["a.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
+    expect(session.files.value.map((f) => f.content)).toEqual(["a from disk"]);
+  });
+
+  it("reload waits for the queue: a decision in flight is applied before the files are dropped", async () => {
+    const { residual, session, calls } = setup([file("a.ts", 2)]);
+    let release!: () => void;
+    session.resolveHunkManual.mockImplementationOnce(async (p: string, i: number, c: string) => {
+      await new Promise<void>((r) => (release = r));
+      calls.push(`hunk:${p}:${i}:${c}`);
+    });
+    const deciding = residual.resolveHunk("a.ts", 0, "ours");
+    const reloading = residual.reload();
+    await Promise.resolve();
+    expect(calls).not.toContain("reset");
+    release();
+    await Promise.all([deciding, reloading]);
+    expect(calls).toEqual(["hunk:a.ts:0:ours", "reset"]);
+  });
+
+  it("reload clears unreadable: the next sync says again what it cannot read", async () => {
+    const { residual, session } = setup([]);
+    await residual.sync(["ghost.ts"]);
+    expect(residual.unreadable.value).not.toBeNull();
+    await residual.reload();
+    expect(residual.unreadable.value).toBeNull();
+    await residual.sync(["ghost.ts"]);
+    expect(session.openPath).toHaveBeenCalledTimes(2);
+  });
 });

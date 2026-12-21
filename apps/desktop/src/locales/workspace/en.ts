@@ -378,6 +378,8 @@ const en = {
   "integration.ciSend": "Send to agent",
   "integration.ciSendTitle": "Paste the failing checks into the agent's terminal",
   "integration.finishBlocked": "Resolve every conflict to finish the merge.",
+  "integration.giveToAgent": "Give the rest to the agent…",
+  "integration.residualLocked": "The agent is working on these conflicts. The editor, Finish and Abort come back when its run ends.",
   "integration.sepDot": " · ",
   "integration.sepDash": " — ",
   "integration.pushUnpublished": "Not published",
