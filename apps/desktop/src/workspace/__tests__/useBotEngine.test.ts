@@ -77,8 +77,13 @@ function enableBot(w: World, o: { file?: string; text?: string; actionId?: strin
   store.enable(ROOT, f.name, { level: o.level ?? "read", botHash: f.hash!, actionId: o.actionId ?? "builtin:fix-ci", trigger: "ci-failed", name: "Fix bot" });
 }
 
-function engineFor(w: World, o: { launch?: (t: Task, b: BotEntry, l: RunLevel, ev: CiEvent) => Promise<BotLaunchResult> } = {}) {
-  const store: BotStore = createBotStore({ store: w.storage, now: () => Date.now() });
+function engineFor(w: World, o: {
+  launch?: (t: Task, b: BotEntry, l: RunLevel, ev: CiEvent) => Promise<BotLaunchResult>;
+  /** Replaces the store the engine is given (the test keeps the real one under it). */
+  wrapStore?: (real: BotStore) => BotStore;
+} = {}) {
+  const real: BotStore = createBotStore({ store: w.storage, now: () => Date.now() });
+  const store = o.wrapStore ? o.wrapStore(real) : real;
   const trust = createActionTrust({ store: w.trustStorage, now: () => Date.now() });
   const records: NewEntry[] = [];
   const group: TaskGroup = {
@@ -361,14 +366,16 @@ describe("useBotEngine", () => {
     w.ci.set("/r/t1", failing(7, "a"));
     // The built-in fix-ci suggests "write"; the Bot was turned on at "read".
     enableBot(w, { level: "read" });
-    const { deps } = engineFor(w);
     // The catalog's view of the record says "write": the engine must still pass the record it decided on.
-    const real = deps.store;
-    deps.store = { ...real, enabled: (r: string, f: string) => {
-      const e = real.enabled(r, f);
-      return e ? { ...e, level: "write" as RunLevel } : null;
-    } };
-    const engine = createBotEngine(deps as unknown as BotEngineDeps);
+    const { engine, deps } = engineFor(w, {
+      wrapStore: (real) => ({
+        ...real,
+        enabled: (r: string, f: string) => {
+          const e = real.enabled(r, f);
+          return e ? { ...e, level: "write" as RunLevel } : null;
+        },
+      }),
+    });
     await engine.tick();
     expect(deps.launch).toHaveBeenCalledTimes(1);
     const [, b, level] = deps.launch.mock.calls[0];
