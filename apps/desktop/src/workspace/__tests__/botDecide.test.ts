@@ -5,8 +5,12 @@ import type { BotEntry } from "../botCatalog";
 import type { TerminalTab, TerminalTabType } from "../../composables/useTerminalSessions";
 import type { AgentStatus } from "../../utils/agentStatus";
 
-const enable = { level: "edit", botHash: "a".repeat(64), actionId: "x", trigger: "ci-failed", name: "b", at: 1 } as unknown as BotEnable;
-const entry = (state: BotEntry["state"] = "on") => ({ file: "b.md", state, perDay: 3 }) as unknown as BotEntry;
+const enable: BotEnable = { level: "write", botHash: "a".repeat(64), actionId: "x", trigger: "ci-failed", name: "b", at: 1 };
+const entry = (state: BotEntry["state"] = "on", o: Partial<BotEntry> = {}): BotEntry => ({
+  file: "b.md", hash: "a".repeat(64), text: "", name: "b", description: null, on: "ci-failed", actionKey: null,
+  perDay: 3, action: null, actionId: "x", state, level: state === "on" ? "write" : null, error: null, runsToday: 0,
+  ...o,
+});
 const base = {
   enable, entry: entry(), headSha: "h2", handledHead: null as string | null,
   runsToday: 0, perDay: 3, limitNoticedToday: false, activeRun: false, liveSession: false,
