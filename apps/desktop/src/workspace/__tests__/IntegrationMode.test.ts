@@ -1596,7 +1596,7 @@ describe("IntegrationMode — give the rest to the agent, and the residual lock"
     expect(run.runByKey).toHaveBeenCalledWith("/task", "resolve-conflicts", { conflicted: ["a.txt"] });
   });
 
-  it("decisions held in files that still have conflicts: asked first; no is nothing launched, yes launches", async () => {
+  it("decisions held in memory only (conflicts left or a failed save): asked first; no is nothing launched, yes launches", async () => {
     const { run } = provide();
     confirmAnswer = false;
     await mountMerging();
