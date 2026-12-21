@@ -17,6 +17,9 @@
 //! `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` are not used: an agent that drops
 //! variables whose name contains `KEY` (Codex's default shell policy) would
 //! keep the count alone, and every git command, commits included, would die.
+//! For the same reason an inherited `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` /
+//! `GIT_CONFIG_VALUE_n` trio is folded into `GIT_CONFIG_PARAMETERS` (ahead of
+//! the inherited parameters and the block) and removed from the child.
 //!
 //! Known limits:
 //! - `gh` or a forge API called directly;
@@ -206,10 +209,32 @@ pub(crate) fn remotes_with_pushurl(
     like: &Command,
     inherited: &Inherited,
 ) -> Result<Vec<String>, String> {
+    let process: Vec<String> = std::env::vars_os()
+        .map(|(k, _)| k.to_string_lossy().into_owned())
+        .collect();
     let mut probe = crate::git::git_cmd();
     probe
         .args(["config", "-z", "--get-regexp", r"^remote\..*\.pushurl$"])
         .current_dir(cwd);
+    probe_env(&mut probe, like, inherited, &process);
+    let out = probe
+        .output()
+        .map_err(|_| CONFIG_UNREADABLE_SENTENCE.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(parse_pushurl_remotes(&out.stdout)),
+        Some(1) => Ok(Vec::new()),
+        _ => Err(CONFIG_UNREADABLE_SENTENCE.to_string()),
+    }
+}
+
+/// The probe's env: `like`'s other `GIT_*` variables, and as env config only
+/// what the child gets from `inherited`. Every env-config variable of
+/// GitWand's own environment (`process` names) is removed first, so a trio
+/// the child does not get (removed on `like`, say) is not read either.
+fn probe_env(probe: &mut Command, like: &Command, inherited: &Inherited, process: &[String]) {
+    for name in process.iter().filter(|n| is_env_config(n)) {
+        probe.env_remove(name);
+    }
     for (k, v) in like.get_envs() {
         let name = k.to_string_lossy();
         if name.starts_with("GIT_") && !is_env_config(&name) {
@@ -219,15 +244,7 @@ pub(crate) fn remotes_with_pushurl(
             };
         }
     }
-    set_env_config(&mut probe, inherited, inherited.params.as_deref());
-    let out = probe
-        .output()
-        .map_err(|_| CONFIG_UNREADABLE_SENTENCE.to_string())?;
-    match out.status.code() {
-        Some(0) => Ok(parse_pushurl_remotes(&out.stdout)),
-        Some(1) => Ok(Vec::new()),
-        _ => Err(CONFIG_UNREADABLE_SENTENCE.to_string()),
-    }
+    set_env_config(probe, inherited, inherited.params.as_deref());
 }
 
 fn parse_pushurl_remotes(stdout: &[u8]) -> Vec<String> {
@@ -422,6 +439,61 @@ mod tests {
                 count: Some(2),
             })
         );
+    }
+
+    #[test]
+    fn the_probe_reads_only_the_child_s_env_config() {
+        // GitWand has a trio; the run command removes its count: the child
+        // gets no trio, and neither does the probe.
+        let env = env_of(&[
+            ("GIT_CONFIG_COUNT", "1"),
+            ("GIT_CONFIG_KEY_0", "remote.origin.pushurl"),
+            ("GIT_CONFIG_VALUE_0", "/x"),
+            ("GIT_CONFIG_PARAMETERS", "'a.b=c'"),
+        ]);
+        let process: Vec<String> = [
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "GIT_CONFIG_PARAMETERS",
+            "PATH",
+        ]
+        .map(String::from)
+        .to_vec();
+        let mut like = Command::new("true");
+        like.env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env("GIT_DIR_X", "kept");
+        let inherited = inherited_config(&like, &env).unwrap();
+        assert_eq!(inherited, Inherited::default());
+        let mut probe = Command::new("git");
+        probe_env(&mut probe, &like, &inherited, &process);
+        let envs: HashMap<String, Option<String>> = probe
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for name in &process[..4] {
+            assert_eq!(envs.get(name), Some(&None), "{name}");
+        }
+        assert!(!envs.contains_key("PATH"));
+        assert_eq!(envs.get("GIT_DIR_X"), Some(&Some("kept".to_string())));
+        // with an inherited value, the probe gets exactly it
+        let folded = Inherited {
+            params: Some("'a.b=c'".into()),
+            count: None,
+        };
+        let mut probe = Command::new("git");
+        probe_env(&mut probe, &like, &folded, &process);
+        let params = probe
+            .get_envs()
+            .find(|(k, _)| *k == "GIT_CONFIG_PARAMETERS")
+            .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+        assert_eq!(params.as_deref(), Some("'a.b=c'"));
     }
 
     #[test]
