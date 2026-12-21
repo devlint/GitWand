@@ -8,10 +8,13 @@
  * text only. The workspace keeps which topic is shown: the pane only emits
  * `open` (a topic, or null for the list) and `close`.
  *
- * Focus: any topic change after mount (an in-pane link, or a palette entry
- * while the pane is open) scrolls the body to the top and focuses the new
- * page's heading, or the first topic once back on the list. Mounting the
- * pane moves no focus, as the other pane views do.
+ * Focus: any topic change after mount (an in-pane link, a "?" or a palette
+ * entry while the pane is open) scrolls the body to the top and focuses the
+ * new page's heading, or the first topic once back on the list. Mounting the
+ * pane moves no focus, as the other pane views do, unless the workspace asks
+ * for it with `focusHeading`: it does after a palette "Help: …" entry, once
+ * the palette is gone (the palette has no trigger in the pane to give focus
+ * back to). The pane honours that ask, mounted or not yet, and emits `focused`.
  */
 import { computed, nextTick, ref, useId, watch } from "vue";
 import { tw } from "../utils/workspaceStrings";
@@ -22,11 +25,14 @@ import { RAIL_VIEW_ICON } from "./toolRail";
 const props = defineProps<{
   /** The topic shown; null: the list. */
   topic: HelpTopicId | null;
+  /** The workspace asks for focus on the page's heading (or the list); answered by `focused`. */
+  focusHeading?: boolean;
 }>();
 
 const emit = defineEmits<{
   open: [topic: HelpTopicId | null];
   close: [];
+  focused: [];
 }>();
 
 const page = computed(() => (props.topic ? helpTopic(props.topic) : null));
@@ -35,18 +41,26 @@ const body = ref<HTMLElement | null>(null);
 /** Per-instance id prefix for the topic rows' name (title) and description (blurb). */
 const uid = useId();
 
+/** After the render: the body back at the top, focus on the page's heading or the first topic. */
+async function focusPage(): Promise<void> {
+  await nextTick();
+  const el = body.value;
+  if (!el) return;
+  el.scrollTop = 0;
+  el.querySelector<HTMLElement>(props.topic ? ".ws-help__heading" : ".ws-help__topic")?.focus();
+}
 // Any topic change moves focus, an in-pane one (a row, All topics, a see-also) and an
-// outside one alike (a palette "Help: …" entry while the pane is open): the palette
-// closes after it, and the reader would otherwise be left with focus nowhere.
+// outside one alike (a "?" or a palette entry while the pane is open).
+watch(() => props.topic, () => void focusPage());
+// The workspace's ask (a palette entry), on mount too: the pane may mount after it.
 watch(
-  () => props.topic,
-  async () => {
-    await nextTick();
-    const el = body.value;
-    if (!el) return;
-    el.scrollTop = 0;
-    el.querySelector<HTMLElement>(props.topic ? ".ws-help__heading" : ".ws-help__topic")?.focus();
+  () => props.focusHeading,
+  async (ask) => {
+    if (!ask) return;
+    await focusPage();
+    emit("focused");
   },
+  { immediate: true },
 );
 </script>
 

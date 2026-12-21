@@ -140,6 +140,43 @@ describe("WorkspaceShell — help pane", () => {
     expect(paneView(X)).toBe("help");
   });
 
+  it("a palette Help: entry ends with focus on the opened page's heading, pane open or closed", async () => {
+    await mountShell();
+    await select(X);
+    const heading = () => container.querySelector<HTMLElement>(".ws-help__page .ws-help__heading");
+    async function fromPalette(title: string) {
+      const label = tw("help.named", tw(title as never));
+      // Opened from the rail's search button, as a reader does.
+      const search = container.querySelector<HTMLElement>(".ws-body__rail .ws-rail__search")!;
+      search.focus();
+      await click(search);
+      await vi.waitFor(() => expect(document.querySelector(".palette-item")).not.toBeNull(), { timeout: 3000 });
+      const row = [...document.querySelectorAll<HTMLElement>(".palette-item")].find((el) => labelOf(el) === label)!;
+      await click(row);
+      await vi.waitFor(() => expect(document.querySelector(".palette-input")).toBeNull(), { timeout: 3000 });
+    }
+    // Pane closed.
+    await fromPalette("help.actions.title");
+    await shows("actions");
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading()), { timeout: 3000 });
+    // Pane open on another topic.
+    await fromPalette("help.welcome.title");
+    await shows("welcome");
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading()), { timeout: 3000 });
+    await settle();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("the launcher's ? opening a closed pane leaves focus on the ?", async () => {
+    await mountShell();
+    await select(X);
+    launcherHelp("actions").focus();
+    await click(launcherHelp("actions"));
+    await shows("actions");
+    await settle();
+    expect(document.activeElement).toBe(launcherHelp("actions"));
+  });
+
   it("Help works on a task whose worktree cannot be read", async () => {
     vi.mocked(gitWorktreeList).mockRejectedValue(new Error("not a git repository"));
     await mountShell();
@@ -151,9 +188,28 @@ describe("WorkspaceShell — help pane", () => {
     await shows(null);
     expect(help()).not.toBeNull();
     expect(tile("help").getAttribute("aria-pressed")).toBe("true");
+    // The palette's rows render no id (SearchPalette keeps it in a Vue key only): read by label.
     const labels = (await paletteRows()).map(labelOf);
     expect(labels).toContain(tw("help.named", tw("help.actions.title")));
     expect(labels).not.toContain(tw("palette.view.tree"));
+  });
+
+  it("Help with no room beside the task (364 px centre): open and pressed, not rendered", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ws-centre") ? 364 : 320;
+    });
+    await mountShell();
+    await select(X);
+    await click(tile("help"));
+    expect(paneView(X)).toBe("help");
+    expect(tile("help").getAttribute("aria-pressed")).toBe("true");
+    expect(help()).toBeNull();
+    expect(container.querySelector(".ws-tree-resizer")).toBeNull();
+    // The launcher's "?" keeps it open (never a toggle), still not rendered.
+    await click(launcherHelp("actions"));
+    expect(paneView(X)).toBe("help");
+    expect(tile("help").getAttribute("aria-pressed")).toBe("true");
+    expect(help()).toBeNull();
   });
 
   it("each task keeps its own help topic", async () => {

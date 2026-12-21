@@ -1146,6 +1146,24 @@ function openHelp(topic: HelpTopicId): void {
   setPaneView(path, "help");
 }
 /**
+ * A palette "Help: …" entry ends with focus on the page's heading: the palette
+ * has no trigger in the pane to give focus back to. Asked once the palette is
+ * gone (its modal restores focus as it unmounts), for the task it was chosen
+ * on; the pane honours it, mounted or not yet, and the ask is then dropped.
+ */
+const helpFocusAsk = ref<string | null>(null);
+let helpFromPalette = false;
+function closePalette(): void {
+  showPalette.value = false;
+  if (!helpFromPalette) return;
+  helpFromPalette = false;
+  const path = selectedPath.value;
+  // Not for a pane without room: the ask would fire whenever room came back.
+  void nextTick(() => {
+    if (selectedPath.value === path && paneShown.value) helpFocusAsk.value = path;
+  });
+}
+/**
  * What a task's pane shows once `view` closes: the issue form it still holds
  * (hidden by that view, its draft kept), or nothing.
  */
@@ -1910,13 +1928,11 @@ const showPalette = ref(false);
 const { toggle: toggleTheme } = useTheme();
 /** A palette id naming a help topic: one branch for every topic, the other ids stay exhaustive below. */
 function isHelpPaletteId(id: WsPaletteId): id is `help:${HelpTopicId}` {
-  return id.startsWith("help:");
+  return id.startsWith("help:") && isHelpTopicId(id.slice(5));
 }
 function paletteLabel(id: WsPaletteId): string {
-  if (isHelpPaletteId(id)) {
-    const topic = id.slice(5);
-    return isHelpTopicId(topic) ? tw("help.named", tw(helpTopic(topic).title)) : id;
-  }
+  // The guard checked the topic: the slice is a HelpTopicId.
+  if (isHelpPaletteId(id)) return tw("help.named", tw(helpTopic(id.slice(5) as HelpTopicId).title));
   switch (id) {
     case "view:tree": return tw("palette.view.tree");
     case "view:pr": return tw("palette.view.pr");
@@ -1969,7 +1985,10 @@ function onPaletteAction(id: string): void {
     },
     backToClassic: () => void backToClassic(),
     toggleTheme,
-    help: openHelp,
+    help: (topic) => {
+      openHelp(topic);
+      helpFromPalette = true;
+    },
   });
 }
 
@@ -2505,7 +2524,9 @@ async function backToClassic() {
         :key="`help:${panePath}`"
         class="ws-tree-pane"
         :topic="helpTopicOf(panePath)"
+        :focus-heading="helpFocusAsk !== null && helpFocusAsk === panePath"
         @open="(t: HelpTopicId | null) => setHelpTopic(panePath!, t)"
+        @focused="helpFocusAsk = null"
         @close="closePane"
       />
       <RailWindowPane
@@ -2541,7 +2562,7 @@ async function backToClassic() {
       :branches="[]"
       :commits="[]"
       :actions="paletteActions"
-      @close="showPalette = false"
+      @close="closePalette"
       @run-action="onPaletteAction"
     />
     <FolderPicker v-if="showFolderPicker" @select="onFolderPicked" @cancel="onFolderPicked(null)" />

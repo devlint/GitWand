@@ -12,20 +12,29 @@ let app: App | null = null;
 let host: HTMLElement;
 const opened: (HelpTopicId | null)[] = [];
 let closed = 0;
+let focused = 0;
 let topic: Ref<HelpTopicId | null>;
+let ask: Ref<boolean>;
 
-async function mountPane(initial: HelpTopicId | null) {
+async function mountPane(initial: HelpTopicId | null, focusHeading = false) {
   host = document.createElement("div");
   document.body.appendChild(host);
   opened.length = 0;
   closed = 0;
+  focused = 0;
   topic = ref(initial);
+  ask = ref(focusHeading);
   app = createApp({
     render: () =>
       h(HelpPane, {
         topic: topic.value,
         onOpen: (id: HelpTopicId | null) => opened.push(id),
+        focusHeading: ask.value,
         onClose: () => closed++,
+        onFocused: () => {
+          focused++;
+          ask.value = false;
+        },
       }),
   });
   app.mount(host);
@@ -142,6 +151,26 @@ describe("HelpPane", () => {
     await nextTick();
     expect(document.activeElement).toBe(host.querySelector("h3.ws-help__heading"));
     expect(document.activeElement!.textContent!.trim()).toBe(tw("help.welcome.title"));
+    outside.remove();
+  });
+
+  it("the workspace's focus ask: honoured on mount and later, then answered by focused", async () => {
+    await mountPane("actions", true);
+    await nextTick();
+    expect(document.activeElement).toBe(host.querySelector("h3.ws-help__heading"));
+    expect(focused).toBe(1);
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    // No ask, no topic change: focus stays where it is.
+    await nextTick();
+    expect(document.activeElement).toBe(outside);
+    ask.value = true;
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(host.querySelector("h3.ws-help__heading"));
+    await nextTick();
+    expect(focused).toBe(2);
     outside.remove();
   });
 
