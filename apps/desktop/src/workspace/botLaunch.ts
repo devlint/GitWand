@@ -70,6 +70,8 @@ export async function launchBot(
   const refuse = (reason: string): BotLaunchResult => ({ ok: false, reason });
   // Defence in depth: the engine only passes `on` Bots, whose Action resolved and is trusted.
   if (bot.state !== "on") return refuse(notOnText(bot));
+  // Only at the level the Bot was enabled at: any other is not what was consented to.
+  if (level !== bot.level) return refuse(tw("bot.state.changed"));
   const action = bot.action;
   if (!action) return refuse(tw("bot.state.unknownAction", bot.actionKey ?? ""));
   if (action.unknownAgent !== null) return refuse(tw("run.notInstalled", action.unknownAgent.slice(0, 40)));

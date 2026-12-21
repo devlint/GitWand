@@ -149,6 +149,32 @@ describe("launchBot", () => {
     expect(sent(s.deps).maxBudgetUsd).toBeNull();
   });
 
+  it("launched at another level than the enabled one: refused, nothing started", async () => {
+    const { deps, run } = setup();
+    const got = await run(bot({ action: "fix-ci", level: "read" }), "write");
+    expect(got).toEqual({ ok: false, reason: en["bot.state.changed"] });
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.agentInfo).not.toHaveBeenCalled();
+  });
+
+  it("a repository Action suggesting write runs at read when the Bot is enabled at read", async () => {
+    const { deps, run } = setup();
+    const b = bot({ action: "w", actions: [file("w.md", "---\nlevel: write\n---\nfix {failingChecks}")], level: "read" });
+    expect(b.state).toBe("on");
+    expect(b.action!.level).toBe("write");
+    expect(await run(b, "read")).toEqual({ ok: true, tab: TAB });
+    expect(sent(deps).level).toBe("read");
+  });
+
+  it("an Action naming an agent this version does not know: its sentence, nothing started", async () => {
+    const { deps, run } = setup();
+    const b = bot({ action: "fix-ci" });
+    const got = await run({ ...b, action: { ...b.action!, unknownAgent: "gemini" } });
+    expect(got).toEqual({ ok: false, reason: "gemini is not installed. Install it, then try again." });
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.agentInfo).not.toHaveBeenCalled();
+  });
+
   it("start throwing: its message", async () => {
     const { run } = setup({
       start: async () => {
