@@ -183,11 +183,11 @@ describe("help topics", () => {
 
   it("the push-block limits are all named, in every language", () => {
     const limits: Record<string, string[]> = {
-      en: ["through gh or a forge's API", "git send-pack with a URL", "its own -c settings", "clears its environment", "2.46.0"],
-      fr: ["avec gh ou l'API d'une forge", "git send-pack avec une URL", "ses propres réglages -c", "vide son environnement", "2.46.0"],
-      es: ["con gh o con la API de una forja", "git send-pack con una URL", "sus propios ajustes -c", "borra su entorno", "2.46.0"],
-      "pt-BR": ["com gh ou com a API de uma forja", "git send-pack com uma URL", "suas próprias configurações -c", "limpa o próprio ambiente", "2.46.0"],
-      "zh-CN": ["gh 或代码托管平台 API", "git send-pack", "自行传入 -c 设置", "清空环境变量", "2.46.0"],
+      en: ["through gh or a forge's API", "git send-pack with a URL", "its own -c settings", "an emptied environment", "by its full path", "changes its PATH", "2.46.0"],
+      fr: ["avec gh ou l'API d'une forge", "git send-pack avec une URL", "ses propres réglages -c", "un environnement vidé", "par son chemin complet", "modifie son PATH", "2.46.0"],
+      es: ["con gh o con la API de una forja", "git send-pack con una URL", "sus propios ajustes -c", "un entorno vaciado", "por su ruta completa", "cambia su PATH", "2.46.0"],
+      "pt-BR": ["com gh ou com a API de uma forja", "git send-pack com uma URL", "suas próprias configurações -c", "um ambiente limpo", "pelo caminho completo", "altera o próprio PATH", "2.46.0"],
+      "zh-CN": ["gh 或代码托管平台 API", "git send-pack", "自行传入 -c 设置", "清空的环境变量", "用完整路径运行 git", "修改自身 PATH", "2.46.0"],
     };
     for (const [code, d] of Object.entries(DICTS)) {
       for (const l of limits[code]) expect(d["help.runs.note7"], `${code} ${l}`).toContain(l);
