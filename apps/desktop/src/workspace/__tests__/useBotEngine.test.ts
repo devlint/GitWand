@@ -356,6 +356,27 @@ describe("useBotEngine", () => {
     expect(deps.launch.mock.calls[0][2]).toBe("write");
   });
 
+  it("launches at the enable record's level, not the Action's suggestion nor the catalog entry's", async () => {
+    const w = world([task(1)]);
+    w.ci.set("/r/t1", failing(7, "a"));
+    // The built-in fix-ci suggests "write"; the Bot was turned on at "read".
+    enableBot(w, { level: "read" });
+    const { deps } = engineFor(w);
+    // The catalog's view of the record says "write": the engine must still pass the record it decided on.
+    const real = deps.store;
+    deps.store = { ...real, enabled: (r: string, f: string) => {
+      const e = real.enabled(r, f);
+      return e ? { ...e, level: "write" as RunLevel } : null;
+    } };
+    const engine = createBotEngine(deps as unknown as BotEngineDeps);
+    await engine.tick();
+    expect(deps.launch).toHaveBeenCalledTimes(1);
+    const [, b, level] = deps.launch.mock.calls[0];
+    expect((b as BotEntry).action?.level).toBe("write");
+    expect((b as BotEntry).level).toBe("write");
+    expect(level).toBe("read");
+  });
+
   it("launch refuses: a cannot line, runsToday unchanged, the head handled", async () => {
     const w = world([task(1)]);
     w.ci.set("/r/t1", failing(7, "a"));
