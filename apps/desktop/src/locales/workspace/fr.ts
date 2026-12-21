@@ -856,7 +856,7 @@ const dict: Record<WorkspaceKey, string> = {
   "help.welcome.note2": "Quand la Time Machine est activée, GitWand enregistre un point de restauration avant chaque tour d'un agent ; la vue « Points de restauration » ramène la tâche à l'un d'eux.",
   "help.welcome.note3": "La cloche à côté du logo GitWand (« Activité ») liste ce qui s'est passé dans vos tâches : un agent qui attend une réponse, une exécution terminée, des nouvelles d'une pull request.",
   "help.welcome.note4": "Quand une tâche est finie, « Archiver » dans son menu « … » la déplace dans la section « Archivées » sous les tâches de son dépôt, dans la barre latérale, d'où vous pouvez la restaurer.",
-  "help.welcome.note5": "Le checkout principal ne peut pas être archivée et ne reçoit ni exécution en arrière-plan ni Action : il leur faut une tâche avec son propre worktree.",
+  "help.welcome.note5": "Le checkout principal ne peut pas être archivé et ne reçoit ni exécution en arrière-plan ni Action : il leur faut une tâche avec son propre worktree.",
   "help.runs.title": "Exécuter en arrière-plan",
   "help.runs.blurb": "Donnez une consigne à un agent et laissez-le travailler sans terminal.",
   "help.runs.intro1": "Une exécution en arrière-plan donne une consigne à un agent et le laisse travailler seul dans le worktree de la tâche, son dossier à elle. Inutile de surveiller un terminal : GitWand montre, étape par étape, ce que dit l'agent, les commandes qu'il lance et les fichiers qu'il modifie, et vous prévient quand il a besoin de vous ou qu'il a fini.",
