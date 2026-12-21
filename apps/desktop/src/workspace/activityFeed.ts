@@ -8,7 +8,19 @@ import { computed, ref, type ComputedRef, type Ref } from "vue";
 export type FeedKind =
   | "blocked" | "your-turn" | "agent-finished" | "agent-failed"
   | "pr-new" | "pr-closed" | "ci-failed" | "ci-passed"
-  | "review-requested" | "review-decided" | "pr-comment";
+  | "review-requested" | "review-decided" | "pr-comment"
+  | "bot-started" | "bot-skipped";
+
+/**
+ * What a "run it by hand" button needs: the Action's key and the failure it
+ * answers. Set on a Bot's skip line when a person's session was open (D12).
+ */
+export interface FeedLaunch {
+  key: string;
+  prNumber: number;
+  prUrl: string;
+  headSha: string;
+}
 
 export interface FeedEntry {
   id: string;
@@ -21,6 +33,10 @@ export interface FeedEntry {
   read: boolean;
   sessionId?: number;
   prNumber?: number;
+  /** A Bot's skip line: the button that starts the same Action through the form. */
+  launch?: FeedLaunch;
+  /** The Action's display name, for the button's label (`body` stays the task label). */
+  actionName?: string;
 }
 
 export type NewEntry = Omit<FeedEntry, "id" | "at" | "read">;
@@ -34,7 +50,28 @@ const KINDS: ReadonlySet<string> = new Set<FeedKind>([
   "blocked", "your-turn", "agent-finished", "agent-failed",
   "pr-new", "pr-closed", "ci-failed", "ci-passed",
   "review-requested", "review-decided", "pr-comment",
+  "bot-started", "bot-skipped",
 ]);
+
+/** The longest `actionName` a stored entry may carry. */
+export const FEED_ACTION_NAME_MAX = 200;
+/** The longest strings a stored `launch` may carry: a key, a URL, a sha. */
+const LAUNCH_KEY_MAX = 64;
+const LAUNCH_URL_MAX = 2048;
+const LAUNCH_SHA_MAX = 64;
+
+const boundedString = (x: unknown, max: number): x is string => typeof x === "string" && x.length > 0 && x.length <= max;
+
+function isLaunch(x: unknown): x is FeedLaunch {
+  if (typeof x !== "object" || x === null || Array.isArray(x)) return false;
+  const l = x as Record<string, unknown>;
+  return (
+    boundedString(l.key, LAUNCH_KEY_MAX) &&
+    typeof l.prNumber === "number" && Number.isSafeInteger(l.prNumber) && l.prNumber > 0 &&
+    boundedString(l.prUrl, LAUNCH_URL_MAX) &&
+    boundedString(l.headSha, LAUNCH_SHA_MAX)
+  );
+}
 
 /** Drop entries older than 7 days, keep the newest 500, newest first. */
 export function pruneEntries(entries: FeedEntry[], now: number): FeedEntry[] {
@@ -57,7 +94,9 @@ function isEntry(x: unknown): x is FeedEntry {
     typeof e.body === "string" &&
     typeof e.read === "boolean" &&
     (e.sessionId === undefined || typeof e.sessionId === "number") &&
-    (e.prNumber === undefined || typeof e.prNumber === "number")
+    (e.prNumber === undefined || typeof e.prNumber === "number") &&
+    (e.launch === undefined || isLaunch(e.launch)) &&
+    (e.actionName === undefined || (typeof e.actionName === "string" && e.actionName.length <= FEED_ACTION_NAME_MAX))
   );
 }
 

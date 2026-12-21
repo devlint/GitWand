@@ -7,7 +7,9 @@ import type { ConfirmOptions } from "./useConfirmDialog";
 import type { TaskGroup } from "./useTasks";
 import { tw, twCount } from "../utils/workspaceStrings";
 
-const AGENT_KINDS: ReadonlySet<FeedKind> = new Set<FeedKind>(["blocked", "your-turn", "agent-finished", "agent-failed"]);
+const AGENT_KINDS: ReadonlySet<FeedKind> = new Set<FeedKind>([
+  "blocked", "your-turn", "agent-finished", "agent-failed", "bot-started", "bot-skipped",
+]);
 
 /** Pure. An agent event (Session mode); the rest are PR / CI events (Files mode). */
 export function isAgentKind(kind: FeedKind): boolean {

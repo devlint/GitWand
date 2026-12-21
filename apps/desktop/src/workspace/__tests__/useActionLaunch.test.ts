@@ -488,6 +488,53 @@ describe("runByKey", () => {
     expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "personal", prompt: "do it" });
   });
 
+  it("withoutPersonal: a personal Fix CI is left out, the built-in opens in the form (R14)", async () => {
+    mine({ name: "Fix CI", instruction: "do it", startWithoutAsking: true });
+    const { launch, deps } = setup();
+    const r = await launch.run.runByKey(TASK.path, "fix-ci", { failed: FAILED, prNumber: 7, prUrl: PR.url }, { withoutPersonal: true });
+    expect(r).toBeNull();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "builtin", key: "fix-ci" });
+  });
+
+  it("withoutPersonal: a personal-only key is not found and says so", async () => {
+    const p = mine({ name: "Only mine", instruction: "do it" });
+    const { launch, deps } = setup();
+    const key = personalKey(p);
+    const r = await launch.run.runByKey(TASK.path, key, { prNumber: 7, prUrl: PR.url }, { withoutPersonal: true });
+    expect(r).toBe(en["action.noSuchKey"].replace("{0}", key));
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
+  it("a repository key opens its trusted file in the form, with the facts given (the feed's button)", async () => {
+    const f = file("ci-fixer.md", "---\nlevel: write\n---\nfix PR {target}");
+    const { launch, deps, trust } = setup({ listings: [listing([f])] });
+    trust.trust("/main-root", [{ name: "ci-fixer.md", hash: f.hash! }]);
+    const r = await launch.run.runByKey(TASK.path, "ci-fixer", { prNumber: 7, prUrl: PR.url, headSha: "abc" }, { withoutPersonal: true });
+    expect(r).toBeNull();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.openForm).toHaveBeenCalledTimes(1);
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", key: "ci-fixer", level: "write", fileName: "ci-fixer.md" });
+  });
+
+  it("withoutPersonal: an untrusted repository Action still asks for trust first", async () => {
+    const f = file("ci-fixer.md", "fix it");
+    const { launch, deps } = setup({ listings: [listing([f])] });
+    const p = launch.run.runByKey(TASK.path, "ci-fixer", { prNumber: 7, prUrl: PR.url }, { withoutPersonal: true });
+    await until(() => launch.trustAsk.value);
+    expect(deps.openForm).not.toHaveBeenCalled();
+    await answer(launch, true, [{ key: "ci-fixer", name: "ci-fixer.md", hash: f.hash! }]);
+    expect(await p).toBeNull();
+    expect(deps.openForm.mock.calls[0][1]).toMatchObject({ source: "repository", prompt: "fix it" });
+  });
+
+  it("a key nothing resolves is a sentence, and opens nothing", async () => {
+    const { launch, deps } = setup();
+    expect(await launch.run.runByKey(TASK.path, "gone-action")).toBe(en["action.noSuchKey"].replace("{0}", "gone-action"));
+    expect(deps.openForm).not.toHaveBeenCalled();
+  });
+
   it("an unknown task path is a sentence without the path", async () => {
     const { launch } = setup();
     const r = await launch.run.runByKey("/nope/at/all", "fix-ci");

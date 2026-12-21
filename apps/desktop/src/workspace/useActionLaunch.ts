@@ -140,6 +140,8 @@ interface LaunchReq {
   key: string;
   known: KnownFacts | undefined;
   viaPicker: boolean;
+  /** Personal Actions left out of the catalog (a Bot's resolution, R14). */
+  withoutPersonal: boolean;
   /** `gen` when the launch began: a picker launch is stale once the picker was closed or reopened. */
   gen0?: number;
 }
@@ -161,8 +163,8 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   let questionId = 0;
   let ask: { listing: RepoActionListing; waiter: ((ok: boolean) => void) | null; answering: boolean } | null = null;
 
-  const catalogOf = (listing: RepoActionListing | null): CatalogEntry[] =>
-    buildCatalog({ listing, personal: deps.personal(), trust: deps.trust, builtinText: (k) => tw(k) });
+  const catalogOf = (listing: RepoActionListing | null, withoutPersonal = false): CatalogEntry[] =>
+    buildCatalog({ listing, personal: withoutPersonal ? [] : deps.personal(), trust: deps.trust, builtinText: (k) => tw(k) });
 
   function patchPicker(task: Task | null, p: Partial<PickerState>): void {
     const cur = picker.value;
@@ -183,11 +185,11 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     disabledReason(taskPath) {
       return deps.task(taskPath)?.isMain ? tw("action.mainTask") : null;
     },
-    async runByKey(taskPath, key, known) {
+    async runByKey(taskPath, key, known, options) {
       const task = deps.task(taskPath);
       if (!task) return tw("action.noTask");
       if (task.isMain) return tw("action.mainTask");
-      return launch({ task, entry: null, key, known, viaPicker: false });
+      return launch({ task, entry: null, key, known, viaPicker: false, withoutPersonal: options?.withoutPersonal === true });
     },
   };
 
@@ -255,7 +257,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
     }
     const read = await readListing(task);
     listing = read.listing;
-    catalog = catalogOf(listing);
+    catalog = catalogOf(listing, req.withoutPersonal);
     if (stale(req)) return null;
     if (req.viaPicker) patchPicker(task, { listing, catalog, listError: read.error });
     if (entry) {
@@ -266,7 +268,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
       entry = fresh;
     } else {
       entry = entryForKey(catalog, req.key);
-      if (!entry) return null;
+      if (!entry) return tw("action.noSuchKey", req.key.slice(0, 64));
     }
     const refusal = notStartable(entry);
     if (refusal) return refusal;
@@ -276,7 +278,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
       if (asked === "nothing") return tw("action.changedSinceListed");
       if (asked === "cancel" || stale(req)) return null;
       // The same listing, trusted now: the text the user read is the text that runs.
-      catalog = catalogOf(listing);
+      catalog = catalogOf(listing, req.withoutPersonal);
       const name = entry.file!.name;
       const hash = entry.file!.hash;
       const again = req.entry
@@ -410,7 +412,7 @@ export function createActionLaunch(deps: ActionLaunchDeps) {
   async function choose(entry: CatalogEntry): Promise<void> {
     const p = picker.value;
     if (!p || launching) return;
-    await launch({ task: p.task, entry, key: entry.key, known: undefined, viaPicker: true });
+    await launch({ task: p.task, entry, key: entry.key, known: undefined, viaPicker: true, withoutPersonal: false });
   }
 
   function blank(): void {

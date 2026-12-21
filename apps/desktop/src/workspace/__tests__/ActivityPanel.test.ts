@@ -42,6 +42,7 @@ function render(
         labelOf: label.value,
         now,
         onGo: (e: FeedEntry) => events.push(["go", e.id]),
+        onLaunch: (e: FeedEntry) => events.push(["launch", e.id]),
         onMarkAllRead: () => events.push(["markAllRead"]),
         onClear: () => events.push(["clear"]),
         onClose: () => events.push(["close"]),
@@ -336,6 +337,56 @@ describe("ActivityPanel", () => {
     expect(rows(host).map((r) => r.getAttribute("data-tone"))).toEqual(["waiting", "danger", "idle"]);
   });
 
+  describe("run it by hand", () => {
+    const launch = { key: "fix-ci", prNumber: 7, prUrl: "https://github.com/o/r/pull/7", headSha: "abc123" };
+    const skipped = (id: string, extra: Partial<FeedEntry> = {}) =>
+      entry(id, NOW - HOUR, "bot-skipped", { launch, actionName: "Fix the CI", ...extra });
+    const launchButton = (host: Element) => host.querySelector<HTMLButtonElement>(".ws-activity__launch");
+
+    it("an entry with launch shows Run <Action>…; a click emits launch with the entry, not go", () => {
+      const { host, events } = render([skipped("a")]);
+      const btn = launchButton(host)!;
+      expect(btn).not.toBeNull();
+      expect(btn.textContent?.trim()).toBe(tw("feed.launchByHand", "Fix the CI"));
+      expect(btn.textContent?.trim()).toBe("Run Fix the CI…");
+      expect(btn.classList.contains("ws-btn--secondary")).toBe(true);
+      expect(btn.classList.contains("ws-btn--sm")).toBe(true);
+      btn.click();
+      expect(events).toEqual([["launch", "a"]]);
+    });
+
+    it("an entry without launch shows no button", () => {
+      const { host } = render([entry("a", NOW - HOUR, "bot-skipped"), entry("b", NOW - 2 * HOUR, "blocked")]);
+      expect(launchButton(host)).toBeNull();
+      expect(host.querySelectorAll("li button:not(.ws-activity__row)")).toHaveLength(0);
+    });
+
+    it("the button sits in the row's item, after the row, never inside it", () => {
+      const { host } = render([skipped("a")]);
+      const row = rows(host)[0];
+      expect(row.querySelector("button")).toBeNull();
+      const btn = launchButton(host)!;
+      expect(btn.parentElement?.tagName).toBe("LI");
+      expect(btn.parentElement).toBe(row.parentElement);
+      expect(row.nextElementSibling).toBe(btn);
+    });
+
+    it("without an action name, the button names the key", () => {
+      const { host } = render([skipped("a", { actionName: undefined })]);
+      expect(launchButton(host)!.textContent?.trim()).toBe(tw("feed.launchByHand", "fix-ci"));
+    });
+
+    it("a gone task's entry shows no button", () => {
+      const { host } = render([skipped("a")], (e) => ({ task: `task-${e.id}`, gone: true }));
+      expect(launchButton(host)).toBeNull();
+    });
+
+    it("a bot-started row carries the working tone", () => {
+      const { host } = render([entry("a", NOW - HOUR, "bot-started")]);
+      expect(rows(host)[0].getAttribute("data-tone")).toBe("working");
+    });
+  });
+
   it("no --alert class is left", () => {
     const { host } = render([entry("a", NOW - HOUR, "blocked"), entry("b", NOW - 2 * HOUR, "ci-failed")]);
     expect(host.querySelector(".ws-activity__row--alert")).toBeNull();
@@ -364,6 +415,7 @@ describe("ActivityPanel source", () => {
     expect(tone("you")).toContain("var(--ws-you)");
     expect(tone("pr")).toContain("var(--ws-pr-ring)");
     expect(tone("danger")).toContain("var(--ws-danger-text)");
+    expect(tone("working")).toContain("var(--ws-working)");
   });
 
   it("no --color- token, no pill, no transition or animation", () => {
