@@ -372,24 +372,40 @@ describe.skipIf(!posix)("runs: a run cannot push (dev-server)", () => {
     const ac = new AbortController();
     streams.push({ close: () => ac.abort() });
     const r = await dev.fetch(`/api/terminal-attach?id=${id}`, { signal: ac.signal });
-    // SSE events `data: {"replay"|"chunk": text}`; the run's lines are in the text
+    // SSE events `data: {"replay"|"chunk": text}`; the run's lines are in the
+    // text. Lines that are not JSON are skipped; the wait is bounded.
+    const timer = setTimeout(() => ac.abort(), 10_000);
     let buf = "";
     let text = "";
     const dec = new TextDecoder();
-    let push;
-    for await (const c of r.body) {
-      buf += dec.decode(c, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n\n")) >= 0) {
-        const e = JSON.parse(buf.slice(buf.indexOf("data: ") + 6, i));
-        buf = buf.slice(i + 2);
-        text += e.replay ?? e.chunk ?? "";
+    const parse = (l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return null;
       }
-      push = text.split("\n").slice(0, -1).filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.type === "gitwand-test/push");
-      if (push) break;
+    };
+    let push;
+    try {
+      for await (const c of r.body) {
+        buf += dec.decode(c, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const e = parse(buf.slice(buf.indexOf("data: ") + 6, i));
+          buf = buf.slice(i + 2);
+          text += e?.replay ?? e?.chunk ?? "";
+        }
+        push = text.split("\n").slice(0, -1).map(parse).find((l) => l?.type === "gitwand-test/push");
+        if (push) break;
+      }
+    } catch {
+      /* aborted by the deadline */
+    } finally {
+      clearTimeout(timer);
+      ac.abort();
     }
-    ac.abort();
-    push = push?.code;
+    if (!push) throw new Error(`no push line from the fake claude within 10 s; the run printed:\n${text}`);
+    push = push.code;
     expect(typeof push).toBe("number");
     expect(push).not.toBe(0);
     expect(git(bare, "for-each-ref")).toBe("");

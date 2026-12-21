@@ -282,7 +282,10 @@ describe.skipIf(!posix)("run push block: git under the dev block", () => {
     s.git(s.main, "push", "-q", "origin", "main");
     const before = refs(s.bare);
     s.git(s.main, "config", "remote.origin.pushurl", s.bare);
-    if (!modern()) return;
+    if (!modern()) {
+      expect(() => devApplyPushBlock(gitwandEnv(), s.task)).toThrow(OLD_GIT_PUSHURL_SENTENCE);
+      return;
+    }
     expect(blocked(s.task, ["push", "origin", "HEAD"]).status).not.toBe(0);
     expect(refs(s.bare)).toBe(before);
     expect(blocked(s.task, ["fetch", "origin"]).status).toBe(0);
@@ -292,7 +295,10 @@ describe.skipIf(!posix)("run push block: git under the dev block", () => {
   it("an inherited trio's push URL is reset, and commits still work without any KEY variable", () => {
     const s = scratch();
     const trio = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.origin.pushurl", GIT_CONFIG_VALUE_0: s.second };
-    if (!modern()) return;
+    if (!modern()) {
+      expect(() => devApplyPushBlock(gitwandEnv(trio), s.task)).toThrow(OLD_GIT_PUSHURL_SENTENCE);
+      return;
+    }
     expect(blocked(s.task, ["push", "origin", "HEAD"], trio).status).not.toBe(0);
     expect(refs(s.second)).toBe("");
     const env = devApplyPushBlock(gitwandEnv(trio), s.task);

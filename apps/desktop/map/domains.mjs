@@ -604,7 +604,7 @@ export const DOMAINS = {
       "git_worktree_status_all",
     ],
     tests: {
-      unit: "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring; background runs: backendRuns, and the Rust agent_runs, opencode_run, opencode_http and per-turn terminal tests (cargo test --lib agent_runs, opencode, terminal).",
+      unit: "useWorktreeCreation, useWorktreeRemoval, useWorktreeMergeBack, useWorktreeHookTrust, worktreeBase, worktreeParser, useScratchWorktree, useAiTasks, worktreeCreation-wiring, worktreeHookTrust-wiring; background runs: backendRuns, and the Rust agent_runs, run_push_block, opencode_run, opencode_http and per-turn terminal tests (cargo test --lib agent_runs, run_push_block, opencode, terminal).",
       parity: "worktree-guard, worktree-merge-back-check, worktree-resolve-base, run-actions (the listing of .gitwand/actions), run-push-block (the push block's entries and a real push refused), runs (claude, codex, vibe and opencode arguments and environment, user message line, auth kind, the Codex step watcher, the run routes against a fake claude, a fake codex, a fake vibe and a fake opencode server); the service is also checked by worktreeService, worktreeHooksTrust and worktreeProcesses .devserver.test.ts.",
       devWeb: "Creation, hook trust, merge-back, removal with teardown and restore as worktree on real repositories (QA 2026-11-07).",
       devWebCannot: "scratch_worktree_discard and scratch_worktree_merge_back have no route; process teardown is the dev-server's, not the Job Object / process-group code of Rust.",
