@@ -1784,7 +1784,9 @@ mod tests {
 mod driver_tests {
     use super::*;
     use crate::commands::agent_permissions::{PermissionEvent, PermissionHub, ResolvedBy};
-    use crate::commands::agent_runs::tests::commands::{collecting, fake, ok, repo, Repo};
+    use crate::commands::agent_runs::tests::commands::{
+        collecting, fake, ok, repo, PushProbe, Repo,
+    };
     use crate::commands::agent_runs::{
         run_stop, send_follow_up, start_run, start_run_opts, LoginKind, RunAgent, RunLimits,
         StartSpec,
@@ -2047,6 +2049,11 @@ mod driver_tests {
 
     /// `listen`: print the startup line (else nothing, and wait).
     fn fake_opencode(r: &Repo, port: u16, listen: bool) -> String {
+        fake_opencode_with(r, port, listen, "")
+    }
+
+    /// `fake_opencode` running `prefix` (shell) first.
+    fn fake_opencode_with(r: &Repo, port: u16, listen: bool, prefix: &str) -> String {
         let f = files(r);
         let listening = if listen {
             format!("echo 'server listening on http://127.0.0.1:{port}'")
@@ -2057,7 +2064,7 @@ mod driver_tests {
             &r.root,
             "opencode",
             &format!(
-                "printf '%s\\n' \"$@\" > '{argv}'\nprintf '%s' \"$OPENCODE_PASSWORD\" > '{pw}'\nprintf '%s' \"${{OPENCODE_DISABLE_PROJECT_CONFIG:-unset}}\" > '{env}'\n{listening}\ncat > '{stdin}'",
+                "{prefix}printf '%s\\n' \"$@\" > '{argv}'\nprintf '%s' \"$OPENCODE_PASSWORD\" > '{pw}'\nprintf '%s' \"${{OPENCODE_DISABLE_PROJECT_CONFIG:-unset}}\" > '{env}'\n{listening}\ncat > '{stdin}'",
                 argv = f.argv.display(),
                 pw = f.pw.display(),
                 env = f.env.display(),
@@ -2184,6 +2191,20 @@ mod driver_tests {
             mine("session.text.ended", json!({"text":"hello there"})),
             mine("session.execution.succeeded", json!({})),
         ]
+    }
+
+    #[test]
+    fn opencode_run_cannot_push() {
+        let r = repo("oc-nopush");
+        let p = PushProbe::new(&r);
+        let server = server_with(&r, turn_end());
+        let bin = fake_opencode_with(&r, server.port, true, &p.prefix());
+        let (sink, rx) = collecting();
+        let id = start_run_opts(oc_spec(&bin, &r.task, "x", 5), &ok, sink, opts(None)).unwrap();
+        lines_until(&rx, "session.execution.succeeded");
+        p.assert_blocked(1);
+        stop(id);
+        rest_until_exit(&rx);
     }
 
     #[test]

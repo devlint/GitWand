@@ -582,6 +582,7 @@ export const DOMAINS = {
     rustModules: [
       "commands/agent_permissions.rs",
       "commands/agent_runs.rs",
+      "commands/run_push_block.rs",
       "commands/agent_tray.rs",
       "commands/claude_hooks.rs",
       "commands/run_actions.rs",
