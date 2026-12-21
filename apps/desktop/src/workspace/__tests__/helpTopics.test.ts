@@ -30,7 +30,7 @@ const QUOTES: Array<[WorkspaceKey, WorkspaceKey[]]> = [
   ["help.runs.note1", ["run.levelWrite", "run.levelRead"]],
   ["help.runs.note2", ["perm.allow", "perm.deny"]],
   ["help.runs.note3", ["run.levelWrite"]],
-  ["help.runs.note4", ["run.stripLabel", "run.continue"]],
+  ["help.runs.note4", ["modeSession", "run.continue"]],
   ["help.actions.intro2", ["action.builtin.fixCi", "action.builtin.addressReview"]],
   ["help.actions.example1", ["action.sectionRepo"]],
   ["help.actions.step1", ["action.menuItem"]],
@@ -62,7 +62,8 @@ describe("help topics", () => {
     expect(keys.indexOf("help.actions.exampleFile")).toBe(keys.indexOf("help.actions.example1") + 1);
     expect(keys.indexOf("help.actions.step1")).toBe(keys.indexOf("help.actions.exampleFile") + 1);
     expect(keys[keys.length - 1]).toBe("help.actions.note5");
-    expect(keys).toHaveLength(2 + 2 + 1 + 1 + 5 + 5);
+    const sections = [t.intro, t.example ?? [], t.exampleCode ? [t.exampleCode] : [], t.steps ?? [], t.notes ?? []];
+    expect(keys).toHaveLength(2 + sections.reduce((n, s) => n + s.length, 0));
   });
 
   it("the registry holds the planned sections of each topic", () => {
@@ -113,6 +114,38 @@ describe("help topics", () => {
         }
       }
     }
+  });
+
+  it("the contextual buttons name the built-in Actions as the list does, in every language", () => {
+    for (const [code, d] of Object.entries(DICTS)) {
+      expect(d["action.fixCiButton"], code).toContain(d["action.builtin.fixCi"]);
+      expect(d["action.addressReviewButton"], code).toContain(d["action.builtin.addressReview"]);
+    }
+  });
+
+  it("the main checkout is explained the first time a topic names it (en)", () => {
+    const e = en as Record<string, string>;
+    for (const t of HELP_TOPICS) {
+      const first = helpTopicKeys(t).find((k) => e[k].includes("main checkout"));
+      if (first) expect(e[first], `${t.id} ${first}`).toContain("the folder you cloned");
+    }
+    // Each language's runs and Actions steps carry the explanation the welcome topic gives.
+    const cloned: Record<string, string> = { en: "folder you cloned", fr: "dossier que vous avez cloné", es: "carpeta que clonaste", "pt-BR": "pasta que você clonou", "zh-CN": "你克隆的那个文件夹" };
+    for (const [code, d] of Object.entries(DICTS)) {
+      for (const k of ["help.welcome.step1", "help.runs.step1", "help.actions.step1"]) expect(d[k], `${code} ${k}`).toContain(cloned[code]);
+    }
+  });
+
+  it("the file-name rule says what run_actions.rs accepts, in every language", () => {
+    for (const [code, d] of Object.entries(DICTS)) {
+      expect(d["help.actions.step4"], code).toContain("64");
+      expect(d["help.actions.step4"], code).toContain(".md");
+    }
+  });
+
+  it("the palette shortcut says Ctrl+K works outside a terminal, in every language", () => {
+    const outside: Record<string, string> = { en: "outside a terminal", fr: "hors d'un terminal", es: "fuera de un terminal", "pt-BR": "fora de um terminal", "zh-CN": "在终端之外" };
+    for (const [code, d] of Object.entries(DICTS)) expect(d["help.welcome.step5"], code).toContain(outside[code]);
   });
 
   it("the runs topic is titled as the run form, in every language", () => {
