@@ -969,7 +969,7 @@ const dict: Record<WorkspaceKey, string> = {
   "help.bots.note2": "Un Bot lance au plus « perDay » exécutions par jour : 3, sauf si le fichier indique un nombre de 1 à 10. Il décide une seule fois par commit en échec, donc un échec n'est pas traité deux fois.",
   "help.bots.note3": "Rien ne démarre tant qu'une session d'agent d'une personne ou une autre exécution est ouverte dans la tâche. Le fil d'activité le dit alors et propose un bouton pour lancer l'Action à la main (« Lancer … »).",
   "help.bots.note4": "Les Bots n'agissent que tant que GitWand est ouvert, dans l'interface GitWand 4. Ce qui s'est passé pendant la fermeture est vu à la vérification suivante ; rien n'est rejoué.",
-  "help.bots.note5": "Les exécutions d'un Bot ne poussent, ne fusionnent et ne commentent jamais, et une carte de permission dans l'exécution d'un Bot attend votre réponse. Les limites du blocage du push sont dans les notes de « Exécuter en arrière-plan ».",
+  "help.bots.note5": "Les exécutions d'un Bot ont pour consigne de ne jamais pousser, fusionner ni commenter, et le push avec git est bloqué (les limites sont dans les notes de « Exécuter en arrière-plan »). Une carte de permission dans l'exécution d'un Bot attend votre réponse.",
   "help.bots.note6": "Les Bots ne travaillent que dans une tâche qui a son propre worktree (jamais dans le checkout principal, le dossier que vous avez cloné) et dont la branche contient le fichier du Bot.",
   "help.bots.note7": "Indépendamment des Bots, le mode Intégration propose « Confier le reste à l'agent… » quand une fusion laisse des conflits. C'est une exécution que vous lancez vous-même, et les fichiers en conflit ne peuvent ni être modifiés, ni terminés, ni abandonnés pendant qu'elle travaille.",
 };
