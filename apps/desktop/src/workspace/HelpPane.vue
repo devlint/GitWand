@@ -8,8 +8,9 @@
  * text only. The workspace keeps which topic is shown: the pane only emits
  * `open` (a topic, or null for the list) and `close`.
  *
- * Focus: an in-pane navigation scrolls the body to the top and focuses the
- * new page's heading, or the first topic once back on the list. Mounting the
+ * Focus: any topic change after mount (an in-pane link, or a palette entry
+ * while the pane is open) scrolls the body to the top and focuses the new
+ * page's heading, or the first topic once back on the list. Mounting the
  * pane moves no focus, as the other pane views do.
  */
 import { computed, nextTick, ref, useId, watch } from "vue";
