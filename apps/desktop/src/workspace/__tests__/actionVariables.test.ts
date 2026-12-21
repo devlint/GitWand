@@ -11,7 +11,9 @@ import {
   LOG_EXCERPT_MAX,
   PR_COMMENTS_MAX,
   THIRD_PARTY_VARIABLES,
+  CONFLICTED_FILES_MAX,
   ciLogExcerpt,
+  conflictsSection,
   diffSection,
   expandVariables,
   failingChecksSection,
@@ -36,8 +38,8 @@ function file(o: Partial<TaskChangedFile>): TaskChangedFile {
 }
 
 describe("constants", () => {
-  it("lists the six variables, two of them third-party", () => {
-    expect([...ACTION_VARIABLES]).toEqual(["branch", "target", "taskName", "diff", "failingChecks", "prComments"]);
+  it("lists the seven variables, two of them third-party", () => {
+    expect([...ACTION_VARIABLES]).toEqual(["branch", "target", "taskName", "diff", "failingChecks", "prComments", "conflictedFiles"]);
     expect([...THIRD_PARTY_VARIABLES]).toEqual(["failingChecks", "prComments"]);
     expect(DIFF_FILES_MAX).toBe(200);
   });
@@ -318,5 +320,29 @@ describe("ciFailureText", () => {
     expect(ciFailureText({ number: 3, branch: "f", failed })).toBe(
       "CI is failing on PR #3 (f):\n- build (FAILURE) https://x/1\n- lint (TIMED_OUT)\nRead the failure logs (`gh run view --log-failed`, or the links above), fix the cause, and commit. Do not push.",
     );
+  });
+});
+
+describe("conflictsSection", () => {
+  const HEAD = "A merge into feat is in progress in this worktree. These files still have conflicts:";
+  it("lists each file on a line", () => {
+    expect(conflictsSection({ branch: "feat", files: ["a.ts", "b.ts"] })).toBe(`${HEAD}\n- a.ts\n- b.ts`);
+  });
+  it("lists at most 200 and says how many are left out", () => {
+    const files = Array.from({ length: CONFLICTED_FILES_MAX + 1 }, (_, i) => `f${i}.ts`);
+    const out = conflictsSection({ branch: "feat", files }).split("\n");
+    expect(out).toHaveLength(1 + 200 + 1);
+    expect(out[out.length - 1]).toBe("(1 more file not listed)");
+    const many = conflictsSection({ branch: "feat", files: [...files, "x"] }).split("\n");
+    expect(many[many.length - 1]).toBe("(2 more files not listed)");
+  });
+  it("marks hidden characters in names and branch", () => {
+    const out = conflictsSection({ branch: "fe\u202eat", files: ["a\u200b.ts"] });
+    expect(out).not.toContain("\u202e");
+    expect(out).not.toContain("\u200b");
+  });
+  it("is found as a variable and is not third-party", () => {
+    expect(usedVariables("{conflictedFiles}").has("conflictedFiles")).toBe(true);
+    expect(THIRD_PARTY_VARIABLES).not.toContain("conflictedFiles");
   });
 });

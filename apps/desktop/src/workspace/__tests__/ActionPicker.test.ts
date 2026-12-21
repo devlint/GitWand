@@ -70,7 +70,7 @@ describe("ActionPicker", () => {
     const heads = [...root().querySelectorAll("h3")].map((h) => h.textContent);
     expect(heads).toEqual([en["action.sectionRepo"], en["action.sectionMine"], en["action.sectionBuiltin"]]);
     expect(rows().map((r) => r.querySelector(".ws-picker__name")!.textContent)).toEqual([
-      "A", "Mine", en["action.builtin.fixCi"], en["action.builtin.addressReview"],
+      "A", "Mine", en["action.builtin.fixCi"], en["action.builtin.addressReview"], en["action.builtin.resolveConflicts"],
     ]);
   });
 

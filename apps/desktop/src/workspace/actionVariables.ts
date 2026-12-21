@@ -13,7 +13,7 @@ import { formatReviewForAgent, sanitizeForPaste } from "./agentReviewText";
 import { ciCheckLines } from "./agentWorkText";
 import type { FailedCheck } from "./usePrStanding";
 
-export const ACTION_VARIABLES = ["branch", "target", "taskName", "diff", "failingChecks", "prComments"] as const;
+export const ACTION_VARIABLES = ["branch", "target", "taskName", "diff", "failingChecks", "prComments", "conflictedFiles"] as const;
 export type ActionVariable = (typeof ACTION_VARIABLES)[number];
 /** Variables whose value is text written by others: the trust dialog flags them. */
 export const THIRD_PARTY_VARIABLES: readonly ActionVariable[] = ["failingChecks", "prComments"];
@@ -24,6 +24,7 @@ export const FAILING_CHECKS_MAX = 12_000;
 export const LOG_EXCERPT_MAX = 4_000;
 export const LOGS_MAX = 3;
 export const PR_COMMENTS_MAX = 24_000;
+export const CONFLICTED_FILES_MAX = 200;
 
 const VARIABLE_RE = new RegExp(`\\{(${ACTION_VARIABLES.join("|")})\\}`, "g");
 
@@ -235,6 +236,17 @@ export function failingChecksSection(i: {
     else break;
   }
   return build(n);
+}
+
+/** The files a merge left in conflict: names are text from git, so each is marked; at most 200 are listed. */
+export function conflictsSection(i: { branch: string; files: readonly string[] }): string {
+  const out = [`A merge into ${inlineMarked(i.branch)} is in progress in this worktree. These files still have conflicts:`];
+  for (const f of i.files.slice(0, CONFLICTED_FILES_MAX)) out.push(`- ${inlineMarked(f)}`);
+  if (i.files.length > CONFLICTED_FILES_MAX) {
+    const rest = i.files.length - CONFLICTED_FILES_MAX;
+    out.push(`(${rest} more file${rest === 1 ? "" : "s"} not listed)`);
+  }
+  return out.join("\n");
 }
 
 /** `formatReviewForAgent`, cut at whole threads: a thread that does not fit is skipped and later ones are tried. */

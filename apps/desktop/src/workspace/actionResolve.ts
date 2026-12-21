@@ -7,13 +7,14 @@
  */
 import { ghBranchPr, ghPrChecks, ghPrComments, type PrReviewComment } from "../utils/backend-pr";
 import { taskChanges, type TaskChanges } from "../utils/backend-task-changes";
-import { gitRemoteInfo } from "../utils/backend";
+import { getConflictedFiles, gitRemoteInfo } from "../utils/backend";
 import { ghJobLogTail } from "../utils/backend-actions";
 import { sendableThreads } from "./agentReviewText";
 import { isCheckOnOtherCommit } from "../utils/ciChecks";
 import { taskTitle } from "./taskLabel";
 import {
   INSTRUCTION_MAX,
+  conflictsSection,
   LOGS_MAX,
   THIRD_PARTY_VARIABLES,
   ciLogExcerpt,
@@ -30,7 +31,7 @@ import type { Task } from "./useTasks";
 
 export type ResolveRefusal =
   | "needsBranch" | "needsTarget" | "needsChanges" | "needsGithub" | "needsPr"
-  | "needsFailingChecks" | "needsComments" | "tooLong" | "failed";
+  | "needsFailingChecks" | "needsComments" | "needsConflicts" | "tooLong" | "failed";
 
 export interface ResolveDeps {
   taskChanges: typeof taskChanges;
@@ -39,6 +40,8 @@ export interface ResolveDeps {
   checks: typeof ghPrChecks;
   comments: typeof ghPrComments;
   jobLogTail: typeof ghJobLogTail;
+  /** Optional: a caller without it gets the "no conflicted file" refusal for {conflictedFiles}. */
+  conflicted?: typeof getConflictedFiles;
 }
 
 export interface KnownFacts {
@@ -49,6 +52,7 @@ export interface KnownFacts {
   headSha?: string;
   failed?: readonly FailedCheck[];
   comments?: readonly PrReviewComment[];
+  conflicted?: readonly string[];
 }
 
 export type Resolved =
@@ -63,6 +67,7 @@ export function defaultResolveDeps(): ResolveDeps {
     checks: ghPrChecks,
     comments: ghPrComments,
     jobLogTail: ghJobLogTail,
+    conflicted: getConflictedFiles,
   };
 }
 
@@ -106,7 +111,7 @@ export async function resolveInstruction(
   const needs = (...v: ActionVariable[]) => v.some((x) => used.has(x));
   const values: Partial<Record<ActionVariable, string>> = {};
   try {
-    if (used.has("branch") || needs("failingChecks", "prComments")) {
+    if (used.has("branch") || needs("failingChecks", "prComments", "conflictedFiles")) {
       if (!task.branch) throw new Refuse("needsBranch");
     }
     if (used.has("branch")) values.branch = task.branch;
@@ -133,6 +138,19 @@ export async function resolveInstruction(
           truncated: changes.truncated,
         });
       }
+    }
+
+    if (used.has("conflictedFiles")) {
+      let files = known.conflicted;
+      if (files === undefined) {
+        try {
+          files = deps.conflicted ? await deps.conflicted(task.path) : [];
+        } catch (e) {
+          throw new Refuse("failed", e instanceof Error ? e.message : String(e));
+        }
+      }
+      if (files.length === 0) throw new Refuse("needsConflicts");
+      values.conflictedFiles = conflictsSection({ branch: task.branch, files });
     }
 
     if (needs("failingChecks", "prComments")) {

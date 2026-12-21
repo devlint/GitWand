@@ -97,7 +97,7 @@ describe("openPicker", () => {
     expect(deps.list).toHaveBeenCalledWith(TASK.path);
     const p = launch.picker.value!;
     expect(p.listError).toBeNull();
-    expect(p.catalog!.map((e) => e.source)).toEqual(["repository", "builtin", "builtin"]);
+    expect(p.catalog!.map((e) => e.source)).toEqual(["repository", "builtin", "builtin", "builtin"]);
     expect(p.listing!.repoRoot).toBe("/main-root");
   });
 
@@ -107,7 +107,7 @@ describe("openPicker", () => {
     await launch.openPicker(TASK);
     const p = launch.picker.value!;
     expect(p.listError).toBe("boom");
-    expect(p.catalog!.map((e) => e.source)).toEqual(["personal", "builtin", "builtin"]);
+    expect(p.catalog!.map((e) => e.source)).toEqual(["personal", "builtin", "builtin", "builtin"]);
   });
 });
 

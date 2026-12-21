@@ -91,6 +91,7 @@ const RESOLVE_KEYS: Record<Exclude<ResolveRefusal, "failed">, WorkspaceKey> = {
   needsPr: "action.needsPr",
   needsFailingChecks: "action.needsFailingChecks",
   needsComments: "action.needsComments",
+  needsConflicts: "action.needsConflicts",
   tooLong: "action.tooLong",
 };
 /** The sentence of a refused resolve. */

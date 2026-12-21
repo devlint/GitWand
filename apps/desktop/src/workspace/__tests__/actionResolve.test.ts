@@ -28,6 +28,7 @@ function deps(over: Partial<Record<keyof ResolveDeps, unknown>> = {}) {
     checks: vi.fn(async () => [job("a", 1)]),
     comments: vi.fn(async () => [comment(1, false)]),
     jobLogTail: vi.fn(async () => ({ text: "##[error]boom", truncated: false })),
+    conflicted: vi.fn(async () => ["a.ts", "b.ts"]),
     ...over,
   };
   return d as unknown as ResolveDeps & typeof d;
@@ -201,5 +202,32 @@ describe("resolveInstruction", () => {
     await resolveInstruction("{failingChecks}", TASK, d);
     expect(d.branchPr).toHaveBeenCalledWith("/r", "feat/x", "open");
     expect(d.checks).toHaveBeenCalledWith("/r", 7);
+  });
+
+  describe("{conflictedFiles}", () => {
+    it("known conflicted files: no call, not third-party", async () => {
+      const d = deps();
+      const r = await resolveInstruction("{conflictedFiles}", TASK, d, { conflicted: ["a.ts"] });
+      expect(d.conflicted).not.toHaveBeenCalled();
+      expect(r).toEqual({ ok: true, thirdParty: false, text: expect.stringContaining("- a.ts") });
+    });
+    it("reads them once from the worktree when not known", async () => {
+      const d = deps();
+      const r = await resolveInstruction("{conflictedFiles} / {conflictedFiles}", TASK, d);
+      expect(d.conflicted).toHaveBeenCalledTimes(1);
+      expect(d.conflicted).toHaveBeenCalledWith("/r/t");
+      expect(r).toMatchObject({ ok: true, thirdParty: false });
+    });
+    it("refuses with needsConflicts on an empty list", async () => {
+      expect(await resolveInstruction("{conflictedFiles}", TASK, deps({ conflicted: vi.fn(async () => []) }))).toEqual({ ok: false, refusal: "needsConflicts" });
+      expect(await resolveInstruction("{conflictedFiles}", TASK, deps(), { conflicted: [] })).toEqual({ ok: false, refusal: "needsConflicts" });
+    });
+    it("without a conflicted dep it refuses the same way (deps built before it stay valid)", async () => {
+      expect(await resolveInstruction("{conflictedFiles}", TASK, deps({ conflicted: undefined }))).toEqual({ ok: false, refusal: "needsConflicts" });
+    });
+    it("a failed read is a failed refusal", async () => {
+      const r = await resolveInstruction("{conflictedFiles}", TASK, deps({ conflicted: vi.fn(async () => { throw new Error("nope"); }) }));
+      expect(r).toEqual({ ok: false, refusal: "failed", detail: "nope" });
+    });
   });
 });
