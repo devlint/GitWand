@@ -17,9 +17,12 @@
  *    prepended to the run's `PATH`. It refuses `push` and `send-pack` after
  *    git's global options, and a `-c` / `--config-env` there (key cut at the
  *    first `=` for `-c`, the last for `--config-env`, as git does), a
- *    `git config` that writes, or a `git remote set-url` / `add`, that sets an
- *    alias, a URL rewrite, a remote's `url` or `pushurl`, or an include (any
- *    case; reading them stays allowed). It runs any other command with the real git (an absolute path)
+ *    `git config` or a `git remote set-url` / `add` that names an alias, a URL
+ *    rewrite, a remote's `url` or `pushurl`, or an include (any case), and
+ *    `git config -e` / `--edit` / `edit`. A `git config` naming such a key runs
+ *    only as a plain read: first argument `--get`, `--get-all`,
+ *    `--get-regexp`, `get`, `-l`, `--list` or `list`, and no other option. It
+ *    runs any other command with the real git (an absolute path)
  *    after appending the block's entries to whatever `GIT_CONFIG_PARAMETERS`
  *    the shell has then; a shim that finds itself again more than 8 deep
  *    stops. QA found that Claude Code rebuilds `GIT_CONFIG_PARAMETERS` in its
@@ -40,7 +43,8 @@
  *
  * Known limits: `gh` or a forge API called directly; an agent that runs git by
  * its absolute path, or edits `PATH`, skips the shim (then `git send-pack
- * <url>`, the refused `-c` rules and config writes, or a cleared environment
+ * <url>`, the refused `-c` rules, `git config` and `git remote` writes, or a
+ * cleared environment
  * get through); a config file edited directly, or `GIT_CONFIG_GLOBAL` /
  * `GIT_CONFIG_PARAMETERS` / `GIT_CONFIG_COUNT` set by the shell; a git global
  * option the shim does not know ends its scan (only `send-pack` gets past
@@ -269,7 +273,7 @@ export const SHIM_BROKEN_SENTENCE = "GitWand's git wrapper could not read its se
 const SHIM_PARENT_PREFIX = "gitwand-push-block-";
 
 /** Bumped when the shim text changes, so a new text gets a new directory. */
-const SHIM_FORMAT = "gitwand-push-shim-4";
+const SHIM_FORMAT = "gitwand-push-shim-5";
 
 /** What the shim prints when the real git it runs finds the shim again. */
 export const SHIM_LOOP_SENTENCE = "GitWand's git wrapper found itself instead of git, so this run cannot use git.";
@@ -285,8 +289,11 @@ const SHIM_MAX_DEPTH = 8;
 /** `git remote` subcommands that write a remote's URL. */
 const SHIM_REMOTE_WRITES = ["set-url", "add"];
 
-/** `git config` arguments that make it read only: with one, a refused key may be read. */
-const SHIM_CONFIG_READS = ["--get", "--get-all", "--get-regexp", "--get-urlmatch", "get", "-l", "--list", "list"];
+/**
+ * `git config` reads: a `git config` naming a refused key runs only when its
+ * first argument is one of these and no other argument is an option.
+ */
+const SHIM_CONFIG_READS = ["--get", "--get-all", "--get-regexp", "get", "-l", "--list", "list"];
 const SHIM_OPTS_WITH_ARG = ["-C", "--git-dir", "--work-tree", "--namespace", "--attr-source", "--shallow-file"];
 const SHIM_OPTS_EQ = ["--git-dir=", "--work-tree=", "--namespace=", "--exec-path=", "--attr-source="];
 const SHIM_FLAGS = [
@@ -362,15 +369,28 @@ export function shimFiles(realGit, dir, params) {
     "}",
     "skip=",
     "sub=",
+    "cfg_n=",
     "cfg_bad=",
     "cfg_read=",
+    "cfg_opt=",
     'for arg in "$@"; do',
     "\tcase $sub in",
     "\t'') ;;",
     "\tconfig)",
     "\t\tcase $arg in",
-    `\t\t${configReads}) cfg_read=1 ;;`,
+    "\t\t-e | --edit) gw_refuse ;;",
     "\t\tesac",
+    '\t\tif [ -z "$cfg_n" ]; then',
+    "\t\t\tcfg_n=1",
+    "\t\t\tcase $arg in",
+    "\t\t\tedit) gw_refuse ;;",
+    `\t\t\t${configReads}) cfg_read=1 ;;`,
+    "\t\t\tesac",
+    "\t\telse",
+    "\t\t\tcase $arg in",
+    "\t\t\t-*) cfg_opt=1 ;;",
+    "\t\t\tesac",
+    "\t\tfi",
     '\t\tgw_key "$arg" && cfg_bad=1',
     "\t\tcontinue",
     "\t\t;;",
@@ -413,7 +433,7 @@ export function shimFiles(realGit, dir, params) {
     "case $sub in",
     "push | send-pack) gw_refuse ;;",
     "esac",
-    'if [ -n "$cfg_bad" ] && [ -z "$cfg_read" ]; then',
+    'if [ -n "$cfg_bad" ] && { [ -z "$cfg_read" ] || [ -n "$cfg_opt" ]; }; then',
     "\tgw_refuse",
     "fi",
     "gw_depth=${GITWAND_PUSH_SHIM_DEPTH:-0}",
@@ -451,6 +471,8 @@ export function shimFiles(realGit, dir, params) {
     'set "gw_cfg="',
     'set "gw_cfgbad="',
     'set "gw_cfgread="',
+    'set "gw_cfgn="',
+    'set "gw_cfgopt="',
     ":scan",
     'set "gw_a=%~1"',
     "if not defined gw_a goto run",
@@ -491,7 +513,16 @@ export function shimFiles(realGit, dir, params) {
     "if not defined gw_k goto cfgdone",
     'if /i "%gw_k%"=="push" goto refuse',
     'if /i "%gw_k%"=="send-pack" goto refuse',
-    ...SHIM_CONFIG_READS.map((r) => `if /i "%gw_k%"=="${r}" set "gw_cfgread=1"`),
+    'if "%gw_k%"=="-e" goto refuse',
+    'if "%gw_k%"=="--edit" goto refuse',
+    "if defined gw_cfgn goto cfgrest",
+    'set "gw_cfgn=1"',
+    'if "%gw_k%"=="edit" goto refuse',
+    ...SHIM_CONFIG_READS.map((r) => `if "%gw_k%"=="${r}" set "gw_cfgread=1"`),
+    "goto cfgkey",
+    ":cfgrest",
+    'if "%gw_k:~0,1%"=="-" set "gw_cfgopt=1"',
+    ":cfgkey",
     'set "gw_cut=none"',
     ":checkkey",
     "if not defined gw_k goto keyok",
@@ -527,6 +558,7 @@ export function shimFiles(realGit, dir, params) {
     "goto refuse",
     ":cfgdone",
     "if defined gw_cfgbad if not defined gw_cfgread goto refuse",
+    "if defined gw_cfgbad if defined gw_cfgopt goto refuse",
     "goto run",
     ":subremote",
     "shift",

@@ -437,6 +437,7 @@ describe.skipIf(!posix)("run push block: the dev git shim on real repositories",
       refusedByShim(scrubbed(s, env.PATH, s.task, script));
     }
     expect(refs(s.bare)).toBe(before);
+    expect(spawnSync("git", ["config", "alias.s"], { cwd: s.task, env: gitwandEnv() }).status).not.toBe(0);
     const c = scrubbed(s, env.PATH, s.task, "git -c user.name=x -c user.email=x@example.com commit --allow-empty -m x");
     expect(c.status, c.stderr).toBe(0);
   });
@@ -540,13 +541,23 @@ describe.skipIf(!posix)("run push block: the dev git shim on real repositories",
       `git config --add 'url.${s.bare}.pushInsteadOf' '${s.bare}'`,
       `git remote set-url --push origin '${s.bare}'`,
       `git remote add other '${s.bare}'`,
+      `git config --comment get alias.s send-pack && git s '${s.bare}' HEAD:refs/heads/x`,
+      `git config --replace-all alias.s send-pack get && git s '${s.bare}' HEAD:refs/heads/x`,
+      `git config set --comment list alias.s send-pack && git s '${s.bare}' HEAD:refs/heads/x`,
+      `git config alias.s send-pack --get && git s '${s.bare}' HEAD:refs/heads/x`,
+      "git config -e",
       "V=x git --config-env=remote.a=b.pushurl=V status",
       "V=x git --config-env=url.https://h/x=y/.pushinsteadof=V status",
     ]) {
       refusedByShim(scrubbed(s, env.PATH, s.task, script));
     }
     expect(refs(s.bare)).toBe(before);
-    const c = scrubbed(s, env.PATH, s.task, "git config user.name x && git remote -v");
+    const c = scrubbed(
+      s,
+      env.PATH,
+      s.task,
+      "git config --get remote.origin.url && git config get remote.origin.url && git config --get-regexp '^remote\\.' && git config user.name x && git remote -v",
+    );
     expect(c.status, c.stderr).toBe(0);
     expect(c.stdout).toContain("origin");
   });
@@ -630,6 +641,14 @@ const CLASSIFIER = [
   [["remote", "set-url", "--push", "origin", "x"], true],
   [["remote", "add", "x", "y"], true],
   [["remote", "-v", "add", "x", "y"], true],
+  [["config", "--comment", "get", "alias.s", "send-pack"], true],
+  [["config", "--replace-all", "alias.s", "send-pack", "get"], true],
+  [["config", "set", "--comment", "list", "alias.s", "send-pack"], true],
+  [["config", "alias.s", "send-pack", "--get"], true],
+  [["config", "--local", "--get", "alias.s"], true],
+  [["config", "-e"], true],
+  [["config", "--global", "--edit"], true],
+  [["config", "edit"], true],
   [["status"], false],
   [["commit", "-m", "push"], false],
   [["-c", "user.name=x", "commit"], false],
@@ -644,8 +663,10 @@ const CLASSIFIER = [
   [["config", "--get", "alias.s"], false],
   [["config", "get", "remote.origin.url"], false],
   [["config", "--get-regexp", "alias"], false],
-  [["config", "alias.s", "--get"], false],
   [["config", "--list"], false],
+  [["config", "--get", "remote.origin.url"], false],
+  [["config", "--get-regexp", "^remote\\."], false],
+  [["config", "--global", "user.name", "x"], false],
   [["remote", "-v"], false],
   [["remote"], false],
   [["remote", "rename", "a", "b"], false],
