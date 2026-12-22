@@ -117,6 +117,15 @@ fn root_to_open(dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The home-level folder that opening `root` for `dir` would cover, if any:
+/// the repository itself, or the worktree `dir` is in.
+fn broad_folder(reg: &Registry, root: &Path, dir: &Path) -> Option<PathBuf> {
+    [Some(root.to_path_buf()), checkout_root_of(dir)]
+        .into_iter()
+        .flatten()
+        .find(|folder| reg.is_broad(folder))
+}
+
 /// Registers what the user just picked. `None` when they declined the second
 /// question, which only a home-level repository asks.
 fn open_picked(
@@ -150,8 +159,10 @@ fn open_picked(
             let Some(root) = root_to_open(picked) else {
                 return answer(false, None);
             };
-            if reg.is_broad(&root) && !ask(&broad_prompt(locale, &display_path(&root))) {
-                return Ok(None);
+            if let Some(home) = broad_folder(reg, &root, picked) {
+                if !ask(&broad_prompt(locale, &display_path(&home))) {
+                    return Ok(None);
+                }
             }
             root
         }
@@ -279,7 +290,7 @@ fn listable_root(reg: &Registry, path: &str) -> Option<PathBuf> {
         return None;
     }
     let root = root_to_open(dir)?;
-    (!disguises(root.to_str()?) && !reg.is_broad(&root)).then_some(root)
+    (!disguises(root.to_str()?) && broad_folder(reg, &root, dir).is_none()).then_some(root)
 }
 
 /// Whether showing `path` could mislead: a control character or a line break
@@ -438,38 +449,69 @@ fn prompt(title: &str, body: String, accept: &str, decline: &str) -> Prompt {
 }
 
 fn migration_prompt(locale: Option<&str>, paths: &[String]) -> Prompt {
-    let (title, body, accept, decline) = match locale.unwrap_or("en") {
+    let (one, many, accept, decline) = match locale.unwrap_or("en") {
         "fr" => (
-            "Garder l'accès à ces dossiers ?",
-            "GitWand gardera l'accès à ces {n} dossiers :\n\n{paths}\n\nDésormais, il ne travaille que dans les dossiers que vous ouvrez.",
+            [
+                "Garder l'accès à ce dossier ?",
+                "GitWand gardera l'accès à ce dossier :\n\n{paths}\n\nDésormais, il ne travaille que dans les dossiers que vous ouvrez.",
+            ],
+            [
+                "Garder l'accès à ces dossiers ?",
+                "GitWand gardera l'accès à ces {n} dossiers :\n\n{paths}\n\nDésormais, il ne travaille que dans les dossiers que vous ouvrez.",
+            ],
             "Garder",
             "Pas maintenant",
         ),
         "es" => (
-            "¿Mantener el acceso a estas carpetas?",
-            "GitWand mantendrá el acceso a estas {n} carpetas:\n\n{paths}\n\nA partir de ahora solo trabaja en las carpetas que abras.",
+            [
+                "¿Mantener el acceso a esta carpeta?",
+                "GitWand mantendrá el acceso a esta carpeta:\n\n{paths}\n\nA partir de ahora solo trabaja en las carpetas que abras.",
+            ],
+            [
+                "¿Mantener el acceso a estas carpetas?",
+                "GitWand mantendrá el acceso a estas {n} carpetas:\n\n{paths}\n\nA partir de ahora solo trabaja en las carpetas que abras.",
+            ],
             "Mantener",
             "Ahora no",
         ),
         "pt-BR" => (
-            "Manter o acesso a estas pastas?",
-            "O GitWand manterá o acesso a estas {n} pastas:\n\n{paths}\n\nA partir de agora, ele só trabalha nas pastas que você abrir.",
+            [
+                "Manter o acesso a esta pasta?",
+                "O GitWand manterá o acesso a esta pasta:\n\n{paths}\n\nA partir de agora, ele só trabalha nas pastas que você abrir.",
+            ],
+            [
+                "Manter o acesso a estas pastas?",
+                "O GitWand manterá o acesso a estas {n} pastas:\n\n{paths}\n\nA partir de agora, ele só trabalha nas pastas que você abrir.",
+            ],
             "Manter",
             "Agora não",
         ),
         "zh-CN" => (
-            "保留对这些文件夹的访问权限？",
-            "GitWand 将保留对以下 {n} 个文件夹的访问权限：\n\n{paths}\n\n从现在起，它只在你打开的文件夹中工作。",
+            [
+                "保留对此文件夹的访问权限？",
+                "GitWand 将保留对此文件夹的访问权限：\n\n{paths}\n\n从现在起，它只在你打开的文件夹中工作。",
+            ],
+            [
+                "保留对这些文件夹的访问权限？",
+                "GitWand 将保留对以下 {n} 个文件夹的访问权限：\n\n{paths}\n\n从现在起，它只在你打开的文件夹中工作。",
+            ],
             "保留",
             "暂不",
         ),
         _ => (
-            "Keep access to these folders?",
-            "GitWand will keep access to these {n} folders:\n\n{paths}\n\nFrom now on it works only in folders you open.",
+            [
+                "Keep access to this folder?",
+                "GitWand will keep access to this folder:\n\n{paths}\n\nFrom now on it works only in folders you open.",
+            ],
+            [
+                "Keep access to these folders?",
+                "GitWand will keep access to these {n} folders:\n\n{paths}\n\nFrom now on it works only in folders you open.",
+            ],
             "Keep",
             "Not now",
         ),
     };
+    let [title, body] = if paths.len() == 1 { one } else { many };
     prompt(
         title,
         fill(body, paths.len(), &paths.join("\n")),
@@ -480,38 +522,68 @@ fn migration_prompt(locale: Option<&str>, paths: &[String]) -> Prompt {
 
 /// `more`: how many repositories of the file the question does not list.
 fn workspace_prompt(locale: Option<&str>, paths: &[String], more: usize) -> Prompt {
-    let (title, body, rest, accept, decline) = match locale.unwrap_or("en") {
+    let (one, many, rest, accept, decline) = match locale.unwrap_or("en") {
         "fr" => (
-            "Ouvrir les dépôts de cet espace de travail ?",
-            "Cet espace de travail nomme {n} dépôts :\n\n{paths}\n\nOuvrez-les seulement si vous les reconnaissez.",
+            [
+                "Ouvrir le dépôt de cet espace de travail ?",
+                "Cet espace de travail nomme un seul dépôt :\n\n{paths}\n\nOuvrez-le seulement si vous le reconnaissez.",
+            ],
+            [
+                "Ouvrir les dépôts de cet espace de travail ?",
+                "Cet espace de travail nomme {n} dépôts :\n\n{paths}\n\nOuvrez-les seulement si vous les reconnaissez.",
+            ],
             "Non listés ici, et pas ouverts par cette réponse : {n}",
             "Ouvrir",
             "Pas maintenant",
         ),
         "es" => (
-            "¿Abrir los repositorios de este espacio de trabajo?",
-            "Este espacio de trabajo nombra {n} repositorios:\n\n{paths}\n\nÁbrelos solo si los reconoces.",
+            [
+                "¿Abrir el repositorio de este espacio de trabajo?",
+                "Este espacio de trabajo nombra un solo repositorio:\n\n{paths}\n\nÁbrelo solo si lo reconoces.",
+            ],
+            [
+                "¿Abrir los repositorios de este espacio de trabajo?",
+                "Este espacio de trabajo nombra {n} repositorios:\n\n{paths}\n\nÁbrelos solo si los reconoces.",
+            ],
             "No listados aquí, y esta respuesta no los abre: {n}",
             "Abrir",
             "Ahora no",
         ),
         "pt-BR" => (
-            "Abrir os repositórios deste espaço de trabalho?",
-            "Este espaço de trabalho nomeia {n} repositórios:\n\n{paths}\n\nAbra-os somente se você os reconhecer.",
+            [
+                "Abrir o repositório deste espaço de trabalho?",
+                "Este espaço de trabalho nomeia um único repositório:\n\n{paths}\n\nAbra-o somente se você o reconhecer.",
+            ],
+            [
+                "Abrir os repositórios deste espaço de trabalho?",
+                "Este espaço de trabalho nomeia {n} repositórios:\n\n{paths}\n\nAbra-os somente se você os reconhecer.",
+            ],
             "Não listados aqui, e esta resposta não os abre: {n}",
             "Abrir",
             "Agora não",
         ),
         "zh-CN" => (
-            "打开此工作区的仓库？",
-            "此工作区包含 {n} 个仓库：\n\n{paths}\n\n仅当你认得它们时才打开。",
+            [
+                "打开此工作区的这个仓库？",
+                "此工作区只包含一个仓库：\n\n{paths}\n\n仅当你认得它时才打开。",
+            ],
+            [
+                "打开此工作区的仓库？",
+                "此工作区包含 {n} 个仓库：\n\n{paths}\n\n仅当你认得它们时才打开。",
+            ],
             "未在此列出、且不会因本次回答而打开的仓库：{n}",
             "打开",
             "暂不",
         ),
         _ => (
-            "Open the repositories of this workspace?",
-            "This workspace names {n} repositories:\n\n{paths}\n\nOpen them only if you recognise them.",
+            [
+                "Open the repository of this workspace?",
+                "This workspace names one repository:\n\n{paths}\n\nOpen it only if you recognise it.",
+            ],
+            [
+                "Open the repositories of this workspace?",
+                "This workspace names {n} repositories:\n\n{paths}\n\nOpen them only if you recognise them.",
+            ],
             "Not listed here, and not opened by this answer: {n}",
             "Open",
             "Not now",
@@ -521,12 +593,9 @@ fn workspace_prompt(locale: Option<&str>, paths: &[String], more: usize) -> Prom
     if more > 0 {
         list = format!("{list}\n\n{}", rest.replace("{n}", &more.to_string()));
     }
-    prompt(
-        title,
-        fill(body, paths.len() + more, &list),
-        accept,
-        decline,
-    )
+    let n = paths.len() + more;
+    let [title, body] = if n == 1 { one } else { many };
+    prompt(title, fill(body, n, &list), accept, decline)
 }
 
 fn broad_prompt(locale: Option<&str>, path: &str) -> Prompt {
@@ -877,6 +946,31 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_on_the_home_directory_needs_a_second_answer_too() {
+        let dot = TempRepo::new();
+        let home = dot.sandbox.join("home");
+        dot.git(&["worktree", "add", "-q", home.to_str().unwrap()]);
+        std::fs::create_dir(home.join("notes")).unwrap();
+        let shown = broad_prompt(None, &plain_path(&home));
+        for picked in [home.clone(), home.join("notes")] {
+            let r = Registry::new(Some(home.clone()));
+            let no = |p: &Prompt| {
+                assert_eq!(*p, shown);
+                false
+            };
+            assert_eq!(open(&r, &picked, &no), None);
+            assert!(r.list().is_empty());
+            // And a list never opens it.
+            let given = display_path(&picked);
+            assert_eq!(migrate(&r, &[&given], &never).unwrap().left_out, [given]);
+
+            assert!(open(&r, &picked, &|_| true).unwrap().registered);
+            assert_eq!(paths_of(&r), [plain_path(&dot.path)]);
+            assert!(r.admit(&picked).unwrap().entry().broad);
+        }
+    }
+
+    #[test]
     fn scope_registers_nothing_and_workspace_dir_opens_no_repository() {
         let repo = TempRepo::new();
         let r = reg();
@@ -1101,6 +1195,38 @@ mod tests {
             }
             assert_eq!(build(None), all[0]);
             assert_eq!(build(Some("de")), all[0]);
+        }
+    }
+
+    #[test]
+    fn a_question_about_one_folder_is_in_the_singular() {
+        let one = ["/a".to_string()];
+        let two = ["/a".to_string(), "/b".to_string()];
+        let p = migration_prompt(None, &one);
+        assert_eq!(p.title, "Keep access to this folder?");
+        assert_eq!(p.body, "GitWand will keep access to this folder:\n\n/a\n\nFrom now on it works only in folders you open.");
+        let p = workspace_prompt(None, &one, 0);
+        assert_eq!(p.title, "Open the repository of this workspace?");
+        assert_eq!(
+            p.body,
+            "This workspace names one repository:\n\n/a\n\nOpen it only if you recognise it."
+        );
+
+        type Build<'a> = &'a dyn Fn(&str, &[String]) -> Prompt;
+        let build: [Build; 2] = [&|l, paths| migration_prompt(Some(l), paths), &|l, paths| {
+            workspace_prompt(Some(l), paths, 0)
+        }];
+        for build in build {
+            let all = LOCALES.map(|l| (build(l, &one), build(l, &two)));
+            for (i, (p, many)) in all.iter().enumerate() {
+                assert!(p.body.contains("\n\n/a\n\n"), "{}", p.body);
+                assert!(!p.body.contains(['1', '{']), "{}", p.body);
+                assert_ne!(p.title, many.title);
+                assert_eq!((&p.accept, &p.decline), (&many.accept, &many.decline));
+                for (q, _) in &all[i + 1..] {
+                    assert!(p.title != q.title && p.body != q.body);
+                }
+            }
         }
     }
 

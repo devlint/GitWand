@@ -51,6 +51,9 @@ const joined = (base, rel) =>
 /** Comparison key of a canonical path. Mirrors `record_key`. */
 const key = (p) => (WINDOWS ? p.replaceAll("/", "\\").toLowerCase() : p);
 
+/** Windows drops the dots and spaces that end a name: another folder's path. */
+const hasPlainSpelling = (p) => !WINDOWS || !p.split(/[\\/]/).some((name) => /[. ]$/.test(name));
+
 /** Whether `p` is `root` or lies below it, both as keys. */
 const isUnder = (p, root) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
 
@@ -77,15 +80,55 @@ function present(p) {
   }
 }
 
+/** Whether two paths reach one folder under names canonicalizing keeps apart. */
+function sameFolder(a, b) {
+  if (WINDOWS) return false;
+  try {
+    const [x, y] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** The home directory, a folder containing it, or a filesystem root. */
+function isBroad(path, homeDir) {
+  const root = tryCanonicalize(path) ?? path;
+  if (dirname(root) === root) return true;
+  if (homeDir === null) return false;
+  const home = tryCanonicalize(homeDir) ?? homeDir;
+  const spellings = [home];
+  // The volume that holds the user's files on macOS shows them here again.
+  if (process.platform === "darwin") spellings.push(join("/System/Volumes/Data", home));
+  return spellings.some(
+    (h) => isUnder(key(h), key(root)) || [...ancestors(h)].some((a) => sameFolder(a, root)),
+  );
+}
+
 // ─── Finding a folder's repository by file reads ──────────────
 
+/** Whether `dir` has the files of a git folder. */
 const isGitDir = (dir) =>
   present(join(dir, "HEAD")) === true && isDir(join(dir, "objects")) && isDir(join(dir, "refs"));
 
-/** Text of a git link file: `null` when it is absent, throws when unusable. */
+/**
+ * Whether `dir` is a repository's git folder: a `.git`, or a bare root. A
+ * folder with a `.git` of its own is an ordinary checkout, whose tracked files
+ * may well be called `HEAD`, `objects/` and `refs/`: anyone can write those.
+ */
+const isGitRoot = (dir) =>
+  isGitDir(dir) && (basename(dir) === ".git" || present(join(dir, ".git")) === false);
+
+/**
+ * Text of a git link file: `null` when it is absent, throws when unusable.
+ * Only a regular file: reading a FIFO put in its place would never return.
+ */
 function readLink(file) {
   let bytes;
-  try { bytes = readFileSync(file); }
+  try {
+    if (!statSync(file).isFile()) throw new Error("not a regular file");
+    bytes = readFileSync(file);
+  }
   catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
@@ -117,9 +160,9 @@ function fromDotGit(top) {
 
     const commonText = readLink(join(gitdir, "commondir"));
     // A submodule, or a git folder kept elsewhere: its own repository.
-    if (commonText === null) return isGitDir(gitdir) ? itself : null;
+    if (commonText === null) return isGitRoot(gitdir) ? itself : null;
     const common = canonicalize(linkTarget(gitdir, commonText));
-    if (!isGitDir(common) || dirname(gitdir) !== join(common, "worktrees")) return null;
+    if (!isGitRoot(common) || dirname(gitdir) !== join(common, "worktrees")) return null;
 
     const backText = readLink(join(gitdir, "gitdir"));
     if (backText === null) return null;
@@ -137,8 +180,8 @@ function locate(dir) {
     const dotGit = present(join(d, ".git"));
     if (dotGit === null) return null;
     if (dotGit) return fromDotGit(d);
-    // A `.git` folder looks bare but belongs to the folder above it.
-    if (basename(d) !== ".git" && isGitDir(d)) return { root: d, top: d, linked: false };
+    // A `.git` folder belongs to the folder above it.
+    if (basename(d) !== ".git" && isGitRoot(d)) return { root: d, top: d, linked: false };
   }
   return null;
 }
@@ -168,9 +211,14 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
   /** Parents picked for a clone in this session. */
   const parents = new Set();
 
-  function isBroad(root) {
-    if (dirname(root) === root) return true;
-    return home !== null && isUnder(key(tryCanonicalize(home) ?? home), key(root));
+  /** An entry as it holds for the checkout at `top`, which may be home-level. */
+  const entryAt = (e, top) => ({ ...e, broad: e.broad || isBroad(top, home) });
+
+  /** Mirrors `broad_folder`: the repository, or the worktree `path` is in. */
+  function opensHome(root, path) {
+    const dir = tryCanonicalize(path);
+    const top = dir && locate(dir)?.top;
+    return isBroad(root, home) || Boolean(top && isBroad(top, home));
   }
 
   /** The entry that covers the canonical folder `dir`. Mirrors `admission_in`. */
@@ -181,16 +229,15 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
       .filter((e) => e.kind === "repo")
       .sort((a, b) => b.path.length - a.path.length);
     const exact = roots.find((e) => key(e.path) === k);
-    if (exact) return { how: "root", entry: exact };
+    if (exact) return { how: "root", entry: entryAt(exact, dir) };
 
     // A home-level root speaks for its own checkout only, not for the
     // repositories below it.
     const nearest = locate(dir);
-    const inside = roots.find(
-      (e) =>
-        isUnder(k, key(e.path)) &&
-        (!e.broad || (nearest && !nearest.linked && key(nearest.root) === key(e.path))),
-    );
+    const inside = roots
+      .filter((e) => isUnder(k, key(e.path)))
+      .map((e) => entryAt(e, e.path))
+      .find((e) => !e.broad || (nearest && !nearest.linked && key(nearest.root) === key(e.path)));
     if (inside) return { how: "inside", entry: inside };
 
     // Every checkout above, not only the nearest: a submodule in a task's
@@ -198,7 +245,8 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     for (const d of ancestors(dir)) {
       const found = fromDotGit(d);
       if (!found?.linked) continue;
-      const entry = roots.find((e) => key(e.path) === key(found.root));
+      const main = roots.find((e) => key(e.path) === key(found.root));
+      const entry = main && entryAt(main, found.top);
       if (entry && (!entry.broad || nearest?.top === found.top)) {
         return { how: "linked-worktree", entry };
       }
@@ -218,7 +266,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     } catch (e) {
       throw new Error(`cwd does not resolve: ${e.message}`);
     }
-    const found = admission(path);
+    const found = hasPlainSpelling(path) && admission(path);
     if (!found) throw new RepoNotOpened(path);
     return { path, ...found };
   }
@@ -241,11 +289,14 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     try { canonical = canonicalize(path); }
     catch (e) { throw new Error(`cannot open ${path}: ${e.message}`); }
     if (!isDir(canonical)) throw new Error(`not a directory: ${path}`);
+    if (!hasPlainSpelling(canonical)) {
+      throw new Error(`a folder name ends with a dot or a space: ${path}`);
+    }
     if (entries.some((e) => e.kind === kind && key(e.path) === key(canonical))) return;
     entries.push({
       path: canonical,
       kind,
-      broad: isBroad(canonical),
+      broad: isBroad(canonical, home),
       via,
       addedAt: Math.floor(Date.now() / 1000),
     });
@@ -336,7 +387,7 @@ export function createRepoRegistry({ seed = [], home = null } = {}) {
     for (const path of given) {
       if (isAdmitted(path) || !isAbsolute(path) || disguises(path)) continue;
       const root = rootToOpen(path);
-      if (root === null || disguises(root) || isBroad(root)) continue;
+      if (root === null || disguises(root) || opensHome(root, path)) continue;
       roots.set(root, [...(roots.get(root) ?? []), path]);
     }
     const all = [...roots.keys()];

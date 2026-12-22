@@ -2118,6 +2118,10 @@ mod tests {
         if saved.is_ok() {
             return; // Root ignores the mode.
         }
+        // Asked again, it is not "never opened": the file still has it.
+        mode(0o500);
+        assert!(r.forget(&plain_path(&repo.path)).is_err());
+        mode(0o700);
         // Read again: the entry is still in the file, and still forgotten.
         let text = std::fs::read_to_string(&store).unwrap();
         std::fs::write(&store, text + "\n").unwrap();

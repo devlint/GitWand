@@ -11,7 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { startDevServer } from "./dev-server-runner.mjs";
@@ -232,6 +232,85 @@ describe("parity: registry of opened repositories", () => {
       expectStates(dev, probe, [[join(project, "src"), "admitted"]]), { HOME: home });
   });
 
+  it.skipIf(process.platform === "win32")("a linked worktree on the home directory is home-level", async () => {
+    const dot = initRepo(at("dot"));
+    const home = at("wt-home");
+    git(dot, "worktree", "add", "-q", home);
+    mkdirSync(join(home, "notes"));
+    const unrelated = initRepo(join(home, "Projects/x"));
+    await withOpened([dot], (dev, probe) =>
+      expectStates(dev, probe, [
+        [dot, "admitted"],
+        [home, "admitted"],
+        [join(home, "notes"), "admitted"],
+        [unrelated, "not-opened"],
+        [join(unrelated, "src"), "not-opened"],
+      ]), { HOME: home });
+    // Elsewhere, what is below a worktree is as open as the worktree.
+    await withOpened([dot], (dev, probe) =>
+      expectStates(dev, probe, [[unrelated, "admitted"]]));
+  });
+
+  // The volume that holds the user's files shows them a second time.
+  it.skipIf(process.platform !== "darwin")("the home directory under another name is home-level", async () => {
+    const home = initRepo(at("firm-home"));
+    const alias = join("/System/Volumes/Data", home);
+    await withOpened([alias], async (dev, probe) => {
+      const node = await (await dev.fetch("/api/repo-registry")).json();
+      expect(withoutDate(node)).toEqual(withoutDate(probe("repo_registry_list")));
+      expect(node[0].broad).toBe(true);
+    }, { HOME: home });
+  });
+
+  it.skipIf(process.platform === "win32")("tracked files cannot stand for a git folder", async () => {
+    const repo = initRepo(at("layout"));
+    const victim = at("victim");
+    mkdirSync(victim);
+    const fake = join(repo, "fake");
+    for (const dir of [repo, fake]) {
+      for (const sub of ["objects", "refs"]) {
+        mkdirSync(join(dir, sub), { recursive: true });
+        writeFileSync(join(dir, sub, "keep"), "");
+      }
+      writeFileSync(join(dir, "HEAD"), "ref: refs/heads/main\n");
+    }
+    const admin = join(repo, "worktrees/evil");
+    mkdirSync(admin, { recursive: true });
+    writeFileSync(join(admin, "index"), "");
+    writeFileSync(join(admin, "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(admin, "commondir"), "../..\n");
+    writeFileSync(join(admin, "gitdir"), `${join(victim, ".git")}\n`);
+    symlinkSync("../worktrees", join(fake, "worktrees"));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "layout");
+    git(fake, "worktree", "repair");
+    expect(existsSync(join(victim, ".git")), "the attack is not set up").toBe(true);
+
+    // A bare root with a `.git` of its own is not one any more.
+    const bare = at("stray.git");
+    git(box, "clone", "-q", "--bare", repo, bare);
+    const bareWt = at("stray-wt");
+    git(bare, "worktree", "add", "-q", bareWt, "main");
+    symlinkSync("nowhere", join(bare, ".git"));
+
+    // Reading a FIFO in place of the link file would never return.
+    const fifo = at("fifo");
+    mkdirSync(fifo);
+    execFileSync("mkfifo", [join(fifo, ".git")]);
+
+    await withOpened([repo, bare], (dev, probe) =>
+      expectStates(dev, probe, [
+        [repo, "admitted"],
+        [join(repo, "refs"), "admitted"],
+        [fake, "admitted"],
+        [victim, "not-opened"],
+        [bareWt, "not-opened"],
+        [fifo, "not-opened"],
+      ]));
+    expect(createRepoRegistry().open("repo", repo).registered).toBe(true);
+    expect(createRepoRegistry().open("repo", victim).registered).toBe(false);
+  });
+
   it("nothing is open without a seed, and the harness opens the temporary folder", async () => {
     const repo = initRepo(at("seedless"));
     await withOpened([], (dev, probe) => expectStates(dev, probe, [[repo, "not-opened"]]));
@@ -381,6 +460,18 @@ describe("devRepoRegistry", () => {
     expect(() => r.admitListed("workspace-file", { dir, paths: repos })).toThrow("workspace-file takes dir");
     expect(ask()).toMatchObject({ admitted: repos.slice(0, 25), leftOut: [], remaining: 2 });
     expect(ask()).toMatchObject({ admitted: repos, leftOut: [], remaining: 0 });
+  });
+
+  it("a list leaves out a worktree on the home directory, the picker opens it", () => {
+    const dot = initRepo(at("list-dot"));
+    const home = at("list-home");
+    git(dot, "worktree", "add", "-q", home);
+    const r = registry([], home);
+    expect(r.admitListed("migration", { paths: [home] }).leftOut).toEqual([home]);
+    expect(r.open("repo", home).registered).toBe(true);
+    expect(r.requireOpened(home)).toMatchObject({ how: "linked-worktree", entry: { broad: true } });
+    // The entry itself is not home-level.
+    expect(r.list()[0]).toMatchObject({ path: dot, broad: false });
   });
 
   it("opens a submodule's worktree by its own folder", () => {
