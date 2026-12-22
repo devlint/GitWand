@@ -1416,8 +1416,9 @@ pub(crate) fn parse_multi_file_diff(stdout: &str) -> Vec<GitDiff> {
 /// reports its size in `truncated_from_bytes` — the same contract as
 /// `git_diff`'s `DIFF_TRUNCATE_BYTES` cut, so a huge file never crosses IPC.
 pub(crate) fn parse_multi_file_diff_capped(stdout: &str, cap: Option<usize>) -> Vec<GitDiff> {
+    // Lines keep their `\r`: `parse_diff_hunks` reads it. Header lines have none.
     let mut sections: Vec<Vec<&str>> = Vec::new();
-    for line in stdout.lines() {
+    for line in stdout.split_terminator('\n') {
         if line.starts_with("diff --git ") {
             sections.push(vec![line]);
         } else if let Some(section) = sections.last_mut() {
@@ -1474,7 +1475,9 @@ pub(crate) fn parse_multi_file_diff_capped(stdout: &str, cap: Option<usize>) -> 
         let size: usize = section.iter().map(|l| l.len() + 1).sum();
         let (hunks, truncated_from_bytes) = match cap {
             Some(cap) if size > cap => (Vec::new(), Some(size as u64)),
-            _ => (parse_diff_hunks(&section.join("\n")).0, None),
+            // Terminated like git's output: a last blank context line
+            // printed as `""` would be lost without the final `\n`.
+            _ => (parse_diff_hunks(&(section.join("\n") + "\n")).0, None),
         };
         diffs.push(GitDiff {
             path,

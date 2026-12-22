@@ -302,21 +302,31 @@ function devParseDiffHunks(core, text) {
   let oldLineNo = 0;
   let newLineNo = 0;
 
-  for (const line of text.split("\n")) {
+  // Like Rust's `split_terminator('\n')`: no empty line after the last "\n".
+  const lines = text.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  for (const raw of lines) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    // Omitted when false, as in Rust: a rebuilt patch needs the `\r` back.
+    const eol = line === raw ? {} : { cr: true };
     const kind = currentHunk ? classifyHunkLine(body, line) : null;
     if (kind) {
       const content = line.substring(1);
       if (kind === "add") {
-        currentHunk.lines.push({ type: "add", content, oldLineNo: null, newLineNo });
+        currentHunk.lines.push({ type: "add", content, oldLineNo: null, newLineNo, ...eol });
         newLineNo++;
       } else if (kind === "delete") {
-        currentHunk.lines.push({ type: "delete", content, oldLineNo, newLineNo: null });
+        currentHunk.lines.push({ type: "delete", content, oldLineNo, newLineNo: null, ...eol });
         oldLineNo++;
       } else {
-        currentHunk.lines.push({ type: "context", content, oldLineNo, newLineNo });
+        currentHunk.lines.push({ type: "context", content, oldLineNo, newLineNo, ...eol });
         oldLineNo++;
         newLineNo++;
       }
+    } else if (currentHunk && line.startsWith("\\")) {
+      // `\ No newline at end of file`: about the line before it.
+      const last = currentHunk.lines[currentHunk.lines.length - 1];
+      if (last) last.noNewline = true;
     } else if (line.startsWith("new file mode")) {
       status = "added";
     } else if (line.startsWith("@@")) {
@@ -429,8 +439,11 @@ function symmetricGitHeaderName(line) {
  * (path, status, oldPath) but no hunks, and reports `truncatedFromBytes`.
  */
 function devParseMultiFileDiff(core, stdout, cap = null) {
+  // Lines keep their `\r`: `devParseDiffHunks` reads it. Header lines have none.
   const sections = [];
-  for (const line of rustLines(stdout)) {
+  const lines = stdout.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  for (const line of lines) {
     if (line.startsWith("diff --git ")) sections.push([line]);
     else if (sections.length > 0) sections[sections.length - 1].push(line);
   }
@@ -468,7 +481,7 @@ function devParseMultiFileDiff(core, stdout, cap = null) {
     const truncated = cap !== null && size > cap;
     diffs.push({
       path,
-      hunks: truncated ? [] : devParseDiffHunks(core, section.join("\n")).hunks,
+      hunks: truncated ? [] : devParseDiffHunks(core, `${section.join("\n")}\n`).hunks,
       ...(status !== null ? { status } : {}),
       ...(oldPath !== null ? { oldPath } : {}),
       ...(truncated ? { truncatedFromBytes: size } : {}),
@@ -5288,7 +5301,7 @@ async function handleRequest(req, res) {
       if (!cwd || !patch) return jsonResponse(req, res, { error: "Missing cwd or patch" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync("git apply --cached --unidiff-zero -", {
+        execSync("git apply --cached --unidiff-zero --whitespace=nowarn -", {
           cwd: resolvedCwd,
           input: patch,
           encoding: "utf-8",
@@ -5305,7 +5318,7 @@ async function handleRequest(req, res) {
       if (!cwd || !patch) return jsonResponse(req, res, { error: "Missing cwd or patch" }, 400);
       try {
         const resolvedCwd = resolve(cwd);
-        execSync("git apply --cached --reverse --unidiff-zero -", {
+        execSync("git apply --cached --reverse --unidiff-zero --whitespace=nowarn -", {
           cwd: resolvedCwd,
           input: patch,
           encoding: "utf-8",
@@ -5458,7 +5471,7 @@ async function handleRequest(req, res) {
 
       try {
         // 4. Stage first patch
-        execSync("git apply --cached --unidiff-zero -", {
+        execSync("git apply --cached --unidiff-zero --whitespace=nowarn -", {
           cwd: resolvedCwd,
           input: firstPatch,
           encoding: "utf-8",

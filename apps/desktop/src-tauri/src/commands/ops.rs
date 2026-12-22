@@ -78,9 +78,15 @@ pub(crate) async fn git_unstage(cwd: String, paths: Vec<String>) -> Result<(), S
 pub(crate) async fn git_stage_patch(cwd: String, patch: String) -> Result<(), String> {
     let _repo = repo_lock::write(&cwd);
     let mut cmd = git_cmd();
-    cmd.args(["apply", "--cached", "--unidiff-zero", "-"])
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::piped());
+    cmd.args([
+        "apply",
+        "--cached",
+        "--unidiff-zero",
+        "--whitespace=nowarn",
+        "-",
+    ])
+    .current_dir(&cwd)
+    .stdin(std::process::Stdio::piped());
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to run git apply: {}", e))?;
@@ -104,9 +110,16 @@ pub(crate) async fn git_stage_patch(cwd: String, patch: String) -> Result<(), St
 pub(crate) async fn git_unstage_patch(cwd: String, patch: String) -> Result<(), String> {
     let _repo = repo_lock::write(&cwd);
     let mut cmd = git_cmd();
-    cmd.args(["apply", "--cached", "--reverse", "--unidiff-zero", "-"])
-        .current_dir(&cwd)
-        .stdin(std::process::Stdio::piped());
+    cmd.args([
+        "apply",
+        "--cached",
+        "--reverse",
+        "--unidiff-zero",
+        "--whitespace=nowarn",
+        "-",
+    ])
+    .current_dir(&cwd)
+    .stdin(std::process::Stdio::piped());
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to run git apply: {}", e))?;
@@ -312,9 +325,15 @@ pub(crate) async fn git_split_commit(
     // Step 3: stage the first patch (selected hunks)
     {
         let mut cmd = git_cmd();
-        cmd.args(["apply", "--cached", "--unidiff-zero", "-"])
-            .current_dir(&cwd)
-            .stdin(std::process::Stdio::piped());
+        cmd.args([
+            "apply",
+            "--cached",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ])
+        .current_dir(&cwd)
+        .stdin(std::process::Stdio::piped());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {

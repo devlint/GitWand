@@ -549,6 +549,10 @@ export interface DiffLine {
   content: string;
   oldLineNo?: number;
   newLineNo?: number;
+  /** The line ends with `\r\n` (`content` leaves the `\r` out). */
+  cr?: boolean;
+  /** Last line of a file with no final newline. */
+  noNewline?: boolean;
 }
 
 export interface DiffHunk {
