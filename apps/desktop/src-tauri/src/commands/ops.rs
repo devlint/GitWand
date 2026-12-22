@@ -6727,9 +6727,6 @@ mod interactive_rebase_tests {
             repo.git(&["config", "commit.gpgsign", "false"]);
             repo
         }
-        fn cwd(&self) -> String {
-            self.path.to_str().unwrap().to_string()
-        }
         fn git(&self, args: &[&str]) -> std::process::Output {
             Command::new(git_binary())
                 .args(args)

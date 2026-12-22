@@ -3248,7 +3248,6 @@ mod tests {
         );
     }
 
-    use super::*;
     use serde_json::json;
 
     // ─── Signed attachment URLs (#302) ───────────────────────────────────────

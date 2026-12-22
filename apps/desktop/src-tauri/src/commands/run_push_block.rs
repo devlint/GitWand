@@ -347,9 +347,12 @@ pub(crate) fn push_block_layer(
     Ok(entries)
 }
 
+/// The version each git binary gave, by its path.
+type GitVersions = HashMap<String, Option<(u32, u32)>>;
+
 /// The version of the configured git binary, asked once per binary.
 fn git_version() -> Option<(u32, u32)> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<(u32, u32)>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<GitVersions>> = OnceLock::new();
     let binary = crate::git::git_binary();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(v) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&binary) {
@@ -2087,16 +2090,6 @@ mod tests {
             let p = scrubbed(&s, &path, &s.task, "git push origin HEAD");
             refused_by_shim(&p);
             assert_eq!(refs(&s.bare), "");
-        }
-
-        /// The env layer's own error: the push went to the blocked transport.
-        fn blocked_by_env_layer(o: &Output) {
-            assert!(!o.status.success());
-            assert!(
-                String::from_utf8_lossy(&o.stderr).contains("gitwand-push-blocked"),
-                "{}",
-                String::from_utf8_lossy(&o.stderr)
-            );
         }
 
         #[test]
