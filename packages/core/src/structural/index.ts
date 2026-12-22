@@ -14,12 +14,15 @@
  * - `web-tree-sitter` is not installed (graceful degradation)
  * - The grammar WASM file is unavailable
  * - Any version has parse errors
+ * - A conflict has no base section (diff2), or two entities share a signature
+ * - The merged file would miss a line neither side removed
  * - Any entity has a real (both-changed-diff) conflict
  *
  * In all these cases the caller falls back to the standard hunk-based resolver.
  */
 
 import { parseConflictMarkers } from "../parser.js";
+import { findLostLine } from "../resolver/lost-lines.js";
 import { validateMergedContent } from "../resolver/validation.js";
 import type { MergeResult, ValidationResult, ConflictHunk, HunkResolution, MergeStats } from "../types.js";
 import { loadGrammarForFile } from "./parsers/grammars/ts.js";
@@ -59,9 +62,12 @@ interface VersionTriple {
  *
  * - `ours`   = text segments + ours lines from each conflict hunk
  * - `theirs` = text segments + theirs lines from each conflict hunk
- * - `base`   = text segments + base lines (diff3) or ours lines (diff2 fallback)
+ * - `base`   = text segments + base lines
+ *
+ * `null` when a conflict has no base section (diff2): with a guessed base, one
+ * side's changes look like the original text and the merge drops them.
  */
-function reconstructVersions(conflictedContent: string): VersionTriple {
+function reconstructVersions(conflictedContent: string): VersionTriple | null {
   const { segments } = parseConflictMarkers(conflictedContent);
 
   const oursLines: string[] = [];
@@ -77,10 +83,8 @@ function reconstructVersions(conflictedContent: string): VersionTriple {
       const { conflict } = seg;
       oursLines.push(...conflict.oursLines);
       theirsLines.push(...conflict.theirsLines);
-      // Use diff3 base if available; fall back to ours (conservative)
-      baseLines.push(
-        ...(conflict.baseLines.length > 0 ? conflict.baseLines : conflict.oursLines),
-      );
+      if (conflict.baseLines.length === 0 && !conflict.emptyBase) return null;
+      baseLines.push(...conflict.baseLines);
     }
   }
 
@@ -118,7 +122,9 @@ export async function tryStructuralMergeResolve(
   if (!parser) return null;
 
   // Reconstruct the three file versions
-  const { base, ours, theirs } = reconstructVersions(conflictedContent);
+  const versions = reconstructVersions(conflictedContent);
+  if (!versions) return null;
+  const { base, ours, theirs } = versions;
 
   // Parse all three versions
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -135,6 +141,10 @@ export async function tryStructuralMergeResolve(
   const oursEntities = extractEntities(oursTree, ours);
   const theirsEntities = extractEntities(theirsTree, theirs);
 
+  // Entities are matched by signature: two with the same one in a file (two
+  // imports of one module) cannot be told apart, and one would replace the other.
+  if ([baseEntities, oursEntities, theirsEntities].some(hasDuplicateSignature)) return null;
+
   // 3-way entity matching
   const matches = matchEntities(baseEntities, oursEntities, theirsEntities);
 
@@ -147,7 +157,16 @@ export async function tryStructuralMergeResolve(
   // Reconstruct the merged file
   const mergedContent = reconstructFile(merges, theirsEntities, oursEntities, theirs);
 
+  // Comments between entities come from theirs only, and an entity matcher can
+  // be wrong: never return a file missing what neither side removed.
+  const [b, o, t, m] = [base, ours, theirs, mergedContent].map((text) => text.split("\n"));
+  if (findLostLine(b, o, t, m) !== null) return null;
+
   return mergedContent;
+}
+
+function hasDuplicateSignature(entities: { signature: string }[]): boolean {
+  return new Set(entities.map((e) => e.signature)).size !== entities.length;
 }
 
 // ─── MergeResult wrapper ──────────────────────────────────────────────────────

@@ -97,6 +97,7 @@ export function parseConflictMarkers(content: string): {
   let oursLines: string[] = [];
   let baseLines: string[] = [];
   let theirsLines: string[] = [];
+  let sawBase = false;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -112,11 +113,13 @@ export function parseConflictMarkers(content: string): {
       oursLines = [];
       baseLines = [];
       theirsLines = [];
+      sawBase = false;
       continue;
     }
 
     if (inConflict && MARKER_BASE.test(line)) {
       section = "base";
+      sawBase = true;
       continue;
     }
 
@@ -134,6 +137,8 @@ export function parseConflictMarkers(content: string): {
           theirsLines: [...theirsLines],
           startLine: conflictStart,
           endLine: i + 1,
+          // An empty base (both sides only added) is not a missing one.
+          ...(sawBase && baseLines.length === 0 ? { emptyBase: true as const } : {}),
         },
       });
       inConflict = false;
