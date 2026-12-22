@@ -5893,7 +5893,9 @@ mod tree_conflict_tests {
             .current_dir(&repo.path)
             .output()
             .unwrap();
-        let err = reconstruct_conflict_impl(&repo.cwd(), "f.txt").unwrap_err();
+        let err = reconstruct_conflict_impl(&repo.cwd(), "f.txt")
+            .err()
+            .expect("a Latin-1 side must be refused");
         assert!(err.contains("UTF-8"), "{err}");
     }
 
