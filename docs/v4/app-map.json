@@ -1,5 +1,5 @@
 {
- "generatedFrom": "0e521690",
+ "generatedFrom": "b56acb56",
  "domains": {
   "repository": {
    "title": "Repository & status",
@@ -1835,7 +1835,7 @@
     {
      "path": "composables/useInteractiveRebase.ts",
      "kind": "composable",
-     "loc": 404,
+     "loc": 405,
      "test": true,
      "eager": [
       "App.vue",
@@ -1847,7 +1847,7 @@
     {
      "path": "composables/useReleaseNotes.ts",
      "kind": "composable",
-     "loc": 238,
+     "loc": 239,
      "test": false,
      "eager": [
       "components/ReleaseNotesModal.vue"
@@ -1891,7 +1891,7 @@
     {
      "path": "composables/useTagSuggestion.ts",
      "kind": "composable",
-     "loc": 134,
+     "loc": 135,
      "test": false,
      "eager": [
       "composables/useCommitActions.ts"
@@ -2162,11 +2162,11 @@
     "commands": 25,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 17,
-    "loc": 13763
+    "loc": 13766
    },
    "importsFrom": {
     "repository": 4,
-    "diff": 5,
+    "diff": 8,
     "forges": 3,
     "ai": 12,
     "settings": 7,
@@ -2644,6 +2644,19 @@
      "lazy": []
     },
     {
+     "path": "utils/revision.ts",
+     "kind": "other",
+     "loc": 9,
+     "test": false,
+     "eager": [
+      "composables/useInteractiveRebase.ts",
+      "composables/usePrDescription.ts",
+      "composables/useReleaseNotes.ts",
+      "composables/useTagSuggestion.ts"
+     ],
+     "lazy": []
+    },
+    {
      "path": "utils/unifiedDiff.ts",
      "kind": "other",
      "loc": 126,
@@ -2769,11 +2782,11 @@
    "totals": {
     "components": 9,
     "composables": 12,
-    "others": 17,
+    "others": 18,
     "commands": 12,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 4,
-    "loc": 9672
+    "loc": 9681
    },
    "importsFrom": {
     "repository": 3,
@@ -3993,7 +4006,7 @@
     {
      "path": "composables/usePrDescription.ts",
      "kind": "composable",
-     "loc": 457,
+     "loc": 459,
      "test": true,
      "eager": [
       "components/PrCreateView.vue",
@@ -5530,11 +5543,11 @@
     "commands": 160,
     "commandsWithoutRoute": 97,
     "filesWithoutTest": 19,
-    "loc": 29430
+    "loc": 29432
    },
    "importsFrom": {
     "repository": 2,
-    "diff": 4,
+    "diff": 5,
     "merge": 2,
     "ai": 9,
     "settings": 5,
@@ -5915,7 +5928,7 @@
     {
      "path": "composables/usePrSummary.ts",
      "kind": "composable",
-     "loc": 131,
+     "loc": 132,
      "test": true,
      "eager": [
       "composables/useCombinedSummary.ts",
@@ -6158,7 +6171,7 @@
     "commands": 24,
     "commandsWithoutRoute": 4,
     "filesWithoutTest": 6,
-    "loc": 6833
+    "loc": 6834
    },
    "importsFrom": {
     "diff": 1,
@@ -6261,7 +6274,7 @@
     {
      "path": "components/WorktreeManager.vue",
      "kind": "component",
-     "loc": 919,
+     "loc": 929,
      "test": false,
      "eager": [],
      "lazy": [
@@ -6314,7 +6327,7 @@
     {
      "path": "composables/useWorktreeCreation.ts",
      "kind": "composable",
-     "loc": 171,
+     "loc": 197,
      "test": true,
      "eager": [
       "App.vue",
@@ -6384,6 +6397,16 @@
       "workspace/useNewTask.ts"
      ],
      "lazy": []
+    },
+    {
+     "path": "utils/worktreeDirConsent.ts",
+     "kind": "other",
+     "loc": 82,
+     "test": false,
+     "eager": [],
+     "lazy": [
+      "composables/useWorktreeCreation.ts"
+     ]
     },
     {
      "path": "utils/worktreeParser.ts",
@@ -6615,16 +6638,17 @@
    "totals": {
     "components": 7,
     "composables": 6,
-    "others": 3,
+    "others": 4,
     "commands": 27,
     "commandsWithoutRoute": 2,
     "filesWithoutTest": 6,
-    "loc": 3623
+    "loc": 3741
    },
    "importsFrom": {
     "merge": 2,
     "settings": 2,
-    "shared": 15
+    "shell": 2,
+    "shared": 16
    }
   },
   "terminal": {
@@ -7106,7 +7130,7 @@
     {
      "path": "App.vue",
      "kind": "component",
-     "loc": 6528,
+     "loc": 6530,
      "test": false,
      "eager": [
       "main.ts"
@@ -7350,7 +7374,7 @@
     {
      "path": "workspace/WorkspaceBody.vue",
      "kind": "component",
-     "loc": 647,
+     "loc": 649,
      "test": false,
      "eager": [],
      "lazy": [
@@ -7670,6 +7694,8 @@
      "loc": 52,
      "test": false,
      "eager": [
+      "composables/useWorktreeCreation.ts",
+      "utils/worktreeDirConsent.ts",
       "workspace/WorkspaceBody.vue"
      ],
      "lazy": []
@@ -7748,7 +7774,7 @@
     "commands": 1,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 23,
-    "loc": 16795
+    "loc": 16799
    },
    "importsFrom": {
     "repository": 4,
@@ -8054,6 +8080,7 @@
       "utils/hunkExplanation.ts",
       "utils/workspaceStrings.ts",
       "utils/worktreeBaseLine.ts",
+      "utils/worktreeDirConsent.ts",
       "workspace/NewTaskDialog.vue",
       "workspace/TaskLauncher.vue",
       "workspace/TaskRow.vue",
@@ -8168,7 +8195,7 @@
     {
      "path": "locales/en.ts",
      "kind": "other",
-     "loc": 3385,
+     "loc": 3388,
      "test": false,
      "eager": [
       "components/HooksPanel.vue",
@@ -8185,7 +8212,7 @@
     {
      "path": "locales/es.ts",
      "kind": "other",
-     "loc": 3319,
+     "loc": 3322,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8195,7 +8222,7 @@
     {
      "path": "locales/fr.ts",
      "kind": "other",
-     "loc": 3329,
+     "loc": 3332,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8230,7 +8257,7 @@
     {
      "path": "locales/pt-BR.ts",
      "kind": "other",
-     "loc": 3319,
+     "loc": 3322,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8240,7 +8267,7 @@
     {
      "path": "locales/zh-CN.ts",
      "kind": "other",
-     "loc": 3328,
+     "loc": 3331,
      "test": false,
      "eager": [],
      "lazy": [
@@ -8267,7 +8294,7 @@
     {
      "path": "utils/backend.ts",
      "kind": "other",
-     "loc": 5343,
+     "loc": 5361,
      "test": true,
      "eager": [
       "App.vue",
@@ -8678,7 +8705,7 @@
     "commands": 1,
     "commandsWithoutRoute": 0,
     "filesWithoutTest": 8,
-    "loc": 27324
+    "loc": 27357
    },
    "importsFrom": {
     "forges": 2,
