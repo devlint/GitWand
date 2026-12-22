@@ -1,0 +1,122 @@
+/**
+ * The workspace's open PRs: its own 60 s clock over the two reads (the poll of
+ * each repository's latest PRs, and the targeted read of yours), merged,
+ * diffed and handed on. It reads at launch and whatever the notification
+ * settings are; the classic interface's poller is separate.
+ */
+import { readonly, ref, shallowRef, type Ref, type ShallowRef } from "vue";
+import type { WorkspaceRepo } from "../utils/backend";
+import type { MyPrsRepo } from "../utils/backend-my-prs";
+import { createPrDiff, type WorkspacePr, type WorkspacePrEvent } from "./prDiff";
+import type { WorkspacePolledRepo } from "./prFeedSink";
+import { mergePrReads, type PolledRepoPrs, type PrRepoRead } from "./prReads";
+
+export const WORKSPACE_PR_POLL_MS = 60_000; // mirrors useLaunchpadPoller's POLL_INTERVAL
+
+export type PrReadState = "reading" | "ready";
+
+export interface WorkspacePrsDeps {
+  repos(): WorkspaceRepo[];
+  /** Repositories with at least one task besides the main one. */
+  taskRepos(): ReadonlySet<string>;
+  online(): boolean;
+  poll(repos: WorkspaceRepo[]): Promise<PolledRepoPrs[]>;
+  myPrs(repos: string[], taskRepos: string[]): Promise<MyPrsRepo[]>;
+  currentUser(): Promise<string>;
+  /** Every read: the diff's events (unfiltered), the merged PRs, the per-repo read. */
+  onRead(events: WorkspacePrEvent[], prs: readonly WorkspacePr[], polled: readonly WorkspacePolledRepo[]): void;
+  now(): number;
+}
+
+export interface WorkspacePrs {
+  prs: Readonly<ShallowRef<readonly WorkspacePr[]>>;
+  repos: Readonly<ShallowRef<readonly PrRepoRead[]>>;
+  me: Readonly<Ref<string>>;
+  state: Readonly<Ref<PrReadState>>;
+  lastReadAt: Readonly<Ref<number | null>>;
+  /** Reads now; joins a read in flight; resolves at once offline or with no repository. */
+  refresh(): Promise<void>;
+  /** Reads once at once, then every WORKSPACE_PR_POLL_MS. */
+  start(): void;
+  stop(): void;
+}
+
+/** Pure. P17: whether showing the home forces a read. */
+export function needsHomeRefresh(lastReadAt: number | null, now: number): boolean {
+  return lastReadAt === null || now - lastReadAt >= WORKSPACE_PR_POLL_MS;
+}
+
+/** A targeted read that failed as a whole, as one failed entry per repository. */
+function failedRead(repos: string[], e: unknown): MyPrsRepo[] {
+  const error = e instanceof Error ? e.message : String(e);
+  return repos.map((repoPath) => ({ repoPath, authored: [], reviewRequested: [], assigned: [], detailed: false, error }));
+}
+
+export function createWorkspacePrs(deps: WorkspacePrsDeps): WorkspacePrs {
+  const prs = shallowRef<readonly WorkspacePr[]>([]);
+  const repos = shallowRef<readonly PrRepoRead[]>([]);
+  const me = ref("");
+  const state = ref<PrReadState>("reading");
+  const lastReadAt = ref<number | null>(null);
+  const diff = createPrDiff();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let inFlight: Promise<void> | null = null;
+  // Bumped by stop(): a read started before it writes nothing.
+  let generation = 0;
+
+  async function read(open: WorkspaceRepo[], started: number): Promise<void> {
+    const login = me.value || (await deps.currentUser().catch(() => ""));
+    if (started !== generation) return;
+    const poll = await deps.poll(open);
+    if (started !== generation) return;
+    // Taken once, after the poll (at launch the worktrees are listed by then):
+    // what myPrs is asked and what the merge says it covered must agree.
+    const taskRepos = new Set(deps.taskRepos());
+    const github = poll.filter((r) => r.forge === "github").map((r) => r.repoPath);
+    const mine = github.length
+      ? await deps
+          .myPrs(github, github.filter((p) => taskRepos.has(p)))
+          .catch((e: unknown) => failedRead(github, e))
+      : null;
+    if (started !== generation) return;
+    const merged = mergePrReads(poll, mine, login, taskRepos);
+    const events = diff(merged.prs, login);
+    me.value = login;
+    prs.value = merged.prs;
+    repos.value = merged.repos;
+    state.value = "ready";
+    lastReadAt.value = deps.now();
+    deps.onRead(events, merged.prs, merged.polled);
+  }
+
+  function refresh(): Promise<void> {
+    // Offline first: a read in flight may be waiting on the network.
+    if (!deps.online()) return Promise.resolve();
+    if (inFlight) return inFlight;
+    const open = deps.repos();
+    if (open.length === 0) return Promise.resolve();
+    const run: Promise<void> = read(open, generation)
+      // A background read: a failure keeps the last one, the next tick retries.
+      .catch(() => {})
+      .finally(() => {
+        if (inFlight === run) inFlight = null;
+      });
+    inFlight = run;
+    return run;
+  }
+
+  function start(): void {
+    if (timer !== null) return;
+    void refresh();
+    timer = setInterval(() => void refresh(), WORKSPACE_PR_POLL_MS);
+  }
+
+  function stop(): void {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+    generation += 1;
+    inFlight = null;
+  }
+
+  return { prs, repos, me: readonly(me), state: readonly(state), lastReadAt: readonly(lastReadAt), refresh, start, stop };
+}

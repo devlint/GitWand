@@ -82,8 +82,12 @@ vi.mock("@tauri-apps/api/event", () => ({
 /** The forge layer of the PR-activity poll: records which repositories it is asked about. */
 vi.mock("../../composables/useLaunchpadPrs", async () => {
   const { ref } = await import("vue");
-  return { useLaunchpadPrs: () => ({ allPrs: ref([]), refresh: h.prRefresh }) };
+  return { useLaunchpadPrs: () => ({ repos: ref([]), refresh: h.prRefresh }) };
 });
+vi.mock("../../utils/backend-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backend-pr")>()),
+  ghCurrentUser: vi.fn(async () => "me"),
+}));
 vi.mock("../../composables/useSettings", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../composables/useSettings")>();
   return {
@@ -864,6 +868,20 @@ describe("WorkspaceShell — PR activity notifications", () => {
     app = null;
     await vi.advanceTimersByTimeAsync(120_000);
     expect(h.prRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads them at launch, with notifications off too", async () => {
+    const { useSettings } = await import("../../composables/useSettings");
+    const { settings } = useSettings();
+    const level = settings.value.notificationLevel;
+    settings.value.notificationLevel = "none";
+    try {
+      h.prRefresh.mockClear();
+      await mountShell();
+      await vi.waitFor(() => expect(h.prRefresh).toHaveBeenCalledTimes(1));
+    } finally {
+      settings.value.notificationLevel = level;
+    }
   });
 
   it("Settings gets the app log, where the notifications are written", async () => {

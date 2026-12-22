@@ -1,6 +1,6 @@
 /**
- * PR and CI events into the activity feed. The poller (usePrActivityNotifications)
- * hands over the events its gates allow; each is routed to a task (the one on
+ * PR and CI events into the activity feed. The PR store (useWorkspacePrs)
+ * hands over the events the notification gate allows; each is routed to a task (the one on
  * the PR's branch, else the repository's main task), recorded, then echoed as
  * the OS notification the classic interface sends.
  *

@@ -28,11 +28,13 @@ import { useI18n } from "../composables/useI18n";
 import { MAX_TABS, useRepoTabs } from "../composables/useRepoTabs";
 import { useRepoWatcher } from "../composables/useRepoWatcher";
 import { useUpdateCheck } from "../composables/useUpdateCheck";
-import { usePrActivityNotifications } from "../composables/usePrActivityNotifications";
+import { useLaunchpadPrs } from "../composables/useLaunchpadPrs";
+import { notifyBody, notifyEventAllowed } from "../composables/usePrActivityNotifications";
 import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
 import { osNotify } from "../composables/useOsNotification";
 import { createPrFeedSink } from "./prFeedSink";
+import { createWorkspacePrs } from "./useWorkspacePrs";
 import { loadSettings, refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -60,7 +62,8 @@ import {
   terminalClose,
 } from "../utils/backend";
 import { worktreeAgentLock } from "../utils/backend-tasks";
-import { ghBranchPr } from "../utils/backend-pr";
+import { ghMyPrs } from "../utils/backend-my-prs";
+import { ghBranchPr, ghCurrentUser } from "../utils/backend-pr";
 import { IS_MAC, platformName } from "../utils/platform";
 import { openInExternalEditor } from "../utils/openInExternalEditor";
 import { MODAL_SCOPE_KEY } from "../utils/modalScope";
@@ -2069,13 +2072,14 @@ onMounted(() => {
 });
 onBeforeUnmount(() => clearTimeout(updateTimer));
 
-// ─── PR activity notifications: as the classic interface ─────────────
-// The open repositories' PRs, polled in the background; each event goes to the
-// app log (Settings › Logs) and, with the window hidden, to an OS notification.
+// ─── Open PRs and their activity notifications ───────────────────────
+// The open repositories' PRs, read at launch then in the background; each event
+// the notification settings allow goes to the app log (Settings › Logs) and the
+// feed, and with the window hidden to an OS notification.
 // Offline as useNetworkStatus says. Classic also ORs useConnectivity's probe,
 // but only its repository poller runs that probe: here it would stay "online".
 const { isOffline } = useNetworkStatus();
-// The activity feed: what happened in the workspace, kept 7 days. Before the poller, whose sink records into it.
+// The activity feed: what happened in the workspace, kept 7 days. Before the PR store, whose sink records into it.
 const feed = useActivityFeed();
 const prSink = createPrFeedSink({
   groups: () => groups.value,
@@ -2084,14 +2088,29 @@ const prSink = createPrFeedSink({
     if (settings.value.notifications && document.hidden) void osNotify(title, body);
   },
 });
-usePrActivityNotifications({
+const { entries: logEntries, log } = useLogs();
+const launchpadPrs = useLaunchpadPrs();
+const workspacePrs = createWorkspacePrs({
   repos: () => repoTabs.tabs.value.map((r) => ({ path: r.path, name: r.name })),
-  isOffline: () => isOffline.value,
-  isEnabled: () => settings.value.notificationLevel !== "none" && !isOffline.value,
-  onEvents: (events, prs, polled) =>
-    prSink(events, prs, polled.map((r) => ({ ...r, coverage: "poll" }))),
+  taskRepos: () => new Set(groups.value.filter((g) => g.tasks.some((t) => !t.isMain)).map((g) => g.repoPath)),
+  online: () => !isOffline.value,
+  // The unfiltered list: a snoozed PR is still a task's PR.
+  poll: async (repos) => {
+    await launchpadPrs.refresh(repos);
+    return launchpadPrs.repos.value;
+  },
+  myPrs: ghMyPrs,
+  currentUser: ghCurrentUser,
+  onRead: (events, prs, polled) => {
+    const allowed = events.filter((ev) => notifyEventAllowed(ev, settings.value));
+    for (const ev of allowed) log("info", `${ev.repoName}: ${notifyBody(ev)}`, "notifications");
+    // The sink also needs the call with no event: it remembers the PRs.
+    prSink(allowed, prs, polled);
+  },
+  now: Date.now,
 });
-const { entries: logEntries } = useLogs();
+onMounted(() => workspacePrs.start());
+onBeforeUnmount(() => workspacePrs.stop());
 
 // ─── Bots: started by a failing CI on a task's PR, beside the runs they start (D13) ──
 // A Bot's run waiting on a permission card waits for a person: nothing answers it (B5).
