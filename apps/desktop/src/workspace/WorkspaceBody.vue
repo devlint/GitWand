@@ -35,7 +35,9 @@ import { useLogs } from "../composables/useLogs";
 import { useNetworkStatus } from "../composables/useNetworkStatus";
 import { osNotify } from "../composables/useOsNotification";
 import { createPrFeedSink } from "./prFeedSink";
-import { createWorkspacePrs } from "./useWorkspacePrs";
+import { createWorkspacePrs, needsHomeRefresh } from "./useWorkspacePrs";
+import { homeModel as composeHome, type TaskItem } from "./homeItems";
+import { createHomeOpen } from "./homeOpen";
 import { loadSettings, refreshSettings, useSettings } from "../composables/useSettings";
 import {
   dispatchTerminalShortcut,
@@ -95,7 +97,7 @@ import ClaudeHooksBanner from "./ClaudeHooksBanner.vue";
 import PermissionCard from "./PermissionCard.vue";
 import RequestsPanel from "./RequestsPanel.vue";
 import ActivityPanel from "./ActivityPanel.vue";
-import { confirmClear, createGoToEntry, feedLabel, openUnreadCount } from "./feedNavigation";
+import { confirmClear, createGoToEntry, feedLabel, openUnreadCount, type GoToEntryDeps } from "./feedNavigation";
 import { startPermissionRequests, type PendingRequest } from "./usePermissionRequests";
 import { usePermissionUi } from "./usePermissionUi";
 import { useClaudeHooksConsent } from "./useClaudeHooksConsent";
@@ -209,6 +211,7 @@ const GitTreePane = defineAsyncComponent(() => import("./GitTreePane.vue"));
 const PrPane = defineAsyncComponent(() => import("./PrPane.vue"));
 const RestorePane = defineAsyncComponent(() => import("./RestorePane.vue"));
 const HelpPane = defineAsyncComponent(() => import("./HelpPane.vue"));
+const HomeView = defineAsyncComponent(() => import("./HomeView.vue"));
 const WorktreeRemoveDialog = defineAsyncComponent(() => import("../components/WorktreeRemoveDialog.vue"));
 const CreateIssueModal = defineAsyncComponent(() => import("../components/CreateIssueModal.vue"));
 const SearchPalette = defineAsyncComponent(() => import("../components/header/SearchPalette.vue"));
@@ -704,6 +707,13 @@ function fromHiddenTab(r: PendingRequest): boolean {
 function tabLabelOf(r: PendingRequest): string | undefined {
   return r.scope === null || r.tabId === null ? undefined : uniqueTabTitle(tabsOf(r.scope), r.tabId, (title, n) => tw("tabTitleNth", title, n)) || undefined;
 }
+/** Brings a tab of a task up and clears its unread mark; false when it is gone. */
+function activateTab(scope: string, tabId: number): boolean {
+  if (!tabsOf(scope).some((x) => x.id === tabId)) return false;
+  sessions.setActive(scope, tabId);
+  sessions.markRead(scope, tabId);
+  return true;
+}
 const perm = usePermissionUi({
   store: permissions,
   groups: () => groups.value,
@@ -715,9 +725,7 @@ const perm = usePermissionUi({
   agentName: agentNameOf,
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   activate(scope, tabId) {
-    if (!tabsOf(scope).some((x) => x.id === tabId)) return;
-    sessions.setActive(scope, tabId);
-    sessions.markRead(scope, tabId);
+    if (!activateTab(scope, tabId)) return;
     // Go to tab: the terminal, not the files.
     setMode(scope, "session");
   },
@@ -2233,7 +2241,7 @@ const activityUnread = computed(() => openUnreadCount(feed.entries.value, groups
 function feedLabelOf(e: FeedEntry): { task: string; gone: boolean } {
   return feedLabel(e, groups.value, twJoin);
 }
-const goToEntry = createGoToEntry({
+const goToEntryDeps: GoToEntryDeps = {
   markRead: (id) => feed.markRead(id),
   select: (path, repoPath) => tasks.select(path, { repoPath }),
   setMode,
@@ -2241,9 +2249,69 @@ const goToEntry = createGoToEntry({
   setActive: (scope, tabId) => sessions.setActive(scope, tabId),
   markTabRead: (scope, tabId) => sessions.markRead(scope, tabId),
   close: () => (showActivity.value = false),
-});
+};
+const goToEntry = createGoToEntry(goToEntryDeps);
 function clearActivity(): void {
   void confirmClear({ count: feed.entries.value.length, confirm, clear: () => feed.clear() });
+}
+
+// ─── The home: what waits for you across the open repositories ───────
+const home = computed(() =>
+  composeHome({
+    groups: groups.value,
+    summaries: summaries.value,
+    requests: panelRequests.value,
+    prs: workspacePrs.prs.value,
+    prRead: isOffline.value ? "offline" : workspacePrs.state.value,
+    prRepos: workspacePrs.repos.value,
+    me: workspacePrs.me.value,
+    feed: feed.entries.value,
+    stats: taskStats.stats.value,
+  }),
+);
+/** Durations and "today" on the home; ticks only while it is shown. */
+const homeNow = useWaitingClock(() => tasks.home.value);
+const homeResume = computed(() => {
+  const r = tasks.resumeTask.value;
+  if (!r) return null;
+  return { title: taskTitle(r.task), repoName: groups.value.find((g) => g.repoPath === r.repoPath)?.name ?? "" };
+});
+function resumeLastTask(): void {
+  const r = tasks.resumeTask.value;
+  if (r) tasks.select(r.task.path, { repoPath: r.repoPath });
+}
+/** The agent of an item's tab, and whether it is a background run (it words its end of turn). */
+function homeAgentOf(item: Extract<TaskItem, { kind: "agent" }>): { name: string; run: boolean } {
+  const tab = tabsOf(item.taskPath).find((x) => x.id === item.tabId);
+  return { name: agentNameOfTab(tab), run: tab?.type === "run" };
+}
+const openHomeItem = createHomeOpen({
+  select: (path, repoPath) => tasks.select(path, { repoPath }),
+  setMode,
+  activateTab,
+  goToRequest: perm.goTo,
+  makeTask: (repoPath, pr) => newTask.open(repoPath, { pr }),
+});
+/** As the Activity panel's rows; there is no panel to close. */
+const goToHomeEntry = createGoToEntry({ ...goToEntryDeps, close: () => {} });
+/**
+ * The focus goes to the home's heading: whenever the home is shown (nothing in
+ * a hidden view keeps it), and on request while it is. Honoured once no dialog
+ * is open: a closing dialog gives the focus back to where it was opened from.
+ */
+const homeFocusAsk = ref(tasks.home.value);
+const focusHome = computed(() => homeFocusAsk.value && !shellDialogOpen());
+watch(tasks.home, (shown) => {
+  homeFocusAsk.value = shown;
+  // At launch the store's own start reads.
+  if (shown && needsHomeRefresh(workspacePrs.lastReadAt.value, Date.now())) void workspacePrs.refresh();
+});
+/** On the home, a task or repository that leaves the sidebar can take the focus with it: the heading gets it. */
+async function thenFocusHome(leaving: Promise<unknown>): Promise<void> {
+  await leaving;
+  await nextTick();
+  const active = document.activeElement;
+  if (tasks.home.value && (!active || active === document.body)) homeFocusAsk.value = true;
 }
 
 // Agent events in the feed (blocked, your turn, ended), and their OS
@@ -2354,12 +2422,12 @@ async function backToClassic() {
       @activity="toggleActivity"
       @select="(path, repoPath) => tasks.select(path, { repoPath })"
       @new-task="newTask.open"
-      @close-repo="closeRepo"
+      @close-repo="(path) => void thenFocusHome(closeRepo(path))"
       @open-repo="openRepo"
       @settings="showSettings = true"
       @classic="backToClassic"
       @rename="(task, name) => tasks.rename(task, name)"
-      @archive="archiver.archive"
+      @archive="(task) => void thenFocusHome(archiver.archive(task))"
       @dismiss-pr="(task, n) => tasks.dismissPr(task, n)"
       @run-action="runActionFromRow"
       @restore="archiver.restore"
@@ -2420,11 +2488,36 @@ async function backToClassic() {
         <button type="button" class="btn ws-btn--primary" @click="openRepo">{{ tw("openRepo") }}</button>
       </WorkspaceEmpty>
       <template v-else>
-        <div v-if="!selected && (!tasks.home.value || loadingRepos.length > 0)" class="ws-centre__empty ws-centre__loading" role="status">
+        <div v-if="!selected && !tasks.home.value" class="ws-centre__empty ws-centre__loading" role="status">
           {{ tw("loadingTasks") }}
         </div>
-        <!-- The home's place: no task is selected, everything below stays mounted, hidden. -->
-        <div v-else-if="tasks.home.value" class="ws-centre__main ws-home-slot" />
+        <!-- No task is selected, everything below stays mounted, hidden. Shown while a repository
+             is being listed too: the home says so itself. -->
+        <div v-else-if="tasks.home.value" class="ws-centre__main ws-home-slot">
+          <HomeView
+            :model="home"
+            :resume="homeResume"
+            :listing="loadingRepos.length > 0"
+            :now="homeNow"
+            :agent-name-of="agentNameOf"
+            :tab-label-of="tabLabelOf"
+            :agent-of="homeAgentOf"
+            :agent-type-name="agentDisplayName"
+            :feed-label-of="feedLabelOf"
+            :busy="permAnswers.busy.value"
+            :stale="permAnswers.stale.value"
+            :focus-heading="focusHome"
+            @resume="resumeLastTask"
+            @open="openHomeItem"
+            @answer="(r, decision, reason) => void perm.send(r, decision, reason)"
+            @entry="goToHomeEntry"
+            @mark-all-read="feed.markAllRead()"
+            @activity="showActivity || toggleActivity()"
+            @running="(path, repoPath) => tasks.select(path, { repoPath })"
+            @quiet="(path, repoPath) => tasks.select(path, { repoPath })"
+            @focused="homeFocusAsk = false"
+          />
+        </div>
         <template v-if="selected">
           <header class="ws-centre__head">
             <span v-if="headerAgentType" class="ws-centre__agent" aria-hidden="true"><AgentIcon :agent="headerAgentType" :size="16" /></span>
@@ -2819,7 +2912,7 @@ async function backToClassic() {
       :repo-path="removal.repoPath"
       :path="removal.path"
       @close="archiver.removalClosed"
-      @done="archiver.removalDone"
+      @done="thenFocusHome(archiver.removalDone())"
       @open-log="openRemovalLog"
     />
     <WorktreeHookTrustModal
@@ -3086,6 +3179,9 @@ async function backToClassic() {
 .ws-centre__main {
   flex: 1;
   min-height: 0;
+}
+.ws-home-slot {
+  display: flex;
 }
 .ws-surfaces {
   display: flex;

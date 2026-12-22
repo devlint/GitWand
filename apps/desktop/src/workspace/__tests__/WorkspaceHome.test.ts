@@ -24,6 +24,11 @@ vi.mock("../../utils/backend", async (importOriginal) =>
     })),
     gitRepoState: vi.fn(async () => ({ state: "clean", hasConflict: false, operationHead: null, targetBranch: null, step: 0, total: 0 })),
     gitFetch: vi.fn(async () => ({ success: true, message: "" })),
+    gitRemoteInfo: vi.fn(),
+    worktreeResolveBase: vi.fn(async () => ({
+      base: { base_ref: "origin/main", commit: "abc123", fetched_at: null, fallback_reason: null, fallback_detail: null },
+      dir: "/r1.worktrees",
+    })),
     gitExec: vi.fn(async (_cwd: string, args: string[]) => ({ stdout: args[0] === "remote" ? "origin\n" : "", stderr: "", exitCode: 0 })),
     worktreeHooksTrust: vi.fn(),
     worktreeGuard: vi.fn(),
@@ -60,9 +65,16 @@ vi.mock("../IntegrationMode.vue", async () => {
 vi.mock("../workspaceMenu", async (importOriginal) =>
   (await import("./workspaceShellMocks")).workspaceMenuMock(await importOriginal<typeof import("../workspaceMenu")>()),
 );
-vi.mock("../../utils/backend-agent", async (importOriginal) =>
-  (await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
-);
+vi.mock("../../utils/backend-agent", async (importOriginal) => ({
+  ...(await import("./workspaceShellMocks")).backendAgentMock(await importOriginal<typeof import("../../utils/backend-agent")>()),
+  agentPermissionAnswer: vi.fn(async () => "answered"),
+}));
+vi.mock("../../utils/backend-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backend-pr")>()),
+  ghCurrentUser: vi.fn(),
+  ghListPrs: vi.fn(),
+}));
+vi.mock("../../utils/backend-my-prs", () => ({ ghMyPrs: vi.fn() }));
 
 import { fakeFiles, menu, perm } from "./workspaceShellMocks";
 import { X, choose, container, entry, key, mountShell, row, settle, task, useShellHarness, world } from "./workspaceShellHarness";
@@ -76,6 +88,7 @@ import { handleHookEvent } from "../../composables/useAgentStatus";
 import {
   getGitStatus,
   gitFetch,
+  gitRemoteInfo,
   gitRepoState,
   gitWorktreeList,
   pickFolder,
@@ -88,6 +101,9 @@ import {
   worktreeRemove,
   worktreeRemovePrepare,
 } from "../../utils/backend";
+import { ghMyPrs } from "../../utils/backend-my-prs";
+import { ghCurrentUser, ghListPrs } from "../../utils/backend-pr";
+import { agentPermissionAnswer } from "../../utils/backend-agent";
 import { gitAheadBehind } from "../../utils/backend-integration";
 import { _resetRepoFetch } from "../useRepoFetchPoller";
 import { t } from "../../composables/useI18n";
@@ -110,6 +126,8 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  // No forge answers, unless a test says otherwise.
+  for (const f of [gitRemoteInfo, ghCurrentUser, ghListPrs, ghMyPrs]) vi.mocked(f as (...a: never[]) => Promise<unknown>).mockReset().mockRejectedValue(new Error("no forge in tests"));
   __resetActivityFeedForTests();
   _resetRepoFetch();
   __resetPaneViewsForTests();
@@ -126,6 +144,12 @@ const visible = (el: HTMLElement) => {
   for (let e: HTMLElement | null = el; e; e = e.parentElement) if (e.style.display === "none") return false;
   return el.isConnected;
 };
+/** The home's view, once its chunk is in. */
+const view = () => vi.waitFor(() => {
+  const el = $(".ws-home");
+  expect(el).not.toBeNull();
+  return el!;
+}, { timeout: 5000 });
 const onHome = () => {
   expect(useTasks().home.value).toBe(true);
   expect(useTasks().selected.value).toBeNull();
@@ -169,15 +193,16 @@ describe("launch", () => {
     expect(localStorage.getItem(SELECTED_TASK_KEY)).toBe("t1");
   });
 
-  it("the worktrees are being listed: the line, not the home", async () => {
+  it("the worktrees are being listed: said inside the home", async () => {
     let list!: (v: ReturnType<typeof entry>[]) => void;
     vi.mocked(gitWorktreeList).mockImplementation(() => new Promise((r) => (list = r)));
     await mountShell({ home: true });
-    expect($(".ws-centre__loading")).not.toBeNull();
-    expect($(".ws-home-slot")).toBeNull();
+    onHome();
+    expect($(".ws-centre__loading")).toBeNull();
+    expect((await view()).querySelector(".ws-home__listing")!.textContent).toBe(tw("loadingTasks"));
     list(world.listings["/r1"]);
     await settle();
-    expect($(".ws-centre__loading")).toBeNull();
+    expect($(".ws-home__listing")!.textContent).toBe("");
     onHome();
   });
 
@@ -479,5 +504,201 @@ describe("what leaves the home", () => {
     expect(row(X)).toBeNull();
     onHome();
     expect(localStorage.getItem(SELECTED_TASK_KEY)).toBe("t1");
+  });
+});
+
+describe("the home's view", () => {
+  /** `/r1` on GitHub: `me` is known, the poll lists nothing, `requested` waits for your review. */
+  function github(requested: unknown[] = []) {
+    vi.mocked(gitRemoteInfo).mockResolvedValue({ provider: "github", url: "https://github.com/o/r1" } as never);
+    vi.mocked(ghCurrentUser).mockResolvedValue("me");
+    vi.mocked(ghListPrs).mockResolvedValue([]);
+    vi.mocked(ghMyPrs).mockImplementation(async (repos) =>
+      repos.map((repoPath) => ({ repoPath, authored: [], reviewRequested: requested as never, assigned: [], detailed: true, error: null })),
+    );
+  }
+  const light812 = {
+    number: 812, title: "Colleague's fix", state: "OPEN", author: "bob", branch: "", base: "", draft: false, createdAt: "2026-12-20T10:00:00Z",
+    updatedAt: "2026-12-21T10:00:00Z", url: "https://github.com/o/r1/pull/812", additions: 0, deletions: 0, labels: [], assignees: [],
+    reviewRequested: ["me"], reviewDecision: "", mergeStateStatus: "", checksRollup: "", commentCount: 0,
+  };
+  async function ask(sessionId: number, requestId = "d".repeat(32)) {
+    await vi.waitFor(() => expect(perm.emit).not.toBeNull());
+    perm.emit!({
+      kind: "added",
+      request: { requestId, sessionId, toolName: "Bash", summary: { text: "ls", detail: null, lineCount: null, truncated: false }, receivedAt: 1 },
+    });
+    await settle();
+    return requestId;
+  }
+  const heading = () => $(".ws-home__title");
+
+  it("Resume selects the remembered task", async () => {
+    localStorage.setItem(SELECTED_TASK_KEY, "t1");
+    await mountShell({ home: true });
+    (await view()).querySelector<HTMLElement>(".ws-home__resume")!.click();
+    await settle();
+    expect(useTasks().selected.value?.path).toBe(X);
+    expect($(".ws-centre__branch")!.textContent).toBe("Fix");
+    expect($(".ws-home")).toBeNull();
+  });
+
+  it("the heading takes the focus at launch and on each return, out of the view that is hidden", async () => {
+    await mountShell({ home: true });
+    await view();
+    await settle();
+    expect(document.activeElement).toBe(heading());
+    await select(X);
+    await openTab(X);
+    $(`.ws-surface[data-scope="${X}"] .gw-vt-input`)!.focus();
+    await goHome();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("a dialog open while the home shows keeps the focus; its end gives it to the heading", async () => {
+    await mountShell();
+    await select(X);
+    $(`.ws-body__rail [aria-label="${tw("rail.palette")}"]`)!.click();
+    await vi.waitFor(() => expect(document.querySelector('[aria-modal="true"]')).not.toBeNull(), { timeout: 5000 });
+    await settle();
+    const modal = document.querySelector('[aria-modal="true"]')!;
+    expect(modal.contains(document.activeElement)).toBe(true);
+    await goHome();
+    await view();
+    await settle();
+    expect(modal.contains(document.activeElement)).toBe(true);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect(document.querySelector('[aria-modal="true"]')).toBeNull();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("closing a repository on the home gives the focus to the heading", async () => {
+    world.listings["/r3"] = [entry("/r3", "main", true)];
+    useRepoTabs().openTab("/r3");
+    await mountShell({ home: true });
+    await view();
+    await settle();
+    const close = [...container.querySelectorAll<HTMLElement>(".ws-sidebar button")].find((b) => b.getAttribute("aria-label") === tw("closeRepoNamed", "r3"))!;
+    close.focus();
+    close.click();
+    await vi.waitFor(() => expect(row("/r3")).toBeNull());
+    await settle();
+    onHome();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("opening another repository, never listed, keeps the home as it is", async () => {
+    vi.mocked(gitWorktreeList).mockImplementation((cwd) => (cwd === "/r3" ? new Promise(() => {}) : Promise.resolve(world.listings[cwd] ?? [])));
+    await mountShell({ home: true });
+    const el = await view();
+    vi.mocked(pickFolder).mockResolvedValueOnce("/r3");
+    await openRepoFromSidebar();
+    expect($(".ws-home")).toBe(el);
+    expect(el.querySelector(".ws-home__listing")!.textContent).toBe(tw("loadingTasks"));
+    expect(el.querySelector('[data-section="quiet"]')).not.toBeNull();
+  });
+
+  it("answering a card on the home removes it from the Requests panel", async () => {
+    await mountShell();
+    await select(X);
+    const tab = await openTab(X, "claude");
+    await goHome();
+    await view();
+    const id = await ask(tab.sessionId);
+    const card = () => $('.ws-home__item[data-kind="permission"]');
+    expect(card()).not.toBeNull();
+    expect($("[data-requests-toggle]")).not.toBeNull();
+    // Allow is armed 400 ms after the card appears.
+    await vi.waitFor(() => expect(card()!.querySelector(".ws-btn--primary")!.getAttribute("aria-disabled")).toBeNull());
+    card()!.querySelector<HTMLElement>(".ws-btn--primary")!.click();
+    await settle();
+    expect(agentPermissionAnswer).toHaveBeenCalledWith(id, "allow", undefined);
+    perm.emit!({ kind: "resolved", requestId: id });
+    await settle();
+    expect(card()).toBeNull();
+    expect($("[data-requests-toggle]")).toBeNull();
+    onHome();
+  });
+
+  it("an answer in the Requests panel removes the home card", async () => {
+    await mountShell();
+    await select(X);
+    const tab = await openTab(X, "claude");
+    await goHome();
+    await view();
+    const id = await ask(tab.sessionId);
+    $("[data-requests-toggle]")!.click();
+    await settle();
+    const allow = () => $(".ws-requests .ws-perm .ws-btn--primary")!;
+    await vi.waitFor(() => expect(allow().getAttribute("aria-disabled")).toBeNull());
+    allow().click();
+    await settle();
+    perm.emit!({ kind: "resolved", requestId: id });
+    await settle();
+    expect($('.ws-home__item[data-kind="permission"]')).toBeNull();
+    expect($(".ws-requests")).toBeNull();
+  });
+
+  it("Mark all as read clears the bell's badge", async () => {
+    await mountShell({ home: true });
+    await view();
+    useActivityFeed().record({ kind: "ci-failed", repoPath: "/r1", taskPath: X, title: "CI", body: "" });
+    await settle();
+    expect($(".ws-sidebar__activity-badge")).not.toBeNull();
+    $(".ws-home__mark-read")!.click();
+    await settle();
+    expect($(".ws-sidebar__activity-badge")).toBeNull();
+    expect($('[data-section="since"]')).toBeNull();
+  });
+
+  it("the reading line until the first read has ended", async () => {
+    let end!: (v: never[]) => void;
+    github();
+    vi.mocked(ghListPrs).mockImplementation(() => new Promise((r) => (end = r)));
+    await mountShell({ home: true });
+    await view();
+    await vi.waitFor(() => expect(end).toBeDefined());
+    expect($(".ws-home__notice")!.dataset.notice).toBe("reading");
+    end([]);
+    await settle();
+    expect($(".ws-home__notice")).toBeNull();
+  });
+
+  it("a review hit opens the new-task dialog with the PR chosen", async () => {
+    github([light812]);
+    await mountShell({ home: true });
+    await view();
+    await vi.waitFor(() => expect($(".ws-home__make-task")).not.toBeNull());
+    $(".ws-home__make-task")!.click();
+    await vi.waitFor(() => {
+      const chosen = document.querySelector('.ws-newtask__row[aria-selected="true"]');
+      expect(chosen?.textContent).toContain("#812");
+      expect(chosen?.textContent).toContain("Colleague's fix");
+    }, { timeout: 5000 });
+    onHome();
+  });
+
+  it("showing the home after a poll interval reads again", async () => {
+    github();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await mountShell({ home: true });
+      await vi.waitFor(() => expect(ghMyPrs).toHaveBeenCalledTimes(1));
+      await settle();
+      expect(ghListPrs).toHaveBeenCalledTimes(1);
+      await select(X);
+      await goHome();
+      expect(ghListPrs).toHaveBeenCalledTimes(1);
+      await select(X);
+      vi.setSystemTime(Date.now() + 61_000);
+      await goHome();
+      expect(ghListPrs).toHaveBeenCalledTimes(2);
+      await select(X);
+      await goHome();
+      expect(ghListPrs).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
