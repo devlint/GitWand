@@ -92,4 +92,34 @@ describe("structural merge", () => {
     const py = `import os\n${conflict("def foo():\n    return 1\n", "", "@cache\ndef foo():\n    return 2\n")}`;
     expect(await tryStructuralMergeResolve(py, "a.py")).toBeNull();
   });
+
+  it.each([
+    ["a.ts", "const a = 1, b = 2;\n", "const b = 3;\n"],
+    ["a.ts", "const { foo } = lib;\n", "const { foo, bar } = lib;\n"],
+    ["a.ts", 'import { foo } from "./x";\n', 'import { foo } from "./y";\n'],
+    ["a.ts", 'import { foo } from "./x";\n', "function foo() {}\n"],
+    ["a.ts", "export { q };\n", "export { q, q as r };\n"],
+    ["a.ts", "export default 1;\n", "export default 2;\n"],
+    ["a.js", 'q["a"] = 1;\n', 'q["a"] = 2;\n'],
+    ["a.py", "from x import foo\n", "from y import foo\n"],
+    ["a.py", "def foo():\n    return 1\n", '@app.route(\n    "/",\n)\n# note\ndef foo():\n    return 2\n'],
+    ["a.py", "a, b = 1, 2\n", "b = 3\n"],
+    ["a.rs", "use a::Foo;\n", "use b::Foo;\n"],
+    ["a.rs", "pub(crate) const fn foo() -> i32 { 1 }\n", "const foo: i32 = 2;\n"],
+  ])("declines a name both sides bind: %s %j / %j", async (file, ours, theirs) => {
+    const first = file.endsWith(".py") ? "z = 0\n" : file.endsWith(".rs") ? "struct Z;\n" : "const z = 0;\n";
+    expect(await tryStructuralMergeResolve(`${first}${conflict(ours, "", theirs)}`, file)).toBeNull();
+  });
+
+  it.each([
+    ["a.ts", 'import { a } from "./x";\n', 'import { b } from "./y";\n'],
+    ["a.py", "from x import a\n", "from y import b\n"],
+    ["a.rs", "use m::Foo;\n", "use m::Bar;\n"],
+    ["a.ts", "export const a = f(1);\n", "export const b = f(2);\n"],
+  ])("still merges different names: %s %j / %j", async (file, ours, theirs) => {
+    const first = file.endsWith(".py") ? "z = 0\n" : file.endsWith(".rs") ? "struct Z;\n" : "const z = 0;\n";
+    const out = await tryStructuralMergeResolve(`${first}${conflict(ours, "", theirs)}`, file);
+    expect(out).toContain(ours);
+    expect(out).toContain(theirs);
+  });
 });

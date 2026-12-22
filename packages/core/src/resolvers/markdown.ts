@@ -143,34 +143,45 @@ function sectionKeys(sections: MarkdownSection[]): string[] {
   });
 }
 
+/** The headings of `key` that would hold a new heading of this level. */
+function parentsAt(key: string, level: number): string {
+  if (key === PROLOGUE) return "";
+  return key.split("\n").filter((h) => headingLevel(h) < level).join("\n");
+}
+
+/** The section a side ends on. */
+function lastKey(keys: string[]): string {
+  return keys[keys.length - 1] ?? PROLOGUE;
+}
+
 /**
- * Whether what comes after the hunk still belongs to the section it belongs to
- * in one side: the rest of the text of that side's last section, or a
- * subsection of it. The merge must not end on a section that takes it over.
+ * Whether what comes after the hunk ends up in the right section. It belongs to
+ * the last section of each version (the rest of its text), or to its parents (a
+ * subsection): a three-way merge of that owner. When ours cuts a release above
+ * `### Fixed` while theirs adds an entry before it, `### Fixed` goes to ours'
+ * release.
  *
- * `next` is the first line after the hunk: null at the end of the file,
- * undefined when it is not known.
+ * `next` is the first line after the hunk: null at the end of the file.
  */
-function keepsWhatFollows(
-  sections: MarkdownSection[],
-  keys: string[],
-  merged: string[],
-  next: string | null | undefined,
-): boolean {
-  const last = keys[keys.length - 1];
-  const end = merged[merged.length - 1] ?? PROLOGUE;
-  if (next === null || last === end || !merged.includes(last)) return true;
+function keepsWhatFollows(base: string[], ours: string[], theirs: string[], merged: string[], next: string | null): boolean {
+  if (next === null) return true;
+  const level = headingLevel(next);
+  const [b, o, t, m] = [base, ours, theirs, merged].map((keys) =>
+    level > 0 ? parentsAt(lastKey(keys), level) : lastKey(keys),
+  );
+  if (o === t || t === b) return m === o;
+  return o === b && m === t;
+}
 
-  // The headings above a new one of this level.
-  const parentsAt = (key: string, level: number) =>
-    key === PROLOGUE ? "" : key.split("\n").filter((h) => headingLevel(h) < level).join("\n");
-
-  if (next !== undefined) {
-    const level = headingLevel(next);
-    return level > 0 && parentsAt(last, level) === parentsAt(end, level);
-  }
-  // Unknown: a sibling is fine when the side's last section has text already
-  // (`### Added` before `### Fixed`).
+/**
+ * The same when the next line is not known (another conflict follows): each
+ * side's last section must be the last of the merge, or a sibling of it when it
+ * has some text already (`### Added` before `### Fixed`).
+ */
+function keepsUnknownEnd(sections: MarkdownSection[], keys: string[], merged: string[]): boolean {
+  const last = lastKey(keys);
+  const end = lastKey(merged);
+  if (last === end || !merged.includes(last)) return true;
   const { lines, level } = sections[sections.length - 1];
   return (
     lines.some((line) => line.trim() !== "") &&
@@ -333,8 +344,9 @@ export function tryResolveMarkdownConflict(
       placed.length === keptKeys.length &&
       placed.every((key, i) => key === keptKeys[i]) &&
       (oneSideOnly ||
-        (keepsWhatFollows(oursSections, oursKeys, keptKeys, nextLine) &&
-          keepsWhatFollows(theirsSections, theirsKeys, keptKeys, nextLine)));
+        (nextLine === undefined
+          ? keepsUnknownEnd(oursSections, oursKeys, keptKeys) && keepsUnknownEnd(theirsSections, theirsKeys, keptKeys)
+          : keepsWhatFollows(baseKeys, oursKeys, theirsKeys, keptKeys, nextLine)));
     return { mergedLines: [...mergedFrontmatter, ...mergedLines], conflictedSections, resolvedSections, wellPlaced };
   };
 
@@ -351,8 +363,11 @@ export function tryResolveMarkdownConflict(
       resolvedSections,
       reason: `Partial Markdown merge: ${resolvedSections} section(s) resolved, ${conflictedSections.length} still in conflict (${conflictedSections.join(", ")}).`,
       // The text engine is only safe inside one set of sections: with others
-      // added or removed around, it files a line under the wrong one.
-      conflict: new Set([baseKeys, oursKeys, theirsKeys].map((keys) => keys.join("\n\n"))).size > 1,
+      // added or removed around, it files a line under the wrong one. The same
+      // goes for a nested list, where it can move a child to another item.
+      conflict:
+        new Set([baseKeys, oursKeys, theirsKeys].map((keys) => keys.join("\n\n"))).size > 1 ||
+        [...baseLines, ...oursLines, ...theirsLines].some((line) => /^\s+(?:[-*+]|\d+[.)])\s/.test(line)),
     };
   }
 
@@ -474,6 +489,17 @@ function mergeBulletLists(
   const baseNorm = baseLines.map(normalize);
   if (oursNorm.join("\n") === baseNorm.join("\n")) return theirsLines;
   if (theirsNorm.join("\n") === baseNorm.join("\n")) return oursLines;
+
+  // Nested items: the union compares lines one by one, so a child would be
+  // dropped (`  - see docs` under two items) or land under another parent.
+  const indents = new Set([...baseNorm, ...oursNorm, ...theirsNorm].filter((l) => l !== "").map((l) => /^\s*/.exec(l)![0]));
+  if (indents.size > 1) return null;
+
+  // An item gone from both sides while each has a new one: most likely the
+  // same item reworded twice, not two items.
+  const added = (side: string[]) => side.some((l) => l !== "" && !baseNorm.includes(l));
+  const goneFromBoth = baseNorm.some((l) => l !== "" && !oursNorm.includes(l) && !theirsNorm.includes(l));
+  if (goneFromBoth && added(oursNorm) && added(theirsNorm)) return null;
 
   // Union par valeur d'item (text after bullet marker)
   const stripBullet = (l: string) => l.replace(/^\s*[*-]\s+/, "").trimEnd();

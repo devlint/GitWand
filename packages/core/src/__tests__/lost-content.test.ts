@@ -133,6 +133,29 @@ describe("Markdown sections: code blocks and blank lines", () => {
   });
 });
 
+describe("Markdown: a release cut, nested and reworded items", () => {
+  it("merges an entry added while the other side cuts a release", () => {
+    const src = `## [Unreleased]\n${conflict("## [1.1]\n", "", "### Added\n- new\n")}### Fixed\n- x\n`;
+    expect(resolve(src, "CHANGELOG.md").mergedContent).toBe(
+      "## [Unreleased]\n### Added\n- new\n## [1.1]\n### Fixed\n- x\n",
+    );
+  });
+
+  it("does not drop a nested item both sides wrote, nor move one to another parent", () => {
+    const list = (ours: string, base: string, theirs: string) =>
+      resolve(`## A\n${conflict(ours, base, theirs)}`, "README.md").mergedContent;
+    const twins = list("- linux\n  - see docs\n", "", "- mac\n  - see docs\n");
+    if (twins !== null) expect(twins.split("see docs")).toHaveLength(3);
+    const child = list("- a\n- b\n", "- a\n", "- a\n  - child\n");
+    if (child !== null) expect(child).toContain("- a\n  - child\n");
+  });
+
+  it("leaves an item both sides reworded to the user", () => {
+    const src = `## A\n${conflict("- fast parser\n", "- parser\n", "- new parser\n")}`;
+    expect(resolve(src, "README.md").mergedContent).toBeNull();
+  });
+});
+
 describe("findMiscountedLine", () => {
   it("accepts a line the other side removed, and one added identically by both", () => {
     expect(findMiscountedLine(["a", "b"], ["a", "b", "o"], ["a"], ["a", "o"])).toBeNull();

@@ -183,28 +183,59 @@ function bothReplaced(...[base, ours, theirs]: { signature: string }[][]): boole
   return added && [...b].some((signature) => !o.has(signature) && !t.has(signature));
 }
 
-const DECLARED_NAME =
-  /^(?:(?:export|default|declare|abstract|async|unsafe|pub(?:\([^)]*\))?)\s+)*(?:function\s*\*?|const|let|var|class|interface|type|enum|namespace|def|fn|struct|trait|mod|static|func)\s+(?:mut\s+)?([\w$]+)/;
-const ASSIGNED_NAME = /^([\w$.]+)\s*(?::[^=\n]+)?=(?!=)/;
+const WORD = /[\w$]+/g;
 
-/** The name a top-level node declares or assigns, if it is a simple one. */
-function declaredName(text: string): string | null {
-  const code = text.replace(/^(?:@.*\r?\n\s*)+/, "");
-  return DECLARED_NAME.exec(code)?.[1] ?? ASSIGNED_NAME.exec(code)?.[1] ?? null;
+/**
+ * The names a top-level node binds: declared, imported, exported or assigned.
+ * Read from the text, and generous on purpose: a name too many only leaves a
+ * conflict to the user.
+ */
+function boundNames(source: string): string[] {
+  // Decorators and comments first; module names are strings.
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*(?:#(?!\[)|\/\/).*$/gm, "").trim();
+  const words = (text: string) => text.replace(/(["'`]).*?\1/g, "").match(WORD) ?? [];
+
+  if (/^export\s+default\b/.test(code)) return ["default", ...(/^export\s+default\s+(?:async\s+)?(?:function\s*\*?|class)\s+([\w$]+)/.exec(code)?.slice(1) ?? [])];
+
+  // Imports and lists of exports: every word but the paths.
+  const from = /^from\s+\S+\s+import\b([\s\S]*)/.exec(code);
+  if (from) return words(from[1]).filter((w) => w !== "as");
+  if (/^(?:pub(?:\([^)]*\))?\s+)?use\s/.test(code)) {
+    return words(code.replace(/^.*?\buse\s/, "").replace(/[\w$]+\s*::/g, "")).filter((w) => w !== "as" && w !== "self");
+  }
+  if (/^import\b/.test(code) || /^export\s+(?:type\s+)?[{*]/.test(code)) {
+    return words(code).filter((w) => !["import", "export", "from", "as", "type", "default"].includes(w));
+  }
+
+  // `def`, `fn`, `class`…: the first one, below its decorators.
+  const named =
+    /^[ \t]*(?:(?:export|declare|abstract|async|unsafe|const|extern|"[^"]*"|pub(?:\([^)]*\))?)\s+)*(?:function\s*\*?|class|interface|type|enum|namespace|def|fn|struct|trait|mod|func)\s+([\w$]+)/m.exec(code);
+  if (named) return [named[1]];
+
+  // `const a = 1, { b, c } = d`: the targets, up to each `=`.
+  const variable = /^(?:(?:export|declare|pub(?:\([^)]*\))?)\s+)*(?:const|let|var|static)\s+(?:mut\s+)?([\s\S]*)/.exec(code);
+  if (variable) {
+    const [first, ...rest] = variable[1].split(/=(?![=>])/);
+    return [...words(first), ...rest.flatMap((part) => (part.includes(",") ? words(part.slice(part.lastIndexOf(",") + 1)) : []))];
+  }
+
+  // `a, b = 1, 2`, `app.port = 1`, `q["a"] = 1`.
+  const target = /^([^=(]+?)\s*[-+*/|&%^]?=(?!=)/.exec(code)?.[1];
+  return target ? target.split(",").map((name) => name.replace(/:.*/s, "").trim()) : [];
 }
 
 /**
  * Whether both sides added the same name in two forms (`function foo` and
- * `export const foo`): their signatures differ, and both would be kept.
+ * `export const foo`, `foo` imported from two modules): their signatures
+ * differ, and both would be kept.
  */
 function bothDeclare(...[base, ours, theirs]: { signature: string; text: string }[][]): boolean {
-  const known = new Set(base.map((e) => e.signature));
-  const added = [ours, theirs].map((side) => side.filter((e) => !known.has(e.signature)));
-  const names = new Map(added[0].map((e) => [declaredName(e.text), e.signature]));
-  return added[1].some((e) => {
-    const name = declaredName(e.text);
-    return name !== null && names.has(name) && names.get(name) !== e.signature;
-  });
+  const names = (side: typeof ours, other: typeof ours) => {
+    const known = new Set([...base, ...other].map((e) => e.signature));
+    return side.filter((e) => !known.has(e.signature)).flatMap((e) => boundNames(e.text));
+  };
+  const added = new Set(names(ours, theirs));
+  return names(theirs, ours).some((name) => added.has(name));
 }
 
 /**
