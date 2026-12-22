@@ -2314,10 +2314,6 @@ function goHome(): void {
   if (tasks.home.value) homeFocusAsk.value = true;
   else tasks.showHome();
 }
-/** The sidebar's count: none until the first read has ended (offline, there is none to wait for). */
-const homeCount = computed(() =>
-  workspacePrs.state.value === "ready" || isOffline.value ? home.value.count : 0,
-);
 /** On the home, a task or repository that leaves the sidebar can take the focus with it: the heading gets it. */
 async function thenFocusHome(leaving: Promise<unknown>): Promise<void> {
   await leaving;
@@ -2414,8 +2410,8 @@ async function backToClassic() {
     <TaskSidebar
       class="ws-body__sidebar"
       :groups="sidebarGroups"
-      :home-shown="tasks.home.value && !noRepo"
-      :home-count="homeCount"
+      :home-shown="tasks.home.value"
+      :home-count="home.count"
       @home="goHome"
       :selected="selectedPath"
       :selected-repo="selected?.repoPath ?? null"

@@ -21,7 +21,7 @@ const props = defineProps<{
   groups: TaskGroup[];
   /** The home is shown: its row is the current one. */
   homeShown: boolean;
-  /** What waits for the user on the home; 0 while the first read has not ended. */
+  /** What waits for the user on the home; pull requests join it once they are read. */
   homeCount: number;
   selected: string | null;
   /** The group the selection belongs to: a path listed under two repositories is selected in one row. */
@@ -145,7 +145,9 @@ function ordered(tasks: TaskGroup["tasks"]) {
       </button>
     </div>
     <div class="ws-sidebar__tools">
+      <!-- With no repository there is no home to show. -->
       <button
+        v-if="groups.length > 0"
         type="button"
         class="btn btn--ghost btn--sm ws-sidebar__home"
         :class="{ 'ws-sidebar__home--current': homeShown }"

@@ -213,6 +213,7 @@ describe("launch", () => {
     expect($(".ws-centre__norepo")).not.toBeNull();
     expect($(".ws-home-slot")).toBeNull();
     expect($(".ws-centre__loading")).toBeNull();
+    expect($(".ws-sidebar__home")).toBeNull();
   });
 
   it("sessions reattached by a window reload are mounted behind the home, hidden", async () => {
@@ -533,7 +534,7 @@ describe("the home's view", () => {
   }
   const heading = () => $(".ws-home__title");
 
-  it("the sidebar's Home row counts what the home lists, once the pull requests are read", async () => {
+  it("the sidebar's Home row counts what waits at once; pull requests join once read", async () => {
     github([light812]);
     const mine = vi.mocked(ghMyPrs).getMockImplementation()!;
     let release!: () => void;
@@ -544,7 +545,7 @@ describe("the home's view", () => {
     const tab = await openTab(X, "claude");
     await ask(tab.sessionId);
     const badge = () => $(".ws-sidebar__home-badge");
-    expect(badge()).toBeNull();
+    expect(badge()?.textContent?.trim()).toBe("1");
     release();
     await vi.waitFor(() => expect(badge()?.textContent?.trim()).toBe("2"));
     expect($(".ws-sidebar__home")!.getAttribute("aria-label")).toContain(twCount(2, "home.countOne", "home.countOther"));

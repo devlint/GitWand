@@ -5,14 +5,16 @@ import TaskSidebar from "../TaskSidebar.vue";
 import { IS_MAC } from "../../utils/platform";
 import { tw, twCount, twJoin } from "../../utils/workspaceStrings";
 
-function render(over: { homeShown?: boolean; homeCount?: number } = {}) {
+const repo = { repoPath: "/r1", name: "r1", tasks: [], showsArchive: false, archived: [] };
+
+function render(over: { homeShown?: boolean; homeCount?: number; groups?: unknown[] } = {}) {
   const host = document.createElement("div");
   const events: string[] = [];
   let tip = "";
   const app = createApp({
     render: () =>
       h(TaskSidebar, {
-        groups: [],
+        groups: [repo],
         selected: null,
         selectedRepo: null,
         loading: [],
@@ -44,6 +46,12 @@ describe("TaskSidebar Home row", () => {
     expect(button.nextElementSibling?.classList.contains("ws-sidebar__requests")).toBe(true);
     expect(button.textContent?.trim()).toBe(tw("home.row"));
     expect(tip()).toBe(tw("home.rowTip", IS_MAC ? "⌘0" : "Ctrl+0"));
+    unmount();
+  });
+
+  it("is not drawn with no repository open", () => {
+    const { button, unmount } = render({ groups: [] });
+    expect(button).toBeNull();
     unmount();
   });
 
